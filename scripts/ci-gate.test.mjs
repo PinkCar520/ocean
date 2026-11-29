@@ -25,7 +25,7 @@ test('TCR publication is main-only, quality-gated and does not run on a producti
  for (const name of ['build-and-push-gateway', 'build-and-push-web', 'build-and-push-inference', 'mirror-upstream']) {
   const job = deploy.split(`  ${name}:`)[1].split(/\n  [\w-]+:/)[0];
   assert.match(job, /environment: production/);
-  assert.match(job, /registry: ccr\.ccs\.tencentyun\.com/);
+  assert.ok(job.includes("registry: ${{ needs.prep.outputs.registry }}"));
   assert.match(job, /secrets\.TCR_USERNAME/);
   assert.match(job, /secrets\.TCR_PASSWORD/);
  }
@@ -56,4 +56,16 @@ test('upstream mirroring is bounded and reuses verified registry digests', () =>
  assert.ok(script.includes('for attempt in 1 2 3; do'));
  assert.ok(script.includes('copy_with_retry "$cached_ref" "$target"'));
  assert.ok(script.includes('actual_digest="$(inspect_digest "$target")"'));
+});
+
+test('TCR region selection uses a validated registry for every authenticated job', () => {
+ const deploy = read('.github/workflows/deploy.yml');
+ assert.equal(deploy.split("registry: ${{ needs.prep.outputs.registry }}").length - 1, 5);
+ assert.ok(deploy.includes('ccr.ccs.tencentyun.com|hkccr.ccs.tencentyun.com)'));
+ assert.ok(deploy.includes('image_prefix=$registry/$TCR_NAMESPACE'));
+ const bench = read('.github/workflows/tcr-benchmark.yml');
+ assert.ok(bench.includes("if: github.ref == 'refs/heads/main'"));
+ assert.ok(bench.includes('environment: production'));
+ assert.ok(bench.includes('network-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT'));
+ assert.ok(bench.includes('timeout --kill-after=10s 600s docker push'));
 });
