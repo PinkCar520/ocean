@@ -63,7 +63,10 @@ jobs:
   build-and-push-gateway:
     name: Build and Push Gateway Image
     needs: [prep, quality]
-    environment: production
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: production
+      deployment: false
     outputs:
       digest: ${{ steps.build.outputs.digest }}
     runs-on: ubuntu-latest
@@ -110,7 +113,10 @@ jobs:
   build-and-push-web:
     name: Build and Push Web Image
     needs: [prep, quality]
-    environment: production
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: production
+      deployment: false
     outputs:
       digest: ${{ steps.build.outputs.digest }}
     runs-on: ubuntu-latest
@@ -159,7 +165,10 @@ jobs:
   build-and-push-inference:
     name: Build and Push Inference Service Image
     needs: [prep, quality]
-    environment: production
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: production
+      deployment: false
     outputs:
       digest: ${{ steps.build.outputs.digest }}
     runs-on: ubuntu-latest
@@ -206,8 +215,11 @@ jobs:
   mirror-upstream:
     name: Mirror pinned PostgreSQL and Redis images
     needs: [prep, quality]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: production
+    environment:
+      name: production
+      deployment: false
     outputs:
       postgres_digest: ${{ steps.mirror.outputs.postgres_digest }}
       redis_digest: ${{ steps.mirror.outputs.redis_digest }}
@@ -242,8 +254,11 @@ jobs:
   verify-publication:
     name: Verify TCR publication
     needs: [prep, build-and-push-gateway, build-and-push-web, build-and-push-inference, mirror-upstream]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: production
+    environment:
+      name: production
+      deployment: false
     steps:
       - name: Log in to Tencent Cloud TCR
         uses: docker/login-action@v4
@@ -301,7 +316,9 @@ jobs:
     needs: [verify-publication]
     if: github.ref == 'refs/heads/main' && vars.OCEAN_CD_ENABLED == 'true'
     runs-on: ubuntu-latest
-    environment: production
+    environment:
+      name: production
+      deployment: false
     permissions:
       contents: write
     timeout-minutes: 10
