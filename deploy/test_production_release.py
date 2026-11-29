@@ -1,6 +1,8 @@
 import importlib.util
 import io
 import json
+import os
+import subprocess
 import shutil
 from pathlib import Path
 import tarfile
@@ -88,8 +90,16 @@ class ReleaseTests(unittest.TestCase):
             run.assert_not_called()
 
     def test_actual_compose_layout_is_stable_across_versions(self):
-        # Compose configuration only; no containers or Docker volumes created.
-        with tempfile.TemporaryDirectory() as directory, patch.object(cd, "ROOT", Path(directory)):
+        # The hosted runner installs Docker CLI plugins under its own HOME.
+        # The production controller instead deliberately runs as root with HOME=/root.
+        # Exercise real Compose argv and parsed output using synthetic credentials only.
+        def real_config(args, **kwargs):
+            self.assertEqual(args[:2], ["docker", "compose"])
+            self.assertEqual(args[-3:], ["config", "--format", "json"])
+            result = subprocess.run(args, env=os.environ.copy(), capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.strip()
+        with tempfile.TemporaryDirectory() as directory, patch.object(cd, "ROOT", Path(directory)), patch.object(cd, "run", side_effect=real_config):
             root = Path(directory)
             (root / "config").mkdir()
             (root / "secrets").mkdir()
