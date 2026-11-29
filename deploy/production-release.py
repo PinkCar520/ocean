@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Root-owned production release controller. Only trusted main artifacts may reach stdin."""
+"""Root-owned production release controller. Only locally verified, signed production artifacts may reach stdin."""
 import fcntl
 import json
 import os
@@ -298,7 +298,13 @@ def deploy(stream):
 def main():
     os.umask(0o077)
     require(os.geteuid() == 0, "deployment controller requires root")
-    require(len(sys.argv) == 1 or (len(sys.argv) == 3 and sys.argv[1] == "--adopt"), "invalid arguments")
+    require(len(sys.argv) == 1 or (len(sys.argv) == 3 and sys.argv[1] in {"--adopt", "--check-bundle"}), "invalid arguments")
+    if len(sys.argv) == 3 and sys.argv[1] == "--check-bundle":
+        require(REVISION.fullmatch(sys.argv[2]), "invalid expected revision")
+        with tempfile.TemporaryDirectory(dir=ROOT / "versions") as directory:
+            revision, _, _ = unpack(sys.stdin.buffer, Path(directory))
+            require(revision == sys.argv[2], "manifest revision differs from signed descriptor")
+        return
     with (ROOT / "config/deploy.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if len(sys.argv) == 3:

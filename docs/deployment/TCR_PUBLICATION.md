@@ -6,7 +6,7 @@ Both Compose environments declare the same seven services: gateway, worker, web,
 
 Create private TCR Personal repositories ocean-gateway, ocean-web, ocean-inference, ocean-postgres, ocean-redis in the actual Ocean namespace. Set repository variable TCR_NAMESPACE to that namespace and production environment secrets TCR_USERNAME/TCR_PASSWORD to the registry credential able to push/pull the five repositories (Personal Edition uses an account-level Docker credential; CAM API permissions do not provide independent Docker credentials). Keep production restricted to main. Never commit credentials.
 
-On main, the quality gate checks Compose topology, dependencies, pinned upstream sources and the built Inference image's health and embedding HTTP contract (mock provider). Then build three Ocean images and mirror the exact upstream PostgreSQL and Redis manifests. Mirroring fails closed if TCR changes the digest or cannot store the upstream manifest. All five revision tags must resolve to their expected digests before ocean-release.json is uploaded. Docker Hub publication remains paused. Production deployment is separately opt-in after verified publication; see the CD runbook.
+On main, the quality gate checks Compose topology, dependencies, pinned upstream sources and the built Inference image's health and embedding HTTP contract (mock provider). Then build three Ocean images and mirror the exact upstream PostgreSQL and Redis manifests. Mirroring fails closed if TCR changes the digest or cannot store the upstream manifest. All five revision tags must resolve to their expected digests before ocean-release.json is uploaded. Docker Hub publication remains paused. Signed production promotion is separately opt-in after verified publication; a server-local pull controller applies it. See the CD runbook.
 
 ## Server acceptance (separate)
 
@@ -25,4 +25,4 @@ Manually dispatch Hong Kong TCR transfer benchmark on main. It pushes a unique 3
 
 ## Continuous deployment
 
-See [production CD runbook](PRODUCTION_CD.md). The production deploy job is disabled unless OCEAN_CD_ENABLED is explicitly set to true. Publication alone does not change the server.
+See [production CD runbook](PRODUCTION_CD.md). The signed production promotion job is disabled unless OCEAN_CD_ENABLED is explicitly set to true. Server reconciliation is separately enabled by its operator. Publication alone does not change the server.

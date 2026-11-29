@@ -296,13 +296,15 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  deploy-production:
-    name: Deploy verified release to production
+  promote-production:
+    name: Publish signed production release
     needs: [verify-publication]
     if: github.ref == 'refs/heads/main' && vars.OCEAN_CD_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 45
+    permissions:
+      contents: write
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
@@ -311,25 +313,24 @@ jobs:
         with:
           name: ocean-release-${{ github.sha }}
           path: .
-      - name: Send verified release to restricted deployment endpoint
+      - name: Package and sign verified release
         env:
-          DEPLOY_HOST: ${{ vars.OCEAN_DEPLOY_HOST }}
-          DEPLOY_SSH_KEY: ${{ secrets.OCEAN_DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.OCEAN_DEPLOY_KNOWN_HOSTS }}
+          SIGNING_KEY: ${{ secrets.OCEAN_RELEASE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
-          [[ -n "$DEPLOY_SSH_KEY" && -n "$DEPLOY_KNOWN_HOSTS" ]]
-          # Never redeploy an older main revision from a retried workflow.
           [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$GITHUB_SHA" ]]
-          jq -e --arg sha "$GITHUB_SHA" '.revision == $sha' ocean-release.json >/dev/null
-          ssh_dir=$(mktemp -d)
-          trap 'rm -rf "$ssh_dir"' EXIT
+          [[ -n "$SIGNING_KEY" ]]
           umask 077
-          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/key"
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
-          tar -czf - ocean-release.json docker-compose.prod.yml agents/skills |
-            ssh -T -i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
-              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
-              -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
-              -o ClearAllForwardings=yes "ocean-deploy@$DEPLOY_HOST"
+          temp=$(mktemp -d)
+          trap 'rm -rf "$temp"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$temp/signing.pem"
+          unset SIGNING_KEY
+          python3 deploy/package-production-release.py "$temp" "$temp/signing.pem"
+          tag="ocean-prod-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          [[ "$(git ls-remote --tags origin "refs/tags/$tag")" == "" ]]
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --latest=false \
+            --title "Ocean production $GITHUB_SHA" --notes "Verified production publication: $GITHUB_RUN_ID" \
+            "$temp/ocean-production.json" "$temp/ocean-production.sig" "$temp/ocean-production.tar.gz"
+          gh release edit "$tag" --draft=false --latest=false
+          echo "Signed desired state: $tag (not a deployment result)" >> "$GITHUB_STEP_SUMMARY"
