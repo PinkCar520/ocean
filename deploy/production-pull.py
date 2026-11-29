@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import random
+import time
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -12,7 +14,10 @@ from release_protocol import ASSETS, MAX_ARCHIVE, REPOSITORY, REVISION, Protocol
 
 ROOT = Path("/opt/ocean")
 API = "https://api.github.com/repos/" + REPOSITORY + "/releases"
-DOWNLOAD = "https://github.com/" + REPOSITORY + "/releases/download/"
+ASSET_API = API + "/assets/"
+DOWNLOAD_ATTEMPTS = 3
+TRANSIENT_CURL = {5, 6, 7, 18, 28, 35, 52, 55, 56, 92}
+TRANSIENT_HTTP = {408, 429, 500, 502, 503, 504}
 ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root"}
 
 def atomic_json(path, data):
@@ -28,18 +33,39 @@ def atomic_json(path, data):
         if os.path.exists(name):
             os.unlink(name)
 
-def download(url, target, limit):
-    result = subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location",
-        "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "15",
-        "--max-time", "180", "--max-filesize", str(limit), "--output", str(target),
-        "--user-agent", "Ocean-Production-Controller", url], env=ENV, capture_output=True, timeout=190)
-    require(result.returncode == 0 and 0 < target.stat().st_size <= limit, "release download failed")
+def download(url, target, limit, *, stage, binary=False):
+    # Three bounded attempts, each at most 30 seconds of curl execution.
+    # Disable curlrc; never print stderr or redirect URLs (which may contain tokens).
+    args = ["curl", "-q", "--fail", "--silent", "--show-error", "--location",
+            "--max-redirs", "5", "--proto", "=https", "--proto-redir", "=https",
+            "--connect-timeout", "10", "--max-time", "30", "--max-filesize", str(limit),
+            "--output", str(target), "--write-out", "%{http_code}",
+            "--user-agent", "Ocean-Production-Controller",
+            "--header", "Accept: " + ("application/octet-stream" if binary else "application/vnd.github+json"), url]
+    for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        target.unlink(missing_ok=True)
+        try:
+            result = subprocess.run(args, env=ENV, capture_output=True, timeout=32)
+            code = result.returncode
+            raw_status = result.stdout
+            http = int(raw_status) if len(raw_status) == 3 and raw_status.isdigit() else 0
+        except subprocess.TimeoutExpired:
+            code, http = 28, 0
+        if code == 0 and http == 200 and target.is_file() and 0 < target.stat().st_size <= limit:
+            return
+        target.unlink(missing_ok=True)
+        message = f"release download failed: stage={stage} http={http:03d} curl={code} attempt={attempt}/{DOWNLOAD_ATTEMPTS}"
+        transient = (code in TRANSIENT_CURL or (code == 22 and http in TRANSIENT_HTTP))
+        if not transient or attempt == DOWNLOAD_ATTEMPTS:
+            raise ProtocolError(message)
+        print(message + "; retrying", file=sys.stderr, flush=True)
+        time.sleep(2 ** (attempt - 1) + random.uniform(0, 0.5))
 
 def discover(directory):
     # Only inspect the most recent 100 releases. No fallback to older releases when
     # the highest visible production release is incomplete or fails signature verification.
     path = directory / "releases.json"
-    download(API + "?per_page=100", path, 4 * 1024 * 1024)
+    download(API + "?per_page=100", path, 4 * 1024 * 1024, stage="release-list")
     return select_release(json.loads(path.read_text()))
 
 def verify_forward_revision(directory, previous, candidate):
@@ -48,7 +74,7 @@ def verify_forward_revision(directory, previous, candidate):
         return
     path = directory / "comparison.json"
     download("https://api.github.com/repos/" + REPOSITORY + "/compare/" + previous + "..." + candidate,
-             path, 8 * 1024 * 1024)
+             path, 8 * 1024 * 1024, stage="commit-ancestry")
     result = json.loads(path.read_text())
     require(result.get("status") == "ahead" and result.get("merge_base_commit", {}).get("sha") == previous,
             "candidate is not a descendant of the adopted revision")
@@ -74,15 +100,17 @@ def poll(check_only=False):
         last = sequence(json.loads(ledger.read_text())["tag"])
     with tempfile.TemporaryDirectory(dir=config) as tmp:
         directory = Path(tmp)
-        tag = discover(directory)
-        if tag is None:
+        selected = discover(directory)
+        if selected is None:
             print("No published production release", flush=True)
             return
+        tag, asset_ids = selected
         if not check_sequence(tag, last):
             print("No new production release", flush=True)
             return
         for name, limit in zip(ASSETS, (8192, 8192, MAX_ARCHIVE)):
-            download(DOWNLOAD + tag + "/" + name, directory / name, limit)
+            download(ASSET_API + str(asset_ids[name]), directory / name, limit,
+                     stage=name, binary=True)
         doc = verify_bundle(*(directory / name for name in ASSETS), key, tag)
         revision = doc["revision"]
         previous = json.loads((config / "current-release.json").read_text())["revision"]

@@ -71,7 +71,18 @@ def select_release(releases):
     candidates.sort(key=lambda item: item[0], reverse=True)
     require(len(candidates) == 1 or candidates[0][0] != candidates[1][0], "duplicate production sequence")
     chosen = candidates[0][1]
-    # Use only fixed release URLs, not URLs supplied in the API response.
-    require(all(sum(asset.get("name") == name for asset in chosen.get("assets", [])) == 1
-                for name in ASSETS), "production release assets incomplete")
-    return chosen["tag_name"]
+    assets = chosen.get("assets")
+    require(isinstance(assets, list) and all(isinstance(asset, dict) for asset in assets),
+            "production release assets incomplete")
+    ids = {}
+    for name in ASSETS:
+        matches = [asset for asset in assets if asset.get("name") == name]
+        require(len(matches) == 1, "production release assets incomplete or duplicate")
+        asset = matches[0]
+        asset_id = asset.get("id")
+        require(type(asset_id) is int and 0 < asset_id < 2**63 and asset_id not in ids.values(),
+                "invalid or duplicate production asset ID")
+        require(asset.get("state") == "uploaded", "production release asset not uploaded")
+        ids[name] = asset_id
+    # Never consume URLs supplied by the API response.
+    return chosen["tag_name"], ids

@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from contextlib import redirect_stderr
+import io
 
 sys.path.insert(0, str(Path(__file__).parent))
 import release_protocol as protocol
@@ -22,6 +24,11 @@ controller = load("production_release", "production-release.py")
 pack = load("production_package", "package-production-release.py")
 TAG = "ocean-prod-210-1"
 REV = "a" * 40
+ASSET_IDS = dict(zip(protocol.ASSETS, (101, 102, 103)))
+
+def assets():
+    return [{"name": name, "id": asset_id, "state": "uploaded",
+             "url": "https://untrusted.invalid/ignored"} for name, asset_id in ASSET_IDS.items()]
 
 class SignedReleaseTests(unittest.TestCase):
     @classmethod
@@ -71,12 +78,63 @@ class SignedReleaseTests(unittest.TestCase):
 
     def test_select_highest_completed_production_release(self):
         def release(tag, **kwargs):
-            return dict(tag_name=tag, assets=[{"name": name} for name in protocol.ASSETS], **kwargs)
+            return dict(tag_name=tag, assets=assets(), **kwargs)
         releases = [release("v1.0.0"), release("ocean-prod-99-9"), release(TAG), release("ocean-prod-211-1", draft=True), release("ocean-prod-212-1", prerelease=True)]
-        self.assertEqual(protocol.select_release(releases), TAG)
+        self.assertEqual(protocol.select_release(releases), (TAG, ASSET_IDS))
         releases.append({"tag_name": "ocean-prod-213-1", "assets": []})
         with self.assertRaisesRegex(protocol.ProtocolError, "incomplete"):
             protocol.select_release(releases)
+
+    def test_reject_malformed_and_duplicate_asset_metadata(self):
+        variants = [
+            assets()[:-1], assets() + [assets()[0]], [None],
+            [dict(assets()[0], id=True), *assets()[1:]],
+            [dict(assets()[0], id=-1), *assets()[1:]],
+            [dict(assets()[0], id="101"), *assets()[1:]],
+            [dict(assets()[0], id=102), *assets()[1:]],
+            [dict(assets()[0], state="new"), *assets()[1:]],
+        ]
+        for invalid in variants:
+            with self.subTest(assets=invalid), self.assertRaises(protocol.ProtocolError):
+                protocol.select_release([{"tag_name": TAG, "assets": invalid}])
+
+    def test_download_retries_and_cleans_partial_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "asset"
+            outcomes = [(28, b"000"), (22, b"503"), (0, b"200")]
+            def command(args, **kwargs):
+                self.assertFalse(target.exists())
+                self.assertEqual(args[:2], ["curl", "-q"])
+                self.assertIn("Accept: application/octet-stream", args)
+                self.assertEqual(args[-1], pull.ASSET_API + "101")
+                self.assertEqual(kwargs["timeout"], 32)
+                code, status = outcomes.pop(0)
+                target.write_bytes(b"partial" if code else b"valid")
+                return subprocess.CompletedProcess(args, code, stdout=status, stderr=b"secret redirect URL")
+            logs = io.StringIO()
+            with patch.object(pull.subprocess, "run", side_effect=command) as run, patch.object(pull.time, "sleep") as sleep, redirect_stderr(logs):
+                pull.download(pull.ASSET_API + "101", target, 8192, stage=protocol.ASSETS[0], binary=True)
+            self.assertEqual(run.call_count, 3)
+            self.assertEqual(sleep.call_count, 2)
+            self.assertEqual(target.read_bytes(), b"valid")
+            self.assertIn("http=503 curl=22", logs.getvalue())
+            self.assertNotIn("secret redirect URL", logs.getvalue())
+
+    def test_download_fails_closed_and_bounds_retries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "asset"
+            for code, http, size, attempts in [(22, b"404", 0, 1), (60, b"000", 0, 1),
+                                               (63, b"200", 0, 1), (0, b"200", 0, 1),
+                                               (0, b"200", 9, 1), (22, b"429", 0, 3),
+                                               (28, b"000", 1, 3)]:
+                def command(args, **kwargs):
+                    target.write_bytes(b"x" * size)
+                    return subprocess.CompletedProcess(args, code, stdout=http, stderr=b"private")
+                with self.subTest(code=code, http=http, size=size), patch.object(pull.subprocess, "run", side_effect=command) as run, patch.object(pull.time, "sleep"), redirect_stderr(io.StringIO()):
+                    with self.assertRaisesRegex(protocol.ProtocolError, f"stage=release-list http={int(http):03d} curl={code}"):
+                        pull.download(pull.API, target, 8, stage="release-list")
+                    self.assertEqual(run.call_count, attempts)
+                    self.assertFalse(target.exists())
 
     def test_replay_and_attempt_order(self):
         self.assertFalse(pull.check_sequence(TAG, (210, 1)))
@@ -88,7 +146,7 @@ class SignedReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             for status in ("behind", "diverged", "ahead"):
-                def download(url, target, limit):
+                def download(url, target, limit, **kwargs):
                     target.write_text(json.dumps({"status": status, "merge_base_commit": {"sha": REV}}))
                 with patch.object(pull, "download", side_effect=download):
                     if status == "ahead":
@@ -150,9 +208,11 @@ class SignedReleaseTests(unittest.TestCase):
             archive.write_bytes(bundle)
             doc.write_text(json.dumps(protocol.descriptor(TAG, REV, protocol.sha256(archive))))
             self.sign(doc, sig)
-            def download(url, target, limit):
-                target.write_bytes((source / url.rsplit("/", 1)[-1]).read_bytes())
-            with patch.object(pull, "discover", return_value=TAG), patch.object(pull, "download", side_effect=download), patch.object(pull.subprocess, "run", wraps=subprocess.run) as run:
+            def download(url, target, limit, **kwargs):
+                name = next(name for name, asset_id in ASSET_IDS.items() if url == pull.ASSET_API + str(asset_id))
+                self.assertEqual(kwargs, {"stage": name, "binary": True})
+                target.write_bytes((source / name).read_bytes())
+            with patch.object(pull, "discover", return_value=(TAG, ASSET_IDS)), patch.object(pull, "download", side_effect=download), patch.object(pull.subprocess, "run", wraps=subprocess.run) as run:
                 # Signature uses the same subprocess module. Keep real openssl,
                 # intercept only controller calls, including preflight.
                 real_run = run._mock_wraps
