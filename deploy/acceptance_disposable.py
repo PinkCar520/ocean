@@ -53,7 +53,7 @@ def install(repo, baseline):
     require(os.geteuid() == 0 and os.environ.get("GITHUB_ACTIONS") == "true" and
             os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "disposable GitHub-hosted runner required")
     require(not ROOT.exists() and not output(["docker", "ps", "-aq"]), "refusing nonempty host")
-    require(output(["git", "-C", str(baseline), "rev-parse", "HEAD"]) == BASELINE, "wrong baseline checkout")
+    require(output(["git", "-c", "safe.directory=" + str(baseline), "-C", str(baseline), "rev-parse", "HEAD"]) == BASELINE, "wrong baseline checkout")
     os.umask(0o077)
     for name in ("scripts", "config", "secrets", "versions", "backups"):
         (ROOT / name).mkdir(parents=True)
