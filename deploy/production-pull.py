@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
-from release_protocol import ASSETS, MAX_ARCHIVE, REPOSITORY, ProtocolError, require, sequence, select_release, verify_bundle
+from release_protocol import ASSETS, MAX_ARCHIVE, REPOSITORY, REVISION, ProtocolError, require, sequence, select_release, verify_bundle
 
 ROOT = Path("/opt/ocean")
 API = "https://api.github.com/repos/" + REPOSITORY + "/releases"
@@ -42,6 +42,17 @@ def discover(directory):
     download(API + "?per_page=100", path, 4 * 1024 * 1024)
     return select_release(json.loads(path.read_text()))
 
+def verify_forward_revision(directory, previous, candidate):
+    require(isinstance(previous, str) and REVISION.fullmatch(previous), "invalid adopted revision")
+    if previous == candidate:
+        return
+    path = directory / "comparison.json"
+    download("https://api.github.com/repos/" + REPOSITORY + "/compare/" + previous + "..." + candidate,
+             path, 8 * 1024 * 1024)
+    result = json.loads(path.read_text())
+    require(result.get("status") == "ahead" and result.get("merge_base_commit", {}).get("sha") == previous,
+            "candidate is not a descendant of the adopted revision")
+
 def status(phase, tag=None, revision=None):
     data = {"status": phase, "tag": tag, "revision": revision,
             "updated_at": datetime.now(timezone.utc).isoformat()}
@@ -74,6 +85,8 @@ def poll(check_only=False):
             download(DOWNLOAD + tag + "/" + name, directory / name, limit)
         doc = verify_bundle(*(directory / name for name in ASSETS), key, tag)
         revision = doc["revision"]
+        previous = json.loads((config / "current-release.json").read_text())["revision"]
+        verify_forward_revision(directory, previous, revision)
         # Validate archive contents and manifest binding before advancing the attempt ledger.
         with (directory / ASSETS[2]).open("rb") as stream:
             result = subprocess.run([sys.executable, str(ROOT / "scripts/production-release.py"),

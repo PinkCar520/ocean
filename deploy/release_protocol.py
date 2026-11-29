@@ -60,6 +60,7 @@ def select_release(releases):
     require(isinstance(releases, list), "invalid GitHub releases response")
     candidates = []
     for release in releases:
+        require(isinstance(release, dict), "invalid release record")
         if release.get("draft") or release.get("prerelease"):
             continue
         tag = release.get("tag_name")

@@ -18,7 +18,10 @@ def package(output, signing_key):
     archive = output / "ocean-production.tar.gz"
     with tarfile.open(archive, "w:gz") as stream:
         for path in ("ocean-release.json", "docker-compose.prod.yml", "agents/skills"):
-            stream.add(path, arcname=path)
+            def regular_only(info):
+                require(info.isfile() or info.isdir(), "release archive contains unsupported file type")
+                return info
+            stream.add(path, arcname=path, filter=regular_only)
     require(archive.stat().st_size <= MAX_ARCHIVE, "oversized production bundle")
     document = output / "ocean-production.json"
     document.write_text(json.dumps(descriptor(tag, revision, sha256(archive)), sort_keys=True) + "\n")
