@@ -69,3 +69,17 @@ test('TCR region selection uses a validated registry for every authenticated job
  assert.ok(bench.includes('network-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT'));
  assert.ok(bench.includes('timeout --kill-after=10s 600s docker push'));
 });
+
+test('production promotion is gated, signed and does not connect to the host', () => {
+ const deploy = read('.github/workflows/deploy.yml');
+ const job = deploy.split('  promote-production:')[1];
+ assert.match(job, /needs: \[verify-publication\]/);
+ assert.ok(job.includes("github.ref == 'refs/heads/main' && vars.OCEAN_CD_ENABLED == 'true'"));
+ assert.match(job, /environment: production/);
+ assert.match(job, /contents: write/);
+ assert.match(job, /package-production-release\.py/);
+ assert.match(job, /gh release create .*--draft --latest=false/);
+ assert.match(job, /gh release edit .*--draft=false --latest=false/);
+ assert.doesNotMatch(job, /OCEAN_DEPLOY_SSH_KEY|ssh -T|runs-on: self-hosted/);
+ assert.match(read('deploy/ocean-production-pull.timer'), /OnUnitInactiveSec=5min/);
+});

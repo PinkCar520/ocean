@@ -295,3 +295,42 @@ jobs:
           path: ocean-release.json
           if-no-files-found: error
           retention-days: 30
+
+  promote-production:
+    name: Publish signed production release
+    needs: [verify-publication]
+    if: github.ref == 'refs/heads/main' && vars.OCEAN_CD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ocean-release-${{ github.sha }}
+          path: .
+      - name: Package and sign verified release
+        env:
+          SIGNING_KEY: ${{ secrets.OCEAN_RELEASE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$GITHUB_SHA" ]]
+          [[ -n "$SIGNING_KEY" ]]
+          umask 077
+          temp=$(mktemp -d)
+          trap 'rm -rf "$temp"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$temp/signing.pem"
+          unset SIGNING_KEY
+          python3 deploy/package-production-release.py "$temp" "$temp/signing.pem"
+          tag="ocean-prod-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          [[ "$(git ls-remote --tags origin "refs/tags/$tag")" == "" ]]
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --latest=false \
+            --title "Ocean production $GITHUB_SHA" --notes "Verified production publication: $GITHUB_RUN_ID" \
+            "$temp/ocean-production.json" "$temp/ocean-production.sig" "$temp/ocean-production.tar.gz"
+          gh release edit "$tag" --draft=false --latest=false
+          echo "Signed desired state: $tag (not a deployment result)" >> "$GITHUB_STEP_SUMMARY"
