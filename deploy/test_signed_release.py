@@ -165,6 +165,30 @@ class SignedReleaseTests(unittest.TestCase):
                     pull.download(pull.API, target, 8192, stage="release-list")
                 self.assertNotIn(token, str(error.exception) + logs.getvalue())
 
+    def test_bearer_token_accepts_opaque_variable_length_credentials(self):
+        # Synthetic examples only, including a JWT-shaped token well over the old cap.
+        valid = ["ghs_legacy_123", "ghs_123_eyJhbGciOiJSUzI1NiJ9." + "a" * 640 + ".signature",
+                 "opaque._~+/-==", "x" * 4096]
+        invalid = ["bad\rheader", "bad\nheader", "bad\r\nX-Test: yes", "bad\tvalue",
+                   "bad value", "bad\x00value", "badé", "bad=value", "=padding", "bad:header"]
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "asset"
+            for token in valid:
+                def command(args, **kwargs):
+                    self.assertNotIn(token, args)
+                    self.assertEqual(kwargs["input"], ("Authorization: Bearer " + token + "\n").encode("ascii"))
+                    target.write_bytes(b"valid")
+                    return subprocess.CompletedProcess(args, 0, stdout=b"200", stderr=b"")
+                with self.subTest(length=len(token)), patch.dict(os.environ, {"OCEAN_RELEASE_API_TOKEN": token}), patch.object(pull.subprocess, "run", side_effect=command) as run:
+                    pull.download(pull.API + "?per_page=100", target, 8192, stage="release-list")
+                    run.assert_called_once()
+            for token in invalid:
+                # NUL cannot be inserted in a real process environment; mock getenv.
+                with self.subTest(invalid=repr(token)), patch.object(pull.os.environ, "get", return_value=token), patch.object(pull.subprocess, "run") as run:
+                    with self.assertRaisesRegex(protocol.ProtocolError, "invalid release API token"):
+                        pull.download(pull.API + "?per_page=100", target, 8192, stage="release-list")
+                    run.assert_not_called()
+
     def test_default_api_download_is_anonymous(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"OCEAN_RELEASE_API_TOKEN": ""}):
             target = Path(directory) / "asset"

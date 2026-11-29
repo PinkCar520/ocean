@@ -30,6 +30,12 @@ jobs:
           ref: 29d4d08f934db47fe6458459b335c150b2e1666e
           path: .cd-baseline
           persist-credentials: false
+      - name: Verify real GitHub API authentication before image pulls
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PUBLIC_KEY_B64: ${{ inputs.public_key_b64 }}
+          OCEAN_ACCEPTANCE_GITHUB_TOKEN: ${{ github.token }}
+        run: python3 deploy/acceptance_disposable.py --api-preflight
       - name: Verify disposable host and log in to TCR for pull only
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}

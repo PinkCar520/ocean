@@ -155,6 +155,35 @@ def failure_fixture(cd, revision, version, images):
     check_marker("ocean")
     print("PASS: actual unhealthy candidate rejected; prior application restored with persistent data intact", flush=True)
 
+def api_preflight():
+    # Use the exact production download functions and real Actions credential,
+    # before TCR login or any image pulls. No Docker or deployment state required.
+    require(os.environ.get("GITHUB_ACTIONS") == "true" and
+            os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "disposable GitHub-hosted runner required")
+    token = os.environ.pop("OCEAN_ACCEPTANCE_GITHUB_TOKEN", "")
+    require(token, "missing short-lived GitHub Actions API token")
+    spec = importlib.util.spec_from_file_location("production_pull", Path(__file__).with_name("production-pull.py"))
+    pull = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pull)
+    require("OCEAN_RELEASE_API_TOKEN" not in os.environ, "unexpected inherited API credential")
+    def authenticated(action, *args):
+        os.environ["OCEAN_RELEASE_API_TOKEN"] = token
+        try:
+            return action(*args)
+        finally:
+            os.environ.pop("OCEAN_RELEASE_API_TOKEN", None)
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        key = directory / "release-signing.pub.pem"
+        key.write_bytes(base64.b64decode(os.environ["PUBLIC_KEY_B64"], validate=True))
+        selected = authenticated(pull.discover, directory)
+        require(selected is not None, "no published production release")
+        tag, ids = selected
+        authenticated(pull.download_assets, directory, ids)
+        doc = verify_bundle(*(directory / name for name in ASSETS), key, tag)
+        authenticated(pull.verify_forward_revision, directory, BASELINE, doc["revision"])
+    print("PASS: real Actions API authentication, all signed assets and ancestry verified before image pulls: " + tag, flush=True)
+
 def main():
     repo, baseline = map(Path, sys.argv[1:])
     # Scope the ephemeral read-only token to poller subprocesses. Do not pass
@@ -193,4 +222,7 @@ def main():
     print("PASS: signed update, real database restore, unhealthy-candidate rollback and replay protection", flush=True)
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--api-preflight"]:
+        api_preflight()
+    else:
+        main()

@@ -49,7 +49,9 @@ def download(url, target, limit, *, stage, binary=False):
     token = os.environ.get("OCEAN_RELEASE_API_TOKEN", "")
     auth = {}
     if token:
-        require(re.fullmatch(r"[A-Za-z0-9_-]{1,512}", token), "invalid release API token")
+        # RFC 6750 section 2.1 b64token: opaque, variable length, optional
+        # trailing padding. Never assume a particular GitHub token encoding.
+        require(re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token), "invalid release API token")
         require(url.startswith(REPO_API + "/"), "authenticated request outside repository API")
         # curl strips Authorization when following a redirect to another origin;
         # do not use --location-trusted.
@@ -80,6 +82,11 @@ def discover(directory):
     path = directory / "releases.json"
     download(API + "?per_page=100", path, 4 * 1024 * 1024, stage="release-list")
     return select_release(json.loads(path.read_text()))
+
+def download_assets(directory, asset_ids):
+    for name, limit in zip(ASSETS, (8192, 8192, MAX_ARCHIVE)):
+        download(ASSET_API + str(asset_ids[name]), directory / name, limit,
+                 stage=name, binary=True)
 
 def verify_forward_revision(directory, previous, candidate):
     require(isinstance(previous, str) and REVISION.fullmatch(previous), "invalid adopted revision")
@@ -121,9 +128,7 @@ def poll(check_only=False):
         if not check_sequence(tag, last):
             print("No new production release", flush=True)
             return
-        for name, limit in zip(ASSETS, (8192, 8192, MAX_ARCHIVE)):
-            download(ASSET_API + str(asset_ids[name]), directory / name, limit,
-                     stage=name, binary=True)
+        download_assets(directory, asset_ids)
         doc = verify_bundle(*(directory / name for name in ASSETS), key, tag)
         revision = doc["revision"]
         previous = json.loads((config / "current-release.json").read_text())["revision"]

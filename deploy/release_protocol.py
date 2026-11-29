@@ -1,6 +1,7 @@
 """Versioned signed production release protocol shared by publisher and pull client."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -45,7 +46,8 @@ def parse_descriptor(raw, expected_tag):
 
 def verify_signature(public_key, document, signature):
     result = subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(public_key),
-                             "-signature", str(signature), str(document)], capture_output=True, timeout=15)
+                             "-signature", str(signature), str(document)], capture_output=True, timeout=15,
+                            env={k: v for k, v in os.environ.items() if k != "OCEAN_RELEASE_API_TOKEN"})
     require(result.returncode == 0, "production release signature rejected")
 
 def verify_bundle(document, signature, bundle, public_key, expected_tag):
