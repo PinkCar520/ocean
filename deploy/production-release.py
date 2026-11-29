@@ -140,11 +140,15 @@ def config(project, version, images):
     cfg = json.loads(compose(project, version, "config", "--format", "json"))
     services = cfg["services"]
     require(set(services) == ALL_SERVICES, "unexpected Compose service topology")
+    require(all(not svc.get("build") for svc in services.values()), "production must not build images")
     require(all(services[s].get("image") == image for s, image in expected_images(images).items()), "Compose image mismatch")
     for service in ("postgres", "redis", "inference", "worker", "migrate"):
         require(not services[service].get("ports"), "unexpected internal service port")
-    for service in ("web", "gateway"):
-        require(all(p.get("host_ip") == "127.0.0.1" for p in services[service].get("ports", [])), "non-loopback application port")
+    for service, published in (("web", "8081"), ("gateway", "3000")):
+        ports = services[service].get("ports", [])
+        require(len(ports) == 1 and ports[0].get("host_ip") == "127.0.0.1"
+                and str(ports[0].get("published")) == published and str(ports[0].get("target")) == "3000"
+                and ports[0].get("protocol", "tcp") == "tcp", "unexpected application port")
     # Compare durable storage names across releases; never silently create a fresh database.
     volumes = {}
     for service in ("postgres", "redis", "gateway"):
@@ -158,11 +162,16 @@ def inspect_container(container):
     return json.loads(run(["docker", "inspect", "--format", '{"image":{{json .Config.Image}},"status":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}"none"{{end}},"exit":{{json .State.ExitCode}},"project":{{json (index .Config.Labels "com.docker.compose.project")}}}', container]))
 
 def verify(project, version, images):
+    expected_volumes = config(project, version, images)
     for service, image in expected_images(images).items():
         ids = compose(project, version, "ps", "-a", "-q", service).splitlines()
         require(len(ids) == 1, "expected one container for " + service)
         info = inspect_container(ids[0])
         require(info["image"] == image and info["project"] == project, "running image/project mismatch: " + service)
+        if service in expected_volumes:
+            mounts = json.loads(run(["docker", "inspect", "--format", "{{json .Mounts}}", ids[0]]))
+            actual = sorted((m["Destination"], m["Name"]) for m in mounts if m["Type"] == "volume")
+            require(actual == expected_volumes[service], "running volume mismatch: " + service)
         if service == "migrate":
             require(info["status"] == "exited" and info["exit"] == 0, "migration did not exit successfully")
         else:
@@ -197,7 +206,7 @@ def backup(project, previous, revision):
         temporary.unlink(missing_ok=True)
 
 def up(project, version):
-    compose(project, version, "up", "-d", "--wait", "--wait-timeout", "240", timeout=360)
+    compose(project, version, "up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "240", timeout=360)
 
 def state_path():
     return ROOT / "config/current-release.json"

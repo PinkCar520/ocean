@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import shutil
 from pathlib import Path
 import tarfile
 import tempfile
@@ -16,10 +17,10 @@ PREFIX = "hkccr.ccs.tencentyun.com/ocean-app"
 IMAGES = {s: PREFIX + "/ocean-" + s + "@sha256:" + "b" * 64 for s in cd.SERVICES}
 MANIFEST = {"revision": REV, "tag": REV[:12], "images": IMAGES}
 
-def archive(extra=None):
+def archive(extra=None, manifest=MANIFEST):
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz") as t:
-        for name, value in {"ocean-release.json": json.dumps(MANIFEST), "docker-compose.prod.yml": "services: {}", "agents/skills/test/SKILL.md": "skill"}.items():
+        for name, value in {"ocean-release.json": json.dumps(manifest), "docker-compose.prod.yml": "services: {}", "agents/skills/test/SKILL.md": "skill"}.items():
             info = tarfile.TarInfo(name)
             raw = value.encode()
             info.size = len(raw)
@@ -85,6 +86,100 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(cd.ReleaseError):
                 cd.deploy(io.BytesIO())
             run.assert_not_called()
+
+    def test_actual_compose_layout_is_stable_across_versions(self):
+        # Compose configuration only; no containers or Docker volumes created.
+        with tempfile.TemporaryDirectory() as directory, patch.object(cd, "ROOT", Path(directory)):
+            root = Path(directory)
+            (root / "config").mkdir()
+            (root / "secrets").mkdir()
+            (root / "config/production.env").write_text(cd.release_env(IMAGES, PREFIX))
+            (root / "secrets/compose.env").write_text("DATABASE_URL=postgresql://ocean:dummy@postgres:5432/ocean\nPOSTGRES_PASSWORD=dummy\n")
+            for service in ("gateway", "worker", "inference"):
+                (root / "secrets" / (service + ".env")).touch()
+            layouts = []
+            for rev in ("a" * 40, "c" * 40):
+                version = root / "versions" / rev
+                version.mkdir(parents=True)
+                (version / "agents/skills").mkdir(parents=True)
+                (version / "secrets").symlink_to(root / "secrets")
+                shutil.copyfile(Path(__file__).resolve().parent.parent / "docker-compose.prod.yml", version / "docker-compose.prod.yml")
+                (version / "release.env").write_text(cd.release_env(IMAGES, PREFIX))
+                layouts.append(cd.config("existing-project", version, IMAGES))
+            self.assertEqual(layouts[0], layouts[1])
+            self.assertIn(("/var/lib/postgresql/data", "existing-project_ocean_postgres_data"), layouts[0]["postgres"])
+
+    def scenario(self, *, compatible, fail_update=False, fail_backup=False, fail_rollback=False):
+        new_revision = "c" * 40
+        new_images = dict(IMAGES, gateway=PREFIX + "/ocean-gateway@sha256:" + "d" * 64)
+        manifest = dict(MANIFEST, revision=new_revision, tag=new_revision[:12], images=new_images)
+        with tempfile.TemporaryDirectory() as directory, patch.object(cd, "ROOT", Path(directory)):
+            root = Path(directory)
+            (root / "config").mkdir()
+            (root / "secrets").mkdir()
+            previous = root / "versions" / REV
+            previous.mkdir(parents=True)
+            (previous / "release.env").write_text(cd.release_env(IMAGES, PREFIX))
+            cd.write_state("existing-project", REV)
+            candidate = root / "versions" / new_revision
+            events = []
+            def verify(project, version, images):
+                events.append(("verify", version.name))
+            def compose(project, version, *args, **kwargs):
+                events.append((args[0], version.name))
+            def backup(*args):
+                events.append(("backup", REV))
+                if fail_backup:
+                    raise cd.ReleaseError("backup failed")
+            def up(project, version):
+                events.append(("up", version.name))
+                if version == candidate and fail_update:
+                    raise cd.ReleaseError("candidate failed")
+                if version == previous and fail_rollback:
+                    raise cd.ReleaseError("rollback failed")
+            with patch.object(cd, "verify", side_effect=verify), patch.object(cd, "compose", side_effect=compose), \
+                 patch.object(cd, "backup", side_effect=backup), patch.object(cd, "up", side_effect=up), \
+                 patch.object(cd, "config", return_value={"postgres": [("data", "existing-project_ocean_postgres_data")]}), \
+                 patch.object(cd, "migration_signature", side_effect=["old", "old" if compatible else "new"]):
+                if fail_update or fail_backup:
+                    with self.assertRaises(cd.ReleaseError):
+                        cd.deploy(archive(manifest=manifest))
+                else:
+                    cd.deploy(archive(manifest=manifest))
+            state = json.loads(cd.state_path().read_text())["revision"]
+            return events, state, cd.pending_path().exists()
+
+    def test_success_updates_pointer_only_after_verify(self):
+        events, state, pending = self.scenario(compatible=True)
+        self.assertEqual(state, "c" * 40)
+        self.assertFalse(pending)
+        self.assertLess(events.index(("backup", REV)), events.index(("up", state)))
+        self.assertEqual(events[-1], ("verify", state))
+
+    def test_failed_compatible_release_rolls_back_but_fails_job(self):
+        events, state, pending = self.scenario(compatible=True, fail_update=True)
+        self.assertEqual(state, REV)
+        self.assertFalse(pending)
+        self.assertEqual(events[-2:], [("up", REV), ("verify", REV)])
+
+    def test_failed_migration_does_not_boot_old_application(self):
+        events, state, pending = self.scenario(compatible=False, fail_update=True)
+        self.assertEqual(state, REV)
+        self.assertTrue(pending)
+        self.assertNotIn(("up", REV), events)
+        self.assertEqual(events[-1], ("stop", "c" * 40))
+
+    def test_failed_backup_does_not_attempt_candidate_even_with_changed_schema(self):
+        events, state, pending = self.scenario(compatible=False, fail_backup=True)
+        self.assertEqual(state, REV)
+        self.assertFalse(pending)
+        self.assertNotIn(("up", "c" * 40), events)
+        self.assertIn(("up", REV), events)
+
+    def test_failed_rollback_retains_pending_marker(self):
+        events, state, pending = self.scenario(compatible=True, fail_update=True, fail_rollback=True)
+        self.assertEqual(state, REV)
+        self.assertTrue(pending)
 
 if __name__ == "__main__":
     unittest.main()

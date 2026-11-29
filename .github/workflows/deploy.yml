@@ -320,6 +320,8 @@ jobs:
           set -euo pipefail
           [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
           [[ -n "$DEPLOY_SSH_KEY" && -n "$DEPLOY_KNOWN_HOSTS" ]]
+          # Never redeploy an older main revision from a retried workflow.
+          [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$GITHUB_SHA" ]]
           jq -e --arg sha "$GITHUB_SHA" '.revision == $sha' ocean-release.json >/dev/null
           ssh_dir=$(mktemp -d)
           trap 'rm -rf "$ssh_dir"' EXIT
