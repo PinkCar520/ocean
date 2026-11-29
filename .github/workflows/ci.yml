@@ -34,6 +34,8 @@ jobs:
         run: pnpm --filter gateway exec prisma generate
       - name: Validate deployment gate
         run: node --test scripts/ci-gate.test.mjs
+      - name: Test production release controller
+        run: python3 -m unittest discover -s deploy -p 'test_*.py' -v
       - name: Validate shell script syntax
         run: find apps scripts -type f -name '*.sh' -print0 | xargs -0 -r -n1 bash -n
       - name: Validate development and production Compose parity

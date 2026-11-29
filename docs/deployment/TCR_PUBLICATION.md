@@ -6,7 +6,7 @@ Both Compose environments declare the same seven services: gateway, worker, web,
 
 Create private TCR Personal repositories ocean-gateway, ocean-web, ocean-inference, ocean-postgres, ocean-redis in the actual Ocean namespace. Set repository variable TCR_NAMESPACE to that namespace and production environment secrets TCR_USERNAME/TCR_PASSWORD to the registry credential able to push/pull the five repositories (Personal Edition uses an account-level Docker credential; CAM API permissions do not provide independent Docker credentials). Keep production restricted to main. Never commit credentials.
 
-On main, the quality gate checks Compose topology, dependencies, pinned upstream sources and the built Inference image's health and embedding HTTP contract (mock provider). Then build three Ocean images and mirror the exact upstream PostgreSQL and Redis manifests. Mirroring fails closed if TCR changes the digest or cannot store the upstream manifest. All five revision tags must resolve to their expected digests before ocean-release.json is uploaded. Docker Hub publication and server deployment remain paused.
+On main, the quality gate checks Compose topology, dependencies, pinned upstream sources and the built Inference image's health and embedding HTTP contract (mock provider). Then build three Ocean images and mirror the exact upstream PostgreSQL and Redis manifests. Mirroring fails closed if TCR changes the digest or cannot store the upstream manifest. All five revision tags must resolve to their expected digests before ocean-release.json is uploaded. Docker Hub publication remains paused. Production deployment is separately opt-in after verified publication; see the CD runbook.
 
 ## Server acceptance (separate)
 
@@ -21,3 +21,8 @@ Upstream mirroring first verifies the revision tag, then checks whether the pinn
 Set repository variable `TCR_REGISTRY` to either `ccr.ccs.tencentyun.com` (default) or `hkccr.ccs.tencentyun.com`. Manual publication may override this choice for a single main-branch run. All authenticated publication jobs and release references use the same validated registry. The existing production Compose configuration is not changed by publication. Keep Guangzhou as the default until Hong Kong push and uncached CVM pull are accepted.
 
 Manually dispatch Hong Kong TCR transfer benchmark on main. It pushes a unique 32 MiB random payload to a non-release network-test tag in the Hong Kong gateway repository, reports elapsed push time and an immutable digest reference for separate CVM pull testing. It does not change Guangzhou, deploy containers, or delete remote tags. The administrator can remove test tags after measurement. The benchmark uses the existing production environment secrets; no new credentials are needed if the account-level login works in both regions. Check public traffic charges before additional pull testing.
+
+
+## Continuous deployment
+
+See [production CD runbook](PRODUCTION_CD.md). The production deploy job is disabled unless OCEAN_CD_ENABLED is explicitly set to true. Publication alone does not change the server.

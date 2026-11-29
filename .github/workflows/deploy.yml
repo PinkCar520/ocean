@@ -295,3 +295,39 @@ jobs:
           path: ocean-release.json
           if-no-files-found: error
           retention-days: 30
+
+  deploy-production:
+    name: Deploy verified release to production
+    needs: [verify-publication]
+    if: github.ref == 'refs/heads/main' && vars.OCEAN_CD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ocean-release-${{ github.sha }}
+          path: .
+      - name: Send verified release to restricted deployment endpoint
+        env:
+          DEPLOY_HOST: ${{ vars.OCEAN_DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.OCEAN_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OCEAN_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+          [[ -n "$DEPLOY_SSH_KEY" && -n "$DEPLOY_KNOWN_HOSTS" ]]
+          jq -e --arg sha "$GITHUB_SHA" '.revision == $sha' ocean-release.json >/dev/null
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          tar -czf - ocean-release.json docker-compose.prod.yml agents/skills |
+            ssh -T -i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+              -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+              -o ClearAllForwardings=yes "ocean-deploy@$DEPLOY_HOST"
