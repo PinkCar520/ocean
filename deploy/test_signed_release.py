@@ -136,6 +136,46 @@ class SignedReleaseTests(unittest.TestCase):
                     self.assertEqual(run.call_count, attempts)
                     self.assertFalse(target.exists())
 
+    def test_optional_api_auth_is_scoped_and_not_in_argv_or_logs(self):
+        token = "ghs_test_only_123"
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "asset"
+            def command(args, **kwargs):
+                self.assertEqual(args[-2], "@-")
+                self.assertIn("--location", args)
+                self.assertNotIn("--location-trusted", args)
+                self.assertNotIn(token, " ".join(args))
+                self.assertNotIn(token, str(kwargs["env"]))
+                self.assertEqual(kwargs["input"], ("Authorization: Bearer " + token + "\n").encode())
+                target.write_bytes(b"valid")
+                return subprocess.CompletedProcess(args, 0, stdout=b"200", stderr=b"")
+            with patch.dict(os.environ, {"OCEAN_RELEASE_API_TOKEN": token}), patch.object(pull.subprocess, "run", side_effect=command) as run:
+                pull.download(pull.ASSET_API + "101", target, 8192, stage="asset", binary=True)
+                self.assertEqual(run.call_count, 1)
+                with self.assertRaisesRegex(protocol.ProtocolError, "outside repository API"):
+                    pull.download("https://example.invalid/file", target, 8192, stage="asset")
+                self.assertEqual(run.call_count, 1)
+            with patch.dict(os.environ, {"OCEAN_RELEASE_API_TOKEN": "bad\nheader"}), patch.object(pull.subprocess, "run") as run:
+                with self.assertRaisesRegex(protocol.ProtocolError, "invalid release API token"):
+                    pull.download(pull.API, target, 8192, stage="release-list")
+                run.assert_not_called()
+            logs = io.StringIO()
+            with patch.dict(os.environ, {"OCEAN_RELEASE_API_TOKEN": token}), patch.object(pull.subprocess, "run", return_value=subprocess.CompletedProcess([], 22, stdout=b"403", stderr=token.encode())), redirect_stderr(logs):
+                with self.assertRaisesRegex(protocol.ProtocolError, "http=403") as error:
+                    pull.download(pull.API, target, 8192, stage="release-list")
+                self.assertNotIn(token, str(error.exception) + logs.getvalue())
+
+    def test_default_api_download_is_anonymous(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"OCEAN_RELEASE_API_TOKEN": ""}):
+            target = Path(directory) / "asset"
+            def command(args, **kwargs):
+                self.assertNotIn("@-", args)
+                self.assertNotIn("input", kwargs)
+                target.write_bytes(b"valid")
+                return subprocess.CompletedProcess(args, 0, stdout=b"200", stderr=b"")
+            with patch.object(pull.subprocess, "run", side_effect=command):
+                pull.download(pull.API, target, 8192, stage="release-list")
+
     def test_replay_and_attempt_order(self):
         self.assertFalse(pull.check_sequence(TAG, (210, 1)))
         self.assertFalse(pull.check_sequence("ocean-prod-209-9", (210, 1)))

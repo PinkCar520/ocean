@@ -157,6 +157,11 @@ def failure_fixture(cd, revision, version, images):
 
 def main():
     repo, baseline = map(Path, sys.argv[1:])
+    # Scope the ephemeral read-only token to poller subprocesses. Do not pass
+    # it to Docker, PostgreSQL, the deployment controller or the fixture signer.
+    token = os.environ.pop("OCEAN_ACCEPTANCE_GITHUB_TOKEN", "")
+    require(token, "missing short-lived GitHub Actions API token")
+    poll_env = dict(os.environ, OCEAN_RELEASE_API_TOKEN=token)
     cd, old_images = install(repo, baseline)
     pg("ocean", "CREATE SCHEMA cd_acceptance; CREATE TABLE cd_acceptance.marker(value text NOT NULL); "
        "INSERT INTO cd_acceptance.marker VALUES ('" + MARKER + "')")
@@ -164,9 +169,9 @@ def main():
     migration_count = pg("ocean", "SELECT count(*) FROM _prisma_migrations")
     before = backup_files()
     poll = [sys.executable, str(ROOT / "scripts/production-pull.py")]
-    run(poll + ["--check"])
+    run(poll + ["--check"], env=poll_env)
     require(not (ROOT / "config/last-attempted-release.json").exists(), "check modified attempt ledger")
-    run(poll)
+    run(poll, env=poll_env)
     state = current()
     revision = state["revision"]
     require(state["project"] == PROJECT and revision != BASELINE, "no actual release update")
@@ -183,7 +188,7 @@ def main():
     print("PASS: real signed update " + status["tag"] + " revision=" + revision, flush=True)
     verify_restore(new_backups.pop(), migration_count)
     failure_fixture(cd, revision, version, images)
-    run(poll)
+    run(poll, env=poll_env)
     require(current() == state, "replay changed current state")
     print("PASS: signed update, real database restore, unhealthy-candidate rollback and replay protection", flush=True)
 

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import random
+import re
 import time
 import sys
 import tempfile
@@ -13,7 +14,8 @@ from datetime import datetime, timezone
 from release_protocol import ASSETS, MAX_ARCHIVE, REPOSITORY, REVISION, ProtocolError, require, sequence, select_release, verify_bundle
 
 ROOT = Path("/opt/ocean")
-API = "https://api.github.com/repos/" + REPOSITORY + "/releases"
+REPO_API = "https://api.github.com/repos/" + REPOSITORY
+API = REPO_API + "/releases"
 ASSET_API = API + "/assets/"
 DOWNLOAD_ATTEMPTS = 3
 TRANSIENT_CURL = {5, 6, 7, 18, 28, 35, 52, 55, 56, 92}
@@ -42,10 +44,21 @@ def download(url, target, limit, *, stage, binary=False):
             "--output", str(target), "--write-out", "%{http_code}",
             "--user-agent", "Ocean-Production-Controller",
             "--header", "Accept: " + ("application/octet-stream" if binary else "application/vnd.github+json"), url]
+    # Optional short-lived acceptance credential. Pass via stdin, never argv,
+    # inherited curl environment, configuration files or diagnostic output.
+    token = os.environ.get("OCEAN_RELEASE_API_TOKEN", "")
+    auth = {}
+    if token:
+        require(re.fullmatch(r"[A-Za-z0-9_-]{1,512}", token), "invalid release API token")
+        require(url.startswith(REPO_API + "/"), "authenticated request outside repository API")
+        # curl strips Authorization when following a redirect to another origin;
+        # do not use --location-trusted.
+        args[-1:-1] = ["--header", "@-"]
+        auth["input"] = ("Authorization: Bearer " + token + "\n").encode("ascii")
     for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
         target.unlink(missing_ok=True)
         try:
-            result = subprocess.run(args, env=ENV, capture_output=True, timeout=32)
+            result = subprocess.run(args, env=ENV, capture_output=True, timeout=32, **auth)
             code = result.returncode
             raw_status = result.stdout
             http = int(raw_status) if len(raw_status) == 3 and raw_status.isdigit() else 0
@@ -73,7 +86,7 @@ def verify_forward_revision(directory, previous, candidate):
     if previous == candidate:
         return
     path = directory / "comparison.json"
-    download("https://api.github.com/repos/" + REPOSITORY + "/compare/" + previous + "..." + candidate,
+    download(REPO_API + "/compare/" + previous + "..." + candidate,
              path, 8 * 1024 * 1024, stage="commit-ancestry")
     result = json.loads(path.read_text())
     require(result.get("status") == "ahead" and result.get("merge_base_commit", {}).get("sha") == previous,

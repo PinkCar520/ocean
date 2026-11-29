@@ -47,7 +47,8 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           BASELINE_ENV_B64: ${{ inputs.baseline_env_b64 }}
           PUBLIC_KEY_B64: ${{ inputs.public_key_b64 }}
-        run: sudo --preserve-env=RUNNER_ENVIRONMENT,GITHUB_ACTIONS,BASELINE_ENV_B64,PUBLIC_KEY_B64 python3 deploy/acceptance_disposable.py "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.cd-baseline"
+          OCEAN_ACCEPTANCE_GITHUB_TOKEN: ${{ github.token }}
+        run: sudo --preserve-env=RUNNER_ENVIRONMENT,GITHUB_ACTIONS,BASELINE_ENV_B64,PUBLIC_KEY_B64,OCEAN_ACCEPTANCE_GITHUB_TOKEN python3 deploy/acceptance_disposable.py "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.cd-baseline"
       - name: Report disposable container status
         if: always()
         run: sudo docker ps -a --format '{{.Names}} {{.Status}}'
