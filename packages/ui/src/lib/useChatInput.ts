@@ -1,3 +1,5 @@
+'use client';
+
 import type { ReasoningEffort } from '@ocean/contracts';
 import type { WorkspaceSnapshot } from '@ocean/contracts';
 import { useState, useCallback, useRef, useEffect } from 'react';
@@ -13,6 +15,7 @@ export interface PendingAttachment {
 }
 
 interface UseChatInputProps {
+  client?: typeof api;
   sendMessage: (message: any, options?: any) => Promise<void>;
   createSession: (
     workspacePath?: string,
@@ -44,7 +47,7 @@ export function useChatInput({
   sessionIdRef,
   setIsLocalThinking,
   userScrolledUpRef,
-  isLoading
+  isLoading, client = api
 }: UseChatInputProps) {
   const [localInput, setLocalInput] = useState('');
   const [selectedSkill, setSelectedSkill] = useState<{ name: string; provider: string; desc?: string; icon?: any } | null>(null);
@@ -107,7 +110,7 @@ export function useChatInput({
       setIsPredicting(true);
       try {
         autocompleteLastReqRef.current = Date.now();
-        const res = await api.post<any>('/api/chat/autocomplete', { prefix: localInput });
+        const res = await client.post<any>('/api/chat/autocomplete', { prefix: localInput });
         if (res && res.completion) {
           setGhostText(res.completion);
         } else {
@@ -121,19 +124,19 @@ export function useChatInput({
     }, 800);
 
     return () => clearTimeout(handler);
-  }, [localInput]);
+  }, [localInput, client]);
 
   const uploadFile = useCallback(async (file: File): Promise<{ name: string; contentType: string; url: string }> => {
     const formData = new FormData();
     formData.append('file', file);
     
-    const data = await api.post<any>('/api/upload', formData);
+    const data = await client.post<any>('/api/upload', formData);
     return { 
       name: file.name, 
       contentType: file.type || 'application/octet-stream', 
       url: data.url 
     };
-  }, []);
+  }, [client]);
 
   const addFiles = useCallback((files: File[]) => {
     const newAtts = files.map(f => ({

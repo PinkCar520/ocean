@@ -1,3 +1,8 @@
+import { SkillController as RegistrySkillController } from '../src/skill-registry/skill.controller';
+import { SkillService } from '../src/skill-registry/skill.service';
+import { SkillImportService } from '../src/skill-registry/skill-import.service';
+import { UserController } from '../src/user/user.controller';
+import { KnowledgeProjectController } from '../src/rag/knowledge-project.controller';
 import { ChatController } from '../src/chat/chat.controller';
 import { ChatService } from '../src/chat/chat.service';
 import { RpcGateway } from '../src/chat/rpc.gateway';
@@ -137,12 +142,16 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    },
   }, outbox, registry, metrics, hooks, core),
    new ToolExecutor(db, registry, outbox, metrics, new AuditService(db), new PermissionService(policyHome), hooks, subagents, service, core), outbox, db, subagents);
-  const module = await Test.createTestingModule({ controllers: [ChatController, SessionController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
+  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
    { provide: ChatService, useValue: new ChatService(new ConfigService({ CHAT_USE_RUN: 'true' }), service) },
    { provide: SpaceService, useValue: spaces },
    { provide: SkillOrchestrator, useValue: {} },
    { provide: SkillLoader, useValue: {} },
-   { provide: RpcGateway, useValue: {} },
+   { provide: RpcGateway, useValue: { isUserOnline: () => false } },
+   { provide: 'PRISMA_CLIENT', useValue: db },
+   { provide: SkillService, useValue: new SkillService(db, spaces, new AuditService(db)) },
+   { provide: SkillImportService, useValue: new SkillImportService(db) },
+   SsoAuthGuard,
    { provide: MCPOAuthService, useValue: oauth },
    { provide: MCPCredentialsService, useValue: new MCPCredentialsService(resolve(policyHome, 'credentials')) },
    { provide: SubagentRunsService, useValue: subagents },
@@ -346,6 +355,95 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(1);
   } finally { worker.stop(); registry.register(echo); }
  }, 15000);
+ (process.env.OCEAN_BROWSER_GATEWAY_TEST === '1' ? it : it.skip)('recovers real persisted approvals through Web and Electron ChatSession', async () => {
+  const echo = registry.get('echo')!;
+  registry.register({ ...echo, requiresApproval: true });
+  const sessions: Record<string, string> = {};
+  const runs: string[] = [];
+  const before = providerContract.requests.length;
+  const credential = jwt.sign({ sub: userId, workId: userId }, { expiresIn: '15m' });
+  try {
+   worker.start();
+   for (const host of ['web', 'desktop']) {
+    const session = await db.session.create({ data: { userId, spaceId, channel: host, title: 'Browser approval fixture' } });
+    const message = await db.message.create({ data: { sessionId: session.id, role: 'user', content: 'Recover persisted approval ' + host } });
+    sessions[host] = session.id;
+    const response = await request(app.getHttpServer()).post('/api/runs').auth(credential, { type: 'bearer' })
+     .send({ space: { id: spaceId, type: 'work' }, input: message.content,
+      metadata: { sessionId: session.id, chatUserMessageId: message.id, modelId: providerModelId } }).expect(201);
+    const runId = response.body.run.id;
+    runs.push(runId);
+    await waitFor(runId, 'waiting_for_approval');
+    expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(0);
+    const pending = await request(app.getHttpServer()).get('/api/chat/sessions/' + session.id + '/pending-interaction')
+     .auth(credential, { type: 'bearer' }).expect(200);
+    expect(pending.body.interaction).toMatchObject({ kind: 'approval', data: { runId, toolName: 'echo' } });
+   }
+   for (const host of ['web', 'desktop']) {
+    const session = await db.session.create({ data: { userId, spaceId, channel: host, title: 'Browser inquiry fixture' } });
+    const message = await db.message.create({ data: { sessionId: session.id, role: 'user', content: 'OCEAN_BROWSER_INQUIRY ' + host } });
+    sessions[host + 'Inquiry'] = session.id;
+    const response = await request(app.getHttpServer()).post('/api/runs').auth(credential, { type: 'bearer' })
+     .send({ space: { id: spaceId, type: 'work' }, input: message.content,
+      metadata: { sessionId: session.id, chatUserMessageId: message.id, modelId: providerModelId } }).expect(201);
+    await waitFor(response.body.run.id, 'waiting_for_input');
+    const pending = await request(app.getHttpServer()).get('/api/chat/sessions/' + session.id + '/pending-interaction')
+     .auth(credential, { type: 'bearer' }).expect(200);
+    expect(pending.body.interaction).toMatchObject({ kind: 'inquiry', data: { runId: response.body.run.id } });
+    const stream = await db.session.create({ data: { userId, spaceId, channel: host, title: 'Browser stream fixture' } });
+    sessions[host + 'Stream'] = stream.id;
+   }
+   // Jest supplies NODE_ENV=test and JEST_WORKER_ID to its children. Browser
+   // development servers must instead use their normal development environment.
+   const browserEnv: NodeJS.ProcessEnv = { ...process.env, OCEAN_GATEWAY_URL: await app.getUrl(),
+    OCEAN_BROWSER_TEST_TOKEN: credential, OCEAN_BROWSER_TEST_SPACE: spaceId,
+    OCEAN_BROWSER_TEST_WEB_SESSION: sessions.web, OCEAN_BROWSER_TEST_DESKTOP_SESSION: sessions.desktop,
+    OCEAN_BROWSER_TEST_SCENARIOS: JSON.stringify(sessions) };
+   delete browserEnv.NODE_ENV;
+   delete browserEnv.JEST_WORKER_ID;
+   const report = (stdout = '', stderr = '') => {
+    process.stdout.write(stdout.replaceAll(credential, '[fixture-token]'));
+    process.stderr.write(stderr.replaceAll(credential, '[fixture-token]'));
+   };
+   try {
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, ['scripts/engineering/browser/run.mjs'], {
+     cwd: resolve(__dirname, '../../..'), env: browserEnv,
+     timeout: 420000, maxBuffer: 16 * 1024 * 1024,
+    });
+    report(stdout, stderr);
+   } catch (error) {
+    const failure = error as Error & { stdout?: string; stderr?: string; code?: string | number; signal?: string; killed?: boolean };
+    report(failure.stdout, failure.stderr);
+    throw new Error('Browser acceptance failed: exit=' + String(failure.code) +
+     ' signal=' + String(failure.signal) + ' killed=' + String(failure.killed));
+   }
+   for (const runId of runs) {
+    await waitFor(runId, 'succeeded');
+    expect(await db.runApproval.findFirstOrThrow({ where: { runId } })).toMatchObject({ status: 'approved', scope: 'once' });
+    expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(1);
+    const events = await new PrismaRuntimeEventStore(db).read(runId);
+    expect(events.map(event => event.type)).toContain('run.completion_verified');
+   }
+   for (const host of ['web', 'desktop']) {
+    for (const kind of ['Inquiry', 'Stream']) {
+     const sessionId = sessions[host + kind];
+     const run = await db.agentRun.findFirstOrThrow({ where: { userId, metadata: { path: ['sessionId'], equals: sessionId } } });
+     await waitFor(run.id, 'succeeded');
+     if (kind === 'Inquiry') {
+      const step = await db.runStep.findFirstOrThrow({ where: { runId: run.id, kind: 'tool_call', checkpoint: { path: ['inquiry'], equals: true } } });
+      expect(step).toMatchObject({ status: 'succeeded', output: { status: 'answered', answers: { 'Choose a color': 'Blue' } } });
+     }
+     expect(await db.message.count({ where: { sessionId, role: 'assistant', content: 'OCEAN_PROVIDER_OK' } })).toBe(1);
+     expect((await new PrismaRuntimeEventStore(db).read(run.id)).map(event => event.type)).toContain('run.completion_verified');
+    }
+   }
+   expect(providerContract.requests.slice(before)).toHaveLength(10);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+  }
+ }, 480000);
+ 
  it('cancels a queued Run and retries it through the persisted queue', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'cancel then retry' }).expect(201);

@@ -1,5 +1,5 @@
 import { TooltipProvider } from "@ocean/ui/components/ui/tooltip";
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   workspaceConfigurationSchema,
   workspaceRecordSchema,
@@ -14,7 +14,7 @@ import {
   Cpu,
   Menu,
 } from 'lucide-react';
-import { ChatSession } from '@ocean/ui/components/ChatSession';
+import { ChatSession, useIdentityChatHost, resolveDesktopApiInput, redirectUnauthorized } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
 import { resolvePreferredLanguage } from '@ocean/ui/lib/i18n';
 import { SettingsDialog } from '@ocean/ui/components/Settings/SettingsDialog';
@@ -34,6 +34,7 @@ import { SkillManager } from '@ocean/ui/components/SkillManager';
 import { WorkProjection } from '@ocean/ui/components/WorkProjection';
 
 import { WorkspaceProvider, useWorkspace } from '@ocean/ui/contexts/WorkspaceContext';
+
 
 declare const __OCEAN_WEB_URL__: string
 
@@ -64,17 +65,21 @@ function toWorkspaceSnapshot(workspace: WorkspaceRecord): WorkspaceSnapshot {
   };
 }
 
+const isCurrentDesktopToken = (token: string | null) => localStorage.getItem('ocean_auth_token') === token;
+
 function AppContent() {
   const { id: sessionIdFromUrl } = useParams<{ id?: string }>();
   
   // ── Global Authentication & Identity State ──
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('ocean_auth_token'));
   const [user, setUser] = useState<any>(null);
+  const desktopChatHost = useIdentityChatHost(token, token, resolveDesktopApiInput, redirectUnauthorized, isCurrentDesktopToken);
 
   return (
     <TooltipProvider delayDuration={0}>
-      <WorkspaceProvider token={token}>
+      <WorkspaceProvider key={token ?? 'signed-out'} token={token} client={desktopChatHost.transport.api}>
         <AppInternal key={token ?? "signed-out"}
+          desktopChatHost={desktopChatHost}
           token={token} 
         setToken={setToken} 
         user={user} 
@@ -86,7 +91,8 @@ function AppContent() {
   );
 }
 
-function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl }: any) {
+function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktopChatHost }: any) {
+
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
@@ -303,6 +309,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl }: any) 
     onStreamFinished,
     refreshConversations,
   } = useConversations({
+    client: desktopChatHost.transport.api,
     token,
     sessionId: sessionIdFromUrl ?? null,
     navigate,
@@ -476,21 +483,6 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl }: any) 
     if (token) fetchModels();
   }, [token, user?.preferences?.defaultModel]);
 
-  const [, setProjects] = useState<any[]>([]);
-
-  // 动态获取项目列表（供全局命令菜单使用）
-  useEffect(() => {
-    const fetchProjects = async () => {
-      try {
-        const res = await api.get<any>('/api/knowledge-projects');
-        if (res.success) setProjects(res.data);
-      } catch (err) {
-        console.error('Failed to fetch projects for command menu:', err);
-      }
-    };
-    if (token) fetchProjects();
-  }, [token, activeTab]);
-
   if (!token) {
     return (
       <>
@@ -509,6 +501,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl }: any) 
       <Toaster />
       {/* 1. 侧边栏 (Fixed App Shell) */}
       <Sidebar
+        resourceClient={desktopChatHost.transport.api}
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
         isCollapsed={isSidebarCollapsed}
@@ -561,6 +554,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl }: any) 
           {activeTab === 'chat' || !activeTab ? (
             <div className="flex-1 flex flex-col relative overflow-hidden">
               <ChatSession
+                host={desktopChatHost}
                 navigation={{
                   navigate,
                   pathname: location.pathname,
@@ -608,7 +602,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl }: any) 
           ) : activeTab === 'workflows' ? (
             <WorkProjection token={token} />
           ) : activeTab === 'library' ? (
-            <SkillLibrary token={token} onMainTabChange={setActiveTab} />
+            <SkillLibrary resourceClient={desktopChatHost.transport.api} token={token} onMainTabChange={setActiveTab} />
           ) : activeTab === 'skill_studio' ? (
             <SkillManager token={token} onMainTabChange={setActiveTab} user={user} />
           ) : activeTab === 'projects' ? (
