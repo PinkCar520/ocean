@@ -26,3 +26,5 @@ Manually dispatch Hong Kong TCR transfer benchmark on main. It pushes a unique 3
 ## Continuous deployment
 
 See [production CD runbook](PRODUCTION_CD.md). The signed production promotion job is disabled unless OCEAN_CD_ENABLED is explicitly set to true. Server reconciliation is separately enabled by its operator. Publication alone does not change the server.
+
+All credential-only jobs use `environment: { name: production, deployment: false }` (mapping syntax in the workflows). This preserves protected Environment credential access without generating misleading production deployment history. Publication and benchmark results remain in Actions; actual production status is server-local until status reporting is implemented.

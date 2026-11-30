@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 test('all image publishing jobs require the same reusable quality gate', () => {
  const deploy = read('.github/workflows/deploy.yml');
@@ -24,7 +24,7 @@ test('TCR publication is main-only, quality-gated and does not run on a producti
  assert.match(deploy, /push:\s*\n\s+branches:\s*\n\s+- main\s*\n\s+workflow_dispatch:/);
  for (const name of ['build-and-push-gateway', 'build-and-push-web', 'build-and-push-inference', 'mirror-upstream']) {
   const job = deploy.split(`  ${name}:`)[1].split(/\n  [\w-]+:/)[0];
-  assert.match(job, /environment: production/);
+  assert.match(job, /\n    environment:\n      name: production\n      deployment: false\n/);
   assert.ok(job.includes("registry: ${{ needs.prep.outputs.registry }}"));
   assert.match(job, /secrets\.TCR_USERNAME/);
   assert.match(job, /secrets\.TCR_PASSWORD/);
@@ -65,7 +65,7 @@ test('TCR region selection uses a validated registry for every authenticated job
  assert.ok(deploy.includes('image_prefix=$registry/$TCR_NAMESPACE'));
  const bench = read('.github/workflows/tcr-benchmark.yml');
  assert.ok(bench.includes("if: github.ref == 'refs/heads/main'"));
- assert.ok(bench.includes('environment: production'));
+ assert.match(bench, /\n    environment:\n      name: production\n      deployment: false\n/);
  assert.ok(bench.includes('network-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT'));
  assert.ok(bench.includes('timeout --kill-after=10s 600s docker push'));
 });
@@ -75,11 +75,37 @@ test('production promotion is gated, signed and does not connect to the host', (
  const job = deploy.split('  promote-production:')[1];
  assert.match(job, /needs: \[verify-publication\]/);
  assert.ok(job.includes("github.ref == 'refs/heads/main' && vars.OCEAN_CD_ENABLED == 'true'"));
- assert.match(job, /environment: production/);
+ assert.match(job, /\n    environment:\n      name: production\n      deployment: false\n/);
  assert.match(job, /contents: write/);
  assert.match(job, /package-production-release\.py/);
  assert.match(job, /gh release create .*--draft --latest=false/);
  assert.match(job, /gh release edit .*--draft=false --latest=false/);
  assert.doesNotMatch(job, /OCEAN_DEPLOY_SSH_KEY|ssh -T|runs-on: self-hosted/);
  assert.match(read('deploy/ocean-production-pull.timer'), /OnUnitInactiveSec=5min/);
+});
+
+test('credential-only workflow jobs retain production environment without creating deployment records', () => {
+ const expected = {
+  'deploy.yml': ['build-and-push-gateway', 'build-and-push-web', 'build-and-push-inference', 'mirror-upstream', 'verify-publication', 'promote-production'],
+  'production-cd-acceptance.yml': ['acceptance'],
+  'tcr-benchmark.yml': ['benchmark'],
+ };
+ for (const file of readdirSync(new URL('../.github/workflows/', import.meta.url)).filter(name => /\.ya?ml$/.test(name))) {
+  const source = read('.github/workflows/' + file);
+  // Enforce the canonical mapping on every job-level environment reference.
+  // Production deployment records must come from actual host reporting, not Actions jobs.
+  const blocks = [...source.matchAll(/^    environment:[^\n]*(?:\n {6,}[^\n]*)*/gm)].map(match => match[0]);
+  for (const block of blocks) {
+   assert.equal(block, '    environment:\n      name: production\n      deployment: false', file + ': noncanonical environment reference');
+  }
+  const jobs = expected[file] ?? [];
+  assert.equal(blocks.length, jobs.length, file + ': unexpected environment job count');
+  for (const name of jobs) {
+   const start = source.indexOf('\n  ' + name + ':\n');
+   assert.ok(start >= 0, file + ': missing ' + name);
+   const job = source.slice(start + name.length + 4).split(/\n  [\w-]+:/)[0];
+   assert.match(job, /\n    environment:\n      name: production\n      deployment: false\n/);
+   assert.ok(job.includes("github.ref == 'refs/heads/main'"), file + ': missing main-only guard for ' + name);
+  }
+ }
 });
