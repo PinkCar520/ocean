@@ -346,6 +346,53 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(1);
   } finally { worker.stop(); registry.register(echo); }
  }, 15000);
+ (process.env.OCEAN_BROWSER_GATEWAY_TEST === '1' ? it : it.skip)('recovers real persisted approvals through Web and Electron ChatSession', async () => {
+  const echo = registry.get('echo')!;
+  registry.register({ ...echo, requiresApproval: true });
+  const sessions: Record<string, string> = {};
+  const runs: string[] = [];
+  const before = providerContract.requests.length;
+  const credential = jwt.sign({ sub: userId, workId: userId }, { expiresIn: '15m' });
+  try {
+   worker.start();
+   for (const host of ['web', 'desktop']) {
+    const session = await db.session.create({ data: { userId, spaceId, channel: host, title: 'Browser approval fixture' } });
+    const message = await db.message.create({ data: { sessionId: session.id, role: 'user', content: 'Recover persisted approval ' + host } });
+    sessions[host] = session.id;
+    const response = await request(app.getHttpServer()).post('/api/runs').auth(credential, { type: 'bearer' })
+     .send({ space: { id: spaceId, type: 'work' }, input: message.content,
+      metadata: { sessionId: session.id, chatUserMessageId: message.id, modelId: providerModelId } }).expect(201);
+    const runId = response.body.run.id;
+    runs.push(runId);
+    await waitFor(runId, 'waiting_for_approval');
+    expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(0);
+    const pending = await request(app.getHttpServer()).get('/api/chat/sessions/' + session.id + '/pending-interaction')
+     .auth(credential, { type: 'bearer' }).expect(200);
+    expect(pending.body.interaction).toMatchObject({ kind: 'approval', data: { runId, toolName: 'echo' } });
+   }
+   const { stdout, stderr } = await promisify(execFile)(process.execPath, ['scripts/engineering/browser/run.mjs'], {
+    cwd: resolve(__dirname, '../../..'),
+    env: { ...process.env, OCEAN_GATEWAY_URL: await app.getUrl(),
+     OCEAN_BROWSER_TEST_TOKEN: credential, OCEAN_BROWSER_TEST_SPACE: spaceId,
+     OCEAN_BROWSER_TEST_WEB_SESSION: sessions.web, OCEAN_BROWSER_TEST_DESKTOP_SESSION: sessions.desktop },
+    timeout: 420000, maxBuffer: 16 * 1024 * 1024,
+   });
+   process.stdout.write(stdout);
+   process.stderr.write(stderr);
+   for (const runId of runs) {
+    await waitFor(runId, 'succeeded');
+    expect(await db.runApproval.findFirstOrThrow({ where: { runId } })).toMatchObject({ status: 'approved', scope: 'once' });
+    expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(1);
+    const events = await new PrismaRuntimeEventStore(db).read(runId);
+    expect(events.map(event => event.type)).toContain('run.completion_verified');
+   }
+   expect(providerContract.requests.slice(before)).toHaveLength(4);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+  }
+ }, 480000);
+ 
  it('cancels a queued Run and retries it through the persisted queue', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'cancel then retry' }).expect(201);
