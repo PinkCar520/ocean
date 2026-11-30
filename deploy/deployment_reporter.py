@@ -53,7 +53,7 @@ def sync(config, client):
                 try:
                     entry["id"] = client.create(tag, revision)
                 except ApiError as error:
-                    if 400 <= error.status < 500 and error.status not in {408, 409}:
+                    if error.status in {400, 401, 403, 404, 422, 429}:
                         entry["create_pending"] = False
                         save()
                     raise
@@ -75,7 +75,7 @@ def sync(config, client):
             try:
                 client.set_status(target, status, description)
             except ApiError as error:
-                if 400 <= error.status < 500 and error.status not in {408, 409}:
+                if error.status in {400, 401, 403, 404, 422, 429}:
                     entry["pending_status"] = None
                     save()
                 raise
