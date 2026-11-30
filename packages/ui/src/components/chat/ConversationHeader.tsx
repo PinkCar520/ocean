@@ -316,11 +316,11 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
           </DropdownMenuTrigger>
           <TooltipContent variant="inverse" side="bottom" className="z-[10000]">{shareLabel}</TooltipContent>
         </Tooltip>
-        <DropdownMenuContent align="end" sideOffset={10} collisionPadding={12} className="titlebar-no-drag pointer-events-auto z-[9999] w-[27rem] max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto border-border bg-card p-0 text-foreground">
-          <div className="space-y-1.5 px-5 pt-5">
+        <DropdownMenuContent align="end" sideOffset={6} collisionPadding={12} className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag pointer-events-auto z-[9999] w-[27rem] max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto p-0 text-foreground`}>
+          <div className="space-y-1 px-4 pt-4">
             <div className="flex items-center justify-between gap-3">
-              <p className="text-base font-semibold">{shareLabel}</p>
-              <DropdownMenuItem asChild className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md p-0 text-muted-foreground hover:bg-muted [&>svg]:size-5">
+              <p className="text-[15px] font-bold leading-snug">{shareLabel}</p>
+              <DropdownMenuItem asChild className={`${CHAT_OVERLAY_ROW} grid size-7 shrink-0 cursor-pointer place-items-center p-0 text-muted-foreground focus:text-foreground [&>svg]:size-4`}>
                 <button type="button" aria-label={t('chat.header.closeShare')} title={t('chat.header.closeShare')}>
                   <X size={20} />
                 </button>
