@@ -4,9 +4,10 @@ import type { ReasoningEffort } from '@ocean/contracts';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { useRef, useEffect, useMemo, useState, useCallback } from 'react';
-import { authFetch } from './api-client';
+import { browserChatTransport, type ChatTransport } from './chat-host';
 import { getActivePath, getLatestDescendant } from './message-tree';
 interface UseChatSessionProps {
+  transport?: ChatTransport;
   sessionId: string | null;
   initialMessages: any[];
   token: string | null;
@@ -28,7 +29,7 @@ export function useChatSession({
   isSearchMode,
   isKnowledgeMode,
   onStreamFinished,
-  spaceId
+  spaceId, transport: hostTransport = browserChatTransport
 }: UseChatSessionProps) {
   const initializedRef = useRef(false);
   const sessionIdRef = useRef(sessionId);
@@ -63,9 +64,9 @@ export function useChatSession({
       if (token && token !== 'cookie') {
         headers.set('Authorization', `Bearer ${token}`);
       }
-      return authFetch(input, { ...init, headers });
+      return hostTransport.fetch(input, { ...init, headers });
     },
-    [token],
+    [token, hostTransport],
   );
   const transport = useMemo(
     () => new DefaultChatTransport({ api: '/api/chat', fetch: fetchWithAuth }),

@@ -1,13 +1,21 @@
 // Host capabilities used by shared chat. No browser globals at import time.
+import { api, authFetch } from './api-client';
+export interface ChatTransport {
+  api: typeof api;
+  fetch: typeof authFetch;
+}
+export const browserChatTransport: ChatTransport = { api, fetch: authFetch };
 export type ChatMode = 'search' | 'knowledge';
 export interface ChatHost {
+  transport: ChatTransport;
   readMode(mode: ChatMode): boolean;
   writeMode(mode: ChatMode, enabled: boolean): void;
   consumeHomepagePrompt(): string | null;
   copyText(text: string): Promise<void>;
 }
-export function createBrowserChatHost(getWindow: () => Window | undefined = () => typeof window === 'undefined' ? undefined : window): ChatHost {
+export function createBrowserChatHost(getWindow: () => Window | undefined = () => typeof window === 'undefined' ? undefined : window, transport: ChatTransport = browserChatTransport): ChatHost {
   return {
+    transport,
     readMode(mode) {
       try { return getWindow()?.sessionStorage.getItem('ocean_' + mode + '_mode') === '1'; }
       catch { return false; }

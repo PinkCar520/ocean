@@ -4,4 +4,4 @@
 export { ChatSession } from './components/ChatSession';
 export type { ChatSessionProps } from './components/ChatSession';
 export { createBrowserChatHost } from './lib/chat-host';
-export type { ChatHost, ChatMode } from './lib/chat-host';
+export type { ChatHost, ChatMode, ChatTransport } from './lib/chat-host';

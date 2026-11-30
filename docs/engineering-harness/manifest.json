@@ -186,10 +186,14 @@
           "packages/ui/src/lib/message-tree.spec.ts",
           "packages/ui/src/lib/useSessionUsage.ts",
           "packages/ui/src/lib/useSessionModes.ts",
-          "packages/ui/src/components/ChatSession.tsx"
+          "packages/ui/src/components/ChatSession.tsx",
+          "packages/ui/src/lib/run-interaction.ts",
+          "packages/ui/src/lib/useRunInteractions.ts",
+          "packages/ui/src/lib/run-interaction.spec.ts",
+          "packages/ui/src/components/chat/RunInteractionPanel.tsx"
         ],
         "remaining": [
-          "Decompose remaining interaction recovery, message rendering and input coordination; integration and independent acceptance"
+          "Message rendering and remaining input coordination; independent acceptance of interaction recovery, cross-host behavior and session isolation"
         ]
       },
       {
@@ -200,10 +204,13 @@
           "packages/ui/src/lib/chat-host.ts",
           "packages/ui/src/lib/chat-host.spec.ts",
           "apps/web/src/App.tsx",
-          "apps/desktop/src/renderer/src/App.tsx"
+          "apps/desktop/src/renderer/src/App.tsx",
+          "packages/ui/src/lib/useChatInput.ts",
+          "packages/ui/src/lib/useChatSession.ts",
+          "packages/ui/src/lib/useRunInteractions.ts"
         ],
         "remaining": [
-          "Extend explicit adapter coverage to transport, authorization, navigation, native capabilities and other shared UI components; cross-host acceptance"
+          "Complete platform authorization, navigation, native capability and other shared UI adapter coverage; independent acceptance"
         ]
       },
       {
@@ -227,10 +234,11 @@
         "evidence": [
           "scripts/engineering/browser/primitive-browser.spec.mjs",
           ".github/workflows/engineering-browser.yml",
-          "packages/ui/tests/browser/PrimitiveFixture.tsx"
+          "packages/ui/tests/browser/PrimitiveFixture.tsx",
+          "packages/ui/tests/browser/InteractionFixture.tsx"
         ],
         "remaining": [
-          "Actual CI execution; reviewed visual baselines; production app route and native host end-to-end coverage; independent acceptance"
+          "Execute and independently inspect run interaction regression evidence; actual full ChatSession route and native packaging verification; reviewed visual baselines"
         ]
       }
     ]

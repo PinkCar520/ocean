@@ -28,7 +28,6 @@ import { ArtifactViewer } from './ArtifactViewer';
 import { EmptyState } from './chat/EmptyState';
 import { CopyCodeButton, MarkdownComponents, CodeBlock } from './chat/MarkdownConfig';
 import { SkillPreviewPanel } from './chat/SkillPreviewPanel';
-import { api } from '../lib/api-client';
 
 import { useChat } from '@ai-sdk/react';
 import {
@@ -49,7 +48,8 @@ import { CapsuleAnchor } from './CapsuleAnchor';
 import { BugCard } from './BugCard';
 import { PipelineCard } from './PipelineCard';
 import { TaskPlan } from './TaskPlan';
-import { ApprovalCard } from './ApprovalCard';
+import { RunInteractionPanel } from './chat/RunInteractionPanel';
+import { useRunInteractions } from '../lib/useRunInteractions';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -204,11 +204,11 @@ export function ChatSession({
     isLoading, isStopped, setIsStopped, handleStop,
     sessionIdRef, titleGeneratedRef, data, switchBranch, currentLeafId, setCurrentLeafId
   } = useChatSession({
-    sessionId, initialMessages, token, selectedModelId, reasoningEffort,
+    sessionId, initialMessages, token, selectedModelId, reasoningEffort, transport: host.transport,
     isSearchMode, isKnowledgeMode, onStreamFinished, spaceId
   });
 
-  const tokenUsage = useSessionUsage(sessionId, selectedModelId, currentLeafId, token, isLoading);
+  const tokenUsage = useSessionUsage(sessionId, selectedModelId, currentLeafId, token, isLoading, host.transport.api);
 
   // ── 实时解析并合并 Active Context 元数据 ──
   const activeContext = useMemo(() => {
@@ -251,7 +251,7 @@ export function ChatSession({
   } = useChatInput({
     sendMessage, createSession: createSessionForWorkspace, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
     isSearchMode, isKnowledgeMode, navigate,
-    sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading
+    sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading, client: host.transport.api
   });
 
   // Prefill a new conversation from the public homepage without automatically sending it.
@@ -271,73 +271,8 @@ export function ChatSession({
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  type RunApproval = { id: string; runId: string; toolName: string; args: Record<string, unknown> };
-  type RunInquiry = { runId: string; toolCallId: string } &
-    Pick<React.ComponentProps<typeof InquiryWizardCard>, 'description' | 'inquiries'>;
-  type Interaction = { kind: 'approval'; data: RunApproval } | { kind: 'inquiry'; data: RunInquiry };
-  const interactionPath = sessionId ? `/api/chat/sessions/${encodeURIComponent(sessionId)}/pending-interaction` +
-    (currentLeafId ? `?leafId=${encodeURIComponent(currentLeafId)}` : '') : null;
-  const [restoredInteraction, setRestoredInteraction] = useState<{ path: string; interaction: Interaction | null }>();
-  useEffect(() => {
-    if (!interactionPath || !token || isLoading) return;
-    let active = true;
-    let recoveringRunId: string | undefined;
-    const fetchInteraction = async () => {
-      try {
-        const result = await api.get<{ interaction: Interaction | null }>(interactionPath);
-        if (!active) return;
-        setRestoredInteraction({ path: interactionPath, interaction: result.interaction });
-        if (result.interaction) recoveringRunId = result.interaction.data.runId;
-        if (!recoveringRunId) return;
-        if (!result.interaction) {
-          const run = await api.get<{ status: string }>(`/api/runs/${encodeURIComponent(recoveringRunId)}/status`);
-          if (!active) return;
-          if (['succeeded', 'failed', 'cancelled'].includes(run.status)) {
-            if (sessionId) await onStreamFinished(sessionId);
-            return;
-          }
-        }
-        if (active) timer = setTimeout(fetchInteraction, 2500);
-      } catch {
-        if (active && recoveringRunId) timer = setTimeout(fetchInteraction, 5000);
-      }
-    };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    void fetchInteraction();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [interactionPath, token, isLoading, sessionId, onStreamFinished]);
-  const restored = !isLoading && restoredInteraction?.path === interactionPath ? restoredInteraction.interaction : null;
-  const pendingApproval = useMemo(() => {
-    if (!isLoading) return restored?.kind === 'approval' ? restored.data : null;
-    const event = [...data].reverse().find((part): part is { type: 'data-run-approval'; data: RunApproval | null } =>
-      !!part && typeof part === 'object' && 'type' in part && part.type === 'data-run-approval');
-    return event?.data ?? null;
-  }, [data, isLoading, restored]);
-  const pendingInquiry = useMemo(() => {
-    if (!isLoading) return restored?.kind === 'inquiry' ? restored.data : null;
-    const event = [...data].reverse().find((part): part is { type: 'data-run-inquiry'; data: RunInquiry | null } =>
-      !!part && typeof part === 'object' && 'type' in part && part.type === 'data-run-inquiry');
-    return event?.data ?? null;
-  }, [data, isLoading, restored]);
-  const [inquiryResponse, setInquiryResponse] = useState<{ id: string; state: 'sending' | 'sent' | 'error' }>();
-  const inquiryState = inquiryResponse?.id === pendingInquiry?.toolCallId ? inquiryResponse?.state : undefined;
-  const submitInquiry = async (answers?: Record<string, string | string[]>) => {
-    if (!pendingInquiry || inquiryState === 'sending' || inquiryState === 'sent') return;
-    const { runId, toolCallId: id } = pendingInquiry;
-    setInquiryResponse({ id, state: 'sending' });
-    try {
-      await api.post(`/api/runs/${encodeURIComponent(runId)}/inquiries/${encodeURIComponent(id)}/answer`,
-        answers ? { status: 'answered', answers } : { status: 'dismissed' });
-      setInquiryResponse({ id, state: 'sent' });
-    } catch {
-      setInquiryResponse({ id, state: 'error' });
-    }
-  };
-  const [approvalResponse, setApprovalResponse] = useState<{ id: string; state: 'sending' | 'sent' | 'error' }>();
-  const approvalState = approvalResponse?.id === pendingApproval?.id ? approvalResponse?.state : undefined;
+  const runInteraction = useRunInteractions({ sessionId, leafId: currentLeafId, token, isLoading, data, client: host.transport.api, onStreamFinished });
+  const { pendingApproval, pendingInquiry } = runInteraction;
   const [activeCapsule, setActiveCapsule] = useState<{
     toolCallId?: string;
     uiKit?: any;
@@ -526,21 +461,6 @@ export function ChatSession({
     }
     cancelEdit();
   }, [editText, fullTree, sendMessage, cancelEdit]);
-
-  const handleApprovalResponse = useCallback(async (status: 'approved' | 'denied') => {
-    if (!pendingApproval || approvalState === 'sending' || approvalState === 'sent') return;
-    const { id, runId } = pendingApproval;
-    setApprovalResponse({ id, state: 'sending' });
-    try {
-      await api.post(`/api/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(id)}/decide`, {
-        decision: status === 'approved' ? 'approved' : 'rejected',
-        scope: 'once',
-      });
-      setApprovalResponse({ id, state: 'sent' });
-    } catch {
-      setApprovalResponse({ id, state: 'error' });
-    }
-  }, [pendingApproval, approvalState]);
 
   const onExtractArtifact = useCallback((artifact: any) => {
     setActiveCapsule({ artifact: { ...artifact, type: 'code' } });
@@ -820,7 +740,7 @@ export function ChatSession({
 
                   if (requestId) {
                     try {
-                      await api.post(`/api/chat/approvals/${requestId}/respond`, {
+                      await host.transport.api.post(`/api/chat/approvals/${requestId}/respond`, {
                         status: 'approved',
                         result: answers
                       });
@@ -844,7 +764,7 @@ export function ChatSession({
                 onCancel={async () => {
                   const props = activeInquiryPart.result?.ui?.props || activeInquiryPart.output?.ui?.props || {};
                   if (props.requestId) {
-                    await api.post(`/api/chat/approvals/${props.requestId}/respond`, { status: 'denied' });
+                    await host.transport.api.post(`/api/chat/approvals/${props.requestId}/respond`, { status: 'denied' });
                   } else {
                     sendMessage({ content: '已取消操作', role: 'user' });
                   }
@@ -854,44 +774,7 @@ export function ChatSession({
           </div>
         )}
 
-        {pendingInquiry && !pendingApproval && (
-          <section aria-label={t('chat.run_inquiry.title')}
-            className="titlebar-no-drag pointer-events-auto z-10 max-h-[45dvh] shrink-0 overflow-auto px-4 md:px-8">
-            <div className="mx-auto max-w-[800px] pb-2">
-              <fieldset disabled={inquiryState === 'sending' || inquiryState === 'sent'} className="min-w-0">
-                <InquiryWizardCard key={pendingInquiry.toolCallId}
-                  skillName={t('chat.run_inquiry.title')}
-                  description={pendingInquiry.description}
-                  inquiries={pendingInquiry.inquiries}
-                  onComplete={answers => void submitInquiry(answers)}
-                  onCancel={() => void submitInquiry()}
-                />
-              </fieldset>
-              {inquiryState === 'error' && <p role="alert" className="mt-2 text-xs text-destructive">{t('chat.run_inquiry.error')}</p>}
-            </div>
-          </section>
-        )}
-
-        {pendingApproval && (
-          <section aria-label={t('chat.run_approval.title')}
-            className="titlebar-no-drag pointer-events-auto z-10 max-h-[40dvh] shrink-0 overflow-y-auto px-4 md:px-8">
-            <div className="mx-auto max-w-[800px] pb-2">
-              <ApprovalCard
-                requestId={pendingApproval.id}
-                toolName={pendingApproval.toolName}
-                description={t('chat.run_approval.description')}
-                args={pendingApproval.args}
-                status="pending"
-                approveLabel={t('chat.run_approval.approve')}
-                submitting={approvalState === 'sending' || approvalState === 'sent'}
-                responseError={approvalState === 'error'}
-                onApprove={() => void handleApprovalResponse('approved')}
-                onReject={() => void handleApprovalResponse('denied')}
-                className="mt-0 max-w-none shadow-none"
-              />
-            </div>
-          </section>
-        )}
+        <RunInteractionPanel interaction={runInteraction} t={t} />
 
         <ChatInput
           tokenUsage={tokenUsage}

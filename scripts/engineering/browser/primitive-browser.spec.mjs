@@ -49,14 +49,46 @@ async function verify(page,testInfo){
  }
  expect(errors).toEqual([]);
 }
+async function verifyRunInteractions(page,testInfo){
+ const errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.getByRole('button',{name:'Test run interactions'}).click();
+ const approval=page.getByRole('region',{name:'chat.run_approval.title'});
+ const approve=approval.getByRole('button',{name:'chat.run_approval.approve'});
+ await expect(approval.getByText('fixture-tool',{exact:true})).toBeVisible();
+ await approve.click();
+ await expect(approval.getByRole('alert')).toBeVisible();
+ await approve.click();
+ await expect.poll(async()=>JSON.parse(await page.getByLabel('Interaction requests').innerText())).toEqual([
+  {path:'/api/runs/approval-run/approvals/approve-id/decide',body:{decision:'approved',scope:'once'}},
+  {path:'/api/runs/approval-run/approvals/approve-id/decide',body:{decision:'approved',scope:'once'}}
+ ]);
+ await expect(page.getByLabel('Recovered sessions')).toHaveText('approval');
+ await expect(approval).toBeHidden();
+ await page.getByRole('button',{name:'Switch to inquiry session'}).click();
+ const inquiry=page.getByRole('region',{name:'chat.run_inquiry.title'});
+ await expect(inquiry).toBeVisible();
+ await inquiry.getByRole('button',{name:'Blue',exact:true}).click();
+ await expect(inquiry.getByText('Overview & Confirm')).toBeVisible();
+ await page.screenshot({path:testInfo.outputPath('run-inquiry.png'),animations:'disabled'});
+ await inquiry.getByRole('button',{name:'Submit answers'}).click();
+ await expect.poll(async()=>JSON.parse(await page.getByLabel('Interaction requests').innerText()).at(-1)).toEqual(
+  {path:'/api/runs/inquiry-run/inquiries/question-id/answer',body:{status:'answered',answers:{choice:'Blue'}}}
+ );
+ await expect(page.getByLabel('Recovered sessions')).toHaveText('approval,inquiry');
+ await expect(inquiry).toBeHidden();
+ expect(errors).toEqual([]);
+}
 test('Next.js browser: native primitive interactions and style contracts',async({page},testInfo)=>{
  await page.goto('http://127.0.0.1:5191/engineering-ui-fixture');
  await verify(page,testInfo);
+ await verifyRunInteractions(page,testInfo);
 });
 test('Electron renderer: native primitive interactions and style contracts',async({},testInfo)=>{
  const electron=await _electron.launch({executablePath:desktopRequire('electron'),args:[path.join(root,'scripts/engineering/browser/electron-main.cjs'),'--no-sandbox'],env:{...process.env}});
  try{
   const page=await electron.firstWindow();
   await verify(page,testInfo);
+ await verifyRunInteractions(page,testInfo);
  }finally{await electron.close()}
 });

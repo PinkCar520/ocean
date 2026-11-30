@@ -9,7 +9,7 @@ export function sessionUsagePath(sessionId: string | null, modelId: string, leaf
   if (leafId) query.set('leafId', leafId);
   return '/api/chat/sessions/' + encodeURIComponent(sessionId) + '/usage?' + query;
 }
-export function useSessionUsage(sessionId: string | null, modelId: string, leafId: string | null, token: string | null, isLoading: boolean) {
+export function useSessionUsage(sessionId: string | null, modelId: string, leafId: string | null, token: string | null, isLoading: boolean, client: Pick<typeof api, 'get'> = api) {
   const path = sessionUsagePath(sessionId, modelId, leafId);
   const [snapshot, setSnapshot] = useState<{ path: string; token: string; usage: SessionTokenUsage }>();
   useEffect(() => {
@@ -20,7 +20,7 @@ export function useSessionUsage(sessionId: string | null, modelId: string, leafI
       if (pending) return;
       pending = true;
       try {
-        const usage = await api.get<SessionTokenUsage>(path);
+        const usage = await client.get<SessionTokenUsage>(path);
         if (active) setSnapshot({ path, token, usage });
       } catch {
         if (active) setSnapshot(undefined);
@@ -29,6 +29,6 @@ export function useSessionUsage(sessionId: string | null, modelId: string, leafI
     void refresh();
     const timer = isLoading ? setInterval(refresh, 2500) : undefined;
     return () => { active = false; clearInterval(timer); };
-  }, [path, token, isLoading]);
+  }, [path, token, isLoading, client]);
   return path ? token && snapshot?.path === path && snapshot.token === token ? snapshot.usage : null : undefined;
 }

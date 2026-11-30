@@ -138,7 +138,7 @@ export function InquiryWizardCard({
             <Button variant="ghost" onClick={goToPrev} size="icon" className="h-10 w-10 rounded-full text-muted-foreground hover:text-foreground hover:bg-foreground/5 shrink-0">
               <ChevronLeft className="w-5 h-5" />
             </Button>
-            <Button onClick={submitAll} size="icon" className="h-10 w-10 rounded-full bg-[#EC5B14] hover:bg-[#D44A0D] text-white shadow-sm shrink-0">
+            <Button aria-label="Submit answers" onClick={submitAll} size="icon" className="h-10 w-10 rounded-full bg-[#EC5B14] hover:bg-[#D44A0D] text-white shadow-sm shrink-0">
               <Send className="w-4 h-4" />
             </Button>
           </div>
