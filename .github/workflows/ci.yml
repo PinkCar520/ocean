@@ -38,6 +38,10 @@ jobs:
           sudo apt-get install -y nginx
       - name: Verify private Nginx ingress transport
         run: python3 deploy/ingress/verify_transport.py
+      - name: Verify private TLS and ACME challenge lifecycle
+        run: |
+          sh -n deploy/ingress/certbot-deploy-hook.sh
+          python3 deploy/ingress/verify_tls.py
       - name: Validate deployment gate
         run: node --test scripts/ci-gate.test.mjs
       - name: Test production release controller
