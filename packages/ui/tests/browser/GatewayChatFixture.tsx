@@ -41,7 +41,7 @@ function BoundSession({ sessionId, token, spaceId }: { sessionId: string; token:
   }, [refresh]);
   const [model, setModel] = useState(models[0].id);
   if (!loaded) return <p>Loading persisted history</p>;
-  return <TooltipProvider><WorkspaceProvider token={token}>
+  return <TooltipProvider><WorkspaceProvider token={token} client={host.transport.api}>
     <main className="flex h-screen flex-col">
       <output aria-label="Recovered gateway session">{recovered}</output>
       <ChatSession host={host} navigation={navigation} sessionId={sessionId}
