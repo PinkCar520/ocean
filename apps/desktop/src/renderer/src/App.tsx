@@ -14,7 +14,7 @@ import {
   Cpu,
   Menu,
 } from 'lucide-react';
-import { ChatSession, createBrowserChatHost, createApiTransport, resolveDesktopApiInput, redirectUnauthorized } from '@ocean/ui/chat';
+import { ChatSession, useIdentityChatHost, resolveDesktopApiInput, redirectUnauthorized } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
 import { resolvePreferredLanguage } from '@ocean/ui/lib/i18n';
 import { SettingsDialog } from '@ocean/ui/components/Settings/SettingsDialog';
@@ -65,21 +65,19 @@ function toWorkspaceSnapshot(workspace: WorkspaceRecord): WorkspaceSnapshot {
   };
 }
 
+const isCurrentDesktopToken = (token: string | null) => localStorage.getItem('ocean_auth_token') === token;
+
 function AppContent() {
   const { id: sessionIdFromUrl } = useParams<{ id?: string }>();
   
   // ── Global Authentication & Identity State ──
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('ocean_auth_token'));
   const [user, setUser] = useState<any>(null);
-  const desktopChatHost = useMemo(() => createBrowserChatHost(undefined, createApiTransport({
-    getToken: () => token,
-    resolveInput: resolveDesktopApiInput,
-    onUnauthorized: redirectUnauthorized,
-  })), [token]);
+  const desktopChatHost = useIdentityChatHost(token, token, resolveDesktopApiInput, redirectUnauthorized, isCurrentDesktopToken);
 
   return (
     <TooltipProvider delayDuration={0}>
-      <WorkspaceProvider token={token} client={desktopChatHost.transport.api}>
+      <WorkspaceProvider key={token ?? 'signed-out'} token={token} client={desktopChatHost.transport.api}>
         <AppInternal key={token ?? "signed-out"}
           desktopChatHost={desktopChatHost}
           token={token} 
