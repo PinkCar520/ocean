@@ -57,7 +57,7 @@ def install(repo, baseline):
     os.umask(0o077)
     for name in ("scripts", "config", "secrets", "versions", "backups"):
         (ROOT / name).mkdir(parents=True)
-    for name in ("production-release.py", "production-pull.py", "release_protocol.py"):
+    for name in ("production-release.py", "production-pull.py", "release_protocol.py", "deployment_outbox.py"):
         target = ROOT / "scripts" / name
         shutil.copyfile(repo / "deploy" / name, target)
         target.chmod(0o750)
@@ -219,6 +219,12 @@ def main():
     failure_fixture(cd, revision, version, images)
     run(poll, env=poll_env)
     require(current() == state, "replay changed current state")
+    from deployment_outbox import events
+    observed = events(ROOT / "config")
+    require([(e["tag"], e["revision"], e["status"]) for e in observed] ==
+            [(status["tag"], revision, "deploying"), (status["tag"], revision, "healthy")],
+            "real poller outbox lifecycle mismatch")
+    print("PASS: real production poller durable outbox lifecycle and no replay events", flush=True)
     print("PASS: signed update, real database restore, unhealthy-candidate rollback and replay protection", flush=True)
 
 if __name__ == "__main__":

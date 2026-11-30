@@ -1,0 +1,16 @@
+[Unit]
+Description=Synchronize verified Ocean production deployment events to GitHub
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/ocean/scripts/deployment_reporter.py
+TimeoutStartSec=120s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/ocean/config
+ProtectHome=true
