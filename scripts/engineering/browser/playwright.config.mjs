@@ -4,7 +4,7 @@ import path from 'node:path';
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 export default defineConfig({
  testDir:'.',
- testMatch:'primitive-browser.spec.mjs',
+ testMatch:process.env.OCEAN_BROWSER_GATEWAY_TEST==='1'?'gateway-browser.spec.mjs':'primitive-browser.spec.mjs',
  timeout:60_000,
  workers:1,
  retries:0,
