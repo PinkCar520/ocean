@@ -88,7 +88,7 @@ async function verifyResourceIsolation(page){
  await expect(region.getByLabel('Project loading')).toHaveText('true');
  await region.getByRole('button',{name:'Switch resource identity'}).click();
  await expect(region.getByLabel('Resource identity')).toHaveText('beta');
- await expect(region.getByLabel('Project snapshot')).toHaveText('beta:/api/knowledge-projects');
+ await expect(region.getByLabel('Project snapshot', { exact: true })).toHaveText('beta:/api/knowledge-projects');
  await expect(region.getByLabel('Second project snapshot')).toHaveText('beta:/api/knowledge-projects');
  await expect(region.getByLabel('Skill snapshot')).toHaveText('beta:/api/skills?installed=true');
  await expect(region.getByLabel('Catalog snapshot')).toHaveText('beta:/api/skills/catalog');
@@ -96,7 +96,7 @@ async function verifyResourceIsolation(page){
  await expect(region.getByLabel('Pending old responses')).toHaveText('0');
  await region.getByRole('button',{name:'Refresh projects'}).click();
  await expect(region.getByLabel('Project loading')).toHaveText('false');
- await expect(region.getByLabel('Project snapshot')).toHaveText('beta:/api/knowledge-projects');
+ await expect(region.getByLabel('Project snapshot', { exact: true })).toHaveText('beta:/api/knowledge-projects');
  await expect(region.getByLabel('Second project snapshot')).toHaveText('beta:/api/knowledge-projects');
  await expect(region.getByLabel('Skill snapshot')).toHaveText('beta:/api/skills?installed=true');
  await expect(region.getByLabel('Catalog snapshot')).toHaveText('beta:/api/skills/catalog');
