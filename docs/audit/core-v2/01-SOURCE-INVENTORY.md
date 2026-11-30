@@ -28,16 +28,16 @@
 | `agents/agp/validator/validate.js` | agents/agp | 6 | 0 | pending |
 | `agents/evals/fix-bug.eval.json` | agents/evals | — | 0 | pending |
 | `agents/mcp/mcp-gitlab/package.json` | agents/mcp | — | 0 | reviewed |
-| `agents/mcp/mcp-gitlab/src/server.ts` | agents/mcp | 3 | 0 | pending |
+| `agents/mcp/mcp-gitlab/src/server.ts` | agents/mcp | 3 | 0 | reviewed |
 | `agents/mcp/mcp-gitlab/tsconfig.json` | agents/mcp | — | 0 | reviewed |
 | `agents/mcp/mcp-im/package.json` | agents/mcp | — | 0 | reviewed |
 | `agents/mcp/mcp-im/src/index.ts` | agents/mcp | 4 | 0 | reviewed |
 | `agents/mcp/mcp-im/tsconfig.json` | agents/mcp | — | 0 | reviewed |
 | `agents/mcp/mcp-jenkins/package.json` | agents/mcp | — | 0 | reviewed |
-| `agents/mcp/mcp-jenkins/src/server.ts` | agents/mcp | 3 | 0 | pending |
+| `agents/mcp/mcp-jenkins/src/server.ts` | agents/mcp | 3 | 0 | reviewed |
 | `agents/mcp/mcp-jenkins/tsconfig.json` | agents/mcp | — | 0 | reviewed |
 | `agents/mcp/mcp-zentao/package.json` | agents/mcp | — | 0 | reviewed |
-| `agents/mcp/mcp-zentao/src/server.ts` | agents/mcp | 4 | 0 | pending |
+| `agents/mcp/mcp-zentao/src/server.ts` | agents/mcp | 4 | 0 | reviewed |
 | `agents/mcp/mcp-zentao/tsconfig.json` | agents/mcp | — | 0 | reviewed |
 | `agents/memory/README.md` | agents/memory | — | 0 | pending |
 | `agents/prompts/system_prompt.md` | agents/prompts | — | 0 | pending |
@@ -497,7 +497,7 @@
 | `apps/gateway/src/worker/tool-idempotency.postgres.integration.spec.ts` | apps/gateway | 1 | 0 | pending |
 | `apps/gateway/src/worker/tool-outcome-reconciler.spec.ts` | apps/gateway | 2 | 0 | pending |
 | `apps/gateway/src/worker/tool-outcome-reconciler.ts` | apps/gateway | 3 | 4 | reviewed |
-| `apps/gateway/src/worker/worker-agent-tools.ts` | apps/gateway | 2 | 1 | pending |
+| `apps/gateway/src/worker/worker-agent-tools.ts` | apps/gateway | 2 | 1 | reviewed |
 | `apps/gateway/src/worker/worker.module.ts` | apps/gateway | 1 | 1 | reviewed |
 | `apps/gateway/src/worker/worker.service.spec.ts` | apps/gateway | 3 | 0 | pending |
 | `apps/gateway/src/worker/worker.service.ts` | apps/gateway | 1 | 5 | reviewed |
@@ -699,14 +699,14 @@
 | `packages/test-rpc.ts` | packages/test-rpc.ts | 2 | 0 | pending |
 | `packages/tools/gitlab/package.json` | packages/tools | — | 0 | reviewed |
 | `packages/tools/gitlab/src/index.test.ts` | packages/tools | 0 | 0 | reviewed |
-| `packages/tools/gitlab/src/index.ts` | packages/tools | 8 | 1 | pending |
+| `packages/tools/gitlab/src/index.ts` | packages/tools | 8 | 1 | reviewed |
 | `packages/tools/gitlab/tsconfig.json` | packages/tools | — | 0 | reviewed |
 | `packages/tools/jenkins/package.json` | packages/tools | — | 0 | reviewed |
 | `packages/tools/jenkins/src/index.test.ts` | packages/tools | 0 | 0 | reviewed |
-| `packages/tools/jenkins/src/index.ts` | packages/tools | 4 | 1 | pending |
+| `packages/tools/jenkins/src/index.ts` | packages/tools | 4 | 1 | reviewed |
 | `packages/tools/jenkins/tsconfig.json` | packages/tools | — | 0 | reviewed |
 | `packages/tools/zentao/package.json` | packages/tools | — | 0 | reviewed |
-| `packages/tools/zentao/src/index.ts` | packages/tools | 2 | 0 | pending |
+| `packages/tools/zentao/src/index.ts` | packages/tools | 2 | 0 | reviewed |
 | `packages/tools/zentao/tsconfig.json` | packages/tools | — | 0 | reviewed |
 | `packages/ui/clean-chatinput.cjs` | packages/ui | 10 | 0 | pending |
 | `packages/ui/fixJSX.cjs` | packages/ui | 9 | 0 | pending |
@@ -837,165 +837,165 @@
 | `packages/ui/tsconfig.json` | packages/ui | — | 0 | pending |
 | `pnpm-lock.yaml` | pnpm-lock.yaml | — | 0 | pending |
 | `pnpm-workspace.yaml` | pnpm-workspace.yaml | — | 0 | reviewed |
-| `products/olo/.gitignore` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/AGENTS.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/CLAUDE.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/Dockerfile` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO.xcodeproj/project.pbxproj` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO.xcodeproj/project.xcworkspace/contents.xcworkspacedata` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO.xcodeproj/xcshareddata/xcschemes/OLO.xcscheme` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO.xcodeproj/xcshareddata/xcschemes/OLOWatch.xcscheme` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/App/Components/OLOToast.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/App/Components/PlaceholderPage.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/App/Components/TextInputSheet.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/App/ControlledAgentRuntime.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/App/OLOAgentControlPlaneSync.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/App/OLOApp.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/App/OLOCenter.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/App/RootShell.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/App/WakePhoneCoordinator.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/App/WakePlannerController.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Agent/AgentRequest.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Agent/AgentRuntime.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Agent/AgentTask.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Agent/AgentUnderstanding.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Agent/ReminderIntent.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Context/ContextProvider.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/ControlPlane/OLOControlPlaneContracts.generated.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Conversation/ConversationTurn.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Memory/MemoryImportance.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Memory/MemoryKind.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Memory/MemoryStore.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/OLO/OLOIdentity.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Tools/PermissionLevel.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Tools/Tool.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Tools/ToolExecution.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Tools/ToolRegistry.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Voice/VoiceService.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Wake/WakeCompanionController.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Wake/WakeLifecycle.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Wake/WakePlan.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Wake/WakeSync.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Core/Wake/WakeVoiceIntent.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Features/Actions/ActionsView.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Features/AgentActivity/AgentActivityView.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Features/AgentActivity/ReminderConfirmationView.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Features/Home/HomeView.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Features/Home/OLOEntityView.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Features/Memory/MemoryView.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Features/Settings/SettingsView.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Features/Voice/VoiceView.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Features/Wake/WakePlannerView.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Features/World/WorldView.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Persistence/AgentTaskRecord.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Persistence/AgentTaskRepository.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Persistence/MemoryRecord.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Persistence/OLOModelContainer.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Resources/Assets.xcassets/Contents.json` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Resources/Info.plist` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Services/AVVoiceService.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Services/FoundationModelAgentUnderstanding.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Services/OLOActionReceiptLedger.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Services/OLOControlPlaneClient.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Services/ReminderExecutor.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Services/ReminderTool.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Services/WakeAlarmService.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Services/WakeCalendarService.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Services/WakeConnectivity.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLO/Services/WakeRecordStore.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLOTests/ReminderAgentTests.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLOTests/VoiceLifecycleTests.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLOTests/WakePlanTests.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLOUITests/SR001WakePlannerUITests.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLOWatch/Assets.xcassets/AppIcon.appiconset/Contents.json` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLOWatch/Assets.xcassets/Contents.json` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLOWatch/Info.plist` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLOWatch/OLOWatchApp.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLOWatch/WatchHomeView.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLOWatch/WatchOLOEntity.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/OLOWatch/WatchVoiceService.swift` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/README.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/compose.yml` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/ENGINEERING.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/HARDWARE_SPEC.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/README.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/VISION.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/architecture/OLO-Target-Architecture-v0.1.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
+| `products/olo/.gitignore` | products/olo | — | pending |
+| `products/olo/AGENTS.md` | products/olo | — | pending |
+| `products/olo/CLAUDE.md` | products/olo | — | pending |
+| `products/olo/Dockerfile` | products/olo | — | reviewed |
+| `products/olo/OLO.xcodeproj/project.pbxproj` | products/olo | — | pending |
+| `products/olo/OLO.xcodeproj/project.xcworkspace/contents.xcworkspacedata` | products/olo | — | pending |
+| `products/olo/OLO.xcodeproj/xcshareddata/xcschemes/OLO.xcscheme` | products/olo | — | pending |
+| `products/olo/OLO.xcodeproj/xcshareddata/xcschemes/OLOWatch.xcscheme` | products/olo | — | pending |
+| `products/olo/OLO/App/Components/OLOToast.swift` | products/olo | — | pending |
+| `products/olo/OLO/App/Components/PlaceholderPage.swift` | products/olo | — | pending |
+| `products/olo/OLO/App/Components/TextInputSheet.swift` | products/olo | — | pending |
+| `products/olo/OLO/App/ControlledAgentRuntime.swift` | products/olo | — | reviewed |
+| `products/olo/OLO/App/OLOAgentControlPlaneSync.swift` | products/olo | — | pending |
+| `products/olo/OLO/App/OLOApp.swift` | products/olo | — | pending |
+| `products/olo/OLO/App/OLOCenter.swift` | products/olo | — | pending |
+| `products/olo/OLO/App/RootShell.swift` | products/olo | — | reviewed |
+| `products/olo/OLO/App/WakePhoneCoordinator.swift` | products/olo | — | pending |
+| `products/olo/OLO/App/WakePlannerController.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Agent/AgentRequest.swift` | products/olo | — | reviewed |
+| `products/olo/OLO/Core/Agent/AgentRuntime.swift` | products/olo | — | reviewed |
+| `products/olo/OLO/Core/Agent/AgentTask.swift` | products/olo | — | reviewed |
+| `products/olo/OLO/Core/Agent/AgentUnderstanding.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Agent/ReminderIntent.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Context/ContextProvider.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/ControlPlane/OLOControlPlaneContracts.generated.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Conversation/ConversationTurn.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Memory/MemoryImportance.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Memory/MemoryKind.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Memory/MemoryStore.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/OLO/OLOIdentity.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Tools/PermissionLevel.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Tools/Tool.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Tools/ToolExecution.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Tools/ToolRegistry.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Voice/VoiceService.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Wake/WakeCompanionController.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Wake/WakeLifecycle.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Wake/WakePlan.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Wake/WakeSync.swift` | products/olo | — | pending |
+| `products/olo/OLO/Core/Wake/WakeVoiceIntent.swift` | products/olo | — | pending |
+| `products/olo/OLO/Features/Actions/ActionsView.swift` | products/olo | — | pending |
+| `products/olo/OLO/Features/AgentActivity/AgentActivityView.swift` | products/olo | — | pending |
+| `products/olo/OLO/Features/AgentActivity/ReminderConfirmationView.swift` | products/olo | — | pending |
+| `products/olo/OLO/Features/Home/HomeView.swift` | products/olo | — | pending |
+| `products/olo/OLO/Features/Home/OLOEntityView.swift` | products/olo | — | pending |
+| `products/olo/OLO/Features/Memory/MemoryView.swift` | products/olo | — | pending |
+| `products/olo/OLO/Features/Settings/SettingsView.swift` | products/olo | — | pending |
+| `products/olo/OLO/Features/Voice/VoiceView.swift` | products/olo | — | pending |
+| `products/olo/OLO/Features/Wake/WakePlannerView.swift` | products/olo | — | pending |
+| `products/olo/OLO/Features/World/WorldView.swift` | products/olo | — | pending |
+| `products/olo/OLO/Persistence/AgentTaskRecord.swift` | products/olo | — | reviewed |
+| `products/olo/OLO/Persistence/AgentTaskRepository.swift` | products/olo | — | reviewed |
+| `products/olo/OLO/Persistence/MemoryRecord.swift` | products/olo | — | pending |
+| `products/olo/OLO/Persistence/OLOModelContainer.swift` | products/olo | — | pending |
+| `products/olo/OLO/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json` | products/olo | — | pending |
+| `products/olo/OLO/Resources/Assets.xcassets/Contents.json` | products/olo | — | pending |
+| `products/olo/OLO/Resources/Info.plist` | products/olo | — | pending |
+| `products/olo/OLO/Services/AVVoiceService.swift` | products/olo | — | pending |
+| `products/olo/OLO/Services/FoundationModelAgentUnderstanding.swift` | products/olo | — | pending |
+| `products/olo/OLO/Services/OLOActionReceiptLedger.swift` | products/olo | — | pending |
+| `products/olo/OLO/Services/OLOControlPlaneClient.swift` | products/olo | — | reviewed |
+| `products/olo/OLO/Services/ReminderExecutor.swift` | products/olo | — | reviewed |
+| `products/olo/OLO/Services/ReminderTool.swift` | products/olo | — | reviewed |
+| `products/olo/OLO/Services/WakeAlarmService.swift` | products/olo | — | pending |
+| `products/olo/OLO/Services/WakeCalendarService.swift` | products/olo | — | pending |
+| `products/olo/OLO/Services/WakeConnectivity.swift` | products/olo | — | pending |
+| `products/olo/OLO/Services/WakeRecordStore.swift` | products/olo | — | pending |
+| `products/olo/OLOTests/ReminderAgentTests.swift` | products/olo | — | pending |
+| `products/olo/OLOTests/VoiceLifecycleTests.swift` | products/olo | — | pending |
+| `products/olo/OLOTests/WakePlanTests.swift` | products/olo | — | pending |
+| `products/olo/OLOUITests/SR001WakePlannerUITests.swift` | products/olo | — | pending |
+| `products/olo/OLOWatch/Assets.xcassets/AppIcon.appiconset/Contents.json` | products/olo | — | pending |
+| `products/olo/OLOWatch/Assets.xcassets/Contents.json` | products/olo | — | pending |
+| `products/olo/OLOWatch/Info.plist` | products/olo | — | pending |
+| `products/olo/OLOWatch/OLOWatchApp.swift` | products/olo | — | pending |
+| `products/olo/OLOWatch/WatchHomeView.swift` | products/olo | — | pending |
+| `products/olo/OLOWatch/WatchOLOEntity.swift` | products/olo | — | pending |
+| `products/olo/OLOWatch/WatchVoiceService.swift` | products/olo | — | pending |
+| `products/olo/README.md` | products/olo | — | pending |
+| `products/olo/compose.yml` | products/olo | — | reviewed |
+| `products/olo/docs/ENGINEERING.md` | products/olo | — | pending |
+| `products/olo/docs/HARDWARE_SPEC.md` | products/olo | — | pending |
+| `products/olo/docs/README.md` | products/olo | — | pending |
+| `products/olo/docs/VISION.md` | products/olo | — | pending |
+| `products/olo/docs/architecture/OLO-Target-Architecture-v0.1.md` | products/olo | — | pending |
 | `products/olo/docs/assets/hardware/olo-one-generation-1.png` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-before/AGENTS.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-before/docs/README.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-before/docs/product/DECISIONS.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-foundation-update.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-foundation-update.patch` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-prd-v1.0-to-v1.1.diff` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-sr001-implementation.patch` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-sr003-before/docs/README.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-sr003-before/docs/interaction/OLO-Ambient-Display.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-sr003-before/docs/runtime/OLO-Agent-Runtime.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-sr003-before/docs/scenarios/OLO-Scenario-Specification.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-sr003-before/docs/scenarios/SR-003-Leaving-Cybercab.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-sr003-update.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-09-sr003-update.patch` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-10-industry-convergence-update.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/changes/2026-09-10-sr001-lifecycle.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/companion/OLO_Companion_iOS_Validation_PRD.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/context/OLO-Context-Architecture.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/context/OLO-Context-Model-v0.2.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/context/OLO-Context-Model-v0.3-Candidate.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/engineering/IOS_PHASE2.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/engineering/IOS_PHASE3.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/engineering/IOS_PHASE3_1.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/engineering/IOS_PHASE3_2.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/engineering/IOS_REFACTOR.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/engineering/SR-001-IMPLEMENTATION.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/interaction/OLO-Ambient-Display.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/product/DECISIONS.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/product/OLO_Product_PRD_v1.0.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/product/OLO_Product_PRD_v1.1.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/product/OLO_Product_PRD_v1.2.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/prototypes/OLO_One_Clickable_Prototype_v16.html` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/research/2026-09-09-foundation-discussion.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/research/OLO-AI-Device-Industry-Convergence.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/research/ai-native-hardware-discussion.txt` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/runtime/OLO-Agent-Runtime.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/scenarios/OLO-Scenario-Specification.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/scenarios/SR-001-Wake-Up-v0.1.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/scenarios/SR-003-Desktop-Stress-Test-01.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/docs/scenarios/SR-003-Leaving-Cybercab.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/evals/README.md` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/evals/datasets/v0.1.jsonl` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/evals/run.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/packages/memory/src/olo_memory/__init__.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/packages/memory/src/olo_memory/policy.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/packages/model-adapters/src/olo_models/__init__.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/packages/model-adapters/src/olo_models/contract.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/packages/permissions/src/olo_permissions/__init__.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/packages/permissions/src/olo_permissions/engine.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/packages/permissions/tests/test_permission_engine.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/project.yml` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/pyproject.toml` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/agent-runtime/src/olo_agent/__init__.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/agent-runtime/src/olo_agent/runtime.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/agent-runtime/tests/test_agent_runtime.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/api/migrations/001_initial.sql` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/api/migrations/002_control_plane.sql` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/api/src/olo_api/__init__.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/api/src/olo_api/main.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/api/src/olo_api/migrations.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/api/src/olo_api/models.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/api/src/olo_api/repository.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/api/tests/conftest.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/api/tests/test_api.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/api/tests/test_contracts.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/api/tests/test_postgres_migration.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/context-engine/src/olo_context/__init__.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/context-engine/src/olo_context/domain.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/context-engine/src/olo_context/service.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/context-engine/tests/test_context_engine.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/tool-gateway/src/olo_tools/__init__.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/tool-gateway/src/olo_tools/gateway.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
-| `products/olo/services/tool-gateway/tests/test_tool_gateway.py` | products/olo | — | 0 | 参考实现或产品目录，关联边界待复核 |
+| `products/olo/docs/changes/2026-09-09-before/AGENTS.md` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-09-before/docs/README.md` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-09-before/docs/product/DECISIONS.md` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-09-foundation-update.md` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-09-foundation-update.patch` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-09-prd-v1.0-to-v1.1.diff` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-09-sr001-implementation.patch` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-09-sr003-before/docs/README.md` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-09-sr003-before/docs/interaction/OLO-Ambient-Display.md` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-09-sr003-before/docs/runtime/OLO-Agent-Runtime.md` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-09-sr003-before/docs/scenarios/OLO-Scenario-Specification.md` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-09-sr003-before/docs/scenarios/SR-003-Leaving-Cybercab.md` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-09-sr003-update.md` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-09-sr003-update.patch` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-10-industry-convergence-update.md` | products/olo | — | pending |
+| `products/olo/docs/changes/2026-09-10-sr001-lifecycle.md` | products/olo | — | pending |
+| `products/olo/docs/companion/OLO_Companion_iOS_Validation_PRD.md` | products/olo | — | pending |
+| `products/olo/docs/context/OLO-Context-Architecture.md` | products/olo | — | pending |
+| `products/olo/docs/context/OLO-Context-Model-v0.2.md` | products/olo | — | pending |
+| `products/olo/docs/context/OLO-Context-Model-v0.3-Candidate.md` | products/olo | — | pending |
+| `products/olo/docs/engineering/IOS_PHASE2.md` | products/olo | — | pending |
+| `products/olo/docs/engineering/IOS_PHASE3.md` | products/olo | — | pending |
+| `products/olo/docs/engineering/IOS_PHASE3_1.md` | products/olo | — | pending |
+| `products/olo/docs/engineering/IOS_PHASE3_2.md` | products/olo | — | pending |
+| `products/olo/docs/engineering/IOS_REFACTOR.md` | products/olo | — | pending |
+| `products/olo/docs/engineering/SR-001-IMPLEMENTATION.md` | products/olo | — | pending |
+| `products/olo/docs/interaction/OLO-Ambient-Display.md` | products/olo | — | pending |
+| `products/olo/docs/product/DECISIONS.md` | products/olo | — | pending |
+| `products/olo/docs/product/OLO_Product_PRD_v1.0.md` | products/olo | — | pending |
+| `products/olo/docs/product/OLO_Product_PRD_v1.1.md` | products/olo | — | pending |
+| `products/olo/docs/product/OLO_Product_PRD_v1.2.md` | products/olo | — | pending |
+| `products/olo/docs/prototypes/OLO_One_Clickable_Prototype_v16.html` | products/olo | — | pending |
+| `products/olo/docs/research/2026-09-09-foundation-discussion.md` | products/olo | — | pending |
+| `products/olo/docs/research/OLO-AI-Device-Industry-Convergence.md` | products/olo | — | pending |
+| `products/olo/docs/research/ai-native-hardware-discussion.txt` | products/olo | — | pending |
+| `products/olo/docs/runtime/OLO-Agent-Runtime.md` | products/olo | — | pending |
+| `products/olo/docs/scenarios/OLO-Scenario-Specification.md` | products/olo | — | pending |
+| `products/olo/docs/scenarios/SR-001-Wake-Up-v0.1.md` | products/olo | — | pending |
+| `products/olo/docs/scenarios/SR-003-Desktop-Stress-Test-01.md` | products/olo | — | pending |
+| `products/olo/docs/scenarios/SR-003-Leaving-Cybercab.md` | products/olo | — | pending |
+| `products/olo/evals/README.md` | products/olo | — | pending |
+| `products/olo/evals/datasets/v0.1.jsonl` | products/olo | — | pending |
+| `products/olo/evals/run.py` | products/olo | — | pending |
+| `products/olo/packages/memory/src/olo_memory/__init__.py` | products/olo | — | pending |
+| `products/olo/packages/memory/src/olo_memory/policy.py` | products/olo | — | pending |
+| `products/olo/packages/model-adapters/src/olo_models/__init__.py` | products/olo | — | pending |
+| `products/olo/packages/model-adapters/src/olo_models/contract.py` | products/olo | — | pending |
+| `products/olo/packages/permissions/src/olo_permissions/__init__.py` | products/olo | — | pending |
+| `products/olo/packages/permissions/src/olo_permissions/engine.py` | products/olo | — | pending |
+| `products/olo/packages/permissions/tests/test_permission_engine.py` | products/olo | — | pending |
+| `products/olo/project.yml` | products/olo | — | pending |
+| `products/olo/pyproject.toml` | products/olo | — | reviewed |
+| `products/olo/services/agent-runtime/src/olo_agent/__init__.py` | products/olo | — | reviewed |
+| `products/olo/services/agent-runtime/src/olo_agent/runtime.py` | products/olo | — | reviewed |
+| `products/olo/services/agent-runtime/tests/test_agent_runtime.py` | products/olo | — | reviewed |
+| `products/olo/services/api/migrations/001_initial.sql` | products/olo | — | pending |
+| `products/olo/services/api/migrations/002_control_plane.sql` | products/olo | — | pending |
+| `products/olo/services/api/src/olo_api/__init__.py` | products/olo | — | pending |
+| `products/olo/services/api/src/olo_api/main.py` | products/olo | — | reviewed |
+| `products/olo/services/api/src/olo_api/migrations.py` | products/olo | — | pending |
+| `products/olo/services/api/src/olo_api/models.py` | products/olo | — | pending |
+| `products/olo/services/api/src/olo_api/repository.py` | products/olo | — | pending |
+| `products/olo/services/api/tests/conftest.py` | products/olo | — | pending |
+| `products/olo/services/api/tests/test_api.py` | products/olo | — | pending |
+| `products/olo/services/api/tests/test_contracts.py` | products/olo | — | pending |
+| `products/olo/services/api/tests/test_postgres_migration.py` | products/olo | — | pending |
+| `products/olo/services/context-engine/src/olo_context/__init__.py` | products/olo | — | pending |
+| `products/olo/services/context-engine/src/olo_context/domain.py` | products/olo | — | pending |
+| `products/olo/services/context-engine/src/olo_context/service.py` | products/olo | — | pending |
+| `products/olo/services/context-engine/tests/test_context_engine.py` | products/olo | — | pending |
+| `products/olo/services/tool-gateway/src/olo_tools/__init__.py` | products/olo | — | reviewed |
+| `products/olo/services/tool-gateway/src/olo_tools/gateway.py` | products/olo | — | reviewed |
+| `products/olo/services/tool-gateway/tests/test_tool_gateway.py` | products/olo | — | reviewed |
 | `restored-src/src/QueryEngine.ts` | restored-src/src | — | 0 | 参考实现或产品目录，关联边界待复核 |
 | `restored-src/src/Task.ts` | restored-src/src | — | 0 | 参考实现或产品目录，关联边界待复核 |
 | `restored-src/src/Tool.ts` | restored-src/src | — | 0 | 参考实现或产品目录，关联边界待复核 |
@@ -3098,3 +3098,7 @@
 | `apps/desktop/tsconfig.json` | Node 与 renderer 类型检查项目引用 | TypeScript | 是 | Implemented Unverified | 构建配置 | — |
 | `apps/desktop/tsconfig.node.json` | 主进程、preload 与构建配置类型范围 | typecheck:node | 是 | Implemented Unverified | 构建配置 | — |
 | `apps/desktop/tsconfig.web.json` | renderer 和共享 UI 类型范围 | typecheck:web | 是 | Implemented Unverified | 构建配置 | — |
+
+### OLO 范围修正
+
+基线 products/olo 共 159 条，原以产品目录整体暂列排除。源码复核发现独立 Swift App、Watch、Agent 生命周期和 Python runtime/API/工具适配，以及迁移、配置、合约、评估和测试。原范围包括其他 Host，#111 又明确 OLO 的共享 Core 目标。将 158 条移回待审，其中部分文件后续可根据依赖与用途再次排除。硬件产品示意图仍属于视觉素材。基线与本地 7d963c45 的 OLO 路径差异需分批验证。参考目录 restored-src 仍单列，其在自研代码中发现的引用是注释或迁移对照资料，完整排除复核仍待完成。

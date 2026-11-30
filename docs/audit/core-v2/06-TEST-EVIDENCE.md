@@ -133,3 +133,48 @@ Gateway 定向执行 `CI=1 pnpm --filter gateway exec jest --runInBand run.servi
 6958817a 在仓库根实跑 `node --test scripts/ci-gate.test.mjs`，退出 0，2 通过、0 失败、0 跳过。断言两个发布 job 依赖同一个质量门及四类脚本命令存在。没有执行发布、迁移、协议健康或 MCP 重载。脚本与审计基线一致，部署 workflow 所做的后续修复另列在架构报告。
 
 6958817a 在 apps/gateway 运行 `./node_modules/.bin/jest --runInBand --silent src/chat/zentao.service.spec.ts`，退出 0，4 通过、0 失败、0 跳过。ZentaoService 使用空配置进入 mock，覆盖缺陷 ID 与关键词搜索。未启动 stdio MCP、连接外部服务或验证镜像包装。IM Controller 套件将 UpChatHandler 替换为桩，当前没有覆盖 webhook 的实际签名校验与出站回执。
+
+### 独立 MCP Server 编译与发现
+
+6958817a 下在 agents/mcp/mcp-gitlab、mcp-jenkins、mcp-zentao 各运行 `./node_modules/.bin/tsc`，三条命令均退出 0。然后在 apps/gateway 用 `node --input-type=module` 启动这三个 dist/server.js 的真实子进程，使用当前 MCP SDK 的 Client 和 StdioClientTransport 执行 connect 和 listTools。对子进程显式传空集成凭据与空禅道地址，只发协议发现请求。工具数量断言为 GitLab 10、Jenkins 6、禅道 10，全部通过，退出 0。这覆盖独立入口和协议发现，外部 API、Worker 权限和镜像自带配置另需验证。
+
+同一 workspace 用 `node -e` 创建 `new ZentaoTool({isMock:true})`，断言 `await resolveBug("BUG-9999") === true`。退出 0，未创建外部客户端，结果验证 CV2-055 的模拟写入语义。
+
+### 当前提交的 Inference、Compose 与发布门
+
+在 7d963c45 实跑 node --test scripts/ci-gate.test.mjs，退出 0，3 通过、0 失败、0 跳过。Gateway 的 ./node_modules/.bin/jest --runInBand --silent src/runtime/skill.resolver.spec.ts src/runtime/prompt.composer.spec.ts 退出 0，11 项通过、0 失败、0 跳过。后者使用 fixture，覆盖技能规则、注入及向量兜底，未调用外部 Provider。
+
+bash scripts/verify-inference-image.sh 退出 0，实际构建本地镜像并运行容器中的 2 项通过、0 失败、0 跳过。健康路由真实执行，向量生成函数用 1536 元夹具替换。此前直接用本机 Python 运行同一套件因缺 openai 依赖导入失败，原脚本随后通过。
+
+bash scripts/verify-compose-parity.sh 在本机 Compose v2.34.0-desktop.1 因缺 --no-env-resolution 退出 1。使用临时副本和空 .env，仅在副本删除该参数，再执行同一组服务、依赖、镜像摘要及端口断言，退出 0。此验证仅渲染和比较配置。PR #113 提交 5cadfa5f 的 GitHub Actions 46114495564 中，原 Compose parity、Inference contract、类型、单元、HTTP、恢复与 PostgreSQL 步骤全部通过。使用 gh 读取 main 发布运行时遇到 TLS 握手超时，已通过 GitHub 连接器取得 PR 质量门结果。主分支发布清单与当前生产实际运行摘要仍待核验。
+
+7d963c45 在 apps/gateway 实跑 `./node_modules/.bin/jest --runInBand --silent src/worker/tool-executor.spec.ts src/mcp/mcp-client.manager.spec.ts`，退出 0，两套件共 51 项通过，0 失败、0 跳过。ToolExecutor 用替身事务验证写入后数据库失败、unknown 持久化和禁止重放。MCP Manager 有实际 stdio 夹具验证发现变更，调用结果测试仅断言正常响应。未有现成用例把 MCP isError 经真实 Worker 写入数据库，CV2-056 基于两个入口和持久化条件的源码证据。
+
+7d963c45 在 packages/tools/gitlab 和 packages/tools/jenkins 各执行 `./node_modules/.bin/vitest run --silent`，退出均为 0，分别 5、13 项通过，0 失败、0 跳过。Jenkins 客户端 mock 断言队列地址，在 MCP 展示边界没有断言。
+
+同一提交在 apps/gateway 从 `node --input-type=module` 运行真实 MCP SDK Client，启动已编译的 mcp-jenkins/dist/server.js，设置仅指向本机回环 HTTP 夹具的 Jenkins 地址。发出一个 triggerBuild，断言夹具收到一次 POST，夹具返回 201 和队列位置。实际 MCP 返回 #undefined，记录两个协议 SyntaxError，探针退出 0。验证 CV2-057 与 CV2-058，未执行真实构建或持久写入 Worker 数据库。
+
+7d963c45 在 apps/gateway 用 `node --input-type=module` 和 MCP SDK 启动已构建的 mcp-zentao/dist/server.js，清空禅道地址与 token，调用 getBugInfo 两次。已存在的模拟缺陷返回记录，未知缺陷返回 isError=true，客户端收到两次 SyntaxError。退出 0。测试只使用只读模拟数据，无外部请求，也为 CV2-056 提供了实际 Server 返回形状的证据。
+
+7d963c45 在 products/olo 下通过本地 Python 3.14 运行原有 unittest。使用 PYTHONDONTWRITEBYTECODE=1 和 PYTHONPATH=services/agent-runtime/src:services/tool-gateway/src，依次执行 `/opt/homebrew/bin/python3.14 -m unittest discover -s services/agent-runtime/tests -v` 与 `/opt/homebrew/bin/python3.14 -m unittest discover -s services/tool-gateway/tests -v`。分别 4 和 5 项通过，无失败或跳过。模块相对基线一致。测试覆盖内存任务身份与状态转换、权限凭据和动作回执证据。Python 3.14 本机环境未安装 pytest，经版本检查退出 1。两组测试未覆盖 PostgreSQL 和 Swift 的回执重投。
+
+7d963c45 在 products/olo 编译 macOS Swift 探针，使用实际 ControlledAgentRuntime、ReminderTool 与 Core 类型，替换意图、存储和 EventKit 执行对象。命令为 swiftc -disable-sandbox -module-cache-path <临时目录>/cache -o <临时目录>/probe <同步协议与探针> <OLO 运行时及依赖 Swift 源文件>，随后运行 probe，退出 0。编译器参数关闭其内层宏沙箱，外层 Codex 沙箱仍生效。断言确认等待审批任务已保存、重建运行时后状态为空、原实例重复确认仅写一次。准备阶段有三次编译失败，分别为临时协议截取、探针枚举名称与宏环境、探针依赖缺少 MemoryKind。修正后实跑完成。实际 Xcode iOS 模拟器测试仍未跑，获准检查时只列出不可用的 iOS 27.0 runtime。
+
+### R05 当前 HEAD 的跨入口对照（非基线验收）
+
+在工作区 HEAD `7d963c4547697a148c93e66d453835b160875e8d` 运行：
+
+- `CI=1 pnpm --filter @ocean/cli exec vitest run src/llm/core-local-runtime.integration.spec.ts`：退出 0，1 文件、7 项通过。用临时 SessionStore、FileRuntimeEventStore 和实际本地工具实现验证 journal、Core 事件、模型工具批次、未知结果、技能恢复；模型端口通过 mock 注入。
+- `CI=1 pnpm --filter gateway exec jest --runInBand --silent src/worker/core-lifecycle.spec.ts src/worker/run-runner.spec.ts`：退出 0，2 套件、44 项通过、0 跳过；ts-jest 输出 TS151002 混合模块配置警告。Worker/RunRunner 使用单测事务和 provider fixture。
+
+这两组测试不是一套跨 Host 验收：CLI 测 local inline Engine 与文件持久化；Gateway lifecycle 测试另用内存 EventStore 和手工 Prisma transaction，RunRunner 测试使用 mock。虽然 lifecycle spec 单独比较了 CLI Engine 与 Gateway Core transition 的一个模型→工具→模型场景，但没有让同一份输入与断言经过两端真实 Host 入口，也未比较审批、取消、恢复及终止的持久副作用。因此该运行结果证明两侧现有用例可运行，不改变 R05 `Partial` 判断。
+
+### Provider 协议夹具边界
+
+现有 `apps/gateway/test/fixtures/provider-contract.ts` 是真实本机 HTTP/SSE 服务，`worker.postgres.e2e-spec.ts` 将 `AiSdkModelGateway` 指向该服务，再通过实际 Gateway HTTP、PostgreSQL、Outbox Worker 和审批 API 验证工具调用与结果回喂。断言检查模型请求的 system 内容和工具 schema、provider tool_call_id、工具结果 JSON、持久 RunStep 次序、取消后零 provider 请求、retry 后审批及最终 usage。这比纯 ModelGateway mock 多覆盖了 ai-sdk/OpenAI-compatible 协议序列化，但仍是受控兼容夹具，不验证任何外部 Provider 的实际协议、密钥或服务行为。
+
+工作区 HEAD `7d963c4547697a148c93e66d453835b160875e8d` 另运行 `CI=1 pnpm --filter @ocean/cli exec vitest run src/llm/model-router.spec.ts`（退出 0，4 项）与 `CI=1 pnpm --filter gateway exec jest --runInBand --silent src/ai/model.factory.spec.ts src/ai/ai-sdk-model-gateway.spec.ts src/ai/tool-aliases.spec.ts`（退出 0，3 套件 8 项，0 跳过；ts-jest TS151002 配置警告）。这些单测 mock provider 构造和 streamText，验证配置和投影，不是网络协议调用。真实 provider 未验证。
+
+工作区 HEAD 7d963c4547697a148c93e66d453835b160875e8d 执行 CI=1 pnpm --filter @ocean/cli exec vitest run src/skills/loader.spec.ts，退出 0，1 文件 7 项通过、0 失败/跳过。测试以真实临时目录验证 CLI Skill frontmatter、来源优先级、目录冲突、懒加载正文、符号链接和大小限制。它没有跑 Gateway 的 default Worker Skill 激活链；该链的缺口由 CV2-017 的生产调用链静态证据支持。
+
+工作区 HEAD `7d963c4547697a148c93e66d453835b160875e8d` 执行 `CI=1 pnpm --filter gateway exec jest --runInBand --silent src/mcp/mcp-client.pool.spec.ts`，退出 0，1 套件、7 项通过、0 失败/跳过。覆盖用户/工作区池隔离、并发初始化、LRU、用户凭据轮换，以及本机 stdio 夹具的 Gateway 资源分页与读取。该测试未经过 RunRunner/真实模型工具选择，也未与 CLI MCP 工具呈现作同场景比较，不能作为 MCP Core 跨 Host 统一的验收证据。
