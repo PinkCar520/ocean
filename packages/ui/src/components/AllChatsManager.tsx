@@ -66,8 +66,8 @@ export function AllChatsManager({
         </p>
 
         {/* Search & Actions Bar */}
-        <div className="mt-8 flex flex-col gap-4">
-          <div className="relative w-full sm:max-w-2xl">
+        <div className="mt-8 flex flex-col gap-4 lg:flex-row lg:items-center">
+          <div className="relative w-full min-w-0 lg:w-auto lg:flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <input
               type="text"
@@ -83,7 +83,7 @@ export function AllChatsManager({
             )}
           </div>
           
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 lg:shrink-0 lg:justify-end">
              <button
                 onClick={handleSelectAll}
                 className="flex items-center gap-2 px-3 py-1.5 border border-border bg-card rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
