@@ -80,15 +80,6 @@ export function AllChatsManager({
 
               {selectedIds.size > 0 && (
                 <>
-                  <button
-                    onClick={() => setIsConfirmOpen(true)}
-                    aria-label={t('common.delete')}
-                    title={t('common.delete')}
-                    className="flex items-center justify-center size-9 shrink-0 rounded-lg bg-[#EF4444]/10 text-[#EF4444] text-sm font-bold hover:bg-[#EF4444]/20 transition-all"
-                  >
-                    <Trash2 className="size-4 shrink-0" aria-hidden="true" />
-                  </button>
-
                   <button 
                     onClick={() => setSelectedIds(new Set())}
                     aria-label={t('all_chats.cancel', '取消')}
@@ -96,6 +87,15 @@ export function AllChatsManager({
                     className="flex items-center justify-center size-9 shrink-0 rounded-lg text-sm font-medium text-muted-foreground hover:bg-border/50 transition-colors"
                   >
                     <X className="size-4 shrink-0" aria-hidden="true" />
+                  </button>
+
+                  <button
+                    onClick={() => setIsConfirmOpen(true)}
+                    aria-label={t('common.delete')}
+                    title={t('common.delete')}
+                    className="flex items-center justify-center size-9 shrink-0 rounded-lg bg-[#EF4444]/10 text-[#EF4444] text-sm font-bold hover:bg-[#EF4444]/20 transition-all"
+                  >
+                    <Trash2 className="size-4 shrink-0" aria-hidden="true" />
                   </button>
                 </>
               )}
