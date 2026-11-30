@@ -65,23 +65,7 @@ export function AllChatsManager({
 
         {/* Search & Actions Bar */}
         <div className="mt-8 flex flex-col gap-4 lg:flex-row lg:items-center">
-          <div className="relative w-full min-w-0 lg:w-auto lg:flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 shrink-0 text-muted-foreground" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              placeholder={t('all_chats.search_placeholder', '搜索会话标题...')}
-              className="h-9 w-full pl-9 pr-4 py-0 bg-card border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all text-foreground"
-            />
-            {searchQuery && (
-              <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2">
-                <X className="size-4 shrink-0 text-muted-foreground hover:text-foreground" />
-              </button>
-            )}
-          </div>
-          
-          <div className="flex flex-wrap items-center gap-3 lg:shrink-0 lg:justify-end">
+          <div className="flex flex-wrap items-center gap-3 lg:shrink-0 lg:justify-start">
             {selectedIds.size > 0 && (
               <span className="text-foreground text-sm font-medium">
                 {selectedIds.size} {t('all_chats.selected_label', '条已选中')}
@@ -120,6 +104,21 @@ export function AllChatsManager({
                   </button>
                 </>
               )}
+          </div>
+          <div className="relative w-full min-w-0 lg:ml-auto lg:max-w-sm lg:flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 shrink-0 text-muted-foreground" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder={t('all_chats.search_placeholder', '搜索会话标题...')}
+              className="h-9 w-full pl-9 pr-4 py-0 bg-card border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all text-foreground"
+            />
+            {searchQuery && (
+              <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2">
+                <X className="size-4 shrink-0 text-muted-foreground hover:text-foreground" />
+              </button>
+            )}
           </div>
         </div>
 
