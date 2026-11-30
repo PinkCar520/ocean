@@ -16,7 +16,11 @@ async function verify(page,testInfo){
  await expect(header.locator('svg')).toHaveCSS('width','16px');
  await header.hover();
  await expect(page.getByRole('tooltip')).toBeVisible();
- await expect(page.getByText('Header control tooltip',{exact:true}).first()).toHaveCSS('z-index','500');
+ // Radix exposes a visually hidden role=tooltip span inside the visible content.
+ const tooltipContent=page.locator('[data-radix-popper-content-wrapper] [data-state]').filter({has:page.getByRole('tooltip')});
+ await expect(tooltipContent).toBeVisible();
+ await expect(tooltipContent).toHaveCSS('z-index','500');
+ await expect(page.locator('[data-radix-popper-content-wrapper]').filter({has:page.getByRole('tooltip')})).toHaveCSS('z-index','500');
  const increment=page.getByRole('button',{name:'Increment'});
  await increment.hover();
  await increment.click();
