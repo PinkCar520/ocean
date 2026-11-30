@@ -3,7 +3,7 @@ import { Search, MessageSquare, CornerDownLeft, FolderRoot } from 'lucide-react'
 import { useTranslation } from 'react-i18next';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { cn } from '../lib/utils';
-import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW } from './ui/dropdown-menu';
+import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, CHAT_OVERLAY_HIGHLIGHT } from './ui/dropdown-menu';
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -140,7 +140,7 @@ export function GlobalSearchModal({
                           onClose();
                         }}
                         onMouseEnter={() => setSelectedIndex(index)}
-                        className={cn(CHAT_OVERLAY_ROW, 'flex min-h-9 items-center justify-between gap-2 px-3 py-2 cursor-pointer', isSelected && 'bg-muted/60')}
+                        className={cn(CHAT_OVERLAY_ROW, 'flex min-h-9 items-center justify-between gap-2 px-3 py-2 cursor-pointer', isSelected && CHAT_OVERLAY_HIGHLIGHT)}
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           {isProject ? (
