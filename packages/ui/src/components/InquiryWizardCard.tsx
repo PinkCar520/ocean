@@ -207,6 +207,8 @@ export function InquiryWizardCard({
               return (
                 <button
                   key={i}
+                  type="button"
+                  aria-label={opt}
                   onClick={() => handleSelectEnum(opt)}
                   className={cn(
                     "flex items-center justify-between w-full px-3 py-2.5 rounded-lg transition-all text-[14px] font-medium text-left group",
