@@ -30,9 +30,11 @@ import {
   DialogTitle,
   DialogDescription,
 } from '../ui/dialog';
+import { api } from '../../lib/api-client';
 import { useInstalledSkills } from '../../lib/useInstalledSkills';
 
 interface ChatMessageProps {
+  client?: typeof api;
   message: any;
   idx: number;
   isLast: boolean;
@@ -64,6 +66,7 @@ interface ChatMessageProps {
 }
 
 export const ChatMessage = React.memo(({
+  client = api,
   message: m,
   idx,
   isLast,
@@ -93,7 +96,7 @@ export const ChatMessage = React.memo(({
   isStopped,
   onExtract,
 }: ChatMessageProps) => {
-  const installedSkills = useInstalledSkills();
+  const installedSkills = useInstalledSkills(client);
 
   const formatDateTime = (dateStr: string) => {
     const d = new Date(dateStr);
@@ -121,7 +124,7 @@ export const ChatMessage = React.memo(({
 
   return (
       <motion.div {...messageAnimation} data-conversation-turn={isUser ? idx : undefined} key={m.id || idx} className={cn("flex flex-col group group/message", isUser ? "items-end" : "items-start w-full")}>
-        <div className={cn("flex w-full gap-4", isUser ? "justify-end" : "justify-start")}>
+        <div key="message-content" className={cn("flex w-full gap-4", isUser ? "justify-end" : "justify-start")}>
           {isStreaming && !hasReplyText && (
             <div aria-hidden="true" className="w-8 h-8 flex items-center justify-center text-primary shrink-0 mt-1">
               <Sparkles className="w-4 h-4" />
@@ -282,12 +285,12 @@ export const ChatMessage = React.memo(({
                       })}
                     </div>
                     {isStreaming && <TypingCursor />}
-                    {completedTools.map((part: any) => {
+                    {completedTools.map((part: any, index: number) => {
                       const result = part.output || part.result;
                       if (result?.ui && result.ui.uiType !== 'inquiry_card') {
                         return (
                           <CapsuleAnchor
-                            key={part.toolCallId}
+                            key={part.toolCallId ?? `completed-tool:${index}`}
                             uiType={result.ui.uiType}
                             isActive={activeCapsule?.toolCallId === part.toolCallId}
                             onClick={() => setActiveCapsule({ toolCallId: part.toolCallId, uiKit: result.ui })}
@@ -296,7 +299,7 @@ export const ChatMessage = React.memo(({
                       }
                       return (
                         <ToolInvocationRenderer
-                          key={part.toolCallId}
+                          key={part.toolCallId ?? `completed-tool:${index}`}
                           part={part}
                           t={t}
                           getLocalizedName={getLocalizedName}
@@ -358,7 +361,7 @@ export const ChatMessage = React.memo(({
           )}
         </div>
       </div>
-      <div className={cn(
+      <div key="message-actions" className={cn(
         "flex items-center gap-3 mt-2 transition-opacity duration-300 w-full",
         isUser ? "px-5 flex-row-reverse" : "pr-12 flex-row",
         isAssistant && isLoading && isLast && "invisible",
