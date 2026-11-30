@@ -9,7 +9,8 @@ const token = process.env.OCEAN_BROWSER_TEST_TOKEN;
 const space = process.env.OCEAN_BROWSER_TEST_SPACE;
 const sessions = { web: process.env.OCEAN_BROWSER_TEST_WEB_SESSION, desktop: process.env.OCEAN_BROWSER_TEST_DESKTOP_SESSION };
 if (!token || !space || !sessions.web || !sessions.desktop) throw Error('Missing isolated Gateway browser test identity');
-const fixtureURL = (host, port) => 'http://127.0.0.1:' + port + '/engineering-ui-fixture/?' + new URLSearchParams({ host, space, session: sessions[host] });
+const scenarios = JSON.parse(process.env.OCEAN_BROWSER_TEST_SCENARIOS || '{}');
+const fixtureURL = (host, port, session = sessions[host]) => 'http://127.0.0.1:' + port + '/engineering-ui-fixture/?' + new URLSearchParams({ host, space, session });
 
 function observe(page) {
   const errors = [];
@@ -39,14 +40,48 @@ async function approve(page, host, testInfo, errors) {
   expect(errors).toEqual([]);
 }
 
-test('Web ChatSession recovers persisted Gateway approval using cookie authentication', async ({ page, context }, testInfo) => {
+async function additionalScenarios(page, host, port, errors) {
+  const inquiryId = scenarios[host + 'Inquiry'];
+  const streamId = scenarios[host + 'Stream'];
+  expect(inquiryId).toBeTruthy();
+  expect(streamId).toBeTruthy();
+  await page.goto(fixtureURL(host, port, inquiryId));
+  const inquiry = page.getByRole('region', { name: 'chat.run_inquiry.title' });
+  await expect(inquiry.getByRole('button', { name: 'Blue', exact: true })).toBeVisible();
+  await inquiry.getByRole('button', { name: 'Blue', exact: true }).click();
+  const response = page.waitForResponse(r => r.request().method() === 'POST' && /\/api\/runs\/[^/]+\/inquiries\/[^/]+\/answer$/.test(new URL(r.url()).pathname));
+  await inquiry.getByRole('button', { name: 'Submit answers' }).click();
+  const answer = await response;
+  expect(answer.status()).toBe(201);
+  expect(answer.request().postDataJSON()).toEqual({ status: 'answered', answers: { choice: 'Blue' } });
+  expect(Boolean(await answer.request().headerValue('authorization'))).toBe(host === 'desktop');
+  await expect(page.getByLabel('Recovered gateway session')).toHaveText(inquiryId, { timeout: 20000 });
+  await expect(inquiry).toBeHidden();
+  await expect(page.getByText('OCEAN_PROVIDER_OK', { exact: true })).toBeVisible();
+  await page.goto(fixtureURL(host, port, streamId));
+  const editor = page.locator('[contenteditable="true"]').first();
+  await expect(editor).toBeVisible();
+  await editor.fill('OCEAN_BROWSER_STREAM ' + host);
+  const streamResponse = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/chat');
+  await editor.press('Enter');
+  const stream = await streamResponse;
+  expect(stream.status()).toBe(200);
+  expect(Boolean(await stream.request().headerValue('authorization'))).toBe(host === 'desktop');
+  expect(await stream.headerValue('content-type')).toContain('text/event-stream');
+  await expect(page.getByLabel('Recovered gateway session')).toHaveText(streamId, { timeout: 20000 });
+  await expect(page.getByText('OCEAN_PROVIDER_OK', { exact: true })).toHaveCount(1);
+  expect(errors).toEqual([]);
+}
+
+test('Web ChatSession verifies Gateway approval, inquiry and streaming using cookie authentication', async ({ page, context }, testInfo) => {
   await context.addCookies([{ name: 'ocean_session', value: token, url: 'http://127.0.0.1:5191', httpOnly: true }]);
   const errors = observe(page);
   await page.goto(fixtureURL('web', 5191));
   await approve(page, 'web', testInfo, errors);
+  await additionalScenarios(page, 'web', 5191, errors);
 });
 
-test('Electron ChatSession recovers persisted Gateway approval using bearer authentication', async ({}, testInfo) => {
+test('Electron ChatSession verifies Gateway approval, inquiry and streaming using bearer authentication', async ({}, testInfo) => {
   const electron = await _electron.launch({ executablePath: desktopRequire('electron'), args: [path.join(root, 'scripts/engineering/browser/electron-main.cjs'), '--no-sandbox'], env: { ...process.env } });
   try {
     const page = await electron.firstWindow();
@@ -54,5 +89,6 @@ test('Electron ChatSession recovers persisted Gateway approval using bearer auth
     const errors = observe(page);
     await page.goto(fixtureURL('desktop', 5192));
     await approve(page, 'desktop', testInfo, errors);
+    await additionalScenarios(page, 'desktop', 5192, errors);
   } finally { await electron.close(); }
 });
