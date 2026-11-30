@@ -97,7 +97,7 @@ function AppContent({
 
   return (
     <TooltipProvider delayDuration={0}>
-      <WorkspaceProvider token={token} initialActiveProject={initialActiveProject}>
+      <WorkspaceProvider token={token} initialActiveProject={initialActiveProject} client={webChatHost.transport.api}>
         <AppInternal
           token={token}
           user={user}
