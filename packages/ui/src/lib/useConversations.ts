@@ -26,6 +26,7 @@ export interface ConversationSummary {
 }
 
 interface UseConversationsArgs {
+  client?: typeof api;
   token: string | null;
   sessionId: string | null; // URL 中的 :id（当前打开的会话）
   navigate: (to: string, options?: { replace?: boolean }) => void;
@@ -52,6 +53,7 @@ interface UseConversationsArgs {
 }
 
 export function useConversations({
+  client = api,
   token,
   sessionId,
   navigate,
@@ -83,11 +85,12 @@ export function useConversations({
       return;
     }
 
+    let active = true;
     const init = async () => {
       // 拉取用户资料
       try {
-        const data = await api.get<any>('/api/user/profile');
-        if (data.success) {
+        const data = await client.get<any>('/api/user/profile');
+        if (active && data.success) {
           onUserProfileRef.current(data.profile);
         }
       } catch (err) {
@@ -95,13 +98,15 @@ export function useConversations({
       }
 
       // 拉取会话列表
+      if (!active) return;
       await refreshConversations();
-      setIsInitialized(true);
+      if (active) setIsInitialized(true);
     };
 
     init();
+    return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, isServerBootstrapped, spaceId]);
+  }, [token, isServerBootstrapped, spaceId, client]);
 
   const justCreatedSessionIdRef = useRef<string | null>(null);
   const hasConsumedServerMessagesRef = useRef(
@@ -112,7 +117,7 @@ export function useConversations({
   const refreshConversations = useCallback(async () => {
     try {
       const scope = spaceId ?? 'work';
-      const data = await api.get<{ success: boolean; data: ConversationSummary[] }>(
+      const data = await client.get<{ success: boolean; data: ConversationSummary[] }>(
         `/api/sessions?spaceId=${encodeURIComponent(scope)}`,
       );
       if (data.success && Array.isArray(data.data)) {
@@ -124,7 +129,7 @@ export function useConversations({
     } catch (err) {
       console.error('[useConversations] Failed to refresh conversations:', err);
     }
-  }, [spaceId]);
+  }, [spaceId, client]);
 
   // ── 路由变化：拉取当前会话消息（刷新恢复的关键）────────────────
   useEffect(() => {
@@ -144,24 +149,28 @@ export function useConversations({
       return;
     }
 
+    let active = true;
+    const controller = new AbortController();
     const loadMessages = async () => {
       setIsLoadingMessages(true);
       try {
-        const data = await api.get<any>(`/api/sessions/${sessionId}/messages`);
-        if (data.success && Array.isArray(data.data)) {
+        const data = await client.get<any>(`/api/sessions/${sessionId}/messages`, { signal: controller.signal });
+        if (active && data.success && Array.isArray(data.data)) {
           setCurrentMessages(data.data);
         }
       } catch (err) {
+        if (!active) return;
         console.error('[useConversations] Error loading messages:', err);
         setCurrentMessages([]);
       } finally {
-        setIsLoadingMessages(false);
+        if (active) setIsLoadingMessages(false);
       }
     };
 
     loadMessages();
+    return () => { active = false; controller.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, token]);
+  }, [sessionId, token, client]);
 
   // ── 更新页面标题 ──────────────────────────────────────────────
   useEffect(() => {
@@ -186,7 +195,7 @@ export function useConversations({
       const title = t('sidebar.new_chat');
       const data = sessionActions
         ? await sessionActions.create(title, spaceId, workspacePath, workspaceSnapshot)
-        : await api.post<any>('/api/sessions', { channel: 'web', title, spaceId, workspacePath, workspaceSnapshot });
+        : await client.post<any>('/api/sessions', { channel: 'web', title, spaceId, workspacePath, workspaceSnapshot });
       if (data.success && data.data?.id) {
         const newId = data.data.id;
         justCreatedSessionIdRef.current = newId; // 标记刚创建的会话
@@ -210,7 +219,7 @@ export function useConversations({
       console.error('[useConversations] Failed to create session:', err);
     }
     return null;
-  }, [t, sessionActions, spaceId]);
+  }, [t, sessionActions, spaceId, client]);
 
   /**
    * 导航到新对话（空白）
@@ -235,28 +244,28 @@ export function useConversations({
     setConversations(prev => prev.map(c => c.id === id ? { ...c, title: newTitle } : c));
     try {
       if (sessionActions) await sessionActions.rename(id, newTitle);
-      else await api.patch(`/api/sessions/${id}`, { title: newTitle });
+      else await client.patch(`/api/sessions/${id}`, { title: newTitle });
     } catch (err) {
       console.error('[useConversations] Rename failed, refreshing:', err);
       await refreshConversations();
       if (reportFailure) throw err;
     }
-  }, [refreshConversations, sessionActions]);
+  }, [refreshConversations, sessionActions, client]);
 
   const updateConversationMetadata = useCallback(async (
     id: string,
     metadata: Pick<ConversationSummary, 'pinned' | 'projectId'>,
   ) => {
-    await api.patch(`/api/sessions/${encodeURIComponent(id)}`, metadata);
+    await client.patch(`/api/sessions/${encodeURIComponent(id)}`, metadata);
     setConversations(previous => previous.map(chat => chat.id === id ? { ...chat, ...metadata } : chat));
-  }, []);
+  }, [client]);
 
   const deleteConversation = useCallback(async (id: string) => {
     if (sessionActions) await sessionActions.delete(id);
-    else await api.delete(`/api/sessions/${encodeURIComponent(id)}`);
+    else await client.delete(`/api/sessions/${encodeURIComponent(id)}`);
     setConversations(previous => previous.filter(chat => chat.id !== id));
     if (sessionId === id) navigate(homePath);
-  }, [homePath, navigate, sessionActions, sessionId]);
+  }, [homePath, navigate, sessionActions, sessionId, client]);
 
   /**
    * 删除会话（DELETE，乐观更新）
@@ -264,13 +273,13 @@ export function useConversations({
   const handleDeleteConversations = useCallback(async (ids: string[]) => {
     setConversations(prev => prev.filter(c => !ids.includes(c.id)));
     await Promise.allSettled(
-      ids.map(id => sessionActions ? sessionActions.delete(id) : api.delete(`/api/sessions/${id}`))
+      ids.map(id => sessionActions ? sessionActions.delete(id) : client.delete(`/api/sessions/${id}`))
     );
     // 若当前打开的会话被删除，返回首页
     if (sessionId && ids.includes(sessionId)) {
       navigate(homePath);
     }
-  }, [homePath, sessionId, navigate, sessionActions]);
+  }, [homePath, sessionId, navigate, sessionActions, client]);
 
   /**
    * 流完成后刷新侧边栏（获取服务端写入的最新标题/消息数）
@@ -286,7 +295,7 @@ export function useConversations({
     // 如果是当前正在查看的会话，刷新消息列表以同步服务端状态（如 parentId, ids 等）
     if (newSessionId === sessionId || (!sessionId && newSessionId)) {
         try {
-            const data = await api.get<any>(`/api/sessions/${newSessionId}/messages`);
+            const data = await client.get<any>(`/api/sessions/${newSessionId}/messages`);
             if (data.success && Array.isArray(data.data)) {
                 setCurrentMessages(data.data);
             }
@@ -299,7 +308,7 @@ export function useConversations({
     if (newSessionId && !sessionId) {
       navigate(`/chat/${newSessionId}`, { replace: true });
     }
-  }, [refreshConversations, sessionId, navigate]);
+  }, [refreshConversations, sessionId, navigate, client]);
 
   return {
     isInitialized,
