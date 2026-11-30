@@ -7,6 +7,7 @@ import * as SharedDialog from '../../src/components/ui/dialog'
 import * as LegacyMenu from '../../src/components/dropdown-menu'
 import * as SharedMenu from '../../src/components/ui/dropdown-menu'
 import { InteractionFixture } from './InteractionFixture'
+import { ResourceIsolationFixture } from './ResourceIsolationFixture'
 
 function Profile({ profile }: { profile: 'legacy' | 'shared' }) {
   const D = profile === 'legacy' ? LegacyDialog : SharedDialog
@@ -40,6 +41,7 @@ function Profile({ profile }: { profile: 'legacy' | 'shared' }) {
 export default function PrimitiveFixture() {
   const [clicks,setClicks] = React.useState(0)
   const [showInteractions,setShowInteractions] = React.useState(false)
+  const [showResources,setShowResources] = React.useState(false)
   return (
     <main className="max-w-3xl mx-auto p-8 flex flex-col gap-6">
       <h1>Ocean primitive regression fixture</h1>
@@ -54,6 +56,8 @@ export default function PrimitiveFixture() {
       <Profile profile="shared" />
       <button type="button" onClick={()=>setShowInteractions(true)}>Test run interactions</button>
       {showInteractions && <InteractionFixture/>}
+      <button type="button" onClick={()=>setShowResources(true)}>Test resource isolation</button>
+      {showResources && <ResourceIsolationFixture/>}
     </main>
   )
 }
