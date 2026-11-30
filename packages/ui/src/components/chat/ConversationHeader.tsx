@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { HeaderIconButton } from './HeaderIconButton';
 import { Check, ChevronDown, FolderMinus, FolderPlus, Link, Pencil, Share2, Pin, PinOff, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api-client';
@@ -309,9 +310,9 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
         <Tooltip disableHoverableContent>
           <DropdownMenuTrigger asChild>
             <TooltipTrigger asChild>
-              <button type="button" disabled={!sessionId} className={control} aria-label={shareLabel}>
+              <HeaderIconButton disabled={!sessionId} aria-label={shareLabel}>
                 <Share2 size={16} />
-              </button>
+              </HeaderIconButton>
             </TooltipTrigger>
           </DropdownMenuTrigger>
           <TooltipContent variant="inverse" side="bottom">{shareLabel}</TooltipContent>
