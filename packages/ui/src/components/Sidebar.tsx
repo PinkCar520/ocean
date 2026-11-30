@@ -650,7 +650,7 @@ export function Sidebar({
         <Tooltip disableHoverableContent>
           <TooltipTrigger asChild>
             <button
-              className="w-8 h-7 inline-flex items-center justify-center rounded-md hover:bg-foreground/10 text-muted-foreground hover:text-foreground transition-colors cursor-pointer titlebar-no-drag pointer-events-auto"
+              className="w-8 h-7 inline-flex items-center justify-center rounded-md hover:bg-muted text-foreground transition-colors cursor-pointer titlebar-no-drag pointer-events-auto"
               style={{ WebkitAppRegion: 'no-drag' } as any}
               onPointerEnter={sidebarPreview.begin}
               onPointerLeave={sidebarPreview.leave}
