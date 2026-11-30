@@ -370,15 +370,29 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      .auth(credential, { type: 'bearer' }).expect(200);
     expect(pending.body.interaction).toMatchObject({ kind: 'approval', data: { runId, toolName: 'echo' } });
    }
-   const { stdout, stderr } = await promisify(execFile)(process.execPath, ['scripts/engineering/browser/run.mjs'], {
-    cwd: resolve(__dirname, '../../..'),
-    env: { ...process.env, OCEAN_GATEWAY_URL: await app.getUrl(),
-     OCEAN_BROWSER_TEST_TOKEN: credential, OCEAN_BROWSER_TEST_SPACE: spaceId,
-     OCEAN_BROWSER_TEST_WEB_SESSION: sessions.web, OCEAN_BROWSER_TEST_DESKTOP_SESSION: sessions.desktop },
-    timeout: 420000, maxBuffer: 16 * 1024 * 1024,
-   });
-   process.stdout.write(stdout);
-   process.stderr.write(stderr);
+   // Jest supplies NODE_ENV=test and JEST_WORKER_ID to its children. Browser
+   // development servers must instead use their normal development environment.
+   const browserEnv: NodeJS.ProcessEnv = { ...process.env, OCEAN_GATEWAY_URL: await app.getUrl(),
+    OCEAN_BROWSER_TEST_TOKEN: credential, OCEAN_BROWSER_TEST_SPACE: spaceId,
+    OCEAN_BROWSER_TEST_WEB_SESSION: sessions.web, OCEAN_BROWSER_TEST_DESKTOP_SESSION: sessions.desktop };
+   delete browserEnv.NODE_ENV;
+   delete browserEnv.JEST_WORKER_ID;
+   const report = (stdout = '', stderr = '') => {
+    process.stdout.write(stdout.replaceAll(credential, '[fixture-token]'));
+    process.stderr.write(stderr.replaceAll(credential, '[fixture-token]'));
+   };
+   try {
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, ['scripts/engineering/browser/run.mjs'], {
+     cwd: resolve(__dirname, '../../..'), env: browserEnv,
+     timeout: 420000, maxBuffer: 16 * 1024 * 1024,
+    });
+    report(stdout, stderr);
+   } catch (error) {
+    const failure = error as Error & { stdout?: string; stderr?: string; code?: string | number; signal?: string; killed?: boolean };
+    report(failure.stdout, failure.stderr);
+    throw new Error('Browser acceptance failed: exit=' + String(failure.code) +
+     ' signal=' + String(failure.signal) + ' killed=' + String(failure.killed));
+   }
    for (const runId of runs) {
     await waitFor(runId, 'succeeded');
     expect(await db.runApproval.findFirstOrThrow({ where: { runId } })).toMatchObject({ status: 'approved', scope: 'once' });
