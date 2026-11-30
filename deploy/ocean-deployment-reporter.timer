@@ -1,0 +1,11 @@
+[Unit]
+Description=Retry Ocean production deployment reporting independently
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+RandomizedDelaySec=15s
+Unit=ocean-deployment-reporter.service
+
+[Install]
+WantedBy=timers.target

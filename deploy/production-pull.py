@@ -13,6 +13,8 @@ import tempfile
 from datetime import datetime, timezone
 from release_protocol import ASSETS, MAX_ARCHIVE, REPOSITORY, REVISION, ProtocolError, require, sequence, select_release, verify_bundle
 
+from deployment_outbox import record, recover_when_idle
+
 ROOT = Path("/opt/ocean")
 REPO_API = "https://api.github.com/repos/" + REPOSITORY
 API = REPO_API + "/releases"
@@ -103,6 +105,11 @@ def status(phase, tag=None, revision=None):
     data = {"status": phase, "tag": tag, "revision": revision,
             "updated_at": datetime.now(timezone.utc).isoformat()}
     atomic_json(ROOT / "config/deployment-status.json", data)
+    try:
+        record(ROOT / "config", data)
+    except Exception as error:
+        # Reporting is best effort locally and never invokes GitHub here.
+        print("Deployment outbox write failed: " + type(error).__name__, file=sys.stderr, flush=True)
     print(json.dumps(data), flush=True)
 
 def check_sequence(tag, last):
@@ -110,6 +117,11 @@ def check_sequence(tag, last):
 
 def poll(check_only=False):
     config = ROOT / "config"
+    if not check_only:
+        try:
+            recover_when_idle(config, poll_locked=True)
+        except Exception as error:
+            print("Deployment outbox recovery failed: " + type(error).__name__, file=sys.stderr, flush=True)
     key = config / "release-signing.pub.pem"
     require(key.is_file(), "missing pinned production release signing key")
     require((config / "current-release.json").is_file(), "adopt the existing deployment first")
