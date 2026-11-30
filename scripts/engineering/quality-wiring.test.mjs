@@ -23,3 +23,10 @@ test('scheduled maintenance is read-only and reuses analysis workflow',()=>{
  assert.match(wf,/uses: \.\/\.github\/workflows\/engineering-analysis.yml/);
  assert.doesNotMatch(wf,/contents: write|git push|gh pr create/);
 });
+test('browser evidence uses runner context only after job allocation',()=>{
+ const wf=read('.github/workflows/engineering-browser.yml');
+ const steps=wf.indexOf('    steps:');
+ assert.ok(steps>0);
+ assert.doesNotMatch(wf.slice(0,steps),/\$\{\{\s*runner\./);
+ assert.match(wf.slice(steps),/run: xvfb-run -a pnpm run audit:ui:browser\n        env:\n          ENGINEERING_BROWSER_OUTPUT: \$\{\{ runner\.temp \}\}\/engineering-browser/);
+});
