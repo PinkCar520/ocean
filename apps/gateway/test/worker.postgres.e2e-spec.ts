@@ -429,6 +429,10 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      const sessionId = sessions[host + kind];
      const run = await db.agentRun.findFirstOrThrow({ where: { userId, metadata: { path: ['sessionId'], equals: sessionId } } });
      await waitFor(run.id, 'succeeded');
+     if (kind === 'Inquiry') {
+      const step = await db.runStep.findFirstOrThrow({ where: { runId: run.id, kind: 'tool_call', checkpoint: { path: ['inquiry'], equals: true } } });
+      expect(step).toMatchObject({ status: 'succeeded', output: { status: 'answered', answers: { 'Choose a color': 'Blue' } } });
+     }
      expect(await db.message.count({ where: { sessionId, role: 'assistant', content: 'OCEAN_PROVIDER_OK' } })).toBe(1);
      expect((await new PrismaRuntimeEventStore(db).read(run.id)).map(event => event.type)).toContain('run.completion_verified');
     }
