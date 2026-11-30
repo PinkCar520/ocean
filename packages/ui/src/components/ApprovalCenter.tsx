@@ -68,15 +68,18 @@ export function ApprovalCenter({
                 onClose?.();
               }}
               className={cn(
-                'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-all hover:bg-muted/60',
+                'flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-all hover:bg-muted/60',
               )}
             >
-              <m.icon className="h-4 w-4 shrink-0 text-foreground" />
+              <m.icon className={cn(
+                'h-4 w-4 shrink-0',
+                m.warn ? 'text-orange-600 dark:text-orange-400' : active ? 'text-primary' : 'text-foreground',
+              )} />
               <span className="min-w-0 flex-1">
                 <span
                   className={cn(
                     'block text-[13px] font-bold leading-snug',
-                    m.warn ? 'text-orange-600 dark:text-orange-400' : 'text-foreground',
+                    m.warn ? 'text-orange-600 dark:text-orange-400' : active ? 'text-primary' : 'text-foreground',
                   )}
                 >
                   {t(`approval_center.mode_${m.key}_title`)}
@@ -84,12 +87,13 @@ export function ApprovalCenter({
                 <span
                   className={cn(
                     'mt-0 block text-[11px] leading-snug',
-                    m.warn ? 'text-orange-600/70 dark:text-orange-400/70' : 'text-muted-foreground',
+                    m.warn ? 'text-orange-600/70 dark:text-orange-400/70' : active ? 'text-primary/80' : 'text-muted-foreground',
                   )}
                 >
                   {t(`approval_center.mode_${m.key}_desc`)}
                 </span>
               </span>
+              <span className="flex h-4 w-4 shrink-0 items-center justify-center">
               {active && (
                 <Check
                   className={cn(
@@ -99,6 +103,7 @@ export function ApprovalCenter({
                   strokeWidth={3}
                 />
               )}
+              </span>
             </button>
           );
         })}
