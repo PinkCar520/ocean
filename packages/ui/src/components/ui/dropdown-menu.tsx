@@ -6,6 +6,10 @@ import { Check, ChevronRight, Circle } from "lucide-react"
 
 import { cn } from "../../lib/utils"
 
+// Shared chat overlay surface and interactive row appearance.
+export const CHAT_OVERLAY_SURFACE = "rounded-2xl border-border bg-card/95 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.1)]";
+export const CHAT_OVERLAY_ROW = "rounded-xl transition-colors hover:bg-muted/60 focus:bg-muted/60 data-[state=open]:bg-muted/60";
+
 const DropdownMenu = DropdownMenuPrimitive.Root
 
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
