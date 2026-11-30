@@ -4,6 +4,10 @@ import { useLayoutEffect, useMemo } from 'react';
 import { createApiTransport, type ApiTransportPolicy } from './api-client';
 import { createBrowserChatHost } from './chat-host';
 
+export function selectIdentityBootstrap<T>(identity: unknown, bootstrapIdentity: unknown, value: T): T | undefined {
+  return identity === bootstrapIdentity ? value : undefined;
+}
+
 export function useIdentityChatHost(
   identity: unknown,
   token: string | null,
