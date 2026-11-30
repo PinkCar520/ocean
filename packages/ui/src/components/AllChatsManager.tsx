@@ -72,7 +72,7 @@ export function AllChatsManager({
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               placeholder={t('all_chats.search_placeholder', '搜索会话标题...')}
-              className="h-10 w-full pl-9 pr-4 py-2.5 bg-card border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all text-foreground"
+              className="h-7 w-full pl-9 pr-4 py-0 bg-card border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all text-foreground"
             />
             {searchQuery && (
               <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2">
@@ -92,7 +92,7 @@ export function AllChatsManager({
                 onClick={handleSelectAll}
                 aria-label={t('all_chats.select_all', '全选')}
                 title={t('all_chats.select_all', '全选')}
-                className="flex size-10 items-center justify-center border border-border bg-card rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
+                className="flex h-7 w-8 shrink-0 items-center justify-center border border-border bg-card rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
                 disabled={filteredChats.length === 0}
               >
                 <ListChecks className="size-4 shrink-0" aria-hidden="true" />
@@ -105,7 +105,7 @@ export function AllChatsManager({
                     onClick={() => setIsConfirmOpen(true)}
                     aria-label={t('common.delete')}
                     title={t('common.delete')}
-                    className="flex items-center justify-center size-10 rounded-lg bg-[#EF4444]/10 text-[#EF4444] text-sm font-bold hover:bg-[#EF4444]/20 transition-all"
+                    className="flex items-center justify-center h-7 w-8 shrink-0 rounded-lg bg-[#EF4444]/10 text-[#EF4444] text-sm font-bold hover:bg-[#EF4444]/20 transition-all"
                   >
                     <Trash2 className="size-4 shrink-0" aria-hidden="true" />
                   </button>
@@ -114,7 +114,7 @@ export function AllChatsManager({
                     onClick={() => setSelectedIds(new Set())}
                     aria-label={t('all_chats.cancel', '取消')}
                     title={t('all_chats.cancel', '取消')}
-                    className="flex items-center justify-center size-10 rounded-lg text-sm font-medium text-muted-foreground hover:bg-border/50 transition-colors"
+                    className="flex items-center justify-center h-7 w-8 shrink-0 rounded-lg text-sm font-medium text-muted-foreground hover:bg-border/50 transition-colors"
                   >
                     <X className="size-4 shrink-0" aria-hidden="true" />
                   </button>
