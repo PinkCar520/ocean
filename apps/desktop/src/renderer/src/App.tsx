@@ -309,6 +309,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     onStreamFinished,
     refreshConversations,
   } = useConversations({
+    client: desktopChatHost.transport.api,
     token,
     sessionId: sessionIdFromUrl ?? null,
     navigate,
@@ -481,21 +482,6 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     };
     if (token) fetchModels();
   }, [token, user?.preferences?.defaultModel]);
-
-  const [, setProjects] = useState<any[]>([]);
-
-  // 动态获取项目列表（供全局命令菜单使用）
-  useEffect(() => {
-    const fetchProjects = async () => {
-      try {
-        const res = await api.get<any>('/api/knowledge-projects');
-        if (res.success) setProjects(res.data);
-      } catch (err) {
-        console.error('Failed to fetch projects for command menu:', err);
-      }
-    };
-    if (token) fetchProjects();
-  }, [token, activeTab]);
 
   if (!token) {
     return (
