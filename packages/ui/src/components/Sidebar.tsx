@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import { useSidebarPreview } from '../lib/useSidebarPreview';
 import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
+import { HeaderIconButton } from './chat/HeaderIconButton';
 import {
   Plus,
   FolderOpen,
@@ -649,8 +650,7 @@ export function Sidebar({
       >
         <Tooltip disableHoverableContent>
           <TooltipTrigger asChild>
-            <button
-              className="w-8 h-7 inline-flex items-center justify-center rounded-md hover:bg-muted text-foreground transition-colors cursor-pointer titlebar-no-drag pointer-events-auto"
+            <HeaderIconButton
               style={{ WebkitAppRegion: 'no-drag' } as any}
               onPointerEnter={sidebarPreview.begin}
               onPointerLeave={sidebarPreview.leave}
@@ -661,7 +661,7 @@ export function Sidebar({
               aria-label={t(isCollapsed ? 'sidebar.expandLeft' : 'sidebar.collapseLeft')}
             >
               <SidebarToggleIcon side="left" expanded={!visuallyCollapsed} />
-            </button>
+            </HeaderIconButton>
           </TooltipTrigger>
           <TooltipContent variant="inverse" side="bottom" className="z-[10000]">{t(isCollapsed ? 'sidebar.expandLeft' : 'sidebar.collapseLeft')}</TooltipContent>
         </Tooltip>
