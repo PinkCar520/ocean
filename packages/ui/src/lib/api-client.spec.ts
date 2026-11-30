@@ -50,4 +50,21 @@ describe('host API transport', () => {
     await expect(transport.api.get('/api/session')).rejects.toMatchObject({ status: 401, message: 'expired' });
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
+  it('rejects a late 401 without expiring a replacement credential', async () => {
+    let token = 'old';
+    let finish!: (response: Response) => void;
+    const onUnauthorized = vi.fn();
+    const fetcher = vi.fn<typeof fetch>(() => new Promise(resolve => { finish = resolve; }));
+    const transport = createApiTransport({ getToken: () => token, resolveInput: input => input, onUnauthorized, fetch: fetcher });
+    const pending = transport.api.get('/api/session');
+    expect(new Headers(fetcher.mock.calls[0][1]?.headers).get('Authorization')).toBe('Bearer old');
+    token = 'new';
+    finish(Response.json({ message: 'expired' }, { status: 401 }));
+    await expect(pending).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    const current = transport.api.get('/api/session');
+    finish(Response.json({ message: 'expired' }, { status: 401 }));
+    await expect(current).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
 });
