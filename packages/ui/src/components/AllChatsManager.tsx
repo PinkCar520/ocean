@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Search, MessageSquare, Calendar, Trash2, X, CheckSquare, Square, ChevronRight } from 'lucide-react';
+import { Search, MessageSquare, Calendar, Trash2, X, CheckSquare, Square, ListChecks, ListX, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
 import type { ConversationSummary } from '../lib/useConversations';
@@ -97,9 +97,9 @@ export function AllChatsManager({
                 disabled={filteredChats.length === 0}
               >
                 {selectedIds.size > 0 && selectedIds.size === filteredChats.length ? (
-                  <CheckSquare className="w-4 h-4 text-primary" />
+                  <ListX className="w-4 h-4 text-primary" aria-hidden="true" />
                 ) : (
-                  <Square className="w-4 h-4" />
+                  <ListChecks className="w-4 h-4" aria-hidden="true" />
                 )}
                 
               </button>
