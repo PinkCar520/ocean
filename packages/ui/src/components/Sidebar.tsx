@@ -485,6 +485,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({
+  resourceClient = api,
   isOpen,
   onClose,
   isCollapsed,
@@ -509,7 +510,7 @@ export function Sidebar({
 }: any) {
   const { t, i18n } = useTranslation();
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
-  const { projects, fetchProjects: fetchProjectsData } = useProjects(initialProjects);
+  const { projects, fetchProjects: fetchProjectsData } = useProjects(initialProjects, resourceClient);
   const { activeProject, setActiveProjectId } = useWorkspace();
   const [isDesktop, setIsDesktop] = useState(false);
   const [isElectron, setIsElectron] = useState(false);
