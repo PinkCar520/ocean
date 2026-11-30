@@ -31,11 +31,17 @@ export async function startProviderContract() {
       // Long-task protocol fixture: three persisted model/tool rounds before completion.
       const longTask = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_LONG_TASK'));
       const toolResults = request.messages.filter(message => message.role === 'tool').length;
-      const complete = longTask
+      const inquiry = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_INQUIRY'));
+      const textOnly = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_STREAM'));
+      const complete = textOnly || (inquiry ? toolResults > 0 : longTask
         ? toolResults >= 3
-        : toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo');
+        : toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo'));
       const chunks = complete
         ? [{ role: 'assistant', content: 'OCEAN_PROVIDER_' }, { content: 'OK' }]
+        : inquiry ? [{ role: 'assistant', tool_calls: [{
+          index: 0, id: 'provider-inquiry', type: 'function',
+          function: { name: 'ask_user', arguments: JSON.stringify({ inquiries: [{ id: 'choice', header: 'Color', question: 'Choose a color', type: 'single_select', options: ['Blue', 'Red'] }] }) },
+        }] }]
         : [{ role: 'assistant', tool_calls: [{
           index: 0, id: longTask ? `provider-echo-${toolResults + 1}` : 'provider-echo', type: 'function',
           function: { name: 'echo', arguments: '{"text":"provider-round-trip"}' },

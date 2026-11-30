@@ -60,12 +60,14 @@ const SOURCE_LABEL_KEYS: Record<string, string> = {
 };
 
 export function SkillLibrary({
+  resourceClient = api,
   token,
   onMainTabChange,
   initialSkills,
   initialStats,
   skillActions,
 }: {
+  resourceClient?: typeof api;
   token?: string | null;
   onMainTabChange?: (tab: string) => void;
   initialSkills?: SkillCard[];
@@ -86,7 +88,7 @@ export function SkillLibrary({
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [installedIds, setInstalledIds] = useState<Set<string>>(new Set());
   const installingRef = React.useRef<string | null>(null);
-  const { fetchInstalledSkills } = useInstalledSkills();
+  const { fetchInstalledSkills } = useInstalledSkills(resourceClient);
 
   useEffect(() => {
     if (activeSubTab !== 'marketplace') return;
@@ -97,6 +99,8 @@ export function SkillLibrary({
     }
     initialFetchRef.current = false;
 
+    let active = true;
+    const controller = new AbortController();
     const fetchData = async () => {
       const start = Date.now();
       try {
@@ -104,10 +108,11 @@ export function SkillLibrary({
         const [skillsData, statsData] = useServerData
           ? [{ data: initialSkills }, { data: initialStats }]
           : await Promise.all([
-              api.get<any>(`/api/skills${activeFilter !== 'all' ? `?category=${activeFilter}` : ''}`),
-              api.get<any>('/api/skills/stats'),
+              resourceClient.get<any>(`/api/skills${activeFilter !== 'all' ? `?category=${activeFilter}` : ''}`, { signal: controller.signal }),
+              resourceClient.get<any>('/api/skills/stats', { signal: controller.signal }),
             ]);
         
+        if (!active) return;
         setSkills(skillsData.data || []);
         setStats(statsData.data || { total: 0, newThisWeek: 0 });
 
@@ -116,7 +121,7 @@ export function SkillLibrary({
         const statusResults = await Promise.all(
           skillIds.map(async (id: string) => {
             try {
-              const data = await api.get<any>(`/api/skills/${id}/install/status`);
+              const data = await resourceClient.get<any>(`/api/skills/${id}/install/status`, { signal: controller.signal });
               return { id, installed: data.data?.installed };
             } catch {
               return { id, installed: false };
@@ -124,19 +129,20 @@ export function SkillLibrary({
           }),
         );
         const installed = new Set(statusResults.filter((r: any) => r.installed).map((r: any) => r.id));
-        setInstalledIds(installed);
+        if (active) setInstalledIds(installed);
       } catch (err) {
-        console.error('Failed to fetch skills:', err);
+        if (active) console.error('Failed to fetch skills:', err);
       } finally {
         // 保证骨架屏至少显示 300ms
         const elapsed = Date.now() - start;
         const remaining = Math.max(0, 300 - elapsed);
         await new Promise((resolve) => setTimeout(resolve, remaining));
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     fetchData();
-  }, [activeFilter, token, activeSubTab, initialSkills, initialStats]);
+    return () => { active = false; controller.abort(); };
+  }, [activeFilter, token, activeSubTab, initialSkills, initialStats, resourceClient]);
 
   const handleInstall = async (skillId: string) => {
     if (installingRef.current) return;
@@ -146,7 +152,7 @@ export function SkillLibrary({
     try {
       const data = skillActions
         ? await skillActions.install(skillId)
-        : await api.post<any>(`/api/skills/${skillId}/install`);
+        : await resourceClient.post<any>(`/api/skills/${skillId}/install`);
       if (data.success) {
         setInstalledIds((prev) => new Set([...prev, skillId]));
         fetchInstalledSkills();
@@ -167,7 +173,7 @@ export function SkillLibrary({
     try {
       const data = skillActions
         ? await skillActions.uninstall(skillId)
-        : await api.delete<any>(`/api/skills/${skillId}/install`);
+        : await resourceClient.delete<any>(`/api/skills/${skillId}/install`);
       if (data.success) {
         setInstalledIds((prev) => {
           const next = new Set(prev);
