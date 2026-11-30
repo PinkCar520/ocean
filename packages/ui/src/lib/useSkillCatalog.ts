@@ -14,7 +14,7 @@ let globalCatalogCache: SkillCatalogEntry[] | null = null;
 let isFetching = false;
 let fetchPromise: Promise<SkillCatalogEntry[]> | null = null;
 
-export function useSkillCatalog() {
+export function useSkillCatalog(client = api) {
   const [catalog, setCatalog] = useState<SkillCatalogEntry[]>(globalCatalogCache || []);
   const [isLoading, setIsLoading] = useState(!globalCatalogCache);
   const { i18n } = useTranslation();
@@ -28,7 +28,7 @@ export function useSkillCatalog() {
 
     if (!isFetching) {
       isFetching = true;
-      fetchPromise = api.get<any>('/api/skills/catalog')
+      fetchPromise = client.get<any>('/api/skills/catalog')
         .then((data) => {
           const catalogData = Array.isArray(data) ? data : (data.data || []);
           globalCatalogCache = catalogData;
@@ -55,7 +55,7 @@ export function useSkillCatalog() {
     const entry = catalog.find(c => c.id === skillId || c.name === skillId);
     if (!entry) return fallbackName || skillId;
 
-    const targetLocale = i18n.language ? i18n.language.split('-')[0] : 'en';
+    const targetLocale = i18n?.language ? i18n.language.split('-')[0] : 'en';
     const localized = entry.locales?.[targetLocale];
     return localized?.displayName || fallbackName || entry.name;
   };
