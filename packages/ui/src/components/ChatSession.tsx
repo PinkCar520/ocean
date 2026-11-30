@@ -38,6 +38,7 @@ import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cn } from '../lib/utils';
+import { UI_LAYER } from './ui/layers';
 import { useSkillCatalog } from '../lib/useSkillCatalog';
 import { UIRenderer } from './UIRenderer';
 import { CapsuleAnchor } from './CapsuleAnchor';
@@ -646,7 +647,8 @@ export function ChatSession({
     >
       {showHeader && (
         <header className={cn(
-          'pointer-events-none absolute inset-x-0 top-0 z-[9999] flex h-14 items-center justify-between gap-3 border-b border-border bg-background pl-4 pr-12',
+          UI_LAYER.navigation,
+          'pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-between gap-3 border-b border-border bg-background pl-4 pr-12',
           reserveLeftSidebarToggle && 'md:pl-14',
           reserveDesktopWindowControls && 'md:pl-32',
         )}>
@@ -665,7 +667,7 @@ export function ChatSession({
       )}
       {/* Right Sidebar Toggle Button — 始终吸附于整个视图最右侧顶部 */}
       {(!previewAttachment && !activeCapsule) && (
-        <div className={cn("absolute right-3 z-[9999] titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
+        <div className={cn(UI_LAYER.navigation, "absolute right-3 titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <Tooltip disableHoverableContent>
             <TooltipTrigger asChild>
               <button
@@ -684,7 +686,7 @@ export function ChatSession({
                 <SidebarToggleIcon side="right" expanded={isRightSidebarOpen || rightSidebarPreview.open} />
               </button>
             </TooltipTrigger>
-            <TooltipContent variant="inverse" side="bottom" className="z-[10000]">{t(isRightSidebarOpen ? 'sidebar.collapseRight' : 'sidebar.expandRight')}</TooltipContent>
+            <TooltipContent variant="inverse" side="bottom">{t(isRightSidebarOpen ? 'sidebar.collapseRight' : 'sidebar.expandRight')}</TooltipContent>
           </Tooltip>
         </div>
       )}
