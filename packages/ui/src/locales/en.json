@@ -589,8 +589,8 @@
     "logout": "Sign Out"
   },
   "all_chats": {
-    "title": "Chat History Manager",
-    "subtitle": "Manage and clean up all your historical exploration, code generation, and analysis sessions.",
+    "title": "Chat history",
+    "subtitle": "View, search, and manage your past conversations.",
     "search_placeholder": "Search by chat title...",
     "select_all": "Select All",
     "deselect_all": "Deselect All",
@@ -831,7 +831,7 @@
     "mode_ondemand_title": "Approve on demand",
     "mode_ondemand_desc": "Only ask for risky operations",
     "mode_allow_title": "Allow everything",
-    "mode_allow_desc": "Unrestricted access to the internet and any files on your computer",
+    "mode_allow_desc": "Unrestricted internet and local file access",
     "advanced_rules": "Advanced rules",
     "know_more": "Learn more"
   }

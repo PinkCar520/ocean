@@ -611,8 +611,8 @@
     "logout": "退出登录"
   },
   "all_chats": {
-    "title": "全部对话记录",
-    "subtitle": "管理并且清理您所有的历史探索、代码生成与分析会话。",
+    "title": "历史会话",
+    "subtitle": "查看、搜索和管理您的历史会话。",
     "search_placeholder": "搜索会话标题...",
     "select_all": "选择所有",
     "deselect_all": "取消选择",
@@ -853,7 +853,7 @@
     "mode_ondemand_title": "按需确认",
     "mode_ondemand_desc": "只针对有风险的操作进行询问",
     "mode_allow_title": "全部允许",
-    "mode_allow_desc": "可不受限制地访问互联网和你电脑上的任何文件",
+    "mode_allow_desc": "不受限制地访问网络和本机文件",
     "advanced_rules": "高级规则",
     "know_more": "了解更多"
   }

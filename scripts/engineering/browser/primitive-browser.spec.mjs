@@ -9,7 +9,20 @@ async function verify(page,testInfo){
  const errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  await expect(page.getByRole('heading',{name:'Ocean primitive regression fixture'})).toBeVisible();
+ const header=page.getByRole('button',{name:'Header control'});
+ await expect(page.getByRole('navigation',{name:'Fixture navigation'})).toHaveCSS('z-index','200');
+ await expect(header).toHaveCSS('width','32px');
+ await expect(header).toHaveCSS('height','28px');
+ await expect(header.locator('svg')).toHaveCSS('width','16px');
+ await header.hover();
+ await expect(page.getByRole('tooltip')).toBeVisible();
+ // Radix exposes a visually hidden role=tooltip span inside the visible content.
+ const tooltipContent=page.locator('[data-radix-popper-content-wrapper] [data-state]').filter({has:page.getByRole('tooltip')});
+ await expect(tooltipContent).toBeVisible();
+ await expect(tooltipContent).toHaveCSS('z-index','500');
+ await expect(page.locator('[data-radix-popper-content-wrapper]').filter({has:page.getByRole('tooltip')})).toHaveCSS('z-index','500');
  const increment=page.getByRole('button',{name:'Increment'});
+ await increment.hover();
  await increment.click();
  await expect(page.getByLabel('Clicks')).toHaveText('1');
  await expect(page.getByRole('button',{name:'Disabled',exact:true})).toBeDisabled();
@@ -23,7 +36,7 @@ async function verify(page,testInfo){
   await trigger.click();
   const dialog=page.getByRole('dialog',{name:profile+' dialog'});
   await expect(dialog).toBeVisible();
-  await expect(dialog).toHaveCSS('z-index',profile==='legacy'?'50':'10000');
+  await expect(dialog).toHaveCSS('z-index','400');
   await expect(dialog).toHaveCSS('position','fixed');
   await expect(dialog.getByRole('textbox')).toBeFocused();
   await dialog.getByRole('textbox').fill('edited');
@@ -37,6 +50,7 @@ async function verify(page,testInfo){
   await page.keyboard.press('Enter');
   const menu=page.getByRole('menu');
   await expect(menu).toBeVisible();
+  await expect(menu).toHaveCSS('z-index','300');
   const item=menu.getByRole('menuitem',{name:'Select item'});
   await expect(item).toBeFocused();
   await expect(item.locator('svg')).toHaveCSS('width',profile==='legacy'?'32px':'16px');

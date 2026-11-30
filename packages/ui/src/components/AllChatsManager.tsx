@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Search, MessageSquare, Calendar, Trash2, X, CheckSquare, Square, ChevronRight } from 'lucide-react';
+import { Search, MessageSquare, Calendar, Trash2, X, CheckSquare, Square, ListChecks, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
 import type { ConversationSummary } from '../lib/useConversations';
@@ -35,12 +35,10 @@ export function AllChatsManager({
     setSelectedIds(next);
   };
 
+  const allVisibleSelected = filteredChats.length > 0 && filteredChats.every(chat => selectedIds.has(chat.id));
+
   const handleSelectAll = () => {
-    if (selectedIds.size === filteredChats.length) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(filteredChats.map(c => c.id)));
-    }
+    setSelectedIds(new Set(filteredChats.map(c => c.id)));
   };
 
   const handleDeleteConfirm = () => {
@@ -58,69 +56,69 @@ export function AllChatsManager({
   return (
     <div className="flex-1 flex flex-col items-center bg-muted overflow-y-auto px-4 sm:px-8 pt-12 pb-24 relative">
       <div className="w-full max-w-5xl">
-        <h1 className="text-3xl font-display font-bold text-foreground leading-tight">
-          {t('all_chats.title', '历史对话管理')}
+        <h1 className="text-2xl font-sans font-semibold tracking-tight text-foreground leading-tight">
+          {t('all_chats.title', '历史会话')}
         </h1>
-        <p className="mt-2 text-[15px] text-muted-foreground max-w-2xl">
-          {t('all_chats.subtitle', '管理并且清理您所有的历史探索、代码生成与分析会话。')}
+        <p className="mt-1.5 font-sans text-sm font-normal text-muted-foreground max-w-2xl">
+          {t('all_chats.subtitle', '查看、搜索和管理您的历史会话。')}
         </p>
 
         {/* Search & Actions Bar */}
-        <div className="mt-8 flex flex-col gap-4">
-          <div className="relative w-full sm:max-w-2xl">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+        <div className="mt-8 flex flex-col gap-4 lg:flex-row lg:items-center">
+          <div className="flex flex-wrap items-center gap-3 lg:shrink-0 lg:justify-start">
+            {!allVisibleSelected && (
+              <button
+                onClick={handleSelectAll}
+                aria-label={t('all_chats.select_all', '全选')}
+                title={t('all_chats.select_all', '全选')}
+                className="flex size-9 shrink-0 items-center justify-center border border-border bg-card rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
+                disabled={filteredChats.length === 0}
+              >
+                <ListChecks className="size-4 shrink-0" aria-hidden="true" />
+              </button>
+            )}
+
+              {selectedIds.size > 0 && (
+                <>
+                  <button 
+                    onClick={() => setSelectedIds(new Set())}
+                    aria-label={t('all_chats.cancel', '取消')}
+                    title={t('all_chats.cancel', '取消')}
+                    className="flex items-center justify-center size-9 shrink-0 rounded-lg text-sm font-medium text-muted-foreground hover:bg-border/50 transition-colors"
+                  >
+                    <X className="size-4 shrink-0" aria-hidden="true" />
+                  </button>
+
+                  <button
+                    onClick={() => setIsConfirmOpen(true)}
+                    aria-label={t('common.delete')}
+                    title={t('common.delete')}
+                    className="flex items-center justify-center size-9 shrink-0 rounded-lg bg-[#EF4444]/10 text-[#EF4444] text-sm font-bold hover:bg-[#EF4444]/20 transition-all"
+                  >
+                    <Trash2 className="size-4 shrink-0" aria-hidden="true" />
+                  </button>
+                </>
+              )}
+            {selectedIds.size > 0 && (
+              <span className="text-foreground text-sm font-medium">
+                {selectedIds.size} {t('all_chats.selected_label', '条已选中')}
+              </span>
+            )}
+          </div>
+          <div className="relative w-full min-w-0 lg:ml-auto lg:max-w-sm lg:flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 shrink-0 text-muted-foreground" />
             <input
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               placeholder={t('all_chats.search_placeholder', '搜索会话标题...')}
-              className="w-full pl-9 pr-4 py-2.5 bg-card border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all text-foreground"
+              className="h-9 w-full pl-9 pr-4 py-0 bg-card border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all text-foreground"
             />
             {searchQuery && (
               <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2">
-                <X className="w-4 h-4 text-muted-foreground hover:text-foreground" />
+                <X className="size-4 shrink-0 text-muted-foreground hover:text-foreground" />
               </button>
             )}
-          </div>
-          
-          <div className="flex flex-wrap items-center gap-3">
-             <button
-                onClick={handleSelectAll}
-                className="flex items-center gap-2 px-3 py-1.5 border border-border bg-card rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
-                disabled={filteredChats.length === 0}
-              >
-                {selectedIds.size > 0 && selectedIds.size === filteredChats.length ? (
-                  <CheckSquare className="w-4 h-4 text-primary" />
-                ) : (
-                  <Square className="w-4 h-4" />
-                )}
-                {selectedIds.size > 0 && selectedIds.size === filteredChats.length 
-                  ? t('all_chats.deselect_all', '取消全选') 
-                  : t('all_chats.select_all', '全选')}
-              </button>
-
-              {selectedIds.size > 0 && (
-                <>
-                  <span className="text-foreground text-sm font-medium ml-1">
-                    {selectedIds.size} {t('all_chats.selected_label', '条已选中')}
-                  </span>
-                  
-                  <button
-                    onClick={() => setIsConfirmOpen(true)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EF4444]/10 text-[#EF4444] text-sm font-bold hover:bg-[#EF4444]/20 transition-all ml-2"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    {t('common.delete')}
-                  </button>
-
-                  <button 
-                    onClick={() => setSelectedIds(new Set())}
-                    className="px-3 py-1.5 rounded-lg text-sm font-medium text-muted-foreground hover:bg-border/50 transition-colors"
-                  >
-                    {t('all_chats.cancel', '取消')}
-                  </button>
-                </>
-              )}
           </div>
         </div>
 
@@ -144,9 +142,9 @@ export function AllChatsManager({
                     onClick={(e) => handleToggleSelect(chat.id, e)}
                   >
                     {selectedIds.has(chat.id) ? (
-                      <CheckSquare className="w-5 h-5 text-primary" />
+                      <CheckSquare className="size-4 shrink-0 text-primary" />
                     ) : (
-                      <Square className="w-5 h-5 text-[#C4C0BE] group-hover:text-muted-foreground transition-colors" />
+                      <Square className="size-4 shrink-0 text-[#C4C0BE] group-hover:text-muted-foreground transition-colors" />
                     )}
                   </div>
                   <div className="flex-1 py-4 px-2 min-w-0">
@@ -155,17 +153,17 @@ export function AllChatsManager({
                     </h3>
                     <div className="flex items-center gap-4 mt-1 text-xs text-muted-foreground">
                       <div className="flex items-center gap-1.5">
-                        <Calendar className="w-3.5 h-3.5" />
+                        <Calendar className="size-4 shrink-0" />
                         {formatDate(new Date(chat.updatedAt).getTime())}
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <MessageSquare className="w-3.5 h-3.5" />
+                        <MessageSquare className="size-4 shrink-0" />
                         {chat.messageCount} {t('all_chats.table.messages', '消息数')}
                       </div>
                     </div>
                   </div>
                   <div className="p-4 pl-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <ChevronRight className="w-5 h-5 text-muted-foreground/60" />
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground/60" />
                   </div>
                 </div>
               ))}

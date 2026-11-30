@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { cn } from '../../lib/utils';
+import { CHAT_OVERLAY_SURFACE } from '../ui/dropdown-menu';
 
 interface ThumbnailMessage {
   role: string;
@@ -148,7 +150,7 @@ export function ConversationThumbnails({ scrollRef, messages, reducedMotion, lab
       {selected && preview && (
         <button
           type="button"
-          className="pointer-events-auto absolute left-11 w-72 cursor-pointer rounded-xl border border-border bg-card p-3 text-left text-sm text-card-foreground shadow-lg"
+          className={cn(CHAT_OVERLAY_SURFACE, "pointer-events-auto absolute left-11 w-72 cursor-pointer border p-3 text-left text-sm text-card-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary")}
           style={{ top: Math.max(4, Math.min(preview.center - 44, layout.height - 124)) }}
           onClick={() => jump(selected.index)}
         >

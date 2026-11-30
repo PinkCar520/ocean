@@ -1,3 +1,4 @@
+import { UI_LAYER } from './ui/layers';
 import React, { useState, useEffect } from 'react';
 import { Info, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -31,7 +32,7 @@ export function Toaster() {
   }, []);
 
   return (
-    <div className="fixed top-4 right-4 z-[9999] flex flex-col gap-2 pointer-events-none">
+    <div className={`${UI_LAYER.toast} fixed top-4 right-4 flex flex-col gap-2 pointer-events-none`}>
       <AnimatePresence>
         {toasts.map(t => (
           <motion.div

@@ -4,6 +4,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ExternalLink, Hand, Radar, AlertCircle } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { CHAT_OVERLAY_ROW } from './ui/dropdown-menu';
 
 // ── 审批权限弹窗：纯展示组件，mode 由父组件持有，选中即回调 ──
 // 不自持 state、不 fetch 后端（避免打开弹窗 fetch 回写造成闪烁/丢状态）
@@ -68,10 +69,14 @@ export function ApprovalCenter({
                 onClose?.();
               }}
               className={cn(
-                'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-all hover:bg-muted/60',
+                'flex w-full items-center gap-2.5 px-2 py-1.5 text-left',
+                CHAT_OVERLAY_ROW,
               )}
             >
-              <m.icon className="h-4 w-4 shrink-0 text-foreground" />
+              <m.icon className={cn(
+                'h-4 w-4 shrink-0',
+                m.warn ? 'text-orange-600 dark:text-orange-400' : 'text-foreground',
+              )} />
               <span className="min-w-0 flex-1">
                 <span
                   className={cn(
@@ -90,6 +95,7 @@ export function ApprovalCenter({
                   {t(`approval_center.mode_${m.key}_desc`)}
                 </span>
               </span>
+              <span className="flex h-4 w-4 shrink-0 items-center justify-center">
               {active && (
                 <Check
                   className={cn(
@@ -99,6 +105,7 @@ export function ApprovalCenter({
                   strokeWidth={3}
                 />
               )}
+              </span>
             </button>
           );
         })}
