@@ -1,3 +1,5 @@
+'use client';
+
 import { TokenUsageIndicators, type SessionTokenUsage } from './TokenUsageIndicators';
 import type { ReasoningEffort } from '@ocean/contracts';
 import React, { useEffect, useRef, useState } from 'react';
@@ -51,6 +53,7 @@ import {
 const CHAT_OVERLAY_COMMAND_ROW = "flex min-h-9 cursor-pointer items-center gap-2.5 px-2.5 py-1.5 text-sm aria-selected:bg-muted";
 
 interface ChatInputProps {
+  client?: typeof api;
   localInput: string;
   setLocalInput: (val: string) => void;
   selectedSkill?: { name: string; provider: string; desc?: string; icon?: any } | null;
@@ -94,6 +97,7 @@ interface ChatInputProps {
 }
 
 export const ChatInput = React.memo(({
+  client = api,
   localInput,
   setLocalInput,
   selectedSkill,
@@ -189,8 +193,8 @@ export const ChatInput = React.memo(({
   });
 
 
-  const { projects, fetchProjects } = useProjects();
-  const { installedSkills } = useInstalledSkills();
+  const { projects, fetchProjects } = useProjects(undefined, client);
+  const { installedSkills } = useInstalledSkills(client);
   const { activeProject, setActiveProjectId } = useWorkspace();
   const desktopApi = typeof window === 'undefined'
     ? undefined
@@ -962,7 +966,7 @@ export const ChatInput = React.memo(({
           // We need a short delay since fetchProjects might be async
           setTimeout(async () => {
             try {
-              const res = await api.get<any>('/api/knowledge-projects');
+              const res = await client.get<any>('/api/knowledge-projects');
               const newProj = res.data?.find((p: any) => p.name === name);
               if (newProj) {
                 setActiveProjectId(newProj.id);

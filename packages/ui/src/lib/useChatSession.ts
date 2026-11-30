@@ -1,9 +1,14 @@
+'use client';
+
 import type { ReasoningEffort } from '@ocean/contracts';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { useRef, useEffect, useMemo, useState, useCallback } from 'react';
-import { authFetch } from './api-client';
+import { browserChatTransport, type ChatTransport } from './chat-host';
+import { getActivePath, getLatestDescendant } from './message-tree';
+import { mergeDisplayMessages } from './display-messages';
 interface UseChatSessionProps {
+  transport?: ChatTransport;
   sessionId: string | null;
   initialMessages: any[];
   token: string | null;
@@ -25,7 +30,7 @@ export function useChatSession({
   isSearchMode,
   isKnowledgeMode,
   onStreamFinished,
-  spaceId
+  spaceId, transport: hostTransport = browserChatTransport
 }: UseChatSessionProps) {
   const initializedRef = useRef(false);
   const sessionIdRef = useRef(sessionId);
@@ -51,32 +56,7 @@ export function useChatSession({
   }, [sessionId]);
 
   // 1. 根据 fullTree 和 currentLeafId 计算当前活跃路径的线性消息列表
-  const activeMessages = useMemo(() => {
-    if (fullTree.length === 0) return [];
-    
-    // 如果没有指定叶子节点，默认取最后一条
-    let targetId = currentLeafId;
-    if (!targetId) {
-      // 找到时间最晚的消息作为默认叶子
-      const sorted = [...fullTree].sort((a, b) => 
-        new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-      );
-      targetId = sorted[0]?.id;
-    }
-
-    if (!targetId) return [];
-
-    const path: any[] = [];
-    const nodeMap = new Map(fullTree.map(m => [m.id, m]));
-    
-    let curr: any = nodeMap.get(targetId);
-    while (curr) {
-      path.unshift(curr);
-      curr = curr.parentId ? nodeMap.get(curr.parentId) : null;
-    }
-
-    return path;
-  }, [fullTree, currentLeafId]);
+  const activeMessages = useMemo(() => getActivePath(fullTree, currentLeafId), [fullTree, currentLeafId]);
 
   const [data, setData] = useState<unknown[]>([]);
   const fetchWithAuth = useCallback(
@@ -85,9 +65,9 @@ export function useChatSession({
       if (token && token !== 'cookie') {
         headers.set('Authorization', `Bearer ${token}`);
       }
-      return authFetch(input, { ...init, headers });
+      return hostTransport.fetch(input, { ...init, headers });
     },
-    [token],
+    [token, hostTransport],
   );
   const transport = useMemo(
     () => new DefaultChatTransport({ api: '/api/chat', fetch: fetchWithAuth }),
@@ -124,35 +104,7 @@ export function useChatSession({
   // 我们在有增量消息时，优先展示增量消息（因为 SDK 的 messages 通常包含了当前对话上下文）
   // 2. 在 idle 且 messages 还有值时，继续展示合并列表。
   const displayMessages = useMemo(() => {
-    const normalizeMessage = (message: any) => ({
-      ...message,
-      content: typeof message.content === 'string'
-        ? message.content
-        : (message.parts ?? [])
-            .filter((part: any) => part.type === 'text')
-            .map((part: any) => part.text ?? '')
-            .join(''),
-    });
-    const normalizedActiveMessages = activeMessages.map(normalizeMessage);
-    let base: any[] = [];
-
-    if (status === 'streaming' || status === 'submitted') {
-      base = [...normalizedActiveMessages, ...messages.map(normalizeMessage)];
-    } else if (messages.length > 0) {
-      const filtered = messages.map(normalizeMessage).filter((message: any) => {
-        return !normalizedActiveMessages.some(activeMessage =>
-          activeMessage.id === message.id || (
-            activeMessage.role === message.role && message.content.length > 0 &&
-            activeMessage.content === message.content
-          )
-        );
-      });
-      base = [...normalizedActiveMessages, ...filtered];
-    } else {
-      base = normalizedActiveMessages;
-    }
-
-    return base;
+    return mergeDisplayMessages(activeMessages, messages, status);
   }, [status, messages, activeMessages]);
 
   const isLoading = status === 'streaming' || status === 'submitted';
@@ -232,19 +184,8 @@ export function useChatSession({
 
   // 切换分支
   const switchBranch = useCallback((nodeId: string) => {
-    // 找到该节点下的最深叶子节点
-    const findDeepestLeaf = (id: string): string => {
-      const children = fullTree.filter(m => m.parentId === id);
-      if (children.length === 0) return id;
-      // 简单策略：总是取第一个子分支的最深叶子，或按时间取
-      const sorted = children.sort((a, b) => 
-        new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-      );
-      return findDeepestLeaf(sorted[0].id);
-    };
-
-    const leafId = findDeepestLeaf(nodeId);
-    setCurrentLeafId(leafId);
+    const leafId = getLatestDescendant(fullTree, nodeId);
+    if (leafId !== null) setCurrentLeafId(leafId);
   }, [fullTree]);
 
   return {

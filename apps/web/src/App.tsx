@@ -11,7 +11,7 @@ import {
   Cpu,
   Menu,
 } from 'lucide-react'
-import { ChatSession } from '@ocean/ui/components/ChatSession';
+import { ChatSession, useIdentityChatHost, selectIdentityBootstrap, redirectUnauthorized } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
 import { useConversations } from '@ocean/ui/lib/useConversations';
@@ -26,6 +26,7 @@ import { WorkspaceProvider, useWorkspace } from '@ocean/ui/contexts/WorkspaceCon
 import type { SpaceOption } from './components/SpaceSwitcher';
 import { WorkProjection } from './components/WorkProjection';
 import { ApprovalPanel } from './components/ApprovalPanel';
+
 
 const MODEL_ICONS: Record<string, any> = { Sparkles, Cloud, Cpu, Zap: Sparkles };
 const WEB_SESSION_ACTIONS = { create: createSession, rename: renameSession, delete: deleteSession };
@@ -67,6 +68,8 @@ interface AppProps {
   readOnlyConversation?: React.ReactNode;
 }
 
+const resolveWebApiInput = (input: RequestInfo | URL) => input;
+
 function AppContent({
   sessionId: sessionIdFromUrl,
   initialAuthenticated = false,
@@ -88,28 +91,32 @@ function AppContent({
   // ── Global Authentication & Identity State ──
   const token = initialAuthenticated ? 'cookie' : null;
   const [user, setUser] = useState<any>(initialUser);
+  const identity = user?.id ?? user?.workId ?? null;
+  const bootstrapIdentity = initialUser?.id ?? initialUser?.workId ?? null;
+  const webChatHost = useIdentityChatHost(token ? identity : null, null, resolveWebApiInput, redirectUnauthorized);
 
   return (
     <TooltipProvider delayDuration={0}>
-      <WorkspaceProvider token={token} initialActiveProject={initialActiveProject}>
+      <WorkspaceProvider key={String(identity)} token={token} initialActiveProject={selectIdentityBootstrap(identity, bootstrapIdentity, initialActiveProject) ?? null} client={webChatHost.transport.api}>
         <AppInternal
+          webChatHost={webChatHost}
           token={token}
           user={user}
           setUser={setUser}
           sessionIdFromUrl={sessionIdFromUrl}
-          initialConversations={initialConversations}
-          initialMessages={initialMessages}
-          isServerBootstrapped={initialAuthenticated}
+          initialConversations={selectIdentityBootstrap(identity, bootstrapIdentity, initialConversations) ?? []}
+          initialMessages={selectIdentityBootstrap(identity, bootstrapIdentity, initialMessages) ?? []}
+          isServerBootstrapped={initialAuthenticated && identity === bootstrapIdentity}
           initialModels={initialModels}
-          initialProjects={initialProjects}
-          initialSkills={initialSkills}
-          initialSkillStats={initialSkillStats}
+          initialProjects={selectIdentityBootstrap(identity, bootstrapIdentity, initialProjects)}
+          initialSkills={selectIdentityBootstrap(identity, bootstrapIdentity, initialSkills) ?? []}
+          initialSkillStats={selectIdentityBootstrap(identity, bootstrapIdentity, initialSkillStats) ?? {}}
           initialTab={initialTab}
-          initialActiveProject={initialActiveProject}
-          initialKnowledgeDocuments={initialKnowledgeDocuments}
-          initialKnowledgeStats={initialKnowledgeStats}
+          initialActiveProject={selectIdentityBootstrap(identity, bootstrapIdentity, initialActiveProject)}
+          initialKnowledgeDocuments={selectIdentityBootstrap(identity, bootstrapIdentity, initialKnowledgeDocuments)}
+          initialKnowledgeStats={selectIdentityBootstrap(identity, bootstrapIdentity, initialKnowledgeStats)}
           initialPermissionMode={initialPermissionMode}
-          readOnlyConversation={readOnlyConversation}
+          readOnlyConversation={selectIdentityBootstrap(identity, bootstrapIdentity, readOnlyConversation)}
         />
       </WorkspaceProvider>
     </TooltipProvider>
@@ -117,6 +124,7 @@ function AppContent({
 }
 
 function AppInternal({
+  webChatHost,
   token,
   user,
   setUser,
@@ -331,6 +339,7 @@ function AppInternal({
     onStreamFinished,
     refreshConversations,
   } = useConversations({
+    client: webChatHost.transport.api,
     token,
     sessionId: activeSessionId ?? null,
     navigate,
@@ -455,6 +464,7 @@ function AppInternal({
     <div className="flex h-screen w-full bg-muted font-sans selection:bg-primary/10 selection:text-primary">
       {/* 1. 侧边栏 (Fixed App Shell) */}
       <Sidebar
+        resourceClient={webChatHost.transport.api}
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
         isCollapsed={isSidebarCollapsed}
@@ -496,6 +506,7 @@ function AppInternal({
           {activeTab === 'chat' || !activeTab ? (
             <div className="flex-1 flex flex-col relative overflow-hidden">
               {readOnlyConversation ?? <ChatSession
+                host={webChatHost}
                 navigation={navigation}
                 reserveLeftSidebarToggle={isSidebarCollapsed}
                 sessionId={activeSessionId ?? null}
@@ -528,6 +539,7 @@ function AppInternal({
             />
           ) : activeTab === 'library' ? (
             <SkillLibrary
+              resourceClient={webChatHost.transport.api}
               token={token}
               onMainTabChange={handleMainTabChange}
               initialSkills={initialSkills}
@@ -622,6 +634,7 @@ function App({
 }: AppProps) {
   return (
     <AppContent
+      key={JSON.stringify([initialAuthenticated, initialUser?.id ?? initialUser?.workId ?? null])}
       sessionId={sessionId}
       initialAuthenticated={initialAuthenticated}
       initialUser={initialUser}

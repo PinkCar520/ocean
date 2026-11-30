@@ -11,6 +11,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./chat": "./src/chat.ts",
     "./styles": "./src/styles/index.css",
     "./components/*": "./src/components/*",
     "./contexts/*": "./src/contexts/*",
