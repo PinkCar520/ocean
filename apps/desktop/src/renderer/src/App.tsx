@@ -517,6 +517,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
       <Toaster />
       {/* 1. 侧边栏 (Fixed App Shell) */}
       <Sidebar
+        resourceClient={desktopChatHost.transport.api}
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
         isCollapsed={isSidebarCollapsed}
@@ -617,7 +618,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
           ) : activeTab === 'workflows' ? (
             <WorkProjection token={token} />
           ) : activeTab === 'library' ? (
-            <SkillLibrary token={token} onMainTabChange={setActiveTab} />
+            <SkillLibrary resourceClient={desktopChatHost.transport.api} token={token} onMainTabChange={setActiveTab} />
           ) : activeTab === 'skill_studio' ? (
             <SkillManager token={token} onMainTabChange={setActiveTab} user={user} />
           ) : activeTab === 'projects' ? (
