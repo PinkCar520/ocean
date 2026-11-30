@@ -379,11 +379,26 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      .auth(credential, { type: 'bearer' }).expect(200);
     expect(pending.body.interaction).toMatchObject({ kind: 'approval', data: { runId, toolName: 'echo' } });
    }
+   for (const host of ['web', 'desktop']) {
+    const session = await db.session.create({ data: { userId, spaceId, channel: host, title: 'Browser inquiry fixture' } });
+    const message = await db.message.create({ data: { sessionId: session.id, role: 'user', content: 'OCEAN_BROWSER_INQUIRY ' + host } });
+    sessions[host + 'Inquiry'] = session.id;
+    const response = await request(app.getHttpServer()).post('/api/runs').auth(credential, { type: 'bearer' })
+     .send({ space: { id: spaceId, type: 'work' }, input: message.content,
+      metadata: { sessionId: session.id, chatUserMessageId: message.id, modelId: providerModelId } }).expect(201);
+    await waitFor(response.body.run.id, 'waiting_for_input');
+    const pending = await request(app.getHttpServer()).get('/api/chat/sessions/' + session.id + '/pending-interaction')
+     .auth(credential, { type: 'bearer' }).expect(200);
+    expect(pending.body.interaction).toMatchObject({ kind: 'inquiry', data: { runId: response.body.run.id } });
+    const stream = await db.session.create({ data: { userId, spaceId, channel: host, title: 'Browser stream fixture' } });
+    sessions[host + 'Stream'] = stream.id;
+   }
    // Jest supplies NODE_ENV=test and JEST_WORKER_ID to its children. Browser
    // development servers must instead use their normal development environment.
    const browserEnv: NodeJS.ProcessEnv = { ...process.env, OCEAN_GATEWAY_URL: await app.getUrl(),
     OCEAN_BROWSER_TEST_TOKEN: credential, OCEAN_BROWSER_TEST_SPACE: spaceId,
-    OCEAN_BROWSER_TEST_WEB_SESSION: sessions.web, OCEAN_BROWSER_TEST_DESKTOP_SESSION: sessions.desktop };
+    OCEAN_BROWSER_TEST_WEB_SESSION: sessions.web, OCEAN_BROWSER_TEST_DESKTOP_SESSION: sessions.desktop,
+    OCEAN_BROWSER_TEST_SCENARIOS: JSON.stringify(sessions) };
    delete browserEnv.NODE_ENV;
    delete browserEnv.JEST_WORKER_ID;
    const report = (stdout = '', stderr = '') => {
@@ -409,7 +424,16 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     const events = await new PrismaRuntimeEventStore(db).read(runId);
     expect(events.map(event => event.type)).toContain('run.completion_verified');
    }
-   expect(providerContract.requests.slice(before)).toHaveLength(4);
+   for (const host of ['web', 'desktop']) {
+    for (const kind of ['Inquiry', 'Stream']) {
+     const sessionId = sessions[host + kind];
+     const run = await db.agentRun.findFirstOrThrow({ where: { userId, metadata: { path: ['sessionId'], equals: sessionId } } });
+     await waitFor(run.id, 'succeeded');
+     expect(await db.message.count({ where: { sessionId, role: 'assistant', content: 'OCEAN_PROVIDER_OK' } })).toBe(1);
+     expect((await new PrismaRuntimeEventStore(db).read(run.id)).map(event => event.type)).toContain('run.completion_verified');
+    }
+   }
+   expect(providerContract.requests.slice(before)).toHaveLength(10);
   } finally {
    worker.stop();
    registry.register(echo);
