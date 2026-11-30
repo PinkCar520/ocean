@@ -83,7 +83,7 @@ export function AllChatsManager({
           
           <div className="flex flex-wrap items-center gap-3 lg:shrink-0 lg:justify-end">
             {selectedIds.size > 0 && (
-              <span className="text-foreground text-sm font-medium ml-1">
+              <span className="text-foreground text-sm font-medium">
                 {selectedIds.size} {t('all_chats.selected_label', '条已选中')}
               </span>
             )}
@@ -105,7 +105,7 @@ export function AllChatsManager({
                     onClick={() => setIsConfirmOpen(true)}
                     aria-label={t('common.delete')}
                     title={t('common.delete')}
-                    className="flex items-center justify-center size-10 rounded-lg bg-[#EF4444]/10 text-[#EF4444] text-sm font-bold hover:bg-[#EF4444]/20 transition-all ml-2"
+                    className="flex items-center justify-center size-10 rounded-lg bg-[#EF4444]/10 text-[#EF4444] text-sm font-bold hover:bg-[#EF4444]/20 transition-all"
                   >
                     <Trash2 className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -114,7 +114,7 @@ export function AllChatsManager({
                     onClick={() => setSelectedIds(new Set())}
                     aria-label={t('all_chats.cancel', '取消')}
                     title={t('all_chats.cancel', '取消')}
-                    className="flex items-center justify-center size-10 rounded-lg text-sm font-medium text-muted-foreground hover:bg-border/50 transition-colors"
+                    className="flex items-center justify-center size-10 rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -139,7 +139,7 @@ export function AllChatsManager({
                   className="flex items-center group cursor-pointer hover:bg-muted/50 transition-colors"
                 >
                   <div 
-                    className="p-4 pr-2 cursor-pointer"
+                    className="px-4 py-2.5 pr-2 cursor-pointer"
                     onClick={(e) => handleToggleSelect(chat.id, e)}
                   >
                     {selectedIds.has(chat.id) ? (
@@ -148,7 +148,7 @@ export function AllChatsManager({
                       <Square className="w-5 h-5 text-[#C4C0BE] group-hover:text-muted-foreground transition-colors" />
                     )}
                   </div>
-                  <div className="flex-1 py-4 px-2 min-w-0">
+                  <div className="flex-1 py-2.5 px-2 min-w-0">
                     <h3 className="text-[15px] font-semibold text-foreground truncate pr-4">
                       {chat.title}
                     </h3>
@@ -163,7 +163,7 @@ export function AllChatsManager({
                       </div>
                     </div>
                   </div>
-                  <div className="p-4 pl-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="px-4 py-2.5 pl-2 opacity-0 group-hover:opacity-100 transition-opacity">
                     <ChevronRight className="w-5 h-5 text-muted-foreground/60" />
                   </div>
                 </div>
