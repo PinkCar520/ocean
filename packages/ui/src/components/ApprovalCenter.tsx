@@ -73,13 +73,13 @@ export function ApprovalCenter({
             >
               <m.icon className={cn(
                 'h-4 w-4 shrink-0',
-                m.warn ? 'text-orange-600 dark:text-orange-400' : active ? 'text-primary' : 'text-foreground',
+                m.warn ? 'text-orange-600 dark:text-orange-400' : 'text-foreground',
               )} />
               <span className="min-w-0 flex-1">
                 <span
                   className={cn(
                     'block text-[13px] font-bold leading-snug',
-                    m.warn ? 'text-orange-600 dark:text-orange-400' : active ? 'text-primary' : 'text-foreground',
+                    m.warn ? 'text-orange-600 dark:text-orange-400' : 'text-foreground',
                   )}
                 >
                   {t(`approval_center.mode_${m.key}_title`)}
@@ -87,7 +87,7 @@ export function ApprovalCenter({
                 <span
                   className={cn(
                     'mt-0 block text-[11px] leading-snug',
-                    m.warn ? 'text-orange-600/70 dark:text-orange-400/70' : active ? 'text-primary/80' : 'text-muted-foreground',
+                    m.warn ? 'text-orange-600/70 dark:text-orange-400/70' : 'text-muted-foreground',
                   )}
                 >
                   {t(`approval_center.mode_${m.key}_desc`)}
