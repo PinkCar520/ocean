@@ -11,7 +11,7 @@ import {
   Cpu,
   Menu,
 } from 'lucide-react'
-import { ChatSession, createBrowserChatHost } from '@ocean/ui/chat';
+import { ChatSession, createBrowserChatHost, createApiTransport, redirectUnauthorized } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
 import { useConversations } from '@ocean/ui/lib/useConversations';
@@ -27,7 +27,11 @@ import type { SpaceOption } from './components/SpaceSwitcher';
 import { WorkProjection } from './components/WorkProjection';
 import { ApprovalPanel } from './components/ApprovalPanel';
 
-const webChatHost = createBrowserChatHost();
+const webChatHost = createBrowserChatHost(undefined, createApiTransport({
+  getToken: () => null,
+  resolveInput: input => input,
+  onUnauthorized: redirectUnauthorized,
+}));
 
 const MODEL_ICONS: Record<string, any> = { Sparkles, Cloud, Cpu, Zap: Sparkles };
 const WEB_SESSION_ACTIONS = { create: createSession, rename: renameSession, delete: deleteSession };
