@@ -473,7 +473,7 @@ export function ChatSession({
         </AnimatePresence>
 
         <ConversationFind
-          key={sessionId}
+          key={`find:${sessionId ?? 'new'}`}
           scrollRef={scrollRef}
           open={findOpen}
           focusRequest={findFocusRequest}
@@ -567,7 +567,7 @@ export function ChatSession({
 
         {!isLoadingHistory && visibleMessages.length > 0 && (
           <ConversationThumbnails
-            key={sessionId}
+            key={`thumbnails:${sessionId ?? 'new'}`}
             scrollRef={scrollRef}
             messages={visibleMessages}
             reducedMotion={reducedMotion}
