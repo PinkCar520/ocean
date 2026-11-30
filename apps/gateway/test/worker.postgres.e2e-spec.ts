@@ -2,6 +2,7 @@ import { SkillController as RegistrySkillController } from '../src/skill-registr
 import { SkillService } from '../src/skill-registry/skill.service';
 import { SkillImportService } from '../src/skill-registry/skill-import.service';
 import { UserController } from '../src/user/user.controller';
+import { KnowledgeProjectController } from '../src/rag/knowledge-project.controller';
 import { ChatController } from '../src/chat/chat.controller';
 import { ChatService } from '../src/chat/chat.service';
 import { RpcGateway } from '../src/chat/rpc.gateway';
@@ -141,7 +142,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    },
   }, outbox, registry, metrics, hooks, core),
    new ToolExecutor(db, registry, outbox, metrics, new AuditService(db), new PermissionService(policyHome), hooks, subagents, service, core), outbox, db, subagents);
-  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, ChatController, SessionController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
+  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
    { provide: ChatService, useValue: new ChatService(new ConfigService({ CHAT_USE_RUN: 'true' }), service) },
    { provide: SpaceService, useValue: spaces },
    { provide: SkillOrchestrator, useValue: {} },
