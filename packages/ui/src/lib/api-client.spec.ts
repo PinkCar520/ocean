@@ -54,7 +54,7 @@ describe('host API transport', () => {
     let token = 'old';
     let finish!: (response: Response) => void;
     const onUnauthorized = vi.fn();
-    const fetcher = vi.fn<typeof fetch>(() => new Promise(resolve => { finish = resolve; }));
+    const fetcher = vi.fn<typeof fetch>(() => new Promise<Response>(resolve => { finish = resolve; }));
     const transport = createApiTransport({ getToken: () => token, resolveInput: input => input, onUnauthorized, fetch: fetcher });
     const pending = transport.api.get('/api/session');
     expect(new Headers(fetcher.mock.calls[0][1]?.headers).get('Authorization')).toBe('Bearer old');
