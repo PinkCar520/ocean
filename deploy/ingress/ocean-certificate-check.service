@@ -1,0 +1,12 @@
+[Unit]
+Description=Ocean private TLS certificate expiry and lineage check
+After=nginx.service
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /opt/ocean/ingress/check_certificate.py
+TimeoutStartSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
