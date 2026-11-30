@@ -39,6 +39,7 @@ import {
   DropdownMenuSubContent,
   DropdownMenuPortal,
   CHAT_OVERLAY_SURFACE,
+  CHAT_OVERLAY_ROW,
 } from '../ui/dropdown-menu';
 import {
   Tooltip,
@@ -46,6 +47,8 @@ import {
   TooltipContent,
   TooltipProvider
 } from '../ui/tooltip';
+
+const CHAT_OVERLAY_COMMAND_ROW = "flex min-h-9 cursor-pointer items-center gap-2.5 px-2.5 py-1.5 text-sm aria-selected:bg-muted";
 
 interface ChatInputProps {
   localInput: string;
@@ -435,7 +438,7 @@ export const ChatInput = React.memo(({
               className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE, "absolute bottom-full left-2 mb-2 w-64 max-w-[calc(100vw-2rem)] overflow-hidden border")}
             >
               <Command label={t('chat.workspace_picker_title')}>
-                <div className="flex items-center gap-3 border-b border-border px-3">
+                <div className="flex items-center gap-2.5 border-b border-border px-3">
                   <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
                   <Command.Input
                     autoFocus
@@ -449,12 +452,12 @@ export const ChatInput = React.memo(({
                     className="h-10 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
                   />
                 </div>
-                <Command.List className="max-h-64 overflow-y-auto p-1.5">
+                <Command.List className="max-h-64 overflow-y-auto p-1">
                   <Command.Empty className="px-3 py-4 text-center text-sm text-muted-foreground">
                     {t('chat.workspace_search_empty')}
                   </Command.Empty>
                   {workspacePaths.length > 0 && (
-                    <Command.Group aria-label={t('chat.workspace_recent')} className="px-2 py-1.5">
+                    <Command.Group aria-label={t('chat.workspace_recent')} className="p-0">
                       {workspacePaths.map((path) => {
                         const name = path.split(/[\\/]/).filter(Boolean).pop() || path;
                         return (
@@ -466,26 +469,26 @@ export const ChatInput = React.memo(({
                               void selectWorkspacePath(path);
                               setIsWorkspacePickerOpen(false);
                             }}
-                            className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm text-foreground aria-selected:bg-primary/8"
+                            className={cn(CHAT_OVERLAY_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
                           >
                             <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
-                            <span className={cn("min-w-0 flex-1 truncate", workspacePath === path && "font-semibold")}>
+                            <span className={cn("min-w-0 flex-1 truncate", workspacePath === path && "font-medium")}>
                               {name}
                             </span>
-                            {workspacePath === path && <Check className="h-4 w-4 shrink-0 text-primary" />}
+                            {workspacePath === path && <Check className="size-4 shrink-0 text-foreground" />}
                           </Command.Item>
                         );
                       })}
                     </Command.Group>
                   )}
-                  <Command.Separator className="my-1 h-px bg-border/80" />
+                  {workspacePaths.length > 0 && <Command.Separator className="mx-1 my-1 h-px bg-border" />}
                   <Command.Item
                     value={t('chat.workspace_browse')}
                     onSelect={() => {
                       setIsWorkspacePickerOpen(false);
                       void handleSelectWorkspaceFolder();
                     }}
-                    className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm text-foreground aria-selected:bg-primary/8"
+                    className={cn(CHAT_OVERLAY_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
                   >
                     <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
                     <span className="flex-1">{t('chat.workspace_browse')}</span>
@@ -496,11 +499,11 @@ export const ChatInput = React.memo(({
                       void selectWorkspacePath(undefined);
                       setIsWorkspacePickerOpen(false);
                     }}
-                    className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm text-muted-foreground aria-selected:bg-primary/8"
+                    className={cn(CHAT_OVERLAY_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
                   >
-                    <CloseIcon className="h-4 w-4 shrink-0" />
+                    <CloseIcon className="size-4 shrink-0 text-muted-foreground" />
                     <span className="flex-1">{t('chat.workspace_none')}</span>
-                    {!workspacePath && <Check className="h-4 w-4 shrink-0 text-primary" />}
+                    {!workspacePath && <Check className="size-4 shrink-0 text-foreground" />}
                   </Command.Item>
                 </Command.List>
               </Command>
