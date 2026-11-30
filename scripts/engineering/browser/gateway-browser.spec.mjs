@@ -53,7 +53,8 @@ async function additionalScenarios(page, host, port, errors) {
   await inquiry.getByRole('button', { name: 'Submit answers' }).click();
   const answer = await response;
   expect(answer.status()).toBe(201);
-  expect(answer.request().postDataJSON()).toEqual({ status: 'answered', answers: { choice: 'Blue' } });
+  // RunService.answerInquiry validates answers by question text, not the display step ID.
+  expect(answer.request().postDataJSON()).toEqual({ status: 'answered', answers: { 'Choose a color': 'Blue' } });
   expect(Boolean(await answer.request().headerValue('authorization'))).toBe(host === 'desktop');
   await expect(page.getByLabel('Recovered gateway session')).toHaveText(inquiryId, { timeout: 20000 });
   await expect(inquiry).toBeHidden();
