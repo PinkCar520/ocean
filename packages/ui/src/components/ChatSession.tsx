@@ -155,7 +155,7 @@ export function ChatSession({
   const reducedMotion = useReducedMotion();
 
   // Custom Hook: globally fetches & caches dynamic skill names
-  const { getLocalizedName } = useSkillCatalog();
+  const { getLocalizedName } = useSkillCatalog(host.transport.api);
 
   // 处理带有 autoSubmit 状态的跳转，将发送行为顺延到导航完成后进行
   const [isLocalThinking, setIsLocalThinking] = useState(false);
@@ -462,6 +462,7 @@ export function ChatSession({
         <AnimatePresence>
           {isDragging && (
             <motion.div
+              key="drag-overlay"
               {...(reducedMotion ? { initial: false, animate: { opacity: 1 } } : { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 } })}
               onDragLeave={handleDragLeave} onDrop={handleDrop}
               className="absolute inset-0 z-50 bg-primary/5 backdrop-blur-[2px] border-4 border-dashed border-primary/20 m-4 rounded-[40px] flex flex-col items-center justify-center text-primary"
@@ -503,7 +504,7 @@ export function ChatSession({
 
             <AnimatePresence mode="popLayout" initial={false}>
               {isLoadingHistory ? (
-                <div className="flex flex-col mt-8 w-full gap-8 max-w-3xl mx-auto px-2">
+                <div key="history-loading" className="flex flex-col mt-8 w-full gap-8 max-w-3xl mx-auto px-2">
                   <div className="flex justify-end w-full opacity-60">
                     <div className="bg-[#eeece9] w-2/3 h-14 rounded-[20px] animate-pulse rounded-tr-[4px]"></div>
                   </div>
@@ -515,6 +516,7 @@ export function ChatSession({
               ) : messages.length === 0 ? (
                 /* 还原 EmptyState 在此处的渲染，但逻辑改为判断 messages */
                 <EmptyState
+                  key="empty-conversation"
                   t={t}
                   setLocalInput={setLocalInput}
                   onFormSubmit={onFormSubmit}
@@ -535,6 +537,7 @@ export function ChatSession({
                   error={error}
                   handleRetry={handleRetry}
                   messageProps={{
+                    client: host.transport.api,
                     reducedMotion, t, getLocalizedName, copyToClipboard, copiedId,
                     messageFeedback, setMessageFeedback, handleRegenerate, startEditing,
                     editingMessageId, editText, setEditText, submitEdit, cancelEdit,
@@ -627,6 +630,7 @@ export function ChatSession({
         <RunInteractionPanel interaction={runInteraction} t={t} />
 
         <ChatInput
+          client={host.transport.api}
           tokenUsage={tokenUsage}
           isEmpty={messages.length === 0 && !isLoadingHistory}
           localInput={localInput}
