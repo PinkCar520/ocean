@@ -1,3 +1,7 @@
+import { SkillController as RegistrySkillController } from '../src/skill-registry/skill.controller';
+import { SkillService } from '../src/skill-registry/skill.service';
+import { SkillImportService } from '../src/skill-registry/skill-import.service';
+import { UserController } from '../src/user/user.controller';
 import { ChatController } from '../src/chat/chat.controller';
 import { ChatService } from '../src/chat/chat.service';
 import { RpcGateway } from '../src/chat/rpc.gateway';
@@ -137,12 +141,16 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    },
   }, outbox, registry, metrics, hooks, core),
    new ToolExecutor(db, registry, outbox, metrics, new AuditService(db), new PermissionService(policyHome), hooks, subagents, service, core), outbox, db, subagents);
-  const module = await Test.createTestingModule({ controllers: [ChatController, SessionController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
+  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, ChatController, SessionController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
    { provide: ChatService, useValue: new ChatService(new ConfigService({ CHAT_USE_RUN: 'true' }), service) },
    { provide: SpaceService, useValue: spaces },
    { provide: SkillOrchestrator, useValue: {} },
    { provide: SkillLoader, useValue: {} },
-   { provide: RpcGateway, useValue: {} },
+   { provide: RpcGateway, useValue: { isUserOnline: () => false } },
+   { provide: 'PRISMA_CLIENT', useValue: db },
+   { provide: SkillService, useValue: new SkillService(db, spaces, new AuditService(db)) },
+   { provide: SkillImportService, useValue: new SkillImportService(db) },
+   SsoAuthGuard,
    { provide: MCPOAuthService, useValue: oauth },
    { provide: MCPCredentialsService, useValue: new MCPCredentialsService(resolve(policyHome, 'credentials')) },
    { provide: SubagentRunsService, useValue: subagents },
