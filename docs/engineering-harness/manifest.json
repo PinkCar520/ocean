@@ -245,10 +245,14 @@
           "scripts/engineering/browser/primitive-browser.spec.mjs",
           ".github/workflows/engineering-browser.yml",
           "packages/ui/tests/browser/PrimitiveFixture.tsx",
-          "packages/ui/tests/browser/InteractionFixture.tsx"
+          "packages/ui/tests/browser/InteractionFixture.tsx",
+          "packages/ui/tests/browser/GatewayChatFixture.tsx",
+          "scripts/engineering/browser/gateway-browser.spec.mjs",
+          "apps/gateway/test/worker.postgres.e2e-spec.ts",
+          "apps/gateway/scripts/verify-postgres.sh"
         ],
         "remaining": [
-          "Execute and independently inspect run interaction regression evidence; actual full ChatSession route and native packaging verification; reviewed visual baselines"
+          "Execute and independently inspect persisted approval recovery across actual ChatSession browser fixtures, Gateway and PostgreSQL Worker; cover live streaming, inquiry recovery, production app routing and native packaging; reviewed visual baselines"
         ]
       }
     ]
