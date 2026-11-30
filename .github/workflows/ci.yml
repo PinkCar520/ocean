@@ -32,6 +32,12 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Generate Prisma client
         run: pnpm --filter gateway exec prisma generate
+      - name: Install Nginx for disposable ingress verification
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nginx
+      - name: Verify private Nginx ingress transport
+        run: python3 deploy/ingress/verify_transport.py
       - name: Validate deployment gate
         run: node --test scripts/ci-gate.test.mjs
       - name: Test production release controller
