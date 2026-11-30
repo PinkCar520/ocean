@@ -228,10 +228,13 @@
           "packages/ui/package.json",
           "packages/ui/src/chat.ts",
           "apps/web/src/App.tsx",
-          "apps/desktop/src/renderer/src/App.tsx"
+          "apps/desktop/src/renderer/src/App.tsx",
+          ".dependency-cruiser.cjs",
+          "scripts/engineering/toolchain.test.mjs",
+          "scripts/engineering/architecture-gate.mjs"
         ],
         "remaining": [
-          "Audit remaining public subpaths and consumers; chat transport factory exported via stable feature entry; retain compatibility until explicit migration; independent acceptance"
+          "Validate the new private chat and UI-to-host dependency gates against all graph contexts; audit other public subpaths and consumers; preserve compatibility for remaining public consumers; independent acceptance"
         ]
       },
       {
