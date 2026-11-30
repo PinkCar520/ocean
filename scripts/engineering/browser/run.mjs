@@ -11,6 +11,11 @@ const fixture=path.join(root,'packages/ui/tests/browser/PrimitiveFixture.tsx');
 const targets=[webRoute,desktopDir,viteConfig];
 const importPath=(from,to)=>path.relative(from,to).split(path.sep).join('/').replace(/^(?!\.)/,'./');
 if(targets.some(p=>existsSync(p)))throw Error('Refusing to overwrite an existing browser fixture');
+const pnpm=process.platform==='win32'?'pnpm.cmd':'pnpm';
+// Build runtime contract exports before starting either browser host.
+const build=spawnSync(pnpm,['--filter','@ocean/contracts','build'],{cwd:root,stdio:'inherit',shell:process.platform==='win32'});
+if(build.error)throw build.error;
+if(build.status!==0)process.exit(build.status??1);
 const created=[];
 try {
  mkdirSync(webRoute);created.push(webRoute);
@@ -29,7 +34,6 @@ export default defineConfig({
  resolve:{alias:{'@renderer':resolve('src/renderer/src'),'@ocean/ui':resolve('../../packages/ui/src')}},
  server:{host:'127.0.0.1',port:5192,strictPort:true}
 })\n`,{flag:'wx'});created.push(viteConfig);
- const pnpm=process.platform==='win32'?'pnpm.cmd':'pnpm';
  const result=spawnSync(pnpm,['exec','playwright','test','--config','scripts/engineering/browser/playwright.config.mjs'],{cwd:root,stdio:'inherit',shell:process.platform==='win32'});
  if(result.error)throw result.error;
  process.exitCode=result.status??1;
