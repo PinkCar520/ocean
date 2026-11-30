@@ -6,6 +6,7 @@ import { DefaultChatTransport } from 'ai';
 import { useRef, useEffect, useMemo, useState, useCallback } from 'react';
 import { browserChatTransport, type ChatTransport } from './chat-host';
 import { getActivePath, getLatestDescendant } from './message-tree';
+import { mergeDisplayMessages } from './display-messages';
 interface UseChatSessionProps {
   transport?: ChatTransport;
   sessionId: string | null;
@@ -103,35 +104,7 @@ export function useChatSession({
   // 我们在有增量消息时，优先展示增量消息（因为 SDK 的 messages 通常包含了当前对话上下文）
   // 2. 在 idle 且 messages 还有值时，继续展示合并列表。
   const displayMessages = useMemo(() => {
-    const normalizeMessage = (message: any) => ({
-      ...message,
-      content: typeof message.content === 'string'
-        ? message.content
-        : (message.parts ?? [])
-            .filter((part: any) => part.type === 'text')
-            .map((part: any) => part.text ?? '')
-            .join(''),
-    });
-    const normalizedActiveMessages = activeMessages.map(normalizeMessage);
-    let base: any[] = [];
-
-    if (status === 'streaming' || status === 'submitted') {
-      base = [...normalizedActiveMessages, ...messages.map(normalizeMessage)];
-    } else if (messages.length > 0) {
-      const filtered = messages.map(normalizeMessage).filter((message: any) => {
-        return !normalizedActiveMessages.some(activeMessage =>
-          activeMessage.id === message.id || (
-            activeMessage.role === message.role && message.content.length > 0 &&
-            activeMessage.content === message.content
-          )
-        );
-      });
-      base = [...normalizedActiveMessages, ...filtered];
-    } else {
-      base = normalizedActiveMessages;
-    }
-
-    return base;
+    return mergeDisplayMessages(activeMessages, messages, status);
   }, [status, messages, activeMessages]);
 
   const isLoading = status === 'streaming' || status === 'submitted';
