@@ -80,3 +80,25 @@ test('jscpd detects actual duplicate fragments and emits locations',t => {
   const report=JSON.parse(readFileSync(path.join(output,'jscpd-report.json'),'utf8'));
   assert.ok(report.duplicates.some(d => [d.firstFile.name,d.secondFile.name].some(p => p.endsWith('a.js')) && [d.firstFile.name,d.secondFile.name].some(p => p.endsWith('b.js'))));
 });
+
+test('UI boundary rejects host coupling and private chat imports, but permits the feature entry', t => {
+  const dir = fixture(t, {
+    'packages/ui/src/chat.ts': 'export { internal } from "./lib/useChatSession";',
+    'packages/ui/src/lib/useChatSession.ts': 'export const internal = 1;',
+    'packages/ui/src/component.ts': 'import { host } from "../../../apps/web/src/host"; export const value = host;',
+    'apps/web/src/host.ts': 'export const host = 1;',
+    'apps/web/src/main.ts': 'import { internal } from "../../../packages/ui/src/lib/useChatSession"; export const value = internal;',
+    'tsconfig.json': '{"compilerOptions":{"module":"esnext","moduleResolution":"bundler"}}'
+  });
+  copyFileSync(path.join(root,'.dependency-cruiser.cjs'),path.join(dir,'.dependency-cruiser.cjs'));
+  const args = ['depcruise','--config','.dependency-cruiser.cjs','--ts-config','tsconfig.json','--output-type','json','apps/web/src','packages/ui/src'];
+  const bad = jsonResult(runTool(args,dir),'UI boundary fixture',[0,1]);
+  assert.equal(bad.summary.advisedExitCode,1);
+  assert.ok(bad.summary.violations.some(v=>v.rule.name==='ui-cannot-import-host'));
+  assert.ok(bad.summary.violations.some(v=>v.rule.name==='hosts-use-chat-public-entry'));
+  writeFileSync(path.join(dir,'packages/ui/src/component.ts'),'export const value = 1;');
+  writeFileSync(path.join(dir,'apps/web/src/main.ts'),'import { internal } from "../../../packages/ui/src/chat"; export const value = internal;');
+  const good = jsonResult(runTool(args,dir),'UI public entry fixture');
+  assert.equal(good.summary.advisedExitCode,0);
+  assert.equal(good.summary.violations.length,0);
+});
