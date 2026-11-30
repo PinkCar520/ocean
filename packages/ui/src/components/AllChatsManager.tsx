@@ -91,7 +91,9 @@ export function AllChatsManager({
             )}
              <button
                 onClick={handleSelectAll}
-                className="flex h-10 items-center gap-2 px-3 py-1.5 border border-border bg-card rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
+                aria-label={selectedIds.size > 0 && selectedIds.size === filteredChats.length ? t('all_chats.deselect_all', '取消全选') : t('all_chats.select_all', '全选')}
+                title={selectedIds.size > 0 && selectedIds.size === filteredChats.length ? t('all_chats.deselect_all', '取消全选') : t('all_chats.select_all', '全选')}
+                className="flex size-10 items-center justify-center border border-border bg-card rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
                 disabled={filteredChats.length === 0}
               >
                 {selectedIds.size > 0 && selectedIds.size === filteredChats.length ? (
@@ -99,9 +101,7 @@ export function AllChatsManager({
                 ) : (
                   <Square className="w-4 h-4" />
                 )}
-                {selectedIds.size > 0 && selectedIds.size === filteredChats.length 
-                  ? t('all_chats.deselect_all', '取消全选') 
-                  : t('all_chats.select_all', '全选')}
+                
               </button>
 
               {selectedIds.size > 0 && (
