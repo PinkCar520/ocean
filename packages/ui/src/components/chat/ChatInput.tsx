@@ -8,6 +8,7 @@ import {
 import { Command } from 'cmdk';
 import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '../../lib/utils';
+import { UI_LAYER } from '../ui/layers';
 
 import { ApprovalCenter, PERMISSION_TIERS } from '../ApprovalCenter';
 import { beautifyModelName } from '../../lib/chat-utils';
@@ -431,7 +432,7 @@ export const ChatInput = React.memo(({
           isWorkspacePickerOpen && (
             <div
               ref={workspacePickerRef}
-              className="absolute bottom-full left-2 z-[10000] mb-2 w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-card/95 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.18)] backdrop-blur-xl"
+              className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE, "absolute bottom-full left-2 mb-2 w-64 max-w-[calc(100vw-2rem)] overflow-hidden border")}
             >
               <Command label={t('chat.workspace_picker_title')}>
                 <div className="flex items-center gap-3 border-b border-border px-3">
