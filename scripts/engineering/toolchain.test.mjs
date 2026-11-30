@@ -93,7 +93,7 @@ test('UI boundary rejects host coupling and private chat imports, but permits th
   copyFileSync(path.join(root,'.dependency-cruiser.cjs'),path.join(dir,'.dependency-cruiser.cjs'));
   const args = ['depcruise','--config','.dependency-cruiser.cjs','--ts-config','tsconfig.json','--output-type','json','apps/web/src','packages/ui/src'];
   const bad = jsonResult(runTool(args,dir),'UI boundary fixture',[0,1]);
-  assert.equal(bad.summary.advisedExitCode,1);
+  assert.ok(bad.summary.advisedExitCode > 0, 'multiple forbidden edges must produce a nonzero advised exit code');
   assert.ok(bad.summary.violations.some(v=>v.rule.name==='ui-cannot-import-host'));
   assert.ok(bad.summary.violations.some(v=>v.rule.name==='hosts-use-chat-public-entry'));
   writeFileSync(path.join(dir,'packages/ui/src/component.ts'),'export const value = 1;');
