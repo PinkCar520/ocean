@@ -7,3 +7,5 @@ export { createBrowserChatHost } from './lib/chat-host';
 export type { ChatHost, ChatMode, ChatTransport } from './lib/chat-host';
 export { createApiTransport, resolveDesktopApiInput, redirectUnauthorized } from './lib/api-client';
 export type { ApiTransportPolicy } from './lib/api-client';
+
+export { useIdentityChatHost } from './lib/useIdentityChatHost';
