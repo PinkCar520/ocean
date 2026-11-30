@@ -11,7 +11,7 @@ import {
   Cpu,
   Menu,
 } from 'lucide-react'
-import { ChatSession, useIdentityChatHost, redirectUnauthorized } from '@ocean/ui/chat';
+import { ChatSession, useIdentityChatHost, selectIdentityBootstrap, redirectUnauthorized } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
 import { useConversations } from '@ocean/ui/lib/useConversations';
@@ -93,31 +93,30 @@ function AppContent({
   const [user, setUser] = useState<any>(initialUser);
   const identity = user?.id ?? user?.workId ?? null;
   const bootstrapIdentity = initialUser?.id ?? initialUser?.workId ?? null;
-  const ownsBootstrap = identity === bootstrapIdentity;
   const webChatHost = useIdentityChatHost(token ? identity : null, null, resolveWebApiInput, redirectUnauthorized);
 
   return (
     <TooltipProvider delayDuration={0}>
-      <WorkspaceProvider key={String(identity)} token={token} initialActiveProject={ownsBootstrap ? initialActiveProject : null} client={webChatHost.transport.api}>
+      <WorkspaceProvider key={String(identity)} token={token} initialActiveProject={selectIdentityBootstrap(identity, bootstrapIdentity, initialActiveProject) ?? null} client={webChatHost.transport.api}>
         <AppInternal
           webChatHost={webChatHost}
           token={token}
           user={user}
           setUser={setUser}
           sessionIdFromUrl={sessionIdFromUrl}
-          initialConversations={initialConversations}
-          initialMessages={initialMessages}
-          isServerBootstrapped={initialAuthenticated}
+          initialConversations={selectIdentityBootstrap(identity, bootstrapIdentity, initialConversations) ?? []}
+          initialMessages={selectIdentityBootstrap(identity, bootstrapIdentity, initialMessages) ?? []}
+          isServerBootstrapped={initialAuthenticated && identity === bootstrapIdentity}
           initialModels={initialModels}
-          initialProjects={ownsBootstrap ? initialProjects : undefined}
-          initialSkills={initialSkills}
-          initialSkillStats={initialSkillStats}
+          initialProjects={selectIdentityBootstrap(identity, bootstrapIdentity, initialProjects)}
+          initialSkills={selectIdentityBootstrap(identity, bootstrapIdentity, initialSkills) ?? []}
+          initialSkillStats={selectIdentityBootstrap(identity, bootstrapIdentity, initialSkillStats) ?? {}}
           initialTab={initialTab}
-          initialActiveProject={initialActiveProject}
-          initialKnowledgeDocuments={initialKnowledgeDocuments}
-          initialKnowledgeStats={initialKnowledgeStats}
+          initialActiveProject={selectIdentityBootstrap(identity, bootstrapIdentity, initialActiveProject)}
+          initialKnowledgeDocuments={selectIdentityBootstrap(identity, bootstrapIdentity, initialKnowledgeDocuments)}
+          initialKnowledgeStats={selectIdentityBootstrap(identity, bootstrapIdentity, initialKnowledgeStats)}
           initialPermissionMode={initialPermissionMode}
-          readOnlyConversation={readOnlyConversation}
+          readOnlyConversation={selectIdentityBootstrap(identity, bootstrapIdentity, readOnlyConversation)}
         />
       </WorkspaceProvider>
     </TooltipProvider>
