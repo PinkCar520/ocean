@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { CircleGauge, Database } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+import { CHAT_OVERLAY_SURFACE } from '../ui/dropdown-menu';
+import { cn } from '../../lib/utils';
 
 export interface SessionTokenUsage {
   context: {
@@ -95,23 +97,23 @@ export function TokenUsageIndicators({ usage, t }: {
               )}
             </Tooltip>
             {open === kind && (
-              <section id={id} aria-label={label} className="absolute bottom-full left-0 z-40 mb-2 w-64 max-w-[calc(100vw-5rem)] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-lg">
-                <div className="flex justify-between gap-2 font-semibold">
+              <section id={id} aria-label={label} className={cn(CHAT_OVERLAY_SURFACE, "absolute bottom-full left-0 z-40 mb-2 w-80 max-w-[calc(100vw-5rem)] border p-4 text-sm text-foreground")}>
+                <div className="flex items-center justify-between gap-3 text-[15px] font-semibold leading-5">
                   <span>{label}</span>
-                  <span className="tabular-nums">{kind === 'context'
+                  <span className="shrink-0 tabular-nums">{kind === 'context'
                     ? context ? `~${compact(context.estimatedTokens)}${context.contextWindow ? ` / ${compact(context.contextWindow)}` : ''}` : '—'
                     : hasUsage ? `${format(total)} tok` : '—'}</span>
                 </div>
                 {kind === 'context' && ratio !== undefined && (
-                  <progress aria-label={label} max={1} value={Math.min(1, ratio)}
-                    className="mt-3 h-1.5 w-full overflow-hidden rounded-full accent-primary" />
+                  <progress aria-label={label} max={1} value={Math.max(0, Math.min(1, ratio))}
+                    className="mt-3 block h-2 w-full appearance-none overflow-hidden rounded-full border-0 bg-muted [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-primary" />
                 )}
                 {rows ? (
-                  <dl className="mt-2 space-y-1.5 border-t border-border pt-2">
+                  <dl className="mt-3 space-y-1 border-t border-border pt-2">
                     {rows.map(([key, value]) => (
-                      <div key={key} className="flex justify-between gap-3">
+                      <div key={key} className="flex min-h-7 items-center justify-between gap-3">
                         <dt className="text-muted-foreground">{t(`chat.meta.${key}`)}</dt>
-                        <dd className="font-mono tabular-nums">{value}</dd>
+                        <dd className="shrink-0 font-medium tabular-nums">{value}</dd>
                       </div>
                     ))}
                   </dl>
