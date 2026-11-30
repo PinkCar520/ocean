@@ -49,3 +49,19 @@ Do not publish this HTTP staging listener, or configure a public listener yet.
 
 This configuration is deliberately not packaged into the signed application
 bundle; host infrastructure has an independent, explicit installation boundary.
+
+## Gateway security baseline (M05, partial)
+
+The legacy global MCP registry and resource/management controllers are authenticated
+in development and fail closed in production even for valid user credentials.
+There is no verified operator authorization or per-user isolation for these shared
+process/configuration surfaces. Do not enable them until a dedicated authorized
+operator or scoped capability boundary exists. The unsigned legacy IM webhook
+is development-only; do not treat a supplied signature header as verification.
+Title, autocomplete, audio transcription and per-user skill installation status
+require the normal Gateway authentication guard in every environment. The staging
+edge continues to block global MCP, proxy, attachments and the billable/legacy
+chat endpoints until real application acceptance. This deliberately restricts
+legacy MCP management in production; personal MCP credentials/OAuth routes are
+not affected. Catalog reads, other public routes, CORS/CSRF, trusted proxy,
+rate limits and attachment ownership remain subject to review before public launch.
