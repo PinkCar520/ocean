@@ -142,6 +142,7 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
 
   const control = 'titlebar-no-drag pointer-events-auto flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50';
   const button = 'rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50';
+  const actionItem = "min-h-9 gap-2.5 rounded-lg px-2.5 py-1.5 text-sm focus:bg-muted focus:text-foreground";
   const shareLabel = t('chat.header.share');
 
   return (
@@ -213,19 +214,19 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
             <TooltipContent variant="inverse" side="bottom" className="z-[10000]">{t('chat.header.actions')}</TooltipContent>
           </Tooltip>
           {sessionId && (
-            <DropdownMenuContent align="start" sideOffset={8} onCloseAutoFocus={event => {
+            <DropdownMenuContent align="start" sideOffset={6} collisionPadding={8} onCloseAutoFocus={event => {
               if (titleInputRef.current) {
                 event.preventDefault();
                 titleInputRef.current.focus();
               }
-            }} className="titlebar-no-drag z-[9999] min-w-48 bg-card text-foreground">
-              <DropdownMenuItem disabled={!update || busy} onSelect={() => update && void perform(() => update(sessionId, { pinned: !conversation?.pinned }))}>
+            }} className="titlebar-no-drag z-[9999] w-44 min-w-0 max-w-[calc(100vw-1rem)] rounded-xl border-border bg-card p-1 shadow-lg text-foreground">
+              <DropdownMenuItem className={actionItem} disabled={!update || busy} onSelect={() => update && void perform(() => update(sessionId, { pinned: !conversation?.pinned }))}>
                 {conversation?.pinned ? <PinOff size={16} /> : <Pin size={16} />}
                 {t(conversation?.pinned ? 'sidebar.unpin' : 'sidebar.pin')}
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={!rename || busy} onSelect={beginRename}><Pencil size={16} />{t('sidebar.rename')}</DropdownMenuItem>
+              <DropdownMenuItem className={actionItem} disabled={!rename || busy} onSelect={beginRename}><Pencil size={16} />{t('sidebar.rename')}</DropdownMenuItem>
               <DropdownMenuSub open={projectOpen} onOpenChange={showProjectMenu}>
-                <DropdownMenuSubTrigger ref={projectTriggerRef} disabled={!update || busy} className="gap-2">
+                <DropdownMenuSubTrigger ref={projectTriggerRef} disabled={!update || busy} className={`${actionItem} data-[state=open]:bg-muted [&>svg]:size-4 [&>svg]:shrink-0 data-[disabled]:opacity-50`}>
                   <FolderPlus size={16} />
                   {t(projectId ? 'chat.header.changeProject' : 'chat.header.project')}
                 </DropdownMenuSubTrigger>
@@ -234,7 +235,7 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
                     ref={projectMenuRef}
                     sideOffset={6}
                     collisionPadding={8}
-                    className="titlebar-no-drag z-[9999] w-64 max-w-[calc(100vw-1rem)] rounded-xl border-border bg-card text-foreground"
+                    className="titlebar-no-drag z-[9999] w-64 max-w-[calc(100vw-1rem)] rounded-xl border-border bg-card p-1 shadow-lg text-foreground"
                     onEscapeKeyDown={event => {
                       event.preventDefault();
                       setProjectOpen(false);
@@ -257,10 +258,11 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
                         }
                       }}
                     />
-                    <DropdownMenuSeparator />
+                    <DropdownMenuSeparator className="mx-0 bg-border" />
                     <div className="max-h-64 overflow-y-auto">
                       {visibleProjects?.map(project => (
                         <DropdownMenuItem
+                          className={actionItem}
                           key={project.id}
                           disabled={busy}
                           onSelect={event => {
@@ -283,7 +285,7 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
                 </DropdownMenuPortal>
               </DropdownMenuSub>
               {projectId && (
-                <DropdownMenuItem disabled={!update || busy} onSelect={event => {
+                <DropdownMenuItem className={actionItem} disabled={!update || busy} onSelect={event => {
                   event.preventDefault();
                   void changeProject(null);
                 }}>
@@ -291,11 +293,11 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
                 </DropdownMenuItem>
               )}
               {!projectOpen && projectError && <p role="alert" className="px-2 py-1 text-xs text-destructive">{projectError}</p>}
-              <DropdownMenuItem disabled={!link || busy} onSelect={() => link && void perform(() => navigator.clipboard.writeText(link(sessionId)), t('chat.header.linkCopied'))}>
+              <DropdownMenuItem className={actionItem} disabled={!link || busy} onSelect={() => link && void perform(() => navigator.clipboard.writeText(link(sessionId)), t('chat.header.linkCopied'))}>
                 <Link size={16} />{t('chat.header.copyLink')}
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem disabled={!remove || busy} className="text-destructive focus:text-destructive" onSelect={openDelete}>
+              <DropdownMenuSeparator className="mx-0 bg-border" />
+              <DropdownMenuItem disabled={!remove || busy} className={`${actionItem} text-destructive focus:text-destructive`} onSelect={openDelete}>
                 <Trash2 size={16} />{t('sidebar.delete')}
               </DropdownMenuItem>
             </DropdownMenuContent>
