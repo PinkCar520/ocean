@@ -211,10 +211,13 @@
           "apps/desktop/src/renderer/src/App.tsx",
           "packages/ui/src/lib/useChatInput.ts",
           "packages/ui/src/lib/useChatSession.ts",
-          "packages/ui/src/lib/useRunInteractions.ts"
+          "packages/ui/src/lib/useRunInteractions.ts",
+          "packages/ui/src/lib/api-client.ts",
+          "packages/ui/src/lib/api-client.spec.ts",
+          "packages/ui/src/chat.ts"
         ],
         "remaining": [
-          "Complete platform authorization, navigation, native capability and other shared UI adapter coverage; independent acceptance"
+          "Verify explicit Web cookie and Desktop bearer transport in production host execution; remaining native capability and other shared UI adapter coverage; independent acceptance"
         ]
       },
       {
@@ -228,7 +231,7 @@
           "apps/desktop/src/renderer/src/App.tsx"
         ],
         "remaining": [
-          "Audit remaining public subpaths and consumers; retain compatibility until explicit migration; independent acceptance"
+          "Audit remaining public subpaths and consumers; chat transport factory exported via stable feature entry; retain compatibility until explicit migration; independent acceptance"
         ]
       },
       {
