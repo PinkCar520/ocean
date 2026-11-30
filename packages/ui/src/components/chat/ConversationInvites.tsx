@@ -211,7 +211,7 @@ export function ConversationInvites({ sessionId, leafId, getLink, owner }: {
                     aria-pressed={selectedInvite?.id === id}
                     title={recipient.workId}
                     onClick={() => setSelectedInviteId(id)}
-                    className={`${CHAT_OVERLAY_ROW} flex min-w-0 flex-1 items-center gap-1 px-1.5 py-1 text-left text-sm aria-pressed:bg-muted/60`}
+                    className={`${CHAT_OVERLAY_ROW} flex min-w-0 flex-1 items-center gap-1 px-1.5 py-1 text-left text-sm aria-pressed:bg-muted`}
                   >
                     {label}
                   </button>
