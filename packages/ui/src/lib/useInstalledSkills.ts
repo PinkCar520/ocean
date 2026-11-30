@@ -19,7 +19,7 @@ function notifyListeners(skills: SkillCard[]) {
   listeners.forEach(listener => listener(skills));
 }
 
-export function useInstalledSkills() {
+export function useInstalledSkills(client = api) {
   // Keep the hydration frame deterministic; apply the module cache after mount.
   const [installedSkills, setInstalledSkills] = useState<SkillCard[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -40,7 +40,7 @@ export function useInstalledSkills() {
   const fetchInstalledSkills = () => {
     if (!isFetching) {
       isFetching = true;
-      fetchPromise = api.get<any>('/api/skills?installed=true') // Adjust endpoint if needed to fetch only installed skills
+      fetchPromise = client.get<any>('/api/skills?installed=true') // Adjust endpoint if needed to fetch only installed skills
         .then((data) => {
           const dataArray = Array.isArray(data) ? data : (data?.data && Array.isArray(data.data) ? data.data : []);
           const fetchedSkills = dataArray;
