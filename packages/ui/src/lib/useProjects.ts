@@ -18,7 +18,7 @@ function notifyListeners(projects: Project[]) {
   listeners.forEach(listener => listener(projects));
 }
 
-export function useProjects(initialProjects?: Project[]) {
+export function useProjects(initialProjects?: Project[], client = api) {
   const hasInitialProjects = initialProjects !== undefined;
   // Keep the hydration frame deterministic; apply the module cache after mount.
   const [projects, setProjects] = useState<Project[]>(initialProjects ?? []);
@@ -44,7 +44,7 @@ export function useProjects(initialProjects?: Project[]) {
   const fetchProjects = useCallback(() => {
     if (!isFetching) {
       isFetching = true;
-      fetchPromise = api.get<any>('/api/knowledge-projects')
+      fetchPromise = client.get<any>('/api/knowledge-projects')
         .then((data) => {
           const fetchedProjects = Array.isArray(data) ? data : (data.data || []);
           globalProjectsCache = fetchedProjects;
@@ -64,7 +64,7 @@ export function useProjects(initialProjects?: Project[]) {
         setIsLoading(false);
       });
     }
-  }, []);
+  }, [client]);
 
   return { projects, isLoading, fetchProjects };
 }
