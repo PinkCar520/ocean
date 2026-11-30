@@ -1,5 +1,5 @@
 import { TooltipProvider } from "@ocean/ui/components/ui/tooltip";
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   workspaceConfigurationSchema,
   workspaceRecordSchema,
@@ -14,7 +14,7 @@ import {
   Cpu,
   Menu,
 } from 'lucide-react';
-import { ChatSession, createBrowserChatHost } from '@ocean/ui/chat';
+import { ChatSession, createBrowserChatHost, createApiTransport, resolveDesktopApiInput, redirectUnauthorized } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
 import { resolvePreferredLanguage } from '@ocean/ui/lib/i18n';
 import { SettingsDialog } from '@ocean/ui/components/Settings/SettingsDialog';
@@ -35,7 +35,6 @@ import { WorkProjection } from '@ocean/ui/components/WorkProjection';
 
 import { WorkspaceProvider, useWorkspace } from '@ocean/ui/contexts/WorkspaceContext';
 
-const desktopChatHost = createBrowserChatHost();
 
 declare const __OCEAN_WEB_URL__: string
 
@@ -89,6 +88,11 @@ function AppContent() {
 }
 
 function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl }: any) {
+  const desktopChatHost = useMemo(() => createBrowserChatHost(undefined, createApiTransport({
+    getToken: () => token,
+    resolveInput: resolveDesktopApiInput,
+    onUnauthorized: redirectUnauthorized,
+  })), [token]);
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
