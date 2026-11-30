@@ -1,3 +1,5 @@
+'use client';
+
 import type { ReasoningEffort } from '@ocean/contracts';
 import type { WorkspaceSnapshot } from '@ocean/contracts';
 import { useState, useCallback, useRef, useEffect } from 'react';

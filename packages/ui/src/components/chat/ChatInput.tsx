@@ -1,3 +1,5 @@
+'use client';
+
 import { TokenUsageIndicators, type SessionTokenUsage } from './TokenUsageIndicators';
 import type { ReasoningEffort } from '@ocean/contracts';
 import React, { useEffect, useRef, useState } from 'react';

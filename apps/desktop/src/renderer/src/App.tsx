@@ -14,7 +14,7 @@ import {
   Cpu,
   Menu,
 } from 'lucide-react';
-import { ChatSession } from '@ocean/ui/components/ChatSession';
+import { ChatSession, createBrowserChatHost } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
 import { resolvePreferredLanguage } from '@ocean/ui/lib/i18n';
 import { SettingsDialog } from '@ocean/ui/components/Settings/SettingsDialog';
@@ -34,6 +34,8 @@ import { SkillManager } from '@ocean/ui/components/SkillManager';
 import { WorkProjection } from '@ocean/ui/components/WorkProjection';
 
 import { WorkspaceProvider, useWorkspace } from '@ocean/ui/contexts/WorkspaceContext';
+
+const desktopChatHost = createBrowserChatHost();
 
 declare const __OCEAN_WEB_URL__: string
 
@@ -561,6 +563,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl }: any) 
           {activeTab === 'chat' || !activeTab ? (
             <div className="flex-1 flex flex-col relative overflow-hidden">
               <ChatSession
+                host={desktopChatHost}
                 navigation={{
                   navigate,
                   pathname: location.pathname,

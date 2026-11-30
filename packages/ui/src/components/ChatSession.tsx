@@ -1,3 +1,5 @@
+'use client';
+
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useSidebarPreview } from '../lib/useSidebarPreview';
 import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
@@ -17,7 +19,10 @@ import { ConversationFind } from './chat/ConversationFind';
 import { ConversationHeader } from './chat/ConversationHeader';
 import type { ConversationSummary } from '../lib/useConversations';
 import { IntegrationsPanel } from './chat/IntegrationsPanel';
-import { type SessionTokenUsage } from './chat/TokenUsageIndicators';
+import { useSessionUsage } from '../lib/useSessionUsage';
+import { useSessionModes } from '../lib/useSessionModes';
+import { getBranchMetadata, getSiblings } from '../lib/message-tree';
+import { browserChatHost, type ChatHost } from '../lib/chat-host';
 import { ActiveContextPanel, type WorkspaceHostHealth } from './chat/ActiveContext';
 import { ArtifactViewer } from './ArtifactViewer';
 import { EmptyState } from './chat/EmptyState';
@@ -60,7 +65,8 @@ import {
   TooltipContent
 } from './ui/tooltip';
 
-interface ChatSessionProps {
+export interface ChatSessionProps {
+  host?: ChatHost;
   sessionId: string | null;                  // URL 中的会话 ID（null = 新对话）
   initialMessages?: any[];                   // 从服务端拉取的历史消息
   models: any[];
@@ -111,6 +117,7 @@ interface ChatSessionProps {
 }
 
 export function ChatSession({
+  host = browserChatHost,
   sessionId,
   initialMessages = [],
   models,
@@ -164,9 +171,7 @@ export function ChatSession({
   const navigate = navigation.navigate;
 
   // ── Session Configuration State ──
-  const [isSearchMode, setIsSearchMode] = useState(false);
-  const [isKnowledgeMode, setIsKnowledgeMode] = useState(false);
-  const [sessionModesHydrated, setSessionModesHydrated] = useState(false);
+  const { isSearchMode, setIsSearchMode, isKnowledgeMode, setIsKnowledgeMode } = useSessionModes(host);
   const [draftWorkspacePath, setDraftWorkspacePath] = useState<string | undefined>();
   const [draftWorkspaceSnapshot, setDraftWorkspaceSnapshot] = useState<WorkspaceSnapshot>();
   const selectedWorkspacePath = sessionId ? workspacePath ?? undefined : draftWorkspacePath;
@@ -188,20 +193,6 @@ export function ChatSession({
       ),
     [createSession, selectedWorkspacePath, selectedWorkspaceSnapshot],
   );
-  useEffect(() => {
-    setIsSearchMode(sessionStorage.getItem('ocean_search_mode') === '1');
-    setIsKnowledgeMode(sessionStorage.getItem('ocean_knowledge_mode') === '1');
-    setSessionModesHydrated(true);
-  }, []);
-  useEffect(() => {
-    if (!sessionModesHydrated) return;
-    sessionStorage.setItem('ocean_search_mode', isSearchMode ? '1' : '0');
-  }, [isSearchMode, sessionModesHydrated]);
-  useEffect(() => {
-    if (!sessionModesHydrated) return;
-    sessionStorage.setItem('ocean_knowledge_mode', isKnowledgeMode ? '1' : '0');
-  }, [isKnowledgeMode, sessionModesHydrated]);
-
   const [selectedReasoningEffort, setReasoningEffort] = useState<ReasoningEffort>();
   const selectedModel = models.find(model => model.id === selectedModelId);
   const supportsReasoningEffort = selectedModel?.provider === 'deepseek';
@@ -217,35 +208,7 @@ export function ChatSession({
     isSearchMode, isKnowledgeMode, onStreamFinished, spaceId
   });
 
-  const usageQuery = new URLSearchParams({ modelId: selectedModelId });
-  if (currentLeafId) usageQuery.set('leafId', currentLeafId);
-  const usagePath = sessionId
-    ? `/api/chat/sessions/${encodeURIComponent(sessionId)}/usage?${usageQuery}`
-    : null;
-  const [usageSnapshot, setUsageSnapshot] = useState<{ path: string; usage: SessionTokenUsage }>();
-  useEffect(() => {
-    if (!usagePath || !token) return;
-    let active = true;
-    let pending = false;
-    const refresh = async () => {
-      if (pending) return;
-      pending = true;
-      try {
-        const usage = await api.get<SessionTokenUsage>(usagePath);
-        if (active) setUsageSnapshot({ path: usagePath, usage });
-      } catch {
-        if (active) setUsageSnapshot(undefined);
-      } finally {
-        pending = false;
-      }
-    };
-    void refresh();
-    const timer = isLoading ? setInterval(refresh, 2500) : undefined;
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [usagePath, token, isLoading]);
+  const tokenUsage = useSessionUsage(sessionId, selectedModelId, currentLeafId, token, isLoading);
 
   // ── 实时解析并合并 Active Context 元数据 ──
   const activeContext = useMemo(() => {
@@ -295,16 +258,12 @@ export function ChatSession({
   // Only consume the URL hint once, so normal editing and session changes are unaffected.
   const homepagePromptConsumed = useRef(false);
   useEffect(() => {
-    if (homepagePromptConsumed.current || sessionId || typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const suggestedPrompt = params.get('prompt');
+    if (homepagePromptConsumed.current || sessionId) return;
+    const suggestedPrompt = host.consumeHomepagePrompt();
     if (!suggestedPrompt) return;
     homepagePromptConsumed.current = true;
-    setLocalInput(suggestedPrompt.slice(0, 8000));
-    params.delete('prompt');
-    const remaining = params.toString();
-    window.history.replaceState(window.history.state, '', window.location.pathname + (remaining ? '?' + remaining : '') + window.location.hash);
-  }, [sessionId, setLocalInput]);
+    setLocalInput(suggestedPrompt);
+  }, [sessionId, setLocalInput, host]);
 
   // ── Local UI State ──
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -395,35 +354,12 @@ export function ChatSession({
   const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(true);
 
   // ── Branching Metadata Calculation ──
-  const branchMetadata = useMemo(() => {
-    const totalBranches: Record<string, number> = {};
-    const branchIndex: Record<string, number> = {};
-
-    messages.forEach((m: any) => {
-      // 找到该消息的所有兄弟节点（具有相同 parentId 的节点）
-      const siblings = fullTree
-        .filter((node: any) => node.parentId === m.parentId)
-        .sort((a: any, b: any) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
-
-      totalBranches[m.id] = siblings.length;
-      branchIndex[m.id] = siblings.findIndex((s: any) => s.id === m.id);
-    });
-
-    return { totalBranches, branchIndex };
-  }, [messages, fullTree]);
-
+  const branchMetadata = useMemo(() => getBranchMetadata(messages, fullTree), [messages, fullTree]);
   const onBranchChange = useCallback((msgId: string, index: number) => {
-    const currentMsg = fullTree.find(m => m.id === msgId);
-    if (!currentMsg) return;
-
-    const siblings = fullTree
-      .filter(node => node.parentId === currentMsg.parentId)
-      .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
-
-    const targetSibling = siblings[index];
-    if (targetSibling) {
-      switchBranch(targetSibling.id);
-    }
+    const current = fullTree.find(m => m.id === msgId);
+    if (!current) return;
+    const target = getSiblings(fullTree, current.parentId)[index];
+    if (target) switchBranch(target.id);
   }, [fullTree, switchBranch]);
 
   // ── Effects ──
@@ -499,7 +435,7 @@ export function ChatSession({
   };
 
   // ── Actions ──
-  const copyToClipboard = useCallback((m: any) => {
+  const copyToClipboard = useCallback(async (m: any) => {
     const text = Array.isArray(m.parts)
       ? m.parts.map((p: any) => {
         if (p.type === 'text') return p.text;
@@ -507,10 +443,14 @@ export function ChatSession({
         return '';
       }).join('')
       : m.content || '';
-    navigator.clipboard.writeText(text);
-    setCopiedId(m.id);
-    setTimeout(() => setCopiedId(null), 2000);
-  }, []);
+    try {
+      await host.copyText(text);
+      setCopiedId(m.id);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      setCopiedId(null);
+    }
+  }, [host]);
 
   const handleRegenerate = useCallback(async (msgId: string) => {
     if (isLoading) return;
@@ -954,7 +894,7 @@ export function ChatSession({
         )}
 
         <ChatInput
-          tokenUsage={usagePath ? usageSnapshot?.path === usagePath ? usageSnapshot.usage : null : undefined}
+          tokenUsage={tokenUsage}
           isEmpty={messages.length === 0 && !isLoadingHistory}
           localInput={localInput}
           setLocalInput={setLocalInput}

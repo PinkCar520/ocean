@@ -11,7 +11,7 @@ import {
   Cpu,
   Menu,
 } from 'lucide-react'
-import { ChatSession } from '@ocean/ui/components/ChatSession';
+import { ChatSession, createBrowserChatHost } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
 import { useConversations } from '@ocean/ui/lib/useConversations';
@@ -26,6 +26,8 @@ import { WorkspaceProvider, useWorkspace } from '@ocean/ui/contexts/WorkspaceCon
 import type { SpaceOption } from './components/SpaceSwitcher';
 import { WorkProjection } from './components/WorkProjection';
 import { ApprovalPanel } from './components/ApprovalPanel';
+
+const webChatHost = createBrowserChatHost();
 
 const MODEL_ICONS: Record<string, any> = { Sparkles, Cloud, Cpu, Zap: Sparkles };
 const WEB_SESSION_ACTIONS = { create: createSession, rename: renameSession, delete: deleteSession };
@@ -496,6 +498,7 @@ function AppInternal({
           {activeTab === 'chat' || !activeTab ? (
             <div className="flex-1 flex flex-col relative overflow-hidden">
               {readOnlyConversation ?? <ChatSession
+                host={webChatHost}
                 navigation={navigation}
                 reserveLeftSidebarToggle={isSidebarCollapsed}
                 sessionId={activeSessionId ?? null}

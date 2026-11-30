@@ -1,8 +1,11 @@
+'use client';
+
 import type { ReasoningEffort } from '@ocean/contracts';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { useRef, useEffect, useMemo, useState, useCallback } from 'react';
 import { authFetch } from './api-client';
+import { getActivePath, getLatestDescendant } from './message-tree';
 interface UseChatSessionProps {
   sessionId: string | null;
   initialMessages: any[];
@@ -51,32 +54,7 @@ export function useChatSession({
   }, [sessionId]);
 
   // 1. 根据 fullTree 和 currentLeafId 计算当前活跃路径的线性消息列表
-  const activeMessages = useMemo(() => {
-    if (fullTree.length === 0) return [];
-    
-    // 如果没有指定叶子节点，默认取最后一条
-    let targetId = currentLeafId;
-    if (!targetId) {
-      // 找到时间最晚的消息作为默认叶子
-      const sorted = [...fullTree].sort((a, b) => 
-        new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-      );
-      targetId = sorted[0]?.id;
-    }
-
-    if (!targetId) return [];
-
-    const path: any[] = [];
-    const nodeMap = new Map(fullTree.map(m => [m.id, m]));
-    
-    let curr: any = nodeMap.get(targetId);
-    while (curr) {
-      path.unshift(curr);
-      curr = curr.parentId ? nodeMap.get(curr.parentId) : null;
-    }
-
-    return path;
-  }, [fullTree, currentLeafId]);
+  const activeMessages = useMemo(() => getActivePath(fullTree, currentLeafId), [fullTree, currentLeafId]);
 
   const [data, setData] = useState<unknown[]>([]);
   const fetchWithAuth = useCallback(
@@ -232,19 +210,8 @@ export function useChatSession({
 
   // 切换分支
   const switchBranch = useCallback((nodeId: string) => {
-    // 找到该节点下的最深叶子节点
-    const findDeepestLeaf = (id: string): string => {
-      const children = fullTree.filter(m => m.parentId === id);
-      if (children.length === 0) return id;
-      // 简单策略：总是取第一个子分支的最深叶子，或按时间取
-      const sorted = children.sort((a, b) => 
-        new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-      );
-      return findDeepestLeaf(sorted[0].id);
-    };
-
-    const leafId = findDeepestLeaf(nodeId);
-    setCurrentLeafId(leafId);
+    const leafId = getLatestDescendant(fullTree, nodeId);
+    if (leafId !== null) setCurrentLeafId(leafId);
   }, [fullTree]);
 
   return {

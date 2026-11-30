@@ -166,37 +166,58 @@
       {
         "id": "UI-M04",
         "name": "Client boundary",
-        "status": "NOT_IMPLEMENTED",
-        "evidence": [],
+        "status": "PARTIAL",
+        "evidence": [
+          "packages/ui/src/chat.ts",
+          "packages/ui/src/components/ChatSession.tsx",
+          "packages/ui/src/lib/useChatSession.ts",
+          "packages/ui/src/lib/useChatInput.ts"
+        ],
         "remaining": [
-          "Implementation and independent acceptance"
+          "Audit remaining client entry points and transitive server/client boundaries; verify Web build and independent acceptance"
         ]
       },
       {
         "id": "UI-M05",
         "name": "ChatSession decomposition",
-        "status": "NOT_IMPLEMENTED",
-        "evidence": [],
+        "status": "PARTIAL",
+        "evidence": [
+          "packages/ui/src/lib/message-tree.ts",
+          "packages/ui/src/lib/message-tree.spec.ts",
+          "packages/ui/src/lib/useSessionUsage.ts",
+          "packages/ui/src/lib/useSessionModes.ts",
+          "packages/ui/src/components/ChatSession.tsx"
+        ],
         "remaining": [
-          "Implementation and independent acceptance"
+          "Decompose remaining interaction recovery, message rendering and input coordination; integration and independent acceptance"
         ]
       },
       {
         "id": "UI-M06",
         "name": "Host adapters",
-        "status": "NOT_IMPLEMENTED",
-        "evidence": [],
+        "status": "PARTIAL",
+        "evidence": [
+          "packages/ui/src/lib/chat-host.ts",
+          "packages/ui/src/lib/chat-host.spec.ts",
+          "apps/web/src/App.tsx",
+          "apps/desktop/src/renderer/src/App.tsx"
+        ],
         "remaining": [
-          "Implementation and independent acceptance"
+          "Extend explicit adapter coverage to transport, authorization, navigation, native capabilities and other shared UI components; cross-host acceptance"
         ]
       },
       {
         "id": "UI-M07",
         "name": "Public exports",
-        "status": "NOT_IMPLEMENTED",
-        "evidence": [],
+        "status": "PARTIAL",
+        "evidence": [
+          "packages/ui/package.json",
+          "packages/ui/src/chat.ts",
+          "apps/web/src/App.tsx",
+          "apps/desktop/src/renderer/src/App.tsx"
+        ],
         "remaining": [
-          "Implementation and independent acceptance"
+          "Audit remaining public subpaths and consumers; retain compatibility until explicit migration; independent acceptance"
         ]
       },
       {
