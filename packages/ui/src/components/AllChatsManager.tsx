@@ -66,7 +66,7 @@ export function AllChatsManager({
         {/* Search & Actions Bar */}
         <div className="mt-8 flex flex-col gap-4 lg:flex-row lg:items-center">
           <div className="relative w-full min-w-0 lg:w-auto lg:flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 shrink-0 text-muted-foreground" />
             <input
               type="text"
               value={searchQuery}
@@ -76,7 +76,7 @@ export function AllChatsManager({
             />
             {searchQuery && (
               <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2">
-                <X className="w-4 h-4 text-muted-foreground hover:text-foreground" />
+                <X className="size-4 shrink-0 text-muted-foreground hover:text-foreground" />
               </button>
             )}
           </div>
@@ -95,7 +95,7 @@ export function AllChatsManager({
                 className="flex size-10 items-center justify-center border border-border bg-card rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
                 disabled={filteredChats.length === 0}
               >
-                <ListChecks className="w-4 h-4" aria-hidden="true" />
+                <ListChecks className="size-4 shrink-0" aria-hidden="true" />
               </button>
             )}
 
@@ -107,7 +107,7 @@ export function AllChatsManager({
                     title={t('common.delete')}
                     className="flex items-center justify-center size-10 rounded-lg bg-[#EF4444]/10 text-[#EF4444] text-sm font-bold hover:bg-[#EF4444]/20 transition-all"
                   >
-                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    <Trash2 className="size-4 shrink-0" aria-hidden="true" />
                   </button>
 
                   <button 
@@ -116,7 +116,7 @@ export function AllChatsManager({
                     title={t('all_chats.cancel', '取消')}
                     className="flex items-center justify-center size-10 rounded-lg text-sm font-medium text-muted-foreground hover:bg-border/50 transition-colors"
                   >
-                    <X className="w-4 h-4" aria-hidden="true" />
+                    <X className="size-4 shrink-0" aria-hidden="true" />
                   </button>
                 </>
               )}
@@ -143,9 +143,9 @@ export function AllChatsManager({
                     onClick={(e) => handleToggleSelect(chat.id, e)}
                   >
                     {selectedIds.has(chat.id) ? (
-                      <CheckSquare className="w-5 h-5 text-primary" />
+                      <CheckSquare className="size-4 shrink-0 text-primary" />
                     ) : (
-                      <Square className="w-5 h-5 text-[#C4C0BE] group-hover:text-muted-foreground transition-colors" />
+                      <Square className="size-4 shrink-0 text-[#C4C0BE] group-hover:text-muted-foreground transition-colors" />
                     )}
                   </div>
                   <div className="flex-1 py-4 px-2 min-w-0">
@@ -154,17 +154,17 @@ export function AllChatsManager({
                     </h3>
                     <div className="flex items-center gap-4 mt-1 text-xs text-muted-foreground">
                       <div className="flex items-center gap-1.5">
-                        <Calendar className="w-3.5 h-3.5" />
+                        <Calendar className="size-4 shrink-0" />
                         {formatDate(new Date(chat.updatedAt).getTime())}
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <MessageSquare className="w-3.5 h-3.5" />
+                        <MessageSquare className="size-4 shrink-0" />
                         {chat.messageCount} {t('all_chats.table.messages', '消息数')}
                       </div>
                     </div>
                   </div>
                   <div className="p-4 pl-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <ChevronRight className="w-5 h-5 text-muted-foreground/60" />
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground/60" />
                   </div>
                 </div>
               ))}
