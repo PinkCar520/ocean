@@ -27,11 +27,6 @@ import type { SpaceOption } from './components/SpaceSwitcher';
 import { WorkProjection } from './components/WorkProjection';
 import { ApprovalPanel } from './components/ApprovalPanel';
 
-const webChatHost = createBrowserChatHost(undefined, createApiTransport({
-  getToken: () => null,
-  resolveInput: input => input,
-  onUnauthorized: redirectUnauthorized,
-}));
 
 const MODEL_ICONS: Record<string, any> = { Sparkles, Cloud, Cpu, Zap: Sparkles };
 const WEB_SESSION_ACTIONS = { create: createSession, rename: renameSession, delete: deleteSession };
@@ -94,11 +89,18 @@ function AppContent({
   // ── Global Authentication & Identity State ──
   const token = initialAuthenticated ? 'cookie' : null;
   const [user, setUser] = useState<any>(initialUser);
+  const identity = user?.id ?? user?.workId ?? null;
+  const webChatHost = useMemo(() => createBrowserChatHost(undefined, createApiTransport({
+    getToken: () => null,
+    resolveInput: input => input,
+    onUnauthorized: redirectUnauthorized,
+  })), [token, identity]);
 
   return (
     <TooltipProvider delayDuration={0}>
       <WorkspaceProvider token={token} initialActiveProject={initialActiveProject} client={webChatHost.transport.api}>
         <AppInternal
+          webChatHost={webChatHost}
           token={token}
           user={user}
           setUser={setUser}
@@ -123,6 +125,7 @@ function AppContent({
 }
 
 function AppInternal({
+  webChatHost,
   token,
   user,
   setUser,
@@ -461,6 +464,7 @@ function AppInternal({
     <div className="flex h-screen w-full bg-muted font-sans selection:bg-primary/10 selection:text-primary">
       {/* 1. 侧边栏 (Fixed App Shell) */}
       <Sidebar
+        resourceClient={webChatHost.transport.api}
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
         isCollapsed={isSidebarCollapsed}
@@ -535,6 +539,7 @@ function AppInternal({
             />
           ) : activeTab === 'library' ? (
             <SkillLibrary
+              resourceClient={webChatHost.transport.api}
               token={token}
               onMainTabChange={handleMainTabChange}
               initialSkills={initialSkills}
