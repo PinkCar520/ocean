@@ -71,11 +71,17 @@ function AppContent() {
   // ── Global Authentication & Identity State ──
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('ocean_auth_token'));
   const [user, setUser] = useState<any>(null);
+  const desktopChatHost = useMemo(() => createBrowserChatHost(undefined, createApiTransport({
+    getToken: () => token,
+    resolveInput: resolveDesktopApiInput,
+    onUnauthorized: redirectUnauthorized,
+  })), [token]);
 
   return (
     <TooltipProvider delayDuration={0}>
-      <WorkspaceProvider token={token}>
+      <WorkspaceProvider token={token} client={desktopChatHost.transport.api}>
         <AppInternal key={token ?? "signed-out"}
+          desktopChatHost={desktopChatHost}
           token={token} 
         setToken={setToken} 
         user={user} 
@@ -87,12 +93,8 @@ function AppContent() {
   );
 }
 
-function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl }: any) {
-  const desktopChatHost = useMemo(() => createBrowserChatHost(undefined, createApiTransport({
-    getToken: () => token,
-    resolveInput: resolveDesktopApiInput,
-    onUnauthorized: redirectUnauthorized,
-  })), [token]);
+function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktopChatHost }: any) {
+
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
