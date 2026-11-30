@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Ocean signed production releases
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+RandomizedDelaySec=30s
+Unit=ocean-production-pull.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,51 @@
+name: Hong Kong TCR transfer benchmark
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ocean-tcr-hongkong-benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      deployment: false
+    timeout-minutes: 20
+    env:
+      TCR_NAMESPACE: ${{ vars.TCR_NAMESPACE }}
+      REGISTRY: hkccr.ccs.tencentyun.com
+    steps:
+      - name: Validate namespace
+        run: |
+          set -euo pipefail
+          [[ "$TCR_NAMESPACE" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]]
+      - name: Log in to Hong Kong TCR
+        uses: docker/login-action@v4
+        with:
+          registry: hkccr.ccs.tencentyun.com
+          username: ${{ secrets.TCR_USERNAME }}
+          password: ${{ secrets.TCR_PASSWORD }}
+      - name: Measure unique 32 MiB layer upload
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          dd if=/dev/urandom of="$work/payload" bs=1M count=32 status=none
+          printf 'FROM scratch\nCOPY payload /payload\n' > "$work/Dockerfile"
+          image="$REGISTRY/$TCR_NAMESPACE/ocean-gateway:network-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker build --platform linux/amd64 -t "$image" "$work"
+          started=$SECONDS
+          timeout --kill-after=10s 600s docker push "$image"
+          elapsed=$((SECONDS - started))
+          digest="$(timeout 45s docker buildx imagetools inspect "$image" --format '{{json .Manifest}}' | jq -er '.digest')"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'Benchmark image: %s\nDigest: %s\nPayload: 32 MiB\nPush wall time: %s seconds\n' "$image" "$digest" "$elapsed" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'Immutable pull reference: %s@%s\n' "${image%:*}" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Use a separate CVM to measure uncached pull time. Test tag is not a release; do not deploy it.\n' >> "$GITHUB_STEP_SUMMARY"

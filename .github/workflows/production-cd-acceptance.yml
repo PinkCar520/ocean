@@ -1,0 +1,65 @@
+name: Production CD Disposable Acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_env_b64:
+        description: Base64 of adopted release.env (image references only, no credentials)
+        type: string
+        required: true
+      public_key_b64:
+        description: Base64 of pinned production RSA PUBLIC key
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: production-cd-disposable-acceptance
+  cancel-in-progress: false
+jobs:
+  acceptance:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      deployment: false
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 29d4d08f934db47fe6458459b335c150b2e1666e
+          path: .cd-baseline
+          persist-credentials: false
+      - name: Verify real GitHub API authentication before image pulls
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PUBLIC_KEY_B64: ${{ inputs.public_key_b64 }}
+          OCEAN_ACCEPTANCE_GITHUB_TOKEN: ${{ github.token }}
+        run: python3 deploy/acceptance_disposable.py --api-preflight
+      - name: Verify disposable host and log in to TCR for pull only
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+          TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo test ! -e /opt/ocean
+          test -z "$(sudo docker ps -aq)"
+          sudo docker compose version
+          printf '%s' "$TCR_PASSWORD" | sudo docker login hkccr.ccs.tencentyun.com -u "$TCR_USERNAME" --password-stdin
+      - name: Real signed update, backup restore and failure-injected rollback
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          BASELINE_ENV_B64: ${{ inputs.baseline_env_b64 }}
+          PUBLIC_KEY_B64: ${{ inputs.public_key_b64 }}
+          OCEAN_ACCEPTANCE_GITHUB_TOKEN: ${{ github.token }}
+        run: sudo --preserve-env=RUNNER_ENVIRONMENT,GITHUB_ACTIONS,BASELINE_ENV_B64,PUBLIC_KEY_B64,OCEAN_ACCEPTANCE_GITHUB_TOKEN python3 deploy/acceptance_disposable.py "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.cd-baseline"
+      - name: Report disposable container status
+        if: always()
+        run: sudo docker ps -a --format '{{.Names}} {{.Status}}'
+      - name: Remove registry credential from runner
+        if: always()
+        run: sudo docker logout hkccr.ccs.tencentyun.com

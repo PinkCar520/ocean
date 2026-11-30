@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-test('both image publishing jobs require the same reusable quality gate', () => {
+test('all image publishing jobs require the same reusable quality gate', () => {
  const deploy = read('.github/workflows/deploy.yml');
  assert.match(deploy, /quality:\s*\n\s+uses: \.\/\.github\/workflows\/ci.yml/);
- for (const name of ['build-and-push-gateway', 'build-and-push-web']) {
+ for (const name of ['build-and-push-gateway', 'build-and-push-web', 'build-and-push-inference', 'mirror-upstream']) {
   const job = deploy.split(`  ${name}:`)[1].split(/\n  [\w-]+:/)[0];
   assert.match(job, /needs: \[prep, quality\]/);
   assert.doesNotMatch(job, /continue-on-error|always\(\)/);
@@ -16,4 +16,96 @@ test('quality checks include types, unit tests, HTTP and fault regressions witho
  for (const command of ['ci:typecheck', 'ci:unit', 'ci:e2e', 'ci:faults']) assert.ok(ci.includes(`pnpm run ${command}`));
  assert.match(ci, /--frozen-lockfile/);
  assert.doesNotMatch(ci, /continue-on-error|passWithNoTests|\|\| true/);
+});
+
+test('TCR publication is main-only, quality-gated and does not run on a production host', () => {
+ const deploy = read('.github/workflows/deploy.yml');
+ assert.doesNotMatch(deploy, /runs-on: self-hosted|DOCKERHUB_|type=raw,value=latest|pull_request_target/);
+ assert.match(deploy, /push:\s*\n\s+branches:\s*\n\s+- main\s*\n\s+workflow_dispatch:/);
+ for (const name of ['build-and-push-gateway', 'build-and-push-web', 'build-and-push-inference', 'mirror-upstream']) {
+  const job = deploy.split(`  ${name}:`)[1].split(/\n  [\w-]+:/)[0];
+  assert.match(job, /\n    environment:\n      name: production\n      deployment: false\n/);
+  assert.ok(job.includes("registry: ${{ needs.prep.outputs.registry }}"));
+  assert.match(job, /secrets\.TCR_USERNAME/);
+  assert.match(job, /secrets\.TCR_PASSWORD/);
+ }
+ assert.match(deploy, /verify-publication:[\s\S]*needs: \[prep, build-and-push-gateway, build-and-push-web, build-and-push-inference, mirror-upstream\]/);
+ assert.match(deploy, /docker buildx imagetools inspect "\$image@\$digest"/);
+ assert.match(deploy, /ocean-release\.json/);
+});
+
+test('upstream TCR mirroring uses a standalone shell-checked script', () => {
+ const deploy = read('.github/workflows/deploy.yml');
+ const ci = read('.github/workflows/ci.yml');
+ const script = read('scripts/mirror-tcr-upstream-images.sh');
+ assert.ok(deploy.includes('run: bash scripts/mirror-tcr-upstream-images.sh'));
+ assert.ok(ci.includes("find apps scripts -type f -name '*.sh' -print0 | xargs -0 -r -n1 bash -n"));
+ assert.ok(script.includes('for service in postgres redis; do'));
+ assert.ok(script.includes('\ndone\n'));
+ assert.ok(script.includes('docker buildx imagetools create'));
+ assert.ok(script.includes('if [[ "$actual_digest" != "$expected_digest" ]]'));
+ const mirrorJob = deploy.slice(deploy.indexOf('  mirror-upstream:'), deploy.indexOf('  verify-publication:'));
+ assert.ok(mirrorJob.includes('uses: actions/checkout@v6'));
+});
+
+test('upstream mirroring is bounded and reuses verified registry digests', () => {
+ const deploy = read('.github/workflows/deploy.yml');
+ const script = read('scripts/mirror-tcr-upstream-images.sh');
+ assert.ok(deploy.includes('id: mirror\n        timeout-minutes: 40'));
+ assert.ok(script.includes('timeout --kill-after=15s 300s'));
+ assert.ok(script.includes('for attempt in 1 2 3; do'));
+ assert.ok(script.includes('copy_with_retry "$cached_ref" "$target"'));
+ assert.ok(script.includes('actual_digest="$(inspect_digest "$target")"'));
+});
+
+test('TCR region selection uses a validated registry for every authenticated job', () => {
+ const deploy = read('.github/workflows/deploy.yml');
+ assert.equal(deploy.split("registry: ${{ needs.prep.outputs.registry }}").length - 1, 5);
+ assert.ok(deploy.includes('ccr.ccs.tencentyun.com|hkccr.ccs.tencentyun.com)'));
+ assert.ok(deploy.includes('image_prefix=$registry/$TCR_NAMESPACE'));
+ const bench = read('.github/workflows/tcr-benchmark.yml');
+ assert.ok(bench.includes("if: github.ref == 'refs/heads/main'"));
+ assert.match(bench, /\n    environment:\n      name: production\n      deployment: false\n/);
+ assert.ok(bench.includes('network-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT'));
+ assert.ok(bench.includes('timeout --kill-after=10s 600s docker push'));
+});
+
+test('production promotion is gated, signed and does not connect to the host', () => {
+ const deploy = read('.github/workflows/deploy.yml');
+ const job = deploy.split('  promote-production:')[1];
+ assert.match(job, /needs: \[verify-publication\]/);
+ assert.ok(job.includes("github.ref == 'refs/heads/main' && vars.OCEAN_CD_ENABLED == 'true'"));
+ assert.match(job, /\n    environment:\n      name: production\n      deployment: false\n/);
+ assert.match(job, /contents: write/);
+ assert.match(job, /package-production-release\.py/);
+ assert.match(job, /gh release create .*--draft --latest=false/);
+ assert.match(job, /gh release edit .*--draft=false --latest=false/);
+ assert.doesNotMatch(job, /OCEAN_DEPLOY_SSH_KEY|ssh -T|runs-on: self-hosted/);
+ assert.match(read('deploy/ocean-production-pull.timer'), /OnUnitInactiveSec=5min/);
+});
+
+test('credential-only workflow jobs retain production environment without creating deployment records', () => {
+ const expected = {
+  'deploy.yml': ['build-and-push-gateway', 'build-and-push-web', 'build-and-push-inference', 'mirror-upstream', 'verify-publication', 'promote-production'],
+  'production-cd-acceptance.yml': ['acceptance'],
+  'tcr-benchmark.yml': ['benchmark'],
+ };
+ for (const file of readdirSync(new URL('../.github/workflows/', import.meta.url)).filter(name => /\.ya?ml$/.test(name))) {
+  const source = read('.github/workflows/' + file);
+  // Enforce the canonical mapping on every job-level environment reference.
+  // Production deployment records must come from actual host reporting, not Actions jobs.
+  const blocks = [...source.matchAll(/^    environment:[^\n]*(?:\n {6,}[^\n]*)*/gm)].map(match => match[0]);
+  for (const block of blocks) {
+   assert.equal(block, '    environment:\n      name: production\n      deployment: false', file + ': noncanonical environment reference');
+  }
+  const jobs = expected[file] ?? [];
+  assert.equal(blocks.length, jobs.length, file + ': unexpected environment job count');
+  for (const name of jobs) {
+   const start = source.indexOf('\n  ' + name + ':\n');
+   assert.ok(start >= 0, file + ': missing ' + name);
+   const job = source.slice(start + name.length + 4).split(/\n  [\w-]+:/)[0];
+   assert.match(job, /\n    environment:\n      name: production\n      deployment: false\n/);
+   assert.ok(job.includes("github.ref == 'refs/heads/main'"), file + ': missing main-only guard for ' + name);
+  }
+ }
 });
