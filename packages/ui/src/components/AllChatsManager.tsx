@@ -84,6 +84,11 @@ export function AllChatsManager({
           </div>
           
           <div className="flex flex-wrap items-center gap-3 lg:shrink-0 lg:justify-end">
+            {selectedIds.size > 0 && (
+              <span className="text-foreground text-sm font-medium ml-1">
+                {selectedIds.size} {t('all_chats.selected_label', '条已选中')}
+              </span>
+            )}
              <button
                 onClick={handleSelectAll}
                 className="flex items-center gap-2 px-3 py-1.5 border border-border bg-card rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
@@ -101,9 +106,7 @@ export function AllChatsManager({
 
               {selectedIds.size > 0 && (
                 <>
-                  <span className="text-foreground text-sm font-medium ml-1">
-                    {selectedIds.size} {t('all_chats.selected_label', '条已选中')}
-                  </span>
+
                   
                   <button
                     onClick={() => setIsConfirmOpen(true)}
