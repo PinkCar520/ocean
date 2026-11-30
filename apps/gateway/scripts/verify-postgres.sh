@@ -18,7 +18,9 @@ port=$(docker port "$container" 5432/tcp | sed -n 's/^127\.0\.0\.1://p')
 export DATABASE_URL="postgresql://postgres:ocean_verify@127.0.0.1:${port}/postgres"
 export OCEAN_RUN_OWNERSHIP_PG_TEST=1 OCEAN_TOOL_IDEMPOTENCY_PG_TEST=1 OCEAN_DEVICE_RPC_PG_TEST=1 OCEAN_GATEWAY_E2E_PG_TEST=1
 pnpm --filter @ocean/contracts build
-pnpm --filter @ocean/core build
+# Reuse the Gateway build prerequisites in every isolated acceptance mode.
+# Each CI job has its own checkout; do not rely on artifacts from quality/typecheck.
+pnpm --filter gateway run prebuild
 pnpm --filter gateway exec prisma migrate deploy
 if [ "${1:-}" = '--browser' ]; then
   export OCEAN_BROWSER_GATEWAY_TEST=1
