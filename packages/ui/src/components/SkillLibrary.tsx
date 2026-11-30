@@ -60,12 +60,14 @@ const SOURCE_LABEL_KEYS: Record<string, string> = {
 };
 
 export function SkillLibrary({
+  resourceClient = api,
   token,
   onMainTabChange,
   initialSkills,
   initialStats,
   skillActions,
 }: {
+  resourceClient?: typeof api;
   token?: string | null;
   onMainTabChange?: (tab: string) => void;
   initialSkills?: SkillCard[];
@@ -86,7 +88,7 @@ export function SkillLibrary({
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [installedIds, setInstalledIds] = useState<Set<string>>(new Set());
   const installingRef = React.useRef<string | null>(null);
-  const { fetchInstalledSkills } = useInstalledSkills();
+  const { fetchInstalledSkills } = useInstalledSkills(resourceClient);
 
   useEffect(() => {
     if (activeSubTab !== 'marketplace') return;
