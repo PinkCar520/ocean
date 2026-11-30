@@ -7,7 +7,9 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const webRoute=path.join(root,'apps/web/src/app/engineering-ui-fixture');
 const desktopDir=path.join(root,'apps/desktop/src/renderer/engineering-ui-fixture');
 const viteConfig=path.join(root,'apps/desktop/engineering-ui-vite.config.mts');
-const fixture=path.join(root,'packages/ui/tests/browser/PrimitiveFixture.tsx');
+const gatewayMode=process.env.OCEAN_BROWSER_GATEWAY_TEST==='1';
+if(gatewayMode && !process.env.OCEAN_GATEWAY_URL)throw Error('Gateway URL required for real browser acceptance');
+const fixture=path.join(root,'packages/ui/tests/browser',gatewayMode?'GatewayChatFixture.tsx':'PrimitiveFixture.tsx');
 const targets=[webRoute,desktopDir,viteConfig];
 const importPath=(from,to)=>path.relative(from,to).split(path.sep).join('/').replace(/^(?!\.)/,'./');
 if(targets.some(p=>existsSync(p)))throw Error('Refusing to overwrite an existing browser fixture');
@@ -32,7 +34,7 @@ export default defineConfig({
  root:resolve('src/renderer'),
  plugins:[react(),tailwindcss()],
  resolve:{alias:{'@renderer':resolve('src/renderer/src'),'@ocean/ui':resolve('../../packages/ui/src')}},
- server:{host:'127.0.0.1',port:5192,strictPort:true}
+ server:{host:'127.0.0.1',port:5192,strictPort:true,...(process.env.OCEAN_GATEWAY_URL ? {proxy:{'/api':{target:process.env.OCEAN_GATEWAY_URL,changeOrigin:true}}} : {})}
 })\n`,{flag:'wx'});created.push(viteConfig);
  const result=spawnSync(pnpm,['exec','playwright','test','--config','scripts/engineering/browser/playwright.config.mjs'],{cwd:root,stdio:'inherit',shell:process.platform==='win32'});
  if(result.error)throw result.error;
