@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Search, MessageSquare, Calendar, Trash2, X, CheckSquare, Square, ListChecks, ListX, ChevronRight } from 'lucide-react';
+import { Search, MessageSquare, Calendar, Trash2, X, CheckSquare, Square, ListChecks, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
 import type { ConversationSummary } from '../lib/useConversations';
@@ -35,12 +35,10 @@ export function AllChatsManager({
     setSelectedIds(next);
   };
 
+  const allVisibleSelected = filteredChats.length > 0 && filteredChats.every(chat => selectedIds.has(chat.id));
+
   const handleSelectAll = () => {
-    if (selectedIds.size === filteredChats.length) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(filteredChats.map(c => c.id)));
-    }
+    setSelectedIds(new Set(filteredChats.map(c => c.id)));
   };
 
   const handleDeleteConfirm = () => {
@@ -89,25 +87,20 @@ export function AllChatsManager({
                 {selectedIds.size} {t('all_chats.selected_label', '条已选中')}
               </span>
             )}
-             <button
+            {!allVisibleSelected && (
+              <button
                 onClick={handleSelectAll}
-                aria-label={selectedIds.size > 0 && selectedIds.size === filteredChats.length ? t('all_chats.deselect_all', '取消全选') : t('all_chats.select_all', '全选')}
-                title={selectedIds.size > 0 && selectedIds.size === filteredChats.length ? t('all_chats.deselect_all', '取消全选') : t('all_chats.select_all', '全选')}
+                aria-label={t('all_chats.select_all', '全选')}
+                title={t('all_chats.select_all', '全选')}
                 className="flex size-10 items-center justify-center border border-border bg-card rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
                 disabled={filteredChats.length === 0}
               >
-                {selectedIds.size > 0 && selectedIds.size === filteredChats.length ? (
-                  <ListX className="w-4 h-4 text-primary" aria-hidden="true" />
-                ) : (
-                  <ListChecks className="w-4 h-4" aria-hidden="true" />
-                )}
-                
+                <ListChecks className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
 
               {selectedIds.size > 0 && (
                 <>
-
-                  
                   <button
                     onClick={() => setIsConfirmOpen(true)}
                     aria-label={t('common.delete')}
