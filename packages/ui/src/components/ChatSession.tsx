@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useSidebarPreview } from '../lib/useSidebarPreview';
 import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
+import { HeaderIconButton } from './chat/HeaderIconButton';
 import type { ReasoningEffort, WorkspaceSnapshot } from '@ocean/contracts';
 import { ThinkingList } from './ThinkingList';
 import { DiffViewer } from './DiffViewer';
@@ -670,7 +671,7 @@ export function ChatSession({
         <div className={cn(UI_LAYER.navigation, "absolute right-3 titlebar-no-drag", (showHeader || alignSidebarToggleWithHeader) ? "top-0 flex h-14 items-center border-b border-transparent" : "top-[4px]")}>
           <Tooltip disableHoverableContent>
             <TooltipTrigger asChild>
-              <button
+              <HeaderIconButton
                 onPointerEnter={rightSidebarPreview.begin}
                 onPointerLeave={rightSidebarPreview.leave}
                 onClick={(event) => {
@@ -679,12 +680,11 @@ export function ChatSession({
                   rightSidebarPreview.reset();
                   setIsRightSidebarOpen(previous => !previous);
                 }}
-                className="w-8 h-7 inline-flex items-center justify-center rounded-md hover:bg-muted text-foreground transition-colors cursor-pointer titlebar-no-drag pointer-events-auto"
                 style={{ WebkitAppRegion: 'no-drag' } as any}
                 aria-label={t(isRightSidebarOpen ? 'sidebar.collapseRight' : 'sidebar.expandRight')}
               >
                 <SidebarToggleIcon side="right" expanded={isRightSidebarOpen || rightSidebarPreview.open} />
-              </button>
+              </HeaderIconButton>
             </TooltipTrigger>
             <TooltipContent variant="inverse" side="bottom">{t(isRightSidebarOpen ? 'sidebar.collapseRight' : 'sidebar.expandRight')}</TooltipContent>
           </Tooltip>
