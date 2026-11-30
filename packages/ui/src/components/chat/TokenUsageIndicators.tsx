@@ -98,7 +98,7 @@ export function TokenUsageIndicators({ usage, t }: {
             </Tooltip>
             {open === kind && (
               <section id={id} aria-label={label} className={cn(CHAT_OVERLAY_SURFACE, "absolute bottom-full left-0 z-40 mb-2 w-80 max-w-[calc(100vw-5rem)] border p-4 text-sm text-foreground")}>
-                <div className="flex items-center justify-between gap-3 text-[15px] font-semibold leading-5">
+                <div className="flex items-center justify-between gap-3 text-[15px] font-medium leading-5">
                   <span>{label}</span>
                   <span className="shrink-0 tabular-nums">{kind === 'context'
                     ? context ? `~${compact(context.estimatedTokens)}${context.contextWindow ? ` / ${compact(context.contextWindow)}` : ''}` : '—'
