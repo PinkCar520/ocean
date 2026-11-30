@@ -339,6 +339,7 @@ function AppInternal({
     onStreamFinished,
     refreshConversations,
   } = useConversations({
+    client: webChatHost.transport.api,
     token,
     sessionId: activeSessionId ?? null,
     navigate,
