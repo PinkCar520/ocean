@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Search, MessageSquare, CornerDownLeft, FolderRoot } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
+import { cn } from '../lib/utils';
+import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, CHAT_OVERLAY_HIGHLIGHT } from './ui/dropdown-menu';
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -87,15 +89,14 @@ export function GlobalSearchModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogTitle className="sr-only">Command Center</DialogTitle>
-
       <DialogContent
         aria-describedby={undefined}
-        className="sm:max-w-[640px] p-0 overflow-hidden bg-card/95 backdrop-blur-xl border-border shadow-2xl rounded-[12px] top-[15%] translate-y-0 [&>button]:hidden"
+        className={cn(CHAT_OVERLAY_SURFACE, "w-[calc(100%_-_2rem)] max-w-[640px] sm:rounded-2xl p-0 gap-0 overflow-hidden top-[15%] translate-y-0 [&>button]:hidden")}
       >
-        <div className="flex flex-col h-full max-h-[80vh]">
+        <DialogTitle className="sr-only">Command Center</DialogTitle>
+        <div className="flex min-h-0 flex-col max-h-[80vh]">
           {/* Search Input Area */}
-          <div className="flex items-center px-6 py-5 border-b border-border/50 gap-4">
+          <div className="flex items-center px-4 py-4 border-b border-border/70 gap-3">
             <Search className="w-5 h-5 text-muted-foreground" />
             <input
               ref={inputRef}
@@ -103,15 +104,15 @@ export function GlobalSearchModal({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t('search_modal.placeholder', '搜索项目、任务或对话...')}
-              className="flex-1 bg-transparent border-none outline-none text-[16px] font-medium text-foreground placeholder:text-muted-foreground/80 placeholder:font-normal"
+              className="min-w-0 flex-1 bg-transparent border-none outline-none text-[15px] font-medium text-foreground placeholder:text-muted-foreground/80 placeholder:font-normal"
             />
-            <div className="hidden sm:flex px-2 py-1 rounded-md text-[11px] font-bold text-muted-foreground/80 bg-muted">
+            <div className="hidden sm:flex px-2 py-1 rounded-lg text-[11px] font-medium text-muted-foreground bg-muted/60">
               ESC
             </div>
           </div>
 
           {/* Results Area */}
-          <div className="flex-1 overflow-y-auto p-3">
+          <div className="min-h-0 flex-1 overflow-y-auto p-2">
             {filtered.length === 0 ? (
               <div className="py-16 text-center text-muted-foreground/80 text-[15px]">
                 没有找到相关内容
@@ -128,7 +129,7 @@ export function GlobalSearchModal({
                   return (
                     <React.Fragment key={`${item.type}-${item.id}`}>
                       {showHeader && (
-                        <div className="px-4 py-3 text-[10px] font-bold tracking-widest text-muted-foreground/80 uppercase mt-2 mb-1">
+                        <div className="px-3 py-2 text-[11px] font-medium text-muted-foreground mt-1">
                           {isProject ? '企业工作空间 (Projects)' : '历史会话 (Chats)'}
                         </div>
                       )}
@@ -139,22 +140,20 @@ export function GlobalSearchModal({
                           onClose();
                         }}
                         onMouseEnter={() => setSelectedIndex(index)}
-                        className={`flex items-center justify-between px-4 py-3 rounded-[8px] cursor-pointer transition-colors ${
-                          isSelected ? 'bg-foreground/[0.06]' : 'hover:bg-foreground/[0.04]'
-                        }`}
+                        className={cn(CHAT_OVERLAY_ROW, 'flex min-h-9 items-center justify-between gap-2 px-3 py-2 cursor-pointer', isSelected && CHAT_OVERLAY_HIGHLIGHT)}
                       >
-                        <div className="flex items-center gap-4 min-w-0">
+                        <div className="flex items-center gap-3 min-w-0">
                           {isProject ? (
                             <FolderRoot className={`w-4 h-4 shrink-0 ${isSelected ? 'text-primary' : 'text-muted-foreground/80'}`} />
                           ) : (
                             <MessageSquare className={`w-4 h-4 shrink-0 ${isSelected ? 'text-foreground' : 'text-muted-foreground/80'}`} />
                           )}
                           <div className="flex flex-col min-w-0">
-                            <span className={`text-[14px] truncate ${isSelected ? 'text-foreground font-bold' : 'text-muted-foreground font-semibold'}`}>
+                            <span className="text-sm truncate text-foreground font-medium">
                               {isProject ? item.name : item.title}
                             </span>
                             {isProject && (
-                              <span className="text-[10px] text-muted-foreground/80 font-medium uppercase tracking-tighter">
+                              <span className="text-[11px] text-muted-foreground">
                                 {item.category} • 激活此空间开始编排
                               </span>
                             )}
@@ -162,7 +161,7 @@ export function GlobalSearchModal({
                         </div>
 
                         {isSelected && (
-                          <div className="flex items-center gap-2">
+                          <div className="flex shrink-0 items-center gap-2">
                             <span className="text-[10px] font-bold text-primary uppercase tracking-tighter">
                               {isProject ? '立即激活' : '查看对话'}
                             </span>
@@ -177,7 +176,7 @@ export function GlobalSearchModal({
             )}
           </div>
 
-          <div className="px-6 py-3 border-t border-border/50 bg-muted/30 flex items-center justify-between">
+          <div className="px-4 py-3 border-t border-border/70 flex items-center justify-between">
             <span className="text-[12px] font-medium text-muted-foreground/80">
               使用 ↑↓ 导航, Enter 选择, Esc 关闭
             </span>

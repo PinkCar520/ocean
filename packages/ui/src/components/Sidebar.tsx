@@ -2,6 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import { useSidebarPreview } from '../lib/useSidebarPreview';
 import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
+import { HeaderIconButton } from './chat/HeaderIconButton';
+import { UI_LAYER } from './ui/layers';
 import {
   Plus,
   FolderOpen,
@@ -635,13 +637,14 @@ export function Sidebar({
         This ensures the OS doesn't apply its fallback 38px unclickable drag zone over our button when the sidebar is hidden.
       */}
       {isElectron && (
-        <div className="hidden md:flex fixed top-0 left-[130px] right-0 h-14 z-[9998] titlebar-drag" />
+        <div className={cn(UI_LAYER.navigation, "hidden md:flex fixed top-0 left-[130px] right-0 h-14 titlebar-drag")} />
       )}
 
       {/* Keep the fixed toggle above the conversation header when the sidebar is collapsed. */}
       <div
         className={cn(
-          "hidden md:flex fixed z-[10000] titlebar-no-drag transition-all duration-300",
+          UI_LAYER.navigation,
+          "hidden md:flex fixed titlebar-no-drag transition-all duration-300",
           !isElectron && "left-3 top-[4px]",
           isElectron && "top-0 h-14 items-center border-b border-transparent pointer-events-none",
           isElectron && (isFullscreen ? "left-[20px]" : "left-[90px]"),
@@ -650,8 +653,7 @@ export function Sidebar({
       >
         <Tooltip disableHoverableContent>
           <TooltipTrigger asChild>
-            <button
-              className="w-8 h-7 inline-flex items-center justify-center rounded-md hover:bg-foreground/10 text-muted-foreground hover:text-foreground transition-colors cursor-pointer titlebar-no-drag pointer-events-auto"
+            <HeaderIconButton
               style={{ WebkitAppRegion: 'no-drag' } as any}
               onPointerEnter={sidebarPreview.begin}
               onPointerLeave={sidebarPreview.leave}
@@ -662,9 +664,9 @@ export function Sidebar({
               aria-label={t(isCollapsed ? 'sidebar.expandLeft' : 'sidebar.collapseLeft')}
             >
               <SidebarToggleIcon side="left" expanded={!visuallyCollapsed} />
-            </button>
+            </HeaderIconButton>
           </TooltipTrigger>
-          <TooltipContent variant="inverse" side="bottom" className="z-[10000]">{t(isCollapsed ? 'sidebar.expandLeft' : 'sidebar.collapseLeft')}</TooltipContent>
+          <TooltipContent variant="inverse" side="bottom">{t(isCollapsed ? 'sidebar.expandLeft' : 'sidebar.collapseLeft')}</TooltipContent>
         </Tooltip>
       </div>
 

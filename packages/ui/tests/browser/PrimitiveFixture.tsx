@@ -8,6 +8,9 @@ import * as LegacyMenu from '../../src/components/dropdown-menu'
 import * as SharedMenu from '../../src/components/ui/dropdown-menu'
 import { InteractionFixture } from './InteractionFixture'
 import { ResourceIsolationFixture } from './ResourceIsolationFixture'
+import { HeaderIconButton } from '../../src/components/chat/HeaderIconButton'
+import { UI_LAYER } from '../../src/components/ui/layers'
+import { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent } from '../../src/components/ui/tooltip'
 
 function Profile({ profile }: { profile: 'legacy' | 'shared' }) {
   const D = profile === 'legacy' ? LegacyDialog : SharedDialog
@@ -45,6 +48,18 @@ export default function PrimitiveFixture() {
   return (
     <main className="max-w-3xl mx-auto p-8 flex flex-col gap-6">
       <h1>Ocean primitive regression fixture</h1>
+      <nav aria-label="Fixture navigation" className={`fixed top-0 right-0 ${UI_LAYER.navigation}`}>
+        <TooltipProvider delayDuration={0}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <HeaderIconButton aria-label="Header control">
+                <svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" fill="currentColor" /></svg>
+              </HeaderIconButton>
+            </TooltipTrigger>
+            <TooltipContent>Header control tooltip</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </nav>
       <div className="flex gap-4 items-center">
         <Button onClick={() => setClicks(n => n+1)}>Increment</Button>
         <Button disabled onClick={() => setClicks(n => n+1)}>Disabled</Button>
