@@ -23,7 +23,7 @@ module.exports = {
       name: 'hosts-use-chat-public-entry',
       severity: 'error',
       from: { path: '^(apps/|agents/|packages/(?!ui/))' },
-      to: { path: '^packages/ui/src/(components/ChatSession\\\.tsx$|components/chat/(ChatMessageList|RunInteractionPanel)\\\.tsx$|lib/(useChatSession|useChatInput|useRunInteractions|useMessageActions|run-interaction|display-messages|chat-host)\\\.ts$)' }
+      to: { path: '^packages/ui/src/(components/ChatSession[.]tsx$|components/chat/(ChatMessageList|RunInteractionPanel)[.]tsx$|lib/(useChatSession|useChatInput|useRunInteractions|useMessageActions|run-interaction|display-messages|chat-host)[.]ts$)' }
     }
   ],
   options: {
