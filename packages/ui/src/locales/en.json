@@ -589,8 +589,8 @@
     "logout": "Sign Out"
   },
   "all_chats": {
-    "title": "Chat History Manager",
-    "subtitle": "Manage and clean up all your historical exploration, code generation, and analysis sessions.",
+    "title": "Chat history",
+    "subtitle": "View, search, and manage your past conversations.",
     "search_placeholder": "Search by chat title...",
     "select_all": "Select All",
     "deselect_all": "Deselect All",
