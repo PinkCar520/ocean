@@ -11,7 +11,7 @@ import {
   Cpu,
   Menu,
 } from 'lucide-react'
-import { ChatSession, createBrowserChatHost, createApiTransport, redirectUnauthorized } from '@ocean/ui/chat';
+import { ChatSession, useIdentityChatHost, redirectUnauthorized } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
 import { useConversations } from '@ocean/ui/lib/useConversations';
@@ -68,6 +68,8 @@ interface AppProps {
   readOnlyConversation?: React.ReactNode;
 }
 
+const resolveWebApiInput = (input: RequestInfo | URL) => input;
+
 function AppContent({
   sessionId: sessionIdFromUrl,
   initialAuthenticated = false,
@@ -90,15 +92,13 @@ function AppContent({
   const token = initialAuthenticated ? 'cookie' : null;
   const [user, setUser] = useState<any>(initialUser);
   const identity = user?.id ?? user?.workId ?? null;
-  const webChatHost = useMemo(() => createBrowserChatHost(undefined, createApiTransport({
-    getToken: () => null,
-    resolveInput: input => input,
-    onUnauthorized: redirectUnauthorized,
-  })), [token, identity]);
+  const bootstrapIdentity = initialUser?.id ?? initialUser?.workId ?? null;
+  const ownsBootstrap = identity === bootstrapIdentity;
+  const webChatHost = useIdentityChatHost(token ? identity : null, null, resolveWebApiInput, redirectUnauthorized);
 
   return (
     <TooltipProvider delayDuration={0}>
-      <WorkspaceProvider token={token} initialActiveProject={initialActiveProject} client={webChatHost.transport.api}>
+      <WorkspaceProvider key={String(identity)} token={token} initialActiveProject={ownsBootstrap ? initialActiveProject : null} client={webChatHost.transport.api}>
         <AppInternal
           webChatHost={webChatHost}
           token={token}
@@ -109,7 +109,7 @@ function AppContent({
           initialMessages={initialMessages}
           isServerBootstrapped={initialAuthenticated}
           initialModels={initialModels}
-          initialProjects={initialProjects}
+          initialProjects={ownsBootstrap ? initialProjects : undefined}
           initialSkills={initialSkills}
           initialSkillStats={initialSkillStats}
           initialTab={initialTab}
@@ -634,6 +634,7 @@ function App({
 }: AppProps) {
   return (
     <AppContent
+      key={JSON.stringify([initialAuthenticated, initialUser?.id ?? initialUser?.workId ?? null])}
       sessionId={sessionId}
       initialAuthenticated={initialAuthenticated}
       initialUser={initialUser}
