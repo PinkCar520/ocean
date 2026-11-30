@@ -19,7 +19,9 @@ jobs:
   acceptance:
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    environment: production
+    environment:
+      name: production
+      deployment: false
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
