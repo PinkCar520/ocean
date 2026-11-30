@@ -211,7 +211,7 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
                 </button>
               </TooltipTrigger>
             </DropdownMenuTrigger>
-            <TooltipContent variant="inverse" side="bottom" className="z-[10000]">{t('chat.header.actions')}</TooltipContent>
+            <TooltipContent variant="inverse" side="bottom">{t('chat.header.actions')}</TooltipContent>
           </Tooltip>
           {sessionId && (
             <DropdownMenuContent align="start" sideOffset={6} collisionPadding={8} onCloseAutoFocus={event => {
@@ -219,7 +219,7 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
                 event.preventDefault();
                 titleInputRef.current.focus();
               }
-            }} className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag z-[9999] w-44 min-w-0 max-w-[calc(100vw-1rem)] p-1 text-foreground`}>
+            }} className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag w-44 min-w-0 max-w-[calc(100vw-1rem)] p-1 text-foreground`}>
               <DropdownMenuItem className={actionItem} disabled={!update || busy} onSelect={() => update && void perform(() => update(sessionId, { pinned: !conversation?.pinned }))}>
                 {conversation?.pinned ? <PinOff size={16} /> : <Pin size={16} />}
                 {t(conversation?.pinned ? 'sidebar.unpin' : 'sidebar.pin')}
@@ -235,7 +235,7 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
                     ref={projectMenuRef}
                     sideOffset={6}
                     collisionPadding={8}
-                    className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag z-[9999] w-64 max-w-[calc(100vw-1rem)] p-1 text-foreground`}
+                    className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag w-64 max-w-[calc(100vw-1rem)] p-1 text-foreground`}
                     onEscapeKeyDown={event => {
                       event.preventDefault();
                       setProjectOpen(false);
@@ -314,9 +314,9 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
               </button>
             </TooltipTrigger>
           </DropdownMenuTrigger>
-          <TooltipContent variant="inverse" side="bottom" className="z-[10000]">{shareLabel}</TooltipContent>
+          <TooltipContent variant="inverse" side="bottom">{shareLabel}</TooltipContent>
         </Tooltip>
-        <DropdownMenuContent align="end" sideOffset={6} collisionPadding={12} className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag pointer-events-auto z-[9999] w-[27rem] max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto p-0 text-foreground`}>
+        <DropdownMenuContent align="end" sideOffset={6} collisionPadding={12} className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag pointer-events-auto w-[27rem] max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto p-0 text-foreground`}>
           <div className="space-y-1 px-4 pt-4">
             <div className="flex items-center justify-between gap-3">
               <p className="text-[15px] font-bold leading-snug">{shareLabel}</p>
