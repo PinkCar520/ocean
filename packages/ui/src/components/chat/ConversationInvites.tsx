@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronDown, Globe, Link, Lock, UserMinus, UserRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api, type ApiError } from '../../lib/api-client';
+import { CHAT_OVERLAY_ROW } from '../ui/dropdown-menu';
 
 export type ShareOwner = { name?: string | null; email?: string | null; avatar?: string | null };
 
@@ -147,10 +148,10 @@ export function ConversationInvites({ sessionId, leafId, getLink, owner }: {
   }
 
   const publicAccessSelected = Boolean(publicShareId || confirmPublic);
-  const shareActionClass = 'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-normal leading-5 disabled:opacity-50';
-  const iconButton = 'grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50';
+  const shareActionClass = 'inline-flex items-center gap-1.5 min-h-8 rounded-lg px-3 py-1 text-xs font-medium leading-5 disabled:opacity-50';
+  const iconButton = `${CHAT_OVERLAY_ROW} grid size-8 shrink-0 place-items-center text-muted-foreground hover:text-foreground disabled:opacity-50`;
   return (
-    <section className="space-y-4 px-5 pb-5 pt-4" onKeyDown={event => {
+    <section className="space-y-3 px-4 pb-4 pt-3" onKeyDown={event => {
       if (event.key !== 'Escape') event.stopPropagation();
     }}>
       <form onSubmit={invite} className="flex items-center gap-2">
@@ -168,14 +169,14 @@ export function ConversationInvites({ sessionId, leafId, getLink, owner }: {
             setError('');
             setNotice('');
           }}
-          className="min-w-0 flex-1 rounded-md border-0 bg-foreground/5 px-2.5 py-1 text-sm leading-5 focus-visible:outline-1 focus-visible:outline-primary"
+          className="min-w-0 flex-1 min-h-8 rounded-lg border-0 bg-muted/60 px-3 py-1 text-sm leading-5 focus-visible:outline-1 focus-visible:outline-primary"
         />
         <button type="submit" disabled={!identifier.trim() || !leafId || busy || !invitations} className={`${shareActionClass} shrink-0 bg-primary text-primary-foreground transition-[filter] enabled:hover:brightness-90`}>
           {t('chat.header.invite')}
         </button>
       </form>
       {recipient && (
-        <p role="status" className="rounded-md bg-muted px-2.5 py-1.5 text-sm">
+        <p role="status" className="rounded-lg bg-muted/60 px-2.5 py-1.5 text-sm">
           {[recipient.name, recipient.workId].filter(Boolean).join(' · ')}
         </p>
       )}
@@ -210,7 +211,7 @@ export function ConversationInvites({ sessionId, leafId, getLink, owner }: {
                     aria-pressed={selectedInvite?.id === id}
                     title={recipient.workId}
                     onClick={() => setSelectedInviteId(id)}
-                    className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1.5 py-1 text-left text-sm hover:bg-muted aria-pressed:bg-muted"
+                    className={`${CHAT_OVERLAY_ROW} flex min-w-0 flex-1 items-center gap-1 px-1.5 py-1 text-left text-sm aria-pressed:bg-muted/60`}
                   >
                     {label}
                   </button>
@@ -225,12 +226,12 @@ export function ConversationInvites({ sessionId, leafId, getLink, owner }: {
           })}
         </ul>
       )}
-      <div className="space-y-2 border-t border-border/70 pt-4">
+      <div className="space-y-2 border-t border-border/70 pt-3">
         <label htmlFor={`share-access-${sessionId}`} className="text-xs font-medium text-muted-foreground">
           {t('chat.header.generalAccess')}
         </label>
         <div className="flex items-center gap-2.5">
-          <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+          <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted/60 text-muted-foreground">
             {publicAccessSelected ? <Globe size={15} /> : <Lock size={15} />}
           </span>
           <div className="relative min-w-0 flex-1">
@@ -238,7 +239,7 @@ export function ConversationInvites({ sessionId, leafId, getLink, owner }: {
               id={`share-access-${sessionId}`}
               value={publicAccessSelected ? 'public' : 'invited'}
               disabled={busy || !invitations}
-              className="h-9 w-full appearance-none rounded-md border-0 bg-transparent pl-3 pr-9 text-sm outline-none hover:bg-foreground/5 focus:bg-foreground/5"
+              className={`${CHAT_OVERLAY_ROW} h-9 w-full appearance-none border-0 bg-transparent pl-3 pr-9 text-sm outline-none focus-visible:ring-1 focus-visible:ring-primary`}
               onChange={event => {
                 setError('');
                 setNotice('');
@@ -254,13 +255,13 @@ export function ConversationInvites({ sessionId, leafId, getLink, owner }: {
           </div>
         </div>
         {confirmPublic && (
-          <div className="space-y-2 rounded-xl border border-border bg-white p-2.5 text-xs text-neutral-900">
+          <div className="space-y-2 rounded-xl border border-border bg-card p-2.5 text-xs text-foreground">
             <p>{t('chat.header.publicShareConfirmation')}</p>
             <div className="flex justify-end gap-2">
               <button type="button" disabled={busy} onClick={() => {
                 setConfirmPublic(false);
                 setError('');
-              }} className={`${shareActionClass} bg-neutral-100 hover:bg-neutral-200`}>{t('common.cancel')}</button>
+              }} className={`${shareActionClass} bg-muted/60 hover:bg-muted`}>{t('common.cancel')}</button>
               <button type="button" disabled={busy || !leafId} onClick={() => void saveGeneralAccess(true)} className={`${shareActionClass} bg-primary text-primary-foreground transition-[filter] enabled:hover:brightness-90`}>
                 {t('chat.header.enablePublicShare')}
               </button>
@@ -270,7 +271,7 @@ export function ConversationInvites({ sessionId, leafId, getLink, owner }: {
       </div>
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       {notice && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
-      <div className="flex justify-end gap-2 border-t border-border/70 pt-4">
+      <div className="flex justify-end gap-2 border-t border-border/70 pt-3">
         {publicShareId && (
           <button
             type="button"
@@ -285,7 +286,7 @@ export function ConversationInvites({ sessionId, leafId, getLink, owner }: {
           type="button"
           disabled={!invitations || busy || confirmPublic}
           onClick={() => void copyConversationLink()}
-          className={`${shareActionClass} bg-black text-white hover:bg-neutral-800 focus-visible:bg-neutral-800`}
+          className={`${shareActionClass} bg-foreground text-background enabled:hover:opacity-90 focus-visible:ring-2 focus-visible:ring-primary`}
         >
           <Link size={14} />{t('chat.header.copyLink')}
         </button>
