@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
+import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
+import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW } from '../ui/dropdown-menu';
 import { SettingsProvider, useSettings } from './SettingsContext';
 import type { SettingsDialogProps } from './types';
 import { GeneralTab } from './tabs/GeneralTab';
@@ -31,28 +33,13 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<Set
   ];
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center">
-      {/* Backdrop */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        onClick={onClose}
-        className="absolute inset-0 bg-black/20 backdrop-blur-sm"
-      />
-      
-      {/* Modal */}
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 10 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 10 }}
-        transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-        className="relative flex w-[1000px] h-[800px] max-w-[95vw] max-h-[95vh] bg-card rounded-2xl shadow-2xl overflow-hidden text-foreground border border-border/50"
-      >
+    <div className="relative flex h-full min-h-0 w-full overflow-hidden text-foreground">
         {/* Close Button */}
         <button
           onClick={(e) => { e.stopPropagation(); onClose(); }}
-          className="absolute top-4 right-4 p-2 text-muted-foreground hover:bg-muted hover:text-foreground rounded-lg transition-colors z-[60] cursor-pointer"
+          type="button"
+          aria-label={t('common.close', 'Close')}
+          className={cn(CHAT_OVERLAY_ROW, "absolute top-4 right-4 p-2 text-muted-foreground hover:text-foreground z-10 cursor-pointer")}
         >
           <X className="w-5 h-5" />
         </button>
@@ -138,19 +125,22 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<Set
             )}
           </AnimatePresence>
         </div>
-      </motion.div>
     </div>
   );
 }
 
 export function SettingsDialog({ isOpen, onClose, token, onProfileUpdate, onConversationsCleared, onSignOut }: SettingsDialogProps) {
-  if (!isOpen) return null;
-
   return (
-    <AnimatePresence>
-      <SettingsProvider token={token} onProfileUpdate={onProfileUpdate}>
-        <SettingsLayout onSignOut={onSignOut} onClose={onClose} onConversationsCleared={onConversationsCleared} />
-      </SettingsProvider>
-    </AnimatePresence>
+    <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }}>
+      <DialogContent
+        aria-describedby={undefined}
+        className={cn(CHAT_OVERLAY_SURFACE, "flex h-[800px] w-[1000px] max-w-[95vw] max-h-[95vh] sm:rounded-2xl p-0 gap-0 overflow-hidden [&>button]:hidden")}
+      >
+        <DialogTitle className="sr-only">{'Settings'}</DialogTitle>
+        <SettingsProvider token={token} onProfileUpdate={onProfileUpdate}>
+          <SettingsLayout onSignOut={onSignOut} onClose={onClose} onConversationsCleared={onConversationsCleared} />
+        </SettingsProvider>
+      </DialogContent>
+    </Dialog>
   );
 }
