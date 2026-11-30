@@ -20,6 +20,12 @@ export OCEAN_RUN_OWNERSHIP_PG_TEST=1 OCEAN_TOOL_IDEMPOTENCY_PG_TEST=1 OCEAN_DEVI
 pnpm --filter @ocean/contracts build
 pnpm --filter @ocean/core build
 pnpm --filter gateway exec prisma migrate deploy
+if [ "${1:-}" = '--browser' ]; then
+  export OCEAN_BROWSER_GATEWAY_TEST=1
+  pnpm --filter gateway exec jest --config ./test/jest-e2e.json --runInBand worker.postgres.e2e-spec.ts -t 'recovers real persisted approvals through Web and Electron ChatSession'
+  git diff --check
+  exit 0
+fi
 pnpm --filter gateway exec jest --runInBand
 pnpm --filter gateway exec jest --config ./test/jest-e2e.json --runInBand
 pnpm --filter @ocean/cli exec vitest run
