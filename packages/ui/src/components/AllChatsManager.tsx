@@ -56,11 +56,11 @@ export function AllChatsManager({
   return (
     <div className="flex-1 flex flex-col items-center bg-muted overflow-y-auto px-4 sm:px-8 pt-12 pb-24 relative">
       <div className="w-full max-w-5xl">
-        <h1 className="text-3xl font-display font-bold text-foreground leading-tight">
-          {t('all_chats.title', '历史对话管理')}
+        <h1 className="text-2xl font-sans font-semibold tracking-tight text-foreground leading-tight">
+          {t('all_chats.title', '历史会话')}
         </h1>
-        <p className="mt-2 text-[15px] text-muted-foreground max-w-2xl">
-          {t('all_chats.subtitle', '管理并且清理您所有的历史探索、代码生成与分析会话。')}
+        <p className="mt-1.5 font-sans text-sm font-normal text-muted-foreground max-w-2xl">
+          {t('all_chats.subtitle', '查看、搜索和管理您的历史会话。')}
         </p>
 
         {/* Search & Actions Bar */}
