@@ -1,3 +1,5 @@
+'use client';
+
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useSidebarPreview } from '../lib/useSidebarPreview';
 import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
@@ -11,19 +13,21 @@ import { useChatInput } from '../lib/useChatInput';
 import { ChatInput } from './chat/ChatInput';
 import { InquiryWizardCard } from './InquiryWizardCard';
 import { ToolInvocationRenderer, ToolInvocationBadge } from './chat/ToolInvocationRenderer';
-import { ChatMessage } from './chat/ChatMessage';
+import { ChatMessageList } from './chat/ChatMessageList';
 import { ConversationThumbnails } from './chat/ConversationThumbnails';
 import { ConversationFind } from './chat/ConversationFind';
 import { ConversationHeader } from './chat/ConversationHeader';
 import type { ConversationSummary } from '../lib/useConversations';
 import { IntegrationsPanel } from './chat/IntegrationsPanel';
-import { type SessionTokenUsage } from './chat/TokenUsageIndicators';
+import { useSessionUsage } from '../lib/useSessionUsage';
+import { useSessionModes } from '../lib/useSessionModes';
+import { getBranchMetadata, getSiblings } from '../lib/message-tree';
+import { browserChatHost, type ChatHost } from '../lib/chat-host';
 import { ActiveContextPanel, type WorkspaceHostHealth } from './chat/ActiveContext';
 import { ArtifactViewer } from './ArtifactViewer';
 import { EmptyState } from './chat/EmptyState';
 import { CopyCodeButton, MarkdownComponents, CodeBlock } from './chat/MarkdownConfig';
 import { SkillPreviewPanel } from './chat/SkillPreviewPanel';
-import { api } from '../lib/api-client';
 
 import { useChat } from '@ai-sdk/react';
 import {
@@ -44,7 +48,9 @@ import { CapsuleAnchor } from './CapsuleAnchor';
 import { BugCard } from './BugCard';
 import { PipelineCard } from './PipelineCard';
 import { TaskPlan } from './TaskPlan';
-import { ApprovalCard } from './ApprovalCard';
+import { RunInteractionPanel } from './chat/RunInteractionPanel';
+import { useRunInteractions } from '../lib/useRunInteractions';
+import { useMessageActions } from '../lib/useMessageActions';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -60,7 +66,8 @@ import {
   TooltipContent
 } from './ui/tooltip';
 
-interface ChatSessionProps {
+export interface ChatSessionProps {
+  host?: ChatHost;
   sessionId: string | null;                  // URL 中的会话 ID（null = 新对话）
   initialMessages?: any[];                   // 从服务端拉取的历史消息
   models: any[];
@@ -111,6 +118,7 @@ interface ChatSessionProps {
 }
 
 export function ChatSession({
+  host = browserChatHost,
   sessionId,
   initialMessages = [],
   models,
@@ -147,7 +155,7 @@ export function ChatSession({
   const reducedMotion = useReducedMotion();
 
   // Custom Hook: globally fetches & caches dynamic skill names
-  const { getLocalizedName } = useSkillCatalog();
+  const { getLocalizedName } = useSkillCatalog(host.transport.api);
 
   // 处理带有 autoSubmit 状态的跳转，将发送行为顺延到导航完成后进行
   const [isLocalThinking, setIsLocalThinking] = useState(false);
@@ -164,9 +172,7 @@ export function ChatSession({
   const navigate = navigation.navigate;
 
   // ── Session Configuration State ──
-  const [isSearchMode, setIsSearchMode] = useState(false);
-  const [isKnowledgeMode, setIsKnowledgeMode] = useState(false);
-  const [sessionModesHydrated, setSessionModesHydrated] = useState(false);
+  const { isSearchMode, setIsSearchMode, isKnowledgeMode, setIsKnowledgeMode } = useSessionModes(host);
   const [draftWorkspacePath, setDraftWorkspacePath] = useState<string | undefined>();
   const [draftWorkspaceSnapshot, setDraftWorkspaceSnapshot] = useState<WorkspaceSnapshot>();
   const selectedWorkspacePath = sessionId ? workspacePath ?? undefined : draftWorkspacePath;
@@ -188,20 +194,6 @@ export function ChatSession({
       ),
     [createSession, selectedWorkspacePath, selectedWorkspaceSnapshot],
   );
-  useEffect(() => {
-    setIsSearchMode(sessionStorage.getItem('ocean_search_mode') === '1');
-    setIsKnowledgeMode(sessionStorage.getItem('ocean_knowledge_mode') === '1');
-    setSessionModesHydrated(true);
-  }, []);
-  useEffect(() => {
-    if (!sessionModesHydrated) return;
-    sessionStorage.setItem('ocean_search_mode', isSearchMode ? '1' : '0');
-  }, [isSearchMode, sessionModesHydrated]);
-  useEffect(() => {
-    if (!sessionModesHydrated) return;
-    sessionStorage.setItem('ocean_knowledge_mode', isKnowledgeMode ? '1' : '0');
-  }, [isKnowledgeMode, sessionModesHydrated]);
-
   const [selectedReasoningEffort, setReasoningEffort] = useState<ReasoningEffort>();
   const selectedModel = models.find(model => model.id === selectedModelId);
   const supportsReasoningEffort = selectedModel?.provider === 'deepseek';
@@ -213,39 +205,11 @@ export function ChatSession({
     isLoading, isStopped, setIsStopped, handleStop,
     sessionIdRef, titleGeneratedRef, data, switchBranch, currentLeafId, setCurrentLeafId
   } = useChatSession({
-    sessionId, initialMessages, token, selectedModelId, reasoningEffort,
+    sessionId, initialMessages, token, selectedModelId, reasoningEffort, transport: host.transport,
     isSearchMode, isKnowledgeMode, onStreamFinished, spaceId
   });
 
-  const usageQuery = new URLSearchParams({ modelId: selectedModelId });
-  if (currentLeafId) usageQuery.set('leafId', currentLeafId);
-  const usagePath = sessionId
-    ? `/api/chat/sessions/${encodeURIComponent(sessionId)}/usage?${usageQuery}`
-    : null;
-  const [usageSnapshot, setUsageSnapshot] = useState<{ path: string; usage: SessionTokenUsage }>();
-  useEffect(() => {
-    if (!usagePath || !token) return;
-    let active = true;
-    let pending = false;
-    const refresh = async () => {
-      if (pending) return;
-      pending = true;
-      try {
-        const usage = await api.get<SessionTokenUsage>(usagePath);
-        if (active) setUsageSnapshot({ path: usagePath, usage });
-      } catch {
-        if (active) setUsageSnapshot(undefined);
-      } finally {
-        pending = false;
-      }
-    };
-    void refresh();
-    const timer = isLoading ? setInterval(refresh, 2500) : undefined;
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [usagePath, token, isLoading]);
+  const tokenUsage = useSessionUsage(sessionId, selectedModelId, currentLeafId, token, isLoading, host.transport.api);
 
   // ── 实时解析并合并 Active Context 元数据 ──
   const activeContext = useMemo(() => {
@@ -288,97 +252,27 @@ export function ChatSession({
   } = useChatInput({
     sendMessage, createSession: createSessionForWorkspace, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
     isSearchMode, isKnowledgeMode, navigate,
-    sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading
+    sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading, client: host.transport.api
   });
 
   // Prefill a new conversation from the public homepage without automatically sending it.
   // Only consume the URL hint once, so normal editing and session changes are unaffected.
   const homepagePromptConsumed = useRef(false);
   useEffect(() => {
-    if (homepagePromptConsumed.current || sessionId || typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const suggestedPrompt = params.get('prompt');
+    if (homepagePromptConsumed.current || sessionId) return;
+    const suggestedPrompt = host.consumeHomepagePrompt();
     if (!suggestedPrompt) return;
     homepagePromptConsumed.current = true;
-    setLocalInput(suggestedPrompt.slice(0, 8000));
-    params.delete('prompt');
-    const remaining = params.toString();
-    window.history.replaceState(window.history.state, '', window.location.pathname + (remaining ? '?' + remaining : '') + window.location.hash);
-  }, [sessionId, setLocalInput]);
+    setLocalInput(suggestedPrompt);
+  }, [sessionId, setLocalInput, host]);
 
   // ── Local UI State ──
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<{ name: string; contentType: string; url: string } | null>(null);
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  type RunApproval = { id: string; runId: string; toolName: string; args: Record<string, unknown> };
-  type RunInquiry = { runId: string; toolCallId: string } &
-    Pick<React.ComponentProps<typeof InquiryWizardCard>, 'description' | 'inquiries'>;
-  type Interaction = { kind: 'approval'; data: RunApproval } | { kind: 'inquiry'; data: RunInquiry };
-  const interactionPath = sessionId ? `/api/chat/sessions/${encodeURIComponent(sessionId)}/pending-interaction` +
-    (currentLeafId ? `?leafId=${encodeURIComponent(currentLeafId)}` : '') : null;
-  const [restoredInteraction, setRestoredInteraction] = useState<{ path: string; interaction: Interaction | null }>();
-  useEffect(() => {
-    if (!interactionPath || !token || isLoading) return;
-    let active = true;
-    let recoveringRunId: string | undefined;
-    const fetchInteraction = async () => {
-      try {
-        const result = await api.get<{ interaction: Interaction | null }>(interactionPath);
-        if (!active) return;
-        setRestoredInteraction({ path: interactionPath, interaction: result.interaction });
-        if (result.interaction) recoveringRunId = result.interaction.data.runId;
-        if (!recoveringRunId) return;
-        if (!result.interaction) {
-          const run = await api.get<{ status: string }>(`/api/runs/${encodeURIComponent(recoveringRunId)}/status`);
-          if (!active) return;
-          if (['succeeded', 'failed', 'cancelled'].includes(run.status)) {
-            if (sessionId) await onStreamFinished(sessionId);
-            return;
-          }
-        }
-        if (active) timer = setTimeout(fetchInteraction, 2500);
-      } catch {
-        if (active && recoveringRunId) timer = setTimeout(fetchInteraction, 5000);
-      }
-    };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    void fetchInteraction();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [interactionPath, token, isLoading, sessionId, onStreamFinished]);
-  const restored = !isLoading && restoredInteraction?.path === interactionPath ? restoredInteraction.interaction : null;
-  const pendingApproval = useMemo(() => {
-    if (!isLoading) return restored?.kind === 'approval' ? restored.data : null;
-    const event = [...data].reverse().find((part): part is { type: 'data-run-approval'; data: RunApproval | null } =>
-      !!part && typeof part === 'object' && 'type' in part && part.type === 'data-run-approval');
-    return event?.data ?? null;
-  }, [data, isLoading, restored]);
-  const pendingInquiry = useMemo(() => {
-    if (!isLoading) return restored?.kind === 'inquiry' ? restored.data : null;
-    const event = [...data].reverse().find((part): part is { type: 'data-run-inquiry'; data: RunInquiry | null } =>
-      !!part && typeof part === 'object' && 'type' in part && part.type === 'data-run-inquiry');
-    return event?.data ?? null;
-  }, [data, isLoading, restored]);
-  const [inquiryResponse, setInquiryResponse] = useState<{ id: string; state: 'sending' | 'sent' | 'error' }>();
-  const inquiryState = inquiryResponse?.id === pendingInquiry?.toolCallId ? inquiryResponse?.state : undefined;
-  const submitInquiry = async (answers?: Record<string, string | string[]>) => {
-    if (!pendingInquiry || inquiryState === 'sending' || inquiryState === 'sent') return;
-    const { runId, toolCallId: id } = pendingInquiry;
-    setInquiryResponse({ id, state: 'sending' });
-    try {
-      await api.post(`/api/runs/${encodeURIComponent(runId)}/inquiries/${encodeURIComponent(id)}/answer`,
-        answers ? { status: 'answered', answers } : { status: 'dismissed' });
-      setInquiryResponse({ id, state: 'sent' });
-    } catch {
-      setInquiryResponse({ id, state: 'error' });
-    }
-  };
-  const [approvalResponse, setApprovalResponse] = useState<{ id: string; state: 'sending' | 'sent' | 'error' }>();
-  const approvalState = approvalResponse?.id === pendingApproval?.id ? approvalResponse?.state : undefined;
+  const runInteraction = useRunInteractions({ sessionId, leafId: currentLeafId, token, isLoading, data, client: host.transport.api, onStreamFinished });
+  const { pendingApproval, pendingInquiry } = runInteraction;
   const [activeCapsule, setActiveCapsule] = useState<{
     toolCallId?: string;
     uiKit?: any;
@@ -389,41 +283,15 @@ export function ChatSession({
       language?: string;
     }
   } | null>(null);
-  const [messageFeedback, setMessageFeedback] = useState<Record<string, 'up' | 'down'>>({});
-  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
-  const [editText, setEditText] = useState('');
   const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(true);
 
   // ── Branching Metadata Calculation ──
-  const branchMetadata = useMemo(() => {
-    const totalBranches: Record<string, number> = {};
-    const branchIndex: Record<string, number> = {};
-
-    messages.forEach((m: any) => {
-      // 找到该消息的所有兄弟节点（具有相同 parentId 的节点）
-      const siblings = fullTree
-        .filter((node: any) => node.parentId === m.parentId)
-        .sort((a: any, b: any) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
-
-      totalBranches[m.id] = siblings.length;
-      branchIndex[m.id] = siblings.findIndex((s: any) => s.id === m.id);
-    });
-
-    return { totalBranches, branchIndex };
-  }, [messages, fullTree]);
-
+  const branchMetadata = useMemo(() => getBranchMetadata(messages, fullTree), [messages, fullTree]);
   const onBranchChange = useCallback((msgId: string, index: number) => {
-    const currentMsg = fullTree.find(m => m.id === msgId);
-    if (!currentMsg) return;
-
-    const siblings = fullTree
-      .filter(node => node.parentId === currentMsg.parentId)
-      .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
-
-    const targetSibling = siblings[index];
-    if (targetSibling) {
-      switchBranch(targetSibling.id);
-    }
+    const current = fullTree.find(m => m.id === msgId);
+    if (!current) return;
+    const target = getSiblings(fullTree, current.parentId)[index];
+    if (target) switchBranch(target.id);
   }, [fullTree, switchBranch]);
 
   // ── Effects ──
@@ -499,108 +367,7 @@ export function ChatSession({
   };
 
   // ── Actions ──
-  const copyToClipboard = useCallback((m: any) => {
-    const text = Array.isArray(m.parts)
-      ? m.parts.map((p: any) => {
-        if (p.type === 'text') return p.text;
-        if (p.type === 'skill') return `/${p.name} `;
-        return '';
-      }).join('')
-      : m.content || '';
-    navigator.clipboard.writeText(text);
-    setCopiedId(m.id);
-    setTimeout(() => setCopiedId(null), 2000);
-  }, []);
-
-  const handleRegenerate = useCallback(async (msgId: string) => {
-    if (isLoading) return;
-    const currentMsg = fullTree.find(m => m.id === msgId);
-    if (!currentMsg) return;
-
-    const userMsgId = currentMsg.parentId;
-    if (!userMsgId) return;
-
-    const userMsg = fullTree.find(m => m.id === userMsgId);
-    if (!userMsg) return;
-
-    try {
-      await sendMessage({
-        content: userMsg.content,
-        role: 'user',
-        experimental_attachments: userMsg.experimental_attachments
-      } as any, {
-        body: { parentId: userMsg.parentId }
-      });
-    } catch (err) {
-      console.error('Regenerate failed:', err);
-    }
-  }, [isLoading, fullTree, sendMessage]);
-
-  const handleRetry = useCallback(async () => {
-    if (messages.length === 0) return;
-    const lastMsg = messages[messages.length - 1];
-    if (lastMsg.role !== 'user') return;
-
-    try {
-      await sendMessage({
-        content: lastMsg.content,
-        role: 'user',
-        experimental_attachments: lastMsg.experimental_attachments,
-      } as any, {
-        body: { parentId: lastMsg.parentId }
-      });
-    } catch (err) {
-      console.error('Retry failed:', err);
-    }
-  }, [messages, sendMessage]);
-
-  const startEditing = useCallback((msgId: string, content: string) => {
-    setEditingMessageId(msgId);
-    setEditText(content);
-  }, []);
-
-  const cancelEdit = useCallback(() => {
-    setEditingMessageId(null);
-    setEditText('');
-  }, []);
-
-  const submitEdit = useCallback(async (msgId: string) => {
-    const trimmed = editText.trim();
-    if (!trimmed) {
-      cancelEdit();
-      return;
-    }
-    const currentMsg = fullTree.find(m => m.id === msgId);
-    if (!currentMsg) return;
-
-    try {
-      await sendMessage({
-        content: trimmed,
-        role: 'user',
-        experimental_attachments: currentMsg.experimental_attachments,
-      } as any, {
-        body: { parentId: currentMsg.parentId },
-      });
-    } catch (err) {
-      console.error('Edit submit failed:', err);
-    }
-    cancelEdit();
-  }, [editText, fullTree, sendMessage, cancelEdit]);
-
-  const handleApprovalResponse = useCallback(async (status: 'approved' | 'denied') => {
-    if (!pendingApproval || approvalState === 'sending' || approvalState === 'sent') return;
-    const { id, runId } = pendingApproval;
-    setApprovalResponse({ id, state: 'sending' });
-    try {
-      await api.post(`/api/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(id)}/decide`, {
-        decision: status === 'approved' ? 'approved' : 'rejected',
-        scope: 'once',
-      });
-      setApprovalResponse({ id, state: 'sent' });
-    } catch {
-      setApprovalResponse({ id, state: 'error' });
-    }
-  }, [pendingApproval, approvalState]);
+  const { copiedId, copyToClipboard, messageFeedback, setMessageFeedback, editingMessageId, editText, setEditText, startEditing, cancelEdit, submitEdit, handleRegenerate, handleRetry } = useMessageActions({ host, messages, fullTree, sendMessage, isLoading });
 
   const onExtractArtifact = useCallback((artifact: any) => {
     setActiveCapsule({ artifact: { ...artifact, type: 'code' } });
@@ -695,6 +462,7 @@ export function ChatSession({
         <AnimatePresence>
           {isDragging && (
             <motion.div
+              key="drag-overlay"
               {...(reducedMotion ? { initial: false, animate: { opacity: 1 } } : { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 } })}
               onDragLeave={handleDragLeave} onDrop={handleDrop}
               className="absolute inset-0 z-50 bg-primary/5 backdrop-blur-[2px] border-4 border-dashed border-primary/20 m-4 rounded-[40px] flex flex-col items-center justify-center text-primary"
@@ -706,7 +474,7 @@ export function ChatSession({
         </AnimatePresence>
 
         <ConversationFind
-          key={sessionId}
+          key={`find:${sessionId ?? 'new'}`}
           scrollRef={scrollRef}
           open={findOpen}
           focusRequest={findFocusRequest}
@@ -736,7 +504,7 @@ export function ChatSession({
 
             <AnimatePresence mode="popLayout" initial={false}>
               {isLoadingHistory ? (
-                <div className="flex flex-col mt-8 w-full gap-8 max-w-3xl mx-auto px-2">
+                <div key="history-loading" className="flex flex-col mt-8 w-full gap-8 max-w-3xl mx-auto px-2">
                   <div className="flex justify-end w-full opacity-60">
                     <div className="bg-[#eeece9] w-2/3 h-14 rounded-[20px] animate-pulse rounded-tr-[4px]"></div>
                   </div>
@@ -748,6 +516,7 @@ export function ChatSession({
               ) : messages.length === 0 ? (
                 /* 还原 EmptyState 在此处的渲染，但逻辑改为判断 messages */
                 <EmptyState
+                  key="empty-conversation"
                   t={t}
                   setLocalInput={setLocalInput}
                   onFormSubmit={onFormSubmit}
@@ -757,83 +526,27 @@ export function ChatSession({
                   onSpaceTabChange={onSpaceTabChange}
                 />
               ) : (
-                <div key="chat-messages" className="flex flex-col w-full">
-                  {visibleMessages.map((m, idx, arr) => (
-                      <ChatMessage
-                        key={m.id || idx}
-                        message={m}
-                        idx={idx}
-                        isLast={idx === arr.length - 1}
-                        isLoading={isLoading && !pendingApproval && !pendingInquiry}
-                        reducedMotion={reducedMotion}
-                        t={t}
-                        getLocalizedName={getLocalizedName}
-                        copyToClipboard={copyToClipboard}
-                        copiedId={copiedId}
-                        messageFeedback={messageFeedback}
-                        setMessageFeedback={setMessageFeedback}
-                        handleRegenerate={handleRegenerate}
-                        startEditing={startEditing}
-                        editingMessageId={editingMessageId}
-                        editText={editText}
-                        setEditText={setEditText}
-                        submitEdit={submitEdit}
-                        cancelEdit={cancelEdit}
-                        setPreviewAttachment={setPreviewAttachment}
-                        previewAttachment={previewAttachment}
-                        activeCapsule={activeCapsule}
-                        setActiveCapsule={setActiveCapsule}
-                        sendMessage={sendMessage}
-                        branchIndex={branchMetadata.branchIndex}
-                        totalBranches={branchMetadata.totalBranches}
-                        onBranchChange={onBranchChange}
-                        isStopped={isStopped}
-                        onExtract={onExtractArtifact}
-                      />
-                    ))}
-
-                  {/* Error Banner */}
-                  {error && (
-                    <motion.div
-                      {...(reducedMotion ? { initial: false, animate: { opacity: 1 } } : { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 } })}
-                      className="flex w-full gap-4 items-start mb-8"
-                    >
-                      <div className="w-8 h-8 rounded-[10px] bg-red-50 flex items-center justify-center shrink-0 mt-1">
-                        <AlertCircle className="w-4 h-4 text-red-500" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="bg-red-50/80 border border-red-200 rounded-[20px] px-5 py-4">
-                          <p className="text-sm font-semibold text-red-700 mb-1">
-                            {t('chat.error.title', 'Request failed')}
-                          </p>
-                          <p className="text-xs text-red-500/80 break-words">
-                            {error.message || t('chat.error.message', 'Something went wrong while generating the response. Please try again.')}
-                          </p>
-                          <button
-                            onClick={() => handleRetry()}
-                            className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 active:scale-[0.98] transition-all"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            {t('chat.error.retry', 'Retry')}
-                          </button>
-                        </div>
-                      </div>
-                    </motion.div>
-                  )}
-
-                  {/* 当正在提交但 messages 列表还没更新出 assistant 回复时的"先行占位" */}
-                  {!pendingApproval && !pendingInquiry && (isLoading || isLocalThinking) && (messages.length === 0 || messages[messages.length - 1]?.role === 'user') && (
-                    <motion.div {...(reducedMotion ? { initial: false, animate: { opacity: 1 } } : { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 } })} className="flex w-full gap-4 items-start mb-8">
-                      <div aria-hidden="true" className="w-8 h-8 flex items-center justify-center text-primary shrink-0 mt-1">
-                        <Sparkles className="w-4 h-4" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <ThinkingList steps={[{ label: t('chat.thinking'), status: 'active' }]} />
-                      </div>
-                    </motion.div>
-                  )}
-                  <div className="h-px w-full mt-4" />
-                </div>
+                <ChatMessageList
+                  key="chat-messages"
+                  messages={messages}
+                  visibleMessages={visibleMessages}
+                  pendingApproval={pendingApproval}
+                  pendingInquiry={pendingInquiry}
+                  isLoading={isLoading}
+                  isLocalThinking={isLocalThinking}
+                  error={error}
+                  handleRetry={handleRetry}
+                  messageProps={{
+                    client: host.transport.api,
+                    reducedMotion, t, getLocalizedName, copyToClipboard, copiedId,
+                    messageFeedback, setMessageFeedback, handleRegenerate, startEditing,
+                    editingMessageId, editText, setEditText, submitEdit, cancelEdit,
+                    setPreviewAttachment, previewAttachment, activeCapsule, setActiveCapsule,
+                    sendMessage, branchIndex: branchMetadata.branchIndex,
+                    totalBranches: branchMetadata.totalBranches, onBranchChange, isStopped,
+                    onExtract: onExtractArtifact,
+                  }}
+                />
               )}
 
             </AnimatePresence>
@@ -857,7 +570,7 @@ export function ChatSession({
 
         {!isLoadingHistory && visibleMessages.length > 0 && (
           <ConversationThumbnails
-            key={sessionId}
+            key={`thumbnails:${sessionId ?? 'new'}`}
             scrollRef={scrollRef}
             messages={visibleMessages}
             reducedMotion={reducedMotion}
@@ -880,7 +593,7 @@ export function ChatSession({
 
                   if (requestId) {
                     try {
-                      await api.post(`/api/chat/approvals/${requestId}/respond`, {
+                      await host.transport.api.post(`/api/chat/approvals/${requestId}/respond`, {
                         status: 'approved',
                         result: answers
                       });
@@ -904,7 +617,7 @@ export function ChatSession({
                 onCancel={async () => {
                   const props = activeInquiryPart.result?.ui?.props || activeInquiryPart.output?.ui?.props || {};
                   if (props.requestId) {
-                    await api.post(`/api/chat/approvals/${props.requestId}/respond`, { status: 'denied' });
+                    await host.transport.api.post(`/api/chat/approvals/${props.requestId}/respond`, { status: 'denied' });
                   } else {
                     sendMessage({ content: '已取消操作', role: 'user' });
                   }
@@ -914,47 +627,11 @@ export function ChatSession({
           </div>
         )}
 
-        {pendingInquiry && !pendingApproval && (
-          <section aria-label={t('chat.run_inquiry.title')}
-            className="titlebar-no-drag pointer-events-auto z-10 max-h-[45dvh] shrink-0 overflow-auto px-4 md:px-8">
-            <div className="mx-auto max-w-[800px] pb-2">
-              <fieldset disabled={inquiryState === 'sending' || inquiryState === 'sent'} className="min-w-0">
-                <InquiryWizardCard key={pendingInquiry.toolCallId}
-                  skillName={t('chat.run_inquiry.title')}
-                  description={pendingInquiry.description}
-                  inquiries={pendingInquiry.inquiries}
-                  onComplete={answers => void submitInquiry(answers)}
-                  onCancel={() => void submitInquiry()}
-                />
-              </fieldset>
-              {inquiryState === 'error' && <p role="alert" className="mt-2 text-xs text-destructive">{t('chat.run_inquiry.error')}</p>}
-            </div>
-          </section>
-        )}
-
-        {pendingApproval && (
-          <section aria-label={t('chat.run_approval.title')}
-            className="titlebar-no-drag pointer-events-auto z-10 max-h-[40dvh] shrink-0 overflow-y-auto px-4 md:px-8">
-            <div className="mx-auto max-w-[800px] pb-2">
-              <ApprovalCard
-                requestId={pendingApproval.id}
-                toolName={pendingApproval.toolName}
-                description={t('chat.run_approval.description')}
-                args={pendingApproval.args}
-                status="pending"
-                approveLabel={t('chat.run_approval.approve')}
-                submitting={approvalState === 'sending' || approvalState === 'sent'}
-                responseError={approvalState === 'error'}
-                onApprove={() => void handleApprovalResponse('approved')}
-                onReject={() => void handleApprovalResponse('denied')}
-                className="mt-0 max-w-none shadow-none"
-              />
-            </div>
-          </section>
-        )}
+        <RunInteractionPanel interaction={runInteraction} t={t} />
 
         <ChatInput
-          tokenUsage={usagePath ? usageSnapshot?.path === usagePath ? usageSnapshot.usage : null : undefined}
+          client={host.transport.api}
+          tokenUsage={tokenUsage}
           isEmpty={messages.length === 0 && !isLoadingHistory}
           localInput={localInput}
           setLocalInput={setLocalInput}

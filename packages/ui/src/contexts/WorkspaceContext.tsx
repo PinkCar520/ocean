@@ -57,10 +57,12 @@ export function WorkspaceProvider({
   children,
   token,
   initialActiveProject = null,
+  client = api,
 }: {
   children: React.ReactNode;
   token: string | null;
   initialActiveProject?: ProjectInfo | null;
+  client?: typeof api;
 }) {
   // 首屏必须与 SSR 一致；localStorage 偏好在 hydration 后恢复。
   const [activeProjectId, setActiveProjectId] = useState<string | null>(
@@ -105,7 +107,7 @@ export function WorkspaceProvider({
   // 1. 获取项目详情
   const fetchProjectDetails = useCallback(async (id: string) => {
     try {
-      const res = await api.get<any>(`/api/knowledge-projects/${id}`);
+      const res = await client.get<any>(`/api/knowledge-projects/${id}`);
       if (res.success && res.data) {
         setActiveProject(res.data);
       } else {
@@ -115,13 +117,13 @@ export function WorkspaceProvider({
       console.error('Failed to fetch project details:', err);
       setActiveProject(null);
     }
-  }, []);
+  }, [client]);
 
   // 2. 获取节点遥测数据
   const fetchNodeStatus = useCallback(async () => {
     if (!token) return;
     try {
-      const data = await api.get<any>('/api/user/node-status');
+      const data = await client.get<any>('/api/user/node-status');
       setNode({
         isOnline: data.isOnline,
         currentPath: data.info?.cwd || '—',
@@ -133,7 +135,7 @@ export function WorkspaceProvider({
     } catch (err) {
       console.error('Failed to fetch node status:', err);
     }
-  }, [token]);
+  }, [token, client]);
 
   // 3. 获取 MCP 实时指标
   const fetchMCPMetrics = useCallback(async () => {
