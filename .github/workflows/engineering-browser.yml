@@ -23,9 +23,15 @@ jobs:
       - run: xvfb-run -a pnpm run audit:ui:browser
         env:
           ENGINEERING_BROWSER_OUTPUT: ${{ runner.temp }}/engineering-browser
+      - name: Verify ChatSession against isolated PostgreSQL Gateway and Worker
+        run: xvfb-run -a bash apps/gateway/scripts/verify-postgres.sh --browser
+        env:
+          ENGINEERING_BROWSER_OUTPUT: ${{ runner.temp }}/engineering-browser-gateway
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: engineering-browser
-          path: ${{ runner.temp }}/engineering-browser
+          path: |
+            ${{ runner.temp }}/engineering-browser
+            ${{ runner.temp }}/engineering-browser-gateway
           if-no-files-found: error
