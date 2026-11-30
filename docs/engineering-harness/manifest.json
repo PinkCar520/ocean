@@ -190,10 +190,14 @@
           "packages/ui/src/lib/run-interaction.ts",
           "packages/ui/src/lib/useRunInteractions.ts",
           "packages/ui/src/lib/run-interaction.spec.ts",
-          "packages/ui/src/components/chat/RunInteractionPanel.tsx"
+          "packages/ui/src/components/chat/RunInteractionPanel.tsx",
+          "packages/ui/src/lib/useMessageActions.ts",
+          "packages/ui/src/components/chat/ChatMessageList.tsx",
+          "packages/ui/src/lib/display-messages.ts",
+          "packages/ui/src/lib/display-messages.spec.ts"
         ],
         "remaining": [
-          "Message rendering and remaining input coordination; independent acceptance of interaction recovery, cross-host behavior and session isolation"
+          "Verify extracted message actions and rendering in both production hosts; remaining input coordination; independent acceptance of interaction recovery, cross-host behavior and session isolation"
         ]
       },
       {
