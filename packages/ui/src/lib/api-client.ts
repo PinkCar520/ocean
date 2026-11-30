@@ -42,6 +42,9 @@ export function createApiTransport({ getToken, resolveInput, onUnauthorized, fet
     if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
+    // Capture the credential used by this request: a late 401 from a previous
+    // legacy Desktop credential must not invalidate the current credential.
+    const requestToken = getToken();
     try {
       const response = await fetchWithAuth(url, { ...options, headers });
   
@@ -69,7 +72,7 @@ export function createApiTransport({ getToken, resolveInput, onUnauthorized, fet
         }
   
         // 4.1 自动处理登录失效
-        if (response.status === 401) {
+        if (response.status === 401 && requestToken === getToken()) {
           console.error('[API] Unauthorized, redirecting to login...');
           onUnauthorized();
         }
