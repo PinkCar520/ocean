@@ -15,12 +15,6 @@ jobs:
     name: Required types, unit, HTTP and recovery checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-      issues: read
-      pull-requests: read
     env:
       CI: true
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -42,6 +36,7 @@ jobs:
         run: |
           node --test scripts/engineering/governance.test.mjs scripts/engineering/quality-wiring.test.mjs
           pnpm run audit:governance
+      # Ocean is public; use public read endpoints without elevating the reusable workflow token.
       - name: Live read-only task recovery smoke
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         env:
