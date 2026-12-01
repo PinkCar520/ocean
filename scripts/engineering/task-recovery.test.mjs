@@ -1,0 +1,78 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {collectTaskEvidence} from './task-recovery.mjs';
+
+const sha='a'.repeat(40),old='b'.repeat(40),repo='example/ocean',root='repos/'+repo;
+function fixture({taskState='open',merged=false,prState='open',draft=false,head=sha,checks,runState='completed',runResult='success',dependencies=[],body='Task: #7',rules=true,drift=false}={}){
+ const issue={number:7,state:taskState,body:'## Acceptance\n- [ ] Independent acceptance'};
+ const pr={number:8,state:prState,merged,draft,body,head:{repo:{full_name:repo},ref:'feat/a',sha},base:{repo:{full_name:repo},ref:'main',sha:old}};
+ const good={id:1,name:'Required quality',head_sha:sha,app:{id:15368},status:'completed',conclusion:'success'};
+ const calls=[];let prReads=0;
+ const api=(path,options={})=>{
+  calls.push({path,options});
+  const key=path.replace(/[?&]per_page=100$/,'');
+  switch(key){
+   case root+'/issues/7':return structuredClone(issue);
+   case root+'/pulls/8':return structuredClone(drift&&++prReads>1?{...pr,head:{...pr.head,sha:old}}:pr);
+   case root+'/issues/7/dependencies/blocked_by':return [dependencies];
+   case root+'/issues/7/comments':return [[]];
+   case root+'/commits/'+sha+'/check-runs?filter=latest':return [{check_runs:checks??[good]}];
+   case root+'/actions/runs?head_sha='+sha+'&event=pull_request':return [{workflow_runs:[{head_sha:sha,status:runState,conclusion:runResult}]}];
+   case root+'/pulls/8/reviews':return [[{commit_id:old,state:'APPROVED',user:{login:'reviewer'}}]];
+   case root+'/rules/branches/main':return rules?[{type:'required_status_checks',parameters:{required_status_checks:[{context:'Required quality',integration_id:15368}]}}]:[];
+   case root+'/git/ref/heads/feat/a':return {object:{sha:head}};
+   default:throw Error('Unexpected request '+path);
+  }
+ };
+ return {api,calls,good};
+}
+const recover=(f,extra={})=>collectTaskEvidence({repository:repo,task:7,pr:8,...extra},f.api);
+test('reads same-repo issue, exact SHA, checks, workflow, dependency and review evidence without approval',()=>{
+ const f=fixture(),r=recover(f);
+ assert.equal(r.next,'REVIEW_AND_ACCEPTANCE_REQUIRED');
+ assert.equal(r.pr.sha,sha);assert.equal(r.reviews[0].currentSha,false);
+ assert.equal(r.task.uncheckedCriteria.length,1);assert.equal(r.readOnly,true);
+ assert.ok(f.calls.some(c=>c.path.includes('/dependencies/blocked_by')&&c.options.pages));
+});
+test('stale expected SHA, branch movement, or PR drift stops recovery',()=>{
+ assert.equal(recover(fixture(),{expectedSha:old}).next,'STALE_EVIDENCE_RELOAD');
+ assert.equal(recover(fixture({head:old})).next,'STALE_EVIDENCE_RELOAD');
+ assert.equal(recover(fixture({drift:true})).next,'STALE_EVIDENCE_RELOAD');
+});
+test('merged or closed task is reconciled rather than restarted or declared accepted',()=>{
+ const f=fixture({merged:true,prState:'closed'});
+ assert.equal(recover(f).next,'MERGED_VERIFY_REMAINING_ACCEPTANCE');
+ assert.ok(!f.calls.some(c=>c.path.includes('/git/ref/')));
+ assert.equal(recover(fixture({taskState:'closed'})).next,'TASK_CLOSED_RECONCILE');
+ assert.equal(recover(fixture({prState:'closed'})).next,'PR_CLOSED_RECONCILE');
+});
+test('open or not-planned dependency blocks; completed native dependency permits review',()=>{
+ for(const state of [{state:'open'},{state:'closed',state_reason:'not_planned'}]){
+  assert.equal(recover(fixture({dependencies:[state]})).next,'BLOCKED_BY_DEPENDENCY');
+ }
+ assert.equal(recover(fixture({dependencies:[{state:'closed',state_reason:'completed'}]})).next,'REVIEW_AND_ACCEPTANCE_REQUIRED');
+});
+test('failure, cancellation, stale and missing required check evidence cannot be promoted',()=>{
+ const {good}=fixture();
+ for(const conclusion of ['failure','cancelled','timed_out']){
+  assert.equal(recover(fixture({checks:[{...good,conclusion}]})).next,'FIX_FAILED_CHECKS');
+ }
+ for(const checks of [[],[{...good,head_sha:old}],[{...good,app:{id:1}}],[{...good,conclusion:'skipped'}]]){
+  assert.equal(recover(fixture({checks})).next,'MISSING_VERIFIED_CHECK_EVIDENCE');
+ }
+ assert.equal(recover(fixture({rules:false})).next,'MISSING_VERIFIED_CHECK_EVIDENCE');
+ assert.equal(recover(fixture({checks:[{...good,status:'in_progress',conclusion:null}]})).next,'CHECKS_IN_PROGRESS');
+ assert.equal(recover(fixture({runState:'in_progress',runResult:null})).next,'CHECKS_IN_PROGRESS');
+ assert.equal(recover(fixture({runResult:'failure'})).next,'FIX_OR_RECONCILE_WORKFLOW');
+ assert.equal(recover(fixture({draft:true})).next,'DRAFT_REQUIRES_REVIEW');
+});
+test('invalid or duplicate task linkage and unreadable evidence fail closed',()=>{
+ for(const body of ['','Task: #9','Task: #7\nTask: #7']){
+  assert.throws(()=>recover(fixture({body})),/does not reference/);
+ }
+ const f=fixture();
+ assert.throws(()=>collectTaskEvidence({repository:repo,task:7,pr:8},(path,options)=>{
+  if(path.includes('blocked_by'))throw Error('denied');
+  return f.api(path,options);
+ }),/denied/);
+});
