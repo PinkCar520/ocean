@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   quality:
-    name: Required types, unit, HTTP and recovery checks
+    name: Types, unit, HTTP and recovery checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -95,3 +95,33 @@ jobs:
 
   engineering-browser:
     uses: ./.github/workflows/engineering-browser.yml
+
+  # Preserve the existing Ruleset check name while aggregating all five jobs.
+  # A skipped, cancelled or failed dependency must never yield a green gate.
+  required-quality:
+    name: Required types, unit, HTTP and recovery checks
+    if: ${{ always() }}
+    needs: [quality, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every quality dependency to succeed
+        shell: bash
+        env:
+          QUALITY: ${{ needs.quality.result }}
+          ANALYSIS: ${{ needs.engineering-analysis.result }}
+          CODEMOD: ${{ needs.engineering-codemod.result }}
+          WORKSPACE: ${{ needs.workspace-verification.result }}
+          BROWSER: ${{ needs.engineering-browser.result }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for check in QUALITY ANALYSIS CODEMOD WORKSPACE BROWSER; do
+            result="${!check:-missing}"
+            printf '%s: %s\n' "$check" "$result"
+            if [[ "$result" != success ]]; then
+              failed=1
+            fi
+          done
+          exit "$failed"
