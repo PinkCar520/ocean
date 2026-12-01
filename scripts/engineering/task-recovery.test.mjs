@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {collectTaskEvidence} from './task-recovery.mjs';
 
 const sha='a'.repeat(40),old='b'.repeat(40),repo='example/ocean',root='repos/'+repo;
-function fixture({taskState='open',merged=false,prState='open',draft=false,head=sha,checks,runState='completed',runResult='success',dependencies=[],body='Task: #7',rules=true,drift=false}={}){
+function fixture({taskState='open',merged=false,prState='open',draft=false,head=sha,checks,runState='completed',runResult='success',runs,dependencies=[],body='Task: #7',rules=true,drift=false}={}){
  const issue={number:7,state:taskState,body:'## Acceptance\n- [ ] Independent acceptance'};
  const pr={number:8,state:prState,merged,draft,body,head:{repo:{full_name:repo},ref:'feat/a',sha},base:{repo:{full_name:repo},ref:'main',sha:old}};
  const good={id:1,name:'Required quality',head_sha:sha,app:{id:15368},status:'completed',conclusion:'success'};
@@ -17,7 +17,7 @@ function fixture({taskState='open',merged=false,prState='open',draft=false,head=
    case root+'/issues/7/dependencies/blocked_by':return [dependencies];
    case root+'/issues/7/comments':return [[]];
    case root+'/commits/'+sha+'/check-runs?filter=latest':return [{check_runs:checks??[good]}];
-   case root+'/actions/runs?head_sha='+sha+'&event=pull_request':return [{workflow_runs:[{head_sha:sha,status:runState,conclusion:runResult}]}];
+   case root+'/actions/runs?head_sha='+sha+'&event=pull_request':return [{workflow_runs:runs??[{id:100,workflow_id:1,run_number:1,run_attempt:1,head_sha:sha,status:runState,conclusion:runResult}]}];
    case root+'/pulls/8/reviews':return [[{commit_id:old,state:'APPROVED',user:{login:'reviewer'}}]];
    case root+'/rules/branches/main':return rules?[{type:'required_status_checks',parameters:{required_status_checks:[{context:'Required quality',integration_id:15368}]}}]:[];
    case root+'/git/ref/heads/feat/a':return {object:{sha:head}};
@@ -77,4 +77,19 @@ test('invalid or duplicate task linkage and unreadable evidence fail closed',()=
   if(path.includes('blocked_by'))throw Error('denied');
   return f.api(path,options);
  }),/denied/);
+});
+
+test('latest same-SHA workflow validation supersedes historical metadata rejection, not other workflows',()=>{
+ const run=(id,workflow_id,run_number,run_attempt,conclusion,status='completed')=>({id,workflow_id,run_number,run_attempt,head_sha:sha,status,conclusion});
+ const failed=run(100,1,1,1,'failure'),passed=run(101,1,2,1,'success'),quality=run(102,2,1,1,'success');
+ const result=recover(fixture({runs:[passed,quality,failed]}));
+ assert.equal(result.next,'REVIEW_AND_ACCEPTANCE_REQUIRED');
+ assert.equal(result.supersededWorkflowRuns,1);
+ assert.equal(result.workflows.length,2);
+ assert.equal(recover(fixture({runs:[failed,passed,run(103,1,3,1,'failure'),quality]})).next,'FIX_OR_RECONCILE_WORKFLOW');
+ assert.equal(recover(fixture({runs:[passed,run(103,1,3,1,null,'in_progress'),quality]})).next,'CHECKS_IN_PROGRESS');
+ assert.equal(recover(fixture({runs:[failed,run(100,1,1,2,'success'),quality]})).next,'REVIEW_AND_ACCEPTANCE_REQUIRED');
+ assert.equal(recover(fixture({runs:[passed,run(104,2,2,1,'failure')]})).next,'FIX_OR_RECONCILE_WORKFLOW');
+ assert.throws(()=>recover(fixture({runs:[{...passed,workflow_id:null}]})),/Missing workflow run identity/);
+ assert.throws(()=>recover(fixture({runs:[passed,{...passed,id:999}]})),/Ambiguous workflow run identity/);
 });
