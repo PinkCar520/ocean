@@ -38,6 +38,8 @@ test('stale expected SHA, branch movement, or PR drift stops recovery',()=>{
  assert.equal(recover(fixture(),{expectedSha:old}).next,'STALE_EVIDENCE_RELOAD');
  assert.equal(recover(fixture({head:old})).next,'STALE_EVIDENCE_RELOAD');
  assert.equal(recover(fixture({drift:true})).next,'STALE_EVIDENCE_RELOAD');
+ assert.equal(recover(fixture({merged:true,prState:'closed'}),{expectedSha:old}).next,'STALE_EVIDENCE_RELOAD');
+ assert.equal(recover(fixture({taskState:'closed',drift:true})).next,'STALE_EVIDENCE_RELOAD');
 });
 test('merged or closed task is reconciled rather than restarted or declared accepted',()=>{
  const f=fixture({merged:true,prState:'closed'});

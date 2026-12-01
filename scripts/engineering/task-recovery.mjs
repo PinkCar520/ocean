@@ -21,10 +21,10 @@ const list=(api,path,key)=>{
 };
 const checkKey=c=>String(c.app?.id??'unknown')+':'+c.name;
 export function recoveryDecision(e){
+ if(e.stale)return 'STALE_EVIDENCE_RELOAD';
  if(e.issue.state!=='open')return 'TASK_CLOSED_RECONCILE';
  if(e.pr.merged)return 'MERGED_VERIFY_REMAINING_ACCEPTANCE';
  if(e.pr.state!=='open')return 'PR_CLOSED_RECONCILE';
- if(e.stale)return 'STALE_EVIDENCE_RELOAD';
  if(e.dependencies.some(d=>d.state!=='closed'||d.state_reason!=='completed'))return 'BLOCKED_BY_DEPENDENCY';
  if(e.checks.some(c=>c.status==='completed'&&!['success','neutral','skipped'].includes(c.conclusion)))return 'FIX_FAILED_CHECKS';
  if(e.checks.some(c=>c.status!=='completed')||e.runs.some(r=>r.status!=='completed'))return 'CHECKS_IN_PROGRESS';
