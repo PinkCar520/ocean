@@ -18,7 +18,9 @@ if(!changed.some(path=>/^scripts\/engineering\/task-recovery(?:[.-]|$)/.test(pat
  assert.equal(evidence.pr.sha,pr.head.sha);
  assert.equal(evidence.task.number,task);
  assert.equal(evidence.readOnly,true);
- assert.ok(evidence.requiredChecks.length,'Expected effective branch required checks');
+ assert.ok(Array.isArray(evidence.requiredChecks),'Expected effective branch rules response');
+ // A stacked feature branch may have no required checks; never infer main's policy.
+ if(pr.base.ref==='main')assert.ok(evidence.requiredChecks.length,'Expected main required checks');
  assert.ok(evidence.workflows.length,'Expected current SHA pull request workflow');
  assert.ok(evidence.checks.length,'Expected current SHA check runs');
  console.log(JSON.stringify({task,pr:pr.number,sha:evidence.pr.sha,requiredChecks:evidence.requiredChecks.length,checks:evidence.checks.length,workflows:evidence.workflows.length,reviews:evidence.reviews.length,dependencies:evidence.dependencies.length,next:evidence.next,readOnly:true}));
