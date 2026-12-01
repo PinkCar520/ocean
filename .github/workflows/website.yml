@@ -1,13 +1,7 @@
 name: Ocean Website
 
 on:
-  pull_request:
-    paths:
-      - 'apps/web/**'
-      - 'packages/ui/**'
-      - 'pnpm-lock.yaml'
-      - 'package.json'
-      - '.github/workflows/website.yml'
+  workflow_call:
   push:
     branches: [main]
     paths:

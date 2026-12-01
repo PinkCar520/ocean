@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   quality:
-    name: Required types, unit, HTTP and recovery checks
+    name: Types, unit, HTTP and recovery checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -103,3 +103,75 @@ jobs:
 
   engineering-browser:
     uses: ./.github/workflows/engineering-browser.yml
+
+  product-scope:
+    name: Detect affected PR products
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      website: ${{ steps.scope.outputs.website }}
+      ios: ${{ steps.scope.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Detect affected products from the checked-out merge
+        id: scope
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/engineering/product-scope.mjs
+
+  website:
+    needs: product-scope
+    if: needs.product-scope.outputs.website == 'true'
+    uses: ./.github/workflows/website.yml
+
+  olo-ios:
+    needs: product-scope
+    if: needs.product-scope.outputs.ios == 'true'
+    uses: ./.github/workflows/olo-ios.yml
+
+  # Preserve the required check name; conditional jobs may skip only when scope says so.
+  required-quality:
+    name: Required types, unit, HTTP and recovery checks
+    if: ${{ always() }}
+    needs: [quality, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every quality dependency to succeed
+        shell: bash
+        env:
+          QUALITY: ${{ needs.quality.result }}
+          ANALYSIS: ${{ needs.engineering-analysis.result }}
+          CODEMOD: ${{ needs.engineering-codemod.result }}
+          WORKSPACE: ${{ needs.workspace-verification.result }}
+          BROWSER: ${{ needs.engineering-browser.result }}
+          SCOPE: ${{ needs.product-scope.result }}
+          WEBSITE_REQUIRED: ${{ needs.product-scope.outputs.website }}
+          IOS_REQUIRED: ${{ needs.product-scope.outputs.ios }}
+          WEBSITE: ${{ needs.website.result }}
+          IOS: ${{ needs.olo-ios.result }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for check in QUALITY ANALYSIS CODEMOD WORKSPACE BROWSER SCOPE; do
+            result="${!check:-missing}"
+            printf '%s: %s\n' "$check" "$result"
+            if [[ "$result" != success ]]; then
+              failed=1
+            fi
+          done
+          for check in WEBSITE IOS; do
+            required_key="${check}_REQUIRED"
+            required="${!required_key:-missing}"
+            result="${!check:-missing}"
+            printf '%s required=%s result=%s\n' "$check" "$required" "$result"
+            case "$required:$result" in
+              true:success|false:skipped) ;;
+              *) failed=1 ;;
+            esac
+          done
+          exit "$failed"

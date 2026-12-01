@@ -1,10 +1,7 @@
 name: OLO iOS validation
 
 on:
-  pull_request:
-    paths:
-      - 'products/olo/**'
-      - '.github/workflows/olo-ios.yml'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
