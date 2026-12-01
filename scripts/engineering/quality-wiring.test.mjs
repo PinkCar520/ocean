@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
+import {affectedProducts,determineScope} from './product-scope.mjs';
 const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
 test('shared quality workflow invokes all engineering checks as reusable jobs',()=>{
  const ci=read('.github/workflows/ci.yml');
@@ -40,15 +41,15 @@ test('existing Ruleset check aggregates every quality dependency and fails close
  assert.ok(gate);
  assert.ok(gate.includes('name: '+name));
  assert.match(gate,/if: \$\{\{ always\(\) \}\}/);
- assert.match(gate,/needs: \[quality, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser\]/);
+ assert.match(gate,/needs: \[quality, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios\]/);
  assert.match(gate,/permissions: \{\}/);
  assert.doesNotMatch(gate,/continue-on-error|actions\/checkout/);
- const pairs={QUALITY:'quality',ANALYSIS:'engineering-analysis',CODEMOD:'engineering-codemod',WORKSPACE:'workspace-verification',BROWSER:'engineering-browser'};
+ const pairs={QUALITY:'quality',ANALYSIS:'engineering-analysis',CODEMOD:'engineering-codemod',WORKSPACE:'workspace-verification',BROWSER:'engineering-browser',SCOPE:'product-scope',WEBSITE:'website',IOS:'olo-ios'};
  for(const [key,job] of Object.entries(pairs)){
   assert.ok(gate.includes(key+': $'+'{{ needs.'+job+'.result }}'));
  }
  const script=gate.split('        run: |\n')[1].split('\n').map(line=>line.replace(/^ {10}/,'')).join('\n');
- const green=Object.fromEntries(Object.keys(pairs).map(key=>[key,'success']));
+ const green={...Object.fromEntries(Object.keys(pairs).map(key=>[key,'success'])),WEBSITE_REQUIRED:'true',IOS_REQUIRED:'true'};
  const run=env=>spawnSync('bash',['-c',script],{env:{PATH:process.env.PATH,...env},encoding:'utf8'});
  assert.equal(run(green).status,0);
  for(const key of Object.keys(pairs)){
@@ -59,4 +60,51 @@ test('existing Ruleset check aggregates every quality dependency and fails close
   delete missing[key];
   assert.equal(run(missing).status,1,key+' missing');
  }
+ for(const key of ['WEBSITE','IOS']){
+  const required=key+'_REQUIRED';
+  assert.equal(run({...green,[required]:'false',[key]:'skipped'}).status,0);
+  for(const value of ['false','', 'unknown'])assert.equal(run({...green,[required]:value}).status,1);
+  assert.equal(run({...green,[required]:'false',[key]:'failure'}).status,1);
+  const missing={...green};delete missing[required];assert.equal(run(missing).status,1);
+ }
+});
+
+test('product validation uses one reusable execution per relevant PR',()=>{
+ const ci=read('.github/workflows/ci.yml');
+ for(const [job,out,file] of [['website','website','website'],['olo-ios','ios','olo-ios']]){
+  const workflow=read('.github/workflows/'+file+'.yml');
+  assert.match(workflow,/workflow_call:/);
+  assert.doesNotMatch(workflow,/^  pull_request:/m);
+  assert.match(workflow,/workflow_dispatch:/);
+  const block=ci.split('\n  '+job+':\n')[1].split(/\n  [\w-]+:/)[0];
+  assert.ok(block.includes('needs: product-scope'));
+  assert.ok(block.includes("if: needs.product-scope.outputs."+out+" == 'true'"));
+  assert.ok(block.includes('uses: ./.github/workflows/'+file+'.yml'));
+ }
+ assert.match(ci,/fetch-depth: 2/);
+ assert.match(ci,/PR_BASE_SHA: \$\{\{ github.event.pull_request.base.sha \}\}/);
+});
+test('scope includes shared contracts, lockfiles, deleted or renamed paths and OLO',()=>{
+ assert.deepEqual(affectedProducts(['docs/README.md']),{website:false,ios:false});
+ for(const path of ['apps/web/a','packages/ui/a','packages/contracts/a','pnpm-workspace.yaml','pnpm-lock.yaml','.github/workflows/website.yml']){
+  assert.deepEqual(affectedProducts([path]),{website:true,ios:false});
+ }
+ for(const path of ['products/olo/a','.github/workflows/olo-ios.yml']){
+  assert.deepEqual(affectedProducts([path]),{website:false,ios:true});
+ }
+ assert.deepEqual(affectedProducts(['apps/web/a','products/olo/a']),{website:true,ios:true});
+});
+test('PR scope fails closed on missing or stale checkout and uses an untruncated NUL diff',()=>{
+ const sha='a'.repeat(40),base='b'.repeat(40);
+ const git=(command,args)=>{
+  assert.equal(command,'git');
+  if(args[1]==='HEAD')return sha+'\n';
+  if(args[1]==='HEAD^1')return base+'\n';
+  assert.deepEqual(args,['diff','--name-only','--no-renames','-z',base,sha,'--']);
+  return Array.from({length:350},(_,i)=>'docs/'+i).concat(['products/olo/a','packages/contracts/line\nbreak']).join('\0')+'\0';
+ };
+ assert.deepEqual(determineScope('pull_request',sha,base,git),{website:true,ios:true});
+ assert.throws(()=>determineScope('pull_request',sha,'c'.repeat(40),git),/does not match/);
+ assert.throws(()=>determineScope('pull_request',sha,'',git),/Missing/);
+ assert.deepEqual(determineScope('push',sha,null,()=>{throw Error('unexpected git')}),{website:false,ios:false});
 });
