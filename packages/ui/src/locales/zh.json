@@ -409,6 +409,9 @@
     "language": "语言",
     "settings": "设置",
     "help": "帮助",
+    "help_center": "帮助中心",
+    "release_notes": "版本说明",
+    "report_bug": "报告问题",
     "sign_out": "退出登录",
     "select_language": "选择语言",
     "free_version": "免费版"
