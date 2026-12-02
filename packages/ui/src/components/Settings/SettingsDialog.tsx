@@ -8,7 +8,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
-import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, CHAT_OVERLAY_HIGHLIGHT, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
+import { CHAT_OVERLAY_ROW, CHAT_OVERLAY_HIGHLIGHT, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { SettingsProvider, useSettings } from './SettingsContext';
@@ -138,7 +138,8 @@ export function SettingsDialog({ isOpen, onClose, token, onProfileUpdate, onConv
     <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent
         aria-describedby={undefined}
-        className={cn(CHAT_OVERLAY_SURFACE, "flex h-[800px] w-[1000px] max-w-[95vw] max-h-[95vh] sm:rounded-2xl p-0 gap-0 overflow-hidden [&>button]:hidden")}
+        showCloseButton={false}
+        className="flex h-[800px] w-[1000px] max-w-[95vw] max-h-[95vh] p-0 gap-0 overflow-hidden"
       >
         <DialogTitle className="sr-only">{'Settings'}</DialogTitle>
         <SettingsProvider token={token} onProfileUpdate={onProfileUpdate}>
