@@ -2,7 +2,7 @@
 
 import { TooltipProvider } from "@ocean/ui/components/ui/tooltip";
 import { resolvePreferredLanguage } from '@ocean/ui/lib/i18n';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import {
@@ -205,6 +205,25 @@ function AppInternal({
   }, [navigate, setActiveProjectId]);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false); // Used for UserMenu Popover
+  const accountMenuCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelAccountMenuClose = useCallback(() => {
+    if (accountMenuCloseTimer.current !== null) {
+      clearTimeout(accountMenuCloseTimer.current);
+      accountMenuCloseTimer.current = null;
+    }
+  }, []);
+  const openAccountMenu = useCallback(() => {
+    cancelAccountMenuClose();
+    setIsSettingsOpen(true);
+  }, [cancelAccountMenuClose]);
+  const scheduleAccountMenuClose = useCallback(() => {
+    cancelAccountMenuClose();
+    accountMenuCloseTimer.current = setTimeout(() => {
+      accountMenuCloseTimer.current = null;
+      setIsSettingsOpen(false);
+    }, 250);
+  }, [cancelAccountMenuClose]);
+  useEffect(() => cancelAccountMenuClose, [cancelAccountMenuClose]);
   const [isMainSettingsOpen, setIsMainSettingsOpen] = useState(false); // Used for Settings Dialog Modal
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -472,7 +491,9 @@ function AppInternal({
         activeMainTab={activeTab}
         onMainTabChange={handleMainTabChange}
         onOpenProject={(id: string) => navigate(`/app/projects/${id}`)}
-        onOpenSettings={() => { setIsSettingsOpen(true); }}
+        onOpenSettings={openAccountMenu}
+        onAccountMenuEnter={openAccountMenu}
+        onAccountMenuLeave={scheduleAccountMenuClose}
         onNewChat={handleNewChatAndActivate}
         conversations={spaceConversations}
         currentChatId={activeSessionId ?? null}
@@ -578,7 +599,9 @@ function AppInternal({
       {token && <ApprovalPanel />}
       {isSettingsOpen && <SettingsModal
         isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
+        onMenuEnter={cancelAccountMenuClose}
+        onMenuLeave={scheduleAccountMenuClose}
+        onClose={() => { cancelAccountMenuClose(); setIsSettingsOpen(false); }}
         onNavigateSettings={() => {
           setIsMainSettingsOpen(true);
           setIsSettingsOpen(false);
