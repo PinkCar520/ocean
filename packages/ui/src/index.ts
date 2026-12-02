@@ -40,3 +40,7 @@ export {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu'
+
+export { Card } from './components/ui/card'
+export { PopoverSurface } from './components/ui/popover'
+export { ConfirmDialog } from './components/ui/confirm-dialog'
