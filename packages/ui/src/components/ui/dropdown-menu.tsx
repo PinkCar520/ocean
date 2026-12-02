@@ -7,7 +7,11 @@ import { cn } from '../../lib/utils'
 import { usePopoverLayer } from './overlay-context'
 import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW } from './overlay-styles'
 
-const DropdownMenu = DropdownMenuPrimitive.Root
+// Ordinary menus must not acquire a document-wide pointer lock. True modals
+// remain the responsibility of Dialog (including required approvals).
+function DropdownMenu({ modal = false, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+  return <DropdownMenuPrimitive.Root modal={modal} {...props} />
+}
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 const DropdownMenuGroup = DropdownMenuPrimitive.Group
 const DropdownMenuPortal = DropdownMenuPrimitive.Portal
