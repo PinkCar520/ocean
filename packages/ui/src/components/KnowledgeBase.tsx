@@ -8,6 +8,8 @@ import { cn } from '../lib/utils';
 import { useTranslation } from 'react-i18next';
 import { api } from '../lib/api-client';
 import { useWorkspace } from '../contexts/WorkspaceContext';
+import { AsyncConfirmDialog } from './ui/async-confirm-dialog';
+import { Status } from './ui/status';
 
 interface KnowledgeBaseProps {
   projectId: string;
@@ -30,6 +32,8 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
   const [isLoading, setIsLoading] = useState(initialProject === undefined);
   const hasServerDataRef = React.useRef(initialProject !== undefined);
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
 
   const fetchData = useCallback(async () => {
     setIsLoading(true);
@@ -71,6 +75,7 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
     const file = e.target.files?.[0];
     if (!file) return;
 
+    setUploadError(null);
     setIsUploading(true);
     const formData = new FormData();
     formData.append('file', file);
@@ -84,12 +89,12 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
         await fetchData(); 
       } else {
         setIsUploading(false);
-        alert(`Upload failed: ${res.message || 'Unknown error'}`);
+        setUploadError(`Upload failed: ${res.message || 'Unknown error'}`);
       }
     } catch (err: any) {
       setIsUploading(false);
       console.error('Upload failed:', err);
-      alert(`Upload failed: ${err.message || 'Network error'}`);
+      setUploadError(`Upload failed: ${err.message || 'Network error'}`);
     } finally {
       e.target.value = '';
     }
@@ -110,16 +115,11 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
     return undefined;
   }, [documents, fetchData]);
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this document?')) return;
-    try {
-      const res = await api.delete<any>(`/api/rag/documents/${id}`);
-      if (res.success) {
-        await fetchData();
-      }
-    } catch (err) {
-      console.error('Delete failed:', err);
-    }
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    const res = await api.delete<any>(`/api/rag/documents/${deleteTarget.id}`);
+    if (!res.success) throw new Error('Document deletion failed');
+    await fetchData();
   };
 
   if (!project && isLoading) {
@@ -215,6 +215,8 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
           </div>
         </section>
 
+        {uploadError && <p role="alert" className="rounded-xl border border-destructive/20 bg-destructive/10 p-3 text-sm text-destructive">{uploadError}</p>}
+
         {/* Knowledge Assets Table */}
         <section className="grid grid-cols-1 lg:grid-cols-4 gap-8">
           <div className="lg:col-span-3 bg-card rounded-xl shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-8 overflow-hidden">
@@ -249,21 +251,17 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
                       <td className="py-4 text-muted-foreground text-sm uppercase">{doc.title.split('.').pop()}</td>
                       <td className="py-4 text-muted-foreground text-sm">{new Date(doc.createdAt).toLocaleDateString()}</td>
                       <td className="py-4 text-right">
-                        <span className={cn(
-                            "px-2.5 py-1 text-[10px] font-bold rounded-full uppercase tracking-widest",
-                            doc.status === 'indexed' ? "bg-green-100 text-green-700" : 
-                            doc.status === 'failed' ? "bg-red-100 text-red-700" : 
-                            "bg-orange-100 text-orange-700"
-                        )}>
+                        <Status tone={doc.status === "indexed" ? "success" : doc.status === "failed" ? "danger" : "warning"}>
                             {doc.status === 'indexed' ? t('knowledge_base.assets.status.indexed') : 
                              doc.status === 'failed' ? t('knowledge_base.assets.status.failed') : 
                              t('knowledge_base.assets.status.syncing')}
-                        </span>
+                        </Status>
                       </td>
                       <td className="py-4 text-right">
                         <button 
-                          onClick={() => handleDelete(doc.id)}
-                          className="p-1.5 text-muted-foreground hover:text-red-500 hover:bg-red-50 rounded-md transition-all opacity-0 group-hover:opacity-100"
+                          onClick={() => setDeleteTarget({ id: doc.id, title: doc.title })}
+                          aria-label={t("common.delete", "Delete") + " " + doc.title}
+                          className="p-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -293,6 +291,12 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
         </section>
 
       </div>
+      <AsyncConfirmDialog open={deleteTarget !== null} onOpenChange={open => { if (!open) setDeleteTarget(null); }}
+        title={t('ui_management.delete_document', 'Delete document')}
+        description={t('ui_management.delete_document_desc', { name: deleteTarget?.title ?? '', defaultValue: 'Delete "{{name}}"? This cannot be undone.' })}
+        cancelLabel={t('common.cancel', 'Cancel')} confirmLabel={t('common.delete', 'Delete')}
+        errorMessage={t('ui_management.delete_failed', 'Deletion failed. Please try again.')}
+        onConfirm={handleDelete} />
     </div>
   );
 }
