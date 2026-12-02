@@ -3,6 +3,7 @@ import { ShieldCheck, Sun, Moon, Monitor } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from "../../../lib/utils";
 import { useSettings } from '../SettingsContext';
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../../ui/select';
 import { api } from '../../../lib/api-client';
 
 export function GeneralTab() {
@@ -50,25 +51,24 @@ export function GeneralTab() {
             <p id={modelId + '-description'} className="text-xs leading-relaxed text-muted-foreground">{t('user_center.general.default_model_desc')}</p>
           </div>
           <div className="ml-auto w-[300px] max-w-full shrink-0">
-            <select
-              id={modelId}
-              aria-describedby={modelId + '-description'}
-              value={preferredModel}
-              onChange={(e) => updatePreferences({ defaultModel: e.target.value })}
-              className="h-10 w-full bg-muted border border-transparent focus:bg-card focus:border-border/50 rounded-xl px-3 text-sm font-medium text-foreground outline-none transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              {models.length > 0 ? (
+            <Select value={preferredModel} onValueChange={value => { void updatePreferences({ defaultModel: value }); }}>
+              <SelectTrigger id={modelId} aria-describedby={modelId + '-description'}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start">
+                {models.length > 0 ? (
                 models.map(m => (
-                  <option key={m.id} value={m.id}>{m.name || m.id}</option>
+                  <SelectItem key={m.id} value={m.id}>{m.name || m.id}</SelectItem>
                 ))
               ) : (
                 <>
-                  <option value="deepseek-v3">{t('user_center.models.deepseek_v3', 'DeepSeek V3 (Default)')}</option>
-                  <option value="qwen-turbo">{t('user_center.models.qwen_turbo', 'Qwen Turbo')}</option>
-                  <option value="gpt-4o-mini">{t('user_center.models.gpt4o_mini', 'GPT-4o Mini')}</option>
+                  <SelectItem value="deepseek-v3">{t('user_center.models.deepseek_v3', 'DeepSeek V3 (Default)')}</SelectItem>
+                  <SelectItem value="qwen-turbo">{t('user_center.models.qwen_turbo', 'Qwen Turbo')}</SelectItem>
+                  <SelectItem value="gpt-4o-mini">{t('user_center.models.gpt4o_mini', 'GPT-4o Mini')}</SelectItem>
                 </>
               )}
-            </select>
+              </SelectContent>
+            </Select>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 py-6">
@@ -77,17 +77,16 @@ export function GeneralTab() {
             <p id={languageId + '-description'} className="text-xs leading-relaxed text-muted-foreground">{t('user_center.general.language_desc')}</p>
           </div>
           <div className="ml-auto w-[300px] max-w-full shrink-0">
-            <select
-              id={languageId}
-              aria-describedby={languageId + '-description'}
-              value={languagePreference === 'auto' ? 'auto' : i18n.language?.split('-')[0] || 'zh'}
-              onChange={(e) => updatePreferences({ language: e.target.value })}
-              className="h-10 w-full bg-muted border border-transparent focus:bg-card focus:border-border/50 rounded-xl px-3 text-sm font-medium text-foreground outline-none transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              <option value="auto">{t('user_center.general.lang_auto')}</option>
-              <option value="zh">{t('user_center.general.lang_zh')}</option>
-              <option value="en">{t('user_center.general.lang_en')}</option>
-            </select>
+            <Select value={languagePreference === 'auto' ? 'auto' : i18n.language?.split('-')[0] || 'zh'} onValueChange={value => { void updatePreferences({ language: value }); }}>
+              <SelectTrigger id={languageId} aria-describedby={languageId + '-description'}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start">
+                <SelectItem value="auto">{t('user_center.general.lang_auto')}</SelectItem>
+              <SelectItem value="zh">{t('user_center.general.lang_zh')}</SelectItem>
+              <SelectItem value="en">{t('user_center.general.lang_en')}</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-6">
