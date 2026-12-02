@@ -31,13 +31,15 @@ async function verify(page,testInfo){
  await email.fill('ocean@example.com');
  await expect(email).toHaveValue('ocean@example.com');
  await expect(email).toHaveCSS('height','36px');
- for(const profile of ['legacy','shared']){
+ for(const profile of ['canonical']){
   const trigger=page.getByRole('button',{name:'Open '+profile+' dialog'});
   await trigger.click();
   const dialog=page.getByRole('dialog',{name:profile+' dialog'});
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveCSS('z-index','400');
   await expect(dialog).toHaveCSS('position','fixed');
+  await expect(dialog).toHaveCSS('border-radius','16px');
+  await expect(dialog.getByRole('heading')).toHaveCSS('font-weight','500');
   await expect(dialog.getByRole('textbox')).toBeFocused();
   await dialog.getByRole('textbox').fill('edited');
   await expect(dialog.getByRole('textbox')).toHaveValue('edited');
@@ -51,9 +53,10 @@ async function verify(page,testInfo){
   const menu=page.getByRole('menu');
   await expect(menu).toBeVisible();
   await expect(menu).toHaveCSS('z-index','300');
+  await expect(menu).toHaveCSS('border-radius','16px');
   const item=menu.getByRole('menuitem',{name:'Select item'});
   await expect(item).toBeFocused();
-  await expect(item.locator('svg')).toHaveCSS('width',profile==='legacy'?'32px':'16px');
+  await expect(item.locator('svg')).toHaveCSS('width','16px');
   await expect(menu.getByRole('menuitem',{name:'Disabled item'})).toHaveAttribute('data-disabled','');
   await page.screenshot({path:testInfo.outputPath(profile+'-menu.png'),animations:'disabled'});
   await page.keyboard.press('Enter');
