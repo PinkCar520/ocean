@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { api } from '../lib/api-client';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { CONFIRM_DIALOG_CONTENT, CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL } from './ui/overlay-styles';
+import { cn } from '../lib/utils';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
 
 interface ProjectCreateModalProps {
@@ -58,16 +61,16 @@ export function ProjectCreateModal({ isOpen, onClose, onCreated }: ProjectCreate
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-[400px] sm:rounded-[16px] gap-0 p-6 z-[99999]">
-        <DialogHeader>
-          <DialogTitle className="text-xl font-bold text-foreground">Create New Project</DialogTitle>
-          <DialogDescription className="pt-2 text-sm text-muted-foreground">
+    <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }}>
+      <DialogContent className={cn(CONFIRM_DIALOG_CONTENT, "sm:max-w-[400px]")}>
+        <DialogHeader className="pr-8 text-left">
+          <DialogTitle>Create New Project</DialogTitle>
+          <DialogDescription className="leading-relaxed">
             Enter a name for your new local project workspace.
           </DialogDescription>
         </DialogHeader>
-        <div className="mt-6 mb-4">
-          <input
+        <div>
+          <Input
             autoFocus
             value={newProjectName}
             onChange={e => setNewProjectName(e.target.value)}
@@ -76,22 +79,25 @@ export function ProjectCreateModal({ isOpen, onClose, onCreated }: ProjectCreate
               if (e.key === 'Escape') onClose();
             }}
             placeholder="e.g. my-awesome-project"
-            className="w-full bg-muted border-none rounded-xl px-4 py-3 focus:ring-2 focus:ring-primary/20 outline-none font-medium text-sm"
+            className="text-sm"
           />
         </div>
-        <DialogFooter className="flex sm:justify-end gap-2">
-          <button
+        <DialogFooter className={CONFIRM_DIALOG_FOOTER}>
+          <Button
+            type="button"
+            variant="outline"
             onClick={onClose}
-            className="px-4 py-2 rounded-lg border border-border text-sm font-bold text-muted-foreground hover:bg-[#F1EFEB] transition-colors"
+            className={CONFIRM_CANCEL}
           >
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
+            type="button"
             onClick={handleQuickCreate}
-            className="px-4 py-2 rounded-lg bg-foreground text-sm font-bold text-white hover:bg-foreground/80 transition-all"
+            className="shadow-none"
           >
             Create
-          </button>
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
