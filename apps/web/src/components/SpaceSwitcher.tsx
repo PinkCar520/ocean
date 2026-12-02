@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { Button, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel } from '@ocean/ui';
 import { cn } from '@ocean/ui/lib/utils';
 
 export interface SpaceOption {
@@ -28,15 +29,6 @@ export function SpaceSwitcher({
   onCreateLife?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, []);
 
   const active = spaces.find((s) => s.id === activeSpaceId) ?? {
     id: activeSpaceId,
@@ -51,16 +43,14 @@ export function SpaceSwitcher({
   };
 
   return (
-    <div ref={ref} className="relative shrink-0">
-      <button
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+      <Button variant="outline"
         type="button"
-        onClick={() => setOpen((v) => !v)}
         className={cn(
-          'flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5',
-          'text-sm font-medium text-foreground hover:bg-accent hover:text-accent-foreground transition-colors',
+          'shrink-0 bg-card px-3',
+          'text-foreground hover:bg-muted',
         )}
-        aria-haspopup="menu"
-        aria-expanded={open}
       >
         <span
           className={cn(
@@ -72,27 +62,25 @@ export function SpaceSwitcher({
         </span>
         <span>{active.name}</span>
         <span className="text-xs text-muted-foreground">{typeLabel[active.type] ?? active.type}</span>
-        <svg className="h-3 w-3 text-muted-foreground" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg className="size-4 text-muted-foreground" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
-      </button>
-
-      {open && (
-        <div className="absolute right-0 top-full z-50 mt-1 w-56 rounded-lg border border-border bg-popover p-1 shadow-md">
-          <p className="px-2 pb-1 pt-1.5 text-xs font-medium text-muted-foreground">切换空间</p>
+      </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+          <DropdownMenuLabel>切换空间</DropdownMenuLabel>
           {spaces.map((space) => (
-            <button
+            <DropdownMenuItem
               key={space.id}
-              type="button"
-              onClick={() => {
+              onSelect={() => {
                 onChange(space.id);
                 setOpen(false);
               }}
               className={cn(
-                'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors',
+                'cursor-pointer',
                 space.id === activeSpaceId
-                  ? 'bg-accent text-accent-foreground'
-                  : 'text-foreground hover:bg-accent/60',
+                  ? 'bg-muted text-foreground'
+                  : 'text-foreground',
               )}
             >
               <span
@@ -105,23 +93,21 @@ export function SpaceSwitcher({
               </span>
               <span className="flex-1 truncate">{space.name}</span>
               {space.role && <span className="text-xs text-muted-foreground">{space.role}</span>}
-            </button>
+            </DropdownMenuItem>
           ))}
           {!spaces.some((sp) => sp.type === 'life') && onCreateLife && (
-            <button
-              type="button"
-              onClick={() => {
+            <DropdownMenuItem
+              onSelect={() => {
                 onCreateLife();
                 setOpen(false);
               }}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-emerald-600 transition-colors hover:bg-accent/60"
+              className="cursor-pointer text-emerald-600 dark:text-emerald-400"
             >
               <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-[10px] font-bold text-white">L</span>
               <span>创建生活空间（Life）</span>
-            </button>
+            </DropdownMenuItem>
           )}
-        </div>
-      )}
-    </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
