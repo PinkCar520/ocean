@@ -8,3 +8,5 @@ export const CONFIRM_DIALOG_CONTENT = "max-w-[calc(100%_-_2rem)] sm:max-w-[460px
 export const CONFIRM_DIALOG_FOOTER = "flex-row justify-end gap-2 sm:space-x-0";
 export const CONFIRM_CANCEL = "inline-flex h-9 items-center justify-center rounded-lg border border-border bg-card px-4 text-sm font-medium text-foreground hover:bg-muted transition-colors focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50";
 export const CONFIRM_DELETE = "inline-flex h-9 items-center justify-center rounded-lg bg-destructive px-4 text-sm font-medium text-destructive-foreground hover:bg-destructive/90 transition-colors focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50";
+export const CARD_SURFACE = "rounded-2xl border border-border bg-card text-card-foreground";
+export const CONTROL_RADIUS = "rounded-lg";
