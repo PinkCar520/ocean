@@ -42,7 +42,12 @@ export function Projects({
   const [isCreating, setIsCreating] = useState(false);
   const [creationError, setCreationError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
-  const openCreate = (mode: 'CLOUD' | 'LOCAL') => { setCreationError(null); setCreationMode(mode); setIsModalOpen(true); };
+  const openCreate = (mode: 'CLOUD' | 'LOCAL') => {
+    setCreationError(null);
+    if (mode !== creationMode) setNewProject(previous => ({ ...previous, description: '' }));
+    setCreationMode(mode);
+    setIsModalOpen(true);
+  };
   const changeCreateOpen = (open: boolean) => { if (!isCreating && !isPickingPath) { setIsModalOpen(open); if (!open) setCreationError(null); } };
 
   const fetchProjects = useCallback(async () => {
@@ -73,7 +78,7 @@ export function Projects({
       // 发起 RPC 请求，要求本地助手打开文件夹选择器
       const res = await api.post<any>('/api/user/node/open-folder-picker');
       if (res.success && res.path) {
-        setNewProject({ ...newProject, description: `${newProject.description} (path:${res.path})` });
+        setNewProject(previous => ({ ...previous, description: `(path:${res.path})` }));
       }
     } catch (err) {
       console.error('Failed to trigger local picker:', err);
@@ -301,7 +306,8 @@ export function Projects({
             const result = await projectActions.delete(deleteTarget.id);
             if (result?.success === false) throw new Error('Project deletion failed');
           } else {
-            await api.delete(`/api/knowledge-projects/${deleteTarget.id}`);
+            const result = await api.delete<{ success?: boolean }>(`/api/knowledge-projects/${deleteTarget.id}`);
+            if (result?.success === false) throw new Error('Project deletion failed');
           }
           await fetchProjects();
         }} />
