@@ -42,7 +42,7 @@ export {
 } from './components/ui/dropdown-menu'
 
 export { Card } from './components/ui/card'
-export { PopoverSurface } from './components/ui/popover'
+export { PopoverSurface, Popover, PopoverTrigger, PopoverAnchor, PopoverContent, PopoverClose } from './components/ui/popover'
 export { ConfirmDialog } from './components/ui/confirm-dialog'
 
 export { Select, SelectValue, SelectGroup, SelectTrigger, SelectContent, SelectItem } from './components/ui/select'
