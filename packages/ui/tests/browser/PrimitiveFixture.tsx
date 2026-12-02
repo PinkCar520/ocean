@@ -26,6 +26,10 @@ function PrimitiveControls() {
           <D.DialogTitle>{profile} dialog</D.DialogTitle>
           <D.DialogDescription>Primitive profile fixture</D.DialogDescription>
           <Input aria-label={profile + ' dialog input'} defaultValue="initial" />
+          <M.DropdownMenu>
+            <M.DropdownMenuTrigger asChild><Button variant="outline">Nested menu</Button></M.DropdownMenuTrigger>
+            <M.DropdownMenuContent><M.DropdownMenuItem onSelect={() => setSelection('nested-selected')}>Nested choice</M.DropdownMenuItem></M.DropdownMenuContent>
+          </M.DropdownMenu>
         </D.DialogContent>
       </D.Dialog>
       <M.DropdownMenu>
