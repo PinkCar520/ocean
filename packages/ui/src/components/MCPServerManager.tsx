@@ -198,7 +198,8 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
   const handleDelete = async () => {
     if (!deleteTarget) return;
     const id = deleteTarget.id;
-    await api.delete(`/api/mcp-servers/${id}`);
+    const result = await api.delete<{ success?: boolean }>(`/api/mcp-servers/${id}`);
+    if (result?.success === false) throw new Error('MCP server deletion failed');
     setServers(prev => prev.filter(server => server.id !== id));
   };
 
