@@ -64,6 +64,47 @@ async function verify(page,testInfo){
   await expect(menu).toBeHidden();
   await expect(menuTrigger).toBeFocused();
  }
+ // Exercise the same canonical visual tokens in both host themes.
+ const originalDark = await page.evaluate(() => document.documentElement.classList.contains('dark'));
+ try {
+  for (const dark of [false, true]) {
+   await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark);
+   const cardColor = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.style.backgroundColor = 'hsl(var(--card))';
+    document.body.appendChild(probe);
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+   });
+   for (const id of ['canonical-card','canonical-popover']) {
+    const surface = page.getByTestId(id);
+    await expect(surface).toHaveCSS('background-color',cardColor);
+    await expect(surface).toHaveCSS('border-radius','16px');
+   }
+   await page.getByRole('button',{name:'Detail tooltip',exact:true}).hover();
+   await expect(page.getByTestId('detail-tooltip')).toHaveCSS('background-color',cardColor);
+   await expect(page.getByTestId('detail-tooltip')).toHaveCSS('border-radius','16px');
+   await page.getByRole('button',{name:'Open confirmation'}).click();
+   const confirm=page.getByRole('dialog',{name:'Delete fixture'});
+   await expect(confirm).toBeVisible();
+   await expect(confirm).toHaveCSS('background-color',cardColor);
+   await expect(confirm).toHaveCSS('border-radius','16px');
+   await expect(confirm.getByRole('heading')).toHaveCSS('font-weight','500');
+   await expect(confirm.getByRole('button',{name:'Cancel',exact:true})).toHaveCSS('height','36px');
+   await expect(confirm.getByRole('button',{name:'Delete',exact:true})).toHaveCSS('height','36px');
+   await page.screenshot({path:testInfo.outputPath((dark?'dark':'light')+'-confirmation.png'),animations:'disabled'});
+   await confirm.getByRole('button',{name:'Cancel',exact:true}).click();
+   await expect(confirm).toBeHidden();
+  }
+ } finally {
+  await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark),originalDark);
+ }
+ await expect(page.getByLabel('Confirmed deletions')).toHaveText('0');
+ await page.getByRole('button',{name:'Open confirmation'}).click();
+ await page.getByRole('dialog',{name:'Delete fixture'}).getByRole('button',{name:'Delete',exact:true}).click();
+ await expect(page.getByRole('dialog',{name:'Delete fixture'})).toBeHidden();
+ await expect(page.getByLabel('Confirmed deletions')).toHaveText('1');
  expect(errors).toEqual([]);
 }
 async function verifyRunInteractions(page,testInfo){
