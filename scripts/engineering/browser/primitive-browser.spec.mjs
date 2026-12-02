@@ -142,6 +142,17 @@ async function verify(page,testInfo){
  await assertPageInteractive();
  await page.getByRole('button',{name:'Open account fixture'}).click();
  await expect(page.getByText('Fixture Account',{exact:true})).toBeVisible();
+ const helpTrigger=page.getByRole('button',{name:/^(Help|帮助)$/});
+ await helpTrigger.hover();
+ const helpLink=page.locator('a[href="https://github.com/PinkCar520/ocean#readme"]');
+ const releasesLink=page.locator('a[href="https://github.com/PinkCar520/ocean/releases"]');
+ const issueLink=page.locator('a[href="https://github.com/PinkCar520/ocean/issues/new"]');
+ for(const link of [helpLink,releasesLink,issueLink]){
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute('target','_blank');
+ }
+ await helpLink.hover();
+ await expect(helpLink).toBeVisible();
  await assertPageInteractive();
  await expect(page.getByText('Fixture Account',{exact:true})).toBeHidden();
  await assertPageInteractive();
