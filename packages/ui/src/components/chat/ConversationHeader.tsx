@@ -322,7 +322,7 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
           </PopoverTrigger>
           <TooltipContent variant="inverse" side="bottom">{shareLabel}</TooltipContent>
         </Tooltip>
-        <PopoverContent align="end" sideOffset={6} collisionPadding={12} className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag pointer-events-auto w-[27rem] max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-0 text-foreground`}>
+        <PopoverContent aria-label={shareLabel} align="end" sideOffset={6} collisionPadding={12} className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag pointer-events-auto w-[27rem] max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-0 text-foreground`}>
           <div className="space-y-1 px-4 pt-4">
             <div className="flex items-center justify-between gap-3">
               <p className={OVERLAY_TITLE}>{shareLabel}</p>
