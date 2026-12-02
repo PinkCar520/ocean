@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { Button, Input, Card, PopoverSurface, ConfirmDialog } from '../../src/index'
+import { Button, Input, Card, PopoverSurface, ConfirmDialog, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../../src/index'
 import * as SharedDialog from '../../src/components/ui/dialog'
 import * as SharedMenu from '../../src/components/ui/dropdown-menu'
 import { InteractionFixture } from './InteractionFixture'
@@ -16,6 +16,7 @@ function PrimitiveControls() {
   const D = SharedDialog
   const M = SharedMenu
   const [selection, setSelection] = React.useState('none')
+  const [selectedModel, setSelectedModel] = React.useState('flash')
   const [confirmOpen, setConfirmOpen] = React.useState(false)
   const [confirmed, setConfirmed] = React.useState(0)
   const [transientMenu, setTransientMenu] = React.useState(true)
@@ -28,6 +29,14 @@ function PrimitiveControls() {
           <D.DialogTitle>{profile} dialog</D.DialogTitle>
           <D.DialogDescription>Primitive profile fixture</D.DialogDescription>
           <Input aria-label={profile + ' dialog input'} defaultValue="initial" />
+          <Select value={selectedModel} onValueChange={setSelectedModel}>
+            <SelectTrigger aria-label="Fixture model"><SelectValue /></SelectTrigger>
+            <SelectContent align="start">
+              <SelectItem value="flash">Flash</SelectItem>
+              <SelectItem value="pro">Pro</SelectItem>
+              <SelectItem value="disabled" disabled>Unavailable</SelectItem>
+            </SelectContent>
+          </Select>
           <M.DropdownMenu>
             <M.DropdownMenuTrigger asChild><Button variant="outline">Nested menu</Button></M.DropdownMenuTrigger>
             <M.DropdownMenuContent><M.DropdownMenuItem onSelect={() => setSelection('nested-selected')}>Nested choice</M.DropdownMenuItem></M.DropdownMenuContent>
