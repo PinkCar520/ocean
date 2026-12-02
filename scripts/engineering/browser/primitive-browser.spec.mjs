@@ -112,6 +112,39 @@ async function verify(page,testInfo){
  await page.getByRole('dialog',{name:'Delete fixture'}).getByRole('button',{name:'Delete',exact:true}).click();
  await expect(page.getByRole('dialog',{name:'Delete fixture'})).toBeHidden();
  await expect(page.getByLabel('Confirmed deletions')).toHaveText('1');
+ // Regression: menu → modal, modal cancel/confirm, unmount during selection,
+ // and account popover dismissal must never leave document interaction locked.
+ const body = page.locator('body');
+ const outsideButton = page.getByRole('button',{name:'Increment',exact:true});
+ const assertPageInteractive = async () => {
+  await expect(body).not.toHaveCSS('pointer-events','none');
+  const before = Number(await page.getByLabel('Clicks').innerText());
+  await outsideButton.click();
+  await expect(page.getByLabel('Clicks')).toHaveText(String(before + 1));
+  await page.getByRole('textbox',{name:'Email'}).fill('restored@example.com');
+  await expect(page.getByRole('textbox',{name:'Email'})).toHaveValue('restored@example.com');
+ };
+ for(const action of ['Cancel','Delete','Escape']){
+  await page.getByRole('button',{name:'Open canonical menu'}).click();
+  await expect(body).not.toHaveCSS('pointer-events','none');
+  await page.getByRole('menuitem',{name:'Open deletion from menu'}).click();
+  const confirmation=page.getByRole('dialog',{name:'Delete fixture'});
+  await expect(confirmation).toBeVisible();
+  await expect(body).toHaveCSS('pointer-events','none');
+  if(action==='Escape') await page.keyboard.press('Escape');
+  else await confirmation.getByRole('button',{name:action,exact:true}).click();
+  await expect(confirmation).toBeHidden();
+  await assertPageInteractive();
+ }
+ await page.getByRole('button',{name:'Transient menu'}).click();
+ await page.getByRole('menuitem',{name:'Unmount menu'}).click();
+ await expect(page.getByRole('button',{name:'Transient menu'})).toHaveCount(0);
+ await assertPageInteractive();
+ await page.getByRole('button',{name:'Open account fixture'}).click();
+ await expect(page.getByText('Fixture Account',{exact:true})).toBeVisible();
+ await assertPageInteractive();
+ await expect(page.getByText('Fixture Account',{exact:true})).toBeHidden();
+ await assertPageInteractive();
  expect(errors).toEqual([]);
 }
 async function verifyRunInteractions(page,testInfo){
