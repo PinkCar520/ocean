@@ -847,6 +847,9 @@ importers:
       '@ocean/contracts':
         specifier: workspace:*
         version: link:../../contracts
+      ai:
+        specifier: ^7.0.176
+        version: 7.0.176(zod@4.6.7)
       bash-parser:
         specifier: ^0.5.0
         version: 0.5.0

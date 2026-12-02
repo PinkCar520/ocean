@@ -1,9 +1,12 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import type { ModelMessage } from 'ai';
 import {
   AgentExecutionEngine,
+  AgentRuntime,
   normalizeToolOutput,
+  replayRuntime,
   type AgentCompletionPort,
   type ToolAuthorization,
 } from '@ocean/core';
@@ -22,7 +25,7 @@ import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js
  * The CLI print, readline and Ink main turn paths use this shared entrypoint.
  * The legacy loop is available only as an explicit compatibility fallback.
  */
-export async function runOceanCoreLocal(options: {
+type CoreLocalOptions = {
   sessionStore: SessionStore;
   sessionId: string;
   runId: string;
@@ -50,7 +53,77 @@ export async function runOceanCoreLocal(options: {
   onToolFailure?: (name: string, input: unknown, callId: string, error: unknown) => Promise<void>;
   signal?: AbortSignal;
   resume?: boolean;
-}) {
+};
+
+export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' | 'resume'> & (
+  { runId: string; resume?: boolean } | { prompt: string }
+)) {
+  const events = new FileRuntimeEventStore(options.runtimeDirectory ?? join(homedir(), '.ocean', 'runtime'));
+  if ('runId' in options) return executeCoreLocal(options, events);
+
+  const { sessionStore, sessionId, workspace, prompt } = options;
+  const session = await sessionStore.loadPersisted(sessionId, workspace);
+  const candidates = session.coreTurn ? [session.coreTurn.runId]
+    : session.messages.length ? await events.findSessionRuns(sessionId) : [];
+  const unfinished: Array<{ id: string; revision: number }> = [];
+  for (const id of candidates) {
+    const history = await events.read(id);
+    if (!history.length) {
+      if (id !== session.coreTurn?.runId || session.coreTurn.promptIndex === undefined)
+        throw new Error('Saved run has no verifiable runtime or reserved prompt.');
+      unfinished.push({ id, revision: 0 });
+      continue;
+    }
+    const snapshot = replayRuntime(id, history);
+    if (snapshot.sessionId !== sessionId)
+      throw new Error('Run identity does not match the saved session.');
+    if (snapshot.state === 'completed' || snapshot.state === 'failed' || snapshot.state === 'cancelled') {
+      if (Object.values(snapshot.pendingTools).some(outcome => outcome === 'prepared' || outcome === 'unknown'))
+        throw new Error('Unresolved tool effects require manual reconciliation');
+      continue;
+    }
+    unfinished.push({ id, revision: snapshot.revision });
+  }
+  if (unfinished.length > 1) throw new Error('Multiple unfinished runs require session reconciliation.');
+  const pending = unfinished[0];
+  if (pending) {
+    const promptIndex = session.coreTurn?.promptIndex;
+    const previous = promptIndex === undefined
+      ? [...session.messages].reverse().find(message => message.role === 'user')
+      : session.messages[promptIndex];
+    if (prompt && prompt !== previous?.content) {
+      throw new Error('An unfinished turn is pending. Run ocean -p --resume <session-id> without a prompt, or retry the saved prompt.');
+    }
+  } else if (!prompt.trim()) {
+    throw new Error('No unfinished turn is available. Provide a new prompt.');
+  }
+  const runId = pending?.id ?? randomUUID();
+  await sessionStore.claimCoreTurn(session, runId, pending ? undefined : prompt);
+  try {
+    const resume = Boolean(pending?.revision);
+    if (resume) {
+      const runtime = new AgentRuntime(events, {
+        execute: async () => { throw new Error('Run recovery cannot execute tools'); },
+      });
+      const snapshot = await runtime.snapshot(runId);
+      if (snapshot.completionVerified) {
+        // The final transcript was committed before completion was verified.
+        // Preserve it instead of asking the model to answer a second time.
+        const last = session.messages.at(-1);
+        const text = last?.role === 'assistant' && typeof last.content === 'string' ? last.content : '';
+        const completed = await runtime.transition(runId, 'completed');
+        if (text) options.onText?.(text);
+        return { text, snapshot: completed };
+      }
+      await runtime.markInterrupted(runId);
+    }
+    return await executeCoreLocal({ ...options, runId, resume }, events);
+  } finally {
+    await sessionStore.releaseCoreTurn(sessionId, workspace, runId);
+  }
+}
+
+async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEventStore) {
   const { host: rawHost, resolveTool } = createCliToolHost(options.tools);
   // The Core write-ahead event precedes this host call. The existing CLI
   // journal provides a second durable side-effect fence before dispatch.
@@ -78,7 +151,6 @@ export async function runOceanCoreLocal(options: {
       },
     ),
   };
-  const events = new FileRuntimeEventStore(options.runtimeDirectory ?? join(homedir(), '.ocean', 'runtime'));
   const recovery = createCliRuntimeRecovery(options.sessionStore, options.workspace, events);
   const skillPort = createSessionSkillPort(options.skills ?? []);
   const engine = new AgentExecutionEngine<ModelMessage>({

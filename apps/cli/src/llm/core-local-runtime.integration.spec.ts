@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm, readdir } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { SessionStore } from '../utils/session-store.js';
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
-import { replayRuntime } from '@ocean/core';
+import { AgentRuntime, replayRuntime } from '@ocean/core';
 
 const next = vi.hoisted(() => vi.fn());
 vi.mock('./core-model-adapter.js', () => ({
@@ -58,7 +59,6 @@ describe('CLI Core interrupted-run recovery', () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-local-recovery-')); roots.push(root);
   const sessions = new SessionStore(join(root, 'sessions'));
   const session = await sessions.create(root);
-  await sessions.save(session.id, root, [{ role: 'user', content: 'perform exactly once' }]);
   next.mockResolvedValueOnce({
    kind: 'tools', calls: [{ id: 'once-1', name: 'echo', input: { message: 'once' } }],
   }).mockResolvedValueOnce({ kind: 'complete', text: 'recovered' });
@@ -67,7 +67,7 @@ describe('CLI Core interrupted-run recovery', () => {
    throw new Error('simulated crash after durable tool journal and Core result');
   });
   const options = {
-   sessionStore: sessions, sessionId: session.id, runId: 'recovery-run',
+   sessionStore: sessions, sessionId: session.id, prompt: 'perform exactly once',
    workspace: root, runtimeDirectory: join(root, 'events'),
    model: {} as any, systemPrompt: 'test',
    tools: { echo: { inputSchema: z.object({ message: z.string() }), execute } },
@@ -78,14 +78,119 @@ describe('CLI Core interrupted-run recovery', () => {
   append.mockRestore();
   expect(execute).toHaveBeenCalledOnce();
   const runtimeEvents = new FileRuntimeEventStore(join(root, 'events'));
-  expect(replayRuntime('recovery-run', await runtimeEvents.read('recovery-run')).state).toBe('interrupted');
-  const recovered = await runOceanCoreLocal({ ...options, resume: true });
+  const runId = (await sessions.loadPersisted(session.id, root)).coreTurn!.runId;
+  expect(replayRuntime(runId, await runtimeEvents.read(runId)).state).toBe('interrupted');
+  await expect(runOceanCoreLocal({ ...options, prompt: 'different question' })).rejects.toThrow('unfinished turn');
+  expect(next).toHaveBeenCalledOnce();
+  const recovered = await runOceanCoreLocal({ ...options, prompt: '' });
   expect(recovered.snapshot.state).toBe('completed');
+  expect(recovered.snapshot.runId).toBe(runId);
   expect(execute).toHaveBeenCalledOnce();
   const persisted = await sessions.loadPersisted(session.id, root);
   expect(persisted.messages.map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
-  expect((await runtimeEvents.read('recovery-run')).filter(e => e.type === 'tool.prepared')).toHaveLength(1);
-  expect((await runtimeEvents.read('recovery-run')).filter(e => e.type === 'tool.settled')).toHaveLength(1);
+  expect((await runtimeEvents.read(runId)).filter(e => e.type === 'tool.prepared')).toHaveLength(1);
+  expect((await runtimeEvents.read(runId)).filter(e => e.type === 'tool.settled')).toHaveLength(1);
+  next.mockResolvedValueOnce({ kind: 'complete', text: 'next turn' });
+  expect((await runOceanCoreLocal({ ...options, prompt: 'a new question' })).snapshot.runId).not.toBe(runId);
+ });
+
+ it('admits only one live process owner for a session turn', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-local-turn-owner-')); roots.push(root);
+  const sessions = new SessionStore(root);
+  const session = await sessions.create(root);
+  await sessions.save(session.id, root, [{ role: 'user', content: 'saved' }]);
+  const other = new SessionStore(root);
+  const [first, competing] = await Promise.all([
+   sessions.loadPersisted(session.id, root), other.loadPersisted(session.id, root),
+  ]);
+  await sessions.claimCoreTurn(first, 'run-owner', 'in progress');
+  await expect(other.claimCoreTurn(competing, 'competing-run', 'duplicate')).rejects.toThrow('revision');
+  const active = await other.loadPersisted(session.id, root);
+  await expect(other.claimCoreTurn(active, 'run-owner')).rejects.toThrow('already has an active');
+  expect(active.messages.map(message => message.content)).toEqual(['saved', 'in progress']);
+ });
+
+ it('recovers one pre-reservation Run and refuses an ambiguous saved session', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-local-legacy-resume-')); roots.push(root);
+  const sessions = new SessionStore(root);
+  const session = await sessions.create(root);
+  await sessions.save(session.id, root, [{ role: 'user', content: 'saved prompt' }]);
+  const runtimeDirectory = join(root, 'events');
+  const runtime = new AgentRuntime(new FileRuntimeEventStore(runtimeDirectory), {
+   execute: async () => { throw new Error('Fixture must never dispatch a tool'); },
+  });
+  await runtime.create('old-active', session.id);
+  await runtime.transition('old-active', 'preparing_context');
+  await runtime.transition('old-active', 'calling_model');
+  const options = {
+   sessionStore: sessions, sessionId: session.id, prompt: '', workspace: root, runtimeDirectory,
+   model: {} as any, tools: {}, systemPrompt: 'fixture',
+   authorization: { evaluate: async () => 'deny' as const }, completion: { verify: async () => ['fixture'] },
+  };
+  const ambiguous = await sessions.create(root);
+  await sessions.save(ambiguous.id, root, [{ role: 'user', content: 'ambiguous prompt' }]);
+  await runtime.create('old-ambiguous-a', ambiguous.id);
+  await runtime.create('old-ambiguous-b', ambiguous.id);
+  await expect(runOceanCoreLocal({ ...options, sessionId: ambiguous.id })).rejects.toThrow('Multiple unfinished runs');
+  expect(next).not.toHaveBeenCalled();
+  next.mockResolvedValueOnce({ kind: 'complete', text: 'recovered' });
+  const result = await runOceanCoreLocal(options);
+  expect(result.snapshot).toMatchObject({ runId: 'old-active', state: 'completed' });
+  expect((await sessions.loadPersisted(session.id, root)).messages.map(message => message.content))
+   .toEqual(['saved prompt', 'recovered']);
+ });
+
+ it('keeps the same Run and blocks replay after an approved tool is killed after its side effect', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-local-sigkill-')); roots.push(root);
+  const sessions = new SessionStore(join(root, 'sessions'));
+  const session = await sessions.create(root);
+  await sessions.save(session.id, root, [{ role: 'user', content: 'earlier message' }]);
+  const script = `
+    import { createOpenAI } from '@ai-sdk/openai';
+    import { open } from 'node:fs/promises';
+    import { join } from 'node:path';
+    import { z } from 'zod';
+    import { SessionStore } from './src/utils/session-store.ts';
+    import { runOceanCoreLocal } from './src/llm/core-local-runtime.ts';
+    const [root, sessionId] = process.argv.slice(1);
+    const model = createOpenAI({ apiKey: 'fixture', fetch: async () => Response.json({
+      id: 'fixture', model: 'fixture', choices: [{ index: 0, finish_reason: 'tool_calls',
+        message: { role: 'assistant', content: null, tool_calls: [
+          { id: 'crash-tool', type: 'function', function: { name: 'write_once', arguments: '{}' } },
+        ] } }],
+    }) }).chat('fixture');
+    await runOceanCoreLocal({
+      sessionStore: new SessionStore(join(root, 'sessions')), sessionId, workspace: root,
+      runtimeDirectory: join(root, 'events'), prompt: 'write once', model, systemPrompt: 'fixture',
+      authorization: { evaluate: async () => 'ask', approve: async () => true },
+      completion: { verify: async () => ['fixture'] },
+      tools: { write_once: { inputSchema: z.object({}), execute: async () => {
+        const file = await open(join(root, 'effect'), 'a');
+        await file.writeFile('once\\n');
+        await file.sync();
+        await file.close();
+        process.kill(process.pid, 'SIGKILL');
+      } } },
+    });
+  `;
+  expect(() => execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, root, session.id], {
+   stdio: 'pipe', timeout: 10_000,
+  })).toThrow(expect.objectContaining({ signal: 'SIGKILL' }));
+  const runId = (await sessions.loadPersisted(session.id, root)).coreTurn!.runId;
+  const options = {
+   sessionStore: sessions, sessionId: session.id, prompt: '', workspace: root, runtimeDirectory: join(root, 'events'),
+   model: {} as any, tools: {}, systemPrompt: 'fixture',
+   authorization: { evaluate: async () => 'deny' as const }, completion: { verify: async () => ['fixture'] },
+  };
+  await expect(runOceanCoreLocal(options)).rejects.toThrow('Unresolved tool effects');
+  await expect(runOceanCoreLocal(options)).rejects.toThrow('Unresolved tool effects');
+  const persisted = await sessions.loadPersisted(session.id, root);
+  expect(persisted.coreTurn?.runId).toBe(runId);
+  expect(persisted.messages.map(message => message.content)).toEqual(['earlier message', 'write once']);
+  const store = new FileRuntimeEventStore(join(root, 'events'));
+  expect(replayRuntime(runId, await store.read(runId)).pendingTools).toEqual({ 'crash-tool': 'unknown' });
+  expect(await readFile(join(root, 'effect'), 'utf8')).toBe('once\n');
+  expect(next).not.toHaveBeenCalled();
  });
  it('never replays a partial model tool batch after the first side effect was committed', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-local-partial-batch-')); roots.push(root);

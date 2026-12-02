@@ -6,7 +6,7 @@ import { createFileReadTool } from './core-tools.js';
 import { toAgentToolSet } from './index.js';
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, stepCountIs, wrapLanguageModel } from 'ai';
-import { chatImageMiddleware } from '../llm/chat-image-middleware.js';
+import { chatImageMiddleware } from '@ocean/core';
 import { applyApprovalGate } from '../llm/chat.js';
 
 describe('CLI file_read tool', () => {

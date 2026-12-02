@@ -15,6 +15,7 @@ vi.mock('ai', async (importOriginal) => ({
   wrapLanguageModel: wrapLanguageModelMock,
 }));
 
+import { chatImageMiddleware } from '@ocean/core';
 import { createModelRouter } from './model-router.js';
 
 describe('DeepSeek reasoning effort configuration', () => {
@@ -27,6 +28,7 @@ describe('DeepSeek reasoning effort configuration', () => {
     const chatMock = vi.fn();
     createOpenAIMock.mockReturnValue({ chat: chatMock });
     createModelRouter(config).getModel(modelId);
+    expect(wrapLanguageModelMock).toHaveBeenCalledWith(expect.objectContaining({ middleware: chatImageMiddleware }));
     const openaiConfig = createOpenAIMock.mock.calls[0][0];
     return openaiConfig.fetch;
   }

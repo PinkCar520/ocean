@@ -10,7 +10,6 @@ import { buildSystemPrompt, runChatLoop } from '../llm/chat.js';
 import { runOceanCoreLocal } from '../llm/core-local-runtime.js';
 import { createCliToolAuthorization } from '../tools/core-tool-authorization.js';
 import { compactContext } from '../llm/compaction.js';
-import { randomUUID } from 'node:crypto';
 import { toAgentToolSet } from '../tools/index.js';
 import { discoverSkills } from '../skills/loader.js';
 import { SkillAvailability } from '../skills/availability.js';
@@ -151,10 +150,10 @@ export function InkApp(props: InkAppProps) {
       const model = props.modelRouter.getModel(selectedModel);
       const systemPrompt = props.skillAvailability ? buildSystemPrompt(userId, props.skills, props.workspace) : props.systemPrompt;
       const allMessages = [...messages, userMsg];
-      await props.sessionStore.save(props.activeSession.session.id, props.workspace, allMessages);
 
       let nextMessages: ModelMessage[];
       if (process.env.OCEAN_AGENT_CORE === 'legacy') {
+        await props.sessionStore.save(props.activeSession.session.id, props.workspace, allMessages);
         const result = await runChatLoop(allMessages, {
           journal: { store: props.sessionStore, sessionId: props.activeSession.session.id, workspace: props.workspace },
           delegation: { workspace: props.workspace, permissions: { mode: props.toolContext.getPermissionMode } },
@@ -211,7 +210,7 @@ export function InkApp(props: InkAppProps) {
         let stopFeedback: string | undefined;
         await runOceanCoreLocal({
           sessionStore: props.sessionStore,
-          sessionId, runId: randomUUID(), workspace: props.workspace,
+          sessionId, prompt: trimmed, workspace: props.workspace,
           model, tools: props.tools, skills: props.skills, systemPrompt,
           authorization, streaming: true, signal: abortController.signal,
           completion: {
@@ -268,6 +267,10 @@ export function InkApp(props: InkAppProps) {
       setCurrentToolCalls([]);
       setCurrentToolResults([]);
     } catch (err: any) {
+      if (process.env.OCEAN_AGENT_CORE !== 'legacy') {
+        const saved = await props.sessionStore.loadPersisted(props.activeSession.session.id, props.workspace).catch(() => undefined);
+        if (saved) setMessages(saved.messages);
+      }
       setError(abortController.signal.aborted ? 'Stopped current turn.' : (err.message || 'Unknown error occurred'));
       setStreamingText('');
       setCurrentToolCalls([]);

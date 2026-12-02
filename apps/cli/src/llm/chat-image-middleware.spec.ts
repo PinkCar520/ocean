@@ -1,7 +1,7 @@
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, wrapLanguageModel } from 'ai';
 import { describe, expect, it } from 'vitest';
-import { chatImageMiddleware } from './chat-image-middleware.js';
+import { chatImageMiddleware } from '@ocean/core';
 
 describe('chat image transport', () => {
   it('sends tool images as user image parts after all corresponding tool results', async () => {

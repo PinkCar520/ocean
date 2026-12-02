@@ -28,6 +28,8 @@ if [ "${1:-}" = '--browser' ]; then
   git diff --check
   exit 0
 fi
+pnpm --filter @ocean/cli build
+export OCEAN_E2E_CLI_ENTRY="$PWD/apps/cli/dist/index.js"
 pnpm --filter gateway exec jest --runInBand
 pnpm --filter gateway exec jest --config ./test/jest-e2e.json --runInBand
 pnpm --filter @ocean/cli exec vitest run

@@ -192,9 +192,12 @@ program
         query = '';
         for await (const chunk of process.stdin) query += chunk;
       }
-      if (!streamInput && !query?.trim()) {
+      const resumeLocalTurn = !options.gateway && !options.forkSession && options.sessionPersistence !== false &&
+        process.env.OCEAN_AGENT_CORE !== 'legacy' && (options.resume || options.continue);
+      if (!streamInput && !query?.trim() && !resumeLocalTurn) {
         program.error('error: provide a prompt as an argument or on stdin with --print');
       }
+      if (!streamInput && resumeLocalTurn && !query?.trim()) query = '';
       if (!(await resolveApiKey())) {
         program.error('error: --print requires authentication. Run ocean login first.');
       }
