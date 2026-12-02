@@ -44,3 +44,5 @@ export {
 export { Card } from './components/ui/card'
 export { PopoverSurface } from './components/ui/popover'
 export { ConfirmDialog } from './components/ui/confirm-dialog'
+
+export { Select, SelectValue, SelectGroup, SelectTrigger, SelectContent, SelectItem } from './components/ui/select'
