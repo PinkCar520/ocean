@@ -387,6 +387,9 @@
     "language": "Language",
     "settings": "Settings",
     "help": "Help",
+    "help_center": "Help center",
+    "release_notes": "Release notes",
+    "report_bug": "Report a bug",
     "sign_out": "Sign Out",
     "select_language": "Select Language",
     "free_version": "Free version"
