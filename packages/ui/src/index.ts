@@ -15,7 +15,7 @@ export {
   DialogPortal,
   DialogTitle,
   DialogTrigger,
-} from './components/dialog'
+} from './components/ui/dialog'
 export { Input } from './components/ui/input'
 export {
   Tooltip,
@@ -39,4 +39,4 @@ export {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-} from './components/dropdown-menu'
+} from './components/ui/dropdown-menu'
