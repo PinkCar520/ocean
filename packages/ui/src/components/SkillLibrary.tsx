@@ -1,7 +1,6 @@
 import React, { useState, useMemo, useEffect, useId } from 'react';
 import {
-  CheckCircle2, Rocket, GitPullRequest, MessageSquare,
-  Star, Box, Mail, Loader2, LayoutGrid, Server, Search, AppWindow
+  CheckCircle2, Star, Loader2, LayoutGrid, Server, Search, AppWindow
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
