@@ -3,7 +3,7 @@ import { Search, MessageSquare, CornerDownLeft, FolderRoot } from 'lucide-react'
 import { useTranslation } from 'react-i18next';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { cn } from '../lib/utils';
-import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, CHAT_OVERLAY_HIGHLIGHT } from './ui/dropdown-menu';
+import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, CHAT_OVERLAY_HIGHLIGHT } from './ui/overlay-styles';
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
