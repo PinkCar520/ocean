@@ -3,7 +3,7 @@ import { Search, MessageSquare, CornerDownLeft, FolderRoot } from 'lucide-react'
 import { useTranslation } from 'react-i18next';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { cn } from '../lib/utils';
-import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, CHAT_OVERLAY_HIGHLIGHT } from './ui/overlay-styles';
+import { CHAT_OVERLAY_ROW, CHAT_OVERLAY_HIGHLIGHT } from './ui/overlay-styles';
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -91,13 +91,14 @@ export function GlobalSearchModal({
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         aria-describedby={undefined}
-        className={cn(CHAT_OVERLAY_SURFACE, "w-[calc(100%_-_2rem)] max-w-[640px] sm:rounded-2xl p-0 gap-0 overflow-hidden top-[15%] translate-y-0 [&>button]:hidden")}
+        showCloseButton={false}
+        className="w-[calc(100%_-_2rem)] max-w-[640px] p-0 gap-0 overflow-hidden top-[15%] translate-y-0"
       >
         <DialogTitle className="sr-only">Command Center</DialogTitle>
         <div className="flex min-h-0 flex-col max-h-[80vh]">
           {/* Search Input Area */}
           <div className="flex items-center px-4 py-4 border-b border-border/70 gap-3">
-            <Search className="w-5 h-5 text-muted-foreground" />
+            <Search className="size-4 text-muted-foreground" />
             <input
               ref={inputRef}
               type="text"
