@@ -117,14 +117,14 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<Set
                 initial={{ opacity: 0, y: -20 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -20 }}
-                className="absolute top-6 right-20 flex items-center gap-2 px-3 py-1.5 rounded-full bg-card shadow-md border border-border/50 text-xs font-bold text-foreground z-10"
+                className="absolute top-6 right-20 z-10 flex min-h-8 items-center gap-2 rounded-xl border border-border bg-card px-3 py-1.5 text-[13px] font-medium text-foreground shadow-[0_4px_24px_rgba(0,0,0,0.06)]"
               >
                 {saveStatus === 'saving' ? (
-                  <RefreshCw className="w-3 h-3 animate-spin text-muted-foreground" />
+                  <RefreshCw className="size-4 shrink-0 animate-spin text-muted-foreground" />
                 ) : saveStatus === 'error' ? (
-                  <X className="w-3 h-3 text-red-500" />
+                  <X className="size-4 shrink-0 text-destructive" />
                 ) : (
-                  <ShieldCheck className="w-3 h-3 text-green-500" />
+                  <ShieldCheck className="size-4 shrink-0 text-green-600 dark:text-green-400" />
                 )}
                 {saveStatus === 'saving' ? t('user_center.general.applying', 'Saving...') : saveStatus === 'error' ? t('user_center.general.error', 'Error') : t('user_center.general.saved', 'Saved')}
               </motion.div>
