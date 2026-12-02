@@ -8,7 +8,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
-import { CHAT_OVERLAY_ROW, CHAT_OVERLAY_HIGHLIGHT, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
+import { CHAT_OVERLAY_HIGHLIGHT, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { SettingsProvider, useSettings } from './SettingsContext';
@@ -55,28 +55,30 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<Set
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <Input
                 type="text"
-                placeholder="Search"
-                className="pl-9 pr-4 text-sm"
+                placeholder={t('user_center.common.search')}
+                aria-label={t('user_center.common.search')}
+                className="h-9 pl-9 pr-4 text-sm"
               />
             </div>
-            <h3 className="text-xs font-medium text-muted-foreground mb-3 px-2">Settings</h3>
+            <h3 className="text-xs font-medium text-muted-foreground mb-3 px-2">{t('settings.settings')}</h3>
             <div className="flex flex-col space-y-1">
               {navigation.map(tab => (
                 <button 
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
+                  aria-current={activeTab === tab.id ? 'page' : undefined}
                   className={cn(
-                    CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, "flex items-center justify-between text-left group font-medium",
+                    OVERLAY_MENU_ROW, "flex items-center justify-between rounded-xl text-left group transition-colors focus-visible:outline-2 focus-visible:outline-primary",
                     activeTab === tab.id 
-                      ? cn(CHAT_OVERLAY_HIGHLIGHT, "text-foreground") 
-                      : "text-muted-foreground hover:text-foreground"
+                      ? cn(CHAT_OVERLAY_HIGHLIGHT, "text-foreground font-medium") 
+                      : "font-normal text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                   )}
                 >
                   <div className="flex items-center gap-3">
                     <tab.icon className={cn("w-4 h-4", activeTab === tab.id ? "text-foreground" : "text-muted-foreground group-hover:text-foreground")} />
                     {tab.label}
                   </div>
-                  <ChevronRight className={cn("w-4 h-4 transition-transform", activeTab === tab.id ? "translate-x-0" : "-translate-x-2 opacity-0 group-hover:opacity-100 group-hover:translate-x-0")} />
+                  <ChevronRight className={cn("w-4 h-4 transition-transform", activeTab === tab.id ? "translate-x-0" : "opacity-0")} />
                 </button>
               ))}
             </div>
@@ -134,14 +136,15 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<Set
 }
 
 export function SettingsDialog({ isOpen, onClose, token, onProfileUpdate, onConversationsCleared, onSignOut }: SettingsDialogProps) {
+  const { t } = useTranslation();
   return (
     <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent
         aria-describedby={undefined}
         showCloseButton={false}
-        className="flex h-[800px] w-[1000px] max-w-[95vw] max-h-[95vh] p-0 gap-0 overflow-hidden"
+        className="flex h-[720px] w-[1000px] max-w-[95vw] max-h-[95vh] p-0 gap-0 overflow-hidden"
       >
-        <DialogTitle className="sr-only">{'Settings'}</DialogTitle>
+        <DialogTitle className="sr-only">{t('settings.settings')}</DialogTitle>
         <SettingsProvider token={token} onProfileUpdate={onProfileUpdate}>
           <SettingsLayout onSignOut={onSignOut} onClose={onClose} onConversationsCleared={onConversationsCleared} />
         </SettingsProvider>
