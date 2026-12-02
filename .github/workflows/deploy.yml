@@ -304,7 +304,7 @@ jobs:
             '{revision:$revision,tag:$tag,images:{gateway:$gateway,web:$web,inference:$inference,postgres:$postgres,redis:$redis}}' > ocean-release.json
           cat ocean-release.json >> "$GITHUB_STEP_SUMMARY"
       - name: Upload verified publication manifest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ocean-release-${{ github.sha }}
           path: ocean-release.json
@@ -326,7 +326,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: ocean-release-${{ github.sha }}
           path: .

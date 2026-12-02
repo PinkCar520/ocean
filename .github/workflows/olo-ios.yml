@@ -17,7 +17,7 @@ jobs:
       run:
         working-directory: products/olo
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Verify Xcode 27 and iOS 27 SDK
         run: |
           xcodebuild -version
@@ -32,7 +32,7 @@ jobs:
             brew install xcodegen
           fi
       - name: Cache Swift Package sources
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ env.OLO_SPM_DIR }}
           key: olo-spm-${{ runner.os }}-${{ runner.arch }}-xcode27-${{ hashFiles('products/olo/OLO.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
@@ -62,7 +62,7 @@ jobs:
           xcodebuild -project OLO.xcodeproj -scheme OLO -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE_ID" -clonedSourcePackagesDirPath "$OLO_SPM_DIR" -disableAutomaticPackageResolution -only-testing:OLOTests -resultBundlePath "$RUNNER_TEMP/olo-tests.xcresult" CODE_SIGNING_ALLOWED=NO test
       - name: Upload test results and visual failure attachments
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: olo-ios-test-results
           path: ${{ runner.temp }}/olo-tests.xcresult
