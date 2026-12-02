@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { HeaderIconButton } from './HeaderIconButton';
+import { OVERLAY_TITLE, CONFIRM_DIALOG_CONTENT, CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL, CONFIRM_DELETE } from '../ui/overlay-styles';
 import { Check, ChevronDown, FolderMinus, FolderPlus, Link, Pencil, Share2, Pin, PinOff, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api-client';
@@ -320,8 +321,8 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
         <DropdownMenuContent align="end" sideOffset={6} collisionPadding={12} className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag pointer-events-auto w-[27rem] max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto p-0 text-foreground`}>
           <div className="space-y-1 px-4 pt-4">
             <div className="flex items-center justify-between gap-3">
-              <p className="text-[15px] font-bold leading-snug">{shareLabel}</p>
-              <DropdownMenuItem asChild className={`${CHAT_OVERLAY_ROW} grid size-7 shrink-0 cursor-pointer place-items-center p-0 text-muted-foreground focus:text-foreground [&>svg]:size-4`}>
+              <p className={OVERLAY_TITLE}>{shareLabel}</p>
+              <DropdownMenuItem asChild className={`${CHAT_OVERLAY_ROW} grid size-7 min-h-0 shrink-0 cursor-pointer place-items-center p-0 text-muted-foreground focus:text-foreground [&>svg]:size-4`}>
                 <button type="button" aria-label={t('chat.header.closeShare')} title={t('chat.header.closeShare')}>
                   <X size={20} />
                 </button>
@@ -335,16 +336,16 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
         </DropdownMenuContent>
       </DropdownMenu>
       <Dialog open={deleteOpen} onOpenChange={visible => { if (!visible && !busy) setDeleteOpen(false); }}>
-        <DialogContent className="titlebar-no-drag">
-          <DialogHeader>
+        <DialogContent className={`${CONFIRM_DIALOG_CONTENT} titlebar-no-drag`}>
+          <DialogHeader className="pr-8 text-left">
             <DialogTitle>{t('sidebar.delete_chat_title')}</DialogTitle>
             <DialogDescription>{t('sidebar.delete_chat_desc', { title })}</DialogDescription>
           </DialogHeader>
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <DialogFooter>
-            <button type="button" disabled={busy} className={button} onClick={() => setDeleteOpen(false)}>{t('common.cancel')}</button>
+          <DialogFooter className={CONFIRM_DIALOG_FOOTER}>
+            <button type="button" disabled={busy} className={CONFIRM_CANCEL} onClick={() => setDeleteOpen(false)}>{t('common.cancel')}</button>
             {sessionId && remove && (
-              <button type="button" disabled={busy} className={`${button} text-destructive`} onClick={() => void perform(() => remove(sessionId))}>{t('common.delete')}</button>
+              <button type="button" disabled={busy} className={CONFIRM_DELETE} onClick={() => void perform(() => remove(sessionId))}>{t('common.delete')}</button>
             )}
           </DialogFooter>
         </DialogContent>
