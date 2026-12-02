@@ -8,6 +8,12 @@ import { cn } from '../lib/utils';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
+import { Textarea } from './ui/textarea';
+import { Switch } from './ui/switch';
+import { Status } from './ui/status';
+import { Skeleton } from './ui/skeleton';
+import { EmptyState } from './ui/empty-state';
+import { AsyncConfirmDialog } from './ui/async-confirm-dialog';
 import { CARD_SURFACE } from './ui/overlay-styles';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from './ui/select';
 import { CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL } from './ui/overlay-styles';
@@ -89,6 +95,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 export function MCPServerManager({ token, hideHeader = false }: { token?: string | null; hideHeader?: boolean }) {
   const { t } = useTranslation();
   const [servers, setServers] = useState<MCPServer[]>([]);
+  const [deleteTarget, setDeleteTarget] = useState<MCPServer | null>(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -187,14 +194,11 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this MCP server?')) return;
-    try {
-      await api.delete(`/api/mcp-servers/${id}`);
-      setServers((prev) => prev.filter((s) => s.id !== id));
-    } catch (err: any) {
-      console.error('Delete failed:', err.message);
-    }
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    const id = deleteTarget.id;
+    await api.delete(`/api/mcp-servers/${id}`);
+    setServers(prev => prev.filter(server => server.id !== id));
   };
 
   const handleToggleEnabled = async (id: string, enabled: boolean) => {
@@ -261,7 +265,7 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
       <div className={cn("flex-1 overflow-y-auto bg-background", !hideHeader && "p-10")}>
         <div className="max-w-[1400px] mx-auto space-y-4">
           {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="p-6 rounded-2xl bg-muted animate-pulse h-24" />
+            <Skeleton key={i} className="rounded-2xl h-24" />
           ))}
         </div>
       </div>
@@ -395,27 +399,13 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
 
                     <div className="flex flex-wrap items-center gap-2">
                       {/* Status badge */}
-                      <span className={cn("inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium", statusCfg.bg, statusCfg.color)}>
-                        {statusCfg.label}
-                      </span>
+                      <Status tone={server.status === "online" ? "success" : server.status === "offline" ? "danger" : server.status === "degraded" ? "warning" : "neutral"}>{statusCfg.label}</Status>
 
-                      {/* Enabled toggle */}
-                      <button
-                        type="button"
-                        role="switch"
+                      <Switch
                         aria-label={`${server.name}: Enabled`}
-                        aria-checked={server.enabled}
-                        onClick={() => handleToggleEnabled(server.id, !server.enabled)}
-                        className={cn(
-                          "relative w-10 h-5 rounded-full transition-colors",
-                          server.enabled ? "bg-primary" : "bg-border"
-                        )}
-                      >
-                        <div className={cn(
-                          "absolute top-0.5 w-4 h-4 rounded-full bg-card shadow-sm transition-transform",
-                          server.enabled ? "left-[22px]" : "left-0.5"
-                        )} />
-                      </button>
+                        checked={server.enabled}
+                        onCheckedChange={enabled => void handleToggleEnabled(server.id, enabled)}
+                      />
 
                       {/* Actions */}
                       <button
@@ -427,7 +417,7 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                       </button>
                       <button
                         aria-label={`Delete ${server.name}`}
-                        onClick={() => handleDelete(server.id)}
+                        onClick={() => setDeleteTarget(server)}
                         className="inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -449,13 +439,16 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
           </AnimatePresence>
 
           {servers.length === 0 && (
-            <div className="text-center py-16 text-muted-foreground">
-              <Server className="w-12 h-12 mx-auto mb-4 opacity-30" />
-              <p className="text-lg font-medium">No MCP servers configured</p>
-              <p className="text-sm mt-1">Click "Add Server" or "Sync from Config" to get started</p>
-            </div>
+            <EmptyState icon={<Server />} title={t("ui_management.mcp_empty", "No MCP servers configured")} description={t("ui_management.mcp_empty_hint", "Add a server to get started.")} />
           )}
         </div>
+
+        <AsyncConfirmDialog open={deleteTarget !== null} onOpenChange={open => { if (!open) setDeleteTarget(null); }}
+          title={t('ui_management.delete_mcp', 'Delete MCP server')}
+          description={t('ui_management.delete_mcp_desc', { name: deleteTarget?.name ?? '', defaultValue: 'Delete "{{name}}"? This cannot be undone.' })}
+          cancelLabel={t('common.cancel', 'Cancel')} confirmLabel={t('common.delete', 'Delete')}
+          errorMessage={t('ui_management.delete_failed', 'Deletion failed. Please try again.')}
+          onConfirm={handleDelete} />
 
         {/* Form Modal */}
         <Dialog open={showForm} onOpenChange={setShowForm}>
@@ -479,7 +472,7 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
 
                     <div>
                       <label className="block text-sm font-medium text-foreground mb-1">Description</label>
-                      <textarea
+                      <Textarea
                         value={formData.description}
                         onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                         className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm focus-visible:ring-1 focus-visible:ring-ring outline-none resize-y"
@@ -525,7 +518,7 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
 
                     <div>
                       <label className="block text-sm font-medium text-foreground mb-1">Args (JSON)</label>
-                      <textarea
+                      <Textarea
                         value={formData.args}
                         onChange={(e) => setFormData({ ...formData, args: e.target.value })}
                         className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm font-mono focus-visible:ring-1 focus-visible:ring-ring outline-none resize-y"
@@ -536,7 +529,7 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
 
                     <div>
                       <label className="block text-sm font-medium text-foreground mb-1">Env (JSON)</label>
-                      <textarea
+                      <Textarea
                         value={formData.env}
                         onChange={(e) => setFormData({ ...formData, env: e.target.value })}
                         className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm font-mono focus-visible:ring-1 focus-visible:ring-ring outline-none resize-y"
@@ -594,7 +587,7 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                         {importSource === 'git' ? 'Repository URL' : importSource === 'local' ? 'SKILL.md Content' : importSource === 'openclaw-hub' ? 'Skill ID' : 'Local Path'}
                       </label>
                       {importSource === 'local' ? (
-                        <textarea
+                        <Textarea
                           value={importUrl}
                           onChange={(e) => setImportUrl(e.target.value)}
                           className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm font-mono focus-visible:ring-1 focus-visible:ring-ring outline-none resize-y"
