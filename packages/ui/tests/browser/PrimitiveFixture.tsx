@@ -5,6 +5,7 @@ import { Button, Input, Card, PopoverSurface, ConfirmDialog } from '../../src/in
 import * as SharedDialog from '../../src/components/ui/dialog'
 import * as SharedMenu from '../../src/components/ui/dropdown-menu'
 import { InteractionFixture } from './InteractionFixture'
+import { SettingsModal } from '../../src/components/SettingsModal'
 import { ResourceIsolationFixture } from './ResourceIsolationFixture'
 import { HeaderIconButton } from '../../src/components/chat/HeaderIconButton'
 import { UI_LAYER } from '../../src/components/ui/layers'
@@ -17,6 +18,7 @@ function PrimitiveControls() {
   const [selection, setSelection] = React.useState('none')
   const [confirmOpen, setConfirmOpen] = React.useState(false)
   const [confirmed, setConfirmed] = React.useState(0)
+  const [transientMenu, setTransientMenu] = React.useState(true)
   return (
     <section aria-label={profile} className="flex flex-col items-start gap-4 border rounded-lg p-4">
       <h2>{profile}</h2>
@@ -40,9 +42,11 @@ function PrimitiveControls() {
             Select item
           </M.DropdownMenuItem>
           <M.DropdownMenuItem disabled>Disabled item</M.DropdownMenuItem>
+          <M.DropdownMenuItem onSelect={() => setConfirmOpen(true)}>Open deletion from menu</M.DropdownMenuItem>
         </M.DropdownMenuContent>
       </M.DropdownMenu>
       <output aria-label={profile + ' selection'}>{selection}</output>
+      {transientMenu && <M.DropdownMenu><M.DropdownMenuTrigger asChild><Button>Transient menu</Button></M.DropdownMenuTrigger><M.DropdownMenuContent><M.DropdownMenuItem onSelect={() => setTransientMenu(false)}>Unmount menu</M.DropdownMenuItem></M.DropdownMenuContent></M.DropdownMenu>}
       <Card data-testid="canonical-card" className="p-4">Card surface</Card>
       <PopoverSurface data-testid="canonical-popover" className="relative p-4">Popover surface</PopoverSurface>
       <TooltipProvider delayDuration={0}>
@@ -58,6 +62,7 @@ export default function PrimitiveFixture() {
   const [clicks,setClicks] = React.useState(0)
   const [showInteractions,setShowInteractions] = React.useState(false)
   const [showResources,setShowResources] = React.useState(false)
+  const [accountOpen, setAccountOpen] = React.useState(false)
   return (
     <main className="max-w-3xl mx-auto p-8 flex flex-col gap-6">
       <h1>Ocean primitive regression fixture</h1>
@@ -80,6 +85,8 @@ export default function PrimitiveFixture() {
         <Input aria-label="Email" type="email" placeholder="Email" />
         <output aria-label="Clicks">{clicks}</output>
       </div>
+      <Button onClick={() => setAccountOpen(true)}>Open account fixture</Button>
+      <SettingsModal isOpen={accountOpen} onClose={() => setAccountOpen(false)} user={{ name: 'Fixture Account', preferences: { language: 'en' } }} />
       <PrimitiveControls />
       <button type="button" onClick={()=>setShowInteractions(true)}>Test run interactions</button>
       {showInteractions && <InteractionFixture/>}
