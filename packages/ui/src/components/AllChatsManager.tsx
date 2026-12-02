@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Search, MessageSquare, Calendar, Trash2, X, CheckSquare, Square, ListChecks, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
+import { ConfirmDialog } from './ui/confirm-dialog';
 import type { ConversationSummary } from '../lib/useConversations';
 
 interface AllChatsManagerProps {
@@ -174,30 +174,15 @@ export function AllChatsManager({
 
       {/* Dialog for deletion confirmation */}
 
-      <Dialog open={isConfirmOpen} onOpenChange={setIsConfirmOpen}>
-        <DialogContent className="sm:max-w-[460px] sm:rounded-[16px] gap-0 p-6">
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-bold text-foreground">{t('all_chats.confirm_delete_title', '确认清除历史记录')}</DialogTitle>
-            <DialogDescription className="pt-3 text-base text-muted-foreground leading-relaxed">
-              {t('all_chats.confirm_delete_desc', { count: selectedIds.size })}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="mt-10 flex sm:justify-end gap-3">
-            <button
-              onClick={() => setIsConfirmOpen(false)}
-              className="px-8 py-2.5 rounded-[12px] border border-border text-sm font-bold text-muted-foreground hover:bg-muted transition-colors min-w-[100px]"
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              onClick={handleDeleteConfirm}
-              className="px-8 py-2.5 rounded-[12px] bg-[#EF4444] text-sm font-bold text-white hover:bg-[#D93636] transition-all shadow-[0_4px_12px_rgba(239,68,68,0.05)] min-w-[100px]"
-            >
-              {t('common.delete')}
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={isConfirmOpen}
+        onOpenChange={setIsConfirmOpen}
+        title={t('all_chats.confirm_delete_title', '确认清除历史记录')}
+        description={t('all_chats.confirm_delete_desc', { count: selectedIds.size })}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('common.delete')}
+        onConfirm={handleDeleteConfirm}
+      />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { ReactRenderer } from '@tiptap/react';
 import tippy from 'tippy.js';
+import { UI_LAYER_INDEX } from '../../ui/layers';
 import { SlashList } from './SlashList';
 
 export const getSlashSuggestion = (
@@ -36,6 +37,7 @@ export const getSlashSuggestion = (
           interactive: true,
           trigger: 'manual',
           placement: 'bottom-start',
+          zIndex: UI_LAYER_INDEX.popover,
         });
       },
 

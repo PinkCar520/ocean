@@ -6,6 +6,7 @@ import {
 import { motion } from 'framer-motion';
 import { ChatMarkdown } from './ChatMarkdown';
 import { cn } from '../../lib/utils';
+import { OVERLAY_TITLE } from '../ui/overlay-styles';
 import { 
   parseReasoningToSteps, 
   getFriendlyToolName,
@@ -256,13 +257,14 @@ export const ChatMessage = React.memo(({
                                     <TooltipContent 
                                       sideOffset={8} 
                                       side="bottom" 
-                                      className="bg-card text-foreground border border-border rounded-xl px-4 py-3 shadow-[0_10px_30px_rgba(0,0,0,0.1)] max-w-[280px] z-50 cursor-pointer hover:bg-muted transition-colors pointer-events-auto"
+                                      variant="detail"
+                                      className="max-w-[280px] cursor-pointer hover:bg-muted transition-colors pointer-events-auto"
                                     >
-                                      <div className="font-bold mb-1.5 flex items-center gap-2">
-                                        <Sparkles className="w-3.5 h-3.5 text-[#2b7fff]" />
+                                      <div className={cn(OVERLAY_TITLE, "mb-1.5 flex items-center gap-2")}>
+                                        <Sparkles className="size-4 text-[#2b7fff]" />
                                         /{resolvedSkill.name}
                                       </div>
-                                      <div className="text-[12px] text-muted-foreground leading-relaxed font-normal">{resolvedSkill.description}</div>
+                                      <div className="text-xs text-muted-foreground leading-relaxed font-normal">{resolvedSkill.description}</div>
                                     </TooltipContent>
                                   </Tooltip>
                             </React.Fragment>

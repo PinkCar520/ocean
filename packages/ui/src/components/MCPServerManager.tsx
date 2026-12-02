@@ -5,6 +5,13 @@ import {
   Activity, RefreshCw, Globe, Terminal, Save, X, ChevronDown
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { CARD_SURFACE } from './ui/overlay-styles';
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from './ui/select';
+import { CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL } from './ui/overlay-styles';
+import { UI_LAYER } from './ui/layers';
 import { useTranslation } from 'react-i18next';
 import { api } from '../lib/api-client';
 
@@ -48,26 +55,26 @@ const STATUS_CONFIG: Record<string, { icon: React.ReactNode; label: string; colo
   online: {
     icon: <CheckCircle2 className="w-4 h-4" />,
     label: 'Online',
-    color: 'text-green-600',
-    bg: 'bg-green-50',
+    color: 'text-emerald-700 dark:text-emerald-400',
+    bg: 'bg-emerald-500/10',
   },
   offline: {
     icon: <XCircle className="w-4 h-4" />,
     label: 'Offline',
-    color: 'text-red-500',
-    bg: 'bg-red-50',
+    color: 'text-destructive',
+    bg: 'bg-destructive/10',
   },
   degraded: {
     icon: <AlertCircle className="w-4 h-4" />,
     label: 'Degraded',
-    color: 'text-amber-500',
-    bg: 'bg-amber-50',
+    color: 'text-amber-700 dark:text-amber-400',
+    bg: 'bg-amber-500/10',
   },
   unknown: {
     icon: <Activity className="w-4 h-4" />,
     label: 'Unknown',
-    color: 'text-gray-400',
-    bg: 'bg-gray-50',
+    color: 'text-muted-foreground',
+    bg: 'bg-muted',
   },
 };
 
@@ -243,16 +250,16 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
 
   const transportIcon = (transport: string) => {
     switch (transport) {
-      case 'stdio': return <Terminal className="w-3.5 h-3.5" />;
-      case 'sse': return <Globe className="w-3.5 h-3.5" />;
-      default: return <Server className="w-3.5 h-3.5" />;
+      case 'stdio': return <Terminal className="size-4" />;
+      case 'sse': return <Globe className="size-4" />;
+      default: return <Server className="size-4" />;
     }
   };
 
   if (loading) {
     return (
       <div className={cn("flex-1 overflow-y-auto bg-background", !hideHeader && "p-10")}>
-        <div className="max-w-5xl mx-auto space-y-4">
+        <div className="max-w-[1400px] mx-auto space-y-4">
           {Array.from({ length: 3 }).map((_, i) => (
             <div key={i} className="p-6 rounded-2xl bg-muted animate-pulse h-24" />
           ))}
@@ -263,22 +270,22 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
 
   return (
     <div className={cn("flex-1 overflow-y-auto bg-background", !hideHeader && "p-10")}>
-      <div className="max-w-5xl mx-auto">
+      <div className="max-w-[1400px] mx-auto">
         {/* Header */}
         {!hideHeader && (
-          <div className="flex items-center justify-between mb-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
             <div>
-              <h2 className="font-display text-3xl font-extrabold text-foreground">
-                MCP Server <span className="text-primary">Management</span>
+              <h2 className="text-2xl font-medium tracking-tight text-foreground">
+                MCP Server Management
               </h2>
-              <p className="text-muted-foreground mt-1">
+              <p className="text-sm text-muted-foreground mt-1">
                 Manage and monitor your MCP server connections
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={handleCheckAllHealth}
-                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-card border border-border text-sm font-medium text-muted-foreground hover:text-foreground hover:border-primary/30 transition-all"
+                className="inline-flex h-9 items-center gap-2 px-3 rounded-lg bg-card border border-border text-sm font-medium text-foreground hover:bg-muted transition-colors"
               >
                 <motion.div
                   key={spinKey}
@@ -292,7 +299,7 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
               </button>
               <button
                 onClick={handleSyncFromConfig}
-                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-card border border-border text-sm font-medium text-muted-foreground hover:text-foreground hover:border-primary/30 transition-all"
+                className="inline-flex h-9 items-center gap-2 px-3 rounded-lg bg-card border border-border text-sm font-medium text-foreground hover:bg-muted transition-colors"
               >
                 <motion.div
                   key={syncSpinKey}
@@ -306,14 +313,14 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
               </button>
               <button
                 onClick={handleNew}
-                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-white text-sm font-bold hover:bg-[#d44f0e] transition-all shadow-sm"
+                className="inline-flex h-9 items-center gap-2 px-3 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
               >
                 <Plus className="w-4 h-4" />
                 Add Server
               </button>
               <button
                 onClick={() => setShowImportModal(true)}
-                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-card border border-border text-sm font-medium text-muted-foreground hover:text-foreground hover:border-primary/30 transition-all"
+                className="inline-flex h-9 items-center gap-2 px-3 rounded-lg bg-card border border-border text-sm font-medium text-foreground hover:bg-muted transition-colors"
               >
                 <Globe className="w-4 h-4" />
                 Import Skill
@@ -323,19 +330,19 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
         )}
 
         {hideHeader && (
-          <div className="flex items-center justify-end gap-2 mb-6">
+          <div className="flex flex-wrap items-center justify-end gap-2 mb-5">
             <button
               onClick={handleCheckAllHealth}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-card border border-border text-xs font-bold text-muted-foreground hover:text-foreground transition-all"
+              className="inline-flex h-9 items-center gap-2 px-3 rounded-lg bg-card border border-border text-sm font-medium text-foreground hover:bg-muted transition-colors"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
+              <RefreshCw className="size-4" />
               Check All
             </button>
             <button
               onClick={handleNew}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-[#d44f0e] transition-all shadow-sm"
+              className="inline-flex h-9 items-center gap-2 px-3 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="size-4" />
               Add Server
             </button>
           </div>
@@ -354,26 +361,26 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -10 }}
                   className={cn(
-                    "p-5 rounded-2xl border transition-all",
+                    CARD_SURFACE, "p-4 transition-colors",
                     server.enabled
-                      ? "bg-card border-border/60 hover:shadow-md"
-                      : "bg-muted/60 border-transparent opacity-60"
+                      ? "hover:border-muted-foreground/30"
+                      : "bg-muted/40"
                   )}
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-4">
-                      <div className={cn("p-2.5 rounded-xl", statusCfg.bg, statusCfg.color)}>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg", statusCfg.bg, statusCfg.color)}>
                         {statusCfg.icon}
                       </div>
                       <div>
-                        <h3 className="font-display font-bold text-foreground">{server.name}</h3>
-                        <div className="flex items-center gap-3 mt-1">
+                        <h3 className="text-base font-medium text-foreground">{server.name}</h3>
+                        <div className="flex flex-wrap items-center gap-2 mt-1">
                           <span className="text-xs text-muted-foreground flex items-center gap-1">
                             {transportIcon(server.transport)}
                             {server.transport}
                           </span>
                           {server.category && (
-                            <span className="text-xs text-muted-foreground/80 uppercase tracking-wider font-bold">
+                            <span className="text-xs text-muted-foreground">
                               {CATEGORY_LABELS[server.category] || server.category}
                             </span>
                           )}
@@ -386,14 +393,18 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
                       {/* Status badge */}
-                      <span className={cn("inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold", statusCfg.bg, statusCfg.color)}>
+                      <span className={cn("inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium", statusCfg.bg, statusCfg.color)}>
                         {statusCfg.label}
                       </span>
 
                       {/* Enabled toggle */}
                       <button
+                        type="button"
+                        role="switch"
+                        aria-label={`${server.name}: Enabled`}
+                        aria-checked={server.enabled}
                         onClick={() => handleToggleEnabled(server.id, !server.enabled)}
                         className={cn(
                           "relative w-10 h-5 rounded-full transition-colors",
@@ -408,14 +419,16 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
 
                       {/* Actions */}
                       <button
+                        aria-label={`Edit ${server.name}`}
                         onClick={() => handleEdit(server)}
-                        className="p-1.5 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                        className="inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
                       <button
+                        aria-label={`Delete ${server.name}`}
                         onClick={() => handleDelete(server.id)}
-                        className="p-1.5 rounded-lg text-muted-foreground hover:bg-[#FEF2F2] hover:text-[#EF4444] transition-colors"
+                        className="inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -423,10 +436,10 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                   </div>
 
                   {server.description && (
-                    <p className="text-sm text-muted-foreground mt-3 ml-[52px]">{server.description}</p>
+                    <p className="text-sm text-muted-foreground mt-3 ml-12">{server.description}</p>
                   )}
                   {server.lastCheck && (
-                    <p className="text-xs text-muted-foreground/80 mt-1 ml-[52px]">
+                    <p className="text-xs text-muted-foreground/80 mt-1 ml-12">
                       Last checked: {new Date(server.lastCheck).toLocaleString()}
                     </p>
                   )}
@@ -445,36 +458,21 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
         </div>
 
         {/* Form Modal */}
-        <AnimatePresence>
-          {showForm && (
-            <>
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setShowForm(false)}
-                className="fixed inset-0 bg-black/30 backdrop-blur-sm z-40"
-              />
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95, y: 20 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, y: 20 }}
-                className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none"
-              >
-                <div className="bg-card rounded-3xl shadow-2xl w-full max-w-lg pointer-events-auto max-h-[90vh] overflow-y-auto">
-                  <div className="p-6 border-b border-border">
-                    <h3 className="font-display font-bold text-xl text-foreground">
+        <Dialog open={showForm} onOpenChange={setShowForm}>
+          <DialogContent className="max-w-lg max-w-[calc(100%_-_2rem)] sm:max-w-lg max-h-[90vh] overflow-y-auto" aria-describedby={undefined}>
+                  <DialogHeader className="pr-8 text-left border-b border-border pb-3">
+                    <DialogTitle>
                       {editingId ? 'Edit MCP Server' : 'Add MCP Server'}
-                    </h3>
-                  </div>
+                    </DialogTitle>
+                  </DialogHeader>
 
-                  <div className="p-6 space-y-4">
+                  <div className="space-y-4">
                     <div>
                       <label className="block text-sm font-medium text-foreground mb-1">Name *</label>
-                      <input
+                      <Input
                         value={formData.name}
                         onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-border text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
+                        className="h-10 rounded-xl text-sm"
                         placeholder="e.g., ZenTao Bug Management"
                       />
                     </div>
@@ -484,7 +482,7 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                       <textarea
                         value={formData.description}
                         onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-border text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none resize-none"
+                        className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm focus-visible:ring-1 focus-visible:ring-ring outline-none resize-y"
                         rows={2}
                         placeholder="Server description..."
                       />
@@ -493,36 +491,34 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                     <div className="grid grid-cols-2 gap-4">
                       <div>
                         <label className="block text-sm font-medium text-foreground mb-1">Category</label>
-                        <select
-                          value={formData.category}
-                          onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                          className="w-full px-3 py-2 rounded-xl border border-border text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none bg-card"
-                        >
+                        <Select value={formData.category} onValueChange={value => setFormData({ ...formData, category: value })}>
+                          <SelectTrigger aria-label="Category"><SelectValue /></SelectTrigger>
+                          <SelectContent align="start">
                           {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
-                            <option key={key} value={key}>{label}</option>
+                            <SelectItem key={key} value={key}>{label}</SelectItem>
                           ))}
-                        </select>
+                        </SelectContent>
+                        </Select>
                       </div>
                       <div>
                         <label className="block text-sm font-medium text-foreground mb-1">Transport</label>
-                        <select
-                          value={formData.transport}
-                          onChange={(e) => setFormData({ ...formData, transport: e.target.value })}
-                          className="w-full px-3 py-2 rounded-xl border border-border text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none bg-card"
-                        >
-                          <option value="stdio">stdio</option>
-                          <option value="sse">sse</option>
-                          <option value="http">http</option>
-                        </select>
+                        <Select value={formData.transport} onValueChange={value => setFormData({ ...formData, transport: value })}>
+                          <SelectTrigger aria-label="Transport"><SelectValue /></SelectTrigger>
+                          <SelectContent align="start">
+                          <SelectItem value="stdio">stdio</SelectItem>
+                          <SelectItem value="sse">sse</SelectItem>
+                          <SelectItem value="http">http</SelectItem>
+                        </SelectContent>
+                        </Select>
                       </div>
                     </div>
 
                     <div>
                       <label className="block text-sm font-medium text-foreground mb-1">Command</label>
-                      <input
+                      <Input
                         value={formData.command}
                         onChange={(e) => setFormData({ ...formData, command: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-border text-sm font-mono focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
+                        className="h-10 rounded-xl font-mono text-sm"
                         placeholder="node"
                       />
                     </div>
@@ -532,7 +528,7 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                       <textarea
                         value={formData.args}
                         onChange={(e) => setFormData({ ...formData, args: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-border text-sm font-mono focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none resize-none"
+                        className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm font-mono focus-visible:ring-1 focus-visible:ring-ring outline-none resize-y"
                         rows={2}
                         placeholder='["../../../agents/mcp/mcp-zentao/dist/server.js"]'
                       />
@@ -543,72 +539,54 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                       <textarea
                         value={formData.env}
                         onChange={(e) => setFormData({ ...formData, env: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-border text-sm font-mono focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none resize-none"
+                        className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm font-mono focus-visible:ring-1 focus-visible:ring-ring outline-none resize-y"
                         rows={3}
                         placeholder='{"ZENTAO_BASE_URL": "${ZENTAO_BASE_URL}"}'
                       />
                     </div>
                   </div>
 
-                  <div className="p-6 border-t border-border flex justify-end gap-3">
+                  <DialogFooter className={cn(CONFIRM_DIALOG_FOOTER, "border-t border-border pt-3")}>
                     <button
                       onClick={() => setShowForm(false)}
-                      className="px-6 py-2 rounded-xl border border-border text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
+                      className={CONFIRM_CANCEL}
                     >
                       Cancel
                     </button>
-                    <button
+                    <Button
+                      type="button"
                       onClick={handleSave}
-                      className="flex items-center gap-2 px-6 py-2 rounded-xl bg-primary text-white text-sm font-bold hover:bg-[#d44f0e] transition-all"
+                      className="shadow-none"
                     >
                       <Save className="w-4 h-4" />
                       {editingId ? 'Update' : 'Create'}
-                    </button>
-                  </div>
-                </div>
-              </motion.div>
-            </>
-          )}
-        </AnimatePresence>
+                    </Button>
+                  </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* Import Skill Modal */}
-        <AnimatePresence>
-          {showImportModal && (
-            <>
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setShowImportModal(false)}
-                className="fixed inset-0 bg-black/30 backdrop-blur-sm z-40"
-              />
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95, y: 20 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, y: 20 }}
-                className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none"
-              >
-                <div className="bg-card rounded-3xl shadow-2xl w-full max-w-md pointer-events-auto">
-                  <div className="p-6 border-b border-border">
-                    <h3 className="font-display font-bold text-xl text-foreground">
+        <Dialog open={showImportModal} onOpenChange={setShowImportModal}>
+          <DialogContent className="max-w-md max-w-[calc(100%_-_2rem)] sm:max-w-md max-h-[90vh] overflow-y-auto">
+                  <DialogHeader className="pr-8 text-left border-b border-border pb-3">
+                    <DialogTitle>
                       Import Skill
-                    </h3>
-                    <p className="text-sm text-muted-foreground mt-1">Import skills from external sources</p>
-                  </div>
+                    </DialogTitle>
+                    <DialogDescription>Import skills from external sources</DialogDescription>
+                  </DialogHeader>
 
-                  <div className="p-6 space-y-4">
+                  <div className="space-y-4">
                     <div>
                       <label className="block text-sm font-medium text-foreground mb-1">Source</label>
-                      <select
-                        value={importSource}
-                        onChange={(e) => setImportSource(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-border text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none bg-card"
-                      >
-                        <option value="openclaw-hub">OpenClaw Hub</option>
-                        <option value="claude-code">Claude Code Skill</option>
-                        <option value="git">Git Repository</option>
-                        <option value="local">Local File</option>
-                      </select>
+                      <Select value={importSource} onValueChange={value => setImportSource(value)}>
+                          <SelectTrigger aria-label="Source"><SelectValue /></SelectTrigger>
+                          <SelectContent align="start">
+                        <SelectItem value="openclaw-hub">OpenClaw Hub</SelectItem>
+                        <SelectItem value="claude-code">Claude Code Skill</SelectItem>
+                        <SelectItem value="git">Git Repository</SelectItem>
+                        <SelectItem value="local">Local File</SelectItem>
+                      </SelectContent>
+                        </Select>
                     </div>
 
                     <div>
@@ -619,41 +597,39 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
                         <textarea
                           value={importUrl}
                           onChange={(e) => setImportUrl(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-border text-sm font-mono focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none resize-none"
+                          className="w-full px-3 py-2 rounded-xl border border-border bg-card text-sm font-mono focus-visible:ring-1 focus-visible:ring-ring outline-none resize-y"
                           rows={4}
                           placeholder='---&#10;name: my-skill&#10;description: "My custom skill"&#10;---&#10;&#10;# Instructions...'
                         />
                       ) : (
-                        <input
+                        <Input
                           value={importUrl}
                           onChange={(e) => setImportUrl(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-border text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
+                          className="text-sm"
                           placeholder={importSource === 'openclaw-hub' ? 'e.g., fix-bug' : importSource === 'git' ? 'https://github.com/user/skill-repo' : '/path/to/skill'}
                         />
                       )}
                     </div>
                   </div>
 
-                  <div className="p-6 border-t border-border flex justify-end gap-3">
+                  <DialogFooter className={cn(CONFIRM_DIALOG_FOOTER, "border-t border-border pt-3")}>
                     <button
                       onClick={() => setShowImportModal(false)}
-                      className="px-6 py-2 rounded-xl border border-border text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
+                      className={CONFIRM_CANCEL}
                     >
                       Cancel
                     </button>
-                    <button
+                    <Button
+                      type="button"
                       onClick={handleImportSkill}
-                      className="flex items-center gap-2 px-6 py-2 rounded-xl bg-primary text-white text-sm font-bold hover:bg-[#d44f0e] transition-all"
+                      className="shadow-none"
                     >
                       <Globe className="w-4 h-4" />
                       Import
-                    </button>
-                  </div>
-                </div>
-              </motion.div>
-            </>
-          )}
-        </AnimatePresence>
+                    </Button>
+                  </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* Toast Notification */}
         <AnimatePresence>
@@ -663,16 +639,17 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -20, scale: 0.95 }}
               className={cn(
-                "fixed top-6 right-6 z-[100] px-5 py-3 rounded-2xl shadow-lg flex items-center gap-3 text-sm font-medium",
+                UI_LAYER.toast,
+                "fixed top-6 right-6 px-3 py-2 rounded-xl bg-card border border-border shadow-[0_4px_24px_rgba(0,0,0,0.06)] flex items-center gap-2 text-[13px] font-medium",
                 toast.type === 'success'
-                  ? "bg-green-50 text-green-700 border border-green-200"
-                  : "bg-red-50 text-red-700 border border-red-200"
+                  ? "text-foreground"
+                  : "text-destructive"
               )}
             >
               {toast.type === 'success' ? (
-                <CheckCircle2 className="w-5 h-5 text-green-500 shrink-0" />
+                <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               ) : (
-                <XCircle className="w-5 h-5 text-red-500 shrink-0" />
+                <XCircle className="size-4 text-destructive shrink-0" />
               )}
               {toast.message}
             </motion.div>

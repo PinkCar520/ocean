@@ -8,6 +8,10 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/utils';
+import { CARD_SURFACE } from './ui/overlay-styles';
+import { Card } from './ui/card';
+
+const MotionCard = motion.create(Card);
 
 type Persona = 'manager' | 'product' | 'developer' | 'qa';
 
@@ -46,15 +50,15 @@ export function Dashboard() {
   const currentStats = personaStats[activePersona];
 
   return (
-    <div className="p-8 space-y-10 overflow-y-auto h-full bg-[#F9FAFB]/50">
+    <div className="p-8 space-y-10 overflow-y-auto h-full bg-muted">
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-6">
         <div className="flex flex-col gap-1">
-          <h2 className="text-2xl font-bold text-slate-900 tracking-tight">{t('nav.dashboard')}</h2>
-          <p className="text-sm text-slate-500">{t('dashboard.desc')}</p>
+          <h2 className="text-2xl font-bold text-foreground tracking-tight">{t('nav.dashboard')}</h2>
+          <p className="text-sm text-muted-foreground">{t('dashboard.desc')}</p>
         </div>
 
         {/* 2. 职位切换器 (Persona Switcher) */}
-        <div className="flex p-1 bg-slate-200/50 rounded-2xl border border-slate-200 w-fit">
+        <div className="flex p-1 bg-muted rounded-2xl border border-border w-fit">
           {[
             { id: 'manager', label: 'Manager', icon: Briefcase },
             { id: 'product', label: 'Product', icon: Target },
@@ -67,8 +71,8 @@ export function Dashboard() {
               className={cn(
                 "flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all",
                 activePersona === persona.id 
-                  ? "bg-card text-blue-600 border border-slate-200 shadow-sm" 
-                  : "text-slate-500 hover:text-slate-700"
+                  ? "bg-card text-foreground border border-border shadow-sm" 
+                  : "text-muted-foreground hover:text-foreground"
               )}
             >
               <persona.icon className="w-3.5 h-3.5" />
@@ -82,13 +86,13 @@ export function Dashboard() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <AnimatePresence mode="wait">
           {currentStats.map((stat, i) => (
-            <motion.div
+            <MotionCard
               key={`${activePersona}-${stat.label}`}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
               transition={{ delay: i * 0.05 }}
-              className="bg-card p-6 rounded-3xl border border-slate-200"
+              className="p-6"
             >
               <div className="flex items-center justify-between mb-4">
                 <div className={cn("p-2.5 rounded-2xl", stat.bg)}>
@@ -97,23 +101,23 @@ export function Dashboard() {
                 <span className={cn(
                   "text-[10px] font-bold px-2 py-0.5 rounded-full border",
                   stat.change.startsWith('+') ? "bg-emerald-50 text-emerald-600 border-emerald-100" : 
-                  stat.change.startsWith('-') ? "bg-rose-50 text-rose-600 border-rose-100" : "bg-slate-50 text-slate-500 border-slate-200"
+                  stat.change.startsWith('-') ? "bg-rose-50 text-rose-600 border-rose-100" : "bg-muted text-muted-foreground border-border"
                 )}>
                   {stat.change}
                 </span>
               </div>
-              <div className="text-2xl font-bold text-slate-900 tracking-tight">{stat.value}</div>
-              <div className="text-[10px] font-bold text-slate-400 mt-1 uppercase tracking-wider">{stat.label}</div>
-            </motion.div>
+              <div className="text-2xl font-bold text-foreground tracking-tight">{stat.value}</div>
+              <div className="text-[10px] font-bold text-muted-foreground mt-1 uppercase tracking-wider">{stat.label}</div>
+            </MotionCard>
           ))}
         </AnimatePresence>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
         {/* 动态内容区 (根据职位展示不同的大卡片) */}
-        <div className="xl:col-span-2 bg-card rounded-[32px] border border-slate-200 p-8 min-h-[400px]">
+        <div className={cn(CARD_SURFACE, "xl:col-span-2 p-8 min-h-[400px]")}>
           <div className="flex items-center justify-between mb-8">
-            <h3 className="text-sm font-bold text-slate-800 uppercase tracking-widest flex items-center gap-2">
+            <h3 className="text-sm font-bold text-foreground uppercase tracking-widest flex items-center gap-2">
                <BarChart3 className="w-4 h-4 text-blue-500" />
                {activePersona === 'manager' ? 'Delivery Timeline' : 
                 activePersona === 'product' ? 'Requirement Heatmap' : 
@@ -136,7 +140,7 @@ export function Dashboard() {
                   </motion.div>
                 ))}
              </div>
-             <p className="text-xs text-slate-400 mt-6 font-medium">
+             <p className="text-xs text-muted-foreground mt-6 font-medium">
                {activePersona === 'manager' ? 'Cumulative project deliverables over time' : 
                 activePersona === 'product' ? 'Feature priority and stakeholder interest' : 
                 activePersona === 'qa' ? 'Stability trend across active builds' : t('dashboard.chart_desc')}
@@ -145,20 +149,20 @@ export function Dashboard() {
         </div>
 
         {/* 右侧小面板 */}
-        <div className="bg-card rounded-[32px] border border-slate-200 p-8">
-          <h3 className="text-sm font-bold text-slate-800 uppercase tracking-widest mb-8 flex items-center gap-2">
+        <div className={cn(CARD_SURFACE, "p-8")}>
+          <h3 className="text-sm font-bold text-foreground uppercase tracking-widest mb-8 flex items-center gap-2">
              {activePersona === 'manager' ? <Users className="w-4 h-4 text-indigo-500" /> : <Terminal className="w-4 h-4 text-emerald-500" />}
              {activePersona === 'manager' ? 'Team Distribution' : t('dashboard.nodes')}
           </h3>
           <div className="space-y-6">
             {activePersona === 'manager' ? (
               ['Frontend Team', 'Backend Team', 'Cloud Infra'].map(team => (
-                <div key={team} className="p-4 rounded-2xl bg-slate-50 border border-slate-100">
+                <div key={team} className="p-4 rounded-2xl bg-muted border border-border">
                   <div className="flex justify-between items-center mb-2">
-                    <span className="text-xs font-bold text-slate-700">{team}</span>
+                    <span className="text-xs font-bold text-foreground">{team}</span>
                     <span className="text-[10px] font-mono text-blue-600">85% Utilization</span>
                   </div>
-                  <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                  <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden">
                     <div className="h-full bg-blue-500 w-[85%]" />
                   </div>
                 </div>
@@ -169,22 +173,22 @@ export function Dashboard() {
                 { name: 'BlueDragon', status: 'Standby', load: '2%', color: 'bg-blue-400' },
                 { name: 'RedHawk', status: 'Offline', load: '0%', color: 'bg-slate-300' }
               ].map(node => (
-                <div key={node.name} className="flex flex-col gap-3 p-4 rounded-2xl bg-slate-50 border border-slate-100 transition-all hover:bg-card hover:border-blue-200">
+                <div key={node.name} className="flex flex-col gap-3 p-4 rounded-2xl bg-muted border border-border transition-all hover:bg-card hover:border-blue-200">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <div className={cn("w-2 h-2 rounded-full", node.color)} />
-                      <span className="text-sm font-bold text-slate-700">{node.name}</span>
+                      <span className="text-sm font-bold text-foreground">{node.name}</span>
                     </div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-tight">{node.status}</span>
+                    <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-tight">{node.status}</span>
                   </div>
-                  <div className="w-full h-1 bg-slate-200 rounded-full overflow-hidden">
+                  <div className="w-full h-1 bg-muted rounded-full overflow-hidden">
                     <div className={cn("h-full", node.color)} style={{ width: node.load }} />
                   </div>
                 </div>
               ))
             )}
           </div>
-          <button className="w-full mt-8 py-3 rounded-xl border border-slate-200 text-[11px] font-bold uppercase tracking-widest text-slate-400 hover:bg-slate-50 transition-colors">
+          <button className="w-full mt-8 py-3 rounded-xl border border-border text-[11px] font-bold uppercase tracking-widest text-muted-foreground hover:bg-muted transition-colors">
             {activePersona === 'manager' ? 'Export Report' : t('dashboard.manage_nodes')}
           </button>
         </div>

@@ -152,14 +152,16 @@
           "scripts/engineering/ui-primitive-audit.mjs",
           "scripts/engineering/ui-primitive-audit.test.mjs",
           "packages/ui/src/components/ui/primitive-identity.spec.tsx",
-          "packages/ui/src/components/button.tsx",
-          "packages/ui/src/components/input.tsx",
-          "packages/ui/src/components/ui/dialog-implementation.tsx",
-          "packages/ui/src/components/ui/dropdown-menu-implementation.tsx"
+          "packages/ui/src/components/ui/button.tsx",
+          "packages/ui/src/components/ui/input.tsx",
+          "packages/ui/src/components/ui/dialog.tsx",
+          "packages/ui/src/components/ui/dropdown-menu.tsx",
+          "packages/ui/src/components/ui/overlay-styles.ts",
+          "packages/ui/src/components/ui/overlay-styles.spec.tsx"
         ],
         "remaining": [
-          "Verify preserved visual profiles in Web and Desktop; migrate internal callers to canonical API without changing defaults",
-          "Public compatibility exports retained until explicit API migration",
+          "Verify canonical visual defaults and interactions in Web and Desktop",
+          "Verify zero unresolved references to removed primitive compatibility entry points",
           "Independent acceptance"
         ]
       },

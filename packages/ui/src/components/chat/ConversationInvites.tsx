@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronDown, Globe, Link, Lock, UserMinus, UserRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api, type ApiError } from '../../lib/api-client';
-import { CHAT_OVERLAY_ROW } from '../ui/dropdown-menu';
+import { CHAT_OVERLAY_ROW } from '../ui/overlay-styles';
 
 export type ShareOwner = { name?: string | null; email?: string | null; avatar?: string | null };
 

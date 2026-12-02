@@ -10,7 +10,8 @@ import {
 import { Command } from 'cmdk';
 import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '../../lib/utils';
-import { UI_LAYER } from '../ui/layers';
+import { PopoverSurface } from '../ui/popover';
+import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
 
 import { ApprovalCenter, PERMISSION_TIERS } from '../ApprovalCenter';
 import { beautifyModelName } from '../../lib/chat-utils';
@@ -40,8 +41,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
   DropdownMenuPortal,
-  CHAT_OVERLAY_SURFACE,
-  CHAT_OVERLAY_ROW,
 } from '../ui/dropdown-menu';
 import {
   Tooltip,
@@ -50,7 +49,7 @@ import {
   TooltipProvider
 } from '../ui/tooltip';
 
-const CHAT_OVERLAY_COMMAND_ROW = "flex min-h-9 cursor-pointer items-center gap-2.5 px-2.5 py-1.5 text-sm aria-selected:bg-muted";
+const CHAT_OVERLAY_COMMAND_ROW = "flex cursor-pointer items-center aria-selected:bg-muted";
 
 interface ChatInputProps {
   client?: typeof api;
@@ -437,9 +436,9 @@ export const ChatInput = React.memo(({
         )}
         {showWorkspaceFolder && (
           isWorkspacePickerOpen && (
-            <div
+            <PopoverSurface
               ref={workspacePickerRef}
-              className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE, "absolute bottom-full left-2 mb-2 w-64 max-w-[calc(100vw-2rem)] overflow-hidden border")}
+              className="absolute bottom-full left-2 mb-2 w-64 max-w-[calc(100vw_-_2rem)] overflow-hidden"
             >
               <Command label={t('chat.workspace_picker_title')}>
                 <div className="flex items-center gap-2.5 border-b border-border px-3">
@@ -473,7 +472,7 @@ export const ChatInput = React.memo(({
                               void selectWorkspacePath(path);
                               setIsWorkspacePickerOpen(false);
                             }}
-                            className={cn(CHAT_OVERLAY_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
+                            className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
                           >
                             <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
                             <span className={cn("min-w-0 flex-1 truncate", workspacePath === path && "font-medium")}>
@@ -492,7 +491,7 @@ export const ChatInput = React.memo(({
                       setIsWorkspacePickerOpen(false);
                       void handleSelectWorkspaceFolder();
                     }}
-                    className={cn(CHAT_OVERLAY_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
+                    className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
                   >
                     <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
                     <span className="flex-1">{t('chat.workspace_browse')}</span>
@@ -503,7 +502,7 @@ export const ChatInput = React.memo(({
                       void selectWorkspacePath(undefined);
                       setIsWorkspacePickerOpen(false);
                     }}
-                    className={cn(CHAT_OVERLAY_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
+                    className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
                   >
                     <CloseIcon className="size-4 shrink-0 text-muted-foreground" />
                     <span className="flex-1">{t('chat.workspace_none')}</span>
@@ -511,7 +510,7 @@ export const ChatInput = React.memo(({
                   </Command.Item>
                 </Command.List>
               </Command>
-            </div>
+            </PopoverSurface>
           )
         )}
 
@@ -591,7 +590,8 @@ export const ChatInput = React.memo(({
                     <TooltipContent
                       sideOffset={8}
                       side="top"
-                      className="bg-card text-foreground border border-border rounded-xl px-4 py-3 shadow-[0_10px_30px_rgba(0,0,0,0.1)] max-w-[280px] z-50 cursor-pointer hover:bg-muted transition-colors pointer-events-auto"
+                      variant="detail"
+                      className="max-w-[280px] cursor-pointer hover:bg-muted transition-colors pointer-events-auto"
                       onClick={() => {
                         if (selectedSkill.provider === 'ocean' && !['clear', 'prompt'].includes(selectedSkill.name)) {
                           localStorage.setItem('ocean_active_skill_name', selectedSkill.name);
@@ -599,7 +599,7 @@ export const ChatInput = React.memo(({
                         }
                       }}
                     >
-                      <div className="font-bold mb-1.5 flex items-center gap-2">
+                      <div className={cn(OVERLAY_TITLE, "mb-1.5 flex items-center gap-2")}>
                         {selectedSkill.icon ? (
                           <selectedSkill.icon className="w-3.5 h-3.5 text-[#2b7fff]" />
                         ) : (
@@ -607,7 +607,7 @@ export const ChatInput = React.memo(({
                         )}
                         /{selectedSkill.name}
                       </div>
-                      <div className="text-[12px] text-muted-foreground leading-relaxed font-normal">{selectedSkill.desc}</div>
+                      <div className="text-xs text-muted-foreground leading-relaxed font-normal">{selectedSkill.desc}</div>
                     </TooltipContent>
                   )}
                 </Tooltip>
@@ -672,7 +672,7 @@ export const ChatInput = React.memo(({
                     <Plus className="w-4 h-4 sm:w-5 sm:h-5" />
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" side="top" className="w-56 border-border shadow-[0_10px_30px_rgba(0,0,0,0.1)] rounded-xl p-1.5 backdrop-blur-xl bg-card/95 mb-2">
+                <DropdownMenuContent align="start" side="top" className="w-56 p-1 mb-2">
                   <DropdownMenuItem onClick={() => {
                     const input = document.createElement('input');
                     input.type = 'file';
@@ -681,19 +681,19 @@ export const ChatInput = React.memo(({
                       if (e.target.files) addFiles(Array.from(e.target.files as FileList));
                     };
                     input.click();
-                  }} className="flex items-center justify-between px-3 py-2 rounded-lg cursor-pointer hover:bg-muted mb-0.5">
+                  }} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
                     <div className="flex items-center gap-3">
                       <Paperclip className="w-4 h-4 text-muted-foreground" />
-                      <span className="text-[13px] font-medium text-foreground">Add files or photos</span>
+                      <span className="text-sm font-medium text-foreground">Add files or photos</span>
                     </div>
                   </DropdownMenuItem>
                   <DropdownMenuSub>
-                    <DropdownMenuSubTrigger className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-muted mb-0.5 data-[state=open]:bg-muted">
+                    <DropdownMenuSubTrigger className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5 data-[state=open]:bg-muted">
                       <FolderPlus className="w-4 h-4 text-muted-foreground shrink-0" />
-                      <span className="text-[13px] font-medium text-foreground flex-1">Add to project</span>
+                      <span className="text-sm font-medium text-foreground flex-1">Add to project</span>
                     </DropdownMenuSubTrigger>
                     <DropdownMenuPortal>
-                      <DropdownMenuSubContent sideOffset={8} className="w-56 border-border shadow-[0_10px_30px_rgba(0,0,0,0.1)] rounded-xl p-1.5 backdrop-blur-xl bg-card/95">
+                      <DropdownMenuSubContent sideOffset={8} className="w-56 p-1">
                         {projects.map(project => (
                           <DropdownMenuItem
                             key={project.id}
@@ -701,14 +701,14 @@ export const ChatInput = React.memo(({
                               setActiveProjectId(project.id);
                               globalToast(`Chat moved to ${project.name}`);
                             }}
-                            className="flex items-center justify-between px-3 py-2 rounded-lg cursor-pointer hover:bg-muted"
+                            className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer"
                           >
                             <div className="flex items-center gap-3 overflow-hidden flex-1">
                               <div className="w-8 h-8 rounded-lg bg-card border border-border flex items-center justify-center shrink-0">
                                 <Briefcase className="w-4 h-4 text-muted-foreground" />
                               </div>
                               <div className="flex flex-col overflow-hidden">
-                                <span className="text-[13px] font-bold text-foreground truncate">{project.name}</span>
+                                <span className="text-sm font-medium text-foreground truncate">{project.name}</span>
                                 <span className="text-[10px] text-muted-foreground/80 truncate">Local Project</span>
                               </div>
                             </div>
@@ -717,64 +717,64 @@ export const ChatInput = React.memo(({
                             )}
                           </DropdownMenuItem>
                         ))}
-                        {projects.length > 0 && <DropdownMenuSeparator className="bg-border/50 my-1" />}
-                        <DropdownMenuItem onClick={() => setIsProjectCreateModalOpen(true)} className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-muted">
+                        {projects.length > 0 && <DropdownMenuSeparator className="bg-border my-1" />}
+                        <DropdownMenuItem onClick={() => setIsProjectCreateModalOpen(true)} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer">
                           <Plus className="w-4 h-4 text-muted-foreground" />
-                          <span className="text-[13px] font-medium text-foreground">Start a new project</span>
+                          <span className="text-sm font-medium text-foreground">Start a new project</span>
                         </DropdownMenuItem>
                       </DropdownMenuSubContent>
                     </DropdownMenuPortal>
                   </DropdownMenuSub>
 
-                  <DropdownMenuSeparator className="bg-border/50 my-1" />
+                  <DropdownMenuSeparator className="bg-border my-1" />
 
                   <DropdownMenuSub>
-                    <DropdownMenuSubTrigger className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-muted mb-0.5 data-[state=open]:bg-muted">
+                    <DropdownMenuSubTrigger className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5 data-[state=open]:bg-muted">
                       <Wrench className="w-4 h-4 text-muted-foreground shrink-0" />
-                      <span className="text-[13px] font-medium text-foreground flex-1">Skills</span>
+                      <span className="text-sm font-medium text-foreground flex-1">Skills</span>
                     </DropdownMenuSubTrigger>
                     <DropdownMenuPortal>
-                      <DropdownMenuSubContent sideOffset={8} className="w-60 border-border shadow-[0_10px_30px_rgba(0,0,0,0.1)] rounded-xl p-1.5 backdrop-blur-xl bg-card/95">
+                      <DropdownMenuSubContent sideOffset={8} className="w-60 p-1">
                         {installedSkills.map(skill => (
                           <DropdownMenuItem
                             key={skill.id}
                             onClick={() => setSelectedSkill?.({ name: skill.name, provider: 'ocean', desc: skill.description, icon: Wrench })}
-                            className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-muted mb-0.5"
+                            className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5"
                           >
                             <FileText className="w-4 h-4 text-muted-foreground shrink-0" />
-                            <span className="text-[13px] font-medium text-foreground truncate">{skill.name}</span>
+                            <span className="text-sm font-medium text-foreground truncate">{skill.name}</span>
                           </DropdownMenuItem>
                         ))}
-                        {installedSkills.length > 0 && <DropdownMenuSeparator className="bg-border/50 my-1" />}
-                        <DropdownMenuItem onClick={() => onMainTabChange?.('library')} className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-muted mb-0.5">
+                        {installedSkills.length > 0 && <DropdownMenuSeparator className="bg-border my-1" />}
+                        <DropdownMenuItem onClick={() => onMainTabChange?.('library')} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer mb-0.5">
                           <Archive className="w-4 h-4 text-muted-foreground shrink-0" />
-                          <span className="text-[13px] font-medium text-foreground">Manage skills</span>
+                          <span className="text-sm font-medium text-foreground">Manage skills</span>
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => onMainTabChange?.('library')} className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-muted">
+                        <DropdownMenuItem onClick={() => onMainTabChange?.('library')} className="flex items-center gap-3 px-2.5 py-1.5 cursor-pointer">
                           <Plus className="w-4 h-4 text-muted-foreground shrink-0" />
-                          <span className="text-[13px] font-medium text-foreground">Add skill</span>
+                          <span className="text-sm font-medium text-foreground">Add skill</span>
                         </DropdownMenuItem>
                       </DropdownMenuSubContent>
                     </DropdownMenuPortal>
                   </DropdownMenuSub>
-                  <DropdownMenuItem disabled className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-not-allowed opacity-40 mb-0.5">
+                  <DropdownMenuItem disabled className="flex items-center gap-3 px-2.5 py-1.5 cursor-not-allowed opacity-40 mb-0.5">
                     <Puzzle className="w-4 h-4 text-muted-foreground" />
-                    <span className="text-[13px] font-medium text-foreground">Add plugins...</span>
+                    <span className="text-sm font-medium text-foreground">Add plugins...</span>
                   </DropdownMenuItem>
 
-                  <DropdownMenuSeparator className="bg-border/50 my-1" />
+                  <DropdownMenuSeparator className="bg-border my-1" />
 
-                  <DropdownMenuItem onClick={() => setIsSearchMode(!isSearchMode)} className="flex items-center justify-between px-3 py-2 rounded-lg cursor-pointer hover:bg-muted mb-0.5">
+                  <DropdownMenuItem onClick={() => setIsSearchMode(!isSearchMode)} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
                     <div className="flex items-center gap-3">
                       <Globe className="w-4 h-4 text-muted-foreground" />
-                      <span className="text-[13px] font-medium text-foreground">Web search</span>
+                      <span className="text-sm font-medium text-foreground">Web search</span>
                     </div>
                     {isSearchMode && <Check className="w-4 h-4 text-primary" />}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => setIsKnowledgeMode(!isKnowledgeMode)} className="flex items-center justify-between px-3 py-2 rounded-lg cursor-pointer hover:bg-muted mb-0.5">
+                  <DropdownMenuItem onClick={() => setIsKnowledgeMode(!isKnowledgeMode)} className="flex items-center justify-between px-2.5 py-1.5 cursor-pointer mb-0.5">
                     <div className="flex items-center gap-3">
                       <Database className="w-4 h-4 text-muted-foreground" />
-                      <span className="text-[13px] font-medium text-foreground">Knowledge base</span>
+                      <span className="text-sm font-medium text-foreground">Knowledge base</span>
                     </div>
                     {isKnowledgeMode && <Check className="w-4 h-4 text-primary" />}
                   </DropdownMenuItem>
@@ -824,7 +824,7 @@ export const ChatInput = React.memo(({
                   <ChevronDown className={cn("w-3 h-3 transition-transform shrink-0", isModelDropdownOpen ? "rotate-180" : "")} />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-60 border-border shadow-[0_10px_30px_rgba(0,0,0,0.1)] rounded-2xl p-1.5 backdrop-blur-xl bg-card/90">
+              <DropdownMenuContent align="start" className="w-60 border-border shadow-[0_10px_30px_rgba(0,0,0,0.1)] rounded-2xl p-1.5 backdrop-blur-xl bg-card/90 text-slate-950 dark:text-foreground">
                 <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">{t('chat.available_models')}</DropdownMenuLabel>
                 <DropdownMenuSeparator className="bg-border/40" />
                 <div className="max-h-[300px] overflow-y-auto no-scrollbar">
@@ -834,7 +834,7 @@ export const ChatInput = React.memo(({
                       <DropdownMenuItem key={m.id} onSelect={(event) => {
                         event.preventDefault();
                         setSelectedModelId(m.id);
-                      }} className="flex items-center justify-between gap-3 px-3 py-3 rounded-xl cursor-pointer transition-all mb-0.5 hover:bg-muted">
+                      }} className="flex items-center justify-between gap-3 min-h-0 px-3 py-3 rounded-xl cursor-pointer transition-all mb-0.5 hover:bg-muted focus:bg-muted">
                         <div className="flex flex-col">
                           <span className="text-[14px] font-bold text-foreground">{displayName}</span>
                           <span className="text-[11px] text-muted-foreground font-medium">{m.provider}</span>
@@ -853,7 +853,7 @@ export const ChatInput = React.memo(({
                     {(['default', 'low', 'high', 'max'] as const).map(effort => (
                       <DropdownMenuItem
                         key={effort}
-                        className="px-3"
+                        className="min-h-0 gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted"
                         onSelect={() => onReasoningEffortChange(effort === 'default' ? undefined : effort)}
                       >
                         {t(`chat.reasoning_effort_${effort}`)}

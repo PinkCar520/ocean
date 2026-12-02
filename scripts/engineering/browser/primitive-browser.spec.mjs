@@ -31,16 +31,47 @@ async function verify(page,testInfo){
  await email.fill('ocean@example.com');
  await expect(email).toHaveValue('ocean@example.com');
  await expect(email).toHaveCSS('height','36px');
- for(const profile of ['legacy','shared']){
+ for(const profile of ['canonical']){
   const trigger=page.getByRole('button',{name:'Open '+profile+' dialog'});
   await trigger.click();
   const dialog=page.getByRole('dialog',{name:profile+' dialog'});
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveCSS('z-index','400');
   await expect(dialog).toHaveCSS('position','fixed');
+  await expect(dialog).toHaveCSS('border-radius','16px');
+  await expect(dialog.getByRole('heading')).toHaveCSS('font-weight','500');
   await expect(dialog.getByRole('textbox')).toBeFocused();
   await dialog.getByRole('textbox').fill('edited');
   await expect(dialog.getByRole('textbox')).toHaveValue('edited');
+  const modelSelect = dialog.getByRole('combobox',{name:'Fixture model'});
+  await expect(modelSelect).toHaveCSS('height','40px');
+  await expect(modelSelect).toHaveText('Flash');
+  await modelSelect.click();
+  const options = page.getByRole('listbox');
+  await expect(options).toBeVisible();
+  await expect(options).toHaveCSS('z-index','450');
+  await expect(options).toHaveCSS('border-radius','16px');
+  await expect(options.getByRole('option',{name:'Flash'})).toHaveAttribute('data-state','checked');
+  await expect(options.getByRole('option',{name:'Unavailable'})).toHaveAttribute('data-disabled','');
+  await options.getByRole('option',{name:'Pro',exact:true}).click();
+  await expect(options).toBeHidden();
+  await expect(modelSelect).toHaveText('Pro');
+  await expect(dialog).toBeVisible();
+  await expect(modelSelect).toBeFocused();
+  await modelSelect.press('Enter');
+  await expect(options).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(options).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('textbox').fill('edited after select');
+  await expect(dialog.getByRole('textbox')).toHaveValue('edited after select');
+  await dialog.getByRole('button',{name:'Nested menu'}).click();
+  const nestedMenu = page.getByRole('menu');
+  await expect(nestedMenu).toBeVisible();
+  await expect(nestedMenu).toHaveCSS('z-index','450');
+  await nestedMenu.getByRole('menuitem',{name:'Nested choice'}).click();
+  await expect(nestedMenu).toBeHidden();
+  await expect(dialog).toBeVisible();
   await page.screenshot({path:testInfo.outputPath(profile+'-dialog.png'),animations:'disabled'});
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
@@ -51,9 +82,10 @@ async function verify(page,testInfo){
   const menu=page.getByRole('menu');
   await expect(menu).toBeVisible();
   await expect(menu).toHaveCSS('z-index','300');
+  await expect(menu).toHaveCSS('border-radius','16px');
   const item=menu.getByRole('menuitem',{name:'Select item'});
   await expect(item).toBeFocused();
-  await expect(item.locator('svg')).toHaveCSS('width',profile==='legacy'?'32px':'16px');
+  await expect(item.locator('svg')).toHaveCSS('width','16px');
   await expect(menu.getByRole('menuitem',{name:'Disabled item'})).toHaveAttribute('data-disabled','');
   await page.screenshot({path:testInfo.outputPath(profile+'-menu.png'),animations:'disabled'});
   await page.keyboard.press('Enter');
@@ -61,6 +93,91 @@ async function verify(page,testInfo){
   await expect(menu).toBeHidden();
   await expect(menuTrigger).toBeFocused();
  }
+ // Exercise the same canonical visual tokens in both host themes.
+ const originalDark = await page.evaluate(() => document.documentElement.classList.contains('dark'));
+ try {
+  for (const dark of [false, true]) {
+   await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark);
+   const cardColor = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.style.backgroundColor = 'hsl(var(--card))';
+    document.body.appendChild(probe);
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+   });
+   for (const id of ['canonical-card','canonical-popover']) {
+    const surface = page.getByTestId(id);
+    await expect(surface).toHaveCSS('background-color',cardColor);
+    await expect(surface).toHaveCSS('border-radius','16px');
+   }
+   await page.getByRole('button',{name:'Detail tooltip',exact:true}).hover();
+   await expect(page.getByTestId('detail-tooltip')).toHaveCSS('background-color',cardColor);
+   await expect(page.getByTestId('detail-tooltip')).toHaveCSS('border-radius','16px');
+   await page.getByRole('button',{name:'Open confirmation'}).click();
+   const confirm=page.getByRole('dialog',{name:'Delete fixture'});
+   await expect(confirm).toBeVisible();
+   await expect(confirm).toHaveCSS('background-color',cardColor);
+   await expect(confirm).toHaveCSS('border-radius','16px');
+   await expect(confirm.getByRole('heading')).toHaveCSS('font-weight','500');
+   await expect(confirm.getByRole('button',{name:'Cancel',exact:true})).toHaveCSS('height','36px');
+   await expect(confirm.getByRole('button',{name:'Delete',exact:true})).toHaveCSS('height','36px');
+   await page.screenshot({path:testInfo.outputPath((dark?'dark':'light')+'-confirmation.png'),animations:'disabled'});
+   await confirm.getByRole('button',{name:'Cancel',exact:true}).click();
+   await expect(confirm).toBeHidden();
+  }
+ } finally {
+  await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark),originalDark);
+ }
+ await expect(page.getByLabel('Confirmed deletions')).toHaveText('0');
+ await page.getByRole('button',{name:'Open confirmation'}).click();
+ await page.getByRole('dialog',{name:'Delete fixture'}).getByRole('button',{name:'Delete',exact:true}).click();
+ await expect(page.getByRole('dialog',{name:'Delete fixture'})).toBeHidden();
+ await expect(page.getByLabel('Confirmed deletions')).toHaveText('1');
+ // Regression: menu → modal, modal cancel/confirm, unmount during selection,
+ // and account popover dismissal must never leave document interaction locked.
+ const body = page.locator('body');
+ const outsideButton = page.getByRole('button',{name:'Increment',exact:true});
+ const assertPageInteractive = async () => {
+  await expect(body).not.toHaveCSS('pointer-events','none');
+  const before = Number(await page.getByLabel('Clicks').innerText());
+  await outsideButton.click();
+  await expect(page.getByLabel('Clicks')).toHaveText(String(before + 1));
+  await page.getByRole('textbox',{name:'Email'}).fill('restored@example.com');
+  await expect(page.getByRole('textbox',{name:'Email'})).toHaveValue('restored@example.com');
+ };
+ for(const action of ['Cancel','Delete','Escape']){
+  await page.getByRole('button',{name:'Open canonical menu'}).click();
+  await expect(body).not.toHaveCSS('pointer-events','none');
+  await page.getByRole('menuitem',{name:'Open deletion from menu'}).click();
+  const confirmation=page.getByRole('dialog',{name:'Delete fixture'});
+  await expect(confirmation).toBeVisible();
+  await expect(body).toHaveCSS('pointer-events','none');
+  if(action==='Escape') await page.keyboard.press('Escape');
+  else await confirmation.getByRole('button',{name:action,exact:true}).click();
+  await expect(confirmation).toBeHidden();
+  await assertPageInteractive();
+ }
+ await page.getByRole('button',{name:'Transient menu'}).click();
+ await page.getByRole('menuitem',{name:'Unmount menu'}).click();
+ await expect(page.getByRole('button',{name:'Transient menu'})).toHaveCount(0);
+ await assertPageInteractive();
+ await page.getByRole('button',{name:'Open account fixture'}).click();
+ await expect(page.getByText('Fixture Account',{exact:true})).toBeVisible();
+ const helpTrigger=page.getByRole('button',{name:/^(Help|帮助)$/});
+ await helpTrigger.hover();
+ const helpLink=page.locator('a[href="https://github.com/PinkCar520/ocean#readme"]');
+ const releasesLink=page.locator('a[href="https://github.com/PinkCar520/ocean/releases"]');
+ const issueLink=page.locator('a[href="https://github.com/PinkCar520/ocean/issues/new"]');
+ for(const link of [helpLink,releasesLink,issueLink]){
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute('target','_blank');
+ }
+ await helpLink.hover();
+ await expect(helpLink).toBeVisible();
+ await assertPageInteractive();
+ await expect(page.getByText('Fixture Account',{exact:true})).toBeHidden();
+ await assertPageInteractive();
  expect(errors).toEqual([]);
 }
 async function verifyRunInteractions(page,testInfo){

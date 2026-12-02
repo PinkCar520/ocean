@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import { Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSettings } from '../SettingsContext';
 
 export function InstructionsTab() {
   const { t } = useTranslation();
+  const instructionsId = useId();
   const { userProfile, updatePreferences } = useSettings();
   const [editedInstructions, setEditedInstructions] = useState('');
 
@@ -20,7 +21,7 @@ export function InstructionsTab() {
         <div className="bg-primary/10 p-2 rounded-lg text-primary">
           <Sparkles className="w-5 h-5" />
         </div>
-        <h3 className="text-xl font-bold tracking-tight text-foreground">{t('user_center.tabs.instructions', 'Custom Instructions')}</h3>
+        <h3 className="text-xl font-medium tracking-tight text-foreground">{t('user_center.tabs.instructions', 'Custom Instructions')}</h3>
       </div>
       
       <p className="text-muted-foreground text-sm leading-relaxed max-w-2xl">
@@ -29,15 +30,16 @@ export function InstructionsTab() {
 
       <div className="space-y-6">
         <div className="space-y-3">
-          <label className="block text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+          <label htmlFor={instructionsId} className="block text-sm font-medium text-foreground">
             {t('user_center.instructions.label', 'How should Ocean respond?')}
           </label>
-          <textarea 
+          <textarea
+            id={instructionsId}
             value={editedInstructions}
             onChange={(e) => setEditedInstructions(e.target.value)}
             onBlur={() => updatePreferences({ customInstructions: editedInstructions })}
             placeholder={t('user_center.instructions.placeholder', 'e.g. \"Answer professionally in Chinese. Focus on legal compliance and code quality. Use California law standards for IP discussions.\"')}
-            className="w-full h-48 p-5 bg-muted border border-transparent focus:bg-card focus:border-border/50 rounded-[24px] text-[14px] font-medium text-foreground outline-none transition-all resize-none leading-relaxed"
+            className="w-full min-h-48 p-3 bg-card border border-border rounded-xl text-sm font-normal text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring resize-y leading-relaxed"
           />
         </div>
       </div>

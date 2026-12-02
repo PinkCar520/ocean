@@ -8,7 +8,9 @@ import {
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
-import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW } from '../ui/dropdown-menu';
+import { CHAT_OVERLAY_HIGHLIGHT, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
 import { SettingsProvider, useSettings } from './SettingsContext';
 import type { SettingsDialogProps } from './types';
 import { GeneralTab } from './tabs/GeneralTab';
@@ -35,44 +37,48 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<Set
   return (
     <div className="relative flex h-full min-h-0 w-full overflow-hidden text-foreground">
         {/* Close Button */}
-        <button
+        <Button
+          variant="ghost"
+          size="icon"
           onClick={(e) => { e.stopPropagation(); onClose(); }}
           type="button"
           aria-label={t('common.close', 'Close')}
-          className={cn(CHAT_OVERLAY_ROW, "absolute top-4 right-4 p-2 text-muted-foreground hover:text-foreground z-10 cursor-pointer")}
+          className="absolute top-3 right-3 h-7 w-8 text-muted-foreground z-10 cursor-pointer"
         >
-          <X className="w-5 h-5" />
-        </button>
+          <X className="size-4" />
+        </Button>
 
         {/* Left Column: Navigation */}
         <div className="w-[280px] bg-muted/30 border-r border-border/50 flex flex-col h-full shrink-0">
           <div className="p-6 pb-2">
             <div className="relative mb-6">
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              <input
+              <Input
                 type="text"
-                placeholder="Search"
-                className="w-full bg-background border border-border/50 rounded-lg pl-9 pr-4 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all"
+                placeholder={t('user_center.common.search')}
+                aria-label={t('user_center.common.search')}
+                className="h-9 pl-9 pr-4 text-sm"
               />
             </div>
-            <h3 className="text-xs font-black uppercase tracking-widest text-muted-foreground mb-3 px-2">Settings</h3>
+            <h3 className="text-xs font-medium text-muted-foreground mb-3 px-2">{t('settings.settings')}</h3>
             <div className="flex flex-col space-y-1">
               {navigation.map(tab => (
                 <button 
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
+                  aria-current={activeTab === tab.id ? 'page' : undefined}
                   className={cn(
-                    "flex items-center justify-between px-3 py-3 rounded-xl text-left transition-all group text-sm",
+                    OVERLAY_MENU_ROW, "flex items-center justify-between rounded-xl text-left group transition-colors focus-visible:outline-2 focus-visible:outline-primary",
                     activeTab === tab.id 
-                      ? "bg-card text-primary shadow-[0_2px_8px_rgba(0,0,0,0.02)] border border-border/50 font-bold" 
-                      : "text-muted-foreground font-medium hover:bg-muted hover:text-foreground"
+                      ? cn(CHAT_OVERLAY_HIGHLIGHT, "text-foreground font-medium") 
+                      : "font-normal text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                   )}
                 >
                   <div className="flex items-center gap-3">
-                    <tab.icon className={cn("w-4 h-4", activeTab === tab.id ? "text-primary" : "text-muted-foreground group-hover:text-foreground")} />
+                    <tab.icon className={cn("w-4 h-4", activeTab === tab.id ? "text-foreground" : "text-muted-foreground group-hover:text-foreground")} />
                     {tab.label}
                   </div>
-                  <ChevronRight className={cn("w-4 h-4 transition-transform", activeTab === tab.id ? "translate-x-0" : "-translate-x-2 opacity-0 group-hover:opacity-100 group-hover:translate-x-0")} />
+                  <ChevronRight className={cn("w-4 h-4 transition-transform", activeTab === tab.id ? "translate-x-0" : "opacity-0")} />
                 </button>
               ))}
             </div>
@@ -111,14 +117,14 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<Set
                 initial={{ opacity: 0, y: -20 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -20 }}
-                className="absolute top-6 right-20 flex items-center gap-2 px-3 py-1.5 rounded-full bg-card shadow-md border border-border/50 text-xs font-bold text-foreground z-10"
+                className="absolute top-6 right-20 z-10 flex min-h-8 items-center gap-2 rounded-xl border border-border bg-card px-3 py-1.5 text-[13px] font-medium text-foreground shadow-[0_4px_24px_rgba(0,0,0,0.06)]"
               >
                 {saveStatus === 'saving' ? (
-                  <RefreshCw className="w-3 h-3 animate-spin text-muted-foreground" />
+                  <RefreshCw className="size-4 shrink-0 animate-spin text-muted-foreground" />
                 ) : saveStatus === 'error' ? (
-                  <X className="w-3 h-3 text-red-500" />
+                  <X className="size-4 shrink-0 text-destructive" />
                 ) : (
-                  <ShieldCheck className="w-3 h-3 text-green-500" />
+                  <ShieldCheck className="size-4 shrink-0 text-green-600 dark:text-green-400" />
                 )}
                 {saveStatus === 'saving' ? t('user_center.general.applying', 'Saving...') : saveStatus === 'error' ? t('user_center.general.error', 'Error') : t('user_center.general.saved', 'Saved')}
               </motion.div>
@@ -130,13 +136,15 @@ function SettingsLayout({ onClose, onConversationsCleared, onSignOut }: Pick<Set
 }
 
 export function SettingsDialog({ isOpen, onClose, token, onProfileUpdate, onConversationsCleared, onSignOut }: SettingsDialogProps) {
+  const { t } = useTranslation();
   return (
     <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent
         aria-describedby={undefined}
-        className={cn(CHAT_OVERLAY_SURFACE, "flex h-[800px] w-[1000px] max-w-[95vw] max-h-[95vh] sm:rounded-2xl p-0 gap-0 overflow-hidden [&>button]:hidden")}
+        showCloseButton={false}
+        className="flex h-[720px] w-[1000px] max-w-[95vw] max-h-[95vh] p-0 gap-0 overflow-hidden"
       >
-        <DialogTitle className="sr-only">{'Settings'}</DialogTitle>
+        <DialogTitle className="sr-only">{t('settings.settings')}</DialogTitle>
         <SettingsProvider token={token} onProfileUpdate={onProfileUpdate}>
           <SettingsLayout onSignOut={onSignOut} onClose={onClose} onConversationsCleared={onConversationsCleared} />
         </SettingsProvider>

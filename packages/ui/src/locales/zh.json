@@ -409,6 +409,9 @@
     "language": "语言",
     "settings": "设置",
     "help": "帮助",
+    "help_center": "帮助中心",
+    "release_notes": "版本说明",
+    "report_bug": "报告问题",
     "sign_out": "退出登录",
     "select_language": "选择语言",
     "free_version": "免费版"
@@ -422,6 +425,7 @@
       "new_this_week": "本周新增 {{count}} 个"
     },
     "filters": {
+      "all_skills": "全部",
       "all": "所有扩展",
       "pm": "项目管理",
       "cicd": "CI/CD 工具",
@@ -430,6 +434,15 @@
       "data_science": "数据科学"
     },
     "common": {
+      "apps": "应用",
+      "mcp_servers": "MCP 服务器",
+      "navigation": "资源库导航",
+      "skillset_desc": "查看、搜索和管理 Ocean 的代理技能。",
+      "mcp_desc": "配置和管理 MCP 连接器。",
+      "apps_desc": "探索智能应用。",
+      "search_skills": "搜索技能...",
+      "no_results": "未找到技能",
+      "discover": "发现",
       "install": "安装",
       "mcp_connector": "MCP 连接器",
       "skillset": "技能集",
@@ -477,6 +490,7 @@
       "internal": "内部"
     },
     "actions": {
+      "loading": "处理中...",
       "installing": "正在安装...",
       "uninstalling": "正在卸载...",
       "installed": "已安装"
@@ -525,11 +539,14 @@
     "general": {
       "title": "平台偏好",
       "default_model": "默认 AI 模型",
+      "default_model_desc": "选择新对话默认使用的模型。",
       "appearance": "应用外观",
+      "appearance_desc": "自定义 Ocean 的界面外观。",
       "appearance_light": "浅色",
       "appearance_dark": "深色",
       "appearance_system": "跟随系统",
       "language": "首选语言",
+      "language_desc": "选择 Ocean 界面的显示语言。",
       "lang_auto": "自动",
       "lang_zh": "简体中文",
       "lang_en": "英语 (国际)",

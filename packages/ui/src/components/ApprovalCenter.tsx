@@ -4,7 +4,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ExternalLink, Hand, Radar, AlertCircle } from 'lucide-react';
 import { cn } from '../lib/utils';
-import { CHAT_OVERLAY_ROW } from './ui/dropdown-menu';
+import { CHAT_OVERLAY_ROW, OVERLAY_TITLE } from './ui/overlay-styles';
 
 // ── 审批权限弹窗：纯展示组件，mode 由父组件持有，选中即回调 ──
 // 不自持 state、不 fetch 后端（避免打开弹窗 fetch 回写造成闪烁/丢状态）
@@ -42,7 +42,7 @@ export function ApprovalCenter({
     <div className="flex flex-col gap-3">
       {/* 标题 + 了解更多 */}
       <div className="flex items-start justify-between gap-3">
-        <h3 className="text-[15px] font-bold leading-snug text-foreground">
+        <h3 className={OVERLAY_TITLE}>
           {t('approval_center.mode_title')}
         </h3>
         <a

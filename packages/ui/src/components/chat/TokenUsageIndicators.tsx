@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { CircleGauge, Database } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
-import { CHAT_OVERLAY_SURFACE } from '../ui/dropdown-menu';
+import { CHAT_OVERLAY_SURFACE, OVERLAY_TITLE } from '../ui/overlay-styles';
+import { UI_LAYER } from '../ui/layers';
 import { cn } from '../../lib/utils';
 
 export interface SessionTokenUsage {
@@ -85,7 +86,7 @@ export function TokenUsageIndicators({ usage, t }: {
                 <button type="button" aria-expanded={open === kind} aria-controls={open === kind ? id : undefined}
                   onClick={() => setOpen(open === kind ? undefined : kind)}
                   className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background px-2 py-1 hover:bg-muted focus-visible:outline focus-visible:outline-primary">
-                  <Icon className="size-3.5" aria-hidden="true" />
+                  <Icon className="size-4 shrink-0" aria-hidden="true" />
                   <span className="sr-only">{label}</span>
                   <span className="tabular-nums">{value}</span>
                 </button>
@@ -97,8 +98,8 @@ export function TokenUsageIndicators({ usage, t }: {
               )}
             </Tooltip>
             {open === kind && (
-              <section id={id} aria-label={label} className={cn(CHAT_OVERLAY_SURFACE, "absolute bottom-full left-0 z-40 mb-2 w-80 max-w-[calc(100vw-5rem)] border p-4 text-sm text-foreground")}>
-                <div className="flex items-center justify-between gap-3 text-[15px] font-medium leading-5">
+              <section id={id} aria-label={label} className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE, "absolute bottom-full left-0 mb-2 w-80 max-w-[calc(100vw-5rem)] border p-4 text-sm text-foreground")}>
+                <div className={cn(OVERLAY_TITLE, "flex items-center justify-between gap-3 leading-5")}>
                   <span>{label}</span>
                   <span className="shrink-0 tabular-nums">{kind === 'context'
                     ? context ? `~${compact(context.estimatedTokens)}${context.contextWindow ? ` / ${compact(context.contextWindow)}` : ''}` : '—'

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { HeaderIconButton } from './HeaderIconButton';
+import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE } from '../ui/overlay-styles';
 import { Check, ChevronDown, FolderMinus, FolderPlus, Link, Pencil, Share2, Pin, PinOff, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api-client';
 import { ConversationInvites, type ShareOwner } from './ConversationInvites';
 import type { ConversationSummary } from '../../lib/useConversations';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
-import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '../ui/dropdown-menu';
+import { ConfirmDialog } from '../ui/confirm-dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '../ui/dropdown-menu';
 
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 
@@ -138,11 +139,12 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
   function openDelete() {
     setError('');
     setNotice('');
+    setProjectOpen(false);
+    setMenuOpen(false);
     setDeleteOpen(true);
   }
 
   const control = 'titlebar-no-drag pointer-events-auto flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50';
-  const button = 'rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50';
   const actionItem = `${CHAT_OVERLAY_ROW} min-h-9 gap-2.5 px-2.5 py-1.5 text-sm focus:text-foreground`;
   const shareLabel = t('chat.header.share');
 
@@ -216,7 +218,9 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
           </Tooltip>
           {sessionId && (
             <DropdownMenuContent align="start" sideOffset={6} collisionPadding={8} onCloseAutoFocus={event => {
-              if (titleInputRef.current) {
+              if (deleteOpen) {
+                event.preventDefault();
+              } else if (titleInputRef.current) {
                 event.preventDefault();
                 titleInputRef.current.focus();
               }
@@ -320,8 +324,8 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
         <DropdownMenuContent align="end" sideOffset={6} collisionPadding={12} className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag pointer-events-auto w-[27rem] max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto p-0 text-foreground`}>
           <div className="space-y-1 px-4 pt-4">
             <div className="flex items-center justify-between gap-3">
-              <p className="text-[15px] font-bold leading-snug">{shareLabel}</p>
-              <DropdownMenuItem asChild className={`${CHAT_OVERLAY_ROW} grid size-7 shrink-0 cursor-pointer place-items-center p-0 text-muted-foreground focus:text-foreground [&>svg]:size-4`}>
+              <p className={OVERLAY_TITLE}>{shareLabel}</p>
+              <DropdownMenuItem asChild className={`${CHAT_OVERLAY_ROW} grid size-7 min-h-0 shrink-0 cursor-pointer place-items-center p-0 text-muted-foreground focus:text-foreground [&>svg]:size-4`}>
                 <button type="button" aria-label={t('chat.header.closeShare')} title={t('chat.header.closeShare')}>
                   <X size={20} />
                 </button>
@@ -334,21 +338,18 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      <Dialog open={deleteOpen} onOpenChange={visible => { if (!visible && !busy) setDeleteOpen(false); }}>
-        <DialogContent className="titlebar-no-drag">
-          <DialogHeader>
-            <DialogTitle>{t('sidebar.delete_chat_title')}</DialogTitle>
-            <DialogDescription>{t('sidebar.delete_chat_desc', { title })}</DialogDescription>
-          </DialogHeader>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <DialogFooter>
-            <button type="button" disabled={busy} className={button} onClick={() => setDeleteOpen(false)}>{t('common.cancel')}</button>
-            {sessionId && remove && (
-              <button type="button" disabled={busy} className={`${button} text-destructive`} onClick={() => void perform(() => remove(sessionId))}>{t('common.delete')}</button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={visible => { if (!visible && !busy) setDeleteOpen(false); }}
+        className="titlebar-no-drag"
+        title={t('sidebar.delete_chat_title')}
+        description={t('sidebar.delete_chat_desc', { title })}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('common.delete')}
+        busy={busy}
+        error={error}
+        onConfirm={sessionId && remove ? () => void perform(() => remove(sessionId)) : undefined}
+      />
     </>
   );
 }

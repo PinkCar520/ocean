@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { cn } from '../../lib/utils';
-import { CHAT_OVERLAY_SURFACE } from '../ui/dropdown-menu';
+import { CHAT_OVERLAY_SURFACE } from '../ui/overlay-styles';
 
 interface ThumbnailMessage {
   role: string;

@@ -1,16 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  Settings, HelpCircle, LogOut, ChevronRight, Globe, Check, Zap, Sparkles, Crown
+  Settings, HelpCircle, LogOut, ChevronRight, Globe, Check, Zap, Sparkles, Crown, BookOpen, FileText, Bug, ExternalLink
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { resolvePreferredLanguage } from '../lib/i18n';
 import { api } from '../lib/api-client';
 import type { UserPreferences } from './Settings/types';
+import { cn } from '../lib/utils';
+import { UI_LAYER } from './ui/layers';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onMenuEnter?: () => void;
+  onMenuLeave?: () => void;
   onNavigateSettings?: () => void;
   onUpgradeClick?: () => void;
   onLogout?: () => void;
@@ -18,8 +23,9 @@ interface SettingsModalProps {
   user?: any;
 }
 
-export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeClick, onLogout, onPreferencesUpdate, user }: SettingsModalProps) {
+export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNavigateSettings, onUpgradeClick, onLogout, onPreferencesUpdate, user }: SettingsModalProps) {
   const { i18n, t } = useTranslation();
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isOpen) {
@@ -28,8 +34,15 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const handleOutsidePointer = (event: PointerEvent) => {
+      if (event.target instanceof Node && !menuRef.current?.contains(event.target)) onClose();
+    };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    document.addEventListener('pointerdown', handleOutsidePointer);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('pointerdown', handleOutsidePointer);
+    };
   }, [isOpen, onClose]);
 
   const selectedLanguage = user?.preferences?.language === 'auto' ? 'auto' : i18n.language?.split('-')[0];
@@ -39,26 +52,31 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
     { code: 'en', label: 'English (US)' },
   ];
 
-  return (
+  const repository = 'https://github.com/PinkCar520/ocean';
+  const helpLinks = [
+    { key: 'help-center', label: t('settings.help_center', 'Help center'), href: `${repository}#readme`, icon: BookOpen, separator: false },
+    { key: 'release-notes', label: t('settings.release_notes', 'Release notes'), href: `${repository}/releases`, icon: FileText, separator: false },
+    { key: 'report-bug', label: t('settings.report_bug', 'Report a bug'), href: `${repository}/issues/new`, icon: Bug, separator: true },
+  ];
+
+  // Anchor to the viewport, outside host layout stacking contexts.
+  // Keep the whole hover tree in one portal so submenu traversal stays continuous.
+  if (typeof document === 'undefined') return null;
+  return createPortal(
     <AnimatePresence>
       {isOpen && (
         <>
-          {/* Invisible Overlay for click-outside to close */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="fixed inset-0 z-[50]"
-          />
-
           {/* Popover Card */}
           <motion.div
+            ref={menuRef}
+            onPointerEnter={event => { if (event.pointerType === 'mouse') onMenuEnter?.(); }}
+            onPointerLeave={event => { if (event.pointerType === 'mouse') onMenuLeave?.(); }}
+            style={{ pointerEvents: isOpen ? 'auto' : 'none' }}
             initial={{ opacity: 0, scale: 0.95, y: 10, originX: 0, originY: 1 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 10 }}
+            exit={{ opacity: 0, scale: 0.95, y: 10, pointerEvents: 'none' }}
             transition={{ duration: 0.2, ease: "easeOut" }}
-            className="fixed left-3 bottom-[72px] w-[260px] bg-card rounded-3xl shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] p-4 flex flex-col gap-1 z-[60] border border-border"
+            className={cn(UI_LAYER.popover, "fixed left-3 bottom-[72px] w-[260px] bg-card rounded-3xl shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] p-4 flex flex-col gap-1 border border-border")}
           >
             {/* User Profile Header */}
             <div className="flex items-center gap-3 mb-4">
@@ -97,7 +115,7 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
                 </button>
 
                 {/* Padding keeps the hover area continuous up to the submenu. */}
-                <div className="absolute left-full top-0 z-[70] pl-2 invisible opacity-0 transition-all duration-200 group-hover/lang:visible group-hover/lang:opacity-100 group-focus-within/lang:visible group-focus-within/lang:opacity-100">
+                <div className="absolute left-full top-0 z-10 pl-5 invisible opacity-0 transition-all duration-200 group-hover/lang:visible group-hover/lang:opacity-100 group-focus-within/lang:visible group-focus-within/lang:opacity-100">
                   <div className="w-[200px] p-1.5 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] rounded-[20px] border border-border bg-card">
                     {languages.map((lang) => (
                       <button
@@ -132,11 +150,39 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
 
               <div className="my-2 border-t border-border/50"></div>
 
-              <button onClick={() => { window.open('https://docs.ocean.com', '_blank'); onClose(); }} className="w-full flex items-center gap-3 px-2 py-3 text-foreground/80 dark:text-foreground/90 hover:bg-muted rounded-xl transition-colors text-left">
-                <HelpCircle className="w-5 h-5 text-muted-foreground" />
-                <span className="text-sm font-medium">{t('settings.help')}</span>
-                <ChevronRight className="w-4 h-4 text-muted-foreground ml-auto" />
-              </button>
+              {/* Help submenu: use the same surface and hover bridge as Language. */}
+              <div className="relative group/help">
+                <button
+                  type="button"
+                  onClick={event => event.currentTarget.focus()}
+                  className="w-full flex items-center gap-3 px-2 py-3 text-foreground/80 dark:text-foreground/90 hover:bg-muted group-hover/help:bg-muted group-focus-within/help:bg-muted rounded-xl transition-colors text-left"
+                >
+                  <HelpCircle className="w-5 h-5 text-muted-foreground" />
+                  <span className="text-sm font-medium">{t('settings.help')}</span>
+                  <ChevronRight className="w-4 h-4 text-muted-foreground ml-auto" />
+                </button>
+
+                <div className="absolute left-full bottom-0 z-10 pl-5 invisible opacity-0 transition-all duration-200 group-hover/help:visible group-hover/help:opacity-100 group-focus-within/help:visible group-focus-within/help:opacity-100">
+                  <div className="w-[240px] p-1.5 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] rounded-[20px] border border-border bg-card">
+                    {helpLinks.map(({ key, label, href, icon: Icon, separator }) => (
+                      <React.Fragment key={key}>
+                        {separator && <div className="mx-2 my-1 border-t border-border/50" />}
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={onClose}
+                          className="w-full flex items-center gap-2.5 px-3 py-2.5 cursor-pointer rounded-xl hover:bg-muted focus-visible:bg-muted focus-visible:outline-none transition-colors text-left text-sm font-medium text-foreground/80 dark:text-foreground/90"
+                        >
+                          <Icon className="size-4 shrink-0 text-muted-foreground" />
+                          <span className="flex-1">{label}</span>
+                          <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
+                        </a>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+              </div>
 
               <button
                 onClick={() => { onLogout?.(); onClose(); }}
@@ -149,6 +195,7 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
           </motion.div>
         </>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

@@ -4,6 +4,7 @@ import { useSidebarPreview } from '../lib/useSidebarPreview';
 import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
 import { HeaderIconButton } from './chat/HeaderIconButton';
 import { UI_LAYER } from './ui/layers';
+import { ConfirmDialog } from './ui/confirm-dialog';
 import {
   Plus,
   FolderOpen,
@@ -46,7 +47,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuPortal,
 } from './ui/dropdown-menu';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
 import type { ConversationSummary } from '../lib/useConversations';
 
 interface SidebarProps {
@@ -58,6 +58,8 @@ interface SidebarProps {
   onMainTabChange: (id: string) => void;
   onOpenProject?: (id: string) => void;
   onOpenSettings: () => void;
+  onAccountMenuEnter?: () => void;
+  onAccountMenuLeave?: () => void;
   onNewChat: () => void;
   conversations?: ConversationSummary[];
   currentChatId?: string | null;
@@ -212,33 +214,18 @@ function ChatRow({
         </div>
       )}
 
-      <Dialog open={isConfirmOpen} onOpenChange={setIsConfirmOpen}>
-        <DialogContent className="sm:max-w-[460px] sm:rounded-[16px] gap-0 p-6">
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-bold text-foreground">{t('sidebar.delete_chat_title')}</DialogTitle>
-            <DialogDescription className="pt-3 text-base text-muted-foreground leading-relaxed">
-              {t('sidebar.delete_chat_desc', { title: chat.title })}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="mt-10 flex sm:justify-end gap-3">
-            <button
-              onClick={() => setIsConfirmOpen(false)}
-              className="px-8 py-1.5 rounded-[12px] border border-border text-sm font-bold text-muted-foreground hover:bg-[#F1EFEB] transition-colors min-w-[100px]"
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              onClick={() => {
-                onDelete();
-                setIsConfirmOpen(false);
-              }}
-              className="px-8 py-1.5 rounded-[12px] bg-[#EF4444] text-sm font-bold text-white hover:bg-[#D93636] transition-all shadow-[0_4px_12px_rgba(239,68,68,0.05)] min-w-[100px]"
-            >
-              {t('common.delete')}
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={isConfirmOpen}
+        onOpenChange={setIsConfirmOpen}
+        title={t('sidebar.delete_chat_title')}
+        description={t('sidebar.delete_chat_desc', { title: chat.title })}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('common.delete')}
+        onConfirm={() => {
+          onDelete();
+          setIsConfirmOpen(false);
+        }}
+      />
     </div>
   );
 }
@@ -497,6 +484,8 @@ export function Sidebar({
   onMainTabChange,
   onOpenProject,
   onOpenSettings,
+  onAccountMenuEnter,
+  onAccountMenuLeave,
   onOpenSearch, // 接收
   onNewChat,
   conversations,
@@ -857,6 +846,8 @@ export function Sidebar({
           <div className="pb-3 mt-auto px-3">
             <button
               onClick={onOpenSettings}
+              onPointerEnter={event => { if (event.pointerType === 'mouse') onAccountMenuEnter?.(); }}
+              onPointerLeave={event => { if (event.pointerType === 'mouse') onAccountMenuLeave?.(); }}
               className="w-full flex items-center border border-transparent hover:bg-card hover:border-border/50 hover:shadow-[0_2px_8px_rgba(0,0,0,0.02)] transition-all text-left group overflow-hidden outline-none gap-3 p-2 rounded-xl"
               title={user?.name?.trim() || t('user_center.tabs.account')}
             >

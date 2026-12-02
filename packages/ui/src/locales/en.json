@@ -387,6 +387,9 @@
     "language": "Language",
     "settings": "Settings",
     "help": "Help",
+    "help_center": "Help center",
+    "release_notes": "Release notes",
+    "report_bug": "Report a bug",
     "sign_out": "Sign Out",
     "select_language": "Select Language",
     "free_version": "Free version"
@@ -400,6 +403,7 @@
       "new_this_week": "{{count}} New This Week"
     },
     "filters": {
+      "all_skills": "All",
       "all": "All Extensions",
       "pm": "Project Management",
       "cicd": "CI/CD Tools",
@@ -408,6 +412,15 @@
       "data_science": "Data Science"
     },
     "common": {
+      "apps": "Apps",
+      "mcp_servers": "MCP Servers",
+      "navigation": "Library navigation",
+      "skillset_desc": "Browse, search and manage Ocean agent skills.",
+      "mcp_desc": "Configure and manage MCP connectors.",
+      "apps_desc": "Explore intelligent applications.",
+      "search_skills": "Search skills...",
+      "no_results": "No skills found",
+      "discover": "Discover",
       "install": "Install",
       "mcp_connector": "MCP Connector",
       "skillset": "Skillset",
@@ -455,6 +468,7 @@
       "internal": "Internal"
     },
     "actions": {
+      "loading": "Loading...",
       "installing": "Installing...",
       "uninstalling": "Uninstalling...",
       "installed": "Installed"
@@ -503,11 +517,14 @@
     "general": {
       "title": "Platform Preferences",
       "default_model": "Default AI Model",
+      "default_model_desc": "Choose your default model for new chats.",
       "appearance": "App Appearance",
+      "appearance_desc": "Customize the appearance of Ocean.",
       "appearance_light": "Light",
       "appearance_dark": "Dark",
       "appearance_system": "System",
       "language": "Primary Language",
+      "language_desc": "Choose your preferred interface language.",
       "lang_auto": "Automatic",
       "lang_zh": "Chinese (Simplified)",
       "lang_en": "English (International)",

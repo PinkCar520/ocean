@@ -1,5 +1,6 @@
 import { ReactRenderer } from '@tiptap/react';
 import tippy from 'tippy.js';
+import { UI_LAYER_INDEX } from '../../ui/layers';
 import { MentionList } from './MentionList';
 
 export const getMentionSuggestion = (itemsProvider: (query: string) => any[]) => ({
@@ -30,6 +31,7 @@ export const getMentionSuggestion = (itemsProvider: (query: string) => any[]) =>
           interactive: true,
           trigger: 'manual',
           placement: 'bottom-start',
+          zIndex: UI_LAYER_INDEX.popover,
         });
       },
 

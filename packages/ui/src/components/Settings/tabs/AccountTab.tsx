@@ -10,6 +10,8 @@ import {
 } from '../../ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../ui/tooltip';
 import { ProfileTab } from './ProfileTab';
+import { Input } from '../../ui/input';
+import { Button } from '../../ui/button';
 
 interface LoginDevice {
   id: string;
@@ -96,10 +98,10 @@ export function AccountTab({ onSignOut }: { onSignOut: () => void | Promise<void
 
   return (
     <div className="max-w-3xl space-y-8">
-      <h2 className="text-2xl font-bold">{t('user_center.tabs.account')}</h2>
+      <h2 className="text-xl font-medium tracking-tight text-foreground">{t('user_center.tabs.account')}</h2>
       <ProfileTab />
       <section className="space-y-3 border-t border-border pt-6">
-        <h3 className="text-lg font-semibold">{text('devices')}</h3>
+        <h3 className="text-base font-medium">{text('devices')}</h3>
         {devicesError ? (
           <p role="alert" className="text-sm text-muted-foreground">{text('devices_error')}</p>
         ) : devices?.length ? (
@@ -126,13 +128,13 @@ export function AccountTab({ onSignOut }: { onSignOut: () => void | Promise<void
                               <TooltipTrigger asChild>
                                 <span tabIndex={0} className="min-w-0 truncate font-medium">{label}</span>
                               </TooltipTrigger>
-                              <TooltipContent variant="inverse" className="z-[110] max-w-[min(24rem,90vw)] break-words">
+                              <TooltipContent variant="inverse" className="max-w-[min(24rem,90vw)] break-words">
                                 {label}
                               </TooltipContent>
                             </Tooltip>
                           </TooltipProvider>
                           {device.current && (
-                            <span className="shrink-0 whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
+                            <span className="shrink-0 whitespace-nowrap rounded-md bg-muted px-2 py-0.5 text-xs text-foreground">
                               {text('current_device')}
                             </span>
                           )}
@@ -163,8 +165,8 @@ export function AccountTab({ onSignOut }: { onSignOut: () => void | Promise<void
                               <Ellipsis className="size-4" aria-hidden="true" />
                             </button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="z-[110]">
-                            <DropdownMenuItem onSelect={() => void signOutDevice(device)} className="text-red-600">
+                          <DropdownMenuContent align="end" >
+                            <DropdownMenuItem onSelect={() => void signOutDevice(device)} className="text-destructive">
                               <LogOut className="size-4" aria-hidden="true" />
                               {text('sign_out_device')}
                             </DropdownMenuItem>
@@ -180,13 +182,13 @@ export function AccountTab({ onSignOut }: { onSignOut: () => void | Promise<void
         ) : (
           <p className="text-sm text-muted-foreground">{text(devices ? 'devices_empty' : 'devices_loading')}</p>
         )}
-        {revokeError && <p role="alert" className="text-sm text-red-600">{text('device_sign_out_error')}</p>}
+        {revokeError && <p role="alert" className="text-sm text-destructive">{text('device_sign_out_error')}</p>}
       </section>
       <section className="space-y-3 border-t border-border pt-6">
         <div className="flex items-center justify-between gap-3">
-          <h3 className="text-lg font-semibold">{text('delete')}</h3>
+          <h3 className="text-base font-medium">{text('delete')}</h3>
           {!confirming && (
-            <button type="button" className="shrink-0 rounded-lg bg-red-500/10 px-3 py-2 text-sm font-medium text-red-600 transition-colors hover:bg-red-500/15" onClick={() => setConfirming(true)}>
+            <button type="button" className="inline-flex h-9 shrink-0 items-center rounded-lg bg-destructive/10 px-3 text-sm font-medium text-destructive transition-colors hover:bg-destructive/15" onClick={() => setConfirming(true)}>
               {text('delete')}
             </button>
           )}
@@ -194,18 +196,18 @@ export function AccountTab({ onSignOut }: { onSignOut: () => void | Promise<void
         {confirming && (
           <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void deleteAccount(); }}>
             <label className="block text-sm" htmlFor="account-delete-confirmation">{text('delete_confirmation')}</label>
-            <input id="account-delete-confirmation" className="w-full rounded-lg border border-border bg-background p-2 text-sm"
+            <Input id="account-delete-confirmation" className="h-10 text-sm"
               value={confirmation} onChange={(event) => setConfirmation(event.target.value)} disabled={deleting} autoComplete="off" />
-            {deleteError && <p role="alert" className="text-sm text-red-600">{text('delete_error')}</p>}
+            {deleteError && <p role="alert" className="text-sm text-destructive">{text('delete_error')}</p>}
             <div className="flex gap-2">
-              <button type="button" className="rounded-lg border border-border px-3 py-2 text-sm" disabled={deleting}
+              <Button type="button" variant="outline" disabled={deleting}
                 onClick={() => { setConfirming(false); setConfirmation(''); setDeleteError(false); }}>
                 {text('cancel')}
-              </button>
-              <button type="submit" className="rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+              </Button>
+              <Button type="submit" variant="destructive"
                 disabled={confirmation !== 'DELETE' || deleting}>
                 {text(deleting ? 'deleting' : 'delete')}
-              </button>
+              </Button>
             </div>
           </form>
         )}

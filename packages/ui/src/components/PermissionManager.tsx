@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { api } from '../lib/api-client';
+import { Input } from './ui/input';
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from './ui/select';
 
 // ──────────────────────────────────────────────
 // Types
@@ -42,19 +44,19 @@ const DEFAULT_SETTINGS: PermissionSettings = {
 
 const ACTION_COLORS: Record<PermissionAction, { bg: string; text: string; icon: React.ReactNode }> = {
   allow: {
-    bg: 'bg-green-50',
-    text: 'text-green-700',
-    icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+    bg: 'bg-emerald-500/10',
+    text: 'text-emerald-700 dark:text-emerald-400',
+    icon: <CheckCircle2 className="size-4" />,
   },
   deny: {
-    bg: 'bg-red-50',
-    text: 'text-red-700',
-    icon: <Ban className="w-3.5 h-3.5" />,
+    bg: 'bg-destructive/10',
+    text: 'text-destructive',
+    icon: <Ban className="size-4" />,
   },
   ask: {
-    bg: 'bg-amber-50',
-    text: 'text-amber-700',
-    icon: <AlertCircle className="w-3.5 h-3.5" />,
+    bg: 'bg-amber-500/10',
+    text: 'text-amber-700 dark:text-amber-400',
+    icon: <AlertCircle className="size-4" />,
   },
 };
 
@@ -196,7 +198,7 @@ export function PermissionManager({ token }: { token?: string | null }) {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-xl font-bold tracking-tight text-foreground flex items-center gap-2">
+          <h3 className="text-xl font-medium tracking-tight text-foreground flex items-center gap-2">
             <Shield className="w-5 h-5 text-primary" />
             {t('permissions.title')}
           </h3>
@@ -207,7 +209,7 @@ export function PermissionManager({ token }: { token?: string | null }) {
         <div className="flex gap-2">
           <button
             onClick={fetchSettings}
-            className="px-3 py-2 text-sm font-semibold text-muted-foreground bg-card border border-border/50 rounded-xl hover:bg-muted transition-all"
+            className="px-3 py-2 text-sm font-medium text-muted-foreground bg-card border border-border/50 rounded-xl hover:bg-muted transition-all"
             title={t('permissions.refresh')}
           >
             <RotateCcw className="w-4 h-4" />
@@ -215,7 +217,7 @@ export function PermissionManager({ token }: { token?: string | null }) {
           <button
             onClick={saveSettings}
             disabled={saving}
-            className="px-4 py-2 text-sm font-bold text-white bg-primary rounded-xl hover:bg-[#D84E0F] transition-all disabled:opacity-50 flex items-center gap-2"
+            className="px-4 py-2 text-sm font-medium text-primary-foreground bg-primary rounded-xl hover:bg-primary/90 transition-all disabled:opacity-50 flex items-center gap-2"
           >
             <Save className="w-4 h-4" />
             {saving ? t('permissions.saving') : t('permissions.save')}
@@ -224,36 +226,37 @@ export function PermissionManager({ token }: { token?: string | null }) {
       </div>
 
       {error && (
-        <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm flex items-center gap-2">
+        <div className="p-4 bg-destructive/10 border border-destructive/20 rounded-xl text-destructive text-sm flex items-center gap-2">
           <XCircle className="w-4 h-4" />
           {error}
         </div>
       )}
 
       {/* Mode Selection */}
-      <section className="bg-card border border-border/50 rounded-2xl p-6 space-y-4">
+      <section className="bg-card border border-border rounded-2xl p-4 space-y-4">
         <div className="flex items-center gap-2 mb-4">
           <Settings2 className="w-4 h-4 text-primary" />
-          <h4 className="font-bold text-foreground">{t('permissions.mode.title')}</h4>
+          <h4 className="font-medium text-foreground">{t('permissions.mode.title')}</h4>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {(['default', 'acceptEdits', 'plan', 'bypassPermissions'] as PermissionMode[]).map((mode) => {
             const config = MODE_CONFIG[mode];
             const isActive = settings.mode === mode;
             return (
               <button
                 key={mode}
+                aria-pressed={isActive}
                 onClick={() => setSettings({ ...settings, mode })}
                 className={cn(
-                  'p-4 rounded-xl border-2 text-left transition-all',
+                  'p-3 rounded-xl border text-left transition-colors',
                   isActive
-                    ? 'border-primary bg-[#FFF5F0] shadow-sm'
+                    ? 'border-primary bg-primary/10'
                     : 'border-border/50 bg-card hover:border-primary/30'
                 )}
               >
                 <div className={cn('flex items-center gap-2 mb-1', config.color)}>
                   {config.icon}
-                  <span className="font-bold text-sm">{config.label}</span>
+                  <span className="font-medium text-sm">{config.label}</span>
                 </div>
                 <p className="text-xs text-muted-foreground">{config.description}</p>
               </button>
@@ -263,17 +266,17 @@ export function PermissionManager({ token }: { token?: string | null }) {
       </section>
 
       {/* Max MCP Output Tokens */}
-      <section className="bg-card border border-border/50 rounded-2xl p-6 space-y-4">
+      <section className="bg-card border border-border rounded-2xl p-4 space-y-4">
         <div className="flex items-center gap-2 mb-2">
           <Info className="w-4 h-4 text-primary" />
-          <h4 className="font-bold text-foreground">{t('permissions.token_limit.title')}</h4>
+          <h4 className="font-medium text-foreground">{t('permissions.token_limit.title')}</h4>
         </div>
         <div className="flex items-center gap-4">
-          <input
+          <Input
             type="number"
             value={settings.maxMcpOutputTokens}
             onChange={(e) => setSettings({ ...settings, maxMcpOutputTokens: Number(e.target.value) })}
-            className="w-32 px-3 py-2 border border-border/50 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+            className="w-32 h-9 shrink-0 text-sm"
           />
           <span className="text-xs text-muted-foreground">
             {t('permissions.token_limit.hint')}
@@ -282,8 +285,8 @@ export function PermissionManager({ token }: { token?: string | null }) {
       </section>
 
       {/* Category Patterns (allow/deny/ask shorthand) */}
-      <section className="bg-card border border-border/50 rounded-2xl p-6 space-y-4">
-        <h4 className="font-bold text-foreground">{t('permissions.patterns.title')}</h4>
+      <section className="bg-card border border-border rounded-2xl p-4 space-y-4">
+        <h4 className="font-medium text-foreground">{t('permissions.patterns.title')}</h4>
         <p className="text-xs text-muted-foreground">{t('permissions.patterns.hint')}</p>
 
         {(['allow', 'deny', 'ask'] as const).map((category) => (
@@ -298,54 +301,53 @@ export function PermissionManager({ token }: { token?: string | null }) {
       </section>
 
       {/* Detailed Rules */}
-      <section className="bg-card border border-border/50 rounded-2xl p-6 space-y-4">
+      <section className="bg-card border border-border rounded-2xl p-4 space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h4 className="font-bold text-foreground">{t('permissions.rules.title')}</h4>
+            <h4 className="font-medium text-foreground">{t('permissions.rules.title')}</h4>
             <p className="text-xs text-muted-foreground">{t('permissions.rules.hint')}</p>
           </div>
           <button
             onClick={() => setShowNewRuleForm(true)}
-            className="px-3 py-1.5 text-sm font-semibold text-primary border border-primary/30 rounded-lg hover:bg-[#FFF5F0] transition-all flex items-center gap-1.5"
+            className="px-3 py-1.5 text-sm font-medium text-primary border border-primary/30 rounded-lg hover:bg-primary/10 transition-all flex items-center gap-1.5"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="size-4" />
             {t('permissions.rules.add')}
           </button>
         </div>
 
         {showNewRuleForm && (
-          <div className="flex gap-2 items-end p-4 bg-muted rounded-xl">
+          <div className="flex flex-wrap gap-2 items-end p-3 bg-muted rounded-xl">
             <div className="flex-1 space-y-1">
-              <label className="text-xs font-semibold text-muted-foreground">{t('permissions.rules.action')}</label>
-              <select
-                value={newRule.action}
-                onChange={(e) => setNewRule({ ...newRule, action: e.target.value as PermissionAction })}
-                className="w-full px-3 py-2 border border-border/50 rounded-lg text-sm"
-              >
-                <option value="allow">{t('permissions.actions.allow')}</option>
-                <option value="deny">{t('permissions.actions.deny')}</option>
-                <option value="ask">{t('permissions.actions.ask')}</option>
-              </select>
+              <label className="text-xs font-medium text-muted-foreground">{t('permissions.rules.action')}</label>
+              <Select value={newRule.action} onValueChange={value => setNewRule({ ...newRule, action: value as PermissionAction })}>
+                <SelectTrigger aria-label={t('permissions.rules.action')} className="h-9"><SelectValue /></SelectTrigger>
+                <SelectContent align="start">
+                <SelectItem value="allow">{t('permissions.actions.allow')}</SelectItem>
+                <SelectItem value="deny">{t('permissions.actions.deny')}</SelectItem>
+                <SelectItem value="ask">{t('permissions.actions.ask')}</SelectItem>
+              </SelectContent>
+              </Select>
             </div>
             <div className="flex-[2] space-y-1">
-              <label className="text-xs font-semibold text-muted-foreground">{t('permissions.rules.pattern')}</label>
-              <input
+              <label className="text-xs font-medium text-muted-foreground">{t('permissions.rules.pattern')}</label>
+              <Input
                 value={newRule.pattern}
                 onChange={(e) => setNewRule({ ...newRule, pattern: e.target.value })}
                 placeholder={t('permissions.rules.pattern_placeholder')}
-                className="w-full px-3 py-2 border border-border/50 rounded-lg text-sm font-mono"
+                className="w-full h-9 rounded-lg text-sm font-mono"
               />
             </div>
             <div className="flex-[2] space-y-1">
-              <label className="text-xs font-semibold text-muted-foreground">{t('permissions.rules.comment')}</label>
-              <input
+              <label className="text-xs font-medium text-muted-foreground">{t('permissions.rules.comment')}</label>
+              <Input
                 value={newRule.comment || ''}
                 onChange={(e) => setNewRule({ ...newRule, comment: e.target.value })}
                 placeholder={t('permissions.rules.comment_placeholder')}
-                className="w-full px-3 py-2 border border-border/50 rounded-lg text-sm"
+                className="w-full h-9 rounded-lg text-sm"
               />
             </div>
-            <button onClick={addRule} className="px-3 py-2 bg-primary text-white rounded-lg text-sm font-bold">
+            <button onClick={addRule} className="px-3 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium">
               {t('permissions.actions.allow')}
             </button>
             <button onClick={() => setShowNewRuleForm(false)} className="px-3 py-2 text-muted-foreground text-sm">
@@ -363,40 +365,39 @@ export function PermissionManager({ token }: { token?: string | null }) {
             <div key={index} className="flex items-center gap-3 p-3 bg-muted rounded-xl">
               {editingRule === index ? (
                 <>
-                  <select
-                    value={rule.action}
-                    onChange={(e) => updateRule(index, { action: e.target.value as PermissionAction })}
-                    className="px-2 py-1 border rounded text-sm"
-                  >
-                    <option value="allow">{t('permissions.actions.allow')}</option>
-                    <option value="deny">{t('permissions.actions.deny')}</option>
-                    <option value="ask">{t('permissions.actions.ask')}</option>
-                  </select>
-                  <input
+                  <Select value={rule.action} onValueChange={value => updateRule(index, { action: value as PermissionAction })}>
+                <SelectTrigger aria-label={t('permissions.rules.action')} className="w-28 h-9"><SelectValue /></SelectTrigger>
+                <SelectContent align="start">
+                    <SelectItem value="allow">{t('permissions.actions.allow')}</SelectItem>
+                    <SelectItem value="deny">{t('permissions.actions.deny')}</SelectItem>
+                    <SelectItem value="ask">{t('permissions.actions.ask')}</SelectItem>
+                  </SelectContent>
+              </Select>
+                  <Input
                     value={rule.pattern}
                     onChange={(e) => updateRule(index, { pattern: e.target.value })}
-                    className="flex-1 px-2 py-1 border rounded text-sm font-mono"
+                    className="flex-1 min-w-0 h-9 text-sm font-mono"
                   />
                   <button
                     onClick={() => setEditingRule(null)}
-                    className="px-2 py-1 bg-green-600 text-white rounded text-xs font-bold flex items-center justify-center"
+                    className="px-2 py-1 bg-green-600 text-white rounded text-xs font-medium flex items-center justify-center"
                   >
                     <Check className="w-3 h-3" />
                   </button>
                 </>
               ) : (
                 <>
-                  <span className={cn('px-2 py-1 rounded text-xs font-bold flex items-center gap-1', ACTION_COLORS[rule.action].bg, ACTION_COLORS[rule.action].text)}>
+                  <span className={cn('px-2 py-1 rounded text-xs font-medium flex items-center gap-1', ACTION_COLORS[rule.action].bg, ACTION_COLORS[rule.action].text)}>
                     {ACTION_COLORS[rule.action].icon}
                     {t(`permissions.actions.${rule.action}`).toUpperCase()}
                   </span>
                   <code className="flex-1 text-sm font-mono text-foreground">{rule.pattern}</code>
                   {rule.comment && <span className="text-xs text-muted-foreground max-w-[200px] truncate">{rule.comment}</span>}
                   <button onClick={() => setEditingRule(index)} className="text-muted-foreground hover:text-primary">
-                    <Settings2 className="w-3.5 h-3.5" />
+                    <Settings2 className="size-4" />
                   </button>
                   <button onClick={() => removeRule(index)} className="text-red-400 hover:text-red-600">
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="size-4" />
                   </button>
                 </>
               )}
@@ -406,25 +407,25 @@ export function PermissionManager({ token }: { token?: string | null }) {
       </section>
 
       {/* Test Tool Evaluation */}
-      <section className="bg-card border border-border/50 rounded-2xl p-6 space-y-4">
-        <h4 className="font-bold text-foreground flex items-center gap-2">
+      <section className="bg-card border border-border rounded-2xl p-4 space-y-4">
+        <h4 className="font-medium text-foreground flex items-center gap-2">
           <Shield className="w-4 h-4 text-primary" />
           {t('permissions.test.title')}
         </h4>
         <div className="flex gap-2 items-end">
           <div className="flex-1 space-y-1">
-            <label className="text-xs font-semibold text-muted-foreground">{t('permissions.test.label')}</label>
-            <input
+            <label className="text-xs font-medium text-muted-foreground">{t('permissions.test.label')}</label>
+            <Input
               value={testTool}
               onChange={(e) => { setTestTool(e.target.value); setTestResult(null); }}
               onKeyDown={(e) => e.key === 'Enter' && testEvaluate()}
               placeholder={t('permissions.test.placeholder')}
-              className="w-full px-3 py-2 border border-border/50 rounded-lg text-sm font-mono"
+              className="w-full h-9 rounded-lg text-sm font-mono"
             />
           </div>
           <button
             onClick={testEvaluate}
-            className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:bg-[#D84E0F] transition-all"
+            className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:bg-primary/90 transition-all"
           >
             {t('permissions.test.evaluate')}
           </button>
@@ -433,14 +434,14 @@ export function PermissionManager({ token }: { token?: string | null }) {
         {testResult && (
           <div className={cn(
             'p-4 rounded-xl flex items-center gap-3',
-            testResult === 'allow' && 'bg-green-50 text-green-700',
-            testResult === 'deny' && 'bg-red-50 text-red-700',
-            testResult === 'ask' && 'bg-amber-50 text-amber-700',
+            testResult === 'allow' && 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+            testResult === 'deny' && 'bg-destructive/10 text-destructive',
+            testResult === 'ask' && 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
           )}>
             {testResult === 'allow' && <CheckCircle2 className="w-5 h-5" />}
             {testResult === 'deny' && <XCircle className="w-5 h-5" />}
             {testResult === 'ask' && <AlertCircle className="w-5 h-5" />}
-            <span className="font-bold">
+            <span className="font-medium">
               {t('permissions.test.result', { tool: testTool, action: t(`permissions.actions.${testResult}`).toUpperCase() })}
             </span>
           </div>
@@ -472,13 +473,13 @@ function CategoryPatternList({
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2">
-        <span className={cn('px-2 py-0.5 rounded text-xs font-bold flex items-center gap-1', config.bg, config.text)}>
+        <span className={cn('px-2 py-0.5 rounded text-xs font-medium flex items-center gap-1', config.bg, config.text)}>
           {config.icon}
           {t(`permissions.actions.${category}`).toUpperCase()}
         </span>
       </div>
       <div className="flex gap-2">
-        <input
+        <Input
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -488,11 +489,11 @@ function CategoryPatternList({
             }
           }}
           placeholder={t('permissions.patterns.placeholder')}
-          className="flex-1 px-3 py-2 border border-border/50 rounded-lg text-sm font-mono"
+          className="flex-1 min-w-0 h-9 text-sm font-mono"
         />
         <button
           onClick={() => { if (input.trim()) { onAdd(input.trim()); setInput(''); } }}
-          className="px-3 py-2 text-sm font-bold text-primary border border-primary/30 rounded-lg hover:bg-[#FFF5F0]"
+          className="px-3 py-2 text-sm font-medium text-primary border border-primary/30 rounded-lg hover:bg-primary/10"
         >
           {t('permissions.patterns.add')}
         </button>

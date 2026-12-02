@@ -5,6 +5,11 @@ import CodeEditor from '@uiw/react-textarea-code-editor';
 import { cn } from '../lib/utils';
 import { useTranslation } from 'react-i18next';
 import { SkillSandbox } from './SkillSandbox';
+import { ConfirmDialog } from './ui/confirm-dialog';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { HeaderIconButton } from './chat/HeaderIconButton';
+import { CONFIRM_DIALOG_CONTENT, CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL } from './ui/overlay-styles';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -326,24 +331,24 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
         }
       }}
       className={cn(
-        "p-2 rounded-lg cursor-pointer text-sm font-medium transition-colors group flex items-center justify-between mb-0.5",
-        activeSkill?.id === s.id ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        "min-h-9 px-2.5 py-1.5 rounded-xl cursor-pointer text-sm font-medium transition-colors group flex items-center justify-between mb-0.5",
+        activeSkill?.id === s.id ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
       )}
     >
       <div className="flex items-center gap-2 overflow-hidden flex-1">
-        <Terminal className="w-3.5 h-3.5 shrink-0 opacity-50" />
+        <Terminal className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{s.name}</span>
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         <button
           onClick={(e) => togglePin(e, s.id)}
           className={cn(
-            "p-1 rounded hover:bg-black/5 transition-opacity",
-            isPinned ? "opacity-100 text-primary" : "opacity-0 group-hover:opacity-100 text-muted-foreground/80 hover:text-foreground"
+            "inline-flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-border/50 transition-opacity focus-visible:opacity-100",
+            isPinned ? "opacity-100 text-primary" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 text-muted-foreground hover:text-foreground"
           )}
           title={isPinned ? "Unpin" : "Pin to top"}
         >
-          <Pin className={cn("w-3.5 h-3.5", isPinned && "fill-current")} />
+          <Pin className={cn("size-4", isPinned && "fill-current")} />
         </button>
         {/* Status dot */}
         <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1" title="Active"></div>
@@ -352,11 +357,11 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
   );
 
   return (
-    <div className="flex w-full h-full bg-muted font-sans">
+    <div className="flex w-full h-full bg-background font-sans">
       {/* Left Sidebar: List of Skills */}
-      <div className="w-64 border-r border-border bg-transparent flex flex-col shrink-0">
+      <div className="w-64 border-r border-border bg-muted/30 flex flex-col shrink-0">
         <div className="px-4 py-0 border-b border-border flex items-center justify-between shrink-0 h-[60px]">
-          <h2 className="font-sans text-[14px] font-bold text-foreground flex items-center gap-1">
+          <h2 className="font-sans text-sm font-medium text-foreground flex items-center gap-1 min-w-0 whitespace-nowrap">
             <button
               onClick={() => {
                 if (hasUnsavedChanges) {
@@ -365,7 +370,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                   onMainTabChange?.('library');
                 }
               }}
-              className="relative z-10 p-1 -ml-1 mr-1 hover:bg-muted rounded text-muted-foreground/80 hover:text-foreground transition-colors flex items-center justify-center group"
+              className="relative z-10 -ml-1 mr-1 inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
               style={{ WebkitAppRegion: 'no-drag' } as any}
               title="Return to Skill Library"
             >
@@ -376,7 +381,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
           <div className="flex items-center gap-1">
             <button 
               onClick={() => setIsAIGenerateOpen(true)}
-              className="relative z-10 p-1.5 hover:bg-emerald-500/10 rounded text-emerald-600 transition-colors flex items-center gap-1"
+              className="relative z-10 inline-flex h-7 w-8 items-center justify-center rounded-lg hover:bg-muted text-emerald-600 dark:text-emerald-400 transition-colors"
               style={{ WebkitAppRegion: 'no-drag' } as any}
               title="Generate with AI"
             >
@@ -384,7 +389,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
             </button>
             <button 
               onClick={handleUploadSkill}
-              className="relative z-10 p-1.5 hover:bg-foreground/5 rounded text-muted-foreground hover:text-foreground transition-colors"
+              className="relative z-10 inline-flex h-7 w-8 items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
               style={{ WebkitAppRegion: 'no-drag' } as any}
               title="Upload Skill (.skill or .zip)"
             >
@@ -392,7 +397,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
             </button>
             <button 
               onClick={handleCreate}
-              className="relative z-10 p-1.5 hover:bg-foreground/5 rounded text-muted-foreground hover:text-foreground transition-colors"
+              className="relative z-10 inline-flex h-7 w-8 items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
               style={{ WebkitAppRegion: 'no-drag' } as any}
               title="Create New Skill"
             >
@@ -404,16 +409,17 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
         {/* Search Bar */}
         <div className="px-4 py-2 border-b border-border">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-muted-foreground/80 absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input 
+            <Search className="pointer-events-none size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+            <Input
               type="text"
+              aria-label="Search skills"
               placeholder="Search skills..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              className="w-full bg-foreground/5 rounded-lg pl-8 pr-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground/80 focus:outline-none focus:ring-1 focus:ring-primary/30"
+              className="h-9 rounded-xl pl-9 pr-3 text-sm"
             />
           </div>
-          <div className="text-[11px] font-medium text-muted-foreground/80 mt-2 px-1">
+          <div className="text-xs font-normal text-muted-foreground mt-2 px-1">
             {filteredSkills.length} {filteredSkills.length === 1 ? 'Skill' : 'Skills'}
           </div>
         </div>
@@ -421,13 +427,13 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
           {pinnedSkills.length > 0 && (
             <div className="mb-2">
-              <div className="px-2 py-1 text-[11px] font-bold text-muted-foreground/80 uppercase tracking-wider">Pinned</div>
+              <div className="px-2 py-1 text-xs font-medium text-muted-foreground">Pinned</div>
               {pinnedSkills.map(s => renderSkillItem(s, true))}
             </div>
           )}
           {unpinnedSkills.length > 0 && (
             <div>
-              {pinnedSkills.length > 0 && <div className="px-2 py-1 text-[11px] font-bold text-muted-foreground/80 uppercase tracking-wider mt-2">All Skills</div>}
+              {pinnedSkills.length > 0 && <div className="px-2 py-1 text-xs font-medium text-muted-foreground mt-2">All Skills</div>}
               {unpinnedSkills.map(s => renderSkillItem(s, false))}
             </div>
           )}
@@ -447,7 +453,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
             <div className="flex-1 flex flex-col border-r border-border bg-background">
               {/* Header */}
               <div className="px-6 py-0 border-b border-border flex items-center justify-between shrink-0 h-[60px]">
-                <h3 className="font-sans text-[14px] font-bold text-foreground">Edit Skill</h3>
+                <h3 className="font-sans text-sm font-medium text-foreground">Edit Skill</h3>
                 <div 
                   className="flex items-center gap-2 relative z-10 titlebar-no-drag"
                   style={{ WebkitAppRegion: 'no-drag' } as any}
@@ -460,37 +466,33 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                           setIsFormEditable(false);
                         }}
                         title="Cancel Editing"
-                        className="p-1.5 rounded-lg hover:bg-foreground/5 text-muted-foreground hover:text-foreground transition-colors"
+                        className="inline-flex h-7 w-8 items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
                       >
-                        <X className="w-5 h-5" />
+                        <X className="size-4" />
                       </button>
-                      <button
+                      <HeaderIconButton
                         onClick={handleSave}
-                        title="Save Changes"
-                        className="p-1.5 rounded-lg hover:bg-primary/10 text-primary transition-colors"
-                      >
-                        <Save className="w-5 h-5" />
-                      </button>
+                        title="Save Changes" className="text-primary"><Save className="size-4" /></HeaderIconButton>
                     </div>
                   )}
                   {!isFormEditable && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <button className="p-1.5 rounded-lg hover:bg-foreground/5 text-muted-foreground hover:text-foreground transition-colors">
-                          <MoreVertical className="w-5 h-5" />
+                        <button aria-label="Skill actions" className="inline-flex h-7 w-8 items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors">
+                          <MoreVertical className="size-4" />
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" sideOffset={8} className="w-56 border-border shadow-[0_10px_30px_rgba(0,0,0,0.1)] rounded-xl p-1.5 backdrop-blur-xl bg-card/95 z-[10000]">
+                      <DropdownMenuContent align="end" sideOffset={8} className="w-56 p-1">
                         <DropdownMenuItem 
                           onClick={() => setIsFormEditable(true)}
-                          className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-muted focus:bg-muted mb-0.5"
+                          className="flex items-center gap-3 cursor-pointer"
                         >
                           <Edit2 className="w-4 h-4 text-foreground shrink-0" />
                           <span className="text-[13px] font-medium text-foreground flex-1">Edit</span>
                         </DropdownMenuItem>
                         <DropdownMenuItem 
                           onClick={handleExport}
-                          className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-muted focus:bg-muted mb-0.5"
+                          className="flex items-center gap-3 cursor-pointer"
                         >
                           <Download className="w-4 h-4 text-foreground shrink-0" />
                           <span className="text-[13px] font-medium text-foreground flex-1">Export</span>
@@ -503,7 +505,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                               onMainTabChange?.('chat');
                             }
                           }}
-                          className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-muted focus:bg-muted mb-0.5"
+                          className="flex items-center gap-3 cursor-pointer"
                         >
                           <MessageSquare className="w-4 h-4 text-foreground shrink-0" />
                           <span className="text-[13px] font-medium text-foreground flex-1">Try in chat</span>
@@ -511,10 +513,10 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                         <DropdownMenuSeparator className="bg-border/50 my-1" />
                         <DropdownMenuItem 
                           onClick={() => setIsDeleteConfirmOpen(true)}
-                          className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-[#EF4444] focus:bg-[#EF4444] hover:text-white focus:text-white mb-0.5 group"
+                          className="flex items-center gap-3 cursor-pointer text-destructive focus:text-destructive"
                         >
-                          <Trash2 className="w-4 h-4 text-[#EF4444] group-hover:text-white group-focus:text-white shrink-0 transition-colors" />
-                          <span className="text-[13px] font-medium text-[#EF4444] flex-1 group-hover:text-white group-focus:text-white transition-colors">Uninstall</span>
+                          <Trash2 className="size-4 shrink-0 text-destructive" />
+                          <span className="text-sm font-medium text-destructive flex-1">Uninstall</span>
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -525,7 +527,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
               <div className="flex-1 p-6 overflow-y-auto space-y-4">
                 {/* Meta info section */}
                 <div className="pb-4 border-b border-border/50 space-y-4">
-                  <div className="flex items-start gap-10">
+                  <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
                     <div className="flex flex-col gap-1.5 min-w-0">
                       <span className="text-[13px] text-muted-foreground/80 whitespace-nowrap">Added by</span>
                       <span className="text-[14px] font-medium text-foreground truncate">{activeSkill.id ? (activeSkill.user?.name || activeSkill.author || 'Unknown') : (user?.name || 'You')}</span>
@@ -541,12 +543,12 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                       <TooltipProvider>
                         <Tooltip delayDuration={0}>
                           <TooltipTrigger asChild>
-                            <span className="text-[14px] font-medium text-foreground border-b border-dashed border-[#A8A4A1] self-start cursor-help pb-0.5 whitespace-nowrap">
+                            <span className="text-[14px] font-medium text-foreground border-b border-dashed border-muted-foreground/50 self-start cursor-help pb-0.5 whitespace-nowrap">
                               Slash command + auto
                             </span>
                           </TooltipTrigger>
                           <TooltipContent 
-                            className="z-[10000] bg-foreground text-white p-3 rounded-lg text-[13px] max-w-[250px] leading-relaxed shadow-[0_10px_30px_rgba(0,0,0,0.1)] border-none"
+                            variant="detail" className="max-w-[250px]"
                             sideOffset={6}
                           >
                             Appears in the / menu. Ocean can also run it automatically when relevant.
@@ -559,7 +561,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <button
-                            className="flex items-center gap-1.5 text-[14px] font-medium text-foreground hover:text-primary transition-colors self-start cursor-pointer border-b border-dashed border-[#A8A4A1] pb-0.5 whitespace-nowrap"
+                            className="flex items-center gap-1.5 text-[14px] font-medium text-foreground hover:text-primary transition-colors self-start cursor-pointer border-b border-dashed border-muted-foreground/50 pb-0.5 whitespace-nowrap"
                             title="Select Version"
                           >
                             <History className="w-3.5 h-3.5 opacity-50" />
@@ -567,8 +569,8 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                             <ChevronDown className="w-3.5 h-3.5 opacity-50" />
                           </button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="start" className="w-[200px] border-border shadow-[0_10px_30px_rgba(0,0,0,0.1)] rounded-xl p-1.5 backdrop-blur-xl bg-card/95 z-[10000]">
-                          <div className="px-2 py-1.5 text-[11px] font-bold text-muted-foreground/80 uppercase tracking-wider">Restore Version</div>
+                        <DropdownMenuContent align="start" className="w-[200px] p-1">
+                          <div className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">Restore Version</div>
                           {skillHistory.length === 0 && (
                             <div className="px-2 py-2 text-[12px] text-muted-foreground/80">No history available</div>
                           )}
@@ -576,7 +578,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                             <DropdownMenuItem 
                               key={index} 
                               onClick={() => restoreVersion(version)}
-                              className="flex items-center gap-2 px-2 py-2 rounded-lg cursor-pointer hover:bg-muted focus:bg-muted text-[12px]"
+                              className="flex items-center gap-2 cursor-pointer text-sm"
                             >
                               <History className="w-3.5 h-3.5 text-muted-foreground/80 shrink-0" />
                               <span className="truncate">{new Date(version.createdAt || version.timestamp).toLocaleString()}</span>
@@ -594,7 +596,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                       <textarea
                         value={activeSkill.description}
                         onChange={e => setActiveSkill({ ...activeSkill, description: e.target.value })}
-                        className="w-full border border-border rounded-lg p-2 text-sm h-20 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                        className="w-full border border-border bg-card rounded-xl p-3 text-sm min-h-20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring resize-y"
                       />
                     ) : (
                       <div className="text-[14px] leading-relaxed text-foreground">
@@ -605,33 +607,33 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-muted-foreground mb-1">Name</label>
-                  <input
+                  <label className="block text-sm font-medium text-muted-foreground mb-1.5">Name</label>
+                  <Input
                     type="text"
                     value={activeSkill.name}
                     readOnly={!isFormEditable}
                     onChange={e => setActiveSkill({ ...activeSkill, name: e.target.value })}
                     className={cn(
-                      "w-full border border-border rounded-lg p-2 text-sm focus:outline-none",
-                      isFormEditable ? "focus:ring-2 focus:ring-primary/30" : "bg-muted/50 text-muted-foreground"
+                      "w-full h-10 rounded-xl text-sm",
+                      isFormEditable ? "bg-card" : "bg-muted/50 text-muted-foreground"
                     )}
                   />
                 </div>
                 <div>
                   <label className="block text-[13px] text-muted-foreground/80 mb-1.5">Trigger Keywords (comma separated)</label>
-                  <input
+                  <Input
                     type="text"
                     value={(activeSkill.triggerKws || []).join(', ')}
                     readOnly={!isFormEditable}
                     onChange={e => setActiveSkill({ ...activeSkill, triggerKws: e.target.value.split(',').map(s => s.trim()).filter(Boolean) })}
                     className={cn(
-                      "w-full border border-border rounded-lg p-2 text-sm focus:outline-none",
-                      isFormEditable ? "focus:ring-2 focus:ring-primary/30 bg-card" : "bg-transparent text-foreground font-mono opacity-80"
+                      "w-full h-10 rounded-xl text-sm",
+                      isFormEditable ? "bg-card" : "bg-muted/50 text-foreground font-mono"
                     )}
                   />
                 </div>
                 <div className="flex-1 flex flex-col min-h-[300px]">
-                  <label className="block text-xs font-bold text-muted-foreground mb-1">Body (Markdown Prompt)</label>
+                  <label className="block text-sm font-medium text-muted-foreground mb-1.5">Body (Markdown Prompt)</label>
                   <div className={cn(
                     "flex-1 w-full border border-border rounded-lg overflow-hidden flex flex-col",
                     isFormEditable ? "focus-within:ring-2 focus-within:ring-primary/30 bg-card" : "border-transparent bg-transparent"
@@ -668,76 +670,46 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
             </div>
           </>
         ) : (
-          <div className="flex-1 flex items-center justify-center text-slate-400 flex-col gap-4 bg-background">
-            <Wrench className="w-12 h-12 opacity-20" />
-            <p>Select a skill or create a new one to start editing.</p>
+          <div className="flex-1 flex items-center justify-center text-muted-foreground flex-col gap-3 bg-background">
+            <Wrench className="size-8 opacity-60" />
+            <p className="text-sm">Select a skill or create a new one to start editing.</p>
           </div>
         )}
       </div>
 
       {/* Unsaved Changes Dialog */}
-      <Dialog open={pendingNavigation !== null} onOpenChange={(open) => !open && setPendingNavigation(null)}>
-        <DialogContent className="sm:max-w-[425px] bg-card rounded-xl">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-bold text-foreground">Unsaved Changes</DialogTitle>
-            <DialogDescription className="text-sm text-muted-foreground">
-              You have unsaved changes in the current skill. If you leave now, these changes will be lost.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="mt-4 gap-2">
-            <button
-              onClick={() => setPendingNavigation(null)}
-              className="px-4 py-2 rounded-lg font-bold text-sm bg-muted text-muted-foreground hover:bg-border transition-colors"
-            >
-              Continue Editing
-            </button>
-            <button
-              onClick={handleDiscardAndNavigate}
-              className="px-4 py-2 rounded-lg font-bold text-sm bg-[#EF4444] text-white hover:bg-[#DC2626] transition-colors shadow-sm"
-            >
-              Discard Changes
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={pendingNavigation !== null}
+        onOpenChange={open => { if (!open) setPendingNavigation(null); }}
+        title="Unsaved Changes"
+        description="You have unsaved changes in the current skill. If you leave now, these changes will be lost."
+        cancelLabel="Continue Editing"
+        confirmLabel="Discard Changes"
+        onConfirm={handleDiscardAndNavigate}
+      />
 
       {/* Dialog for deletion confirmation */}
-      <Dialog open={isDeleteConfirmOpen} onOpenChange={setIsDeleteConfirmOpen}>
-        <DialogContent className="sm:max-w-[460px] sm:rounded-[16px] gap-0 p-6">
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-bold text-foreground">{t('skill.confirm_delete_title', 'Delete Skill')}</DialogTitle>
-            <DialogDescription className="pt-3 text-base text-muted-foreground leading-relaxed">
-              {t('skill.confirm_delete_desc', 'Are you sure you want to delete this skill? This action cannot be undone.')}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="mt-10 flex sm:justify-end gap-3">
-            <button
-              onClick={() => setIsDeleteConfirmOpen(false)}
-              className="px-6 py-2.5 rounded-[12px] font-medium text-[15px] bg-muted text-foreground hover:bg-border transition-colors"
-            >
-              {t('common.cancel', 'Cancel')}
-            </button>
-            <button
-              onClick={() => {
-                if (activeSkill?.id) handleDelete(activeSkill.id);
-                setIsDeleteConfirmOpen(false);
-              }}
-              className="px-6 py-2.5 rounded-[12px] font-medium text-[15px] bg-[#EF4444] text-white hover:bg-[#DC2626] transition-colors shadow-sm"
-            >
-              {t('common.delete', 'Delete')}
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={isDeleteConfirmOpen}
+        onOpenChange={setIsDeleteConfirmOpen}
+        title={t('skill.confirm_delete_title', 'Delete Skill')}
+        description={t('skill.confirm_delete_desc', 'Are you sure you want to delete this skill? This action cannot be undone.')}
+        cancelLabel={t('common.cancel', 'Cancel')}
+        confirmLabel={t('common.delete', 'Delete')}
+        onConfirm={() => {
+          if (activeSkill?.id) handleDelete(activeSkill.id);
+          setIsDeleteConfirmOpen(false);
+        }}
+      />
       {/* AI Generate Dialog */}
       <Dialog open={isAIGenerateOpen} onOpenChange={setIsAIGenerateOpen}>
-        <DialogContent className="sm:max-w-[460px] sm:rounded-[16px] gap-0 p-6">
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-bold text-foreground flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-emerald-500" />
+        <DialogContent className={CONFIRM_DIALOG_CONTENT}>
+          <DialogHeader className="pr-8 text-left">
+            <DialogTitle className="flex items-center gap-2">
+              <Sparkles className="size-4 text-primary" />
               Generate with AI
             </DialogTitle>
-            <DialogDescription className="pt-3 text-base text-muted-foreground leading-relaxed">
+            <DialogDescription className="leading-relaxed">
               Describe what you want this skill to do, and our AI will generate a structured prompt for you.
             </DialogDescription>
           </DialogHeader>
@@ -746,25 +718,26 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
               value={aiInstruction}
               onChange={e => setAiInstruction(e.target.value)}
               placeholder="e.g. A code reviewer that checks for security vulnerabilities and performance bottlenecks..."
-              className="w-full bg-muted border border-border rounded-xl p-3 text-[13px] text-foreground focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500/50 min-h-[120px] resize-none"
+              className="w-full bg-card border border-border rounded-xl p-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring min-h-[120px] resize-y"
               disabled={isGenerating}
             />
           </div>
-          <DialogFooter className="mt-6 flex sm:justify-end gap-3">
+          <DialogFooter className={CONFIRM_DIALOG_FOOTER}>
             <button
               onClick={() => {
                 setIsAIGenerateOpen(false);
                 setAiInstruction('');
               }}
               disabled={isGenerating}
-              className="px-6 py-2.5 rounded-[12px] font-medium text-[15px] bg-muted text-foreground hover:bg-border transition-colors disabled:opacity-50"
+              className={CONFIRM_CANCEL}
             >
               Cancel
             </button>
-            <button
+            <Button
+              type="button"
               onClick={handleAIGenerate}
               disabled={isGenerating || !aiInstruction.trim()}
-              className="px-6 py-2.5 rounded-[12px] font-medium text-[15px] bg-emerald-600 text-white hover:bg-emerald-700 transition-colors shadow-sm disabled:opacity-50 flex items-center gap-2"
+              className="shadow-none"
             >
               {isGenerating ? (
                 <>
@@ -774,7 +747,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
               ) : (
                 'Generate'
               )}
-            </button>
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
