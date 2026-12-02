@@ -10,6 +10,7 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { Switch } from './ui/switch';
+import { Toast } from './ui/toast';
 import { Status } from './ui/status';
 import { Skeleton } from './ui/skeleton';
 import { EmptyState } from './ui/empty-state';
@@ -631,20 +632,9 @@ export function MCPServerManager({ token, hideHeader = false }: { token?: string
               initial={{ opacity: 0, y: -20, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -20, scale: 0.95 }}
-              className={cn(
-                UI_LAYER.toast,
-                "fixed top-6 right-6 px-3 py-2 rounded-xl bg-card border border-border shadow-[0_4px_24px_rgba(0,0,0,0.06)] flex items-center gap-2 text-[13px] font-medium",
-                toast.type === 'success'
-                  ? "text-foreground"
-                  : "text-destructive"
-              )}
+              className={cn(UI_LAYER.toast, "fixed top-6 right-6 max-w-[calc(100vw-3rem)]")}
             >
-              {toast.type === 'success' ? (
-                <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              ) : (
-                <XCircle className="size-4 text-destructive shrink-0" />
-              )}
-              {toast.message}
+              <Toast tone={toast.type}>{toast.message}</Toast>
             </motion.div>
           )}
         </AnimatePresence>
