@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Settings, HelpCircle, LogOut, ChevronRight, Globe, Check, Zap, Sparkles, Crown
 } from 'lucide-react';
@@ -23,6 +23,7 @@ interface SettingsModalProps {
 
 export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeClick, onLogout, onPreferencesUpdate, user }: SettingsModalProps) {
   const { i18n, t } = useTranslation();
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isOpen) {
@@ -31,8 +32,15 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const handleOutsidePointer = (event: PointerEvent) => {
+      if (event.target instanceof Node && !menuRef.current?.contains(event.target)) onClose();
+    };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    document.addEventListener('pointerdown', handleOutsidePointer);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('pointerdown', handleOutsidePointer);
+    };
   }, [isOpen, onClose]);
 
   const selectedLanguage = user?.preferences?.language === 'auto' ? 'auto' : i18n.language?.split('-')[0];
@@ -46,20 +54,13 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
     <AnimatePresence>
       {isOpen && (
         <>
-          {/* Invisible Overlay for click-outside to close */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className={cn(UI_LAYER.popover, "fixed inset-0")}
-          />
-
           {/* Popover Card */}
           <motion.div
+            ref={menuRef}
+            style={{ pointerEvents: isOpen ? 'auto' : 'none' }}
             initial={{ opacity: 0, scale: 0.95, y: 10, originX: 0, originY: 1 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 10 }}
+            exit={{ opacity: 0, scale: 0.95, y: 10, pointerEvents: 'none' }}
             transition={{ duration: 0.2, ease: "easeOut" }}
             className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE, "fixed left-3 bottom-[72px] w-[260px] p-4 flex flex-col gap-1 border")}
           >
