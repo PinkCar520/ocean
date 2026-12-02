@@ -11,7 +11,8 @@ import { Command } from 'cmdk';
 import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '../../lib/utils';
 import { UI_LAYER } from '../ui/layers';
-import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE } from '../ui/overlay-styles';
+import { PopoverSurface } from '../ui/popover';
+import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
 
 import { ApprovalCenter, PERMISSION_TIERS } from '../ApprovalCenter';
 import { beautifyModelName } from '../../lib/chat-utils';
@@ -49,7 +50,7 @@ import {
   TooltipProvider
 } from '../ui/tooltip';
 
-const CHAT_OVERLAY_COMMAND_ROW = "flex min-h-9 cursor-pointer items-center gap-2.5 px-2.5 py-1.5 text-sm aria-selected:bg-muted";
+const CHAT_OVERLAY_COMMAND_ROW = "flex cursor-pointer items-center aria-selected:bg-muted";
 
 interface ChatInputProps {
   client?: typeof api;
@@ -436,9 +437,9 @@ export const ChatInput = React.memo(({
         )}
         {showWorkspaceFolder && (
           isWorkspacePickerOpen && (
-            <div
+            <PopoverSurface
               ref={workspacePickerRef}
-              className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE, "absolute bottom-full left-2 mb-2 w-64 max-w-[calc(100vw-2rem)] overflow-hidden border")}
+              className="absolute bottom-full left-2 mb-2 w-64 max-w-[calc(100vw_-_2rem)] overflow-hidden"
             >
               <Command label={t('chat.workspace_picker_title')}>
                 <div className="flex items-center gap-2.5 border-b border-border px-3">
@@ -472,7 +473,7 @@ export const ChatInput = React.memo(({
                               void selectWorkspacePath(path);
                               setIsWorkspacePickerOpen(false);
                             }}
-                            className={cn(CHAT_OVERLAY_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
+                            className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
                           >
                             <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
                             <span className={cn("min-w-0 flex-1 truncate", workspacePath === path && "font-medium")}>
@@ -491,7 +492,7 @@ export const ChatInput = React.memo(({
                       setIsWorkspacePickerOpen(false);
                       void handleSelectWorkspaceFolder();
                     }}
-                    className={cn(CHAT_OVERLAY_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
+                    className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
                   >
                     <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
                     <span className="flex-1">{t('chat.workspace_browse')}</span>
@@ -502,7 +503,7 @@ export const ChatInput = React.memo(({
                       void selectWorkspacePath(undefined);
                       setIsWorkspacePickerOpen(false);
                     }}
-                    className={cn(CHAT_OVERLAY_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
+                    className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, CHAT_OVERLAY_COMMAND_ROW, "text-foreground")}
                   >
                     <CloseIcon className="size-4 shrink-0 text-muted-foreground" />
                     <span className="flex-1">{t('chat.workspace_none')}</span>
@@ -510,7 +511,7 @@ export const ChatInput = React.memo(({
                   </Command.Item>
                 </Command.List>
               </Command>
-            </div>
+            </PopoverSurface>
           )
         )}
 
@@ -590,7 +591,8 @@ export const ChatInput = React.memo(({
                     <TooltipContent
                       sideOffset={8}
                       side="top"
-                      className={cn(CHAT_OVERLAY_SURFACE, "border px-4 py-3 max-w-[280px] text-foreground cursor-pointer hover:bg-muted transition-colors pointer-events-auto")}
+                      variant="detail"
+                      className="max-w-[280px] cursor-pointer hover:bg-muted transition-colors pointer-events-auto"
                       onClick={() => {
                         if (selectedSkill.provider === 'ocean' && !['clear', 'prompt'].includes(selectedSkill.name)) {
                           localStorage.setItem('ocean_active_skill_name', selectedSkill.name);
