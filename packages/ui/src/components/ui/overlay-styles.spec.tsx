@@ -4,8 +4,35 @@ import { cn } from '../../lib/utils';
 import { Dialog, DialogTitle } from './dialog';
 import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, OVERLAY_TITLE, CONFIRM_CANCEL, CONFIRM_DELETE } from './overlay-styles';
 import { HeaderIconButton } from '../chat/HeaderIconButton';
+import { Card } from './card';
+import { PopoverSurface } from './popover';
+import { UI_LAYER, UI_LAYER_INDEX } from './layers';
+import { Button } from './button';
+import { Input } from './input';
 
 describe('Ocean overlay design contract', () => {
+  it('renders canonical cards, anchored surfaces and controls without legacy styles', () => {
+    const card = renderToStaticMarkup(<Card data-testid="card">Card</Card>);
+    const popover = renderToStaticMarkup(<PopoverSurface data-testid="popover">Popover</PopoverSurface>);
+    for (const markup of [card, popover]) {
+      expect(markup).toContain('rounded-2xl');
+      expect(markup).toContain('bg-card');
+      expect(markup).toContain('border-border');
+      expect(markup).not.toContain('bg-card/');
+    }
+    expect(popover).toContain(UI_LAYER.popover);
+    for (const markup of [renderToStaticMarkup(<Button>Save</Button>), renderToStaticMarkup(<Input />)]) {
+      expect(markup).toContain('rounded-lg');
+      expect(markup).toContain('h-9');
+    }
+  });
+
+  it('keeps numeric and Tailwind overlay layers in sync', () => {
+    for (const key of Object.keys(UI_LAYER) as Array<keyof typeof UI_LAYER>) {
+      expect(UI_LAYER[key]).toBe(`z-[${UI_LAYER_INDEX[key]}]`);
+    }
+  });
+
   it('defines a single opaque surface and neutral row design', () => {
     expect(CHAT_OVERLAY_SURFACE.split(' ')).toEqual(expect.arrayContaining(['bg-card', 'rounded-2xl', 'border-border']));
     expect(CHAT_OVERLAY_SURFACE).not.toContain('bg-card/');
