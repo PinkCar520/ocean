@@ -104,7 +104,7 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
                 </button>
 
                 {/* Padding keeps the hover area continuous up to the submenu. */}
-                <div className="absolute left-full top-0 z-10 pl-6 invisible opacity-0 transition-all duration-200 group-hover/lang:visible group-hover/lang:opacity-100 group-focus-within/lang:visible group-focus-within/lang:opacity-100">
+                <div className="absolute left-full top-0 z-10 pl-5 invisible opacity-0 transition-all duration-200 group-hover/lang:visible group-hover/lang:opacity-100 group-focus-within/lang:visible group-focus-within/lang:opacity-100">
                   <div className="w-[200px] p-1.5 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] rounded-[20px] border border-border bg-card">
                     {languages.map((lang) => (
                       <button
