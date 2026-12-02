@@ -12,6 +12,8 @@ import { MCPServerManager } from './MCPServerManager';
 import { useInstalledSkills } from '../lib/useInstalledSkills';
 import { Card } from './ui/card';
 import { Input } from './ui/input';
+import { Skeleton } from './ui/skeleton';
+import { EmptyState } from './ui/empty-state';
 
 type Category = 'all' | 'pm' | 'cicd' | 'vc' | 'communication' | 'data_science';
 type SubTab = 'apps' | 'marketplace' | 'mcp';
@@ -310,14 +312,14 @@ export function SkillLibrary({
                   {Array.from({ length: 4 }).map((_, i) => (
                     <Card key={i} className="p-4">
                       <div className="flex items-center gap-3">
-                        <div className="size-9 shrink-0 rounded-lg bg-muted animate-pulse" />
-                        <div className="h-4 w-1/2 rounded bg-muted animate-pulse" />
+                        <Skeleton className="size-9 shrink-0 rounded-lg" />
+                        <Skeleton className="h-4 w-1/2 rounded" />
                       </div>
-                      <div className="mt-3 h-3 w-full rounded bg-muted animate-pulse" />
-                      <div className="mt-2 h-3 w-3/4 rounded bg-muted animate-pulse" />
+                      <Skeleton className="mt-3 h-3 w-full rounded" />
+                      <Skeleton className="mt-2 h-3 w-3/4 rounded" />
                       <div className="mt-4 flex justify-between">
-                        <div className="h-3 w-16 rounded bg-muted animate-pulse" />
-                        <div className="h-3 w-16 rounded bg-muted animate-pulse" />
+                        <Skeleton className="h-3 w-16 rounded" />
+                        <Skeleton className="h-3 w-16 rounded" />
                       </div>
                     </Card>
                   ))}
@@ -393,10 +395,7 @@ export function SkillLibrary({
                       })}
                     </AnimatePresence>
                     {filteredSkills.length === 0 && (
-                      <div className="col-span-full flex flex-col items-center justify-center py-16 text-muted-foreground">
-                        <Search className="mb-3 size-8" />
-                        <p className="text-sm">{t('library.common.no_results', 'No skills found')}</p>
-                      </div>
+                      <EmptyState className="col-span-full" icon={<Search />} title={t('library.common.no_results', 'No skills found')} />
                     )}
                   </div>
                   {activeFilter === 'all' && !searchQuery.trim() && (
