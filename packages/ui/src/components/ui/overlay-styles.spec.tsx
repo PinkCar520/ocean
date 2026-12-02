@@ -2,27 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { cn } from '../../lib/utils';
 import { Dialog, DialogTitle } from './dialog';
-import { Dialog as LegacyDialog, DialogTitle as LegacyDialogTitle } from '../dialog';
-import { CHAT_OVERLAY_SURFACE as CompatSurface, CHAT_OVERLAY_ROW as CompatRow } from './dropdown-menu';
 import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, OVERLAY_TITLE, CONFIRM_CANCEL, CONFIRM_DELETE } from './overlay-styles';
 import { HeaderIconButton } from '../chat/HeaderIconButton';
 
 describe('Ocean overlay design contract', () => {
-  it('keeps compatibility tokens identical to the canonical source', () => {
-    expect(CompatSurface).toBe(CHAT_OVERLAY_SURFACE);
-    expect(CompatRow).toBe(CHAT_OVERLAY_ROW);
+  it('defines a single opaque surface and neutral row design', () => {
     expect(CHAT_OVERLAY_SURFACE.split(' ')).toEqual(expect.arrayContaining(['bg-card', 'rounded-2xl', 'border-border']));
     expect(CHAT_OVERLAY_SURFACE).not.toContain('bg-card/');
     expect(CHAT_OVERLAY_ROW.split(' ')).toEqual(expect.arrayContaining(['rounded-xl', 'hover:bg-muted', 'focus:bg-muted']));
   });
 
-  it('renders the same medium weight title in both dialog entry points', () => {
-    const shared = renderToStaticMarkup(<Dialog><DialogTitle>Confirm</DialogTitle></Dialog>);
-    const legacy = renderToStaticMarkup(<LegacyDialog><LegacyDialogTitle>Confirm</LegacyDialogTitle></LegacyDialog>);
-    for (const markup of [shared, legacy]) {
-      expect(markup).toContain(OVERLAY_TITLE);
-      expect(markup).not.toContain('font-semibold');
-    }
+  it('renders the canonical medium weight dialog title', () => {
+    const markup = renderToStaticMarkup(<Dialog><DialogTitle>Confirm</DialogTitle></Dialog>);
+    expect(markup).toContain(OVERLAY_TITLE);
+    expect(markup).not.toContain('font-semibold');
   });
 
   it('retains compact overrides for icon-only menu items', () => {
