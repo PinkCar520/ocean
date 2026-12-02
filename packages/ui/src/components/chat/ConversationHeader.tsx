@@ -143,7 +143,6 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
   }
 
   const control = 'titlebar-no-drag pointer-events-auto flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50';
-  const button = 'rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50';
   const actionItem = `${CHAT_OVERLAY_ROW} min-h-9 gap-2.5 px-2.5 py-1.5 text-sm focus:text-foreground`;
   const shareLabel = t('chat.header.share');
 
