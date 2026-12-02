@@ -9,7 +9,6 @@ import { api } from '../lib/api-client';
 import type { UserPreferences } from './Settings/types';
 import { cn } from '../lib/utils';
 import { UI_LAYER } from './ui/layers';
-import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE, OVERLAY_MENU_ROW } from './ui/overlay-styles';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -62,7 +61,7 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 10, pointerEvents: 'none' }}
             transition={{ duration: 0.2, ease: "easeOut" }}
-            className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE, "fixed left-3 bottom-[72px] w-[260px] p-4 flex flex-col gap-1 border")}
+            className={cn(UI_LAYER.popover, "fixed left-3 bottom-[72px] w-[260px] bg-card rounded-3xl shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] p-4 flex flex-col gap-1 border border-border")}
           >
             {/* User Profile Header */}
             <div className="flex items-center gap-3 mb-4">
@@ -72,7 +71,7 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
                 className="w-11 h-11 rounded-full border border-border object-cover shrink-0"
               />
               <div className="flex-1 min-w-0 flex flex-col justify-center gap-1.5">
-                <h4 className={cn(OVERLAY_TITLE, "truncate")}>{user?.name?.trim() || t('user_center.tabs.account')}</h4>
+                <h4 className="text-base font-bold text-foreground truncate leading-none">{user?.name?.trim() || t('user_center.tabs.account')}</h4>
                 <div className="flex items-center gap-2">
                   <span className="inline-flex shrink-0 items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-primary/10 text-primary whitespace-nowrap">
                     {user?.department || t('settings.free_version')}
@@ -92,9 +91,9 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
             <div className="space-y-0.5">
               {/* Language submenu */}
               <div className="relative group/lang">
-                <button className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, "w-full flex items-center justify-between text-foreground")}>
+                <button className="w-full flex items-center justify-between px-2 py-3 text-foreground/80 dark:text-foreground/90 hover:bg-muted rounded-xl transition-colors">
                   <div className="flex items-center gap-3">
-                    <Globe className="size-4 shrink-0 text-muted-foreground" />
+                    <Globe className="w-5 h-5 text-muted-foreground" />
                     <span className="text-sm font-medium">{t('settings.language')}</span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-muted-foreground" />
@@ -102,7 +101,7 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
 
                 {/* Padding keeps the hover area continuous up to the submenu. */}
                 <div className="absolute left-full top-0 z-10 pl-2 invisible opacity-0 transition-all duration-200 group-hover/lang:visible group-hover/lang:opacity-100 group-focus-within/lang:visible group-focus-within/lang:opacity-100">
-                  <div className={cn(CHAT_OVERLAY_SURFACE, "w-[200px] p-1 border")}>
+                  <div className="w-[200px] p-1.5 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] rounded-[20px] border border-border bg-card">
                     {languages.map((lang) => (
                       <button
                         key={lang.code}
@@ -119,9 +118,9 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
                             console.error('Failed to update language preference:', error);
                           }
                         }}
-                        className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, "w-full flex items-center justify-between cursor-pointer")}
+                        className="w-full flex items-center justify-between px-3 py-2.5 cursor-pointer rounded-xl hover:bg-muted transition-colors"
                       >
-                        <span className="text-sm font-medium text-foreground">{lang.label}</span>
+                        <span className="text-sm font-medium text-foreground/80 dark:text-foreground/90">{lang.label}</span>
                         {selectedLanguage === lang.code && <Check className="w-4 h-4 text-primary" />}
                       </button>
                     ))}
@@ -129,24 +128,24 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
                 </div>
               </div>
 
-              <button onClick={() => { onNavigateSettings?.(); onClose(); }} className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, "w-full flex items-center text-foreground text-left")}>
-                <Settings className="size-4 shrink-0 text-muted-foreground" />
+              <button onClick={() => { onNavigateSettings?.(); onClose(); }} className="w-full flex items-center gap-3 px-2 py-3 text-foreground/80 dark:text-foreground/90 hover:bg-muted rounded-xl transition-colors text-left">
+                <Settings className="w-5 h-5 text-muted-foreground" />
                 <span className="text-sm font-medium">{t('settings.settings')}</span>
               </button>
 
               <div className="my-2 border-t border-border/50"></div>
 
-              <button onClick={() => { window.open('https://docs.ocean.com', '_blank'); onClose(); }} className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, "w-full flex items-center text-foreground text-left")}>
-                <HelpCircle className="size-4 shrink-0 text-muted-foreground" />
+              <button onClick={() => { window.open('https://docs.ocean.com', '_blank'); onClose(); }} className="w-full flex items-center gap-3 px-2 py-3 text-foreground/80 dark:text-foreground/90 hover:bg-muted rounded-xl transition-colors text-left">
+                <HelpCircle className="w-5 h-5 text-muted-foreground" />
                 <span className="text-sm font-medium">{t('settings.help')}</span>
                 <ChevronRight className="w-4 h-4 text-muted-foreground ml-auto" />
               </button>
 
               <button
                 onClick={() => { onLogout?.(); onClose(); }}
-                className={cn(CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW, "w-full flex items-center text-destructive text-left")}
+                className="w-full flex items-center gap-3 px-2 py-3 text-[#EF4444] hover:text-white hover:bg-[#EF4444] rounded-xl transition-colors text-left group"
               >
-                <LogOut className="size-4 shrink-0 text-destructive" />
+                <LogOut className="w-5 h-5 text-[#EF4444] group-hover:text-white" />
                 <span className="text-sm font-medium">{t('settings.sign_out')}</span>
               </button>
             </div>
