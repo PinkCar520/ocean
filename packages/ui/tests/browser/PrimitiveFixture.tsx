@@ -2,9 +2,7 @@
 
 import * as React from 'react'
 import { Button, Input } from '../../src/index'
-import * as LegacyDialog from '../../src/components/dialog'
 import * as SharedDialog from '../../src/components/ui/dialog'
-import * as LegacyMenu from '../../src/components/dropdown-menu'
 import * as SharedMenu from '../../src/components/ui/dropdown-menu'
 import { InteractionFixture } from './InteractionFixture'
 import { ResourceIsolationFixture } from './ResourceIsolationFixture'
@@ -12,9 +10,10 @@ import { HeaderIconButton } from '../../src/components/chat/HeaderIconButton'
 import { UI_LAYER } from '../../src/components/ui/layers'
 import { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent } from '../../src/components/ui/tooltip'
 
-function Profile({ profile }: { profile: 'legacy' | 'shared' }) {
-  const D = profile === 'legacy' ? LegacyDialog : SharedDialog
-  const M = profile === 'legacy' ? LegacyMenu : SharedMenu
+function PrimitiveControls() {
+  const profile = 'canonical'
+  const D = SharedDialog
+  const M = SharedMenu
   const [selection, setSelection] = React.useState('none')
   return (
     <section aria-label={profile} className="flex flex-col items-start gap-4 border rounded-lg p-4">
@@ -67,8 +66,7 @@ export default function PrimitiveFixture() {
         <Input aria-label="Email" type="email" placeholder="Email" />
         <output aria-label="Clicks">{clicks}</output>
       </div>
-      <Profile profile="legacy" />
-      <Profile profile="shared" />
+      <PrimitiveControls />
       <button type="button" onClick={()=>setShowInteractions(true)}>Test run interactions</button>
       {showInteractions && <InteractionFixture/>}
       <button type="button" onClick={()=>setShowResources(true)}>Test resource isolation</button>
