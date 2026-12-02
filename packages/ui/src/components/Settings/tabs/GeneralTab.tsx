@@ -15,6 +15,7 @@ export function GeneralTab() {
 
   const preferredModel = userProfile?.preferences?.defaultModel || 'deepseek-v3';
   const currentTheme = userProfile?.preferences?.theme || 'light';
+  const themeIndex = ['system', 'light', 'dark'].indexOf(currentTheme);
 
   const [models, setModels] = useState<any[]>([]);
 
@@ -95,40 +96,49 @@ export function GeneralTab() {
             <p id={appearanceId + '-description'} className="text-xs leading-relaxed text-muted-foreground">{t('user_center.general.appearance_desc')}</p>
           </div>
           <div className="ml-auto w-[300px] max-w-full shrink-0">
-            <div role="group" aria-labelledby={appearanceId} aria-describedby={appearanceId + '-description'} className="flex h-10 items-stretch gap-1 p-1 bg-muted rounded-2xl border border-border/50">
-              <button 
-                type="button"
-                aria-pressed={currentTheme === 'system'}
-                onClick={() => updatePreferences({ theme: 'system' })}
-                className={cn(
-                  "flex-1 flex min-w-0 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors font-medium text-sm",
-                  currentTheme === 'system' ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
+            <div role="group" aria-labelledby={appearanceId} aria-describedby={appearanceId + '-description'} className="flex h-10 items-stretch p-1 bg-muted rounded-2xl border border-border/50">
+              <div className="relative grid w-full grid-cols-3 gap-1">
+                {themeIndex >= 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-0 rounded-xl bg-card shadow-sm transition-transform duration-300 ease-out motion-reduce:transition-none"
+                    style={{ width: 'calc((100% - 0.5rem) / 3)', transform: `translateX(calc(${themeIndex * 100}% + ${themeIndex * 0.25}rem))` }}
+                  />
                 )}
-              >
-                <Monitor className="w-4 h-4" /> {t('user_center.general.appearance_system', '跟随系统')}
-              </button>
-              <button 
-                type="button"
-                aria-pressed={currentTheme === 'light'}
-                onClick={() => updatePreferences({ theme: 'light' })}
-                className={cn(
-                  "flex-1 flex min-w-0 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors font-medium text-sm",
-                  currentTheme === 'light' ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Sun className="w-4 h-4" /> {t('user_center.general.appearance_light')}
-              </button>
-              <button 
-                type="button"
-                aria-pressed={currentTheme === 'dark'}
-                onClick={() => updatePreferences({ theme: 'dark' })}
-                className={cn(
-                  "flex-1 flex min-w-0 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors font-medium text-sm",
-                  currentTheme === 'dark' ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Moon className="w-4 h-4" /> {t('user_center.general.appearance_dark')}
-              </button>
+                <button 
+                  type="button"
+                  aria-pressed={currentTheme === 'system'}
+                  onClick={() => updatePreferences({ theme: 'system' })}
+                  className={cn(
+                    "relative z-10 flex min-w-0 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors duration-200 font-medium text-sm focus-visible:outline-2 focus-visible:outline-primary",
+                    currentTheme === 'system' ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <Monitor className="w-4 h-4" /> {t('user_center.general.appearance_system', '跟随系统')}
+                </button>
+                <button 
+                  type="button"
+                  aria-pressed={currentTheme === 'light'}
+                  onClick={() => updatePreferences({ theme: 'light' })}
+                  className={cn(
+                    "relative z-10 flex min-w-0 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors duration-200 font-medium text-sm focus-visible:outline-2 focus-visible:outline-primary",
+                    currentTheme === 'light' ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <Sun className="w-4 h-4" /> {t('user_center.general.appearance_light')}
+                </button>
+                <button 
+                  type="button"
+                  aria-pressed={currentTheme === 'dark'}
+                  onClick={() => updatePreferences({ theme: 'dark' })}
+                  className={cn(
+                    "relative z-10 flex min-w-0 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors duration-200 font-medium text-sm focus-visible:outline-2 focus-visible:outline-primary",
+                    currentTheme === 'dark' ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <Moon className="w-4 h-4" /> {t('user_center.general.appearance_dark')}
+                </button>
+              </div>
             </div>
           </div>
         </div>
