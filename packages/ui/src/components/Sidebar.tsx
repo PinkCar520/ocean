@@ -58,6 +58,8 @@ interface SidebarProps {
   onMainTabChange: (id: string) => void;
   onOpenProject?: (id: string) => void;
   onOpenSettings: () => void;
+  onAccountMenuEnter?: () => void;
+  onAccountMenuLeave?: () => void;
   onNewChat: () => void;
   conversations?: ConversationSummary[];
   currentChatId?: string | null;
@@ -482,6 +484,8 @@ export function Sidebar({
   onMainTabChange,
   onOpenProject,
   onOpenSettings,
+  onAccountMenuEnter,
+  onAccountMenuLeave,
   onOpenSearch, // 接收
   onNewChat,
   conversations,
@@ -842,6 +846,8 @@ export function Sidebar({
           <div className="pb-3 mt-auto px-3">
             <button
               onClick={onOpenSettings}
+              onPointerEnter={event => { if (event.pointerType === 'mouse') onAccountMenuEnter?.(); }}
+              onPointerLeave={event => { if (event.pointerType === 'mouse') onAccountMenuLeave?.(); }}
               className="w-full flex items-center border border-transparent hover:bg-card hover:border-border/50 hover:shadow-[0_2px_8px_rgba(0,0,0,0.02)] transition-all text-left group overflow-hidden outline-none gap-3 p-2 rounded-xl"
               title={user?.name?.trim() || t('user_center.tabs.account')}
             >
