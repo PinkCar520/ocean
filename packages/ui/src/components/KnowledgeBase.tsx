@@ -118,7 +118,7 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
   const handleDelete = async () => {
     if (!deleteTarget) return;
     const res = await api.delete<any>(`/api/rag/documents/${deleteTarget.id}`);
-    if (!res.success) throw new Error('Document deletion failed');
+    if (res?.success === false) throw new Error('Document deletion failed');
     await fetchData();
   };
 
@@ -232,7 +232,7 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
                     <th className="pb-4 font-bold text-right">{t('common.delete')}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#F6F3F2]">
+                <tbody className="divide-y divide-border">
                   {documents.length === 0 && !isLoading && (
                     <tr>
                       <td colSpan={5} className="py-12 text-center text-muted-foreground italic font-medium">
