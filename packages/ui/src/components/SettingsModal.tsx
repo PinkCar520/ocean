@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import {
-  Settings, HelpCircle, LogOut, ChevronRight, Globe, Check, Zap, Sparkles, Crown
+  Settings, HelpCircle, LogOut, ChevronRight, Globe, Check, Zap, Sparkles, Crown, BookOpen, FileText, Bug, ExternalLink
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
@@ -49,6 +49,13 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
     { code: 'auto', label: t('user_center.general.lang_auto') },
     { code: 'zh', label: '简体中文' },
     { code: 'en', label: 'English (US)' },
+  ];
+
+  const repository = 'https://github.com/PinkCar520/ocean';
+  const helpLinks = [
+    { key: 'help-center', label: t('settings.help_center', 'Help center'), href: `${repository}#readme`, icon: BookOpen, separator: false },
+    { key: 'release-notes', label: t('settings.release_notes', 'Release notes'), href: `${repository}/releases`, icon: FileText, separator: false },
+    { key: 'report-bug', label: t('settings.report_bug', 'Report a bug'), href: `${repository}/issues/new`, icon: Bug, separator: true },
   ];
 
   return (
@@ -139,11 +146,39 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
 
               <div className="my-2 border-t border-border/50"></div>
 
-              <button onClick={() => { window.open('https://docs.ocean.com', '_blank'); onClose(); }} className="w-full flex items-center gap-3 px-2 py-3 text-foreground/80 dark:text-foreground/90 hover:bg-muted rounded-xl transition-colors text-left">
-                <HelpCircle className="w-5 h-5 text-muted-foreground" />
-                <span className="text-sm font-medium">{t('settings.help')}</span>
-                <ChevronRight className="w-4 h-4 text-muted-foreground ml-auto" />
-              </button>
+              {/* Help submenu: use the same surface and hover bridge as Language. */}
+              <div className="relative group/help">
+                <button
+                  type="button"
+                  onClick={event => event.currentTarget.focus()}
+                  className="w-full flex items-center gap-3 px-2 py-3 text-foreground/80 dark:text-foreground/90 hover:bg-muted group-hover/help:bg-muted group-focus-within/help:bg-muted rounded-xl transition-colors text-left"
+                >
+                  <HelpCircle className="w-5 h-5 text-muted-foreground" />
+                  <span className="text-sm font-medium">{t('settings.help')}</span>
+                  <ChevronRight className="w-4 h-4 text-muted-foreground ml-auto" />
+                </button>
+
+                <div className="absolute left-full bottom-0 z-10 pl-5 invisible opacity-0 transition-all duration-200 group-hover/help:visible group-hover/help:opacity-100 group-focus-within/help:visible group-focus-within/help:opacity-100">
+                  <div className="w-[240px] p-1.5 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] rounded-[20px] border border-border bg-card">
+                    {helpLinks.map(({ key, label, href, icon: Icon, separator }) => (
+                      <React.Fragment key={key}>
+                        {separator && <div className="mx-2 my-1 border-t border-border/50" />}
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={onClose}
+                          className="w-full flex items-center gap-2.5 px-3 py-2.5 cursor-pointer rounded-xl hover:bg-muted focus-visible:bg-muted focus-visible:outline-none transition-colors text-left text-sm font-medium text-foreground/80 dark:text-foreground/90"
+                        >
+                          <Icon className="size-4 shrink-0 text-muted-foreground" />
+                          <span className="flex-1">{label}</span>
+                          <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
+                        </a>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+              </div>
 
               <button
                 onClick={() => { onLogout?.(); onClose(); }}
