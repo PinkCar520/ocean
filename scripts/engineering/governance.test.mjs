@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import './task-recovery.test.mjs';
 import {validateLedger,validateUiTrial,brokenMarkdownLinks} from './governance.mjs';
 const ledger={schemaVersion:1,modules:Array.from({length:8},(_,i)=>({id:'EH-0'+(i+1),name:'Module '+i,status:'PARTIAL',evidence:['a.ts'],remaining:['independent review']})),acceptance:{status:'PENDING',evidence:[]}};
 test('ledger requires complete ordered modules and tracked evidence',()=>{
