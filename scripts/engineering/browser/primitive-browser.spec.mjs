@@ -43,6 +43,13 @@ async function verify(page,testInfo){
   await expect(dialog.getByRole('textbox')).toBeFocused();
   await dialog.getByRole('textbox').fill('edited');
   await expect(dialog.getByRole('textbox')).toHaveValue('edited');
+  await dialog.getByRole('button',{name:'Nested menu'}).click();
+  const nestedMenu = page.getByRole('menu');
+  await expect(nestedMenu).toBeVisible();
+  await expect(nestedMenu).toHaveCSS('z-index','450');
+  await nestedMenu.getByRole('menuitem',{name:'Nested choice'}).click();
+  await expect(nestedMenu).toBeHidden();
+  await expect(dialog).toBeVisible();
   await page.screenshot({path:testInfo.outputPath(profile+'-dialog.png'),animations:'disabled'});
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
