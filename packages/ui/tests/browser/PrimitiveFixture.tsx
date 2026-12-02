@@ -7,6 +7,7 @@ import * as SharedMenu from '../../src/components/ui/dropdown-menu'
 import { InteractionFixture } from './InteractionFixture'
 import { SettingsModal } from '../../src/components/SettingsModal'
 import { ResourceIsolationFixture } from './ResourceIsolationFixture'
+import { ManagementFixture } from './ManagementFixture'
 import { HeaderIconButton } from '../../src/components/chat/HeaderIconButton'
 import { UI_LAYER } from '../../src/components/ui/layers'
 import { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent } from '../../src/components/ui/tooltip'
@@ -71,6 +72,7 @@ export default function PrimitiveFixture() {
   const [clicks,setClicks] = React.useState(0)
   const [showInteractions,setShowInteractions] = React.useState(false)
   const [showResources,setShowResources] = React.useState(false)
+  const [showManagement,setShowManagement] = React.useState(false)
   const [accountOpen, setAccountOpen] = React.useState(false)
   return (
     <main className="max-w-3xl mx-auto p-8 flex flex-col gap-6">
@@ -101,6 +103,8 @@ export default function PrimitiveFixture() {
       {showInteractions && <InteractionFixture/>}
       <button type="button" onClick={()=>setShowResources(true)}>Test resource isolation</button>
       {showResources && <ResourceIsolationFixture/>}
+      <Button onClick={() => setShowManagement(true)}>Test management controls</Button>
+      {showManagement && <ManagementFixture />}
     </main>
   )
 }
