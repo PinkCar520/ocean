@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { HeaderIconButton } from './HeaderIconButton';
-import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE, CONFIRM_DIALOG_CONTENT, CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL, CONFIRM_DELETE } from '../ui/overlay-styles';
+import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE } from '../ui/overlay-styles';
 import { Check, ChevronDown, FolderMinus, FolderPlus, Link, Pencil, Share2, Pin, PinOff, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api-client';
 import { ConversationInvites, type ShareOwner } from './ConversationInvites';
 import type { ConversationSummary } from '../../lib/useConversations';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
+import { ConfirmDialog } from '../ui/confirm-dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '../ui/dropdown-menu';
 
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
@@ -334,21 +334,18 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      <Dialog open={deleteOpen} onOpenChange={visible => { if (!visible && !busy) setDeleteOpen(false); }}>
-        <DialogContent className={`${CONFIRM_DIALOG_CONTENT} titlebar-no-drag`}>
-          <DialogHeader className="pr-8 text-left">
-            <DialogTitle>{t('sidebar.delete_chat_title')}</DialogTitle>
-            <DialogDescription>{t('sidebar.delete_chat_desc', { title })}</DialogDescription>
-          </DialogHeader>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <DialogFooter className={CONFIRM_DIALOG_FOOTER}>
-            <button type="button" disabled={busy} className={CONFIRM_CANCEL} onClick={() => setDeleteOpen(false)}>{t('common.cancel')}</button>
-            {sessionId && remove && (
-              <button type="button" disabled={busy} className={CONFIRM_DELETE} onClick={() => void perform(() => remove(sessionId))}>{t('common.delete')}</button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={visible => { if (!visible && !busy) setDeleteOpen(false); }}
+        className="titlebar-no-drag"
+        title={t('sidebar.delete_chat_title')}
+        description={t('sidebar.delete_chat_desc', { title })}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('common.delete')}
+        busy={busy}
+        error={error}
+        onConfirm={sessionId && remove ? () => void perform(() => remove(sessionId)) : undefined}
+      />
     </>
   );
 }
