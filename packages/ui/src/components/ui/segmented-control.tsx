@@ -24,7 +24,7 @@ export function SegmentedControl<T extends string>({ value, options, onValueChan
       const target = refs.current[selected]
       if (!target) { setGeometry(null); return }
       const next = { left: target.offsetLeft, width: target.offsetWidth }
-      setGeometry(previous => previous?.left === next.left && previous.width === next.width ? previous : next)
+      setGeometry(previous => previous !== null && previous.left === next.left && previous.width === next.width ? previous : next)
     }
     measure()
     if (typeof ResizeObserver === 'undefined') return
@@ -34,7 +34,7 @@ export function SegmentedControl<T extends string>({ value, options, onValueChan
     return () => observer.disconnect()
   }, [selected, variant, options.length])
   const indicatorStyle = variant === 'equal'
-    ? { width: `calc((100% - ${(options.length - 1) * .25}rem) / ${options.length})`, transform: `translateX(calc(${selected * 100}% + ${selected * .25}rem))` }
+    ? { width: `calc((100% - ${(options.length - 1) * .25}rem) / ${Math.max(1, options.length)})`, transform: `translateX(calc(${selected * 100}% + ${selected * .25}rem))` }
     : geometry ? { width: geometry.width, transform: `translateX(${geometry.left}px)` } : undefined
   return (
     <div {...props} role="radiogroup" className={cn(
