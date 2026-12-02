@@ -139,6 +139,8 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
   function openDelete() {
     setError('');
     setNotice('');
+    setProjectOpen(false);
+    setMenuOpen(false);
     setDeleteOpen(true);
   }
 
@@ -216,7 +218,9 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
           </Tooltip>
           {sessionId && (
             <DropdownMenuContent align="start" sideOffset={6} collisionPadding={8} onCloseAutoFocus={event => {
-              if (titleInputRef.current) {
+              if (deleteOpen) {
+                event.preventDefault();
+              } else if (titleInputRef.current) {
                 event.preventDefault();
                 titleInputRef.current.focus();
               }
