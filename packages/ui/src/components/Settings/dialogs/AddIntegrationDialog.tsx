@@ -1,5 +1,9 @@
 import React, { useState } from 'react';
-import { motion } from 'framer-motion';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../../ui/dialog';
+import { Button } from '../../ui/button';
+import { Input } from '../../ui/input';
+import { CONFIRM_DIALOG_CONTENT, CONFIRM_CANCEL } from '../../ui/overlay-styles';
+import { cn } from '../../../lib/utils';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../../lib/api-client';
 import { useSettings } from '../SettingsContext';
@@ -17,7 +21,12 @@ export function AddIntegrationDialog({ isOpen, onClose }: AddIntegrationDialogPr
   const [isTestSuccess, setIsTestSuccess] = useState(false);
   const [testError, setTestError] = useState('');
 
-  if (!isOpen) return null;
+  const closeDialog = () => {
+    setCredentialInput('');
+    setIsTestSuccess(false);
+    setTestError('');
+    onClose();
+  };
 
   const executeTestConnection = async () => {
     if (!credentialInput) return;
@@ -49,19 +58,16 @@ export function AddIntegrationDialog({ isOpen, onClose }: AddIntegrationDialogPr
   };
 
   return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-10">
-      <motion.div
-        initial={{ opacity: 0, scale: 0.9 }}
-        animate={{ opacity: 1, scale: 1 }}
-        exit={{ opacity: 0, scale: 0.9 }}
-        className="bg-card w-full max-w-sm rounded-2xl p-6 shadow-2xl border border-border/50"
-      >
-        <h4 className="text-lg font-bold text-foreground mb-2">{t('user_center.integrations.add', 'Add Integration')}</h4>
-        <p className="text-sm text-muted-foreground mb-1">{t('user_center.common.prompt_zentao', 'Please enter your token')}</p>
+    <Dialog open={isOpen} onOpenChange={open => { if (!open) closeDialog(); }}>
+      <DialogContent className={cn(CONFIRM_DIALOG_CONTENT, "sm:max-w-[440px]")}>
+        <DialogHeader className="pr-8 text-left">
+          <DialogTitle>{t('user_center.integrations.add', 'Add Integration')}</DialogTitle>
+          <DialogDescription>{t('user_center.common.prompt_zentao', 'Please enter your token')}</DialogDescription>
+        </DialogHeader>
         <a href="https://www.zentao.net/book/zentaopmshelp/356.html" target="_blank" rel="noreferrer" className="text-[10px] text-primary hover:underline mb-4 block">
           How to get my ZenTao Token?
         </a>
-        <input 
+        <Input 
           type="text" 
           value={credentialInput}
           onChange={(e) => {
@@ -69,27 +75,22 @@ export function AddIntegrationDialog({ isOpen, onClose }: AddIntegrationDialogPr
             setIsTestSuccess(false);
             setTestError('');
           }}
-          className="w-full bg-muted border border-border/50 rounded-xl px-4 py-3 text-sm text-foreground mb-4 focus:outline-none focus:ring-2 focus:ring-primary/20"
+          className="text-sm"
           placeholder="Token..."
           autoFocus
         />
-        {testError && <p className="text-xs text-red-500 font-bold mb-4">{testError}</p>}
-        {isTestSuccess && <p className="text-xs text-green-500 font-bold mb-4">Connection Successful!</p>}
-        
-        <div className="flex gap-3 justify-between items-center">
-          <button 
-            onClick={executeTestConnection} 
-            disabled={!credentialInput || isTesting} 
-            className="px-4 py-2 text-xs font-bold text-primary bg-primary/10 hover:bg-primary/20 disabled:opacity-50 rounded-xl transition-all"
-          >
+        {testError && <p role="alert" className="text-xs text-destructive">{testError}</p>}
+        {isTestSuccess && <p role="status" className="text-xs text-emerald-600 dark:text-emerald-400">Connection Successful!</p>}
+        <DialogFooter className="flex-row flex-wrap items-center justify-between gap-2 sm:space-x-0">
+          <Button type="button" variant="outline" onClick={executeTestConnection} disabled={!credentialInput || isTesting}>
             {isTesting ? 'Testing...' : 'Test Connection'}
-          </button>
-          <div className="flex gap-3">
-            <button onClick={() => { setCredentialInput(''); setIsTestSuccess(false); setTestError(''); onClose(); }} className="px-4 py-2 text-sm font-bold text-muted-foreground hover:bg-muted rounded-xl transition-all">Cancel</button>
-            <button onClick={executeAddCredential} disabled={!isTestSuccess} className="px-4 py-2 text-sm font-bold text-white bg-primary hover:opacity-90 disabled:opacity-50 rounded-xl transition-all shadow-md">Save</button>
+          </Button>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" className={CONFIRM_CANCEL} onClick={closeDialog}>{t('common.cancel', 'Cancel')}</Button>
+            <Button type="button" onClick={executeAddCredential} disabled={!isTestSuccess}>{t('common.save', 'Save')}</Button>
           </div>
-        </div>
-      </motion.div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
