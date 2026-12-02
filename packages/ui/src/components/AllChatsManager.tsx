@@ -2,8 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Search, MessageSquare, Calendar, Trash2, X, CheckSquare, Square, ListChecks, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
-import { CONFIRM_DIALOG_CONTENT, CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL, CONFIRM_DELETE } from './ui/overlay-styles';
+import { ConfirmDialog } from './ui/confirm-dialog';
 import type { ConversationSummary } from '../lib/useConversations';
 
 interface AllChatsManagerProps {
@@ -175,30 +174,15 @@ export function AllChatsManager({
 
       {/* Dialog for deletion confirmation */}
 
-      <Dialog open={isConfirmOpen} onOpenChange={setIsConfirmOpen}>
-        <DialogContent className={CONFIRM_DIALOG_CONTENT}>
-          <DialogHeader className="pr-8 text-left">
-            <DialogTitle>{t('all_chats.confirm_delete_title', '确认清除历史记录')}</DialogTitle>
-            <DialogDescription className="leading-relaxed">
-              {t('all_chats.confirm_delete_desc', { count: selectedIds.size })}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className={CONFIRM_DIALOG_FOOTER}>
-            <button
-              onClick={() => setIsConfirmOpen(false)}
-              className={CONFIRM_CANCEL}
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              onClick={handleDeleteConfirm}
-              className={CONFIRM_DELETE}
-            >
-              {t('common.delete')}
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={isConfirmOpen}
+        onOpenChange={setIsConfirmOpen}
+        title={t('all_chats.confirm_delete_title', '确认清除历史记录')}
+        description={t('all_chats.confirm_delete_desc', { count: selectedIds.size })}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('common.delete')}
+        onConfirm={handleDeleteConfirm}
+      />
     </div>
   );
 }
