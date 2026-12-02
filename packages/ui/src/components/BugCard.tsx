@@ -3,6 +3,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn, fixZenTaoFileUrl, formatFileSize, getFileExtension, isImageFile, getFileIconInfo } from '../lib/utils';
 import type { UIAttachment, UIBugCardProps } from '../types/ui-protocol';
+import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 
 export type { UIBugCardProps, UIAttachment };
 
@@ -29,28 +30,17 @@ function ImagePreviewModal({
     setError(false);
   }, [attachment.url]);
 
-  // ESC 关闭
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [onClose]);
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm animate-in fade-in duration-200"
-      onClick={onClose}
-    >
-      <div
-        className="relative max-w-[90vw] max-h-[90vh] flex flex-col items-center"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+      <DialogContent className="w-fit max-w-[90vw] max-h-[90vh] gap-0 bg-transparent border-0 shadow-none backdrop-blur-none p-0" showCloseButton={false} aria-describedby={undefined}>
+        <DialogTitle className="sr-only">{attachment.name || 'Image preview'}</DialogTitle>
+        <div className="relative flex flex-col items-center">
         {/* 关闭按钮 */}
         <button
           onClick={onClose}
-          className="absolute -top-10 right-0 text-white/80 hover:text-white transition-colors"
+          type="button"
+          aria-label="Close image preview"
+          className="absolute right-2 top-2 z-10 grid size-8 place-items-center rounded-lg bg-black/60 text-white hover:bg-black/80 transition-colors"
         >
           <X className="w-6 h-6" />
         </button>
@@ -71,7 +61,7 @@ function ImagePreviewModal({
           src={fixZenTaoFileUrl(attachment.url)}
           alt={attachment.name || 'Preview'}
           className={cn(
-            'max-w-full max-h-[85vh] rounded-xl object-contain shadow-2xl',
+            'max-w-[90vw] max-h-[82vh] rounded-xl object-contain shadow-2xl',
             loaded ? 'block' : 'hidden',
           )}
           onLoad={() => setLoaded(true)}
@@ -93,8 +83,9 @@ function ImagePreviewModal({
             <Download className="w-3.5 h-3.5" /> 下载
           </a>
         </div>
-      </div>
-    </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
