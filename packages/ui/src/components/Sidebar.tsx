@@ -4,6 +4,7 @@ import { useSidebarPreview } from '../lib/useSidebarPreview';
 import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
 import { HeaderIconButton } from './chat/HeaderIconButton';
 import { UI_LAYER } from './ui/layers';
+import { CONFIRM_DIALOG_CONTENT, CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL, CONFIRM_DELETE } from './ui/overlay-styles';
 import {
   Plus,
   FolderOpen,
@@ -213,17 +214,17 @@ function ChatRow({
       )}
 
       <Dialog open={isConfirmOpen} onOpenChange={setIsConfirmOpen}>
-        <DialogContent className="sm:max-w-[460px] sm:rounded-[16px] gap-0 p-6">
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-bold text-foreground">{t('sidebar.delete_chat_title')}</DialogTitle>
-            <DialogDescription className="pt-3 text-base text-muted-foreground leading-relaxed">
+        <DialogContent className={CONFIRM_DIALOG_CONTENT}>
+          <DialogHeader className="pr-8 text-left">
+            <DialogTitle>{t('sidebar.delete_chat_title')}</DialogTitle>
+            <DialogDescription className="leading-relaxed">
               {t('sidebar.delete_chat_desc', { title: chat.title })}
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter className="mt-10 flex sm:justify-end gap-3">
+          <DialogFooter className={CONFIRM_DIALOG_FOOTER}>
             <button
               onClick={() => setIsConfirmOpen(false)}
-              className="px-8 py-1.5 rounded-[12px] border border-border text-sm font-bold text-muted-foreground hover:bg-[#F1EFEB] transition-colors min-w-[100px]"
+              className={CONFIRM_CANCEL}
             >
               {t('common.cancel')}
             </button>
@@ -232,7 +233,7 @@ function ChatRow({
                 onDelete();
                 setIsConfirmOpen(false);
               }}
-              className="px-8 py-1.5 rounded-[12px] bg-[#EF4444] text-sm font-bold text-white hover:bg-[#D93636] transition-all shadow-[0_4px_12px_rgba(239,68,68,0.05)] min-w-[100px]"
+              className={CONFIRM_DELETE}
             >
               {t('common.delete')}
             </button>
