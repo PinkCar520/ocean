@@ -11,7 +11,7 @@ import { Command } from 'cmdk';
 import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '../../lib/utils';
 import { UI_LAYER } from '../ui/layers';
-import { OVERLAY_TITLE } from '../ui/overlay-styles';
+import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE } from '../ui/overlay-styles';
 
 import { ApprovalCenter, PERMISSION_TIERS } from '../ApprovalCenter';
 import { beautifyModelName } from '../../lib/chat-utils';
@@ -41,8 +41,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
   DropdownMenuPortal,
-  CHAT_OVERLAY_SURFACE,
-  CHAT_OVERLAY_ROW,
 } from '../ui/dropdown-menu';
 import {
   Tooltip,
