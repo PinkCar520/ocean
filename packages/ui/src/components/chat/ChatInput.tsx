@@ -10,7 +10,6 @@ import {
 import { Command } from 'cmdk';
 import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '../../lib/utils';
-import { UI_LAYER } from '../ui/layers';
 import { PopoverSurface } from '../ui/popover';
 import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_TITLE, OVERLAY_MENU_ROW } from '../ui/overlay-styles';
 
