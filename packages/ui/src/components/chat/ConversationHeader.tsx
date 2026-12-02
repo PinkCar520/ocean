@@ -7,6 +7,7 @@ import { api } from '../../lib/api-client';
 import { ConversationInvites, type ShareOwner } from './ConversationInvites';
 import type { ConversationSummary } from '../../lib/useConversations';
 import { ConfirmDialog } from '../ui/confirm-dialog';
+import { Popover, PopoverTrigger, PopoverContent, PopoverClose } from '../ui/popover';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '../ui/dropdown-menu';
 
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
@@ -310,34 +311,34 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
         </DropdownMenu>
         <span role="status" className="titlebar-no-drag shrink-0 text-xs text-muted-foreground">{notice || (!deleteOpen && error)}</span>
       </div>
-      <DropdownMenu modal={false}>
+      <Popover modal={false}>
         <Tooltip disableHoverableContent>
-          <DropdownMenuTrigger asChild>
+          <PopoverTrigger asChild>
             <TooltipTrigger asChild>
               <HeaderIconButton disabled={!sessionId} aria-label={shareLabel}>
                 <Share2 size={16} />
               </HeaderIconButton>
             </TooltipTrigger>
-          </DropdownMenuTrigger>
+          </PopoverTrigger>
           <TooltipContent variant="inverse" side="bottom">{shareLabel}</TooltipContent>
         </Tooltip>
-        <DropdownMenuContent align="end" sideOffset={6} collisionPadding={12} className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag pointer-events-auto w-[27rem] max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto p-0 text-foreground`}>
+        <PopoverContent align="end" sideOffset={6} collisionPadding={12} className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag pointer-events-auto w-[27rem] max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-0 text-foreground`}>
           <div className="space-y-1 px-4 pt-4">
             <div className="flex items-center justify-between gap-3">
               <p className={OVERLAY_TITLE}>{shareLabel}</p>
-              <DropdownMenuItem asChild className={`${CHAT_OVERLAY_ROW} grid size-7 min-h-0 shrink-0 cursor-pointer place-items-center p-0 text-muted-foreground focus:text-foreground [&>svg]:size-4`}>
-                <button type="button" aria-label={t('chat.header.closeShare')} title={t('chat.header.closeShare')}>
+              <PopoverClose asChild>
+                <button type="button" className={`${CHAT_OVERLAY_ROW} grid size-7 shrink-0 cursor-pointer place-items-center p-0 text-muted-foreground focus-visible:outline-2 focus-visible:outline-primary [&>svg]:size-4`} aria-label={t('chat.header.closeShare')} title={t('chat.header.closeShare')}>
                   <X size={20} />
                 </button>
-              </DropdownMenuItem>
+              </PopoverClose>
             </div>
             <p className="text-sm leading-relaxed text-muted-foreground">{t('chat.header.inviteDescription')}</p>
           </div>
           {sessionId && link && (
             <ConversationInvites sessionId={sessionId} leafId={shareLeafId} getLink={link} owner={shareOwner} />
           )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </PopoverContent>
+      </Popover>
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={visible => { if (!visible && !busy) setDeleteOpen(false); }}
