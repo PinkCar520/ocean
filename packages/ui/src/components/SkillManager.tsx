@@ -7,6 +7,8 @@ import { useTranslation } from 'react-i18next';
 import { SkillSandbox } from './SkillSandbox';
 import { ConfirmDialog } from './ui/confirm-dialog';
 import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { HeaderIconButton } from './chat/HeaderIconButton';
 import { CONFIRM_DIALOG_CONTENT, CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL } from './ui/overlay-styles';
 import {
   DropdownMenu,
@@ -329,24 +331,24 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
         }
       }}
       className={cn(
-        "p-2 rounded-lg cursor-pointer text-sm font-medium transition-colors group flex items-center justify-between mb-0.5",
-        activeSkill?.id === s.id ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        "min-h-9 px-2.5 py-1.5 rounded-xl cursor-pointer text-sm font-medium transition-colors group flex items-center justify-between mb-0.5",
+        activeSkill?.id === s.id ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
       )}
     >
       <div className="flex items-center gap-2 overflow-hidden flex-1">
-        <Terminal className="w-3.5 h-3.5 shrink-0 opacity-50" />
+        <Terminal className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{s.name}</span>
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         <button
           onClick={(e) => togglePin(e, s.id)}
           className={cn(
-            "p-1 rounded hover:bg-black/5 transition-opacity",
-            isPinned ? "opacity-100 text-primary" : "opacity-0 group-hover:opacity-100 text-muted-foreground/80 hover:text-foreground"
+            "inline-flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-border/50 transition-opacity focus-visible:opacity-100",
+            isPinned ? "opacity-100 text-primary" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 text-muted-foreground hover:text-foreground"
           )}
           title={isPinned ? "Unpin" : "Pin to top"}
         >
-          <Pin className={cn("w-3.5 h-3.5", isPinned && "fill-current")} />
+          <Pin className={cn("size-4", isPinned && "fill-current")} />
         </button>
         {/* Status dot */}
         <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1" title="Active"></div>
@@ -355,11 +357,11 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
   );
 
   return (
-    <div className="flex w-full h-full bg-muted font-sans">
+    <div className="flex w-full h-full bg-background font-sans">
       {/* Left Sidebar: List of Skills */}
-      <div className="w-64 border-r border-border bg-transparent flex flex-col shrink-0">
+      <div className="w-64 border-r border-border bg-muted/30 flex flex-col shrink-0">
         <div className="px-4 py-0 border-b border-border flex items-center justify-between shrink-0 h-[60px]">
-          <h2 className="font-sans text-[14px] font-bold text-foreground flex items-center gap-1">
+          <h2 className="font-sans text-sm font-medium text-foreground flex items-center gap-1 min-w-0 whitespace-nowrap">
             <button
               onClick={() => {
                 if (hasUnsavedChanges) {
@@ -368,7 +370,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                   onMainTabChange?.('library');
                 }
               }}
-              className="relative z-10 p-1 -ml-1 mr-1 hover:bg-muted rounded text-muted-foreground/80 hover:text-foreground transition-colors flex items-center justify-center group"
+              className="relative z-10 -ml-1 mr-1 inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
               style={{ WebkitAppRegion: 'no-drag' } as any}
               title="Return to Skill Library"
             >
@@ -379,7 +381,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
           <div className="flex items-center gap-1">
             <button 
               onClick={() => setIsAIGenerateOpen(true)}
-              className="relative z-10 p-1.5 hover:bg-emerald-500/10 rounded text-emerald-600 transition-colors flex items-center gap-1"
+              className="relative z-10 inline-flex h-7 w-8 items-center justify-center rounded-lg hover:bg-muted text-emerald-600 dark:text-emerald-400 transition-colors"
               style={{ WebkitAppRegion: 'no-drag' } as any}
               title="Generate with AI"
             >
@@ -387,7 +389,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
             </button>
             <button 
               onClick={handleUploadSkill}
-              className="relative z-10 p-1.5 hover:bg-foreground/5 rounded text-muted-foreground hover:text-foreground transition-colors"
+              className="relative z-10 inline-flex h-7 w-8 items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
               style={{ WebkitAppRegion: 'no-drag' } as any}
               title="Upload Skill (.skill or .zip)"
             >
@@ -395,7 +397,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
             </button>
             <button 
               onClick={handleCreate}
-              className="relative z-10 p-1.5 hover:bg-foreground/5 rounded text-muted-foreground hover:text-foreground transition-colors"
+              className="relative z-10 inline-flex h-7 w-8 items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
               style={{ WebkitAppRegion: 'no-drag' } as any}
               title="Create New Skill"
             >
@@ -407,16 +409,17 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
         {/* Search Bar */}
         <div className="px-4 py-2 border-b border-border">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-muted-foreground/80 absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input 
+            <Search className="pointer-events-none size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+            <Input
               type="text"
+              aria-label="Search skills"
               placeholder="Search skills..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              className="w-full bg-foreground/5 rounded-lg pl-8 pr-3 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground/80 focus:outline-none focus:ring-1 focus:ring-primary/30"
+              className="h-9 rounded-xl pl-9 pr-3 text-sm"
             />
           </div>
-          <div className="text-[11px] font-medium text-muted-foreground/80 mt-2 px-1">
+          <div className="text-xs font-normal text-muted-foreground mt-2 px-1">
             {filteredSkills.length} {filteredSkills.length === 1 ? 'Skill' : 'Skills'}
           </div>
         </div>
@@ -424,13 +427,13 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
           {pinnedSkills.length > 0 && (
             <div className="mb-2">
-              <div className="px-2 py-1 text-[11px] font-bold text-muted-foreground/80 uppercase tracking-wider">Pinned</div>
+              <div className="px-2 py-1 text-xs font-medium text-muted-foreground">Pinned</div>
               {pinnedSkills.map(s => renderSkillItem(s, true))}
             </div>
           )}
           {unpinnedSkills.length > 0 && (
             <div>
-              {pinnedSkills.length > 0 && <div className="px-2 py-1 text-[11px] font-bold text-muted-foreground/80 uppercase tracking-wider mt-2">All Skills</div>}
+              {pinnedSkills.length > 0 && <div className="px-2 py-1 text-xs font-medium text-muted-foreground mt-2">All Skills</div>}
               {unpinnedSkills.map(s => renderSkillItem(s, false))}
             </div>
           )}
@@ -450,7 +453,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
             <div className="flex-1 flex flex-col border-r border-border bg-background">
               {/* Header */}
               <div className="px-6 py-0 border-b border-border flex items-center justify-between shrink-0 h-[60px]">
-                <h3 className="font-sans text-[14px] font-bold text-foreground">Edit Skill</h3>
+                <h3 className="font-sans text-sm font-medium text-foreground">Edit Skill</h3>
                 <div 
                   className="flex items-center gap-2 relative z-10 titlebar-no-drag"
                   style={{ WebkitAppRegion: 'no-drag' } as any}
@@ -463,24 +466,20 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                           setIsFormEditable(false);
                         }}
                         title="Cancel Editing"
-                        className="p-1.5 rounded-lg hover:bg-foreground/5 text-muted-foreground hover:text-foreground transition-colors"
+                        className="inline-flex h-7 w-8 items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
                       >
-                        <X className="w-5 h-5" />
+                        <X className="size-4" />
                       </button>
-                      <button
+                      <HeaderIconButton
                         onClick={handleSave}
-                        title="Save Changes"
-                        className="p-1.5 rounded-lg hover:bg-primary/10 text-primary transition-colors"
-                      >
-                        <Save className="w-5 h-5" />
-                      </button>
+                        title="Save Changes" className="text-primary"><Save className="size-4" /></HeaderIconButton>
                     </div>
                   )}
                   {!isFormEditable && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <button className="p-1.5 rounded-lg hover:bg-foreground/5 text-muted-foreground hover:text-foreground transition-colors">
-                          <MoreVertical className="w-5 h-5" />
+                        <button aria-label="Skill actions" className="inline-flex h-7 w-8 items-center justify-center rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors">
+                          <MoreVertical className="size-4" />
                         </button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" sideOffset={8} className="w-56 p-1">
@@ -528,7 +527,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
               <div className="flex-1 p-6 overflow-y-auto space-y-4">
                 {/* Meta info section */}
                 <div className="pb-4 border-b border-border/50 space-y-4">
-                  <div className="flex items-start gap-10">
+                  <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
                     <div className="flex flex-col gap-1.5 min-w-0">
                       <span className="text-[13px] text-muted-foreground/80 whitespace-nowrap">Added by</span>
                       <span className="text-[14px] font-medium text-foreground truncate">{activeSkill.id ? (activeSkill.user?.name || activeSkill.author || 'Unknown') : (user?.name || 'You')}</span>
@@ -544,7 +543,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                       <TooltipProvider>
                         <Tooltip delayDuration={0}>
                           <TooltipTrigger asChild>
-                            <span className="text-[14px] font-medium text-foreground border-b border-dashed border-[#A8A4A1] self-start cursor-help pb-0.5 whitespace-nowrap">
+                            <span className="text-[14px] font-medium text-foreground border-b border-dashed border-muted-foreground/50 self-start cursor-help pb-0.5 whitespace-nowrap">
                               Slash command + auto
                             </span>
                           </TooltipTrigger>
@@ -562,7 +561,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <button
-                            className="flex items-center gap-1.5 text-[14px] font-medium text-foreground hover:text-primary transition-colors self-start cursor-pointer border-b border-dashed border-[#A8A4A1] pb-0.5 whitespace-nowrap"
+                            className="flex items-center gap-1.5 text-[14px] font-medium text-foreground hover:text-primary transition-colors self-start cursor-pointer border-b border-dashed border-muted-foreground/50 pb-0.5 whitespace-nowrap"
                             title="Select Version"
                           >
                             <History className="w-3.5 h-3.5 opacity-50" />
@@ -597,7 +596,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                       <textarea
                         value={activeSkill.description}
                         onChange={e => setActiveSkill({ ...activeSkill, description: e.target.value })}
-                        className="w-full border border-border rounded-lg p-2 text-sm h-20 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                        className="w-full border border-border bg-card rounded-xl p-3 text-sm min-h-20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring resize-y"
                       />
                     ) : (
                       <div className="text-[14px] leading-relaxed text-foreground">
@@ -608,33 +607,33 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-muted-foreground mb-1">Name</label>
-                  <input
+                  <label className="block text-sm font-medium text-muted-foreground mb-1.5">Name</label>
+                  <Input
                     type="text"
                     value={activeSkill.name}
                     readOnly={!isFormEditable}
                     onChange={e => setActiveSkill({ ...activeSkill, name: e.target.value })}
                     className={cn(
-                      "w-full border border-border rounded-lg p-2 text-sm focus:outline-none",
-                      isFormEditable ? "focus:ring-2 focus:ring-primary/30" : "bg-muted/50 text-muted-foreground"
+                      "w-full h-10 rounded-xl text-sm",
+                      isFormEditable ? "bg-card" : "bg-muted/50 text-muted-foreground"
                     )}
                   />
                 </div>
                 <div>
                   <label className="block text-[13px] text-muted-foreground/80 mb-1.5">Trigger Keywords (comma separated)</label>
-                  <input
+                  <Input
                     type="text"
                     value={(activeSkill.triggerKws || []).join(', ')}
                     readOnly={!isFormEditable}
                     onChange={e => setActiveSkill({ ...activeSkill, triggerKws: e.target.value.split(',').map(s => s.trim()).filter(Boolean) })}
                     className={cn(
-                      "w-full border border-border rounded-lg p-2 text-sm focus:outline-none",
-                      isFormEditable ? "focus:ring-2 focus:ring-primary/30 bg-card" : "bg-transparent text-foreground font-mono opacity-80"
+                      "w-full h-10 rounded-xl text-sm",
+                      isFormEditable ? "bg-card" : "bg-muted/50 text-foreground font-mono"
                     )}
                   />
                 </div>
                 <div className="flex-1 flex flex-col min-h-[300px]">
-                  <label className="block text-xs font-bold text-muted-foreground mb-1">Body (Markdown Prompt)</label>
+                  <label className="block text-sm font-medium text-muted-foreground mb-1.5">Body (Markdown Prompt)</label>
                   <div className={cn(
                     "flex-1 w-full border border-border rounded-lg overflow-hidden flex flex-col",
                     isFormEditable ? "focus-within:ring-2 focus-within:ring-primary/30 bg-card" : "border-transparent bg-transparent"
@@ -671,9 +670,9 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
             </div>
           </>
         ) : (
-          <div className="flex-1 flex items-center justify-center text-slate-400 flex-col gap-4 bg-background">
-            <Wrench className="w-12 h-12 opacity-20" />
-            <p>Select a skill or create a new one to start editing.</p>
+          <div className="flex-1 flex items-center justify-center text-muted-foreground flex-col gap-3 bg-background">
+            <Wrench className="size-8 opacity-60" />
+            <p className="text-sm">Select a skill or create a new one to start editing.</p>
           </div>
         )}
       </div>
@@ -719,7 +718,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
               value={aiInstruction}
               onChange={e => setAiInstruction(e.target.value)}
               placeholder="e.g. A code reviewer that checks for security vulnerabilities and performance bottlenecks..."
-              className="w-full bg-muted border border-border rounded-xl p-3 text-[13px] text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary min-h-[120px] resize-none"
+              className="w-full bg-card border border-border rounded-xl p-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring min-h-[120px] resize-y"
               disabled={isGenerating}
             />
           </div>
