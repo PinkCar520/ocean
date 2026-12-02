@@ -5,6 +5,9 @@ import CodeEditor from '@uiw/react-textarea-code-editor';
 import { cn } from '../lib/utils';
 import { useTranslation } from 'react-i18next';
 import { SkillSandbox } from './SkillSandbox';
+import { ConfirmDialog } from './ui/confirm-dialog';
+import { Button } from './ui/button';
+import { CONFIRM_DIALOG_CONTENT, CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL } from './ui/overlay-styles';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -480,17 +483,17 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                           <MoreVertical className="w-5 h-5" />
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" sideOffset={8} className="w-56 border-border shadow-[0_10px_30px_rgba(0,0,0,0.1)] rounded-xl p-1.5 backdrop-blur-xl bg-card/95 z-[10000]">
+                      <DropdownMenuContent align="end" sideOffset={8} className="w-56 p-1">
                         <DropdownMenuItem 
                           onClick={() => setIsFormEditable(true)}
-                          className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-muted focus:bg-muted mb-0.5"
+                          className="flex items-center gap-3 cursor-pointer"
                         >
                           <Edit2 className="w-4 h-4 text-foreground shrink-0" />
                           <span className="text-[13px] font-medium text-foreground flex-1">Edit</span>
                         </DropdownMenuItem>
                         <DropdownMenuItem 
                           onClick={handleExport}
-                          className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-muted focus:bg-muted mb-0.5"
+                          className="flex items-center gap-3 cursor-pointer"
                         >
                           <Download className="w-4 h-4 text-foreground shrink-0" />
                           <span className="text-[13px] font-medium text-foreground flex-1">Export</span>
@@ -503,7 +506,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                               onMainTabChange?.('chat');
                             }
                           }}
-                          className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-muted focus:bg-muted mb-0.5"
+                          className="flex items-center gap-3 cursor-pointer"
                         >
                           <MessageSquare className="w-4 h-4 text-foreground shrink-0" />
                           <span className="text-[13px] font-medium text-foreground flex-1">Try in chat</span>
@@ -511,10 +514,10 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                         <DropdownMenuSeparator className="bg-border/50 my-1" />
                         <DropdownMenuItem 
                           onClick={() => setIsDeleteConfirmOpen(true)}
-                          className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer hover:bg-[#EF4444] focus:bg-[#EF4444] hover:text-white focus:text-white mb-0.5 group"
+                          className="flex items-center gap-3 cursor-pointer text-destructive focus:text-destructive"
                         >
-                          <Trash2 className="w-4 h-4 text-[#EF4444] group-hover:text-white group-focus:text-white shrink-0 transition-colors" />
-                          <span className="text-[13px] font-medium text-[#EF4444] flex-1 group-hover:text-white group-focus:text-white transition-colors">Uninstall</span>
+                          <Trash2 className="size-4 shrink-0 text-destructive" />
+                          <span className="text-sm font-medium text-destructive flex-1">Uninstall</span>
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -546,7 +549,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                             </span>
                           </TooltipTrigger>
                           <TooltipContent 
-                            className="z-[10000] bg-foreground text-white p-3 rounded-lg text-[13px] max-w-[250px] leading-relaxed shadow-[0_10px_30px_rgba(0,0,0,0.1)] border-none"
+                            variant="detail" className="max-w-[250px]"
                             sideOffset={6}
                           >
                             Appears in the / menu. Ocean can also run it automatically when relevant.
@@ -567,8 +570,8 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                             <ChevronDown className="w-3.5 h-3.5 opacity-50" />
                           </button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="start" className="w-[200px] border-border shadow-[0_10px_30px_rgba(0,0,0,0.1)] rounded-xl p-1.5 backdrop-blur-xl bg-card/95 z-[10000]">
-                          <div className="px-2 py-1.5 text-[11px] font-bold text-muted-foreground/80 uppercase tracking-wider">Restore Version</div>
+                        <DropdownMenuContent align="start" className="w-[200px] p-1">
+                          <div className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">Restore Version</div>
                           {skillHistory.length === 0 && (
                             <div className="px-2 py-2 text-[12px] text-muted-foreground/80">No history available</div>
                           )}
@@ -576,7 +579,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                             <DropdownMenuItem 
                               key={index} 
                               onClick={() => restoreVersion(version)}
-                              className="flex items-center gap-2 px-2 py-2 rounded-lg cursor-pointer hover:bg-muted focus:bg-muted text-[12px]"
+                              className="flex items-center gap-2 cursor-pointer text-sm"
                             >
                               <History className="w-3.5 h-3.5 text-muted-foreground/80 shrink-0" />
                               <span className="truncate">{new Date(version.createdAt || version.timestamp).toLocaleString()}</span>
@@ -676,68 +679,38 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
       </div>
 
       {/* Unsaved Changes Dialog */}
-      <Dialog open={pendingNavigation !== null} onOpenChange={(open) => !open && setPendingNavigation(null)}>
-        <DialogContent className="sm:max-w-[425px] bg-card rounded-xl">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-bold text-foreground">Unsaved Changes</DialogTitle>
-            <DialogDescription className="text-sm text-muted-foreground">
-              You have unsaved changes in the current skill. If you leave now, these changes will be lost.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="mt-4 gap-2">
-            <button
-              onClick={() => setPendingNavigation(null)}
-              className="px-4 py-2 rounded-lg font-bold text-sm bg-muted text-muted-foreground hover:bg-border transition-colors"
-            >
-              Continue Editing
-            </button>
-            <button
-              onClick={handleDiscardAndNavigate}
-              className="px-4 py-2 rounded-lg font-bold text-sm bg-[#EF4444] text-white hover:bg-[#DC2626] transition-colors shadow-sm"
-            >
-              Discard Changes
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={pendingNavigation !== null}
+        onOpenChange={open => { if (!open) setPendingNavigation(null); }}
+        title="Unsaved Changes"
+        description="You have unsaved changes in the current skill. If you leave now, these changes will be lost."
+        cancelLabel="Continue Editing"
+        confirmLabel="Discard Changes"
+        onConfirm={handleDiscardAndNavigate}
+      />
 
       {/* Dialog for deletion confirmation */}
-      <Dialog open={isDeleteConfirmOpen} onOpenChange={setIsDeleteConfirmOpen}>
-        <DialogContent className="sm:max-w-[460px] sm:rounded-[16px] gap-0 p-6">
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-bold text-foreground">{t('skill.confirm_delete_title', 'Delete Skill')}</DialogTitle>
-            <DialogDescription className="pt-3 text-base text-muted-foreground leading-relaxed">
-              {t('skill.confirm_delete_desc', 'Are you sure you want to delete this skill? This action cannot be undone.')}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="mt-10 flex sm:justify-end gap-3">
-            <button
-              onClick={() => setIsDeleteConfirmOpen(false)}
-              className="px-6 py-2.5 rounded-[12px] font-medium text-[15px] bg-muted text-foreground hover:bg-border transition-colors"
-            >
-              {t('common.cancel', 'Cancel')}
-            </button>
-            <button
-              onClick={() => {
-                if (activeSkill?.id) handleDelete(activeSkill.id);
-                setIsDeleteConfirmOpen(false);
-              }}
-              className="px-6 py-2.5 rounded-[12px] font-medium text-[15px] bg-[#EF4444] text-white hover:bg-[#DC2626] transition-colors shadow-sm"
-            >
-              {t('common.delete', 'Delete')}
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={isDeleteConfirmOpen}
+        onOpenChange={setIsDeleteConfirmOpen}
+        title={t('skill.confirm_delete_title', 'Delete Skill')}
+        description={t('skill.confirm_delete_desc', 'Are you sure you want to delete this skill? This action cannot be undone.')}
+        cancelLabel={t('common.cancel', 'Cancel')}
+        confirmLabel={t('common.delete', 'Delete')}
+        onConfirm={() => {
+          if (activeSkill?.id) handleDelete(activeSkill.id);
+          setIsDeleteConfirmOpen(false);
+        }}
+      />
       {/* AI Generate Dialog */}
       <Dialog open={isAIGenerateOpen} onOpenChange={setIsAIGenerateOpen}>
-        <DialogContent className="sm:max-w-[460px] sm:rounded-[16px] gap-0 p-6">
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-bold text-foreground flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-emerald-500" />
+        <DialogContent className={CONFIRM_DIALOG_CONTENT}>
+          <DialogHeader className="pr-8 text-left">
+            <DialogTitle className="flex items-center gap-2">
+              <Sparkles className="size-4 text-primary" />
               Generate with AI
             </DialogTitle>
-            <DialogDescription className="pt-3 text-base text-muted-foreground leading-relaxed">
+            <DialogDescription className="leading-relaxed">
               Describe what you want this skill to do, and our AI will generate a structured prompt for you.
             </DialogDescription>
           </DialogHeader>
@@ -746,25 +719,26 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
               value={aiInstruction}
               onChange={e => setAiInstruction(e.target.value)}
               placeholder="e.g. A code reviewer that checks for security vulnerabilities and performance bottlenecks..."
-              className="w-full bg-muted border border-border rounded-xl p-3 text-[13px] text-foreground focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500/50 min-h-[120px] resize-none"
+              className="w-full bg-muted border border-border rounded-xl p-3 text-[13px] text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary min-h-[120px] resize-none"
               disabled={isGenerating}
             />
           </div>
-          <DialogFooter className="mt-6 flex sm:justify-end gap-3">
+          <DialogFooter className={CONFIRM_DIALOG_FOOTER}>
             <button
               onClick={() => {
                 setIsAIGenerateOpen(false);
                 setAiInstruction('');
               }}
               disabled={isGenerating}
-              className="px-6 py-2.5 rounded-[12px] font-medium text-[15px] bg-muted text-foreground hover:bg-border transition-colors disabled:opacity-50"
+              className={CONFIRM_CANCEL}
             >
               Cancel
             </button>
-            <button
+            <Button
+              type="button"
               onClick={handleAIGenerate}
               disabled={isGenerating || !aiInstruction.trim()}
-              className="px-6 py-2.5 rounded-[12px] font-medium text-[15px] bg-emerald-600 text-white hover:bg-emerald-700 transition-colors shadow-sm disabled:opacity-50 flex items-center gap-2"
+              className="shadow-none"
             >
               {isGenerating ? (
                 <>
@@ -774,7 +748,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
               ) : (
                 'Generate'
               )}
-            </button>
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
