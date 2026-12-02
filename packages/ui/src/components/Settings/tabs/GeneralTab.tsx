@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import { ShieldCheck, Sun, Moon, Monitor } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from "../../../lib/utils";
@@ -7,6 +7,9 @@ import { api } from '../../../lib/api-client';
 
 export function GeneralTab() {
   const { t, i18n } = useTranslation();
+  const modelId = useId();
+  const languageId = useId();
+  const appearanceId = useId();
   const { userProfile, updatePreferences } = useSettings();
   const languagePreference = userProfile?.preferences?.language;
 
@@ -39,11 +42,16 @@ export function GeneralTab() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
-        <div className="space-y-6">
-          <div>
-            <label className="block text-[13px] font-medium text-muted-foreground mb-2">{t('user_center.general.default_model')}</label>
+      <div className="divide-y divide-border/50">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pb-6">
+          <div className="min-w-[180px] flex-1 space-y-1">
+            <label htmlFor={modelId} className="block text-sm font-medium text-foreground">{t('user_center.general.default_model')}</label>
+            <p id={modelId + '-description'} className="text-xs leading-relaxed text-muted-foreground">{t('user_center.general.default_model_desc')}</p>
+          </div>
+          <div className="ml-auto w-[300px] max-w-full shrink-0">
             <select
+              id={modelId}
+              aria-describedby={modelId + '-description'}
               value={preferredModel}
               onChange={(e) => updatePreferences({ defaultModel: e.target.value })}
               className="h-10 w-full bg-muted border border-transparent focus:bg-card focus:border-border/50 rounded-xl px-3 text-sm font-medium text-foreground outline-none transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-ring"
@@ -61,44 +69,16 @@ export function GeneralTab() {
               )}
             </select>
           </div>
-          <div>
-            <label className="block text-[13px] font-medium text-muted-foreground mb-2">{t('user_center.general.appearance')}</label>
-            <div className="flex gap-1 p-1 bg-muted rounded-2xl border border-border/50">
-              <button 
-                onClick={() => updatePreferences({ theme: 'system' })}
-                className={cn(
-                  "flex-1 flex min-h-8 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors font-medium text-sm",
-                  currentTheme === 'system' ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Monitor className="w-4 h-4" /> {t('user_center.general.appearance_system', '跟随系统')}
-              </button>
-              <button 
-                onClick={() => updatePreferences({ theme: 'light' })}
-                className={cn(
-                  "flex-1 flex min-h-8 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors font-medium text-sm",
-                  currentTheme === 'light' ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Sun className="w-4 h-4" /> {t('user_center.general.appearance_light')}
-              </button>
-              <button 
-                onClick={() => updatePreferences({ theme: 'dark' })}
-                className={cn(
-                  "flex-1 flex min-h-8 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors font-medium text-sm",
-                  currentTheme === 'dark' ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Moon className="w-4 h-4" /> {t('user_center.general.appearance_dark')}
-              </button>
-            </div>
-          </div>
         </div>
-
-        <div className="space-y-6">
-          <div>
-            <label className="block text-[13px] font-medium text-muted-foreground mb-2">{t('user_center.general.language')}</label>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 py-6">
+          <div className="min-w-[180px] flex-1 space-y-1">
+            <label htmlFor={languageId} className="block text-sm font-medium text-foreground">{t('user_center.general.language')}</label>
+            <p id={languageId + '-description'} className="text-xs leading-relaxed text-muted-foreground">{t('user_center.general.language_desc')}</p>
+          </div>
+          <div className="ml-auto w-[300px] max-w-full shrink-0">
             <select
+              id={languageId}
+              aria-describedby={languageId + '-description'}
               value={languagePreference === 'auto' ? 'auto' : i18n.language?.split('-')[0] || 'zh'}
               onChange={(e) => updatePreferences({ language: e.target.value })}
               className="h-10 w-full bg-muted border border-transparent focus:bg-card focus:border-border/50 rounded-xl px-3 text-sm font-medium text-foreground outline-none transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-ring"
@@ -107,6 +87,49 @@ export function GeneralTab() {
               <option value="zh">{t('user_center.general.lang_zh')}</option>
               <option value="en">{t('user_center.general.lang_en')}</option>
             </select>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-6">
+          <div className="min-w-[180px] flex-1 space-y-1">
+            <span id={appearanceId} className="block text-sm font-medium text-foreground">{t('user_center.general.appearance')}</span>
+            <p id={appearanceId + '-description'} className="text-xs leading-relaxed text-muted-foreground">{t('user_center.general.appearance_desc')}</p>
+          </div>
+          <div className="ml-auto w-[300px] max-w-full shrink-0">
+            <div role="group" aria-labelledby={appearanceId} aria-describedby={appearanceId + '-description'} className="flex h-10 items-stretch gap-1 p-1 bg-muted rounded-2xl border border-border/50">
+              <button 
+                type="button"
+                aria-pressed={currentTheme === 'system'}
+                onClick={() => updatePreferences({ theme: 'system' })}
+                className={cn(
+                  "flex-1 flex min-w-0 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors font-medium text-sm",
+                  currentTheme === 'system' ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Monitor className="w-4 h-4" /> {t('user_center.general.appearance_system', '跟随系统')}
+              </button>
+              <button 
+                type="button"
+                aria-pressed={currentTheme === 'light'}
+                onClick={() => updatePreferences({ theme: 'light' })}
+                className={cn(
+                  "flex-1 flex min-w-0 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors font-medium text-sm",
+                  currentTheme === 'light' ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Sun className="w-4 h-4" /> {t('user_center.general.appearance_light')}
+              </button>
+              <button 
+                type="button"
+                aria-pressed={currentTheme === 'dark'}
+                onClick={() => updatePreferences({ theme: 'dark' })}
+                className={cn(
+                  "flex-1 flex min-w-0 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors font-medium text-sm",
+                  currentTheme === 'dark' ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Moon className="w-4 h-4" /> {t('user_center.general.appearance_dark')}
+              </button>
+            </div>
           </div>
         </div>
       </div>
