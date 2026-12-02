@@ -824,9 +824,9 @@ export const ChatInput = React.memo(({
                   <ChevronDown className={cn("w-3 h-3 transition-transform shrink-0", isModelDropdownOpen ? "rotate-180" : "")} />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-60 p-1">
-                <DropdownMenuLabel className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">{t('chat.available_models')}</DropdownMenuLabel>
-                <DropdownMenuSeparator className="bg-border" />
+              <DropdownMenuContent align="start" className="w-60 border-border shadow-[0_10px_30px_rgba(0,0,0,0.1)] rounded-2xl p-1.5 backdrop-blur-xl bg-card/90 text-slate-950 dark:text-foreground">
+                <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">{t('chat.available_models')}</DropdownMenuLabel>
+                <DropdownMenuSeparator className="bg-border/40" />
                 <div className="max-h-[300px] overflow-y-auto no-scrollbar">
                   {models.map((m) => {
                     const displayName = beautifyModelName(m.name);
@@ -834,10 +834,10 @@ export const ChatInput = React.memo(({
                       <DropdownMenuItem key={m.id} onSelect={(event) => {
                         event.preventDefault();
                         setSelectedModelId(m.id);
-                      }} className="flex items-center justify-between gap-2.5 cursor-pointer">
+                      }} className="flex items-center justify-between gap-3 min-h-0 px-3 py-3 rounded-xl cursor-pointer transition-all mb-0.5 hover:bg-muted focus:bg-muted">
                         <div className="flex flex-col">
-                          <span className="text-sm font-medium text-foreground">{displayName}</span>
-                          <span className="text-xs text-muted-foreground">{m.provider}</span>
+                          <span className="text-[14px] font-bold text-foreground">{displayName}</span>
+                          <span className="text-[11px] text-muted-foreground font-medium">{m.provider}</span>
                         </div>
                         {selectedModelId === m.id && <Check className="w-4 h-4 text-primary shrink-0" />}
                       </DropdownMenuItem>
@@ -846,14 +846,14 @@ export const ChatInput = React.memo(({
                 </div>
                 {onReasoningEffortChange && (
                   <>
-                    <DropdownMenuSeparator className="bg-border" />
-                    <DropdownMenuLabel className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">
+                    <DropdownMenuSeparator className="bg-border/40" />
+                    <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">
                       {t('chat.reasoning_effort')}
                     </DropdownMenuLabel>
                     {(['default', 'low', 'high', 'max'] as const).map(effort => (
                       <DropdownMenuItem
                         key={effort}
-                        className="px-3"
+                        className="min-h-0 gap-2 px-3 py-1.5 hover:bg-muted focus:bg-muted"
                         onSelect={() => onReasoningEffortChange(effort === 'default' ? undefined : effort)}
                       >
                         {t(`chat.reasoning_effort_${effort}`)}
