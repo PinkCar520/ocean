@@ -35,18 +35,18 @@ export function GeneralTab() {
           <div className="bg-primary/10 p-2 rounded-lg text-primary">
             <ShieldCheck className="w-5 h-5" />
           </div>
-          <h3 className="text-xl font-bold tracking-tight text-foreground">{t('user_center.general.title')}</h3>
+          <h3 className="text-xl font-medium tracking-tight text-foreground">{t('user_center.general.title')}</h3>
         </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
         <div className="space-y-6">
           <div>
-            <label className="block text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-3">{t('user_center.general.default_model')}</label>
+            <label className="block text-[13px] font-medium text-muted-foreground mb-2">{t('user_center.general.default_model')}</label>
             <select
               value={preferredModel}
               onChange={(e) => updatePreferences({ defaultModel: e.target.value })}
-              className="w-full bg-muted border border-transparent focus:bg-card focus:border-border/50 rounded-xl px-4 py-3 text-sm font-bold text-foreground outline-none transition-all cursor-pointer"
+              className="h-10 w-full bg-muted border border-transparent focus:bg-card focus:border-border/50 rounded-xl px-3 text-sm font-medium text-foreground outline-none transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-ring"
             >
               {models.length > 0 ? (
                 models.map(m => (
@@ -62,12 +62,12 @@ export function GeneralTab() {
             </select>
           </div>
           <div>
-            <label className="block text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-3">{t('user_center.general.appearance')}</label>
-            <div className="flex gap-2 p-1.5 bg-muted rounded-2xl border border-border/50">
+            <label className="block text-[13px] font-medium text-muted-foreground mb-2">{t('user_center.general.appearance')}</label>
+            <div className="flex gap-1 p-1 bg-muted rounded-2xl border border-border/50">
               <button 
                 onClick={() => updatePreferences({ theme: 'system' })}
                 className={cn(
-                  "flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl transition-all font-bold text-sm",
+                  "flex-1 flex min-h-8 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors font-medium text-sm",
                   currentTheme === 'system' ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
                 )}
               >
@@ -76,7 +76,7 @@ export function GeneralTab() {
               <button 
                 onClick={() => updatePreferences({ theme: 'light' })}
                 className={cn(
-                  "flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl transition-all font-bold text-sm",
+                  "flex-1 flex min-h-8 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors font-medium text-sm",
                   currentTheme === 'light' ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
                 )}
               >
@@ -85,7 +85,7 @@ export function GeneralTab() {
               <button 
                 onClick={() => updatePreferences({ theme: 'dark' })}
                 className={cn(
-                  "flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl transition-all font-bold text-sm",
+                  "flex-1 flex min-h-8 items-center justify-center gap-1.5 px-1.5 py-1 rounded-xl transition-colors font-medium text-sm",
                   currentTheme === 'dark' ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
                 )}
               >
@@ -97,11 +97,11 @@ export function GeneralTab() {
 
         <div className="space-y-6">
           <div>
-            <label className="block text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-3">{t('user_center.general.language')}</label>
+            <label className="block text-[13px] font-medium text-muted-foreground mb-2">{t('user_center.general.language')}</label>
             <select
               value={languagePreference === 'auto' ? 'auto' : i18n.language?.split('-')[0] || 'zh'}
               onChange={(e) => updatePreferences({ language: e.target.value })}
-              className="w-full bg-muted border border-transparent focus:bg-card focus:border-border/50 rounded-xl px-4 py-3 text-sm font-bold text-foreground outline-none transition-all cursor-pointer"
+              className="h-10 w-full bg-muted border border-transparent focus:bg-card focus:border-border/50 rounded-xl px-3 text-sm font-medium text-foreground outline-none transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-ring"
             >
               <option value="auto">{t('user_center.general.lang_auto')}</option>
               <option value="zh">{t('user_center.general.lang_zh')}</option>
