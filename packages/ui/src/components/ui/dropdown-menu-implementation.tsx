@@ -3,6 +3,7 @@ import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu'
 import { Check, ChevronRight, Circle } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { UI_LAYER } from './layers'
+import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW, OVERLAY_MENU_ROW } from './overlay-styles'
 
 const DropdownMenu = DropdownMenuPrimitive.Root
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
@@ -18,7 +19,7 @@ const DropdownMenuSubTrigger = React.forwardRef<
   <DropdownMenuPrimitive.SubTrigger
     ref={ref}
     className={cn(
-      'flex cursor-default gap-2 select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none focus:bg-slate-100 data-[state=open]:bg-slate-100',
+      'flex cursor-default gap-2 select-none items-center rounded-xl min-h-9 px-2.5 py-1.5 text-sm outline-none hover:bg-muted focus:bg-muted data-[state=open]:bg-muted',
       inset && 'pl-8',
       className
     )}
@@ -40,7 +41,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
   <DropdownMenuPrimitive.CheckboxItem
     ref={ref}
     className={cn(
-      'relative flex cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none transition-colors focus:bg-slate-100 focus:text-slate-900 data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+      'relative flex cursor-default select-none items-center rounded-xl min-h-9 py-1.5 pl-8 pr-2 text-sm outline-none transition-colors hover:bg-muted focus:bg-muted focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       className
     )}
     checked={checked}
@@ -63,7 +64,7 @@ const DropdownMenuRadioItem = React.forwardRef<
   <DropdownMenuPrimitive.RadioItem
     ref={ref}
     className={cn(
-      'relative flex cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none transition-colors focus:bg-slate-100 focus:text-slate-900 data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+      'relative flex cursor-default select-none items-center rounded-xl min-h-9 py-1.5 pl-8 pr-2 text-sm outline-none transition-colors hover:bg-muted focus:bg-muted focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       className
     )}
     {...props}
@@ -85,7 +86,7 @@ const DropdownMenuLabel = React.forwardRef<
   <DropdownMenuPrimitive.Label
     ref={ref}
     className={cn(
-      'px-2 py-1.5 text-xs font-bold text-slate-400 uppercase tracking-widest',
+      'px-2 py-1.5 text-xs font-medium text-muted-foreground',
       inset && 'pl-8',
       className
     )}
@@ -100,7 +101,7 @@ const DropdownMenuSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DropdownMenuPrimitive.Separator
     ref={ref}
-    className={cn('-mx-1 my-1 h-px bg-slate-100', className)}
+    className={cn('-mx-1 my-1 h-px bg-border', className)}
     {...props}
   />
 ))
@@ -114,14 +115,14 @@ DropdownMenuShortcut.displayName = 'DropdownMenuShortcut'
 
 const stylesByProfile = {
   "legacy": {
-    "DropdownMenuSubContentClass": "min-w-[8rem] overflow-hidden rounded-md border border-slate-200 bg-card p-1 text-slate-950 shadow-lg data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
-    "DropdownMenuContentClass": "min-w-[8rem] overflow-hidden rounded-2xl border border-slate-100 bg-card/80 backdrop-blur-xl p-1 text-slate-950 shadow-xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
-    "DropdownMenuItemClass": "relative flex cursor-default select-none items-center gap-2 rounded-xl px-2 py-1.5 text-sm outline-none transition-colors focus:bg-slate-100 focus:text-slate-900 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
+    "DropdownMenuSubContentClass": "min-w-[8rem] overflow-hidden border p-1 text-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
+    "DropdownMenuContentClass": "min-w-[8rem] overflow-hidden border p-1 text-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
+    "DropdownMenuItemClass": "relative flex cursor-default select-none items-center outline-none focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
   },
   "shared": {
-    "DropdownMenuSubContentClass": "min-w-[8rem] overflow-hidden rounded-md border border-slate-200 bg-card p-1 text-slate-950 shadow-lg data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
-    "DropdownMenuContentClass": "min-w-[8rem] overflow-hidden rounded-2xl border border-slate-100 bg-card/80 backdrop-blur-xl p-1 text-slate-950 shadow-xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
-    "DropdownMenuItemClass": "relative flex cursor-default select-none items-center gap-2 rounded-xl px-2 py-1.5 text-sm outline-none transition-colors focus:bg-slate-100 focus:text-slate-900 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0"
+    "DropdownMenuSubContentClass": "min-w-[8rem] overflow-hidden border p-1 text-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
+    "DropdownMenuContentClass": "min-w-[8rem] overflow-hidden border p-1 text-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
+    "DropdownMenuItemClass": "relative flex cursor-default select-none items-center outline-none focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0"
   }
 } as const
 
@@ -135,6 +136,7 @@ export function createDropdownMenuPrimitives(profile: keyof typeof stylesByProfi
       ref={ref}
       className={cn(
         styles.DropdownMenuSubContentClass,
+        CHAT_OVERLAY_SURFACE,
         UI_LAYER.popover,
         className
       )}
@@ -153,6 +155,7 @@ export function createDropdownMenuPrimitives(profile: keyof typeof stylesByProfi
         sideOffset={sideOffset}
         className={cn(
           styles.DropdownMenuContentClass,
+          CHAT_OVERLAY_SURFACE,
           UI_LAYER.popover,
           className
         )}
@@ -170,6 +173,8 @@ export function createDropdownMenuPrimitives(profile: keyof typeof stylesByProfi
       ref={ref}
       className={cn(
         styles.DropdownMenuItemClass,
+        CHAT_OVERLAY_ROW,
+        OVERLAY_MENU_ROW,
         inset && 'pl-8',
         className
       )}
