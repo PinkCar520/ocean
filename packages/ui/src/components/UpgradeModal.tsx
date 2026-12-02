@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Check, X, Sparkles, Zap, Crown } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
+import React, { useState } from 'react';
+import { Check, Sparkles, Zap, Crown } from 'lucide-react';
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from './ui/dialog';
+import { Card } from './ui/card';
 
 interface UpgradeModalProps {
   isOpen: boolean;
@@ -9,18 +9,8 @@ interface UpgradeModalProps {
 }
 
 export function UpgradeModal({ isOpen, onClose }: UpgradeModalProps) {
-  const { t } = useTranslation();
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('yearly');
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    if (isOpen) {
-      window.addEventListener('keydown', handleKeyDown);
-    }
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
 
   const plans = [
     {
@@ -79,36 +69,11 @@ export function UpgradeModal({ isOpen, onClose }: UpgradeModalProps) {
   ];
 
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6">
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-          />
-
-          {/* Modal */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 20 }}
-            transition={{ type: "spring", duration: 0.5, bounce: 0.3 }}
-            className="relative w-full max-w-5xl max-h-[90vh] overflow-y-auto bg-[#FAFAFA] dark:bg-[#121212] rounded-[28px] shadow-2xl flex flex-col"
-          >
-            {/* Close Button */}
-            <button
-              onClick={onClose}
-              className="absolute top-4 right-4 p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 transition-colors z-10"
-            >
-              <X className="w-5 h-5 text-muted-foreground" />
-            </button>
-
-            <div className="p-8 sm:p-12 flex flex-col items-center">
-              <h2 className="text-3xl sm:text-4xl font-bold font-serif text-foreground mb-8 text-center">Plans that grow with you</h2>
+    <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }}>
+      <DialogContent className="w-[calc(100%_-_2rem)] max-w-5xl max-h-[90vh] overflow-y-auto p-0">
+        <div className="p-8 sm:p-12 flex flex-col items-center">
+              <DialogTitle className="text-2xl font-medium text-foreground mb-8 text-center">Plans that grow with you</DialogTitle>
+              <DialogDescription className="sr-only">Choose a plan and billing cycle.</DialogDescription>
               
               {/* Toggle */}
               <div className="flex items-center bg-muted/50 p-1 rounded-full mb-10 border border-border/50">
@@ -133,13 +98,13 @@ export function UpgradeModal({ isOpen, onClose }: UpgradeModalProps) {
 
               {/* Pricing Cards */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6 w-full">
-                {plans.map((plan, idx) => (
-                  <div
+                {plans.map(plan => (
+                  <Card
                     key={plan.name}
-                    className={`relative flex flex-col bg-card rounded-3xl p-6 sm:p-8 transition-all ${
+                    className={`relative flex flex-col p-6 sm:p-8 transition-all ${
                       plan.highlight 
-                        ? 'border-2 border-primary/20 shadow-[0_8px_30px_rgb(0,0,0,0.08)] dark:shadow-[0_8px_30px_rgba(255,255,255,0.05)] md:scale-[1.02]' 
-                        : 'border border-border/50 shadow-sm hover:shadow-md'
+                        ? 'border-primary/50 md:scale-[1.02]' 
+                        : 'border-border'
                     }`}
                   >
                     {plan.highlight && (
@@ -192,7 +157,7 @@ export function UpgradeModal({ isOpen, onClose }: UpgradeModalProps) {
                         ))}
                       </ul>
                     </div>
-                  </div>
+                  </Card>
                 ))}
               </div>
 
@@ -200,9 +165,7 @@ export function UpgradeModal({ isOpen, onClose }: UpgradeModalProps) {
                 *Usage limits apply. Prices and plans are subject to change at Ocean's discretion.
               </p>
             </div>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+      </DialogContent>
+    </Dialog>
   );
 }
