@@ -4,6 +4,7 @@ import { X } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { UI_LAYER } from './layers'
 import { CHAT_OVERLAY_SURFACE, OVERLAY_TITLE } from './overlay-styles'
+import { ModalOverlayContext } from './overlay-context'
 
 const Dialog = DialogPrimitive.Root
 const DialogTrigger = DialogPrimitive.Trigger
@@ -79,7 +80,7 @@ const DialogContent = React.forwardRef<
       )}
       {...props}
     >
-      {children}
+      <ModalOverlayContext.Provider value={true}>{children}</ModalOverlayContext.Provider>
       {showCloseButton && <DialogPrimitive.Close className={"absolute right-3 top-3 inline-flex h-7 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors focus-visible:outline-2 focus-visible:outline-primary disabled:pointer-events-none"}>
         <X className="h-4 w-4" />
         <span className="sr-only">Close</span>
