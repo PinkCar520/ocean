@@ -4,7 +4,7 @@ import { useSidebarPreview } from '../lib/useSidebarPreview';
 import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
 import { HeaderIconButton } from './chat/HeaderIconButton';
 import { UI_LAYER } from './ui/layers';
-import { CONFIRM_DIALOG_CONTENT, CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL, CONFIRM_DELETE } from './ui/overlay-styles';
+import { ConfirmDialog } from './ui/confirm-dialog';
 import {
   Plus,
   FolderOpen,
@@ -47,7 +47,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuPortal,
 } from './ui/dropdown-menu';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from './ui/dialog';
 import type { ConversationSummary } from '../lib/useConversations';
 
 interface SidebarProps {
@@ -213,33 +212,18 @@ function ChatRow({
         </div>
       )}
 
-      <Dialog open={isConfirmOpen} onOpenChange={setIsConfirmOpen}>
-        <DialogContent className={CONFIRM_DIALOG_CONTENT}>
-          <DialogHeader className="pr-8 text-left">
-            <DialogTitle>{t('sidebar.delete_chat_title')}</DialogTitle>
-            <DialogDescription className="leading-relaxed">
-              {t('sidebar.delete_chat_desc', { title: chat.title })}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className={CONFIRM_DIALOG_FOOTER}>
-            <button
-              onClick={() => setIsConfirmOpen(false)}
-              className={CONFIRM_CANCEL}
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              onClick={() => {
-                onDelete();
-                setIsConfirmOpen(false);
-              }}
-              className={CONFIRM_DELETE}
-            >
-              {t('common.delete')}
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={isConfirmOpen}
+        onOpenChange={setIsConfirmOpen}
+        title={t('sidebar.delete_chat_title')}
+        description={t('sidebar.delete_chat_desc', { title: chat.title })}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('common.delete')}
+        onConfirm={() => {
+          onDelete();
+          setIsConfirmOpen(false);
+        }}
+      />
     </div>
   );
 }
