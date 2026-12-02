@@ -94,10 +94,10 @@ export function GeneralTab() {
             <p id={appearanceId + '-description'} className="text-xs leading-relaxed text-muted-foreground">{t('user_center.general.appearance_desc')}</p>
           </div>
           <div className="ml-auto w-[300px] max-w-full shrink-0">
-            <SegmentedControl
+            <SegmentedControl<"system" | "light" | "dark">
               aria-labelledby={appearanceId}
               aria-describedby={appearanceId + '-description'}
-              value={currentTheme as "system" | "light" | "dark"}
+              value={currentTheme}
               options={[
                 { value: 'system', label: <><Monitor className="w-4 h-4" /> {t('user_center.general.appearance_system', '跟随系统')}</> },
                 { value: 'light', label: <><Sun className="w-4 h-4" /> {t('user_center.general.appearance_light')}</> },
