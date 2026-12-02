@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Settings, HelpCircle, LogOut, ChevronRight, Globe, Check, Zap, Sparkles, Crown, BookOpen, FileText, Bug, ExternalLink
 } from 'lucide-react';
@@ -58,7 +59,10 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
     { key: 'report-bug', label: t('settings.report_bug', 'Report a bug'), href: `${repository}/issues/new`, icon: Bug, separator: true },
   ];
 
-  return (
+  // Anchor to the viewport, outside host layout stacking contexts.
+  // Keep the whole hover tree in one portal so submenu traversal stays continuous.
+  if (typeof document === 'undefined') return null;
+  return createPortal(
     <AnimatePresence>
       {isOpen && (
         <>
@@ -191,6 +195,7 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
           </motion.div>
         </>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }
