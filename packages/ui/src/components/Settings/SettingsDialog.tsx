@@ -8,7 +8,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
-import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW } from '../ui/dropdown-menu';
+import { CHAT_OVERLAY_SURFACE, CHAT_OVERLAY_ROW } from '../ui/overlay-styles';
 import { SettingsProvider, useSettings } from './SettingsContext';
 import type { SettingsDialogProps } from './types';
 import { GeneralTab } from './tabs/GeneralTab';
