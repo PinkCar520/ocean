@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { Button, Input } from '../../src/index'
+import { Button, Input, Card, PopoverSurface, ConfirmDialog } from '../../src/index'
 import * as SharedDialog from '../../src/components/ui/dialog'
 import * as SharedMenu from '../../src/components/ui/dropdown-menu'
 import { InteractionFixture } from './InteractionFixture'
@@ -15,6 +15,8 @@ function PrimitiveControls() {
   const D = SharedDialog
   const M = SharedMenu
   const [selection, setSelection] = React.useState('none')
+  const [confirmOpen, setConfirmOpen] = React.useState(false)
+  const [confirmed, setConfirmed] = React.useState(0)
   return (
     <section aria-label={profile} className="flex flex-col items-start gap-4 border rounded-lg p-4">
       <h2>{profile}</h2>
@@ -37,6 +39,14 @@ function PrimitiveControls() {
         </M.DropdownMenuContent>
       </M.DropdownMenu>
       <output aria-label={profile + ' selection'}>{selection}</output>
+      <Card data-testid="canonical-card" className="p-4">Card surface</Card>
+      <PopoverSurface data-testid="canonical-popover" className="relative p-4">Popover surface</PopoverSurface>
+      <TooltipProvider delayDuration={0}>
+        <Tooltip><TooltipTrigger asChild><Button>Detail tooltip</Button></TooltipTrigger><TooltipContent variant="detail" data-testid="detail-tooltip">Detail surface</TooltipContent></Tooltip>
+      </TooltipProvider>
+      <Button onClick={() => setConfirmOpen(true)}>Open confirmation</Button>
+      <ConfirmDialog open={confirmOpen} onOpenChange={setConfirmOpen} title="Delete fixture" description="This removes the fixture item." cancelLabel="Cancel" confirmLabel="Delete" onConfirm={() => { setConfirmed(n => n + 1); setConfirmOpen(false); }} />
+      <output aria-label="Confirmed deletions">{confirmed}</output>
     </section>
   )
 }
