@@ -13,6 +13,8 @@ import { UI_LAYER } from './ui/layers';
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onMenuEnter?: () => void;
+  onMenuLeave?: () => void;
   onNavigateSettings?: () => void;
   onUpgradeClick?: () => void;
   onLogout?: () => void;
@@ -20,7 +22,7 @@ interface SettingsModalProps {
   user?: any;
 }
 
-export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeClick, onLogout, onPreferencesUpdate, user }: SettingsModalProps) {
+export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNavigateSettings, onUpgradeClick, onLogout, onPreferencesUpdate, user }: SettingsModalProps) {
   const { i18n, t } = useTranslation();
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -56,6 +58,8 @@ export function SettingsModal({ isOpen, onClose, onNavigateSettings, onUpgradeCl
           {/* Popover Card */}
           <motion.div
             ref={menuRef}
+            onPointerEnter={event => { if (event.pointerType === 'mouse') onMenuEnter?.(); }}
+            onPointerLeave={event => { if (event.pointerType === 'mouse') onMenuLeave?.(); }}
             style={{ pointerEvents: isOpen ? 'auto' : 'none' }}
             initial={{ opacity: 0, scale: 0.95, y: 10, originX: 0, originY: 1 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
