@@ -10,6 +10,15 @@ async function verifyHostThemeAndToast(page){
  // Require the actual mounted fixture and a computed theme before reading either palette.
  await expect(page.getByRole('heading',{name:'Ocean primitive regression fixture'})).toBeVisible();
  await expect.poll(()=>page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--background').trim()),{message:'Shared theme stylesheet must be applied in the renderer'}).not.toBe('');
+ // Loading a named face must return a real, loaded font, not a fallback.
+ const fonts=await page.evaluate(async()=>{
+  const faces=await Promise.all([
+   document.fonts.load('500 16px Inter','Ocean'),
+   document.fonts.load('700 16px Manrope','Ocean')
+  ]);
+  return faces.map(group=>group.length>0&&group.every(face=>face.status==='loaded'));
+ });
+ expect(fonts).toEqual([true,true]);
  const theme=await page.evaluate(()=>{
   const root=document.documentElement;
   const previous=root.classList.contains('dark');

@@ -3,10 +3,10 @@ import { cn } from '../../lib/utils'
 
 const tones = {
   neutral: 'bg-muted text-muted-foreground',
-  success: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-  warning: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+  success: 'bg-status-success-tint/10 text-status-success',
+  warning: 'bg-status-warning-tint/10 text-status-warning',
   danger: 'bg-destructive/10 text-destructive',
-  info: 'bg-blue-500/10 text-blue-700 dark:text-blue-400',
+  info: 'bg-status-info-tint/10 text-status-info',
 } as const
 
 export function Status({ tone = 'neutral', className, ...props }: ComponentPropsWithoutRef<'span'> & { tone?: keyof typeof tones }) {

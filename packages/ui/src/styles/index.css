@@ -1,4 +1,20 @@
 @import "./conversation-find.css";
+
+/* Vendored variable fonts; source checksums and OFL licenses are in fonts/. */
+@font-face {
+  font-family: "Inter";
+  src: url("./fonts/Inter.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Manrope";
+  src: url("./fonts/Manrope.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+}
 /* Ocean Shared Theme & Variables */
 @plugin "tailwindcss-animate";
 @plugin "@tailwindcss/typography";
@@ -34,6 +50,17 @@
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
+
+  /* Semantic status foregrounds and tint bases; the approved palette is retained. */
+  --color-status-success: var(--status-success);
+  --color-status-success-tint: var(--color-emerald-500);
+  --color-status-warning: var(--status-warning);
+  --color-status-warning-tint: var(--color-amber-500);
+  --color-status-info: var(--status-info);
+  --color-status-info-tint: var(--color-blue-500);
+  --shadow-ocean-overlay: 0 10px 30px rgba(0,0,0,0.1);
+  --shadow-ocean-toast: 0 4px 24px rgba(0,0,0,0.06);
+  --shadow-ocean-focus: 0 0 15px rgba(236,91,20,0.15);
 
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
@@ -102,6 +129,10 @@
     --input: 20 13% 90%;
     --ring: 20 86% 50%;        /* Primary orange glow on focus */
     
+    --status-success: var(--color-emerald-700);
+    --status-warning: var(--color-amber-700);
+    --status-info: var(--color-blue-700);
+
     --radius: 0.5rem;          /* 8px default */
     --sidebar: 22 17% 96%;     /* #F6F3F2 */
   }
@@ -135,6 +166,10 @@
     --input: 60 2% 28%;
     --ring: 20 86% 50%;
     
+    --status-success: var(--color-emerald-400);
+    --status-warning: var(--color-amber-400);
+    --status-info: var(--color-blue-400);
+
     --sidebar: 60 2% 9%;          /* #171716 */
   }
 }

@@ -1,5 +1,5 @@
 // Ocean overlay design contract. The permission mode picker is the visual baseline.
-export const CHAT_OVERLAY_SURFACE = "rounded-2xl border-border bg-card backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.1)]";
+export const CHAT_OVERLAY_SURFACE = "rounded-2xl border-border bg-card backdrop-blur-xl shadow-ocean-overlay";
 export const CHAT_OVERLAY_HIGHLIGHT = "bg-muted";
 export const CHAT_OVERLAY_ROW = "rounded-xl transition-colors hover:bg-muted focus:bg-muted data-[state=open]:bg-muted";
 export const OVERLAY_TITLE = "text-[15px] font-medium leading-snug text-foreground";
@@ -10,3 +10,6 @@ export const CONFIRM_CANCEL = "inline-flex h-9 items-center justify-center round
 export const CONFIRM_DELETE = "inline-flex h-9 items-center justify-center rounded-lg bg-destructive px-4 text-sm font-medium text-destructive-foreground hover:bg-destructive/90 transition-colors focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50";
 export const CARD_SURFACE = "rounded-2xl border border-border bg-card text-card-foreground";
 export const CONTROL_RADIUS = "rounded-lg";
+
+// Geometry shared by Radix submenus and CSS hover bridges.
+export const SUBMENU_GAP = 4;

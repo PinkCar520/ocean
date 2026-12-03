@@ -128,3 +128,23 @@ test('project entry points share the host destination and keep the selected proj
   assert.match(sidebar,/onClick=\{\(\) => selectProject\(proj.id\)\}/);
   assert.match(sidebar,/selectProject\(project.id\)/);
 });
+
+
+test('both hosts use vendored fonts and the shared semantic design tokens',()=>{
+ const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
+ const css=read('packages/ui/src/styles/index.css');
+ const fonts=[['Inter','047c92f6e2212473dc436020afed689527076d44'],['Manrope','75274da58537d6123b14f2cd0c355ad4681fc2b3']];
+ for(const [name,sha] of fonts){
+  const data=readFileSync(new URL('../../packages/ui/src/styles/fonts/'+name+'.ttf',import.meta.url));
+  const blob=createHash('sha1').update('blob '+data.length+'\\0').update(data).digest('hex');
+  assert.equal(blob,sha);
+  assert.ok(css.includes('url("./fonts/'+name+'.ttf")'));
+  assert.match(read('packages/ui/src/styles/fonts/'+name+'-OFL.txt'),/SIL OPEN FONT LICENSE/);
+ }
+ assert.doesNotMatch(read('apps/desktop/src/renderer/index.html'),/fonts\\.googleapis\\.com\\/css2/);
+ for(const token of ['status-success','status-warning','status-info']){
+  assert.ok(css.includes('--color-'+token+':'));
+  assert.equal([...css.matchAll(new RegExp('--'+token+':','g'))].length,2);
+ }
+ assert.match(read('packages/ui/src/components/ui/overlay-styles.ts'),/shadow-ocean-overlay/);
+});
