@@ -71,11 +71,11 @@ export function ProfileTab() {
   return (
     <section className="space-y-8 max-w-3xl">
       <div className="flex items-center gap-6">
-        <div className="relative size-16 shrink-0">
+        <div className="relative h-24 w-24 shrink-0">
           {userProfile?.avatar ? (
-            <img alt={t('user_center.identity.edit_avatar')} className="w-full h-full rounded-full object-cover" src={userProfile.avatar} />
+            <img alt={t('user_center.identity.edit_avatar')} className="w-full h-full rounded-full object-cover shadow-xl shadow-[#000]/5" src={userProfile.avatar} />
           ) : (
-            <div className="w-full h-full rounded-full bg-primary/10 text-primary flex items-center justify-center text-2xl font-medium">
+            <div className="w-full h-full rounded-full bg-primary/10 text-primary flex items-center justify-center text-4xl font-black shadow-xl shadow-[#000]/5">
               {userProfile?.name?.charAt(0)?.toUpperCase() || 'U'}
             </div>
           )}
@@ -88,14 +88,14 @@ export function ProfileTab() {
           </label>
         </div>
         <div>
-          <h4 className="text-lg font-medium text-foreground">{userProfile?.name}</h4>
-          <p className="text-xs font-normal text-muted-foreground mt-1">{userProfile?.department || t('user_center.identity.department')}</p>
+          <h4 className="text-2xl font-bold text-foreground">{userProfile?.name}</h4>
+          <p className="text-muted-foreground font-semibold mt-1 uppercase tracking-widest text-[10px]">{userProfile?.department || t('user_center.identity.department')}</p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
         <div className="space-y-2">
-          <label htmlFor={nameId} className="text-sm font-medium text-foreground">{t('user_center.identity.name')}</label>
+          <label htmlFor={nameId} className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">{t('user_center.identity.name')}</label>
           <Input
             id={nameId}
             value={editedName}
@@ -104,12 +104,12 @@ export function ProfileTab() {
               const name = editedName.trim();
               if (name && name !== userProfile?.name) void updateProfile({ name });
             }}
-            className="h-10 rounded-xl text-sm"
+            className="h-auto w-full p-3 bg-muted border border-transparent focus:bg-card focus:border-border/50 rounded-xl text-sm font-bold text-foreground outline-none transition-all"
             placeholder={t('user_center.identity.name_placeholder')}
           />
         </div>
         <div className="space-y-2">
-          <label htmlFor={emailId} className="text-sm font-medium text-foreground">{t('user_center.identity.email')}</label>
+          <label htmlFor={emailId} className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">{t('user_center.identity.email')}</label>
           <Input
             id={emailId}
             type="email"
@@ -120,10 +120,10 @@ export function ProfileTab() {
             }}
             onBlur={handleEmailBlur}
             aria-invalid={Boolean(emailError)}
-            className={`h-10 rounded-xl text-sm ${emailError ? 'border-destructive focus-visible:ring-destructive' : ''}`}
+            className={`h-auto w-full p-3 bg-muted border ${emailError ? 'border-red-500 focus:border-red-500 focus-visible:ring-red-500' : 'border-transparent focus:border-border/50'} focus:bg-card rounded-xl text-sm font-bold text-foreground outline-none transition-all`}
             placeholder={t('user_center.identity.email_placeholder')}
           />
-          {emailError && <p className="text-xs text-destructive">{emailError}</p>}
+          {emailError && <p className="text-xs text-red-500 font-bold">{emailError}</p>}
         </div>
       </div>
     </section>
