@@ -87,10 +87,14 @@ for(const [lang,theme] of profiles){
   const records=[];let errors=new Set();
   try{
    const page=await electron.firstWindow();
-   await page.goto('http://127.0.0.1:5192/');
+   // The HTTP renderer uses the legacy same-origin cookie transport, while
+   // the identity-scoped chat transport also requires its local token.
+   // Seed both before mounting the actual renderer; do not race a reload.
+   await page.waitForLoadState('load');
+   await electron.context().addCookies([{name:'ocean_session',value:tokenFor(lang,theme),url:'http://127.0.0.1:5192',httpOnly:true}]);
    await page.evaluate(token=>{localStorage.setItem('ocean_auth_token',token);localStorage.setItem('ocean_active_tab','chat');localStorage.removeItem('ocean_active_project');localStorage.setItem('ocean_sidebar_collapsed','false');},tokenFor(lang,theme));
    errors=diagnostics(page);
-   await page.reload();
+   await page.goto('http://127.0.0.1:5192/');
    await shell(page,'desktop',lang,theme,info,records);
    expect([...errors]).toEqual([]);
   }finally{writeFileSync(info.outputPath('evidence.json'),JSON.stringify({records,errors:[...errors],status:'candidate-not-approved'},null,2));await electron.close();}
@@ -103,9 +107,10 @@ test('signed-out production entrypoints',async({page},info)=>{
  const electron=await _electron.launch({executablePath:desktopRequire('electron'),args:[path.join(root,'scripts/engineering/browser/electron-main.cjs'),'--no-sandbox'],env:{...process.env}});
  try{
   const desktop=await electron.firstWindow();
-  await desktop.goto('http://127.0.0.1:5192/');
+  await desktop.waitForLoadState('load');
+  await electron.context().clearCookies();
   await desktop.evaluate(()=>localStorage.removeItem('ocean_auth_token'));
-  await desktop.reload();
+  await desktop.goto('http://127.0.0.1:5192/');
   await capture(desktop,info,'desktop-login',desktop.locator('input[type=password]'),records);
  }finally{writeFileSync(info.outputPath('evidence.json'),JSON.stringify({records,status:'candidate-not-approved'},null,2));await electron.close();}
 });

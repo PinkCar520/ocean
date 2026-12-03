@@ -31,6 +31,8 @@ const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://127.0.0.1').pathname;
  const send=(status,value)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(value));};
  if(path==='/health')return send(200,{ready:true});
+ // Match the real gateway's public, bare-array catalog response.
+ if(req.method==='GET' && path==='/api/skills/catalog')return send(200,[]);
  const identity=(req.headers.authorization||'').replace(/^Bearer /i,'')||(/(?:^|;\s*)ocean_session=([^;]+)/.exec(req.headers.cookie||'')?.[1]||'');
  const match=/^visual-(en|zh)-(light|dark)$/.exec(identity);
  if(!match)return send(401,{error:'Visual fixture identity required'});
