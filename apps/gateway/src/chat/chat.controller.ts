@@ -8,8 +8,8 @@ import {
   Body,
   Req,
   Res,
-  Headers,
   SetMetadata,
+  UseGuards,
   UseInterceptors,
   UploadedFile,
   BadRequestException,
@@ -35,6 +35,7 @@ import {
   type ChatMessage,
 } from '@ocean/contracts';
 import { IS_PUBLIC_KEY } from '../auth/sso.guard';
+import { ProductionPrivateGuard } from '../auth/production-private.guard';
 import { UserService } from '../auth/user.service';
 import { SpaceService } from '../space/space.service';
 
@@ -398,17 +399,13 @@ export class ChatController {
    * 🔄 已切换到 SkillOrchestrator（非流式文本响应）
    */
   @Public()
+  @UseGuards(ProductionPrivateGuard)
   @Post('webhook-im')
   async handleImWebhook(
     @Body() payload: any,
     @Res() res: Response,
-    @Headers('x-up-signature') signature: string,
   ) {
-    if (signature) {
-      console.log(
-        `[Gateway] Verifying UnionPay UpChat signature: ${signature}`,
-      );
-    }
+    // This legacy development-only integration has no verified signature protocol.
 
     const message = this.imHandler.parseWebhook(payload);
     if (!message) {
@@ -444,7 +441,6 @@ export class ChatController {
    * POST /api/chat/generate-title
    * 为对话生成摘要标题
    */
-  @Public()
   @Post('generate-title')
   async generateTitle(@Body() rawBody: unknown) {
     const parsedBody = generateTitleRequestSchema.safeParse(rawBody);
@@ -464,7 +460,6 @@ export class ChatController {
    * POST /api/chat/autocomplete
    * AI 智能补全 (Ghost Text)
    */
-  @Public()
   @Post('autocomplete')
   async autocomplete(@Body() rawBody: unknown) {
     const parsedBody = autocompleteRequestSchema.safeParse(rawBody);
@@ -485,7 +480,6 @@ export class ChatController {
    * POST /api/chat/audio/transcribe
    * 接收前端切片传来的音频 Blob，调用 Whisper API 进行转录
    */
-  @Public()
   @Post('audio/transcribe')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 24 * 1024 * 1024 } }))
   async transcribeAudio(@UploadedFile() file: Express.Multer.File) {

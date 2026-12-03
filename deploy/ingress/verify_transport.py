@@ -138,7 +138,7 @@ http {{
             self.assertNotIn(name, h)
 
     def test_blocked_routes_and_host(self):
-        for path in ("/api/metrics", "/API/METRICS/", "/api/%6detrics", "/api/mcp-servers/sync", "/api/chat/autocomplete", "/public/uploads/test"):
+        for path in ("/api/metrics", "/API/METRICS/", "/api/%6detrics", "/api/mcp-servers/sync", "/api/mcp/resources/read", "/api/mcp/config/reload", "/proxy/file", "/api/chat/autocomplete", "/public/uploads/test", "/PUBLIC/uploads/test"):
             with self.subTest(path=path):
                 self.assertEqual(self.request(path)[0], 404)
         self.assertEqual(self.request("/", {"Host": "evil.invalid"})[0], 421)

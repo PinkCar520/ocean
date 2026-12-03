@@ -243,7 +243,6 @@ export class SkillController {
    * GET /api/skills/:id/install/status
    * 获取安装状态
    */
-  @Public()
   @Get(':id/install/status')
   async getInstallStatus(@Param('id') id: string, @Req() req: any) {
     const userId = req.user?.dbId;
