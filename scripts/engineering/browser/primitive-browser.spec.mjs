@@ -6,6 +6,10 @@ import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 const desktopRequire=createRequire(path.join(root,'apps/desktop/package.json'));
 async function verifyHostThemeAndToast(page){
+ // Electron firstWindow can resolve before the renderer entry and injected Vite CSS are ready.
+ // Require the actual mounted fixture and a computed theme before reading either palette.
+ await expect(page.getByRole('heading',{name:'Ocean primitive regression fixture'})).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--background').trim()),{message:'Shared theme stylesheet must be applied in the renderer'}).not.toBe('');
  const theme=await page.evaluate(()=>{
   const root=document.documentElement;
   const previous=root.classList.contains('dark');
