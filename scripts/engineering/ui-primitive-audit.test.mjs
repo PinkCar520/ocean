@@ -4,7 +4,9 @@ import {mkdtempSync,mkdirSync,writeFileSync,rmSync,realpathSync,readFileSync} fr
 import {createHash} from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {auditUi,discoverPairs} from './ui-primitive-audit.mjs';
+import { countDesignColors, auditDesignColors } from './ui-design-color-audit.mjs';
 test('compares emitted AST and types, normalizes resolved imports, preserves real style changes',t=>{
  const root=realpathSync(mkdtempSync(path.join(os.tmpdir(),'ocean-ui-audit-')));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
@@ -175,4 +177,32 @@ test('migrated business state styles cannot reintroduce hardcoded status colors 
  assert.doesNotMatch(read('apps/web/src/index.css'),/\.thinking-pill--active\s*\{/);
  assert.match(read('packages/ui/src/styles/index.css'),/\.thinking-pill--active\s*\{\s*@apply bg-primary\/10 text-thinking-active;/);
  assert.doesNotMatch(read('packages/ui/src/components/chat/ChatMessage.tsx'),/bg-\[#4A443F\]/i);
+});
+
+
+test('design color budgets reject new values, growth and stale allowances',t=>{
+ const root=realpathSync(mkdtempSync(path.join(os.tmpdir(),'ocean-design-colors-')));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ mkdirSync(path.join(root,'ui'));
+ const file=path.join(root,'ui','Example.tsx');
+ const policy={roots:['ui'],records:{'ui/Example.tsx':{disposition:'legacy-debt',reason:'fixture',literals:{'#abcdef':1,'text-red-500':1}}}};
+ writeFileSync(file,'<div className="bg-[#ABCDEF] text-red-500" />');
+ assert.deepEqual(countDesignColors(readFileSync(file,'utf8')),{'#abcdef':1,'text-red-500':1});
+ assert.deepEqual(auditDesignColors(root,policy).violations,[]);
+ writeFileSync(file,'<div className="bg-[#abcdef] text-red-500 hover:text-red-500 text-blue-500" />');
+ const added=auditDesignColors(root,policy).violations;
+ assert.ok(added.some(x=>x.literal==='text-blue-500'&&x.kind==='growth'));
+ assert.ok(added.some(x=>x.literal==='text-red-500'&&x.kind==='growth'));
+ writeFileSync(file,'<div className="bg-card" />');
+ assert.ok(auditDesignColors(root,policy).violations.every(x=>x.kind==='stale-budget'));
+ writeFileSync(path.join(root,'ui','New.tsx'),'<span className="text-green-500" />');
+ assert.ok(auditDesignColors(root,policy).violations.some(x=>x.path==='ui/New.tsx'&&x.kind==='growth'));
+});
+
+test('all production UI files respect the reviewed design color baseline',()=>{
+ const root=fileURLToPath(new URL('../../',import.meta.url));
+ const policy=JSON.parse(readFileSync(new URL('./ui-design-color-baseline.json',import.meta.url),'utf8'));
+ const result=auditDesignColors(root,policy);
+ assert.ok(result.scanned>0);
+ assert.deepEqual(result.violations,[],JSON.stringify(result.violations,null,2));
 });

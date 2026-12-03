@@ -464,10 +464,11 @@ async function verifyDesignContracts(page,testInfo){
     const probe=document.createElement('span');
     document.body.appendChild(probe);
     const color=token=>{probe.style.color=token;return getComputedStyle(probe).color;};
-    const result={neutral:color('hsl(var(--foreground))'),warning:color('var(--color-orange-500)'),danger:color('var(--color-red-'+(dark?'400':'700')+')')};
+    const result={neutral:color('hsl(var(--foreground))'),warning:color('oklch(70.5% 0.213 47.604)'),danger:color('var(--status-danger)')};
     probe.remove();return result;
    },dark);
    expect(expected.neutral).not.toBe(expected.warning);
+   expect(expected.danger).not.toBe(expected.neutral);
    for(let index=0;index<3;index++){
     const tier=tiers.nth(index);
     await tier.click();

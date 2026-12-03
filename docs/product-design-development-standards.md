@@ -86,3 +86,10 @@
 | 搜索／菜单 | 鼠标与键盘、中文输入法、无结果与多结果、窄窗口、浮层层级、关闭和焦点返回。 |
 | 分享 | Owner、受邀者、已登录未受邀者、匿名访客。检查两种访问权限、头像回退、复制链接、撤销与旧链接失效。 |
 | 发布 | 分别记录类型检查、实际界面验证和迁移结果。注明已验证的端、窗口模式和角色，以及仍待验证的场景。 |
+
+
+### Design color engineering gate (M01)
+
+`scripts/engineering/ui-design-color-baseline.json` is a source-derived transitional inventory of literal HEX colors and direct Tailwind palette classes across shared components and Web/Desktop production TSX. `ui-design-color-audit.mjs` enforces exact per-file literal budgets in the existing engineering source-intelligence tests. New files and new literal values receive no implicit allowance; growth fails CI. Reductions must also remove the stale allowance. Updates to a retained palette require explicit design review, not regeneration to make CI pass.
+
+The inventory distinguishes legacy debt from protected visual appearance, public marketing, third-party branding and the approved orange permission warning. A passing inventory gate means no detected literal-color regression, **not** that all legacy debt has been closed. It does not parse arbitrary dynamic CSS, validate all design metrics or replace light/dark visual acceptance.
