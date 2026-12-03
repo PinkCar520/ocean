@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { authFetch } from '../lib/api-client';
+import type { ChatTransport } from '../lib/chat-host';
 
 export interface ArtifactMeta {
   runId: string;
@@ -16,7 +17,7 @@ export interface ArtifactMeta {
  * 通过 `/api/runs/:id/artifacts/:artifactId` 拉取产物内容，
  * 按 content-type 渲染（文本 / JSON / 图片 / 其他=下载）。
  */
-export function ArtifactViewer({ runId, artifactId, name, contentType }: ArtifactMeta) {
+export function ArtifactViewer({ runId, artifactId, name, contentType, fetchArtifact = authFetch }: ArtifactMeta & { fetchArtifact?: ChatTransport['fetch'] }) {
   const [state, setState] = useState<'loading' | 'error' | 'ready'>('loading');
   const [content, setContent] = useState<string | null>(null);
   const [isImage, setIsImage] = useState(false);
@@ -25,11 +26,12 @@ export function ArtifactViewer({ runId, artifactId, name, contentType }: Artifac
     let cancelled = false;
     setState('loading');
     const url = `/api/runs/${runId}/artifacts/${artifactId}`;
-    authFetch(url, { headers: { Accept: 'text/plain' } })
+    fetchArtifact(url, { headers: { Accept: 'text/plain' } })
       .then(async (res) => {
         if (cancelled) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const raw = await res.text();
+        if (cancelled) return;
         setContent(raw);
         setIsImage(!!contentType?.startsWith('image/'));
         setState('ready');
@@ -42,10 +44,9 @@ export function ArtifactViewer({ runId, artifactId, name, contentType }: Artifac
     return () => {
       cancelled = true;
     };
-  }, [runId, artifactId, contentType]);
+  }, [runId, artifactId, contentType, fetchArtifact]);
 
   const isJson = contentType?.includes('json') || name.endsWith('.json');
-  const isText = contentType?.startsWith('text/') || !contentType || !isJson;
 
   return (
     <div className="rounded-lg border border-border bg-card overflow-hidden">

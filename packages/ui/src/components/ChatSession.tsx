@@ -188,23 +188,6 @@ export function ChatSession({
 
   const tokenUsage = useSessionUsage(sessionId, selectedModelId, currentLeafId, token, isLoading, host.transport.api);
 
-  // ── 实时解析并合并 Active Context 元数据 ──
-  const activeContext = useMemo(() => {
-    if (!data || !Array.isArray(data)) return null;
-    const contexts = (data as any[])
-      .filter(d => d.type === 'data-active-context')
-      .map(d => d.data);
-    if (contexts.length === 0) return null;
-
-    // 合并所有历史 Context 事件（最新的覆盖旧的）
-    return contexts.reduce((acc, curr) => {
-      return {
-        ...acc,
-        payload: { ...(acc.payload || {}), ...(curr.payload || {}) }
-      };
-    }, { payload: {} });
-  }, [data]);
-
   // ── 标准 UI message data parts 中的 Artifact 去重渲染 ──
   const artifacts = useMemo(() => {
     if (!data || !Array.isArray(data)) return [];
@@ -534,6 +517,7 @@ export function ChatSession({
                 {artifacts.map((a) => (
                   <ArtifactViewer
                     key={`${a.runId}:${a.artifactId}`}
+                    fetchArtifact={host.transport.fetch}
                     runId={a.runId}
                     artifactId={a.artifactId}
                     name={a.name || 'artifact'}
