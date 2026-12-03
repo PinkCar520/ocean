@@ -22,6 +22,31 @@ async function verifyHostThemeAndToast(page){
  });
  expect(theme.light).toEqual({background:'20 40% 98%',foreground:'0 2% 11%',card:'0 0% 100%',primary:'20 86% 50%',muted:'22 17% 96%',border:'20 13% 90%',radius:'0.5rem',sidebar:'22 17% 96%'});
  expect(theme.dark).toEqual({background:'60 2% 12%',foreground:'0 0% 98%',card:'60 2% 16%',primary:'20 86% 50%',muted:'60 2% 22%',border:'60 2% 28%',radius:'0.5rem',sidebar:'60 2% 9%'});
+ // The semantic palette and Tailwind dark: variants must follow the same root
+ // class, including when the explicit preference is opposite to the OS.
+ const originalDark=await page.evaluate(()=>document.documentElement.classList.contains('dark'));
+ try{
+  const status=page.getByTestId('theme-status');
+  const observed=[];
+  for(const [colorScheme,dark,tone] of [['light',true,'emerald-400'],['dark',false,'emerald-700']]){
+   await page.emulateMedia({colorScheme});
+   const expected=await page.evaluate(({dark,tone})=>{
+    document.documentElement.classList.toggle('dark',dark);
+    const probe=document.createElement('span');
+    probe.style.color='var(--color-'+tone+')';
+    document.body.appendChild(probe);
+    const color=getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+   },{dark,tone});
+   await expect(status).toHaveCSS('color',expected);
+   observed.push(expected);
+  }
+  expect(observed[0]).not.toBe(observed[1]);
+ }finally{
+  await page.evaluate(dark=>document.documentElement.classList.toggle('dark',dark),originalDark);
+  await page.emulateMedia({colorScheme:null});
+ }
  await page.getByRole('button',{name:'Emit global notification'}).click();
  const toast=page.getByRole('alert').filter({hasText:'Fixture global notification'});
  await expect(toast).toBeVisible();

@@ -2,6 +2,9 @@
 /* Ocean Shared Theme & Variables */
 @plugin "tailwindcss-animate";
 @plugin "@tailwindcss/typography";
+/* Both hosts resolve system preference to a root class. Honor explicit user theme
+ * choices even when they disagree with the OS media query. */
+@custom-variant dark (&:where(.dark, .dark *));
 @theme {
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
