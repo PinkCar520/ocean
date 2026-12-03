@@ -338,7 +338,7 @@ export function BugCard({
           disabled={actionState === 'success'}
           className={cn(
             'w-full py-3.5 rounded-[16px] font-bold text-[14px] transition-all duration-200 flex items-center justify-center gap-2 border',
-            actionState === 'idle' && 'bg-gradient-to-br from-[#a33800] to-[#cc4900] text-white border-0 shadow-[0_8px_24px_rgba(163,56,0,0.35)] hover:shadow-[0_12px_32px_rgba(163,56,0,0.45)] hover:from-[#c24200] hover:to-[#e65200] active:scale-[0.98]',
+            actionState === 'idle' && 'bg-gradient-to-br from-brand-gradient-start to-brand-gradient-end text-white border-0 shadow-[0_8px_24px_rgba(163,56,0,0.35)] hover:shadow-[0_12px_32px_rgba(163,56,0,0.45)] hover:from-brand-gradient-hover-start hover:to-brand-gradient-hover-end active:scale-[0.98]',
             actionState === 'loading' && 'bg-muted text-muted-foreground border-border cursor-wait',
             actionState === 'success' && 'bg-status-success-tint/10 text-status-success border-status-success-tint/30 cursor-default'
           )}

@@ -67,7 +67,7 @@ export function ArtifactViewer({ runId, artifactId, name, contentType }: Artifac
           <img src={content} alt={name} className="max-h-64 w-auto rounded" />
         )}
         {state === 'ready' && !isImage && content && (
-          <pre className={`max-h-64 overflow-auto text-xs leading-relaxed ${isJson ? 'text-emerald-700' : 'text-foreground'}`}>
+          <pre className={`max-h-64 overflow-auto text-xs leading-relaxed ${isJson ? 'text-status-success' : 'text-foreground'}`}>
             {isJson ? (() => {
               try { return JSON.stringify(JSON.parse(content), null, 2); } catch { return content; }
             })() : content}

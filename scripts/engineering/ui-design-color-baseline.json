@@ -86,26 +86,6 @@
         "#ffe4d7": 1
       }
     },
-    "apps/web/src/components/ApprovalPanel.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#1a1508": 1,
-        "bg-amber-400": 1,
-        "bg-emerald-500": 1,
-        "bg-emerald-600": 2,
-        "bg-red-500": 1,
-        "bg-red-600": 1,
-        "bg-red-950": 1,
-        "border-amber-500": 1,
-        "border-emerald-600": 1,
-        "border-red-500": 1,
-        "text-amber-200": 1,
-        "text-emerald-200": 1,
-        "text-gray-300": 1,
-        "text-red-200": 1
-      }
-    },
     "apps/web/src/components/CopyCommandButton.tsx": {
       "disposition": "separate-domain",
       "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
@@ -179,15 +159,6 @@
         "#fff0e9": 1
       }
     },
-    "apps/web/src/components/LifeProjection.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-sky-100": 1,
-        "text-amber-600": 1,
-        "text-sky-700": 1
-      }
-    },
     "apps/web/src/components/ProductSiteShell.tsx": {
       "disposition": "separate-domain",
       "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
@@ -200,16 +171,6 @@
         "#fcfbf9": 2
       }
     },
-    "packages/ui/src/components/ApprovalCard.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#a33800": 1,
-        "#c24200": 1,
-        "#cc4900": 1,
-        "#e65200": 1
-      }
-    },
     "packages/ui/src/components/ApprovalCenter.tsx": {
       "disposition": "approved-warning",
       "reason": "Existing orange warning typography and selected mark for bypassPermissions only.",
@@ -217,13 +178,6 @@
         "text-orange-400": 3,
         "text-orange-500": 1,
         "text-orange-600": 3
-      }
-    },
-    "packages/ui/src/components/ArtifactViewer.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "text-emerald-700": 1
       }
     },
     "packages/ui/src/components/AuthPage.tsx": {
@@ -264,16 +218,6 @@
         "bg-red-50": 1,
         "border-red-100": 1,
         "text-red-600": 1
-      }
-    },
-    "packages/ui/src/components/BugCard.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#a33800": 1,
-        "#c24200": 1,
-        "#cc4900": 1,
-        "#e65200": 1
       }
     },
     "packages/ui/src/components/chat/ChatInput.tsx": {
@@ -325,25 +269,6 @@
         "text-orange-500": 1,
         "text-rose-500": 2,
         "text-rose-600": 1
-      }
-    },
-    "packages/ui/src/components/DiffViewer.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#0d0d0d": 1,
-        "#1a1b1e": 1,
-        "#ff6a1a": 1,
-        "bg-emerald-500": 2,
-        "bg-rose-500": 2,
-        "decoration-rose-500": 1,
-        "text-emerald-50": 1,
-        "text-rose-200": 2,
-        "text-slate-200": 2,
-        "text-slate-300": 1,
-        "text-slate-400": 2,
-        "text-slate-500": 2,
-        "text-slate-600": 1
       }
     },
     "packages/ui/src/components/MCPElicitationDialog.tsx": {
@@ -427,14 +352,6 @@
         "text-red-600": 1
       }
     },
-    "packages/ui/src/components/Settings/dialogs/AddIntegrationDialog.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "text-emerald-400": 1,
-        "text-emerald-600": 1
-      }
-    },
     "packages/ui/src/components/Settings/tabs/AccountTab.tsx": {
       "disposition": "protected-appearance",
       "reason": "Preserve the user-approved settings appearance. Review any future token migration visually.",
@@ -471,16 +388,6 @@
         "border-red-500": 2,
         "ring-red-500": 1,
         "text-red-500": 1
-      }
-    },
-    "packages/ui/src/components/TaskPlan.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#a33800": 1,
-        "#c24200": 1,
-        "#cc4900": 1,
-        "#e65200": 1
       }
     },
     "packages/ui/src/components/ToolApprovalDialog.tsx": {
@@ -522,13 +429,6 @@
         "text-red-600": 2,
         "text-yellow-400": 1,
         "text-yellow-600": 1
-      }
-    },
-    "packages/ui/src/components/UIRenderer.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "text-slate-700": 1
       }
     }
   }

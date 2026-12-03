@@ -188,7 +188,7 @@ export function ApprovalCard({
               type="button"
               disabled={submitting}
               onClick={onApprove}
-              className="flex-1 disabled:cursor-not-allowed disabled:opacity-50 py-3 rounded-[12px] bg-gradient-to-br from-[#a33800] to-[#cc4900] hover:from-[#c24200] hover:to-[#e65200] text-white text-[12px] font-bold transition-all border border-transparent flex items-center justify-center gap-2 shadow-[0_4px_14px_rgba(204,73,0,0.3)]"
+              className="flex-1 disabled:cursor-not-allowed disabled:opacity-50 py-3 rounded-[12px] bg-gradient-to-br from-brand-gradient-start to-brand-gradient-end hover:from-brand-gradient-hover-start hover:to-brand-gradient-hover-end text-white text-[12px] font-bold transition-all border border-transparent flex items-center justify-center gap-2 shadow-[0_4px_14px_rgba(204,73,0,0.3)]"
             >
               <ShieldCheck className="w-3.5 h-3.5" />
               {approveLabel ?? t('approval.approve', 'Approve')}

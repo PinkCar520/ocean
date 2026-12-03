@@ -91,6 +91,17 @@
   --color-ink-yellow: #facc15;
   --color-ink-black: #1e293b;
   --color-preview-paper: #1c1b1b;
+  --color-diff-surface: #0d0d0d;
+  --color-diff-header: #1a1b1e;
+  --color-diff-label: #e2e8f0;
+  --color-diff-muted: #94a3b8;
+  --color-diff-subtle: #64748b;
+  --color-diff-line-number: #475569;
+  --color-diff-add: #10b981;
+  --color-diff-add-text: #ecfdf5;
+  --color-diff-remove: #f43f5e;
+  --color-diff-remove-text: #fecdd3;
+  --color-diff-action-hover: #ff6a1a;
   --color-brand-action: #cc4900;
   --color-brand-action-hover: #a33800;
   --color-brand-gradient-start: #a33800;

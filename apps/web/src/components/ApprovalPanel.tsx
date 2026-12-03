@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { UI_LAYER } from '@ocean/ui/components/ui/layers';
+import { CHAT_OVERLAY_SURFACE } from '@ocean/ui/components/ui/overlay-styles';
 
 interface PendingApproval {
   id: string;
@@ -79,31 +81,31 @@ export function ApprovalPanel() {
   };
 
   return (
-    <div className="fixed bottom-6 right-6 z-50 flex w-80 flex-col gap-3">
+    <div className={`fixed bottom-6 right-6 ${UI_LAYER.popover} flex w-80 flex-col gap-3`}>
       {error && (
-        <div className="rounded-lg border border-red-500/40 bg-red-950/90 px-3 py-2 text-xs text-red-200">
+        <div className="rounded-lg border border-status-danger-tint/40 bg-card px-3 py-2 text-xs text-status-danger">
           {error}
         </div>
       )}
       {pending.map((a) => (
         <div
           key={a.id}
-          className="rounded-xl border border-amber-500/40 bg-[#1a1508]/95 p-4 shadow-2xl shadow-black/50 backdrop-blur"
+          className={`${CHAT_OVERLAY_SURFACE} border p-4`}
         >
           <div className="flex items-center gap-2">
-            <span className="inline-flex h-2 w-2 rounded-full bg-amber-400" />
-            <span className="text-sm font-semibold text-amber-200">
+            <span className="inline-flex h-2 w-2 rounded-full bg-status-warning-tint" />
+            <span className="text-sm font-semibold text-status-warning">
               待批准：{a.toolName}
             </span>
           </div>
-          <div className="mt-2 max-h-24 overflow-y-auto rounded bg-black/40 px-2 py-1 font-mono text-xs text-gray-300">
+          <div className="mt-2 max-h-24 overflow-y-auto rounded bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
             {summary(a.args)}
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               onClick={() => decide(a.id, 'approved')}
               disabled={busy === a.id}
-              className="flex-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:opacity-50"
+              className="flex-1 rounded-lg bg-status-success-action px-3 py-1.5 text-sm font-medium text-white transition hover:bg-status-success-action/90 disabled:opacity-50"
             >
               批准
             </button>
@@ -111,7 +113,7 @@ export function ApprovalPanel() {
               <button
                 onClick={() => decide(a.id, 'approved', 'session')}
                 disabled={busy === a.id}
-                className="flex-1 rounded-lg border border-emerald-600/60 px-3 py-1.5 text-sm font-medium text-emerald-200 transition hover:bg-emerald-600/20 disabled:opacity-50"
+                className="flex-1 rounded-lg border border-status-success-tint/60 px-3 py-1.5 text-sm font-medium text-status-success transition hover:bg-status-success-tint/20 disabled:opacity-50"
               >
                 本会话允许
               </button>
@@ -119,7 +121,7 @@ export function ApprovalPanel() {
             <button
               onClick={() => decide(a.id, 'rejected')}
               disabled={busy === a.id}
-              className="flex-1 rounded-lg bg-red-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-red-500 disabled:opacity-50"
+              className="flex-1 rounded-lg bg-status-danger-action px-3 py-1.5 text-sm font-medium text-white transition hover:bg-status-danger-action/90 disabled:opacity-50"
             >
               拒绝
             </button>

@@ -52,28 +52,28 @@ export function DiffViewer({
   }, [isReady, highlighter, diff, language]);
 
   return (
-    <div className="bg-[#0d0d0d] rounded-[24px] overflow-hidden mt-6 mb-8 w-full border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.4)] not-prose">
+    <div className="bg-diff-surface rounded-[24px] overflow-hidden mt-6 mb-8 w-full border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.4)] not-prose">
       {/* Header */}
-      <div className="flex items-center justify-between px-6 py-4 border-b border-white/5 bg-[#1a1b1e]">
+      <div className="flex items-center justify-between px-6 py-4 border-b border-white/5 bg-diff-header">
         <div className="flex items-center gap-3">
-          <div className="p-1.5 rounded-md bg-card/5 text-slate-400">
+          <div className="p-1.5 rounded-md bg-card/5 text-diff-muted">
             <Code2 className="w-4 h-4" />
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-[14px] font-semibold text-slate-200">{fileName}</span>
-            <span className="text-[13px] text-slate-500 font-medium">(Suggested Fix)</span>
+            <span className="text-[14px] font-semibold text-diff-label">{fileName}</span>
+            <span className="text-[13px] text-diff-subtle font-medium">(Suggested Fix)</span>
           </div>
         </div>
         <div className="flex items-center gap-3">
           {draft && (
-            <span className="text-[10px] font-black text-slate-500 uppercase tracking-[0.15em] bg-card/5 px-2.5 py-1 rounded-md border border-white/5">
+            <span className="text-[10px] font-black text-diff-subtle uppercase tracking-[0.15em] bg-card/5 px-2.5 py-1 rounded-md border border-white/5">
               Draft
             </span>
           )}
           {onExtract && (
             <button
               onClick={() => onExtract({ title: fileName, content: diff.map(l => (l.type === 'addition' ? '+' : l.type === 'deletion' ? '-' : ' ') + l.content).join('\n'), language: 'diff' })}
-              className="p-1.5 rounded-md transition-all duration-200 hover:bg-card/10 text-slate-400 hover:text-slate-200"
+              className="p-1.5 rounded-md transition-all duration-200 hover:bg-card/10 text-diff-muted hover:text-diff-label"
               title="Open in sidebar"
             >
               <Maximize2 className="w-4 h-4" />
@@ -95,12 +95,12 @@ export function DiffViewer({
                   key={idx}
                   className={cn(
                     "group relative",
-                    isAddition && "bg-emerald-500/10",
-                    isDeletion && "bg-rose-500/10 text-rose-200/60"
+                    isAddition && "bg-diff-add/10",
+                    isDeletion && "bg-diff-remove/10 text-diff-remove-text/60"
                   )}
                 >
                   {/* Line Number */}
-                  <td className="w-12 text-right pr-4 py-0.5 text-slate-600 select-none opacity-50 tabular-nums">
+                  <td className="w-12 text-right pr-4 py-0.5 text-diff-line-number select-none opacity-50 tabular-nums">
                     {line.lineNumber}
                   </td>
                   
@@ -109,7 +109,7 @@ export function DiffViewer({
                     {(isAddition || isDeletion) && (
                       <div className={cn(
                         "absolute inset-y-0 left-0 w-full",
-                        isAddition ? "bg-emerald-500" : "bg-rose-500/60"
+                        isAddition ? "bg-diff-add" : "bg-diff-remove/60"
                       )} />
                     )}
                   </td>
@@ -117,9 +117,9 @@ export function DiffViewer({
                   {/* Code Content */}
                   <td className={cn(
                     "pl-4 pr-6 py-0.5 whitespace-pre",
-                    isAddition && "text-emerald-50/90 font-medium",
-                    isDeletion && "text-rose-200/50 line-through decoration-rose-500/30",
-                    !isAddition && !isDeletion && "text-slate-300"
+                    isAddition && "text-diff-add-text/90 font-medium",
+                    isDeletion && "text-diff-remove-text/50 line-through decoration-diff-remove/30",
+                    !isAddition && !isDeletion && "text-code-foreground"
                   )}>
                     <span 
                       className="inline-block"
@@ -140,7 +140,7 @@ export function DiffViewer({
         <div className="px-6 py-8 flex justify-center items-center bg-gradient-to-t from-black/20 to-transparent border-t border-white/5">
           <button
             onClick={onApply}
-            className="group relative bg-primary hover:bg-[#ff6a1a] text-white font-bold text-[15px] px-10 py-3.5 rounded-[20px] shadow-[0_12px_32px_rgba(236,91,20,0.35)] hover:shadow-[0_16px_40px_rgba(236,91,20,0.45)] active:scale-[0.97] transition-all duration-300 flex items-center gap-3 overflow-hidden"
+            className="group relative bg-primary hover:bg-diff-action-hover text-white font-bold text-[15px] px-10 py-3.5 rounded-[20px] shadow-[0_12px_32px_rgba(236,91,20,0.35)] hover:shadow-[0_16px_40px_rgba(236,91,20,0.45)] active:scale-[0.97] transition-all duration-300 flex items-center gap-3 overflow-hidden"
           >
             <div className="absolute inset-0 bg-gradient-to-r from-white/0 via-white/10 to-white/0 -translate-x-full group-hover:translate-x-full transition-transform duration-1000" />
             <GitPullRequest className="w-4 h-4 mr-1" />
