@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers';
 import { cache } from 'react';
+import { oceanServerFetch } from './server-gateway';
 
 export interface OceanServerBootstrap {
   user: Record<string, unknown>;
@@ -20,15 +21,6 @@ interface GatewayPayload {
   profile?: Record<string, unknown>;
   data?: unknown[] | Record<string, unknown>;
   models?: unknown[];
-}
-
-async function oceanServerFetch(path: string) {
-  const cookieStore = await cookies();
-  const gatewayUrl = process.env.OCEAN_GATEWAY_URL ?? 'http://localhost:3000';
-  return fetch(`${gatewayUrl}${path}`, {
-    headers: { cookie: cookieStore.toString() },
-    cache: 'no-store',
-  });
 }
 
 export async function getSharedOriginalSession(shareId: string): Promise<string | null> {

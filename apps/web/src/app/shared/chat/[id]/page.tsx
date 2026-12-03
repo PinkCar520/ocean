@@ -1,4 +1,5 @@
 import { cookies } from 'next/headers';
+import { oceanServerFetch } from '../../../../lib/server-gateway';
 import { notFound, redirect } from 'next/navigation';
 import type { Metadata } from 'next';
 import { SharedConversationSnapshot, type Snapshot } from '../../../../components/SharedConversationSnapshot';
@@ -16,11 +17,7 @@ export default async function SharedChatPage({ params }: { params: Promise<{ id:
   const loginUrl = `/auth?next=${encodeURIComponent(`/shared/chat/${id}`)}`;
   if (!cookieStore.has('ocean_session')) redirect(loginUrl);
 
-  const gateway = process.env.OCEAN_GATEWAY_URL ?? 'http://localhost:3000';
-  const response = await fetch(`${gateway}/api/conversation-shares/${id}`, {
-    headers: { cookie: cookieStore.toString() },
-    cache: 'no-store',
-  });
+  const response = await oceanServerFetch(`/api/conversation-shares/${id}`);
   if (response.status === 401) redirect(loginUrl);
   if (response.status === 403 || response.status === 404) notFound();
   if (!response.ok) throw new Error('Could not load the conversation snapshot.');
