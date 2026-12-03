@@ -4,6 +4,7 @@ import { TooltipProvider, cn } from "@ocean/ui";
 import { syncAppearancePreferences } from '@ocean/ui/lib/appearance-preferences';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useWorkspaceNavigation } from './features/workspace/useWorkspaceNavigation';
+import { workspaceTabPath, workspaceProjectPath } from './features/workspace/routes';
 import dynamic from 'next/dynamic';
 import { useWorkspaceModels } from './features/workspace/useWorkspaceModels';
 import {
@@ -141,21 +142,13 @@ function AppInternal({
   }, [routeProjectId, setActiveProjectId]);
 
   const handleMainTabChange = useCallback((tab: string) => {
-    const routes: Record<string, string> = {
-      chat: '/app',
-      all_chats: '/app/chats',
-      library: '/app/skills',
-      skill_studio: '/app/skills/studio',
-      projects: '/app/projects',
-      workflows: '/app/workflows',
-    };
     if (tab === 'projects') setActiveProjectId(null);
-    navigate(routes[tab] ?? '/app');
+    navigate(workspaceTabPath(tab));
   }, [navigate, setActiveProjectId]);
 
   const openProject = useCallback((id: string) => {
     setActiveProjectId(id);
-    navigate(`/app/projects/${encodeURIComponent(id)}`);
+    navigate(workspaceProjectPath(id));
   }, [navigate, setActiveProjectId]);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false); // Used for UserMenu Popover
