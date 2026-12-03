@@ -749,6 +749,80 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   } finally { worker.stop(); }
  }, 20000);
 
+ it('preserves the first tool result and skips its unstarted sibling after cancellation', async () => {
+  const session = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Cancelled tool batch' } });
+  const file = resolve(policyHome, 'cancelled-batch-first-effect');
+  const echo = registry.get('echo')!;
+  const effects: string[] = [];
+  registry.register({ ...echo, requiresApproval: false, async execute(input) {
+   const text = String(input.text);
+   effects.push(text);
+   if (text === 'one') {
+    writeFileSync(file, text);
+    // Finish this claimed tool normally, but do not poll its continuation
+    // until the test has cancelled the Run through the real HTTP endpoint.
+    worker.stop();
+   }
+   return echo.execute(input);
+  } });
+  try {
+   const start = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Gateway two-tool batch fixture',
+     metadata: { sessionId: session.id, nonInteractive: true } }).expect(201);
+   const runId = start.body.run.id;
+   worker.start();
+   const deadline = Date.now() + 10000;
+   while (await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'tool.requested', status: 'processed' } }) === 0) {
+    if (Date.now() > deadline) throw new Error('First tool did not finish or acknowledge its delivery');
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+   expect(effects).toEqual(['one']);
+   const first = await db.runStep.findFirstOrThrow({ where: { runId, kind: 'tool_call' } });
+   expect(first).toMatchObject({ status: 'succeeded', output: { text: 'one' } });
+   const parked = await db.outboxEvent.findFirstOrThrow({
+    where: { aggregateId: runId, topic: 'run.requested', status: 'pending' },
+   });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`)
+    .auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+
+   // A new prompt in the same session is not a retry of the cancelled Run.
+   const resumed = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Continue without tools',
+     metadata: { sessionId: session.id, nonInteractive: true } }).expect(201);
+   worker.start();
+   await waitFor(resumed.body.run.id, 'succeeded');
+   const pollDeadline = Date.now() + 5000;
+   while (true) {
+    const queued = await db.outboxEvent.findUniqueOrThrow({ where: { id: parked.id } });
+    if (queued.status === 'processed') break;
+    if (queued.lastError || Date.now() > pollDeadline)
+     throw new Error(`Cancelled continuation was not acknowledged: ${queued.status}, attempts=${queued.attempts}, error=${queued.lastError}`);
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: first.id } })).toMatchObject({
+    status: 'succeeded', output: { text: 'one' },
+   });
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call' } })).toBe(1);
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(1);
+   const events = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(events.filter(event => event.type === 'tool.proposed').map(event => event.invocationId))
+    .toEqual(['batch-echo-first', 'batch-echo-second']);
+   expect(events.filter(event => event.type === 'tool.prepared').map(event => event.invocation.id))
+    .toEqual(['batch-echo-first']);
+   expect(events.filter(event => event.type === 'tool.settled').map(event => event.invocationId))
+    .toEqual(['batch-echo-first']);
+   expect(await db.auditLog.count({ where: { runId, action: 'tool.execute' } })).toBe(1);
+   expect(effects).toEqual(['one']);
+   expect(readFileSync(file, 'utf8')).toBe('one');
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   rmSync(file, { force: true });
+  }
+ }, 25000);
+
  it('persists Stop hook feedback and completes a second model turn through the real queue', async () => {
   const hookFile = resolve(policyHome, 'hooks.json');
   const marker = resolve(policyHome, 'stop-once');
