@@ -156,6 +156,10 @@ it.skipIf(process.platform === 'win32')('CLI resume refuses an uncertain write a
     expect(requests).toHaveLength(3);
     expect(requests[2]).toContainEqual(expect.objectContaining({ role: 'user', content: 'write once' }));
     expect(requests[2].some(message => message.role === 'tool')).toBe(false);
+    const unknownOutcome = 'A previous tool operation in this session has an unknown outcome.';
+    const hasNotice = (messages: (typeof requests)[number]) => messages.some(message =>
+      message.role === 'system' && typeof message.content === 'string' && message.content.includes(unknownOutcome));
+    expect(requests.map(hasNotice)).toEqual([false, true, true]);
     expect(await readFile(output, 'utf8')).toBe('external change after crash');
   } finally {
     await writeFile(release, 'release').catch(() => {});

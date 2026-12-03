@@ -51,6 +51,13 @@ export async function runOceanCoreLocal(options: {
   signal?: AbortSignal;
   resume?: boolean;
 }) {
+  const unresolved = await options.sessionStore.hasUnresolvedToolOutcome(options.sessionId, options.workspace);
+  // Use a fixed notice: no raw saved tool inputs, outputs, or instructions are
+  // inserted into system context. The journal, not this notice, guards dispatch.
+  const systemPrompt = options.systemPrompt + (unresolved
+    ? '\n\nA previous tool operation in this session has an unknown outcome. ' +
+      'Do not assume it succeeded or retry its side effects automatically. Verify the outcome before proposing a retry.'
+    : '');
   const { host: rawHost, resolveTool } = createCliToolHost(options.tools);
   // The Core write-ahead event precedes this host call. The existing CLI
   // journal provides a second durable side-effect fence before dispatch.
@@ -87,13 +94,13 @@ export async function runOceanCoreLocal(options: {
     model: options.streaming
       ? createAiSdkStreamingModelPort({
           model: options.model,
-          systemPrompt: options.systemPrompt,
+          systemPrompt,
           tools: options.tools,
           onText: options.onText,
         })
       : createAiSdkModelPort({
           model: options.model,
-          systemPrompt: options.systemPrompt,
+          systemPrompt,
           tools: options.tools,
         }),
     transcript: new SessionTranscriptPort(options.sessionStore, options.workspace),
