@@ -88,9 +88,11 @@ async function shell(page,host,lang,theme,info,records){
  await page.getByRole('radio',{name:tr.library.common.mcp_servers,exact:true}).click();
  await capture(page,info,prefix+'-mcp-servers',page.getByText(tr.ui_management.mcp_empty,{exact:true}),records);
  await page.getByRole('button',{name:tr.sidebar.workflows,exact:true}).click();
- // Workflows is currently Chinese in both locales; keep the raw evidence,
- // not a fake localized fixture. The empty state proves data has loaded.
- await capture(page,info,prefix+'-workflows',page.getByText('还没有项目。创建第一个项目来组织你的工作流。',{exact:true}),records);
+ // Require localized, loaded content, not just the route or shell heading.
+ await capture(page,info,prefix+'-workflows',page.getByText(tr.workflows.empty,{exact:true}),records);
+ await page.getByRole('button',{name:tr.workflows.code,exact:true}).click();
+ await capture(page,info,prefix+'-workflows-code',page.getByText(tr.workflows.code_view.empty,{exact:true}),records);
+ await page.getByRole('button',{name:tr.workflows.tasks,exact:true}).click();
  await sidebar.click();
  await expect(page.locator('[data-chat-composer]')).toBeVisible();
  await page.getByRole('button',{name:/Search Chats|搜索聊天/}).click();

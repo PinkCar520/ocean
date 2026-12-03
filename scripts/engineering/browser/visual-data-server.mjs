@@ -26,6 +26,9 @@ const readOnly=new Map([
  ['/api/permissions/settings',{mode:'default',rules:[],allow:[],deny:[],ask:[],maxMcpOutputTokens:25000}],
  ['/api/work/overview',{projectCount:0,myTasks:0,openTasks:0}],
  ['/api/work/projects',data([])],
+ ['/api/code/overview',data({repoCount:0,openDiffs:0,myPending:0})],
+ ['/api/code/repositories',data([])],
+ ['/api/code/terminals',data([])],
 ]);
 const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://127.0.0.1').pathname;

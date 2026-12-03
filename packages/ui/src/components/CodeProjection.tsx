@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { api } from '../lib/api-client';
 import { cn } from '../lib/utils';
 
@@ -42,10 +43,11 @@ interface Terminal {
  * 数据暂由 Gateway Code API 提供；后端归属迁移另行实施。
  */
 export function CodeProjection({ token }: { token: string | null }) {
+  const { t } = useTranslation();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [repos, setRepos] = useState<Repo[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const [deciding, setDeciding] = useState<string | null>(null);
   const [terminals, setTerminals] = useState<Terminal[]>([]);
 
@@ -59,10 +61,10 @@ export function CodeProjection({ token }: { token: string | null }) {
       setOverview(Array.isArray(ov?.data) ? ov.data : ov);
       setRepos(Array.isArray(rp?.data) ? rp.data : []);
       setTerminals(Array.isArray(tm?.data) ? tm.data : []);
-      setError(null);
+      setError(false);
     } catch (err) {
       console.error('[Code] failed to load projection:', err);
-      setError('无法加载 Code 投影');
+      setError(true);
     } finally {
       setLoading(false);
     }
@@ -95,32 +97,32 @@ export function CodeProjection({ token }: { token: string | null }) {
   );
 
   if (loading) {
-    return <div className="flex-1 flex items-center justify-center text-muted-foreground">加载 Code 投影…</div>;
+    return <div className="flex-1 flex items-center justify-center text-muted-foreground">{t('workflows.code_view.loading')}</div>;
   }
 
   return (
     <div className="flex-1 overflow-y-auto p-6">
       <div className="mx-auto max-w-5xl space-y-6">
         <div>
-          <h1 className="text-xl font-bold text-foreground">代码与仓库</h1>
-          <p className="text-sm text-muted-foreground">Work 项目中的代码协作与 Review</p>
+          <h1 className="text-xl font-bold text-foreground">{t('workflows.code_view.title')}</h1>
+          <p className="text-sm text-muted-foreground">{t('workflows.code_view.description')}</p>
         </div>
 
-        {error && <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</div>}
+        {error && <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{t('workflows.code_view.load_error')}</div>}
 
         {overview && (
           <div className="grid grid-cols-3 gap-3">
-            {statCard('仓库', overview.repoCount ?? 0, 'bg-status-info-tint')}
-            {statCard('待审 Diff', overview.openDiffs ?? 0, 'bg-status-warning-tint')}
-            {statCard('我的待审', overview.myPending ?? 0, 'bg-status-success-tint')}
+            {statCard(t('workflows.code_view.repository_count'), overview.repoCount ?? 0, 'bg-status-info-tint')}
+            {statCard(t('workflows.code_view.open_diff_count'), overview.openDiffs ?? 0, 'bg-status-warning-tint')}
+            {statCard(t('workflows.code_view.my_pending'), overview.myPending ?? 0, 'bg-status-success-tint')}
           </div>
         )}
 
         <div className="space-y-3">
           {terminals.length > 0 && (
             <div className="rounded-xl border border-border bg-card p-4">
-              <p className="text-sm font-semibold text-foreground">终端会话</p>
-              <p className="text-xs text-muted-foreground">命令历史（真实执行由 CLI/Desktop 驱动）</p>
+              <p className="text-sm font-semibold text-foreground">{t('workflows.code_view.terminals')}</p>
+              <p className="text-xs text-muted-foreground">{t('workflows.code_view.terminal_description')}</p>
               <div className="mt-3 space-y-2">
                 {terminals.map((term) => (
                   <div key={term.id} className="rounded-lg bg-muted/50 px-3 py-2">
@@ -129,7 +131,7 @@ export function CodeProjection({ token }: { token: string | null }) {
                         {term.title}
                         {term.repository && <span className="ml-2 text-xs text-muted-foreground">{term.repository.name}</span>}
                       </p>
-                      <p className="text-xs text-muted-foreground">{term._count?.commands ?? 0} 条命令</p>
+                      <p className="text-xs text-muted-foreground">{t('workflows.code_view.command_count', { count: term._count?.commands ?? 0 })}</p>
                     </div>
                     {term.commands && term.commands.length > 0 && (
                       <div className="mt-1.5 space-y-1">
@@ -150,7 +152,7 @@ export function CodeProjection({ token }: { token: string | null }) {
           )}
           {repos.length === 0 && !error && (
             <div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-              还没有仓库。连接 Git 仓库后，这里将展示 Diff 与 Review。
+              {t('workflows.code_view.empty')}
             </div>
           )}
           {repos.map((repo) => (
@@ -159,18 +161,18 @@ export function CodeProjection({ token }: { token: string | null }) {
                 <div>
                   <p className="font-semibold text-foreground">{repo.name}</p>
                   <p className="text-xs text-muted-foreground">
-                    {repo.provider} · {repo.defaultBranch} · {repo._count?.diffs ?? 0} 个 Diff
+                    {repo.provider} · {repo.defaultBranch} · {t('workflows.code_view.diff_count', { count: repo._count?.diffs ?? 0 })}
                   </p>
                 </div>
                 {repo.url && (
                   <a href={repo.url} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">
-                    打开仓库 ↗
+                    {t('workflows.code_view.open_repository')}
                   </a>
                 )}
               </div>
               {repo.diffs && repo.diffs.length > 0 && (
                 <div className="mt-3 space-y-2 border-t border-border pt-3">
-                  <p className="text-xs font-medium text-muted-foreground">最近的开放 Diff</p>
+                  <p className="text-xs font-medium text-muted-foreground">{t('workflows.code_view.open_diffs')}</p>
                   {repo.diffs.map((diff) => (
                     <div key={diff.id} className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2">
                       <div className="min-w-0">
@@ -178,7 +180,7 @@ export function CodeProjection({ token }: { token: string | null }) {
                           {diff.title || diff.headRef}
                           <span className="ml-2 text-xs text-muted-foreground">{diff.headRef}</span>
                         </p>
-                        <p className="text-xs text-muted-foreground">{diff._count?.reviews ?? 0} 条 Review</p>
+                        <p className="text-xs text-muted-foreground">{t('workflows.code_view.review_count', { count: diff._count?.reviews ?? 0 })}</p>
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
                         <button
@@ -187,7 +189,7 @@ export function CodeProjection({ token }: { token: string | null }) {
                           onClick={() => decide(diff.id, 'approved')}
                           className="rounded-md bg-status-success-action px-2.5 py-1 text-xs font-medium text-white hover:bg-status-success-action/90 disabled:opacity-50"
                         >
-                          通过
+                          {t('workflows.code_view.approve')}
                         </button>
                         <button
                           type="button"
@@ -195,7 +197,7 @@ export function CodeProjection({ token }: { token: string | null }) {
                           onClick={() => decide(diff.id, 'changes_requested')}
                           className="rounded-md bg-status-warning-action px-2.5 py-1 text-xs font-medium text-white hover:bg-status-warning-action/90 disabled:opacity-50"
                         >
-                          需修改
+                          {t('workflows.code_view.request_changes')}
                         </button>
                       </div>
                     </div>
