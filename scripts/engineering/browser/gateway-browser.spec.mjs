@@ -80,12 +80,16 @@ async function additionalScenarios(page, host, port, errors) {
     for (const dark of [false, true]) {
       await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark);
       const palette = await composer.evaluate(element => {
-        const probe = document.createElement('span');
-        element.appendChild(probe);
-        const color = value => { probe.style.color = value; return getComputedStyle(probe).color; };
-        const result = { actual: color('var(--tw-gradient-from)'), expected: color('hsl(var(--background))') };
-        probe.remove();
-        return result;
+        const color = value => {
+          const probe = document.createElement('span');
+          probe.style.setProperty('transition-property', 'none', 'important');
+          probe.style.color = value;
+          element.appendChild(probe);
+          const resolved = getComputedStyle(probe).color;
+          probe.remove();
+          return resolved;
+        };
+        return { actual: color('var(--tw-gradient-from)'), expected: color('hsl(var(--background))') };
       });
       expect(palette.actual).toBe(palette.expected);
       colors.push(palette.actual);

@@ -461,11 +461,18 @@ async function verifyDesignContracts(page,testInfo){
   for(const dark of [false,true]){
    const expected=await page.evaluate(dark=>{
     document.documentElement.classList.toggle('dark',dark);
-    const probe=document.createElement('span');
-    document.body.appendChild(probe);
-    const color=token=>{probe.style.color=token;return getComputedStyle(probe).color;};
-    const result={neutral:color('hsl(var(--foreground))'),warning:color('oklch(70.5% 0.213 47.604)'),danger:color('var(--status-danger)')};
-    probe.remove();return result;
+    // Each probe starts with its final color before insertion. The global
+    // reduced-motion duration override must not produce an intermediate color.
+    const color=token=>{
+     const probe=document.createElement('span');
+     probe.style.setProperty('transition-property','none','important');
+     probe.style.color=token;
+     document.body.appendChild(probe);
+     const value=getComputedStyle(probe).color;
+     probe.remove();
+     return value;
+    };
+    return {neutral:color('hsl(var(--foreground))'),warning:color('oklch(70.5% 0.213 47.604)'),danger:color('var(--status-danger)')};
    },dark);
    expect(expected.neutral).not.toBe(expected.warning);
    expect(expected.danger).not.toBe(expected.neutral);
