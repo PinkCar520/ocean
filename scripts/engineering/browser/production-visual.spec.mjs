@@ -1,0 +1,186 @@
+import {test,expect,_electron} from '@playwright/test';
+import {createRequire} from 'node:module';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+
+const root=fileURLToPath(new URL('../../../',import.meta.url));
+const desktopRequire=createRequire(path.join(root,'apps/desktop/package.json'));
+const locales=Object.fromEntries(['en','zh'].map(lang=>[lang,JSON.parse(readFileSync(path.join(root,'packages/ui/src/locales',lang+'.json'),'utf8'))]));
+const profiles=[['en','light'],['en','dark'],['zh','light'],['zh','dark']];
+const tokenFor=(lang,theme)=>'visual-'+lang+'-'+theme;
+function diagnostics(page){
+ const errors=new Set();
+ page.on('pageerror',e=>errors.add('pageerror: '+e.message));
+ page.on('response',r=>{
+  const p=new URL(r.url()).pathname;
+  if(p.startsWith('/api/')&&r.status()>=400)errors.add('HTTP '+r.status()+' '+p);
+ });
+ return errors;
+}
+async function capture(page,info,name,anchor,records){
+ await expect(anchor).toBeVisible({timeout:20000});
+ // Playwright considers opacity:0 visible, and screenshot animation controls
+ // do not finish Framer Motion's JS-driven entrance animation.
+ await expect.poll(()=>anchor.evaluate(element=>{
+  for(let node=element;node;node=node.parentElement){
+   if(Number(getComputedStyle(node).opacity)<1)return false;
+  }
+  return true;
+ }),{timeout:20000,message:name+' content must finish fading in'}).toBe(true);
+ await page.evaluate(async()=>{await document.fonts.ready;});
+ // Wait for actual page layout and animation frames, rather than a placeholder screenshot.
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ const viewport=await page.evaluate(()=>({width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth}));
+ expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.width+1);
+ const file=name+'.png';
+ await page.screenshot({path:info.outputPath(file),animations:'disabled',fullPage:true});
+ records.push({name,file,url:new URL(page.url()).pathname+new URL(page.url()).hash,viewport,evidence:'production entrypoint with read-only visual data'});
+}
+async function verifyOpaqueTextContrast(locator){
+ await expect(locator).toBeVisible();
+ // Normalize resolved CSS colors to 8-bit sRGB before measuring contrast.
+ const ratio=await locator.evaluate(element=>{
+  const style=getComputedStyle(element);
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=1;
+  const ctx=canvas.getContext('2d');
+  const luminance=color=>{
+   ctx.clearRect(0,0,1,1);
+   ctx.fillStyle=color;
+   ctx.fillRect(0,0,1,1);
+   const [r,g,b,a]=ctx.getImageData(0,0,1,1).data;
+   if(a!==255)throw new Error('Expected opaque project upload text and surface');
+   return [r,g,b].map(v=>v/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4)
+    .reduce((sum,v,i)=>sum+v*[0.2126,0.7152,0.0722][i],0);
+  };
+  const colors=[luminance(style.color),luminance(style.backgroundColor)];
+  return (Math.max(...colors)+0.05)/(Math.min(...colors)+0.05);
+ });
+ expect(ratio,'Project upload text contrast').toBeGreaterThanOrEqual(4.5);
+}
+async function shell(page,host,lang,theme,info,records){
+ const tr=locales[lang],prefix=host+'-'+lang+'-'+theme;
+ const sidebar=page.getByRole('button',{name:tr.sidebar.new_chat,exact:true});
+ await expect(sidebar).toBeVisible({timeout:30000});
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.classList.contains('dark'))).toBe(theme==='dark');
+ const composer=page.locator('[data-chat-composer]');
+ await capture(page,info,prefix+'-chat',composer,records);
+ await composer.getByTitle(tr.chat.approval_center,{exact:true}).click();
+ const picker=page.getByRole('heading',{name:tr.approval_center.mode_title,exact:true});
+ await capture(page,info,prefix+'-permission-picker',picker,records);
+ await page.keyboard.press('Escape');
+ await expect(picker).toBeHidden();
+ // Use real navigation, not a re-rendered fixture component.
+ const history=page.getByRole('button',{name:tr.sidebar.all_chats,exact:true});
+ await history.click();
+ await capture(page,info,prefix+'-history',page.getByRole('heading',{name:tr.all_chats.title,exact:true}),records);
+ await page.getByRole('button',{name:tr.sidebar.projects,exact:true}).click();
+ const projectTile=page.getByRole('img',{name:'Visual review project',exact:true});
+ await capture(page,info,prefix+'-projects',projectTile,records);
+ await projectTile.click();
+ await page.mouse.move(0,0);
+ await capture(page,info,prefix+'-project-detail',page.getByRole('heading',{name:'Visual review project',level:2,exact:true}),records);
+ await verifyOpaqueTextContrast(page.getByRole('button',{name:tr.knowledge_base.ingest.button,exact:true}));
+ await page.getByRole('button',{name:tr.sidebar.library,exact:true}).click();
+ // The heading is already visible while the catalog is still rendering skeletons.
+ await capture(page,info,prefix+'-skills',page.getByText(tr.library.common.no_results,{exact:true}),records);
+ await page.getByRole('radio',{name:tr.library.common.mcp_servers,exact:true}).click();
+ await capture(page,info,prefix+'-mcp-servers',page.getByText(tr.ui_management.mcp_empty,{exact:true}),records);
+ await page.getByRole('button',{name:tr.sidebar.workflows,exact:true}).click();
+ // Require localized, loaded content, not just the route or shell heading.
+ await capture(page,info,prefix+'-workflows',page.getByText(tr.workflows.empty,{exact:true}),records);
+ await page.getByRole('button',{name:tr.workflows.code,exact:true}).click();
+ await capture(page,info,prefix+'-workflows-code',page.getByText(tr.workflows.code_view.empty,{exact:true}),records);
+ await page.getByRole('button',{name:tr.workflows.tasks,exact:true}).click();
+ await sidebar.click();
+ await expect(page.locator('[data-chat-composer]')).toBeVisible();
+ await page.getByRole('button',{name:/Search Chats|搜索聊天/}).click();
+ const search=page.getByRole('dialog',{name:'Command Center'});
+ await capture(page,info,prefix+'-search',search,records);
+ await page.keyboard.press('Escape');
+ await expect(search).toBeHidden();
+ const account=page.getByTitle('Visual Reviewer',{exact:true});
+ await account.hover();
+ const menu=page.locator('[data-account-menu]');
+ await expect(menu).toBeVisible();
+ await capture(page,info,prefix+'-account-menu',menu,records);
+ await menu.getByRole('button',{name:tr.settings.settings,exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:tr.settings.settings});
+ await expect(dialog).toBeVisible();
+ const tabHeadings={
+  general:tr.user_center.general.title,
+  account:tr.user_center.tabs.account,
+  instructions:tr.user_center.tabs.instructions,
+  permissions:tr.permissions.title,
+  integrations:tr.user_center.integrations.title,
+  billing:tr.user_center.tabs.billing,
+ };
+ for(const [tab,heading] of Object.entries(tabHeadings)){
+  const nav=dialog.getByRole('button',{name:tr.user_center.tabs[tab],exact:true});
+  await nav.click();
+  await expect(nav).toHaveAttribute('aria-current','page');
+  // Active navigation changes before AnimatePresence mounts the incoming panel.
+  const content=tab==='account'
+   ? dialog.getByRole('table',{name:tr.user_center.account.devices,exact:true})
+   : dialog.getByRole('heading',{name:heading,exact:true});
+  await capture(page,info,prefix+'-settings-'+tab,content,records);
+ }
+ await page.keyboard.press('Escape');
+ await expect(dialog).toBeHidden();
+}
+for(const [lang,theme] of profiles){
+ test('Web production entrypoint '+lang+' '+theme,async({browser},info)=>{
+  const context=await browser.newContext({viewport:{width:1280,height:800},locale:lang==='zh'?'zh-CN':'en-US',reducedMotion:'reduce'});
+  const records=[];const page=await context.newPage();const errors=diagnostics(page);
+  try{
+   await context.addCookies([{name:'ocean_session',value:tokenFor(lang,theme),url:'http://127.0.0.1:5191',httpOnly:true}]);
+   await page.goto('http://127.0.0.1:5191/app');
+   await shell(page,'web',lang,theme,info,records);
+   expect([...errors]).toEqual([]);
+  }finally{writeFileSync(info.outputPath('evidence.json'),JSON.stringify({records,errors:[...errors],status:'candidate-not-approved'},null,2));await context.close();}
+ });
+ test('Electron production renderer '+lang+' '+theme,async({},info)=>{
+  const electron=await _electron.launch({executablePath:desktopRequire('electron'),args:[path.join(root,'scripts/engineering/browser/electron-main.cjs'),'--no-sandbox'],env:{...process.env}});
+  const records=[];let errors=new Set();
+  try{
+   const page=await electron.firstWindow();
+   // The HTTP renderer uses the legacy same-origin cookie transport, while
+   // the identity-scoped chat transport also requires its local token.
+   // Seed both before mounting the actual renderer; do not race a reload.
+   await page.waitForLoadState('load');
+   await electron.context().addCookies([{name:'ocean_session',value:tokenFor(lang,theme),url:'http://127.0.0.1:5192',httpOnly:true}]);
+   await page.evaluate(token=>{localStorage.setItem('ocean_auth_token',token);localStorage.setItem('ocean_active_tab','chat');localStorage.removeItem('ocean_active_project');localStorage.setItem('ocean_sidebar_collapsed','false');},tokenFor(lang,theme));
+   errors=diagnostics(page);
+   await page.goto('http://127.0.0.1:5192/');
+   await shell(page,'desktop',lang,theme,info,records);
+   expect([...errors]).toEqual([]);
+  }finally{writeFileSync(info.outputPath('evidence.json'),JSON.stringify({records,errors:[...errors],status:'candidate-not-approved'},null,2));await electron.close();}
+ });
+}
+async function captureLogin(page,info,prefix,records){
+ const language=page.locator('#auth-language');
+ await expect(language).toBeVisible();
+ for(const [lang,tr] of Object.entries(locales)){
+  await language.selectOption(lang);
+  const title=page.getByRole('heading',{name:tr.auth.login_title,exact:true});
+  await expect(page.locator('input[type=password]')).toBeVisible();
+  await capture(page,info,prefix+'-'+lang,title,records);
+ }
+}
+test('signed-out production entrypoints',async({page},info)=>{
+ const records=[];
+ await page.goto('http://127.0.0.1:5191/auth');
+ await captureLogin(page,info,'web-login',records);
+ await page.setViewportSize({width:390,height:844});
+ await captureLogin(page,info,'web-mobile-login',records);
+ const electron=await _electron.launch({executablePath:desktopRequire('electron'),args:[path.join(root,'scripts/engineering/browser/electron-main.cjs'),'--no-sandbox'],env:{...process.env}});
+ try{
+  const desktop=await electron.firstWindow();
+  await desktop.waitForLoadState('load');
+  await electron.context().clearCookies();
+  await desktop.evaluate(()=>localStorage.removeItem('ocean_auth_token'));
+  await desktop.goto('http://127.0.0.1:5192/');
+  await captureLogin(desktop,info,'desktop-login',records);
+ }finally{writeFileSync(info.outputPath('evidence.json'),JSON.stringify({records,status:'candidate-not-approved'},null,2));await electron.close();}
+});

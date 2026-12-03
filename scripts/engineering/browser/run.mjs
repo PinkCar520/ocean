@@ -8,6 +8,9 @@ const webRoute=path.join(root,'apps/web/src/app/engineering-ui-fixture');
 const desktopDir=path.join(root,'apps/desktop/src/renderer/engineering-ui-fixture');
 const viteConfig=path.join(root,'apps/desktop/engineering-ui-vite.config.mts');
 const gatewayMode=process.env.OCEAN_BROWSER_GATEWAY_TEST==='1';
+const visualMode=process.env.OCEAN_BROWSER_VISUAL_TEST==='1';
+if(gatewayMode && visualMode)throw Error('Gateway and visual fixture modes must run separately');
+if(visualMode) process.env.OCEAN_GATEWAY_URL='http://127.0.0.1:5193';
 if(gatewayMode && !process.env.OCEAN_GATEWAY_URL)throw Error('Gateway URL required for real browser acceptance');
 const fixture=path.join(root,'packages/ui/tests/browser',gatewayMode?'GatewayChatFixture.tsx':'PrimitiveFixture.tsx');
 const targets=[webRoute,desktopDir,viteConfig];
@@ -33,6 +36,7 @@ import {resolve} from 'node:path'
 export default defineConfig({
  root:resolve('src/renderer'),
  plugins:[react(),tailwindcss()],
+ define:{__OCEAN_WEB_URL__:JSON.stringify('http://127.0.0.1:5191')},
  resolve:{alias:{'@renderer':resolve('src/renderer/src'),'@ocean/ui':resolve('../../packages/ui/src')}},
  server:{host:'127.0.0.1',port:5192,strictPort:true,...(process.env.OCEAN_GATEWAY_URL ? {proxy:{'/api':{target:process.env.OCEAN_GATEWAY_URL,changeOrigin:true}}} : {})}
 })\n`,{flag:'wx'});created.push(viteConfig);

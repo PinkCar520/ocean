@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { api } from "../lib/api-client";
 import { cn } from "../lib/utils";
 import { CodeProjection } from "./CodeProjection";
@@ -27,13 +28,6 @@ interface Overview {
   myTasks: number;
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  todo: "待办",
-  in_progress: "进行中",
-  done: "已完成",
-  blocked: "阻塞",
-};
-
 const STATUS_STYLE: Record<string, string> = {
   todo: "bg-muted text-muted-foreground",
   in_progress: "bg-status-info-tint/10 text-status-info",
@@ -46,11 +40,12 @@ const STATUS_STYLE: Record<string, string> = {
  * 挂在 Sidebar 的 Workflows 入口；数据归属 Work Space。
  */
 export function WorkProjection({ token }: { token: string | null }) {
+  const { t } = useTranslation();
   const [activeView, setActiveView] = useState<"tasks" | "code">("tasks");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const [newProject, setNewProject] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -62,10 +57,10 @@ export function WorkProjection({ token }: { token: string | null }) {
       ]);
       setOverview(Array.isArray(ov?.data) ? ov.data : ov);
       setProjects(Array.isArray(rp?.data) ? rp.data : []);
-      setError(null);
+      setError(false);
     } catch (err) {
       console.error("[Work] failed to load projection:", err);
-      setError("无法加载 Work 投影");
+      setError(true);
     } finally {
       setLoading(false);
     }
@@ -130,7 +125,7 @@ export function WorkProjection({ token }: { token: string | null }) {
   if (loading) {
     return (
       <div className="flex-1 flex items-center justify-center text-muted-foreground">
-        加载 Work 投影…
+        {t('workflows.loading')}
       </div>
     );
   }
@@ -149,7 +144,7 @@ export function WorkProjection({ token }: { token: string | null }) {
                 : "border-transparent text-muted-foreground",
             )}
           >
-            工作任务
+            {t('workflows.tasks')}
           </button>
           <button
             type="button"
@@ -161,7 +156,7 @@ export function WorkProjection({ token }: { token: string | null }) {
                 : "border-transparent text-muted-foreground",
             )}
           >
-            代码与仓库
+            {t('workflows.code')}
           </button>
         </div>
         {activeView === "code" ? (
@@ -170,9 +165,9 @@ export function WorkProjection({ token }: { token: string | null }) {
           <>
             <div className="flex items-center justify-between">
               <div>
-                <h1 className="text-xl font-bold text-foreground">工作空间</h1>
+                <h1 className="text-xl font-bold text-foreground">{t('workflows.title')}</h1>
                 <p className="text-sm text-muted-foreground">
-                  项目与任务流转（归属 Work Space）
+                  {t('workflows.description')}
                 </p>
               </div>
               <div className="flex gap-2">
@@ -180,7 +175,7 @@ export function WorkProjection({ token }: { token: string | null }) {
                   value={newProject}
                   onChange={(e) => setNewProject(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && createProject()}
-                  placeholder="新项目名称…"
+                  placeholder={t('workflows.project_placeholder')}
                   className="rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:border-primary"
                 />
                 <button
@@ -189,33 +184,33 @@ export function WorkProjection({ token }: { token: string | null }) {
                   onClick={createProject}
                   className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
                 >
-                  新建项目
+                  {t('workflows.new_project')}
                 </button>
               </div>
             </div>
 
             {error && (
               <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-                {error}
+                {t('workflows.load_error')}
               </div>
             )}
 
             {overview && (
               <div className="grid grid-cols-3 gap-3">
-                {statCard("项目", overview.projectCount ?? 0, "bg-status-info-tint")}
+                {statCard(t('workflows.project_count'), overview.projectCount ?? 0, "bg-status-info-tint")}
                 {statCard(
-                  "进行中任务",
+                  t('workflows.in_progress_count'),
                   overview.inFlightTasks ?? 0,
                   "bg-status-warning-tint",
                 )}
-                {statCard("我的任务", overview.myTasks ?? 0, "bg-status-success-tint")}
+                {statCard(t('workflows.my_tasks'), overview.myTasks ?? 0, "bg-status-success-tint")}
               </div>
             )}
 
             <div className="space-y-3">
               {projects.length === 0 && !error && (
                 <div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-                  还没有项目。创建第一个项目来组织你的工作流。
+                  {t('workflows.empty')}
                 </div>
               )}
               {projects.map((project) => (
@@ -228,7 +223,7 @@ export function WorkProjection({ token }: { token: string | null }) {
                       <p className="font-semibold text-foreground">
                         {project.name}
                         <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                          {project._count?.tasks ?? 0} 任务
+                          {t('workflows.task_count', { count: project._count?.tasks ?? 0 })}
                         </span>
                       </p>
                       {project.description && (
@@ -252,7 +247,7 @@ export function WorkProjection({ token }: { token: string | null }) {
                                 STATUS_STYLE[task.status],
                               )}
                             >
-                              {STATUS_LABEL[task.status]}
+                              {t(`workflows.status.${task.status}`)}
                             </span>
                             <span className="truncate text-sm text-foreground">
                               {task.title}
@@ -269,7 +264,7 @@ export function WorkProjection({ token }: { token: string | null }) {
                                   }
                                   className="rounded-md bg-status-info-action px-2 py-1 text-xs font-medium text-white hover:bg-status-info-action/90 disabled:opacity-50"
                                 >
-                                  开始
+                                  {t('workflows.start')}
                                 </button>
                               )}
                               <button
@@ -278,7 +273,7 @@ export function WorkProjection({ token }: { token: string | null }) {
                                 onClick={() => moveTask(task.id, "done")}
                                 className="rounded-md bg-status-success-action px-2 py-1 text-xs font-medium text-white hover:bg-status-success-action/90 disabled:opacity-50"
                               >
-                                完成
+                                {t('workflows.complete')}
                               </button>
                               {task.status === "in_progress" && (
                                 <button
@@ -287,7 +282,7 @@ export function WorkProjection({ token }: { token: string | null }) {
                                   onClick={() => moveTask(task.id, "blocked")}
                                   className="rounded-md bg-status-danger-action px-2 py-1 text-xs font-medium text-white hover:bg-status-danger-action/90 disabled:opacity-50"
                                 >
-                                  阻塞
+                                  {t('workflows.block')}
                                 </button>
                               )}
                             </div>
@@ -320,6 +315,7 @@ function AddTaskBar({
   disabled: boolean;
   onAdd: (projectId: string, title: string) => Promise<void>;
 }) {
+  const { t } = useTranslation();
   const [title, setTitle] = useState("");
   const submit = () => {
     if (!title.trim()) return;
@@ -331,7 +327,7 @@ function AddTaskBar({
         value={title}
         onChange={(e) => setTitle(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && submit()}
-        placeholder="新任务…"
+        placeholder={t('workflows.task_placeholder')}
         className="flex-1 rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:border-primary"
       />
       <button
@@ -340,7 +336,7 @@ function AddTaskBar({
         onClick={submit}
         className="rounded-md border border-border px-3 py-1.5 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
       >
-        添加
+        {t('workflows.add')}
       </button>
     </div>
   );
