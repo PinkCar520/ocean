@@ -17,6 +17,8 @@ import type { SessionStore } from '../utils/session-store.js';
 import type { LoadedSkill } from '../types.js';
 import { createSessionSkillPort } from '../skills/core-session-skills.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
+import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
+import { runChatLoop, type AnyApprovalHandler } from './chat.js';
 import { createAiSdkModelPort } from './core-model-adapter.js';
 import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js';
 
@@ -33,6 +35,7 @@ type CoreLocalOptions = {
   model: Parameters<typeof createAiSdkModelPort>[0]['model'];
   systemPrompt: string;
   tools: Record<string, any>;
+  delegation?: { approvalHandler?: AnyApprovalHandler };
   /** The discovery catalog is the authority for Skill allowed-tools. */
   skills?: readonly LoadedSkill[];
   authorization: ToolAuthorization;
@@ -131,7 +134,24 @@ async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEv
     ? '\n\nA previous tool operation in this session has an unknown outcome. ' +
       'Do not assume it succeeded or retry its side effects automatically. Verify the outcome before proposing a retry.'
     : '');
-  const { host: rawHost, resolveTool } = createCliToolHost(options.tools);
+  const definitions = options.delegation && !Object.hasOwn(options.tools, 'delegate_task')
+    ? loadSubagents(options.workspace)
+    : [];
+  // Register the existing bounded read-only child runner as a Core tool.
+  // The parent still owns authorization, stable invocation IDs and journaling.
+  const tools = definitions.length ? {
+    ...options.tools,
+    delegate_task: createDelegationTool(definitions, {
+      model: options.model,
+      tools: options.tools,
+      systemPrompt,
+      signal: options.signal,
+      approvalHandler: options.delegation?.approvalHandler,
+      run: runChatLoop,
+      persistence: { store: options.sessionStore, sessionId: options.sessionId, workspace: options.workspace },
+    }),
+  } : options.tools;
+  const { host: rawHost, resolveTool } = createCliToolHost(tools);
   // The Core write-ahead event precedes this host call. The existing CLI
   // journal provides a second durable side-effect fence before dispatch.
   // Stable call IDs are never replayed, even if the model/provider retries.
@@ -167,13 +187,13 @@ async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEv
       ? createAiSdkStreamingModelPort({
           model: options.model,
           systemPrompt,
-          tools: options.tools,
+          tools,
           onText: options.onText,
         })
       : createAiSdkModelPort({
           model: options.model,
           systemPrompt,
-          tools: options.tools,
+          tools,
         }),
     transcript: new SessionTranscriptPort(options.sessionStore, options.workspace),
     reconcileRecovery: async (sessionId, runId, history) => {

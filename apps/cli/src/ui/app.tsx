@@ -213,6 +213,7 @@ export function InkApp(props: InkAppProps) {
           sessionId, prompt: trimmed, workspace: props.workspace,
           model, tools: props.tools, skills: props.skills, systemPrompt,
           authorization, streaming: true, signal: abortController.signal,
+          delegation: { approvalHandler: props.approvalHandler },
           completion: {
             verify: async (_, text) => {
               if (!text.trim()) return [];

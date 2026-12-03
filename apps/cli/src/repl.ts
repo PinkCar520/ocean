@@ -646,6 +646,7 @@ async function runSingleQuery(
       await runOceanCoreLocal({
         sessionStore, sessionId, prompt: query, workspace: options.workspace,
         model, tools, skills, systemPrompt, authorization, streaming: true, signal,
+        ...(!options.toolNames || options.toolNames.has('delegate_task') ? { delegation: { approvalHandler } } : {}),
         maxSteps: options.maxTurns,
         completion: {
           verify: async (_, text) => {
@@ -928,6 +929,7 @@ async function runReadlineRepl(options: ReplOptions) {
             prompt: trimmed,
             workspace: options.workspace,
             model, tools, skills, systemPrompt, authorization, streaming: true,
+            delegation: { approvalHandler },
             completion: {
               verify: async (_, text) => {
                 if (!text.trim()) return [];
