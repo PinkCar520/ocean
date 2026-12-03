@@ -1,3 +1,4 @@
+import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
 import { policyForRun, permitsSubagentTool, type SubagentPolicy } from '../run/subagent-policy';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -293,7 +294,7 @@ export class RunRunner {
       let toolCalls: ModelToolCall[] = [];
       let providerUsage: ModelGenerateResult['usage'];
       let contextBreakdown: ModelGenerateResult['contextBreakdown'];
-      const { controller: modelAbort, check: checkCancellation, stop: stopCancellationWatch } = this.watchRunCancellation(runId);
+      const { controller: modelAbort, check: checkCancellation, stop: stopCancellationWatch } = watchRunCancellation(() => this.loadRunStatus(runId));
       let modelPhaseStarted = false;
       try {
         await checkCancellation();
@@ -513,42 +514,16 @@ export class RunRunner {
     }
   }
 
-  private async runCancellableHook(
+  private runCancellableHook(
     event: 'UserPromptSubmit' | 'Stop', runId: string, spaceId: string | undefined,
     input: Record<string, unknown>,
   ) {
-    const { controller, check, stop } = this.watchRunCancellation(runId);
-    try {
-      await check();
-      if (controller.signal.aborted) return null;
-      const result = await this.hooks.run(event, input, { spaceId, signal: controller.signal });
-      return controller.signal.aborted ? null : result;
-    } catch (error) {
-      if (controller.signal.aborted) return null;
-      throw error;
-    } finally {
-      stop();
-    }
+    return runUntilCancellation(() => this.loadRunStatus(runId),
+      signal => this.hooks.run(event, input, { spaceId, signal }));
   }
 
-  private watchRunCancellation(runId: string) {
-    const controller = new AbortController();
-    let pending = false;
-    const check = async () => {
-      if (pending || controller.signal.aborted) return;
-      pending = true;
-      try {
-        const current = await this.prisma.agentRun.findUnique({ where: { id: runId }, select: { status: true } });
-        if (current?.status === 'cancelled') controller.abort(new Error('Run cancelled.'));
-      } catch {
-        // Retry transient database reads on the next tick.
-      } finally {
-        pending = false;
-      }
-    };
-    const interval = setInterval(() => void check(), 300);
-    interval.unref();
-    return { controller, check, stop: () => clearInterval(interval) };
+  private async loadRunStatus(runId: string) {
+    return (await this.prisma.agentRun.findUnique({ where: { id: runId }, select: { status: true } }))?.status;
   }
 
   private async compactCurrentToolHistory(

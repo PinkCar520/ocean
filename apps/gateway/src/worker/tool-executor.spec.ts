@@ -267,7 +267,7 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
       tool_use_id: 'tc_1',
       run_id: 'run_1',
       user_id: 'user_1',
-    }), { spaceId: undefined });
+    }), { spaceId: undefined, signal: expect.any(AbortSignal) });
   });
 
   it('runs PostToolUse after execution and fails closed when it blocks', async () => {

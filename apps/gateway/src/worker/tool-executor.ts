@@ -1,3 +1,4 @@
+import { runUntilCancellation } from './run-cancellation';
 import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
 import { SubagentRunsService } from '../run/subagent-runs.service';
@@ -62,6 +63,13 @@ export class ToolExecutor {
   ) {}
 
   private readonly ownership = new AsyncLocalStorage<{ job: LeasedRunJob; token: string; leaseMs: number }>();
+
+  private runPreToolHook(runId: string, spaceId: string, input: Record<string, unknown>) {
+    return runUntilCancellation(
+      async () => (await this.prisma.agentRun.findUnique({ where: { id: runId }, select: { status: true } }))?.status,
+      signal => this.hooks.run('PreToolUse', input, { spaceId, signal }),
+    );
+  }
 
   private fencedTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
     const owner = this.ownership.getStore();
@@ -207,7 +215,8 @@ export class ToolExecutor {
         space_id: runCheck.spaceId,
       };
       if (!permissionDenial) {
-        const preHook = await this.hooks.run('PreToolUse', hookInput, { spaceId: runCheck.spaceId });
+        const preHook = await this.runPreToolHook(runId, runCheck.spaceId, hookInput);
+        if (!preHook) return { jobId: job.id, runId, status: 'succeeded' };
         if (preHook.blocked) throw new TerminalToolError(`Hook blocked tool ${toolCall.name}: ${preHook.reason}`);
       }
 
@@ -291,7 +300,8 @@ export class ToolExecutor {
             permissionDenial = 'Permission policy denied the replacement tool input.';
           } else {
             executionInput = replacement;
-            const updatedPreHook = await this.hooks.run('PreToolUse', { ...hookInput, tool_input: executionInput }, { spaceId: runCheck.spaceId });
+            const updatedPreHook = await this.runPreToolHook(runId, runCheck.spaceId, { ...hookInput, tool_input: executionInput });
+            if (!updatedPreHook) return { jobId: job.id, runId, status: 'succeeded' };
             if (updatedPreHook.blocked) permissionDenial = updatedPreHook.reason || 'Hook blocked the replacement tool input.';
             if (this.permissions.getPolicyVersion() !== decision.policyVersion) {
               permissionDenial = 'Permission settings changed before the replacement could execute.';
