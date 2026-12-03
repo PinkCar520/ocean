@@ -1,6 +1,6 @@
 "use client";
 
-import { TooltipProvider } from "@ocean/ui/components/ui/tooltip";
+import { TooltipProvider, cn } from "@ocean/ui";
 import { syncAppearancePreferences } from '@ocean/ui/lib/appearance-preferences';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
@@ -16,7 +16,6 @@ import { useTranslation } from 'react-i18next';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
 import { Toaster } from '@ocean/ui/components/GlobalToast';
 import { useConversations } from '@ocean/ui/lib/useConversations';
-import { cn } from '@ocean/ui/lib/utils';
 import { api } from '@ocean/ui/lib/api-client';
 import { logout } from './app/actions/auth';
 import { createSession, deleteSession, renameSession } from './app/actions/sessions';
