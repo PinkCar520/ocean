@@ -22,28 +22,28 @@ export function Dashboard() {
   // 1. 定义不同职位的核心统计数据
   const personaStats = {
     manager: [
-      { label: 'Project Progress', value: '76%', change: '+2.4%', icon: TrendingUp, color: 'text-indigo-500', bg: 'bg-indigo-50' },
-      { label: 'Resource Load', value: '82%', change: 'Stable', icon: Users, color: 'text-blue-500', bg: 'bg-blue-50' },
-      { label: 'Budget Usage', value: '¥1.2M', change: '-5%', icon: Briefcase, color: 'text-emerald-500', bg: 'bg-emerald-50' },
-      { label: 'Risk Alerts', value: '2', change: 'Urgent', icon: AlertCircle, color: 'text-rose-500', bg: 'bg-rose-50' },
+      { label: 'Project Progress', value: '76%', change: '+2.4%', icon: TrendingUp, color: 'text-plan-premium', bg: 'bg-space-work/10' },
+      { label: 'Resource Load', value: '82%', change: 'Stable', icon: Users, color: 'text-status-info', bg: 'bg-status-info-tint/10' },
+      { label: 'Budget Usage', value: '¥1.2M', change: '-5%', icon: Briefcase, color: 'text-status-success', bg: 'bg-status-success-tint/10' },
+      { label: 'Risk Alerts', value: '2', change: 'Urgent', icon: AlertCircle, color: 'text-status-danger', bg: 'bg-status-danger-tint/10' },
     ],
     product: [
-      { label: 'Feature Completion', value: '14/20', change: '+2', icon: Target, color: 'text-orange-500', bg: 'bg-orange-50' },
-      { label: 'Backlog Depth', value: '45', change: '+5', icon: FileText, color: 'text-blue-500', bg: 'bg-blue-50' },
-      { label: 'User Satisfaction', value: '4.8', change: 'Stable', icon: Zap, color: 'text-amber-500', bg: 'bg-amber-50' },
-      { label: 'Release Readiness', value: '92%', change: 'High', icon: CheckCircle2, color: 'text-emerald-500', bg: 'bg-emerald-50' },
+      { label: 'Feature Completion', value: '14/20', change: '+2', icon: Target, color: 'text-thinking-active', bg: 'bg-primary/10' },
+      { label: 'Backlog Depth', value: '45', change: '+5', icon: FileText, color: 'text-status-info', bg: 'bg-status-info-tint/10' },
+      { label: 'User Satisfaction', value: '4.8', change: 'Stable', icon: Zap, color: 'text-status-warning', bg: 'bg-status-warning-tint/10' },
+      { label: 'Release Readiness', value: '92%', change: 'High', icon: CheckCircle2, color: 'text-status-success', bg: 'bg-status-success-tint/10' },
     ],
     developer: [
-      { label: t('dashboard.stats.total_bugs'), value: '12', change: '-2', icon: AlertCircle, color: 'text-amber-500', bg: 'bg-amber-50' },
-      { label: t('dashboard.stats.active_prs'), value: '5', change: '+1', icon: GitBranch, color: 'text-blue-500', bg: 'bg-blue-50' },
-      { label: t('dashboard.stats.sys_health'), value: '98%', change: 'Stable', icon: Zap, color: 'text-emerald-500', bg: 'bg-emerald-50' },
-      { label: t('dashboard.stats.team_velocity'), value: '42', change: '+12%', icon: Activity, color: 'text-indigo-500', bg: 'bg-indigo-50' },
+      { label: t('dashboard.stats.total_bugs'), value: '12', change: '-2', icon: AlertCircle, color: 'text-status-warning', bg: 'bg-status-warning-tint/10' },
+      { label: t('dashboard.stats.active_prs'), value: '5', change: '+1', icon: GitBranch, color: 'text-status-info', bg: 'bg-status-info-tint/10' },
+      { label: t('dashboard.stats.sys_health'), value: '98%', change: 'Stable', icon: Zap, color: 'text-status-success', bg: 'bg-status-success-tint/10' },
+      { label: t('dashboard.stats.team_velocity'), value: '42', change: '+12%', icon: Activity, color: 'text-plan-premium', bg: 'bg-space-work/10' },
     ],
     qa: [
-      { label: 'Test Coverage', value: '88.5%', change: '+1.2%', icon: ShieldCheck, color: 'text-emerald-500', bg: 'bg-emerald-50' },
-      { label: 'Active Defects', value: '24', change: '-4', icon: AlertCircle, color: 'text-rose-500', bg: 'bg-rose-50' },
-      { label: 'Automation Rate', value: '65%', change: 'Stable', icon: Zap, color: 'text-indigo-500', bg: 'bg-indigo-50' },
-      { label: 'Build Success', value: '94%', change: '+3%', icon: CheckCircle2, color: 'text-blue-500', bg: 'bg-blue-50' },
+      { label: 'Test Coverage', value: '88.5%', change: '+1.2%', icon: ShieldCheck, color: 'text-status-success', bg: 'bg-status-success-tint/10' },
+      { label: 'Active Defects', value: '24', change: '-4', icon: AlertCircle, color: 'text-status-danger', bg: 'bg-status-danger-tint/10' },
+      { label: 'Automation Rate', value: '65%', change: 'Stable', icon: Zap, color: 'text-plan-premium', bg: 'bg-space-work/10' },
+      { label: 'Build Success', value: '94%', change: '+3%', icon: CheckCircle2, color: 'text-status-info', bg: 'bg-status-info-tint/10' },
     ]
   };
 
@@ -100,8 +100,8 @@ export function Dashboard() {
                 </div>
                 <span className={cn(
                   "text-[10px] font-bold px-2 py-0.5 rounded-full border",
-                  stat.change.startsWith('+') ? "bg-emerald-50 text-emerald-600 border-emerald-100" : 
-                  stat.change.startsWith('-') ? "bg-rose-50 text-rose-600 border-rose-100" : "bg-muted text-muted-foreground border-border"
+                  stat.change.startsWith('+') ? "bg-status-success-tint/10 text-status-success border-status-success-tint/20" : 
+                  stat.change.startsWith('-') ? "bg-status-danger-tint/10 text-status-danger border-status-danger-tint/20" : "bg-muted text-muted-foreground border-border"
                 )}>
                   {stat.change}
                 </span>
@@ -118,7 +118,7 @@ export function Dashboard() {
         <div className={cn(CARD_SURFACE, "xl:col-span-2 p-8 min-h-[400px]")}>
           <div className="flex items-center justify-between mb-8">
             <h3 className="text-sm font-bold text-foreground uppercase tracking-widest flex items-center gap-2">
-               <BarChart3 className="w-4 h-4 text-blue-500" />
+               <BarChart3 className="w-4 h-4 text-status-info" />
                {activePersona === 'manager' ? 'Delivery Timeline' : 
                 activePersona === 'product' ? 'Requirement Heatmap' : 
                 activePersona === 'qa' ? 'Defect Convergence' : t('dashboard.throughput')}
@@ -134,9 +134,9 @@ export function Dashboard() {
                     initial={{ height: 0 }}
                     animate={{ height: `${h}%` }}
                     transition={{ delay: 0.2 + i * 0.05, duration: 1 }}
-                    className="w-full max-w-[20px] bg-blue-100 rounded-t-lg relative group"
+                    className="w-full max-w-[20px] bg-status-info-tint/20 rounded-t-lg relative group"
                   >
-                    <div className="absolute inset-0 bg-blue-500 rounded-t-lg scale-y-0 group-hover:scale-y-100 transition-transform origin-bottom duration-300 opacity-20" />
+                    <div className="absolute inset-0 bg-status-info-tint/100 rounded-t-lg scale-y-0 group-hover:scale-y-100 transition-transform origin-bottom duration-300 opacity-20" />
                   </motion.div>
                 ))}
              </div>
@@ -151,7 +151,7 @@ export function Dashboard() {
         {/* 右侧小面板 */}
         <div className={cn(CARD_SURFACE, "p-8")}>
           <h3 className="text-sm font-bold text-foreground uppercase tracking-widest mb-8 flex items-center gap-2">
-             {activePersona === 'manager' ? <Users className="w-4 h-4 text-indigo-500" /> : <Terminal className="w-4 h-4 text-emerald-500" />}
+             {activePersona === 'manager' ? <Users className="w-4 h-4 text-plan-premium" /> : <Terminal className="w-4 h-4 text-status-success" />}
              {activePersona === 'manager' ? 'Team Distribution' : t('dashboard.nodes')}
           </h3>
           <div className="space-y-6">
@@ -160,20 +160,20 @@ export function Dashboard() {
                 <div key={team} className="p-4 rounded-2xl bg-muted border border-border">
                   <div className="flex justify-between items-center mb-2">
                     <span className="text-xs font-bold text-foreground">{team}</span>
-                    <span className="text-[10px] font-mono text-blue-600">85% Utilization</span>
+                    <span className="text-[10px] font-mono text-status-info">85% Utilization</span>
                   </div>
                   <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden">
-                    <div className="h-full bg-blue-500 w-[85%]" />
+                    <div className="h-full bg-status-info-tint/100 w-[85%]" />
                   </div>
                 </div>
               ))
             ) : (
               [
-                { name: 'PinkCar', status: 'Online', load: '12%', color: 'bg-emerald-500' },
-                { name: 'BlueDragon', status: 'Standby', load: '2%', color: 'bg-blue-400' },
-                { name: 'RedHawk', status: 'Offline', load: '0%', color: 'bg-slate-300' }
+                { name: 'PinkCar', status: 'Online', load: '12%', color: 'bg-status-success-tint/100' },
+                { name: 'BlueDragon', status: 'Standby', load: '2%', color: 'bg-status-info-tint' },
+                { name: 'RedHawk', status: 'Offline', load: '0%', color: 'bg-muted-foreground/40' }
               ].map(node => (
-                <div key={node.name} className="flex flex-col gap-3 p-4 rounded-2xl bg-muted border border-border transition-all hover:bg-card hover:border-blue-200">
+                <div key={node.name} className="flex flex-col gap-3 p-4 rounded-2xl bg-muted border border-border transition-all hover:bg-card hover:border-status-info-tint/20">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <div className={cn("w-2 h-2 rounded-full", node.color)} />
