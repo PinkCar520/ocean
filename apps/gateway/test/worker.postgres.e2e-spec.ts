@@ -334,6 +334,63 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await new Promise(resolve => setTimeout(resolve, 100));
   }
  }
+ it('durably retries a dropped provider continuation without re-executing its committed tool', async () => {
+  const echo = registry.get('echo')!;
+  const file = resolve(policyHome, 'provider-retry-effect');
+  const input = 'OCEAN_TRANSPORT_RETRY: continue after the first committed tool';
+  let executions = 0;
+  registry.register({ ...echo, requiresApproval: false, async execute(args) {
+   executions++;
+   writeFileSync(file, (existsSync(file) ? readFileSync(file, 'utf8') : '') + String(args.text) + '\n');
+   return echo.execute(args);
+  } });
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input,
+     metadata: { modelId: providerModelId, nonInteractive: true } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await waitFor(runId, 'succeeded');
+   const tools = await db.runStep.findMany({ where: { runId, kind: 'tool_call' } });
+   expect(tools).toMatchObject([{ status: 'succeeded', output: { text: 'provider-round-trip' } }]);
+   expect(executions).toBe(1);
+   expect(readFileSync(file, 'utf8')).toBe('provider-round-trip\n');
+   expect(await db.auditLog.count({ where: { runId, action: 'tool.execute' } })).toBe(1);
+
+   const requests = providerContract.requests.filter(req => req.messages.some(m =>
+    m.role === 'user' && m.content?.includes(input)));
+   expect(requests).toHaveLength(3);
+   expect(providerContract.droppedContinuations).toEqual([requests[1]]);
+   const resultFrom = (req: typeof requests[number]) => req.messages.filter(m => m.role === 'tool');
+   expect(resultFrom(requests[0])).toEqual([]);
+   expect(resultFrom(requests[1])).toHaveLength(1);
+   expect(resultFrom(requests[2])).toEqual(resultFrom(requests[1]));
+
+   const models = await db.runStep.findMany({ where: { runId, kind: 'model_call' }, orderBy: { seq: 'asc' } });
+   expect(models.map(step => step.status)).toEqual(['succeeded', 'failed', 'succeeded']);
+   expect(models[1].error).toMatch(/model call failed:/);
+   expect(models[2].output).toMatchObject({ text: 'OCEAN_PROVIDER_OK' });
+   const retry = await db.outboxEvent.findFirstOrThrow({
+    where: { aggregateId: runId, topic: 'run.requested', attempts: 2 },
+   });
+   expect(retry.lastError).toMatch(/model call failed:/);
+   const deadline = Date.now() + 5000;
+   while ((await db.outboxEvent.findUniqueOrThrow({ where: { id: retry.id } })).status !== 'processed') {
+    if (Date.now() > deadline) throw new Error('Retried continuation was not acknowledged');
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+   const events = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(events.filter(event => event.type === 'tool.prepared').map(event => event.invocation.id))
+    .toEqual(['provider-echo']);
+   expect(events.filter(event => event.type === 'tool.settled').map(event => event.invocationId))
+    .toEqual(['provider-echo']);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   rmSync(file, { force: true });
+  }
+ }, 25000);
+
  it('requires a persisted session approval before tool execution and resumes via HTTP', async () => {
   const echo = registry.get('echo')!;
   registry.register({ ...echo, requiresApproval: true });

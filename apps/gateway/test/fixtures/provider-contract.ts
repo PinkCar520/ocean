@@ -11,6 +11,7 @@ interface ChatRequest {
 export async function startProviderContract() {
   const requests: ChatRequest[] = [];
   const interruptedRequests: ChatRequest[] = [];
+  const droppedContinuations: ChatRequest[] = [];
   const server = createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
@@ -52,6 +53,18 @@ export async function startProviderContract() {
         id: 'provider-contract', object: 'chat.completion.chunk',
         created: 1, model: request.model,
       };
+      const dropAfterTool = toolResults > 0 && droppedContinuations.length === 0 &&
+        request.messages.some(m => m.role === 'user' && m.content?.includes('OCEAN_TRANSPORT_RETRY'));
+      if (dropAfterTool) {
+        droppedContinuations.push(request);
+        // Send a valid SSE delta, then close the connection before the finish
+        // frame. This is a failed stream, not an HTTP status or user cancel.
+        res.write(`data: ${JSON.stringify({
+          ...envelope, choices: [{ index: 0, delta: { role: 'assistant', content: 'partial' }, finish_reason: null }],
+        })}\n\n`);
+        setTimeout(() => res.destroy(), 25);
+        return;
+      }
       for (const delta of chunks) {
         res.write(`data: ${JSON.stringify({ ...envelope, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
       }
@@ -73,6 +86,7 @@ export async function startProviderContract() {
     baseURL: `http://127.0.0.1:${address.port}/v1`,
     requests,
     interruptedRequests,
+    droppedContinuations,
     close: () => new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve());
     }),
