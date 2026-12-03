@@ -1,3 +1,5 @@
+'use client'
+
 import type { ComponentPropsWithoutRef, ReactNode } from 'react'
 import { CheckCircle2, Info, X, XCircle } from 'lucide-react'
 import { cn } from '../../lib/utils'
