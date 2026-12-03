@@ -557,7 +557,7 @@ export const ChatInput = React.memo(({
                           setPreviewAttachment((prev: any) => prev?.name === file.name ? null : prev);
                         }
                       }}
-                      className="w-5 h-5 flex items-center justify-center rounded-full hover:bg-border text-muted-foreground hover:text-red-500 opacity-0 group-hover:opacity-100 transition-all ml-1"
+                      className="w-5 h-5 flex items-center justify-center rounded-full hover:bg-border text-muted-foreground hover:text-status-danger opacity-0 group-hover:opacity-100 transition-all ml-1"
                     >
                       <CloseIcon className="w-3.5 h-3.5" />
                     </button>
@@ -576,13 +576,13 @@ export const ChatInput = React.memo(({
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <div
-                      className="inline-flex items-center px-2 py-[3px] rounded-md bg-[#2b7fff]/10 text-[#2b7fff] font-mono text-[13px] font-medium select-none outline-none mr-2 group shrink-0"
+                      className="inline-flex items-center px-2 py-[3px] rounded-md bg-status-info-tint/10 text-status-info font-mono text-[13px] font-medium select-none outline-none mr-2 group shrink-0"
                     >
                       /{selectedSkill.name}
                       <button
                         onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
                         onClick={(e) => { e.preventDefault(); e.stopPropagation(); setSelectedSkill?.(null); }}
-                        className="w-4 h-4 ml-0.5 -mr-1 flex items-center justify-center rounded-full opacity-0 group-hover:opacity-100 hover:bg-[#2b7fff]/20 transition-all cursor-pointer"
+                        className="w-4 h-4 ml-0.5 -mr-1 flex items-center justify-center rounded-full opacity-0 group-hover:opacity-100 hover:bg-status-info-tint/20 transition-all cursor-pointer"
                       >
                         <CloseIcon className="w-2.5 h-2.5" />
                       </button>
@@ -603,9 +603,9 @@ export const ChatInput = React.memo(({
                     >
                       <div className={cn(OVERLAY_TITLE, "mb-1.5 flex items-center gap-2")}>
                         {selectedSkill.icon ? (
-                          <selectedSkill.icon className="w-3.5 h-3.5 text-[#2b7fff]" />
+                          <selectedSkill.icon className="w-3.5 h-3.5 text-status-info" />
                         ) : (
-                          <Sparkles className="w-3.5 h-3.5 text-[#2b7fff]" />
+                          <Sparkles className="w-3.5 h-3.5 text-status-info" />
                         )}
                         /{selectedSkill.name}
                       </div>
@@ -641,7 +641,7 @@ export const ChatInput = React.memo(({
                 <div className="flex items-center gap-3 shrink-0 ml-4">
                   <button
                     onClick={cancel}
-                    className="w-8 h-8 flex items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-red-500 transition-colors"
+                    className="w-8 h-8 flex items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-status-danger transition-colors"
                     title="取消"
                   >
                     <CloseIcon className="w-5 h-5" />
@@ -826,7 +826,7 @@ export const ChatInput = React.memo(({
                   <ChevronDown className={cn("w-3 h-3 transition-transform shrink-0", isModelDropdownOpen ? "rotate-180" : "")} />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-60 border-border shadow-[0_10px_30px_rgba(0,0,0,0.1)] rounded-2xl p-1.5 backdrop-blur-xl bg-card/90 text-slate-950 dark:text-foreground">
+              <DropdownMenuContent align="start" className="w-60 p-1.5">
                 <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase text-muted-foreground tracking-widest">{t('chat.available_models')}</DropdownMenuLabel>
                 <DropdownMenuSeparator className="bg-border/40" />
                 <div className="max-h-[300px] overflow-y-auto no-scrollbar">
@@ -919,7 +919,7 @@ export const ChatInput = React.memo(({
                     "w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full flex items-center justify-center transition-all duration-300 relative overflow-hidden",
                     isLoading
                       ? "bg-foreground text-background shadow-sm"
-                      : "bg-[#cc4900] hover:bg-[#a33800] text-white shadow-sm"
+                      : "bg-brand-action hover:bg-brand-action-hover text-primary-foreground shadow-sm"
                   )}
                 >
                 <AnimatePresence mode="wait" initial={false}>

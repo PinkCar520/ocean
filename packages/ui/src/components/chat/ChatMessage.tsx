@@ -250,7 +250,7 @@ export const ChatMessage = React.memo(({
                             <React.Fragment key={i}>
                                   <Tooltip delayDuration={0}>
                                     <TooltipTrigger asChild>
-                                      <div className="inline-flex items-center px-2 py-[3px] rounded-md bg-[#2b7fff]/10 text-[#2b7fff] font-mono text-[13px] font-medium hover:bg-[#2b7fff]/20 transition-colors select-none outline-none mr-2 cursor-pointer shrink-0 pointer-events-auto">
+                                      <div className="inline-flex items-center px-2 py-[3px] rounded-md bg-status-info-tint/10 text-status-info font-mono text-[13px] font-medium hover:bg-status-info-tint/20 transition-colors select-none outline-none mr-2 cursor-pointer shrink-0 pointer-events-auto">
                                         /{resolvedSkill.name}
                                       </div>
                                     </TooltipTrigger>
@@ -261,7 +261,7 @@ export const ChatMessage = React.memo(({
                                       className="max-w-[280px] cursor-pointer hover:bg-muted transition-colors pointer-events-auto"
                                     >
                                       <div className={cn(OVERLAY_TITLE, "mb-1.5 flex items-center gap-2")}>
-                                        <Sparkles className="size-4 text-[#2b7fff]" />
+                                        <Sparkles className="size-4 text-status-info" />
                                         /{resolvedSkill.name}
                                       </div>
                                       <div className="text-xs text-muted-foreground leading-relaxed font-normal">{resolvedSkill.description}</div>
@@ -339,7 +339,7 @@ export const ChatMessage = React.memo(({
                     {t('chat.edit.hint', '⌘Enter to save, Esc to cancel')}
                   </span>
                   <button onClick={cancelEdit} className="px-4 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:bg-muted transition-colors">{t('common.cancel')}</button>
-                  <button onClick={() => submitEdit(m.id)} className="px-4 py-1.5 rounded-lg text-xs font-medium bg-primary text-white hover:bg-[#d44e00] transition-colors">{t('chat.edit.save', 'Save & Send')}</button>
+                  <button onClick={() => submitEdit(m.id)} className="px-4 py-1.5 rounded-lg text-xs font-medium bg-primary text-primary-foreground hover:bg-brand-primary-hover transition-colors">{t('chat.edit.save', 'Save & Send')}</button>
                 </div>
               </div>
             ) : (

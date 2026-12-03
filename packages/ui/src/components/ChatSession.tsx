@@ -718,7 +718,7 @@ export function ChatSession({
             <div className="flex-1 overflow-y-auto bg-card">
               {activeCapsule.artifact ? (
                 <div className="flex flex-col h-full">
-                  <div className="flex items-center justify-between px-6 py-4 border-b border-[#F6F3F2]">
+                  <div className="flex items-center justify-between px-6 py-4 border-b border-border">
                     <h3 className="text-[15px] font-bold text-foreground">{activeCapsule.artifact.title}</h3>
                     <CopyCodeButton code={activeCapsule.artifact.content} />
                   </div>

@@ -61,6 +61,13 @@
   --color-status-danger: var(--status-danger);
   --color-status-danger-tint: var(--color-red-500);
   --color-thinking-active: var(--thinking-active);
+  --color-brand-action: #cc4900;
+  --color-brand-action-hover: #a33800;
+  --color-brand-gradient-start: #a33800;
+  --color-brand-gradient-end: #cc4900;
+  --color-brand-gradient-hover-start: #c24200;
+  --color-brand-gradient-hover-end: #e65200;
+  --color-brand-primary-hover: #d44a0d;
   --shadow-ocean-overlay: 0 10px 30px rgba(0,0,0,0.1);
   --shadow-ocean-toast: 0 4px 24px rgba(0,0,0,0.06);
   --shadow-ocean-focus: 0 0 15px rgba(236,91,20,0.15);
@@ -200,14 +207,14 @@
 
 /* Gradient Primary Button specific to Kinetic */
 .btn-kinetic {
-  @apply bg-gradient-to-br from-[#a33800] to-[#cc4900] text-white border-0 shadow-[0_4px_14px_0_rgba(204,73,0,0.39)] hover:shadow-[0_6px_20px_rgba(204,73,0,0.23)] hover:from-[#c24200] hover:to-[#e65200] transition-all;
+  @apply bg-gradient-to-br from-brand-gradient-start to-brand-gradient-end text-white border-0 shadow-[0_4px_14px_0_rgba(204,73,0,0.39)] hover:shadow-[0_6px_20px_rgba(204,73,0,0.23)] hover:from-brand-gradient-hover-start hover:to-brand-gradient-hover-end transition-all;
 }
 
 /* Stitch CTA Button — Large orange pill button with shadow */
 .btn-cta {
-  @apply bg-gradient-to-br from-[#a33800] to-[#cc4900] text-white font-bold text-[14px] 
+  @apply bg-gradient-to-br from-brand-gradient-start to-brand-gradient-end text-white font-bold text-[14px] 
          py-3.5 px-8 rounded-[16px] border-0 shadow-[0_8px_24px_rgba(163,56,0,0.35)]
-         hover:shadow-[0_12px_32px_rgba(163,56,0,0.45)] hover:from-[#c24200] hover:to-[#e65200]
+         hover:shadow-[0_12px_32px_rgba(163,56,0,0.45)] hover:from-brand-gradient-hover-start hover:to-brand-gradient-hover-end
          active:scale-[0.98] transition-all duration-200 flex items-center justify-center gap-2 w-full;
 }
 

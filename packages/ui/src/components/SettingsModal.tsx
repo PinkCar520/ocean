@@ -95,7 +95,7 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
                   </span>
                   <button
                     onClick={() => { onUpgradeClick?.(); onClose(); }}
-                    className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-500 hover:bg-amber-500/20 transition-colors"
+                    className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-full bg-status-warning-tint/10 text-status-warning hover:bg-status-warning-tint/20 transition-colors"
                   >
                     <Zap className="w-3.5 h-3.5" />
                     <span className="text-[10px] font-bold tracking-wide uppercase">{t('settings.upgrade', 'UPGRADE')}</span>
@@ -188,9 +188,9 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
 
               <button
                 onClick={() => { onLogout?.(); onClose(); }}
-                className="w-full flex items-center gap-3 px-2 py-3 text-[#EF4444] hover:text-white hover:bg-[#EF4444] rounded-xl transition-colors text-left group"
+                className="w-full flex items-center gap-3 px-2 py-3 text-status-danger hover:text-destructive-foreground hover:bg-destructive rounded-xl transition-colors text-left group"
               >
-                <LogOut className="w-5 h-5 text-[#EF4444] group-hover:text-white" />
+                <LogOut className="size-4 text-status-danger group-hover:text-destructive-foreground" />
                 <span className="text-sm font-medium">{t('settings.sign_out')}</span>
               </button>
             </div>

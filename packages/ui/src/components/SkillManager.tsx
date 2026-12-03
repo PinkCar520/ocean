@@ -352,7 +352,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
           <Pin className={cn("size-4", isPinned && "fill-current")} />
         </button>
         {/* Status dot */}
-        <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1" title="Active"></div>
+        <div className="w-1.5 h-1.5 rounded-full bg-status-success-tint mr-1" title="Active"></div>
       </div>
     </div>
   );
@@ -382,7 +382,7 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
           <div className="flex items-center gap-1">
             <button 
               onClick={() => setIsAIGenerateOpen(true)}
-              className="relative z-10 inline-flex h-7 w-8 items-center justify-center rounded-lg hover:bg-muted text-emerald-600 dark:text-emerald-400 transition-colors"
+              className="relative z-10 inline-flex h-7 w-8 items-center justify-center rounded-lg hover:bg-muted text-status-success transition-colors"
               style={{ WebkitAppRegion: 'no-drag' } as any}
               title="Generate with AI"
             >

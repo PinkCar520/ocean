@@ -318,35 +318,10 @@
       }
     },
     "packages/ui/src/components/chat/ChatInput.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
+      "disposition": "approved-warning",
+      "reason": "Approved orange warning icon for bypassPermissions; no other mode uses this color.",
       "literals": {
-        "#2b7fff": 5,
-        "#a33800": 1,
-        "#cc4900": 1,
-        "text-orange-500": 1,
-        "text-red-500": 2,
-        "text-slate-950": 1
-      }
-    },
-    "packages/ui/src/components/chat/ChatMessage.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#2b7fff": 4,
-        "#d44e00": 1
-      }
-    },
-    "packages/ui/src/components/chat/ChatMessageList.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-red-50": 2,
-        "bg-red-600": 1,
-        "bg-red-700": 1,
-        "border-red-200": 1,
-        "text-red-500": 2,
-        "text-red-700": 1
+        "text-orange-500": 1
       }
     },
     "packages/ui/src/components/chat/IntegrationsPanel.tsx": {
@@ -375,20 +350,11 @@
         "text-slate-900": 2
       }
     },
-    "packages/ui/src/components/chat/SkillPreviewPanel.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#32ade6": 1,
-        "text-emerald-500": 1
-      }
-    },
     "packages/ui/src/components/ChatSession.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
+      "disposition": "separate-domain",
+      "reason": "Existing dark code artifact preview surface; separate syntax/display domain.",
       "literals": {
-        "#0d0d0d": 1,
-        "#f6f3f2": 1
+        "#0d0d0d": 1
       }
     },
     "packages/ui/src/components/CodeBlock.tsx": {
@@ -488,28 +454,6 @@
         "text-slate-600": 1
       }
     },
-    "packages/ui/src/components/InquiryWizardCard.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#d44a0d": 2,
-        "#ec5b14": 2
-      }
-    },
-    "packages/ui/src/components/KnowledgeBase.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#783112": 1,
-        "#cc4900": 1,
-        "#ec5b14": 2,
-        "#ffb599": 1,
-        "#ffdbce": 1,
-        "bg-blue-50": 1,
-        "bg-orange-50": 1,
-        "text-blue-600": 1
-      }
-    },
     "packages/ui/src/components/MCPElicitationDialog.tsx": {
       "disposition": "legacy-debt",
       "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
@@ -542,18 +486,6 @@
         "text-red-400": 1,
         "text-red-500": 2,
         "text-red-600": 1
-      }
-    },
-    "packages/ui/src/components/MCPServerManager.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-amber-500": 1,
-        "bg-emerald-500": 1,
-        "text-amber-400": 1,
-        "text-amber-700": 1,
-        "text-emerald-400": 1,
-        "text-emerald-700": 1
       }
     },
     "packages/ui/src/components/NodeMonitor.tsx": {
@@ -632,18 +564,6 @@
         "text-slate-500": 1
       }
     },
-    "packages/ui/src/components/Projects.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-blue-500": 1,
-        "bg-red-500": 1,
-        "border-blue-500": 1,
-        "border-red-500": 1,
-        "text-blue-400": 1,
-        "text-blue-600": 1
-      }
-    },
     "packages/ui/src/components/Settings.tsx": {
       "disposition": "legacy-debt",
       "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
@@ -703,16 +623,6 @@
         "text-red-500": 1
       }
     },
-    "packages/ui/src/components/SettingsModal.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#ef4444": 3,
-        "bg-amber-500": 2,
-        "text-amber-500": 1,
-        "text-amber-600": 1
-      }
-    },
     "packages/ui/src/components/SkillLibrary.tsx": {
       "disposition": "legacy-debt",
       "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
@@ -732,15 +642,6 @@
         "text-red-500": 1,
         "text-sky-400": 1,
         "text-sky-500": 1
-      }
-    },
-    "packages/ui/src/components/SkillManager.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-emerald-500": 1,
-        "text-emerald-400": 1,
-        "text-emerald-600": 1
       }
     },
     "packages/ui/src/components/SkillSandbox.tsx": {
