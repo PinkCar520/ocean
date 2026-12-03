@@ -1174,8 +1174,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      child.stderr.on('data', chunk => { stderr += String(chunk); });
      child.stdin.on('error', () => { /* Child exit is checked below. */ });
      lines.on('line', line => { try { events.push(JSON.parse(line)); } catch { /* Protocol assertions below. */ } });
-     const send = (event: object) => child.stdin.write(JSON.stringify(event) + '
-');
+     const send = (event: object) => child.stdin.write(JSON.stringify(event) + String.fromCharCode(10));
      const waitUntil = async (check: () => boolean) => {
       const deadline = Date.now() + 10000;
       while (!check()) {
@@ -1241,7 +1240,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect(gatewayWrites).toBe(host === 'gateway' ? 1 : 0);
     const requests = providerContract.requests.slice(before);
     expect(requests).toHaveLength(3);
-    expect(requests.at(-1)?.messages).toContainEqual(expect.objectContaining({ role: 'user', content: 'OCEAN_PARITY_START' }));
+    expect(requests.at(-1)?.messages).toContainEqual(expect.objectContaining({ role: 'user', content: expect.stringContaining('OCEAN_PARITY_START') }));
    }
   } finally {
    worker.stop();

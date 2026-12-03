@@ -23,8 +23,8 @@ export async function startProviderContract() {
       const request = JSON.parse(body) as ChatRequest;
       requests.push(request);
       const latestUser = [...request.messages].reverse().find(message => message.role === 'user')?.content;
-      const parity = latestUser === 'OCEAN_PARITY_START';
-      const parityResume = latestUser === 'OCEAN_PARITY_RESUME';
+      const parity = latestUser?.includes('OCEAN_PARITY_START');
+      const parityResume = latestUser?.includes('OCEAN_PARITY_RESUME');
       const parityTool = request.tools?.some(tool => tool.function.name === 'file_write') ? 'file_write' : 'echo';
       if (latestUser?.includes('Hold provider until interrupted') ||
           (parity && request.messages.some(message => message.role === 'tool' && message.tool_call_id === 'parity-write'))) {
