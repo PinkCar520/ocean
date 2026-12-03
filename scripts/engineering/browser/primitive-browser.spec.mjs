@@ -409,12 +409,20 @@ async function verifyManagement(page,testInfo){
  await expect(scope).toHaveText(/Only invited people can access|仅受邀用户可访问/);
  await sharePanel.getByRole('button',{name:/^(Close sharing panel|关闭分享浮层)$/}).click();
  await expect(sharePanel).toBeHidden();
+ // The popover restores trigger focus asynchronously after closing. Wait for
+ // that behavior before sending keyboard input to a different control.
+ await expect(share).toBeFocused();
  // Real MCP server controls: preserve server state on cancel and failed deletion.
  const enabled=region.getByRole('switch',{name:'Fixture MCP: Enabled'});
  await expect(enabled).toHaveAttribute('aria-checked','true');
- await enabled.focus();
- await page.keyboard.press('Space');
+ const [toggle]=await Promise.all([
+  page.waitForResponse(response=>new URL(response.url()).pathname==='/api/mcp-servers/ui-fixture-mcp' && response.request().method()==='PUT'),
+  enabled.press('Space'),
+ ]);
+ expect(toggle.ok()).toBe(true);
+ expect(toggle.request().postDataJSON()).toEqual({enabled:false});
  await expect(enabled).toHaveAttribute('aria-checked','false');
+ await expect(sharePanel).toBeHidden();
  const deleteButton=region.getByRole('button',{name:'Delete Fixture MCP',exact:true});
  const confirm=page.getByRole('dialog',{name:/^(Delete MCP server|删除 MCP 服务器)$/});
  await deleteButton.click();

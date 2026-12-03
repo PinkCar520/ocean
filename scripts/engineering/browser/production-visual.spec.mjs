@@ -42,18 +42,31 @@ async function shell(page,host,lang,theme,info,records){
  const sidebar=page.getByRole('button',{name:tr.sidebar.new_chat,exact:true});
  await expect(sidebar).toBeVisible({timeout:30000});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.classList.contains('dark'))).toBe(theme==='dark');
- await capture(page,info,prefix+'-chat',page.locator('[data-chat-composer]'),records);
+ const composer=page.locator('[data-chat-composer]');
+ await capture(page,info,prefix+'-chat',composer,records);
+ await composer.getByTitle(tr.chat.approval_center,{exact:true}).click();
+ const picker=page.getByRole('heading',{name:tr.approval_center.mode_title,exact:true});
+ await capture(page,info,prefix+'-permission-picker',picker,records);
+ await page.keyboard.press('Escape');
+ await expect(picker).toBeHidden();
  // Use real navigation, not a re-rendered fixture component.
  const history=page.getByRole('button',{name:tr.sidebar.all_chats,exact:true});
  await history.click();
  await capture(page,info,prefix+'-history',page.getByRole('heading',{name:tr.all_chats.title,exact:true}),records);
  await page.getByRole('button',{name:tr.sidebar.projects,exact:true}).click();
- await capture(page,info,prefix+'-projects',page.getByRole('heading',{name:tr.projects.title,exact:true}),records);
+ const projectTile=page.getByRole('img',{name:'Visual review project',exact:true});
+ await capture(page,info,prefix+'-projects',projectTile,records);
+ await projectTile.click();
+ await capture(page,info,prefix+'-project-detail',page.getByRole('heading',{name:'Visual review project',level:2,exact:true}),records);
  await page.getByRole('button',{name:tr.sidebar.library,exact:true}).click();
  // The heading is already visible while the catalog is still rendering skeletons.
  await capture(page,info,prefix+'-skills',page.getByText(tr.library.common.no_results,{exact:true}),records);
+ await page.getByRole('radio',{name:tr.library.common.mcp_servers,exact:true}).click();
+ await capture(page,info,prefix+'-mcp-servers',page.getByText(tr.ui_management.mcp_empty,{exact:true}),records);
  await page.getByRole('button',{name:tr.sidebar.workflows,exact:true}).click();
- await capture(page,info,prefix+'-workflows',page.getByRole('heading',{name:'工作空间',exact:true}),records);
+ // Workflows is currently Chinese in both locales; keep the raw evidence,
+ // not a fake localized fixture. The empty state proves data has loaded.
+ await capture(page,info,prefix+'-workflows',page.getByText('还没有项目。创建第一个项目来组织你的工作流。',{exact:true}),records);
  await sidebar.click();
  await expect(page.locator('[data-chat-composer]')).toBeVisible();
  await page.getByRole('button',{name:/Search Chats|搜索聊天/}).click();
@@ -119,10 +132,22 @@ for(const [lang,theme] of profiles){
   }finally{writeFileSync(info.outputPath('evidence.json'),JSON.stringify({records,errors:[...errors],status:'candidate-not-approved'},null,2));await electron.close();}
  });
 }
+async function captureLogin(page,info,prefix,records){
+ const language=page.locator('#auth-language');
+ await expect(language).toBeVisible();
+ for(const [lang,tr] of Object.entries(locales)){
+  await language.selectOption(lang);
+  const title=page.getByRole('heading',{name:tr.auth.login_title,exact:true});
+  await expect(page.locator('input[type=password]')).toBeVisible();
+  await capture(page,info,prefix+'-'+lang,title,records);
+ }
+}
 test('signed-out production entrypoints',async({page},info)=>{
  const records=[];
  await page.goto('http://127.0.0.1:5191/auth');
- await capture(page,info,'web-login',page.locator('input[type=password]'),records);
+ await captureLogin(page,info,'web-login',records);
+ await page.setViewportSize({width:390,height:844});
+ await captureLogin(page,info,'web-mobile-login',records);
  const electron=await _electron.launch({executablePath:desktopRequire('electron'),args:[path.join(root,'scripts/engineering/browser/electron-main.cjs'),'--no-sandbox'],env:{...process.env}});
  try{
   const desktop=await electron.firstWindow();
@@ -130,6 +155,6 @@ test('signed-out production entrypoints',async({page},info)=>{
   await electron.context().clearCookies();
   await desktop.evaluate(()=>localStorage.removeItem('ocean_auth_token'));
   await desktop.goto('http://127.0.0.1:5192/');
-  await capture(desktop,info,'desktop-login',desktop.locator('input[type=password]'),records);
+  await captureLogin(desktop,info,'desktop-login',records);
  }finally{writeFileSync(info.outputPath('evidence.json'),JSON.stringify({records,status:'candidate-not-approved'},null,2));await electron.close();}
 });
