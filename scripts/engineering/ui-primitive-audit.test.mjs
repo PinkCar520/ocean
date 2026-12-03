@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync,realpathSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync,realpathSync,readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,4 +47,31 @@ test('does not count pure symbol-identical reexports as duplicate implementation
  assert.equal(result.summary.compatibilityReexports,1);
  assert.equal(result.records.find(r=>r.left.endsWith('/button.ts')).classification,'compatibility-reexport');
  assert.equal(result.records.find(r=>r.left.endsWith('/input.ts')).classification,'differences-or-unproven');
+});
+
+test('hosts import the canonical shared theme without redeclaring product tokens',()=>{
+ const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
+ const shared=read('packages/ui/src/styles/index.css');
+ const web=read('apps/web/src/index.css');
+ const desktop=read('apps/desktop/src/renderer/src/index.css');
+ assert.match(web,/@import "@ocean\/ui\/styles";/);
+ assert.match(desktop,/@import "@ocean\/ui\/styles\/index\.css";/);
+ for(const css of [web,desktop]){
+  assert.doesNotMatch(css,/@theme\s*\{|--(?:background|foreground|card|primary|muted|border|radius|sidebar)\s*:/);
+  assert.doesNotMatch(css,/@plugin\s+["']tailwindcss-animate/);
+ }
+ assert.match(shared,/@theme\s*\{/);
+ assert.match(shared,/@import "\.\/conversation-find\.css";/);
+ assert.doesNotMatch(read('apps/web/src/app/layout.tsx'),/::highlight\(ocean-conversation-match/);
+ assert.match(web,/\.glass-panel\s*\{/);
+ assert.match(desktop,/\.titlebar-drag\s*\{/);
+});
+
+test('Web and Desktop mount the same global notification receiver',()=>{
+ const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
+ for(const p of ['apps/web/src/App.tsx','apps/web/src/components/AuthClient.tsx','apps/desktop/src/renderer/src/App.tsx']){
+  const source=read(p);
+  assert.match(source,/import \{ Toaster \} from ['"]@ocean\/ui\/components\/GlobalToast['"]/);
+  assert.match(source,/<Toaster\s*\/>/);
+ }
 });

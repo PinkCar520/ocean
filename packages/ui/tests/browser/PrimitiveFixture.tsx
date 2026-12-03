@@ -8,6 +8,7 @@ import { InteractionFixture } from './InteractionFixture'
 import { SettingsModal } from '../../src/components/SettingsModal'
 import { ResourceIsolationFixture } from './ResourceIsolationFixture'
 import { ManagementFixture } from './ManagementFixture'
+import { Toaster, globalToast } from '../../src/components/GlobalToast'
 import { HeaderIconButton } from '../../src/components/chat/HeaderIconButton'
 import { UI_LAYER } from '../../src/components/ui/layers'
 import { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent } from '../../src/components/ui/tooltip'
@@ -77,6 +78,8 @@ export default function PrimitiveFixture() {
   return (
     <main className="max-w-3xl mx-auto p-8 flex flex-col gap-6">
       <h1>Ocean primitive regression fixture</h1>
+      <Toaster />
+      <Button onClick={() => globalToast("Fixture global notification", "error")}>Emit global notification</Button>
       <nav aria-label="Fixture navigation" className={`fixed top-0 right-0 ${UI_LAYER.navigation}`}>
         <TooltipProvider delayDuration={0}>
           <Tooltip>

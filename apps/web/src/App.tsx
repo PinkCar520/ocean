@@ -14,6 +14,7 @@ import {
 import { ChatSession, useIdentityChatHost, selectIdentityBootstrap, redirectUnauthorized } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
+import { Toaster } from '@ocean/ui/components/GlobalToast';
 import { useConversations } from '@ocean/ui/lib/useConversations';
 import { cn } from '@ocean/ui/lib/utils';
 import { api } from '@ocean/ui/lib/api-client';
@@ -481,6 +482,7 @@ function AppInternal({
 
   return (
     <div className="flex h-screen w-full bg-muted font-sans selection:bg-primary/10 selection:text-primary">
+      <Toaster />
       {/* 1. 侧边栏 (Fixed App Shell) */}
       <Sidebar
         resourceClient={webChatHost.transport.api}

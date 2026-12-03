@@ -5,6 +5,26 @@ import {fileURLToPath} from 'node:url';
 
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 const desktopRequire=createRequire(path.join(root,'apps/desktop/package.json'));
+async function verifyHostThemeAndToast(page){
+ const theme=await page.evaluate(()=>{
+  const root=document.documentElement;
+  const previous=root.classList.contains('dark');
+  const read=()=>{const style=getComputedStyle(root);return Object.fromEntries(['background','foreground','card','primary','muted','border','radius','sidebar'].map(name=>[name,style.getPropertyValue('--'+name).trim()]));};
+  try{
+   root.classList.remove('dark');const light=read();
+   root.classList.add('dark');const dark=read();
+   return {light,dark};
+  }finally{root.classList.toggle('dark',previous);}
+ });
+ expect(theme.light).toEqual({background:'20 40% 98%',foreground:'0 2% 11%',card:'0 0% 100%',primary:'20 86% 50%',muted:'22 17% 96%',border:'20 13% 90%',radius:'0.5rem',sidebar:'22 17% 96%'});
+ expect(theme.dark).toEqual({background:'60 2% 12%',foreground:'0 0% 98%',card:'60 2% 16%',primary:'20 86% 50%',muted:'60 2% 22%',border:'60 2% 28%',radius:'0.5rem',sidebar:'60 2% 9%'});
+ await page.getByRole('button',{name:'Emit global notification'}).click();
+ const toast=page.getByRole('alert').filter({hasText:'Fixture global notification'});
+ await expect(toast).toBeVisible();
+ await expect(toast).toHaveCSS('pointer-events','auto');
+ await toast.getByRole('button',{name:'Dismiss notification'}).click();
+ await expect(toast).toBeHidden();
+}
 async function verify(page,testInfo){
  const errors=[];
  page.on('pageerror',e=>errors.push(e.message));
@@ -367,6 +387,7 @@ async function verifyManagement(page,testInfo){
 
 test('Next.js browser: native primitive interactions and style contracts',async({page},testInfo)=>{
  await page.goto('http://127.0.0.1:5191/engineering-ui-fixture');
+ await verifyHostThemeAndToast(page);
  await verify(page,testInfo);
  await verifyRunInteractions(page,testInfo);
  await verifyResourceIsolation(page);
@@ -376,7 +397,8 @@ test('Electron renderer: native primitive interactions and style contracts',asyn
  const electron=await _electron.launch({executablePath:desktopRequire('electron'),args:[path.join(root,'scripts/engineering/browser/electron-main.cjs'),'--no-sandbox'],env:{...process.env}});
  try{
   const page=await electron.firstWindow();
-  await verify(page,testInfo);
+  await verifyHostThemeAndToast(page);
+ await verify(page,testInfo);
  await verifyRunInteractions(page,testInfo);
  await verifyResourceIsolation(page);
  await verifyManagement(page,testInfo);
