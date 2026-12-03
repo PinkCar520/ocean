@@ -56,10 +56,17 @@ test('hosts import the canonical shared theme without redeclaring product tokens
  const desktop=read('apps/desktop/src/renderer/src/index.css');
  assert.match(web,/@import "@ocean\/ui\/styles";/);
  assert.match(desktop,/@import "@ocean\/ui\/styles\/index\.css";/);
- for(const css of [web,desktop]){
-  assert.doesNotMatch(css,/@theme\s*\{|--(?:background|foreground|card|primary|muted|border|radius|sidebar)\s*:/);
-  assert.doesNotMatch(css,/@plugin\s+["']tailwindcss-animate/);
+ const declarations=css=>new Set(Array.from(css.replace(/\/\*[\s\S]*?\*\//g,'').matchAll(/(--[\w-]+)\s*:/g),match=>match[1]));
+ const sharedTokens=declarations(shared);
+ assert.ok(sharedTokens.size>=30,'canonical shared stylesheet must contain the theme tokens');
+ for(const [host,css] of [['Web',web],['Desktop',desktop]]){
+  assert.doesNotMatch(css,/@theme\s*\{/);
+  assert.doesNotMatch(css,/@plugin\s+["'](?:tailwindcss-animate|@tailwindcss\/typography)/);
+  for(const token of declarations(css)) assert.ok(!sharedTokens.has(token),`${host} redeclares shared token ${token}`);
  }
+ assert.ok(sharedTokens.has('--color-on-primary'));
+ assert.ok(sharedTokens.has('--font-display'));
+ assert.ok(sharedTokens.has('--animate-cursor-blink'));
  assert.match(shared,/@theme\s*\{/);
  assert.match(shared,/@import "\.\/conversation-find\.css";/);
  assert.doesNotMatch(read('apps/web/src/app/layout.tsx'),/::highlight\(ocean-conversation-match/);
