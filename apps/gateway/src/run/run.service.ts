@@ -506,6 +506,11 @@ export class RunService {
         SELECT metadata->>'modelId', metadata->>'chatUserMessageId', true,
           metadata->'chatCompaction'->'usage', NULL::jsonb, "createdAt", id
         FROM runs WHERE metadata->'chatCompaction' ? 'usage'
+        UNION ALL
+        SELECT r.metadata->>'modelId', r.metadata->>'chatUserMessageId', true,
+          s.checkpoint->'toolContextCompaction'->'usage', NULL::jsonb, s."startedAt", s.id
+        FROM runs r JOIN run_steps s ON s."runId" = r.id
+        WHERE s.kind = 'model_call' AND s.checkpoint->'toolContextCompaction' ? 'usage'
       )
       SELECT "modelId", "userMessageId", summary, usage, breakdown FROM calls ORDER BY at DESC, id DESC
     `;
@@ -559,8 +564,14 @@ export class RunService {
       orderBy: { seq: 'asc' },
     });
     return steps.map((step) => {
-      const output = step.output;
-      if (step.kind !== 'model_call' || !output || typeof output !== 'object' || Array.isArray(output)) return step;
+      if (step.kind !== 'model_call') return step;
+      const { checkpoint, output } = step;
+      if (checkpoint && typeof checkpoint === 'object' && !Array.isArray(checkpoint) &&
+          Object.hasOwn(checkpoint, 'toolContextCompaction')) {
+        const { toolContextCompaction: _internal, ...publicCheckpoint } = checkpoint;
+        step = { ...step, checkpoint: Object.keys(publicCheckpoint).length ? publicCheckpoint : null };
+      }
+      if (!output || typeof output !== 'object' || Array.isArray(output)) return step;
       const { reasoning: _reasoning, ...publicOutput } = output;
       return { ...step, output: publicOutput };
     });

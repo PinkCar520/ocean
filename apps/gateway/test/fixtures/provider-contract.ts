@@ -12,6 +12,7 @@ export async function startProviderContract() {
   const requests: ChatRequest[] = [];
   const interruptedRequests: ChatRequest[] = [];
   const droppedContinuations: ChatRequest[] = [];
+  const droppedCompactions: ChatRequest[] = [];
   const server = createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
@@ -41,7 +42,14 @@ export async function startProviderContract() {
       }
       // Long-task protocol fixture: three persisted model/tool rounds before completion.
       const longTask = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_LONG_TASK'));
-      const toolResults = request.messages.filter(message => message.role === 'tool').length;
+      const results = request.messages.filter(message => message.role === 'tool');
+      const toolResults = results.length;
+      const summaryRequest = user?.startsWith('Summarize the completed tool rounds for task continuation.');
+      const compactTask = user?.includes('OCEAN_COMPACT_TASK') || request.messages.some(message =>
+        message.role === 'user' && message.content?.startsWith('OCEAN_COMPACT_TASK:'));
+      const latestRound = compactTask
+        ? Math.max(0, ...results.map(message => Number(message.tool_call_id?.match(/^provider-echo-([1-3])$/)?.[1] ?? 0)))
+        : toolResults;
       const inquiry = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_INQUIRY'));
       if (toolResults > 0 && request.messages.some(m => m.role === 'user' && m.content?.includes('OCEAN_PROVIDER_BAD_REQUEST'))) {
         res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({
@@ -50,10 +58,12 @@ export async function startProviderContract() {
         return;
       }
       const textOnly = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_STREAM'));
-      const complete = parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : longTask
-        ? toolResults >= 3
+      const complete = summaryRequest || parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : (longTask || compactTask)
+        ? latestRound >= 3
         : toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo'))));
-      const chunks = complete
+      const chunks = summaryRequest
+        ? [{ role: 'assistant', content: 'Earlier echo rounds completed; preserve the remaining result.' }]
+        : complete
         ? [{ role: 'assistant', content: 'OCEAN_PROVIDER_' }, { content: 'OK' }]
         : parity ? [{ role: 'assistant', tool_calls: [{
           index: 0, id: 'parity-write', type: 'function',
@@ -65,7 +75,7 @@ export async function startProviderContract() {
           function: { name: 'ask_user', arguments: JSON.stringify({ inquiries: [{ id: 'choice', header: 'Color', question: 'Choose a color', type: 'single_select', options: ['Blue', 'Red'] }] }) },
         }] }]
         : [{ role: 'assistant', tool_calls: [{
-          index: 0, id: longTask ? `provider-echo-${toolResults + 1}` : 'provider-echo', type: 'function',
+          index: 0, id: (longTask || compactTask) ? `provider-echo-${latestRound + 1}` : 'provider-echo', type: 'function',
           function: { name: 'echo', arguments: '{"text":"provider-round-trip"}' },
         }] }];
 
@@ -76,8 +86,9 @@ export async function startProviderContract() {
       };
       const dropAfterTool = toolResults > 0 && droppedContinuations.length === 0 &&
         request.messages.some(m => m.role === 'user' && m.content?.includes('OCEAN_TRANSPORT_RETRY'));
-      if (dropAfterTool) {
-        droppedContinuations.push(request);
+      const dropAfterCompaction = compactTask && latestRound === 3 && droppedCompactions.length === 0;
+      if (dropAfterTool || dropAfterCompaction) {
+        (dropAfterCompaction ? droppedCompactions : droppedContinuations).push(request);
         // Send a valid SSE delta, then close the connection before the finish
         // frame. This is a failed stream, not an HTTP status or user cancel.
         res.write(`data: ${JSON.stringify({
@@ -108,6 +119,7 @@ export async function startProviderContract() {
     requests,
     interruptedRequests,
     droppedContinuations,
+    droppedCompactions,
     close: () => new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve());
     }),

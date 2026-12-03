@@ -1,3 +1,4 @@
+import { countTextTokens } from '@ocean/core';
 import { RetryableError, RunRunner } from './run-runner';
 import type { LeasedRunJob } from '@ocean/contracts';
 import {
@@ -35,6 +36,7 @@ function createTxMock(
         Promise.resolve(where?.kind === 'tool_call' ? null : startedStep)),
       findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       update: jest.fn().mockResolvedValue({}),
     },
     message: { findFirst: jest.fn().mockResolvedValue({ id: 'parent_1' }), findMany: jest.fn().mockResolvedValue([]), create: jest.fn() },
@@ -74,7 +76,7 @@ function createRunner(
       cb(tx),
     ),
     agentRun: { findFirst: jest.fn() },
-    runStep: { findMany: jest.fn().mockResolvedValue(historySteps) },
+    runStep: { findMany: jest.fn().mockResolvedValue(historySteps), findFirst: jest.fn().mockResolvedValue(null) },
   };
   const gateway: ModelGateway & { generate: jest.Mock } = {
     generate: jest.fn(
@@ -144,6 +146,44 @@ describe('RunRunner', () => {
     expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'run_1' }, data: { status: 'queued' },
     }));
+  });
+
+  it('only compacts complete older model/tool pairs and retains the current user and newest receipt', async () => {
+    const previousBudget = process.env.WORKER_CHAT_CONTEXT_TOKENS;
+    process.env.WORKER_CHAT_CONTEXT_TOKENS = '8192';
+    const oversizedText = 'Large result for the compaction diagnostic. '.repeat(420);
+    const historySteps = Array.from({ length: 3 }, (_, index) => {
+      const id = `fixture-${index}`;
+      const toolCall = { id, name: 'echo', input: {} };
+      return [
+        { kind: 'model_call', status: 'succeeded', output: { toolCalls: [toolCall] } },
+        { kind: 'tool_call', status: 'succeeded', input: toolCall, output: { text: oversizedText } },
+      ];
+    }).flat();
+    const run = { id: 'run_1', userId: 'user_1', status: 'running',
+      input: 'Analyze the completed fixture results.' };
+
+    try {
+      const { runner, gateway, tx } = createRunner(run, { historySteps });
+      expect(await runner.execute(job)).toMatchObject({ status: 'succeeded' });
+      expect(gateway.generate).toHaveBeenCalledTimes(2);
+      const { messages } = gateway.generate.mock.calls[1][0];
+      expect(messages[0]).toEqual({ role: 'user', text: run.input });
+      const pairs = messages.filter((m: { role: string }) => m.role === 'tool');
+      expect(pairs).toContainEqual(expect.objectContaining({ toolCallId: 'fixture-2', result: { text: oversizedText } }));
+      expect(pairs.length).toBeLessThan(3);
+      expect(countTextTokens(JSON.stringify(messages))).toBeLessThan(8192);
+      expect(tx.runStep.updateMany).toHaveBeenCalledTimes(1);
+
+      const brokenSteps = historySteps.map(step => step.kind === 'tool_call' && step.input?.id === 'fixture-0'
+        ? { ...step, input: { ...step.input, id: 'wrong-id' } } : step);
+      const broken = createRunner(run, { historySteps: brokenSteps });
+      expect(await broken.runner.execute(job)).toMatchObject({ status: 'failed', retryable: false });
+      expect(broken.gateway.generate).not.toHaveBeenCalled();
+    } finally {
+      if (previousBudget === undefined) delete process.env.WORKER_CHAT_CONTEXT_TOKENS;
+      else process.env.WORKER_CHAT_CONTEXT_TOKENS = previousBudget;
+    }
   });
 
   it('waits for a pending outbox tool without invoking the model or duplicating dispatch', async () => {

@@ -1,3 +1,4 @@
+import { countTextTokens } from '@ocean/core';
 import { SkillController as RegistrySkillController } from '../src/skill-registry/skill.controller';
 import { SkillService } from '../src/skill-registry/skill.service';
 import { SkillImportService } from '../src/skill-registry/skill-import.service';
@@ -74,6 +75,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  let db: PrismaClient;
  let worker: WorkerService;
  let runRunner: RunRunner;
+ let runService: RunService;
  let schedules: RunScheduleService;
  let providerContract: Awaited<ReturnType<typeof startProviderContract>>;
  const providerModelId = 'ocean-provider-contract';
@@ -109,7 +111,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {} }), { mode: 0o600 });
   const hooks = GatewayHooks.load(hookFile);
   const spaces = new SpaceService(db);
-  const service = new RunService(db, outbox, spaces, artifacts, metrics);
+  const service = runService = new RunService(db, outbox, spaces, artifacts, metrics);
   schedules = new RunScheduleService(db, spaces, service);
   const subagents = new SubagentRunsService(db, outbox);
   providerContract = await startProviderContract();
@@ -387,6 +389,59 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(requests.map(req => req.messages.filter(msg => msg.role === 'tool').length)).toEqual([0, 1, 2, 3]);
   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'tool.requested', status: 'processed' } })).toBe(3);
  }, 20000);
+ it('keeps a long current turn within the Worker budget without changing durable tool receipts', async () => {
+  const initialRequests = providerContract.requests.length;
+  const echo = registry.get('echo')!;
+  const limit = 8192;
+  const previousLimit = process.env.WORKER_CHAT_CONTEXT_TOKENS;
+  const output = { text: 'Large result for the compaction diagnostic. '.repeat(420) };
+  expect(countTextTokens(JSON.stringify(output))).toBeLessThan(limit / 2);
+  let calls = 0;
+  registry.register({ ...echo, requiresApproval: false, async execute() {
+   calls += 1;
+   return output;
+  } });
+  process.env.WORKER_CHAT_CONTEXT_TOKENS = String(limit);
+  try {
+   const session = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Current context fixture' } });
+   const input = 'OCEAN_COMPACT_TASK: summarize three oversized synthetic echo results';
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input,
+     metadata: { modelId: providerModelId, nonInteractive: true, sessionId: session.id, chatHistory: [] } }).expect(201);
+   const runId = response.body.run.id;
+   expect((await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).metadata)
+    .toMatchObject({ sessionId: session.id, chatHistory: [] });
+   worker.start();
+   await waitFor(runId, 'succeeded');
+   const steps = await db.runStep.findMany({ where: { runId, kind: 'tool_call' }, orderBy: { seq: 'asc' } });
+   expect(calls).toBe(3);
+   expect(steps.map(step => step.output)).toEqual([output, output, output]);
+   const providerRequests = providerContract.requests.slice(initialRequests);
+   const last = providerRequests.at(-1)!;
+   expect(countTextTokens(JSON.stringify(last.messages))).toBeLessThanOrEqual(limit);
+   const summaries = providerRequests.filter(req => req.messages.some(message =>
+    message.role === 'user' && message.content?.startsWith('Summarize the completed tool rounds')));
+   expect(summaries).toHaveLength(1);
+   expect(countTextTokens(JSON.stringify(summaries[0].messages))).toBeLessThan(limit / 2 + 32);
+   const retried = providerContract.droppedCompactions.at(-1);
+   expect(retried?.messages).toEqual(last.messages);
+   expect(last.messages.some(message => message.role === 'user' && message.content?.includes(input))).toBe(true);
+   const toolResults = last.messages.filter(message => message.role === 'tool');
+   expect(toolResults.map(message => message.tool_call_id)).toContain('provider-echo-3');
+   expect(toolResults.length).toBeLessThan(3);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'tool.requested', status: 'processed' } })).toBe(3);
+   const { totals } = await runService.getSessionTokenUsage(session.id, userId, providerModelId, []);
+   expect(totals).toMatchObject({ inputTokens: 60, outputTokens: 25, measuredCalls: 5 });
+   const publicSteps = await request(app.getHttpServer()).get(`/api/runs/${runId}/steps`)
+    .auth(auth(), { type: 'bearer' }).expect(200);
+   expect(JSON.stringify(publicSteps.body)).not.toContain('toolContextCompaction');
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   if (previousLimit === undefined) delete process.env.WORKER_CHAT_CONTEXT_TOKENS;
+   else process.env.WORKER_CHAT_CONTEXT_TOKENS = previousLimit;
+  }
+ }, 45000);
  it('withholds the provider while a persisted tool delivery is still outstanding', async () => {
   const initialRequests = providerContract.requests.length;
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
