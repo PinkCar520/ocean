@@ -1,3 +1,4 @@
+import { selectedRunSkillMetadata } from './selected-run-skills';
 import { RUN_INQUIRY_TOOL, runInquiryResponseSchema, runInquirySchema } from './run-inquiry';
 import {
   BadRequestException,
@@ -102,7 +103,7 @@ export class RunService {
         status: 'queued',
         priority: request.priority ?? 'interactive',
         idempotencyKey: request.idempotencyKey,
-        metadata: request.metadata as Prisma.InputJsonValue | undefined,
+        metadata: await selectedRunSkillMetadata(transaction, userId, request.metadata),
       },
     });
     const event = runEventSchema.parse({

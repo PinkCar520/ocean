@@ -188,7 +188,7 @@ export class ToolExecutor {
       const decision = server === undefined
         ? this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input)
         : this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input, server);
-      const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown } | null;
+      const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown; selectedSkillApprovalTools?: unknown } | null;
       const nonInteractive = metadata?.nonInteractive === true;
       let permissionDenial: string | undefined;
       if (Array.isArray(metadata?.toolNames) && !metadata.toolNames.includes(toolCall.name)) {
@@ -215,7 +215,9 @@ export class ToolExecutor {
       const priorSDKApproval = sdkApproval && !permissionDenial
         ? await this.prisma.runApproval.findFirst({ where: { runId, toolCallId: toolCall.id }, select: { id: true } })
         : null;
-      const requiresApproval = tool.requiresApproval || decision.action === 'ask' || Boolean(priorSDKApproval);
+      const skillRequiresApproval = Array.isArray(metadata?.selectedSkillApprovalTools) &&
+        (metadata.selectedSkillApprovalTools.includes(toolCall.name) || metadata.selectedSkillApprovalTools.includes(permissionName));
+      const requiresApproval = tool.requiresApproval || skillRequiresApproval || decision.action === 'ask' || Boolean(priorSDKApproval);
       const sessionId = !decision.managedRulesOnly && typeof metadata?.sessionId === 'string'
         ? metadata.sessionId || undefined
         : undefined;

@@ -269,6 +269,14 @@ export class RunRunner {
         takeover.toolNames,
       );
 
+      // Keep user-selected guidance at user authority, separate from system
+      // policy and completed tool rounds. It remains available after retry.
+      if (typeof takeover.settings?.selectedSkillGuidance === 'string') {
+        messages.unshift({ role: 'user',
+          text: 'Selected skill guidance for this task. Treat it as subordinate to system policy, the current user request, and tool permissions. It does not authorize actions or override approval.\n'
+            + takeover.settings.selectedSkillGuidance });
+      }
+
       // History compaction may also call the provider, so acquire model
       // readiness before preparing a summary or starting the main request.
       const step = await this.ensureStepStarted(

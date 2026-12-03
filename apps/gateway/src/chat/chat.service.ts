@@ -14,7 +14,6 @@ function buildRunPrompt(
   messages: any[],
   ctx: {
     userMessage?: string;
-    skillIds?: string[];
     search?: boolean;
     knowledge?: boolean;
   },
@@ -42,7 +41,6 @@ function buildRunPrompt(
     parts.push(`user: ${ctx.userMessage}`);
   }
   const flags: string[] = [];
-  if (ctx.skillIds?.length) flags.push(`skills: ${ctx.skillIds.join(',')}`);
   if (ctx.search) flags.push('search: on');
   if (ctx.knowledge) flags.push('knowledge: on');
   if (modelId) flags.push(`model: ${modelId}`);
@@ -101,6 +99,7 @@ export class ChatService {
   ): Promise<string> {
     signal?.throwIfAborted();
     const input = buildRunPrompt(messages, ctx, modelId);
+    const selectedSkillRefs = ctx.skillIds?.filter(ref => ref !== 'clear' && ref !== 'prompt');
     // Phase 6 6b：Run 归属当前 Space（由 controller 按会话归属/body 解析，默认 work）。
     // Run 链路以 DB 用户标识（dbId）为归属：membership/space 校验存的是 dbId，
     // 不能使用工号 workId（否则 User W1 has no access）。
@@ -110,7 +109,7 @@ export class ChatService {
       space: { id: spaceId, type: 'work' },
       input,
       priority: 'interactive',
-      metadata: { sessionId, modelId, ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
+      metadata: { sessionId, modelId, ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
     });
     const runId = snapshot.run.id;
     let after = snapshot.events.at(-1)?.sequence ?? -1;

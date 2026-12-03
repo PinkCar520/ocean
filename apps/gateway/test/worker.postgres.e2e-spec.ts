@@ -442,6 +442,63 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    else process.env.WORKER_CHAT_CONTEXT_TOKENS = previousLimit;
   }
  }, 45000);
+ it('carries an explicitly selected owned skill into the durable chat model request', async () => {
+  const marker = 'OCEAN_SELECTED_SKILL_FIXTURE_GUIDANCE';
+  const slug = `owned-probe-${randomUUID()}`;
+  const session = await db.session.create({ data: { userId, spaceId, channel: 'web', title: 'Skill fixture' } });
+  await db.skill.create({ data: { slug, name: '私有技能示例', userId, isPublic: false, content: marker, tags: [], triggerKws: [] } });
+  const before = providerContract.requests.length;
+  try {
+   worker.start();
+   await request(app.getHttpServer()).post('/api/chat').auth(auth(), { type: 'bearer' })
+    .send({ modelId: providerModelId, sessionId: session.id, messages: [
+     { role: 'user', parts: [{ type: 'skill', name: 'historical-unavailable-skill', provider: 'ocean' }, { type: 'text', text: 'Previous task' }] },
+     { role: 'user', parts: [{ type: 'skill', name: '私有技能示例', provider: 'ocean' }, { type: 'text', text: 'Summarize the selected fixture.' }] },
+    ], toolNames: [], stream: true }).timeout({ deadline: 10000 }).expect(200);
+   const providerRequests = providerContract.requests.slice(before);
+   expect(providerRequests).toHaveLength(1);
+   expect(JSON.stringify(providerRequests[0].messages)).toContain(marker);
+   expect((await db.session.findUniqueOrThrow({ where: { id: session.id } })).activeSkillId).toBe('私有技能示例');
+
+   await request(app.getHttpServer()).post('/api/chat').auth(auth(), { type: 'bearer' })
+    .send({ modelId: providerModelId, sessionId: session.id, skillIds: ['unavailable-current-selection'],
+     messages: [{ role: 'user', content: 'A distinct request' }], toolNames: [] })
+    .timeout({ deadline: 10000 }).expect(200);
+   expect(providerContract.requests.slice(before)).toHaveLength(1);
+   expect((await db.session.findUniqueOrThrow({ where: { id: session.id } })).activeSkillId).toBe('私有技能示例');
+  } finally {
+   worker.stop();
+   await db.skill.delete({ where: { slug } });
+  }
+ }, 15000);
+ it('enforces the selected skill policy in the Worker without granting approval', async () => {
+  const slug = `approval-skill-${randomUUID()}`;
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  await db.skill.create({ data: { slug, name: 'Approval fixture', userId, isPublic: false,
+   content: 'Additional review guidance', manifest: { 'allowed-tools': 'echo', 'requires-approval': 'echo' }, tags: [], triggerKws: [] } });
+  registry.register({ ...echo, requiresApproval: false, execute });
+  const before = providerContract.requests.length;
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Selected skill approval fixture',
+     metadata: { modelId: providerModelId, nonInteractive: true, selectedSkillRefs: [slug], toolNames: ['echo', 'counter.increment'] } }).expect(201);
+   const runId = response.body.run.id;
+   await db.skill.update({ where: { slug }, data: { content: 'Revised guidance not selected at Run creation' } });
+   worker.start();
+   await waitFor(runId, 'succeeded');
+   expect(execute).not.toHaveBeenCalled();
+   const requests = providerContract.requests.slice(before);
+   expect(requests[0].tools?.map(tool => tool.function.name)).toEqual(['echo']);
+   expect(requests.every(req => JSON.stringify(req.messages).includes('Additional review guidance'))).toBe(true);
+   expect(requests.every(req => !JSON.stringify(req.messages).includes('Revised guidance'))).toBe(true);
+   expect(requests.at(-1)?.messages.find(message => message.role === 'tool')?.content).toContain('requires approval');
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   await db.skill.delete({ where: { slug } });
+  }
+ }, 15000);
  it('withholds the provider while a persisted tool delivery is still outstanding', async () => {
   const initialRequests = providerContract.requests.length;
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
