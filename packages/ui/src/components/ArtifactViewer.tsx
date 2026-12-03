@@ -21,11 +21,12 @@ export function ArtifactViewer({ runId, artifactId, name, contentType, fetchArti
   const [state, setState] = useState<'loading' | 'error' | 'ready'>('loading');
   const [content, setContent] = useState<string | null>(null);
   const [isImage, setIsImage] = useState(false);
-  const [download, setDownload] = useState<{ url: string; runId: string; artifactId: string; fetcher: ChatTransport['fetch'] } | null>(null);
+  const [download, setDownload] = useState<{ url: string; runId: string; artifactId: string; fetcher: ChatTransport['fetch']; contentType?: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     let objectUrl: string | undefined;
+    let imageUrl: string | undefined;
     const controller = new AbortController();
     setState('loading');
     setDownload(null);
@@ -35,13 +36,15 @@ export function ArtifactViewer({ runId, artifactId, name, contentType, fetchArti
         if (cancelled) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
-        const image = !!contentType?.startsWith('image/');
+        const imageType = contentType?.split(';')[0].trim().toLowerCase();
+        const image = !!imageType && ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp'].includes(imageType);
         const raw = image ? null : await blob.text();
         if (cancelled) return;
         // Never navigate to executable artifact content; download as inert bytes.
         objectUrl = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
-        setDownload({ url: objectUrl, runId, artifactId, fetcher: fetchArtifact });
-        setContent(image ? objectUrl : raw);
+        if (image) imageUrl = URL.createObjectURL(new Blob([blob], { type: imageType }));
+        setDownload({ url: objectUrl, runId, artifactId, fetcher: fetchArtifact, contentType });
+        setContent(imageUrl ?? raw);
         setIsImage(image);
         setState('ready');
       })
@@ -54,10 +57,11 @@ export function ArtifactViewer({ runId, artifactId, name, contentType, fetchArti
       cancelled = true;
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
     };
   }, [runId, artifactId, contentType, fetchArtifact]);
 
-  const current = download?.runId === runId && download.artifactId === artifactId && download.fetcher === fetchArtifact;
+  const current = download?.runId === runId && download.artifactId === artifactId && download.fetcher === fetchArtifact && download.contentType === contentType;
   const isJson = contentType?.includes('json') || name.endsWith('.json');
 
   return (

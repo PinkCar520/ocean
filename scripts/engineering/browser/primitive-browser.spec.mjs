@@ -553,6 +553,20 @@ async function verifyDesignContracts(page,testInfo){
  await expect(region.getByLabel('Submenu selection')).toHaveText('selected');
 }
 
+async function verifyArtifactTransport(page){
+ const region=page.getByRole('region',{name:'Artifact transport fixture'});
+ const link=region.locator('a[download="fixture.json"]');
+ await expect(region.locator('pre')).toContainText('alpha');
+ await expect(link).toHaveAttribute('href', /^blob:/);
+ const oldUrl=await link.getAttribute('href');
+ expect(await link.evaluate(async a=>JSON.parse(await (await fetch(a.href)).text()))).toEqual({identity:'alpha'});
+ await region.getByRole('button',{name:'Switch artifact identity'}).click();
+ await expect(region.locator('pre')).toContainText('beta');
+ await expect(link).not.toHaveAttribute('href',oldUrl);
+ expect(await link.evaluate(async a=>JSON.parse(await (await fetch(a.href)).text()))).toEqual({identity:'beta'});
+ expect(await page.evaluate(async url=>{try{await fetch(url);return false}catch{return true}},oldUrl)).toBe(true);
+}
+
 async function verifyProjectNavigation(page){
  await page.getByRole('button',{name:'Test project navigation'}).click();
  const region=page.getByRole('region',{name:'Project navigation fixture'});
@@ -583,6 +597,7 @@ test('Next.js browser: native primitive interactions and style contracts',async(
  await verifyManagement(page,testInfo);
  await verifyDesignContracts(page,testInfo);
  await verifyProjectNavigation(page);
+ await verifyArtifactTransport(page);
 });
 test('Electron renderer: native primitive interactions and style contracts',async({},testInfo)=>{
  const electron=await _electron.launch({executablePath:desktopRequire('electron'),args:[path.join(root,'scripts/engineering/browser/electron-main.cjs'),'--no-sandbox'],env:{...process.env}});
@@ -595,5 +610,6 @@ test('Electron renderer: native primitive interactions and style contracts',asyn
  await verifyManagement(page,testInfo);
  await verifyDesignContracts(page,testInfo);
  await verifyProjectNavigation(page);
+ await verifyArtifactTransport(page);
  }finally{await electron.close()}
 });
