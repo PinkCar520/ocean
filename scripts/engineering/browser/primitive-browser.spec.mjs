@@ -323,6 +323,16 @@ async function verifyManagement(page,testInfo){
    }
   }else await route.abort();
  });
+ let folderCreates=0,projectCreates=0;
+ await page.route('**/api/user/node/create-local-project',route=>{
+  folderCreates++;
+  return route.fulfill({json:{success:true,path:'/fixture/duplicate-name'}});
+ });
+ await page.route('**/api/knowledge-projects',route=>{
+  if(route.request().method()!=='POST')return route.fallback();
+  projectCreates++;
+  return route.fulfill({json:{success:true,data:{id:'created-exact-id',name:'duplicate-name'}}});
+ });
  await page.getByRole('button',{name:'Test management controls'}).click();
  const region=page.getByRole('region',{name:'Management fixture'});
  const desc=region.getByRole('textbox',{name:'Fixture description'});
@@ -410,6 +420,14 @@ async function verifyManagement(page,testInfo){
  await expect(confirm).toBeHidden();
  await expect(deleteButton).toBeHidden();
  expect(deletionRequests).toBe(2);
+ await region.getByRole('button',{name:'Create fixture project'}).click();
+ const projectDialog=page.getByRole('dialog',{name:'Create New Project'});
+ await projectDialog.getByRole('textbox',{name:'Project name'}).fill('duplicate-name');
+ await projectDialog.getByRole('button',{name:'Create',exact:true}).click();
+ await expect(projectDialog).toBeHidden();
+ await expect(region.getByLabel('Created project ID')).toHaveText('created-exact-id');
+ expect(folderCreates).toBe(1);
+ expect(projectCreates).toBe(1);
  await expect(page.locator('body')).not.toHaveCSS('pointer-events','none');
  expect(errors).toEqual([]);
 }

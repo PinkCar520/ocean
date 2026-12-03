@@ -611,6 +611,7 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                 alignSidebarToggleWithHeader
                 isLoadingHistory={isLoadingMessages}
                 onMainTabChange={(id: string) => setActiveTab(id)}
+                onOpenProject={() => setActiveTab('projects')}
                 t={t}
               />
             </div>

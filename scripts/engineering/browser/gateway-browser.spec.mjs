@@ -71,6 +71,11 @@ async function additionalScenarios(page, host, port, errors) {
   expect(await stream.headerValue('content-type')).toContain('text/event-stream');
   await expect(page.getByLabel('Recovered gateway session')).toHaveText(streamId, { timeout: 20000 });
   await expect(page.getByText('OCEAN_PROVIDER_OK', { exact: true })).toHaveCount(1);
+  // Shared composer must dispatch the same navigation action in both real Gateway sessions.
+  await page.getByRole('button', { name: 'chat.add_context', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Skills', exact: true }).hover();
+  await page.getByRole('menuitem', { name: 'Manage skills', exact: true }).click();
+  await expect(page.getByLabel('Selected host tab')).toHaveText('library');
   expect(errors).toEqual([]);
 }
 

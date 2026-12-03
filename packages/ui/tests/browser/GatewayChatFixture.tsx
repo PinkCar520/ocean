@@ -40,15 +40,17 @@ function BoundSession({ sessionId, token, spaceId }: { sessionId: string; token:
     setRecovered(id);
   }, [refresh]);
   const [model, setModel] = useState(models[0].id);
+  const [selectedTab, setSelectedTab] = useState('');
   if (!loaded) return <p>Loading persisted history</p>;
   return <TooltipProvider><WorkspaceProvider token={token} client={host.transport.api}>
     <main className="flex h-screen flex-col">
       <output aria-label="Recovered gateway session">{recovered}</output>
+      <output aria-label="Selected host tab">{selectedTab}</output>
       <ChatSession host={host} navigation={navigation} sessionId={sessionId}
         initialMessages={messages} models={models} selectedModelId={model}
         setSelectedModelId={setModel} token={token} user={null}
         createSession={async () => null} onStreamFinished={onStreamFinished}
-        spaceId={spaceId} t={t} />
+        onMainTabChange={setSelectedTab} spaceId={spaceId} t={t} />
     </main>
   </WorkspaceProvider></TooltipProvider>;
 }

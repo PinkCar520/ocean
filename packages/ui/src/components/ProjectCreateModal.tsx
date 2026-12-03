@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 interface ProjectCreateModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreated?: (name: string) => void;
+  onCreated?: (project: { id: string; name: string }) => void;
 }
 
 export function ProjectCreateModal({ isOpen, onClose, onCreated }: ProjectCreateModalProps) {
@@ -50,14 +50,14 @@ export function ProjectCreateModal({ isOpen, onClose, onCreated }: ProjectCreate
       }
 
       // 2. 存入云端数据库同步状态
-      const res = await api.post<any>('/api/knowledge-projects', {
+      const res = await api.post<{ success: boolean; data?: { id: string; name: string } }>('/api/knowledge-projects', {
         name,
         category: 'Engineering',
         description: finalDescription
       });
 
-      if (!res.success) throw new Error('Project creation failed.');
-      onCreated?.(name);
+      if (!res.success || typeof res.data?.id !== 'string' || !res.data.id) throw new Error('Project creation failed.');
+      onCreated?.({ id: res.data.id, name: res.data.name || name });
       setNewProjectName('');
       onClose();
     } catch (err) {

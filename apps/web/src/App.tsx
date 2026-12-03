@@ -550,6 +550,8 @@ function AppInternal({
                 onDeleteConversation={deleteConversation}
                 getConversationLink={(id) => new URL(`/app/chat/${encodeURIComponent(id)}`, window.location.origin).href}
                 isLoadingHistory={isLoadingMessages}
+                onMainTabChange={handleMainTabChange}
+                onOpenProject={(id) => navigate(`/app/projects/${encodeURIComponent(id)}`)}
                 t={t}
                 initialPermissionMode={initialPermissionMode}
               />}

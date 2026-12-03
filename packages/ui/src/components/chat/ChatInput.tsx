@@ -83,6 +83,7 @@ interface ChatInputProps {
   isPredicting?: boolean;
   isEmpty?: boolean;
   onMainTabChange?: (id: string) => void;
+  onOpenProject?: (id: string) => void;
   /** 权限模式初值（SSR 读 cookie，避免刷新丢状态/闪烁） */
   initialPermissionMode?: string;
   tokenUsage?: SessionTokenUsage | null;
@@ -127,6 +128,7 @@ export const ChatInput = React.memo(({
   isPredicting = false,
   isEmpty = false,
   onMainTabChange,
+  onOpenProject,
   initialPermissionMode = 'acceptEdits',
   tokenUsage,
   workspacePath,
@@ -668,7 +670,7 @@ export const ChatInput = React.memo(({
             <div className="flex items-center gap-0.5 sm:gap-1.5">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-full text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0">
+                  <button type="button" aria-label={t('chat.add_context', 'Add context')} className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-full text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0">
                     <Plus className="w-4 h-4 sm:w-5 sm:h-5" />
                   </button>
                 </DropdownMenuTrigger>
@@ -958,26 +960,13 @@ export const ChatInput = React.memo(({
       <ProjectCreateModal
         isOpen={isProjectCreateModalOpen}
         onClose={() => setIsProjectCreateModalOpen(false)}
-        onCreated={async (name: string) => {
+        onCreated={project => {
           setIsProjectCreateModalOpen(false);
-          await fetchProjects();
-
-          // Try to automatically find and select the new project by name
-          // We need a short delay since fetchProjects might be async
-          setTimeout(async () => {
-            try {
-              const res = await client.get<any>('/api/knowledge-projects');
-              const newProj = res.data?.find((p: any) => p.name === name);
-              if (newProj) {
-                setActiveProjectId(newProj.id);
-                globalToast(`Chat moved to ${newProj.name}`);
-              }
-            } catch (e) {
-              // Ignore error on fallback
-            }
-          }, 500);
-
-          onMainTabChange?.('projects');
+          // The creation response identifies the project, even if names collide.
+          setActiveProjectId(project.id);
+          void fetchProjects();
+          globalToast(t('chat.project_created', { name: project.name, defaultValue: 'Project created: {{name}}' }), 'success');
+          onOpenProject?.(project.id);
         }}
       />
     </div>

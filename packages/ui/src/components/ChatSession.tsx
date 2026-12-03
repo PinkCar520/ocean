@@ -92,6 +92,7 @@ export interface ChatSessionProps {
   reserveLeftSidebarToggle?: boolean;
   isLoadingHistory?: boolean;
   onMainTabChange?: (id: string) => void;
+  onOpenProject?: (id: string) => void;
   /** Phase 6 6b：当前 Space（新建会话归属） */
   spaceId?: string;
   /** 当前 Session 绑定的本机目录（仅 Desktop Work 使用） */
@@ -140,6 +141,7 @@ export function ChatSession({
   reserveLeftSidebarToggle,
   isLoadingHistory,
   onMainTabChange,
+  onOpenProject,
   spaceId,
   workspacePath,
   workspacePaths = [],
@@ -664,6 +666,7 @@ export function ChatSession({
           setGhostText={setGhostText}
           isPredicting={isPredicting}
           onMainTabChange={onMainTabChange}
+          onOpenProject={onOpenProject}
           initialPermissionMode={initialPermissionMode}
           workspacePath={selectedWorkspacePath}
           workspacePaths={workspacePaths}

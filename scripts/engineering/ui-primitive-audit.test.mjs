@@ -84,3 +84,20 @@ test('Web and Desktop mount the same global notification receiver',()=>{
   assert.match(source,/<Toaster\s*\/>/);
  }
 });
+
+
+test('both application hosts bind composer navigation and use the created project identity',()=>{
+ const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
+ const web=read('apps/web/src/App.tsx').match(/<ChatSession\b[\s\S]*?\/>/)?.[0]??'';
+ const desktop=read('apps/desktop/src/renderer/src/App.tsx').match(/<ChatSession\b[\s\S]*?\/>/)?.[0]??'';
+ assert.match(web,/onMainTabChange=\{handleMainTabChange\}/);
+ assert.match(web,/onOpenProject=\{[^\n]*encodeURIComponent\(id\)/);
+ assert.match(desktop,/onMainTabChange=/);
+ assert.match(desktop,/onOpenProject=/);
+ const session=read('packages/ui/src/components/ChatSession.tsx');
+ assert.match(session,/onOpenProject=\{onOpenProject\}/);
+ const composer=read('packages/ui/src/components/chat/ChatInput.tsx');
+ assert.match(composer,/setActiveProjectId\(project.id\)/);
+ assert.match(composer,/onOpenProject\?\.\(project.id\)/);
+ assert.doesNotMatch(composer,/newProj\s*=.*\.find\(/);
+});

@@ -34,6 +34,8 @@
     "settings": "设置"
   },
   "chat": {
+    "add_context": "添加上下文",
+    "project_created": "已创建项目：{{name}}",
     "run_inquiry": { "title": "需要你补充信息", "error": "无法提交答案，请重试。" },
     "run_approval": {
       "preview": "预览拟写入的内容",
