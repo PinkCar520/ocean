@@ -4,6 +4,7 @@ jest.mock('@ai-sdk/deepseek', () => ({
   createDeepSeek: jest.fn(() => jest.fn(() => 'deepseek-model')),
 }));
 
+import { chatImageMiddleware } from '@ocean/core';
 import { createDeepSeek } from '@ai-sdk/deepseek';
 import { createChatModel, createChatProviderOptions } from './model.factory';
 
@@ -50,6 +51,7 @@ it('routes chat-completions notebook images into a model-visible user message', 
   const config = { get: (key: string) => values[key] };
   const model = createChatModel(config as never);
   expect(model.model).toBe('chat-model');
+  expect(model.middleware).toBe(chatImageMiddleware);
   const result = await model.middleware.transformParams({ params: { prompt: [
     { role: 'assistant', content: [] },
     { role: 'tool', content: [{ type: 'tool-result', toolCallId: '1', toolName: 'local_notebook_read', output: { type: 'content', value: [

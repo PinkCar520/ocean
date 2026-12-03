@@ -50,3 +50,15 @@ then verifies a fresh process refuses replay. This proves process-crash behavior
 it does not prove power-loss ordering or storage-controller durability. Actual
 power-loss acceptance requires an isolated VM or fault-injecting filesystem,
 which is not available in this environment.
+
+## Core model readiness shadow comparison
+
+Operators can set `OCEAN_MODEL_GATE_SHADOW_SESSIONS` on isolated Gateway Workers
+to the comma-separated session IDs of consenting internal users. The default
+is disabled. The Worker compares the old host readiness check with the Core
+planner at the model boundary, using the same RunStep and delivery evidence.
+It increments `ocean_run_model_gate_shadow` with a fixed result category in the
+existing metrics snapshot. Metrics contain no identifiers, input, or output.
+Enable this in a test environment first, capture the starting counts, and use
+the same test session to reproduce a difference. The comparison does not
+send another provider request, dispatch a tool, or change persisted decisions.

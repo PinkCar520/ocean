@@ -179,3 +179,4 @@ export { resolveSkills, skillAllowedTools } from './skills-runtime.js';
 export type { SkillDescriptor, SkillActivation } from './skills-runtime.js';
 export { AgentExecutionDriver, AgentExecutionEngine, validateAgentModelDecision, nextDurableToolCall, planDurableModelDecision, nextAgentExecutionDirective, planAgentExecutionResume, planAgentCompletion, planAgentFailure, planAgentTurn } from './agent-execution-engine.js';
 export type { AgentModelDecision, AgentModelPort, AgentTranscriptPort, AgentCompletionPort, AgentExecutionPorts, AgentExecutionResult, AgentExecutionDirective, AgentTerminalDirective, AgentFailureDirective, AgentTurnReadiness, AgentTurnPlan } from './agent-execution-engine.js';
+export { chatImageMiddleware } from './chat-image-middleware.js';

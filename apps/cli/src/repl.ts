@@ -33,7 +33,6 @@ import { PermissionPolicy, defaultSessionPermissionGrants } from './utils/permis
 import { runInkApp } from './ui/app.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import chalk from 'chalk';
 import readline from 'node:readline';
 import { z } from 'zod';
@@ -72,7 +71,7 @@ interface ReplOptions {
  */
 export async function runRepl(options: ReplOptions) {
   // Single query mode - use simple text approach
-  if (options.singleQuery) {
+  if (options.singleQuery !== undefined) {
     if (!options.print) {
       await runSingleQuery(options, (text) => process.stdout.write(text));
       process.exit(0);
@@ -423,7 +422,7 @@ async function runSingleQuery(
 ) {
   signal?.throwIfAborted();
   const query = options.singleQuery;
-  if (!query) return;
+  if (query === undefined) return;
 
   // 第 3 条：--gateway 时走统一 Run API（Gateway worker 执行，工具/审批/审计入 Run）
   if (options.gateway) {
@@ -617,7 +616,6 @@ async function runSingleQuery(
       }
       : gatewayApproval;
     let streamedText = '';
-    if (sessionStore && sessionId) session = await sessionStore.save(sessionId, options.workspace, messages);
 
     // Local CLI requests use the shared portable Agent ExecutionEngine.
     // Ephemeral and explicitly opted-out legacy requests retain compatibility.
@@ -643,7 +641,7 @@ async function runSingleQuery(
       );
       let stopFeedback: string | undefined;
       await runOceanCoreLocal({
-        sessionStore, sessionId, runId: randomUUID(), workspace: options.workspace,
+        sessionStore, sessionId, prompt: query, workspace: options.workspace,
         model, tools, skills, systemPrompt, authorization, streaming: true, signal,
         maxSteps: options.maxTurns,
         completion: {
@@ -698,6 +696,7 @@ async function runSingleQuery(
       return sessionId;
     }
 
+    if (sessionStore && sessionId) session = await sessionStore.save(sessionId, options.workspace, messages);
     const result = await runChatLoop(messages, {
       ...(options.toolNames && !options.toolNames.has('delegate_task') ? {} : {
         delegation: {
@@ -865,14 +864,14 @@ async function runReadlineRepl(options: ReplOptions) {
         return;
       }
 
-      messages.push({ role: 'user', content: trimmed });
-      await sessionStore.save(activeSession.session.id, options.workspace, messages);
       const spinner = ora(chalk.cyan('Thinking...')).start();
 
       try {
         const model = modelRouter.getModel();
         let streamedText = '';
         if (process.env.OCEAN_AGENT_CORE === 'legacy') {
+          messages.push({ role: 'user', content: trimmed });
+          await sessionStore.save(activeSession.session.id, options.workspace, messages);
           const result = await runChatLoop(messages, {
             delegation: { workspace: options.workspace },
             hooks: LifecycleHooks.load(options.workspace),
@@ -923,7 +922,7 @@ async function runReadlineRepl(options: ReplOptions) {
           await runOceanCoreLocal({
             sessionStore,
             sessionId: activeSession.session.id,
-            runId: randomUUID(),
+            prompt: trimmed,
             workspace: options.workspace,
             model, tools, skills, systemPrompt, authorization, streaming: true,
             completion: {

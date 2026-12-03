@@ -6,7 +6,7 @@ import {
 } from '@ai-sdk/deepseek';
 import { createOpenAI } from '@ai-sdk/openai';
 import { wrapLanguageModel } from 'ai';
-import { chatImageMiddleware } from './chat-image-middleware';
+import { chatImageMiddleware } from '@ocean/core';
 
 interface ChatModelConfig {
   apiKey?: string;

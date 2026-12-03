@@ -169,3 +169,35 @@ AppModule:53 → MCPServerModule:9–13 → MCPResourcesController.reloadConfig�
 ### IM Host 的执行控制边界
 
 ChatController.handleImWebhook（apps/gateway/src/chat/chat.controller.ts:400–440）收到消息后，经 ChatService.runToText（chat.service.ts:247–278）创建 Run，再读取事件形成响应。2ada586a 把该入口迁入 Gateway 的既有 Worker 路径。@ocean/mcp-im 的 UpChatHandler 在该链只解析 webhook，不注册 MCP Server。实际 sendReply 在控制器未调用，包内实现也只有日志占位。IM 因此复用现有 Agent 控制路径，出站回执仍未交付。
+
+### CV2-055 · P2 · 禅道缺少真实服务配置时仍可报告缺陷已解决
+
+R04 要求持久化工具结果忠实表达外部副作用。Gateway 的 ZentaoService.onModuleInit（apps/gateway/src/zentao/zentao.service.ts:12–20）与禅道 MCP 入口（agents/mcp/mcp-zentao/src/server.ts:30–34）都在未设置服务地址时启用模拟模式。共享包 packages/tools/zentao/src/index.ts:115–117 在该模式下直接返回 true，resolveBug:156–169 继续使用该结果。MCP resolveBug 在 server.ts:316–333 将它呈现为缺陷已解决，旧 Gateway 路径 tool.runtime.ts:86 也使用该布尔值。4b5efc25 引入模拟更新返回成功的实现。用本机模拟对象验证未知缺陷号也返回 true。真实外部写入和生产配置均未调用。
+
+保留共享禅道客户端，在适配时区分明确启用的演示模式与生产未配置，无法执行真实外部写入时返回可识别的失败或模拟结果。在 Worker 工具、兼容入口和 MCP 协议层分别校验该结果不会被持久化或显示为真实写入成功。
+
+### Inference 迁移与当前发布边界
+
+本地 main 已推进到 7d963c45。PR #110 的 8585c864 增加开发与生产拓扑检查、五镜像发布及摘要清单。PR #113 的 5cadfa5f 将原 Python 服务迁至 services/inference。对照原审计基线，向量实现及两个路由文件的 Git blob 相同。Gateway 的 SkillResolver 和 SkillService 仍调用 /api/internal/embedding，环境配置改用 OCEAN_INFERENCE_URL。当前两份 Compose 都把 Gateway 与 Worker 的地址设为 http://inference:8000；生产栈也为 Inference 提供独立环境文件和健康检查。此次迁移不改变前述两个 Python 能力的调用职责。
+
+当前 deploy.yml 已由直接部署改为发布并校验制品。verify-publication job 核对五个远端镜像的 tag 和 digest，再上传绑定 GITHUB_SHA 的清单。Compose 使用摘要部署，拉取并上线由仓库发布流程之外的环境执行。当前报表需以清单、实际运行摘要、迁移记录与健康状态判断 CV2-038 的部署验证。PR 质量门成功，仅佐证测试阶段。
+
+### CV2-057 · P2 · Jenkins MCP 丢弃已受理构建的队列标识
+
+JenkinsTool.triggerBuild（packages/tools/jenkins/src/index.ts:157–185）从响应中取得 queueUrl，未取得构建编号。agents/mcp/mcp-jenkins/src/server.ts:216–233 只输出 buildNumber，未将 queueUrl 传给 MCP 消费者。Git 追溯到 d4daa274 的客户端返回形状与 9f228423 的现路径投影。无需外部服务的动态验证中，本机 HTTP 夹具返回 201 与队列位置，真实 stdio 客户端收到成功文案和 #undefined。默认内置 Jenkins 配置停用，启用或独立启动时可达。损失的队列标识使调用者无法依据该回执定位受理记录。应保留现有客户端及队列返回值，分别表达已排队与已分配构建号。验收覆盖 201 入队、无位置返回及真实 buildNumber 回填，确认持久工具结果含可核验的标识。
+
+### OLO 的原生执行入口
+
+基线 products/olo/OLO/App/RootShell.swift:33–52 在应用装配时创建 ControlledAgentRuntime、原生工具注册表、AgentTaskRepository 和可选 OLOAgentControlPlaneSync。ControlledAgentRuntime.swift:60,131,233,265,398 展示本机任务创建、意图解析、许可确认、工具执行验证与状态落盘。同步适配器向独立控制平面的 /v1/observations、/v1/intents、/v1/actions 等入口写入记录；products/olo/compose.yml 自行启动 API 和 PostgreSQL。该生产入口已确认有自己的执行控制权。OLO Python 端能否独立推进任务、Swift 与 Python 如何配合、以及与当前 Core v2 的共享协议边界，留待读完两端实现和测试后定案。现有四条聊天执行路径的计数适用于其已审入口。
+
+### OLO Python 控制平面接线
+
+基线 products/olo/Dockerfile 装入 Python workspace，启动 olo_api.main:app。main.py:22–34 通过 build_repository 选择存储，生产默认 PostgreSQL（repository.py:568–576）。HTTP 意图入口写入 captured 任务，动作入口记录准备状态和 outbox，结果入口按来报更新状态并生成回执。Python AgentRuntime 和 ToolGateway 由显式启用的 InMemoryControlPlaneRepository:49–59 使用。默认 PostgreSQL 路径以 SQL 事务实现相同职责，动作转换表在 repository.py:499–508 与 olo_tools/gateway.py:43–62 重复。已确认的 Python API 范围没有装配模型工具循环。Swift 原生 Host 仍负责调用 ReminderTool，Python 侧保存提交的动作证据。两个存储适配应复用相同状态转换规则，保留各自的并发和持久化语义。后续需继续追踪基线后的 voice capture 和 proactive 路径。
+
+### R06 MCP 默认 Worker 与 CLI 的真实接线（本轮复核）
+
+`worker/main.ts:16–24` 创建 WorkerModule；该模块显式导入 MCPModule 并提供 WorkerAgentTools、RunRunner、ToolExecutor 与 WorkerService（`worker.module.ts:24–49`）。模块初始化时，WorkerAgentTools 将五个固定 MCP 发现/调用/资源工具注册到 ToolRegistry。RunRunner 从 registry 列表产生模型工具规范；具体调用名由 `mcp_call_tool` 的 server/name 参数解析，权限名为 `mcp__${server}:${name}`，之后由 ToolExecutor 执行和记账。默认 Worker 并未调用 `MCPClientPool.getAITools` 为模型逐项注册连接器工具。
+
+CLI Core-local 的 `toAgentToolSet`（`apps/cli/src/tools/index.ts:54–204`）则从已连接的 McpClientManager 枚举所有工具，逐一生成模型可见定义，并在执行时调用 `callTool`。Gateway 的 `getAITools` 唯一非测试消费者是旧 `runtime/tool.runtime.ts:388`，经 SkillOrchestrator 兼容聊天链可达，受 `CHAT_USE_RUN=false` 控制。因此两 Host 的 MCP 工具发现、命名、模型呈现不共享同一工具合同；Gateway 默认路径仍可通过显式发现工具查询和调用 MCP，但这不等于逐工具呈现已统一。
+
+本轮在 HEAD `7d963c4547697a148c93e66d453835b160875e8d` 执行 MCPClientPool 定向测试，7 项通过。覆盖用户/工作区池隔离、并发初始化、LRU、用户环境变更轮换及真实本机 stdio 资源分页/读取。它不是 CLI 与 Gateway 同场景验收，也没有模型实际选择动态工具的断言。Core v2 收敛验收应使用同一个 MCP fixture 对比两端模型可见工具、权限键、审批、取消、journal/result 和恢复行为。
