@@ -1,6 +1,6 @@
-import AuthClient from '../../components/AuthClient';
+import AuthClient from '../../../components/AuthClient';
 import { redirect } from 'next/navigation';
-import { getOceanServerUser } from '../../lib/server-session';
+import { getOceanServerUser } from '../../../lib/server-session';
 
 export const metadata = {
   title: '登录 · Ocean',
