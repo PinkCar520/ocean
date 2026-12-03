@@ -64,10 +64,10 @@ export class ToolExecutor {
 
   private readonly ownership = new AsyncLocalStorage<{ job: LeasedRunJob; token: string; leaseMs: number }>();
 
-  private runPreToolHook(runId: string, spaceId: string, input: Record<string, unknown>) {
+  private runBeforeToolHook(event: 'PreToolUse' | 'PermissionRequest', runId: string, spaceId: string, input: Record<string, unknown>) {
     return runUntilCancellation(
       async () => (await this.prisma.agentRun.findUnique({ where: { id: runId }, select: { status: true } }))?.status,
-      signal => this.hooks.run('PreToolUse', input, { spaceId, signal }),
+      signal => this.hooks.run(event, input, { spaceId, signal }),
     );
   }
 
@@ -215,7 +215,7 @@ export class ToolExecutor {
         space_id: runCheck.spaceId,
       };
       if (!permissionDenial) {
-        const preHook = await this.runPreToolHook(runId, runCheck.spaceId, hookInput);
+        const preHook = await this.runBeforeToolHook('PreToolUse', runId, runCheck.spaceId, hookInput);
         if (!preHook) return { jobId: job.id, runId, status: 'succeeded' };
         if (preHook.blocked) throw new TerminalToolError(`Hook blocked tool ${toolCall.name}: ${preHook.reason}`);
       }
@@ -238,9 +238,10 @@ export class ToolExecutor {
         sessionGranted = Boolean(!priorSDKApproval && sessionId && decision.source !== 'rule'
           && await this.hasSessionGrant(userId, sessionId, toolCall, argsHash, decision.policyVersion));
         if (!sessionGranted && nonInteractive) {
-          const verdict: HookRunResult = priorSDKApproval ? { blocked: false, reason: '' }
-            : await this.hooks.run('PermissionRequest', hookInput, { spaceId: runCheck.spaceId })
+          const verdict: HookRunResult | null = priorSDKApproval ? { blocked: false, reason: '' }
+            : await this.runBeforeToolHook('PermissionRequest', runId, runCheck.spaceId, hookInput)
             .catch((error): HookRunResult => ({ blocked: true, reason: error instanceof Error ? error.message : String(error) }));
+          if (!verdict) return { jobId: job.id, runId, status: 'succeeded' };
           if (verdict.interrupt) {
             const runs = this.runs;
             if (!runs) throw new TerminalToolError(verdict.reason);
@@ -300,7 +301,7 @@ export class ToolExecutor {
             permissionDenial = 'Permission policy denied the replacement tool input.';
           } else {
             executionInput = replacement;
-            const updatedPreHook = await this.runPreToolHook(runId, runCheck.spaceId, { ...hookInput, tool_input: executionInput });
+            const updatedPreHook = await this.runBeforeToolHook('PreToolUse', runId, runCheck.spaceId, { ...hookInput, tool_input: executionInput });
             if (!updatedPreHook) return { jobId: job.id, runId, status: 'succeeded' };
             if (updatedPreHook.blocked) permissionDenial = updatedPreHook.reason || 'Hook blocked the replacement tool input.';
             if (this.permissions.getPolicyVersion() !== decision.policyVersion) {
