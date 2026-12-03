@@ -15,6 +15,22 @@ describe('portable runtime contract', () => {
   expect(canTransition('completed', 'calling_model')).toBe(false);
   expect(() => replayRuntime(runId, [created, transition('created', 'completed')])).toThrow('Invalid runtime transition');
  });
+ it('settles only the matching unprepared proposal on a recorded explicit denial', () => {
+  const proposed: RuntimeEvent = {
+   type: 'tool.proposed', runId, at: created.at, invocationId: 'tool-1', toolName: 'file_write',
+   inputDigest: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a',
+  };
+  const events = [created, transition('created', 'preparing_context'), transition('preparing_context', 'calling_model'),
+   transition('calling_model', 'validating_tools'), proposed, transition('validating_tools', 'executing_tools')];
+  const denied = {
+   type: 'tool.rejected', runId, at: created.at, invocationId: 'tool-1', toolName: 'file_write', reason: 'approval',
+  } as const;
+  const recorded = { ...denied, transcriptRecorded: true } as const;
+  expect(replayRuntime(runId, [...events, denied]).pendingTools).toEqual({});
+  expect(replayRuntime(runId, [...events, recorded]).pendingTools).toEqual({ 'tool-1': 'failed' });
+  expect(() => replayRuntime(runId, [...events, { ...recorded, toolName: 'wrong' }])).toThrow('Invalid recorded tool denial');
+  expect(() => replayRuntime(runId, [...events, recorded, recorded])).toThrow('Invalid recorded tool denial');
+ });
  it('blocks completion while a tool result is unknown', () => {
   const invocation = { id: 'tool-1', runId, toolName: 'shell', input: {}, inputDigest: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a', host: 'local' as const };
   const events: RuntimeEvent[] = [

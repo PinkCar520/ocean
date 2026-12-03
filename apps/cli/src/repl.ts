@@ -634,6 +634,9 @@ async function runSingleQuery(
             policyVersion: approvalPolicy.getPolicyVersion(),
             signal,
           });
+          if (decision.kind === 'rejected' && decision.explicitDenial && !decision.interrupt) {
+            return { kind: 'explicit_denial' as const };
+          }
           if (decision.persistUpdates) await decision.persistUpdates();
           // Updated inputs require validation and a new approval; never reuse
           // a verdict for mutated parameters or an interrupted turn.

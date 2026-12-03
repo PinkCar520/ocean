@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { PermissionHookOutcome } from '@ocean/core/permission-policy';
+import type { HookApproval } from './types.js';
 
 const responseSchema = z.object({
   type: z.literal('control_response'),
@@ -26,7 +26,8 @@ const decisionSchema = z.discriminatedUnion('behavior', [
   }),
 ]);
 
-const deny = (reason: string): PermissionHookOutcome => ({ blocked: true, reason, permission: 'deny' });
+
+const deny = (reason: string): HookApproval => ({ blocked: true, reason, permission: 'deny' });
 
 export class StdioApproval {
   private closed = false;
@@ -34,12 +35,12 @@ export class StdioApproval {
 
   constructor(private readonly write: (event: object) => void, private readonly timeoutMs = 5 * 60_000) {}
 
-  request(name: string, input: Record<string, unknown>, toolCallId: string | undefined, signal?: AbortSignal): Promise<PermissionHookOutcome> {
+  request(name: string, input: Record<string, unknown>, toolCallId: string | undefined, signal?: AbortSignal): Promise<HookApproval> {
     if (this.closed || signal?.aborted) return Promise.resolve(deny('Permission request cancelled.'));
     const requestId = randomUUID();
     const toolUseId = toolCallId ?? requestId;
     return new Promise(resolve => {
-      const finish = (outcome: PermissionHookOutcome, cancelled = false) => {
+      const finish = (outcome: HookApproval, cancelled = false) => {
         if (!this.pending.delete(requestId)) return;
         clearTimeout(timer);
         signal?.removeEventListener('abort', abort);
@@ -55,7 +56,7 @@ export class StdioApproval {
         } else if (decision.data.behavior === 'allow') {
           finish({ blocked: false, reason: '', permission: 'allow', updatedInput: decision.data.updatedInput && Object.keys(decision.data.updatedInput).length ? decision.data.updatedInput : undefined, updatedPermissions: decision.data.updatedPermissions });
         } else {
-          finish({ ...deny(decision.data.message ?? 'Permission denied by host.'), interrupt: decision.data.interrupt });
+          finish({ ...deny(decision.data.message ?? 'Permission denied by host.'), interrupt: decision.data.interrupt, explicitDenial: true });
         }
       });
       signal?.addEventListener('abort', abort, { once: true });

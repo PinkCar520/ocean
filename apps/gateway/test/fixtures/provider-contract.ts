@@ -23,11 +23,14 @@ export async function startProviderContract() {
       const request = JSON.parse(body) as ChatRequest;
       requests.push(request);
       const latestUser = [...request.messages].reverse().find(message => message.role === 'user')?.content;
-      const parity = latestUser?.includes('OCEAN_PARITY_START');
+      const parityStart = latestUser?.includes('OCEAN_PARITY_START');
+      const parityDeny = latestUser?.includes('OCEAN_PARITY_DENY');
+      const parity = parityStart || parityDeny;
+      const hasParityResult = request.messages.some(message => message.role === 'tool' && message.tool_call_id === 'parity-write');
       const parityResume = latestUser?.includes('OCEAN_PARITY_RESUME');
       const parityTool = request.tools?.some(tool => tool.function.name === 'file_write') ? 'file_write' : 'echo';
       if (latestUser?.includes('Hold provider until interrupted') ||
-          (parity && request.messages.some(message => message.role === 'tool' && message.tool_call_id === 'parity-write'))) {
+          (parityStart && hasParityResult)) {
         res.once('close', () => interruptedRequests.push(request));
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.flushHeaders();
@@ -38,7 +41,7 @@ export async function startProviderContract() {
       const toolResults = request.messages.filter(message => message.role === 'tool').length;
       const inquiry = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_INQUIRY'));
       const textOnly = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_STREAM'));
-      const complete = parityResume || (!parity && (textOnly || (inquiry ? toolResults > 0 : longTask
+      const complete = parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : longTask
         ? toolResults >= 3
         : toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo'))));
       const chunks = complete

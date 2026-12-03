@@ -22,6 +22,17 @@ describe('stdio tool approval', () => {
     await expect(second).resolves.toMatchObject({ permission: 'deny' });
   });
 
+  it('distinguishes an explicit denial from an invalid response', async () => {
+    const messages: any[] = [];
+    const host = new StdioApproval(event => messages.push(event));
+    const denied = host.request('file_write', {}, 'first');
+    const invalid = host.request('file_write', {}, 'second');
+    host.receive(response(messages[0].request_id, { behavior: 'deny', toolUseID: 'first' }));
+    host.receive(response(messages[1].request_id, { behavior: 'deny', toolUseID: 'first' }));
+    await expect(denied).resolves.toMatchObject({ permission: 'deny', explicitDenial: true });
+    await expect(invalid).resolves.not.toHaveProperty('explicitDenial');
+  });
+
   it('cancels pending requests and ignores replies after interruption or EOF', async () => {
     const messages: any[] = [];
     const host = new StdioApproval(event => messages.push(event));
@@ -40,9 +51,9 @@ describe('stdio tool approval', () => {
   it('expires an unanswered request', async () => {
     const messages: any[] = [];
     const host = new StdioApproval(event => messages.push(event), 5);
-    await expect(host.request('file_write', {}, 'call-1')).resolves.toMatchObject({
-      permission: 'deny', reason: 'Permission request expired.',
-    });
+    const expired = await host.request('file_write', {}, 'call-1');
+    expect(expired).toMatchObject({ permission: 'deny', reason: 'Permission request expired.' });
+    expect(expired).not.toHaveProperty('explicitDenial');
     expect(messages[1]).toEqual({ type: 'control_cancel_request', request_id: messages[0].request_id });
   });
 });
