@@ -286,37 +286,6 @@
         "#e65200": 1
       }
     },
-    "packages/ui/src/components/chat/ActiveContext.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-blue-500": 1,
-        "bg-emerald-500": 3,
-        "bg-orange-500": 2,
-        "bg-purple-500": 1,
-        "bg-sky-500": 1,
-        "bg-slate-300": 1,
-        "bg-slate-500": 1,
-        "border-emerald-100": 1,
-        "border-orange-100": 1,
-        "from-emerald-400": 1,
-        "text-blue-400": 1,
-        "text-blue-500": 1,
-        "text-blue-600": 1,
-        "text-emerald-400": 4,
-        "text-emerald-600": 4,
-        "text-orange-400": 2,
-        "text-orange-500": 1,
-        "text-orange-600": 2,
-        "text-purple-400": 1,
-        "text-purple-600": 1,
-        "text-sky-400": 1,
-        "text-sky-600": 1,
-        "text-slate-400": 1,
-        "text-slate-600": 1,
-        "to-emerald-500": 1
-      }
-    },
     "packages/ui/src/components/chat/ChatInput.tsx": {
       "disposition": "approved-warning",
       "reason": "Approved orange warning icon for bypassPermissions; no other mode uses this color.",
@@ -325,29 +294,11 @@
       }
     },
     "packages/ui/src/components/chat/IntegrationsPanel.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
+      "disposition": "brand",
+      "reason": "Existing third-party GitLab/Jenkins icon backgrounds; status dots migrated.",
       "literals": {
         "#0e1529": 1,
-        "#1c1b1b": 2,
-        "bg-emerald-500": 1,
-        "bg-red-500": 1
-      }
-    },
-    "packages/ui/src/components/chat/MarkdownConfig.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#1e1e1e": 1,
-        "bg-neutral-100": 1,
-        "bg-neutral-200": 1,
-        "bg-neutral-300": 3,
-        "text-emerald-700": 2,
-        "text-slate-300": 1,
-        "text-slate-600": 4,
-        "text-slate-700": 1,
-        "text-slate-800": 1,
-        "text-slate-900": 2
+        "#1c1b1b": 2
       }
     },
     "packages/ui/src/components/ChatSession.tsx": {
@@ -355,55 +306,6 @@
       "reason": "Existing dark code artifact preview surface; separate syntax/display domain.",
       "literals": {
         "#0d0d0d": 1
-      }
-    },
-    "packages/ui/src/components/CodeBlock.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-slate-200": 1,
-        "bg-slate-50": 2,
-        "border-slate-100": 1,
-        "border-slate-200": 1,
-        "text-emerald-500": 2,
-        "text-rose-500": 1,
-        "text-slate-300": 1,
-        "text-slate-400": 2,
-        "text-slate-500": 1,
-        "text-slate-600": 1,
-        "text-slate-700": 1
-      }
-    },
-    "packages/ui/src/components/CodeProjection.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-amber-500": 2,
-        "bg-amber-600": 1,
-        "bg-emerald-500": 2,
-        "bg-emerald-600": 1,
-        "bg-sky-500": 1,
-        "text-emerald-600": 1,
-        "text-rose-600": 1
-      }
-    },
-    "packages/ui/src/components/CommandMenu.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-blue-50": 2,
-        "bg-slate-100": 3,
-        "bg-slate-50": 2,
-        "border-blue-200": 1,
-        "border-slate-100": 3,
-        "border-slate-200": 4,
-        "text-blue-500": 1,
-        "text-blue-600": 1,
-        "text-blue-700": 1,
-        "text-slate-200": 1,
-        "text-slate-400": 11,
-        "text-slate-500": 2,
-        "text-slate-600": 2
       }
     },
     "packages/ui/src/components/Dashboard.tsx": {
@@ -644,42 +546,6 @@
         "text-sky-500": 1
       }
     },
-    "packages/ui/src/components/SkillSandbox.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#d44f0e": 2,
-        "#f6f3f2": 1,
-        "bg-blue-50": 1,
-        "bg-emerald-50": 1,
-        "bg-red-50": 1,
-        "border-blue-200": 1,
-        "border-emerald-200": 1,
-        "text-blue-700": 1,
-        "text-cyan-400": 2,
-        "text-emerald-300": 1,
-        "text-emerald-700": 1,
-        "text-red-400": 1,
-        "text-red-500": 1,
-        "text-red-700": 1,
-        "text-slate-50": 1,
-        "text-yellow-400": 2
-      }
-    },
-    "packages/ui/src/components/StatsCard.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-slate-50": 1,
-        "border-slate-100": 1,
-        "border-slate-200": 1,
-        "text-emerald-500": 1,
-        "text-rose-500": 1,
-        "text-slate-400": 2,
-        "text-slate-500": 1,
-        "text-slate-800": 1
-      }
-    },
     "packages/ui/src/components/TaskPlan.tsx": {
       "disposition": "legacy-debt",
       "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
@@ -750,27 +616,6 @@
         "text-amber-500": 1,
         "text-indigo-500": 1,
         "to-orange-500": 1
-      }
-    },
-    "packages/ui/src/components/WorkProjection.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-amber-500": 1,
-        "bg-emerald-100": 1,
-        "bg-emerald-500": 2,
-        "bg-emerald-600": 1,
-        "bg-rose-100": 1,
-        "bg-rose-500": 1,
-        "bg-rose-600": 1,
-        "bg-sky-100": 1,
-        "bg-sky-500": 2,
-        "bg-sky-600": 1,
-        "bg-slate-200": 1,
-        "text-emerald-700": 1,
-        "text-rose-700": 1,
-        "text-sky-700": 1,
-        "text-slate-700": 1
       }
     },
     "packages/ui/src/components/ZenTaoTaskCard.tsx": {

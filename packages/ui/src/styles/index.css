@@ -61,6 +61,24 @@
   --color-status-danger: var(--status-danger);
   --color-status-danger-tint: var(--color-red-500);
   --color-thinking-active: var(--thinking-active);
+  --color-category-legal: var(--category-legal);
+  --color-category-legal-tint: var(--color-purple-500);
+  --color-category-operations: var(--category-operations);
+  --color-category-operations-tint: var(--color-sky-500);
+  --color-category-hr: var(--category-hr);
+  --color-category-hr-tint: var(--color-orange-500);
+  --color-status-success-action: #047857;
+  --color-status-warning-action: #b45309;
+  --color-status-info-action: #0369a1;
+  --color-status-danger-action: #be123c;
+  --color-code-surface: #1e1e1e;
+  --color-code-foreground: #cbd5e1;
+  --color-terminal-surface: #171716;
+  --color-terminal-foreground: #f6f3f2;
+  --color-terminal-error: #f87171;
+  --color-terminal-success: #6ee7b7;
+  --color-terminal-syntax-string: #facc15;
+  --color-terminal-syntax-keyword: #22d3ee;
   --color-brand-action: #cc4900;
   --color-brand-action-hover: #a33800;
   --color-brand-gradient-start: #a33800;
@@ -144,6 +162,9 @@
     --status-info: var(--color-blue-700);
     --status-danger: var(--color-red-700);
     --thinking-active: #a33800;
+    --category-legal: var(--color-purple-600);
+    --category-operations: var(--color-sky-600);
+    --category-hr: var(--color-orange-600);
 
     --radius: 0.5rem;          /* 8px default */
     --sidebar: 22 17% 96%;     /* #F6F3F2 */
@@ -183,6 +204,9 @@
     --status-info: var(--color-blue-400);
     --status-danger: var(--color-red-400);
     --thinking-active: var(--color-orange-400);
+    --category-legal: var(--color-purple-400);
+    --category-operations: var(--color-sky-400);
+    --category-hr: var(--color-orange-400);
 
     --sidebar: 60 2% 9%;          /* #171716 */
   }

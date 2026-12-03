@@ -35,10 +35,10 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 const STATUS_STYLE: Record<string, string> = {
-  todo: "bg-slate-200 text-slate-700",
-  in_progress: "bg-sky-100 text-sky-700",
-  done: "bg-emerald-100 text-emerald-700",
-  blocked: "bg-rose-100 text-rose-700",
+  todo: "bg-muted text-muted-foreground",
+  in_progress: "bg-status-info-tint/10 text-status-info",
+  done: "bg-status-success-tint/10 text-status-success",
+  blocked: "bg-status-danger-tint/10 text-status-danger",
 };
 
 /**
@@ -202,13 +202,13 @@ export function WorkProjection({ token }: { token: string | null }) {
 
             {overview && (
               <div className="grid grid-cols-3 gap-3">
-                {statCard("项目", overview.projectCount ?? 0, "bg-sky-500")}
+                {statCard("项目", overview.projectCount ?? 0, "bg-status-info-tint")}
                 {statCard(
                   "进行中任务",
                   overview.inFlightTasks ?? 0,
-                  "bg-amber-500",
+                  "bg-status-warning-tint",
                 )}
-                {statCard("我的任务", overview.myTasks ?? 0, "bg-emerald-500")}
+                {statCard("我的任务", overview.myTasks ?? 0, "bg-status-success-tint")}
               </div>
             )}
 
@@ -267,7 +267,7 @@ export function WorkProjection({ token }: { token: string | null }) {
                                   onClick={() =>
                                     moveTask(task.id, "in_progress")
                                   }
-                                  className="rounded-md bg-sky-600 px-2 py-1 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                                  className="rounded-md bg-status-info-action px-2 py-1 text-xs font-medium text-white hover:bg-status-info-action/90 disabled:opacity-50"
                                 >
                                   开始
                                 </button>
@@ -276,7 +276,7 @@ export function WorkProjection({ token }: { token: string | null }) {
                                 type="button"
                                 disabled={busy}
                                 onClick={() => moveTask(task.id, "done")}
-                                className="rounded-md bg-emerald-600 px-2 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                                className="rounded-md bg-status-success-action px-2 py-1 text-xs font-medium text-white hover:bg-status-success-action/90 disabled:opacity-50"
                               >
                                 完成
                               </button>
@@ -285,7 +285,7 @@ export function WorkProjection({ token }: { token: string | null }) {
                                   type="button"
                                   disabled={busy}
                                   onClick={() => moveTask(task.id, "blocked")}
-                                  className="rounded-md bg-rose-600 px-2 py-1 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+                                  className="rounded-md bg-status-danger-action px-2 py-1 text-xs font-medium text-white hover:bg-status-danger-action/90 disabled:opacity-50"
                                 >
                                   阻塞
                                 </button>

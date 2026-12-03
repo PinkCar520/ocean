@@ -47,7 +47,7 @@ export function IntegrationsPanel({ t }: { t: any }) {
                   </div>
                   <div className={cn(
                     "w-2 h-2 rounded-full",
-                    mcp.status === 'online' ? "bg-emerald-500" : "bg-red-500"
+                    mcp.status === 'online' ? "bg-status-success-tint" : "bg-status-danger-tint"
                   )}></div>
                 </div>
               );

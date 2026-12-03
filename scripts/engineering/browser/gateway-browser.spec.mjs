@@ -89,9 +89,16 @@ async function additionalScenarios(page, host, port, errors) {
           probe.remove();
           return resolved;
         };
-        return { actual: color('var(--tw-gradient-from)'), expected: color('hsl(var(--background))') };
+        // Tailwind registers gradient stops with inherits:false. Read the
+        // computed values on the composer itself, not on a child probe.
+        const style = getComputedStyle(element);
+        const from = style.getPropertyValue('--tw-gradient-from').trim();
+        const via = style.getPropertyValue('--tw-gradient-via').trim();
+        return { actual: color(from), via: color(via), expected: color('hsl(var(--background))'), image: style.backgroundImage };
       });
+      expect(palette.image).toContain('gradient(');
       expect(palette.actual).toBe(palette.expected);
+      expect(palette.via).toBe(palette.expected);
       colors.push(palette.actual);
     }
     expect(colors[0]).not.toBe(colors[1]);

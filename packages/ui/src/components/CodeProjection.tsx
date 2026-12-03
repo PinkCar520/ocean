@@ -110,9 +110,9 @@ export function CodeProjection({ token }: { token: string | null }) {
 
         {overview && (
           <div className="grid grid-cols-3 gap-3">
-            {statCard('仓库', overview.repoCount ?? 0, 'bg-sky-500')}
-            {statCard('待审 Diff', overview.openDiffs ?? 0, 'bg-amber-500')}
-            {statCard('我的待审', overview.myPending ?? 0, 'bg-emerald-500')}
+            {statCard('仓库', overview.repoCount ?? 0, 'bg-status-info-tint')}
+            {statCard('待审 Diff', overview.openDiffs ?? 0, 'bg-status-warning-tint')}
+            {statCard('我的待审', overview.myPending ?? 0, 'bg-status-success-tint')}
           </div>
         )}
 
@@ -135,7 +135,7 @@ export function CodeProjection({ token }: { token: string | null }) {
                       <div className="mt-1.5 space-y-1">
                         {term.commands.map((cmd) => (
                           <div key={cmd.id} className="flex items-center gap-2 font-mono text-xs">
-                            <span className={cmd.exitCode === 0 ? 'text-emerald-600' : 'text-rose-600'}>
+                            <span className={cmd.exitCode === 0 ? 'text-status-success' : 'text-status-danger'}>
                               {cmd.exitCode === 0 ? '$' : '✗'}
                             </span>
                             <span className="truncate text-foreground">{cmd.input}</span>
@@ -185,7 +185,7 @@ export function CodeProjection({ token }: { token: string | null }) {
                           type="button"
                           disabled={deciding === diff.id}
                           onClick={() => decide(diff.id, 'approved')}
-                          className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                          className="rounded-md bg-status-success-action px-2.5 py-1 text-xs font-medium text-white hover:bg-status-success-action/90 disabled:opacity-50"
                         >
                           通过
                         </button>
@@ -193,7 +193,7 @@ export function CodeProjection({ token }: { token: string | null }) {
                           type="button"
                           disabled={deciding === diff.id}
                           onClick={() => decide(diff.id, 'changes_requested')}
-                          className="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-50"
+                          className="rounded-md bg-status-warning-action px-2.5 py-1 text-xs font-medium text-white hover:bg-status-warning-action/90 disabled:opacity-50"
                         >
                           需修改
                         </button>

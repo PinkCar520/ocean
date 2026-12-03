@@ -135,21 +135,21 @@ export function SkillSandbox({ activeSkill }: { activeSkill: any }) {
     // Highlight <injected_skills> and </injected_skills> in yellow
     safeHtml = safeHtml.replace(
       /(&lt;injected_skills&gt;)/g,
-      '<span class="text-yellow-400 font-bold">$1</span>'
+      '<span class="text-terminal-syntax-string font-bold">$1</span>'
     );
     safeHtml = safeHtml.replace(
       /(&lt;\/injected_skills&gt;)/g,
-      '<span class="text-yellow-400 font-bold">$1</span>'
+      '<span class="text-terminal-syntax-string font-bold">$1</span>'
     );
 
     // Highlight <skill name="..."> in cyan/blue
     safeHtml = safeHtml.replace(
       /(&lt;skill name="[^"]+"&gt;)/g,
-      '<span class="text-cyan-400 font-bold">$1</span>'
+      '<span class="text-terminal-syntax-keyword font-bold">$1</span>'
     );
     safeHtml = safeHtml.replace(
       /(&lt;\/skill&gt;)/g,
-      '<span class="text-cyan-400 font-bold">$1</span>'
+      '<span class="text-terminal-syntax-keyword font-bold">$1</span>'
     );
 
     return <div dangerouslySetInnerHTML={{ __html: safeHtml }} />;
@@ -216,7 +216,7 @@ export function SkillSandbox({ activeSkill }: { activeSkill: any }) {
               id="sandbox-vars-toggle"
               type="button"
               onClick={() => setIsVarsExpanded(!isVarsExpanded)}
-              className="text-xs font-bold text-primary hover:text-[#d44f0e] flex items-center gap-1 transition-colors"
+              className="text-xs font-bold text-primary hover:text-brand-primary-hover flex items-center gap-1 transition-colors"
             >
               {isVarsExpanded ? 'Collapse' : 'Expand'}
               {isVarsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -270,7 +270,7 @@ export function SkillSandbox({ activeSkill }: { activeSkill: any }) {
                   <button
                     type="button"
                     onClick={() => removeManualVar(index)}
-                    className="text-red-500 hover:text-red-700 p-2 hover:bg-red-50 rounded-lg transition-colors shrink-0"
+                    className="text-status-danger hover:text-status-danger p-2 hover:bg-status-danger-tint/10 rounded-lg transition-colors shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -280,7 +280,7 @@ export function SkillSandbox({ activeSkill }: { activeSkill: any }) {
               <button
                 type="button"
                 onClick={addManualVar}
-                className="mt-1 self-start flex items-center gap-1 text-xs font-bold text-primary hover:text-[#d44f0e] transition-colors"
+                className="mt-1 self-start flex items-center gap-1 text-xs font-bold text-primary hover:text-brand-primary-hover transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Variable
@@ -305,8 +305,8 @@ export function SkillSandbox({ activeSkill }: { activeSkill: any }) {
                     skill.match_type === 'forced'
                       ? "bg-primary/10 border-primary/30 text-primary"
                       : skill.match_type === 'explicit'
-                      ? "bg-blue-50 border-blue-200 text-blue-700"
-                      : "bg-emerald-50 border-emerald-200 text-emerald-700"
+                      ? "bg-status-info-tint/10 border-status-info-tint/20 text-status-info"
+                      : "bg-status-success-tint/10 border-status-success-tint/20 text-status-success"
                   )}
                 >
                   <span>{skill.name || skill.id}</span>
@@ -351,9 +351,9 @@ export function SkillSandbox({ activeSkill }: { activeSkill: any }) {
             )}
           </div>
 
-          <div className="flex-1 bg-black/20 rounded-xl flex flex-col overflow-hidden border border-border text-slate-50 font-mono text-xs min-h-[260px]">
+          <div className="flex-1 bg-terminal-surface rounded-xl flex flex-col overflow-hidden border border-border text-terminal-foreground font-mono text-xs min-h-[260px]">
             {error && (
-              <div className="p-4 text-red-400 flex items-start gap-2 overflow-y-auto">
+              <div className="p-4 text-terminal-error flex items-start gap-2 overflow-y-auto">
                 <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span className="break-all">{error}</span>
               </div>
@@ -376,11 +376,11 @@ export function SkillSandbox({ activeSkill }: { activeSkill: any }) {
               <div className="flex-1 flex flex-col h-full overflow-hidden">
                 <div className="flex-1 p-4 overflow-y-auto whitespace-pre-wrap select-text selection:bg-primary/30 selection:text-white">
                   {activeTab === 'response' ? (
-                    <div className="font-sans text-sm leading-relaxed text-[#F6F3F2]">
+                    <div className="font-sans text-sm leading-relaxed text-terminal-foreground">
                       {result.response_text}
                     </div>
                   ) : (
-                    <div className="text-emerald-300 text-xs">
+                    <div className="text-terminal-success text-xs">
                       {highlightPromptTags(result.raw_prompt)}
                     </div>
                   )}

@@ -17,14 +17,14 @@ export const CopyCodeButton = React.memo(({ code }: { code: string }) => {
   return (
     <button
       onClick={handleCopy}
-      className="flex items-center gap-1.5 px-3 py-1 rounded-lg transition-all duration-200 hover:bg-neutral-200 text-slate-600 hover:text-slate-900"
+      className="flex items-center gap-1.5 px-3 py-1 rounded-lg transition-all duration-200 hover:bg-muted text-muted-foreground hover:text-foreground"
     >
       {copied ? (
         <>
-          <svg className="w-3.5 h-3.5 text-emerald-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+          <svg className="w-3.5 h-3.5 text-status-success" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
           </svg>
-          <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-tight">Copied</span>
+          <span className="text-[10px] font-bold text-status-success uppercase tracking-tight">Copied</span>
         </>
       ) : (
         <>
@@ -66,20 +66,20 @@ export const CodeBlock = React.memo(({ language, value, onExtract, minimal = fal
   return (
     <div className={cn(
       "relative group font-mono selection:bg-primary/30 not-prose",
-      minimal ? "h-full w-full" : "my-6 rounded-[16px] overflow-hidden border border-border/50 bg-neutral-100"
+      minimal ? "h-full w-full" : "my-6 rounded-[16px] overflow-hidden border border-border/50 bg-muted"
     )}>
       {!minimal && (
         <div data-conversation-ignore className="flex items-center justify-between px-4 py-2.5">
           <div className="flex items-center gap-3">
-            <div className="p-1 rounded bg-neutral-300/50 text-slate-600">
+            <div className="p-1 rounded bg-muted-foreground/10 text-muted-foreground">
               <Code2 className="w-3.5 h-3.5" />
             </div>
             <div className="flex items-center gap-2 overflow-hidden">
-              <span className="text-[13px] font-semibold text-slate-700 select-none shrink-0 tracking-wide">
+              <span className="text-[13px] font-semibold text-foreground select-none shrink-0 tracking-wide">
                 {filename || (language === 'text' ? 'snippet' : language || 'code')}
               </span>
               {filename && language && (
-                <span className="text-[11px] font-medium text-slate-600 lowercase bg-neutral-300/50 px-1.5 py-0.5 rounded">
+                <span className="text-[11px] font-medium text-muted-foreground lowercase bg-muted-foreground/10 px-1.5 py-0.5 rounded">
                   {language}
                 </span>
               )}
@@ -89,7 +89,7 @@ export const CodeBlock = React.memo(({ language, value, onExtract, minimal = fal
             {onExtract && (
               <button
                 onClick={() => onExtract({ title: filename || 'Code snippet', content: displayCode, language: language || 'text' })}
-                className="p-1.5 rounded-lg transition-all duration-200 hover:bg-neutral-300 text-slate-600 hover:text-slate-900"
+                className="p-1.5 rounded-lg transition-all duration-200 hover:bg-muted text-muted-foreground hover:text-foreground"
                 title="Open in sidebar"
               >
                 <Maximize2 className="w-4 h-4" />
@@ -103,7 +103,7 @@ export const CodeBlock = React.memo(({ language, value, onExtract, minimal = fal
       {/* Shiki Render Output */}
       <div className={cn(
         "shiki-container",
-        minimal ? "bg-[#1E1E1E]" : "min-h-[60px]"
+        minimal ? "bg-code-surface" : "min-h-[60px]"
       )}>
         {shikiHtml ? (
           <div 
@@ -113,7 +113,7 @@ export const CodeBlock = React.memo(({ language, value, onExtract, minimal = fal
         ) : (
           <pre className={cn(
             "p-6 text-[13.5px] leading-relaxed whitespace-pre font-mono",
-            minimal ? "text-slate-300" : "text-slate-800"
+            minimal ? "text-code-foreground" : "text-foreground"
           )}>
             {displayCode}
           </pre>
