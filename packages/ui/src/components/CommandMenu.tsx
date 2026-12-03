@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/utils';
+import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 
 interface CommandMenuProps {
   onSelectTab: (id: string) => void;
@@ -61,13 +62,10 @@ export function CommandMenu({ onSelectTab, onOpenSettings, onNewChat }: CommandM
       </button>
 
       {/* 命令菜单浮层 */}
-      <Command.Dialog 
-        open={open} 
-        onOpenChange={setOpen} 
-        label="Global Command Menu"
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/20 backdrop-blur-sm"
-      >
-        <div className="w-full max-w-[640px] bg-card rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in duration-200">
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-[calc(100%_-_2rem)] sm:max-w-[640px] p-0 gap-0 overflow-hidden" showCloseButton={false} aria-describedby={undefined}>
+          <DialogTitle className="sr-only">Global Command Menu</DialogTitle>
+          <Command label="Global Command Menu">
           <div className="flex items-center border-b border-slate-100 px-4">
             <Search className="w-4 h-4 text-slate-400 shrink-0" />
             <Command.Input 
@@ -136,8 +134,9 @@ export function CommandMenu({ onSelectTab, onOpenSettings, onNewChat }: CommandM
               <kbd className="px-1.5 py-0.5 bg-card border border-slate-200 rounded text-[9px]">ESC</kbd> 关闭
             </div>
           </div>
-        </div>
-      </Command.Dialog>
+          </Command>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

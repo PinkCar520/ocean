@@ -1,4 +1,30 @@
 {
+  "ui_management": {
+    "delete_project": "Delete project",
+    "delete_project_desc": "Delete \"{{name}}\"? This cannot be undone.",
+    "delete_document": "Delete document",
+    "delete_document_desc": "Delete \"{{name}}\"? This cannot be undone.",
+    "delete_mcp": "Delete MCP server",
+    "delete_mcp_desc": "Delete \"{{name}}\"? This cannot be undone.",
+    "delete_failed": "Deletion failed. Please try again.",
+    "create_failed": "Project creation failed. Please try again.",
+    "local_picker_failed": "Unable to open the folder picker. Ensure the Ocean local assistant is running and signed in.",
+    "local_path_required": "Select a local project folder.",
+    "local_folder": "Local workspace folder",
+    "choose_folder": "Choose a folder...",
+    "browse": "Browse",
+    "local_hint": "Use a local workspace folder as the project directory.",
+    "cloud_hint": "Create a cloud collaboration project.",
+    "mcp_empty": "No MCP servers configured",
+    "mcp_empty_hint": "Add a server to get started.",
+    "project_categories": {
+      "Finance": "Finance & Audit",
+      "HR": "HR & Recruiting",
+      "Legal": "Legal & Compliance",
+      "Engineering": "Engineering",
+      "Operations": "Operations"
+    }
+  },
   "nav": {
     "dashboard": "Workflow",
     "chat": "Chats",

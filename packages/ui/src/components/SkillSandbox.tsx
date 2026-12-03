@@ -19,6 +19,8 @@ import {
   Info
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { Input } from './ui/input';
+import { Textarea } from './ui/textarea';
 
 // Helper to extract variables wrapped in {{...}}
 const extractVariables = (text: string) => {
@@ -169,12 +171,12 @@ export function SkillSandbox({ activeSkill }: { activeSkill: any }) {
         <div className="flex flex-col gap-2">
           <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Test Message</label>
           <div className="relative">
-            <textarea
+            <Textarea
               id="sandbox-test-message"
               value={message}
               onChange={e => setMessage(e.target.value)}
               placeholder="e.g. 帮我分析这个报错... (Press ⌘+Enter to Run)"
-              className="w-full border border-border rounded-xl p-3 pb-12 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[100px] resize-none"
+              className="border-border rounded-xl p-3 pb-12 text-sm min-h-[100px] resize-none"
               onKeyDown={e => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                   handleTest();
@@ -237,13 +239,13 @@ export function SkillSandbox({ activeSkill }: { activeSkill: any }) {
                     <span className="text-[11px] font-mono font-bold text-foreground bg-muted px-1.5 py-0.5 rounded">{key}</span>
                     <span className="text-[9px] text-muted-foreground/80 font-sans font-bold uppercase tracking-wider">Detected</span>
                   </div>
-                  <input
+                  <Input
                     type="text"
                     id={`sandbox-var-${key}`}
                     value={variables[key] || ''}
                     onChange={(e) => handleVariableChange(key, e.target.value)}
                     placeholder={`Value for {{${key}}}`}
-                    className="w-full border border-border rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary bg-card transition-all text-foreground"
+                    className="border-border h-9 text-xs"
                   />
                 </div>
               ))}
@@ -251,19 +253,19 @@ export function SkillSandbox({ activeSkill }: { activeSkill: any }) {
               {/* Manual Variables */}
               {manualVars.map((v, index) => (
                 <div key={index} className="flex items-center gap-2">
-                  <input
+                  <Input
                     type="text"
                     value={v.key}
                     onChange={(e) => handleManualVarChange(index, 'key', e.target.value)}
                     placeholder="Key"
-                    className="w-[100px] border border-border rounded-lg px-2.5 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary bg-card transition-all text-foreground"
+                    className="w-[100px] shrink-0 border-border px-2.5 text-xs font-mono"
                   />
-                  <input
+                  <Input
                     type="text"
                     value={v.value}
                     onChange={(e) => handleManualVarChange(index, 'value', e.target.value)}
                     placeholder="Value"
-                    className="flex-1 border border-border rounded-lg px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary bg-card transition-all text-foreground"
+                    className="flex-1 min-w-0 border-border px-2.5 text-xs"
                   />
                   <button
                     type="button"

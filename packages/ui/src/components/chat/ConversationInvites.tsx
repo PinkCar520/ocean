@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronDown, Globe, Link, Lock, UserMinus, UserRound } from 'lucide-react';
+import { Globe, Link, Lock, UserMinus, UserRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api, type ApiError } from '../../lib/api-client';
 import { CHAT_OVERLAY_ROW } from '../ui/overlay-styles';
+import { Input } from '../ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 
 export type ShareOwner = { name?: string | null; email?: string | null; avatar?: string | null };
 
@@ -147,6 +149,7 @@ export function ConversationInvites({ sessionId, leafId, getLink, owner }: {
     }
   }
 
+  const [selectContainer, setSelectContainer] = useState<HTMLDivElement | null>(null);
   const publicAccessSelected = Boolean(publicShareId || confirmPublic);
   const shareActionClass = 'inline-flex items-center gap-1.5 min-h-8 rounded-lg px-3 py-1 text-xs font-medium leading-5 disabled:opacity-50';
   const iconButton = `${CHAT_OVERLAY_ROW} grid size-8 shrink-0 place-items-center text-muted-foreground hover:text-foreground disabled:opacity-50`;
@@ -155,7 +158,7 @@ export function ConversationInvites({ sessionId, leafId, getLink, owner }: {
       if (event.key !== 'Escape') event.stopPropagation();
     }}>
       <form onSubmit={invite} className="flex items-center gap-2">
-        <input
+        <Input
           type="text"
           aria-label={t('chat.header.inviteIdentity')}
           placeholder={t('chat.header.inviteIdentity')}
@@ -169,7 +172,7 @@ export function ConversationInvites({ sessionId, leafId, getLink, owner }: {
             setError('');
             setNotice('');
           }}
-          className="min-w-0 flex-1 min-h-8 rounded-lg border-0 bg-muted/60 px-3 py-1 text-sm leading-5 focus-visible:outline-1 focus-visible:outline-primary"
+          className="min-w-0 flex-1 h-8 rounded-lg border-0 bg-muted/60 px-3 py-1 text-sm leading-5"
         />
         <button type="submit" disabled={!identifier.trim() || !leafId || busy || !invitations} className={`${shareActionClass} shrink-0 bg-primary text-primary-foreground transition-[filter] enabled:hover:brightness-90`}>
           {t('chat.header.invite')}
@@ -234,24 +237,22 @@ export function ConversationInvites({ sessionId, leafId, getLink, owner }: {
           <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted/60 text-muted-foreground">
             {publicAccessSelected ? <Globe size={15} /> : <Lock size={15} />}
           </span>
-          <div className="relative min-w-0 flex-1">
-            <select
-              id={`share-access-${sessionId}`}
-              value={publicAccessSelected ? 'public' : 'invited'}
-              disabled={busy || !invitations}
-              className={`${CHAT_OVERLAY_ROW} h-9 w-full appearance-none border-0 bg-transparent pl-3 pr-9 text-sm outline-none focus-visible:ring-1 focus-visible:ring-primary`}
-              onChange={event => {
-                setError('');
-                setNotice('');
-                if (event.target.value === 'public') setConfirmPublic(true);
-                else if (publicShareId) void saveGeneralAccess(false);
-                else setConfirmPublic(false);
-              }}
-            >
-              <option value="invited">{t('chat.header.invitedOnly')}</option>
-              <option value="public" disabled={!leafId && !publicShareId}>{t('chat.header.anyoneWithLink')}</option>
-            </select>
-            <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <div ref={setSelectContainer} className="relative min-w-0 flex-1">
+            <Select value={publicAccessSelected ? 'public' : 'invited'} disabled={busy || !invitations} onValueChange={value => {
+              setError('');
+              setNotice('');
+              if (value === 'public') setConfirmPublic(true);
+              else if (publicShareId) void saveGeneralAccess(false);
+              else setConfirmPublic(false);
+            }}>
+              <SelectTrigger id={`share-access-${sessionId}`} className={`${CHAT_OVERLAY_ROW} h-9 border-0 bg-transparent text-sm font-normal`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent portalContainer={selectContainer} align="start">
+                <SelectItem value="invited">{t('chat.header.invitedOnly')}</SelectItem>
+                <SelectItem value="public" disabled={!leafId && !publicShareId}>{t('chat.header.anyoneWithLink')}</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
         {confirmPublic && (

@@ -1,13 +1,18 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   FolderRoot, Search, ArrowUpDown, Plus,
-  Sparkles, X, Loader2, ArrowRight, Trash2, Database, Clock
+  Loader2, ArrowRight, Trash2, Database, Clock
 } from 'lucide-react';
 import { cn } from '../lib/utils';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { api } from '../lib/api-client';
 import { useWorkspace } from '../contexts/WorkspaceContext';
+import { Dialog, DialogContent, DialogTitle, DialogHeader, DialogFooter } from './ui/dialog';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
+import { AsyncConfirmDialog } from './ui/async-confirm-dialog';
 
 export function Projects({
   initialProjects,
@@ -35,6 +40,15 @@ export function Projects({
   const [creationMode, setCreationMode] = useState<'CLOUD' | 'LOCAL'>('CLOUD');
   const [newProject, setNewProject] = useState({ name: '', category: 'Engineering', description: '' });
   const [isCreating, setIsCreating] = useState(false);
+  const [creationError, setCreationError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  const openCreate = (mode: 'CLOUD' | 'LOCAL') => {
+    setCreationError(null);
+    if (mode !== creationMode) setNewProject(previous => ({ ...previous, description: '' }));
+    setCreationMode(mode);
+    setIsModalOpen(true);
+  };
+  const changeCreateOpen = (open: boolean) => { if (!isCreating && !isPickingPath) { setIsModalOpen(open); if (!open) setCreationError(null); } };
 
   const fetchProjects = useCallback(async () => {
     setIsLoading(true);
@@ -58,17 +72,18 @@ export function Projects({
   const [isPickingPath, setIsPickingPath] = useState(false);
 
   const handlePickLocalPath = async () => {
+    setCreationError(null);
     setIsPickingPath(true);
     try {
       // 发起 RPC 请求，要求本地助手打开文件夹选择器
       const res = await api.post<any>('/api/user/node/open-folder-picker');
       if (res.success && res.path) {
-        setNewProject({ ...newProject, description: `${newProject.description} (path:${res.path})` });
+        setNewProject(previous => ({ ...previous, description: `(path:${res.path})` }));
       }
     } catch (err) {
       console.error('Failed to trigger local picker:', err);
       // 如果助手未连接，给出友好提示
-      alert('无法调起本地助手。请确保 Ocean 本地助手（Daemon）已启动并处于登录状态。');
+      setCreationError(t('ui_management.local_picker_failed', 'Unable to open the folder picker. Ensure the Ocean local assistant is running and signed in.'));
     } finally {
       setIsPickingPath(false);
     }
@@ -77,13 +92,15 @@ export function Projects({
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isCreating || isPickingPath) return;
+    setCreationError(null);
     setIsCreating(true);
     try {
       let finalDescription = newProject.description || '';
 
       // 如果是本地模式，且未选择路径，则报错
       if (creationMode === 'LOCAL' && !finalDescription.includes('(path:')) {
-         alert('请选择本地项目路径！');
+         setCreationError(t('ui_management.local_path_required', 'Select a local project folder.'));
          setIsCreating(false);
          return;
       }
@@ -106,10 +123,12 @@ export function Projects({
         setIsModalOpen(false);
         setNewProject({ name: '', category: 'Engineering', description: '' });
         await fetchProjects();
+      } else {
+        setCreationError(t('ui_management.create_failed', 'Project creation failed. Please try again.'));
       }
     } catch (err) {
       console.error('Failed to create project:', err);
-      alert('创建项目失败，请检查网络或本地助手连接。');
+      setCreationError(t('ui_management.create_failed', 'Project creation failed. Please try again.'));
     } finally {
       setIsCreating(false);
     }
@@ -159,14 +178,14 @@ export function Projects({
             {/* Create Dropdown or Buttons */}
             <div className="flex items-center gap-2">
               <button
-                onClick={() => { setCreationMode('CLOUD'); setIsModalOpen(true); }}
+                onClick={() => openCreate('CLOUD')}
                 className="bg-foreground text-background px-3 py-1.5 rounded-lg text-sm font-medium flex items-center gap-2 hover:bg-foreground/90 transition-all shadow-sm"
               >
                 <Plus className="w-4 h-4" />
                 {t('projects.new_cloud', 'New Cloud Project')}
               </button>
               <button
-                onClick={() => { setCreationMode('LOCAL'); setIsModalOpen(true); }}
+                onClick={() => openCreate('LOCAL')}
                 className="bg-transparent border border-border/60 text-foreground px-3 py-1.5 rounded-lg text-sm font-medium flex items-center gap-2 hover:bg-muted/50 transition-all"
               >
                 <FolderRoot className="w-4 h-4 text-muted-foreground" />
@@ -193,7 +212,7 @@ export function Projects({
                 {t('projects.empty_desc', 'Get started by creating a new cloud project or importing an existing local one.')}
               </p>
               <button
-                onClick={() => setIsModalOpen(true)}
+                onClick={() => openCreate('CLOUD')}
                 className="bg-foreground text-background px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 hover:bg-foreground/90 transition-all shadow-sm"
               >
                 <Plus className="w-4 h-4" />
@@ -210,19 +229,8 @@ export function Projects({
                 {/* Delete Button Overlay */}
                 <div className="absolute top-3 right-3 z-20 opacity-0 group-hover:opacity-100 transition-opacity">
                   <button 
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      if (confirm(`确定要删除项目 "${project.name}" 吗？此操作不可恢复。`)) {
-                        try {
-                          if (projectActions) await projectActions.delete(project.id);
-                          else await api.delete(`/api/knowledge-projects/${project.id}`);
-                          await fetchProjects();
-                        } catch (err) {
-                          console.error('Delete failed:', err);
-                          alert('删除失败');
-                        }
-                      }
-                    }}
+                    onClick={e => { e.stopPropagation(); setDeleteTarget({ id: project.id, name: project.name }); }}
+                    aria-label={t('common.delete', 'Delete') + ' ' + project.name}
                     className="bg-background/80 backdrop-blur-md text-muted-foreground p-1.5 rounded-md border border-border/50 hover:bg-red-500 hover:text-white hover:border-red-500 shadow-sm transition-all"
                     title="删除项目"
                   >
@@ -287,109 +295,67 @@ export function Projects({
 
       </div>
 
-      {/* New Project Modal */}
-      <AnimatePresence>
-        {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsModalOpen(false)}
-              className="absolute inset-0 bg-foreground/40 backdrop-blur-sm"
-            />
-            <motion.div
-              initial={{ scale: 0.9, opacity: 0, y: 20 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.9, opacity: 0, y: 20 }}
-              className="relative bg-card w-full max-w-md rounded-2xl shadow-2xl overflow-hidden"
-            >
-              <div className="p-8">
-                <div className="flex justify-between items-center mb-6">
-                  <h3 className="text-2xl font-display font-bold">
-                    {creationMode === 'LOCAL' ? '导入本地项目' : '新建云端项目'}
-                  </h3>
-                  <button onClick={() => setIsModalOpen(false)} className="p-2 hover:bg-muted rounded-full">
-                    <X className="w-5 h-5 text-muted-foreground" />
-                  </button>
+      <AsyncConfirmDialog open={deleteTarget !== null} onOpenChange={open => { if (!open) setDeleteTarget(null); }}
+        title={t('ui_management.delete_project', 'Delete project')}
+        description={t('ui_management.delete_project_desc', { name: deleteTarget?.name ?? '', defaultValue: 'Delete "{{name}}"? This cannot be undone.' })}
+        cancelLabel={t('common.cancel', 'Cancel')} confirmLabel={t('common.delete', 'Delete')}
+        errorMessage={t('ui_management.delete_failed', 'Deletion failed. Please try again.')}
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          if (projectActions) {
+            const result = await projectActions.delete(deleteTarget.id);
+            if (result?.success === false) throw new Error('Project deletion failed');
+          } else {
+            const result = await api.delete<{ success?: boolean }>(`/api/knowledge-projects/${deleteTarget.id}`);
+            if (result?.success === false) throw new Error('Project deletion failed');
+          }
+          await fetchProjects();
+        }} />
+      <Dialog open={isModalOpen} onOpenChange={changeCreateOpen}>
+        <DialogContent className="max-w-[calc(100%_-_2rem)] sm:max-w-md max-h-[90vh] overflow-y-auto" aria-describedby={undefined}
+          showCloseButton={!isCreating && !isPickingPath}
+          onEscapeKeyDown={event => { if (isCreating || isPickingPath) event.preventDefault(); }}
+          onPointerDownOutside={event => { if (isCreating || isPickingPath) event.preventDefault(); }}>
+          <DialogHeader className="pr-8 text-left">
+            <DialogTitle>{creationMode === 'LOCAL' ? t('projects.import_local', 'Import Local') : t('projects.new_cloud', 'New Cloud Project')}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleCreateProject} className="space-y-4">
+            <div className="space-y-1">
+              <label htmlFor="project-create-name" className="text-sm font-medium">{t('projects.create_modal.name_label')}</label>
+              <Input id="project-create-name" required disabled={isCreating} value={newProject.name} onChange={e => setNewProject({ ...newProject, name: e.target.value })} placeholder={t('projects.create_modal.name_placeholder')} className="h-10 rounded-xl" />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="project-create-category" className="text-sm font-medium">{t('projects.create_modal.category_label')}</label>
+              <Select value={newProject.category} disabled={isCreating} onValueChange={category => setNewProject({ ...newProject, category })}>
+                <SelectTrigger id="project-create-category"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {['Finance', 'HR', 'Legal', 'Engineering', 'Operations'].map(category => <SelectItem key={category} value={category}>{t('ui_management.project_categories.' + category, category)}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            {creationMode === 'LOCAL' && (
+              <div className="space-y-2 rounded-xl border border-border bg-muted/50 p-3">
+                <p className="text-sm font-medium">{t('ui_management.local_folder', 'Local workspace folder')}</p>
+                <div className="flex gap-2">
+                  <div className="flex min-w-0 flex-1 items-center truncate rounded-lg border border-border bg-card px-3 text-xs text-muted-foreground">
+                    {newProject.description?.includes('path:') ? newProject.description.split('path:')[1].split(')')[0] : t('ui_management.choose_folder', 'Choose a folder...')}
+                  </div>
+                  <Button type="button" variant="outline" onClick={handlePickLocalPath} disabled={isPickingPath || isCreating}>
+                    {isPickingPath && <Loader2 className="size-4 animate-spin" />}{t('ui_management.browse', 'Browse')}
+                  </Button>
                 </div>
-
-                <form onSubmit={handleCreateProject} className="space-y-6">
-                  <div>
-                    <label className="block text-xs font-bold uppercase tracking-widest text-muted-foreground mb-2">{t('projects.create_modal.name_label')}</label>
-                    <input
-                      required
-                      value={newProject.name}
-                      onChange={e => setNewProject({ ...newProject, name: e.target.value })}
-                      placeholder={t('projects.create_modal.name_placeholder')}
-                      className="w-full bg-muted border-none rounded-xl px-4 py-3 focus:ring-2 focus:ring-primary/20 outline-none font-medium"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold uppercase tracking-widest text-muted-foreground mb-2">{t('projects.create_modal.category_label')}</label>
-                    <select
-                      value={newProject.category}
-                      onChange={e => setNewProject({ ...newProject, category: e.target.value })}
-                      className="w-full bg-muted border-none rounded-xl px-4 py-3 focus:ring-2 focus:ring-primary/20 outline-none font-medium appearance-none"
-                    >
-                      <option value="Finance">💰 财务与审计项目</option>
-                      <option value="HR">👥 人事与招聘项目</option>
-                      <option value="Legal">⚖️ 法务与合规项目</option>
-                      <option value="Engineering">💻 研发与工程项目</option>
-                      <option value="Operations">📊 业务运营项目</option>
-                    </select>
-                  </div>
-
-                  {creationMode === 'LOCAL' && (
-                    <div className="bg-muted/50 p-4 rounded-2xl border border-border/50">
-                      <div className="flex items-center justify-between mb-4">
-                        <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">本地工作文件夹 (私有化保护)</label>
-                      </div>
-
-                      <div className="flex gap-2">
-                        <div className="flex-1 bg-card rounded-xl px-4 py-3 text-sm text-muted-foreground truncate font-medium border border-border">
-                          {newProject.description?.includes('path:') ? newProject.description.split('path:')[1].split(')')[0] : '点击选择本地工作文件夹...'}
-                        </div>
-                        <button 
-                          type="button"
-                          onClick={handlePickLocalPath}
-                          disabled={isPickingPath}
-                          className="bg-card border border-border px-4 rounded-xl text-xs font-bold hover:bg-muted transition-all disabled:opacity-50 flex items-center gap-2 shadow-sm"
-                        >
-                          {isPickingPath ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-                          浏览
-                        </button>
-                      </div>
-                      <p className="mt-3 text-[10px] text-muted-foreground/80 font-medium leading-relaxed">
-                        💡 原始资料和索引将仅保存在您的本地电脑中，绝不会上传至云端。
-                      </p>
-                    </div>
-                  )}
-
-                  {creationMode === 'CLOUD' && (
-                    <div className="bg-primary/5 p-4 rounded-2xl border border-primary/20">
-                      <p className="text-[11px] text-primary font-medium leading-relaxed flex items-center gap-2">
-                        <Sparkles className="w-4 h-4 shrink-0" />
-                        这是一个云端协作项目。文件将被加密存储于云端，并建立云端 RAG 知识库，支持跨设备漫游与团队共享。
-                      </p>
-                    </div>
-                  )}
-
-                  <button
-                    disabled={isCreating}
-                    type="submit"
-                    className="w-full bg-primary text-white py-4 rounded-xl font-bold text-sm shadow-lg shadow-[#EC5B14]/20 hover:bg-[#cc4900] transition-all flex items-center justify-center gap-2"
-                  >
-                    {isCreating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                    {t('projects.create_modal.submit')}
-                  </button>
-                </form>
+                <p className="text-xs leading-relaxed text-muted-foreground">{t('ui_management.local_hint', 'Use a local workspace folder.')}</p>
               </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+            )}
+            {creationMode === 'CLOUD' && <p className="text-xs leading-relaxed text-muted-foreground">{t('ui_management.cloud_hint', 'Create a cloud collaboration project.')}</p>}
+            {creationError && <p role="alert" className="text-sm text-destructive">{creationError}</p>}
+            <DialogFooter className="flex-row justify-end gap-2 sm:space-x-0">
+              <Button type="button" variant="outline" disabled={isCreating || isPickingPath} onClick={() => changeCreateOpen(false)}>{t('common.cancel', 'Cancel')}</Button>
+              <Button type="submit" disabled={isCreating || isPickingPath} className="shadow-none">{isCreating && <Loader2 className="size-4 animate-spin" />}{t('projects.create_modal.submit')}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
