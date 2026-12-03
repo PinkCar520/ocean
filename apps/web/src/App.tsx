@@ -1,7 +1,7 @@
 "use client";
 
 import { TooltipProvider } from "@ocean/ui/components/ui/tooltip";
-import { resolvePreferredLanguage } from '@ocean/ui/lib/i18n';
+import { syncAppearancePreferences } from '@ocean/ui/lib/appearance-preferences';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
@@ -379,41 +379,10 @@ function AppInternal({
     [conversations, activeSpaceId],
   );
 
-  // Sync Global Settings from User Profile
+  // Apply the same appearance preferences in both hosts after hydration.
   useEffect(() => {
-    if (user?.preferences) {
-      // Sync Theme
-      if (user.preferences.theme) {
-        const applyTheme = (theme: string) => {
-          document.documentElement.classList.remove('light', 'dark');
-          if (theme === 'system') {
-            const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-            document.documentElement.classList.add(isDark ? 'dark' : 'light');
-            document.documentElement.setAttribute('data-color-mode', isDark ? 'dark' : 'light');
-          } else {
-            document.documentElement.classList.add(theme);
-            document.documentElement.setAttribute('data-color-mode', theme);
-          }
-        };
-
-        applyTheme(user.preferences.theme);
-
-        if (user.preferences.theme === 'system') {
-          const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-          const handler = () => applyTheme('system');
-          mediaQuery.addEventListener('change', handler);
-          return () => mediaQuery.removeEventListener('change', handler);
-        }
-      }
-      
-      // Sync Language
-      if (user.preferences.language) {
-        const language = resolvePreferredLanguage(user.preferences.language);
-        if (i18n.language !== language) void i18n.changeLanguage(language);
-      }
-      
-    }
-  }, [user, i18n]);
+    return syncAppearancePreferences(user?.preferences, i18n);
+  }, [user?.preferences?.theme, user?.preferences?.language, i18n]);
 
   useEffect(() => {
     if (activeTab === 'chat') return;

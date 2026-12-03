@@ -101,3 +101,15 @@ test('both application hosts bind composer navigation and use the created projec
  assert.match(composer,/onOpenProject\?\.\(project.id\)/);
  assert.doesNotMatch(composer,/newProj\s*=.*\.find\(/);
 });
+
+
+test('both hosts synchronize appearance preferences through the tested shared implementation',()=>{
+  const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
+  for(const p of ['apps/web/src/App.tsx','apps/desktop/src/renderer/src/App.tsx']){
+    const source=read(p);
+    assert.match(source,/import \{ syncAppearancePreferences \} from ['"]@ocean\/ui\/lib\/appearance-preferences['"]/);
+    assert.match(source,/return syncAppearancePreferences\(user\?\.preferences, i18n\)/);
+    assert.doesNotMatch(source,/matchMedia\('\(prefers-color-scheme: dark\)'\)/);
+  }
+  assert.match(read('packages/ui/src/components/Settings/SettingsContext.tsx'),/applyPreferredTheme\(updates.theme\)/);
+});
