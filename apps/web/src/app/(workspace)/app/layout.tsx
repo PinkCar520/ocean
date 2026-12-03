@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import ServerOceanShell from '../../components/ServerOceanShell';
+import ServerOceanShell from '../../../components/ServerOceanShell';
 
 export const metadata: Metadata = {
   title: {
