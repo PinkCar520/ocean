@@ -499,6 +499,49 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await db.skill.delete({ where: { slug } });
   }
  }, 15000);
+ it('closes a pending session-history summary when its Run is cancelled', async () => {
+  const marker = 'Hold provider until interrupted: prior session summary';
+  const priorLimit = process.env.WORKER_CHAT_CONTEXT_TOKENS;
+  process.env.WORKER_CHAT_CONTEXT_TOKENS = '8192';
+  const before = providerContract.requests.length;
+  const matching = (req: typeof providerContract.requests[number]) =>
+   req.messages.some(message => message.role === 'user' && message.content?.includes(marker));
+  const until = async (condition: () => boolean, explanation: string, millis = 2500) => {
+   const deadline = Date.now() + millis;
+   while (!condition()) {
+    if (Date.now() >= deadline) throw new Error(explanation);
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+  };
+  try {
+   const session = await db.session.create({ data: { spaceId, userId, channel: 'web', title: 'History compaction fixture' } });
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Continue from the recent turn.',
+     metadata: { modelId: providerModelId, nonInteractive: true, toolNames: [], sessionId: session.id, chatHistory: [
+      { id: 'old-user', parentId: null, role: 'user', text: `${marker} ${'archived content '.repeat(3000)}` },
+      { id: 'old-reply', parentId: 'old-user', role: 'assistant', text: 'archived answer '.repeat(3000) },
+      { id: 'recent-user', parentId: 'old-reply', role: 'user', text: 'Recent topic' },
+      { id: 'recent-reply', parentId: 'recent-user', role: 'assistant', text: 'Recent answer' },
+     ] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await until(() => providerContract.requests.some(matching), 'The session summary request never opened');
+   expect(providerContract.requests.find(matching)?.messages[0].content).toMatch(/^Summarize the historical conversation/);
+   const step = await db.runStep.findFirstOrThrow({ where: { runId, kind: 'model_call', status: 'started' } });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await until(() => providerContract.interruptedRequests.some(matching), 'Cancelled session summary kept the provider stream open');
+   const run = await db.agentRun.findUniqueOrThrow({ where: { id: runId } });
+   expect(run.status).toBe('cancelled');
+   expect(run.metadata).not.toHaveProperty('chatCompaction');
+   expect(await db.runStep.findUnique({ where: { id: step.id } })).toMatchObject({ status: 'interrupted', output: null });
+   expect(providerContract.requests.slice(before)).toHaveLength(1);
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
+  } finally {
+   worker.stop();
+   if (priorLimit === undefined) delete process.env.WORKER_CHAT_CONTEXT_TOKENS;
+   else process.env.WORKER_CHAT_CONTEXT_TOKENS = priorLimit;
+  }
+ }, 22000);
  it('withholds the provider while a persisted tool delivery is still outstanding', async () => {
   const initialRequests = providerContract.requests.length;
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
