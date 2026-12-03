@@ -5,15 +5,10 @@ import { useSidebarPreview } from '../lib/useSidebarPreview';
 import { SidebarToggleIcon } from './chat/SidebarToggleIcon';
 import { HeaderIconButton } from './chat/HeaderIconButton';
 import type { ReasoningEffort, WorkspaceSnapshot } from '@ocean/contracts';
-import { ThinkingList } from './ThinkingList';
-import { DiffViewer } from './DiffViewer';
-import { TypingCursor, BrailleSpinner } from './chat/ChatHelpers';
-import { parseReasoningToSteps, getFriendlyToolName, type ThinkingStep } from '../lib/chat-utils';
 import { useChatSession } from '../lib/useChatSession';
 import { useChatInput } from '../lib/useChatInput';
 import { ChatInput } from './chat/ChatInput';
 import { InquiryWizardCard } from './InquiryWizardCard';
-import { ToolInvocationRenderer, ToolInvocationBadge } from './chat/ToolInvocationRenderer';
 import { ChatMessageList } from './chat/ChatMessageList';
 import { ConversationThumbnails } from './chat/ConversationThumbnails';
 import { ConversationFind } from './chat/ConversationFind';
@@ -27,41 +22,19 @@ import { browserChatHost, type ChatHost } from '../lib/chat-host';
 import { ActiveContextPanel, type WorkspaceHostHealth } from './chat/ActiveContext';
 import { ArtifactViewer } from './ArtifactViewer';
 import { EmptyState } from './chat/EmptyState';
-import { CopyCodeButton, MarkdownComponents, CodeBlock } from './chat/MarkdownConfig';
+import { CopyCodeButton, CodeBlock } from './chat/MarkdownConfig';
 import { SkillPreviewPanel } from './chat/SkillPreviewPanel';
 
-import { useChat } from '@ai-sdk/react';
-import {
-  ArrowDown, Sparkles, Copy, RotateCcw, Check,
-  Plus, FileText, X as CloseIcon, Image as ImageIcon,
-  ChevronDown, Paperclip, ArrowRight, ArrowUp, Terminal, Cpu, Database, Globe, Square,
-  ThumbsUp, ThumbsDown, AlertCircle, Pencil
-} from 'lucide-react';
+import { Plus, X as CloseIcon } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useReducedMotion } from '../lib/useReducedMotion';
-import { useTranslation } from 'react-i18next';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { cn } from '../lib/utils';
 import { UI_LAYER } from './ui/layers';
 import { useSkillCatalog } from '../lib/useSkillCatalog';
 import { UIRenderer } from './UIRenderer';
-import { CapsuleAnchor } from './CapsuleAnchor';
-import { BugCard } from './BugCard';
-import { PipelineCard } from './PipelineCard';
-import { TaskPlan } from './TaskPlan';
 import { RunInteractionPanel } from './chat/RunInteractionPanel';
 import { useRunInteractions } from '../lib/useRunInteractions';
 import { useMessageActions } from '../lib/useMessageActions';
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-} from './ui/dropdown-menu';
-import { TooltipProvider } from './ui/tooltip';
 import {
   Tooltip,
   TooltipTrigger,
@@ -205,9 +178,9 @@ export function ChatSession({
 
   // ── Hooks ──
   const {
-    messages, fullTree, sendMessage, status, setMessages, stop, error,
-    isLoading, isStopped, setIsStopped, handleStop,
-    sessionIdRef, titleGeneratedRef, data, switchBranch, currentLeafId, setCurrentLeafId
+    messages, fullTree, sendMessage, status, error,
+    isLoading, isStopped, handleStop,
+    sessionIdRef, data, switchBranch, currentLeafId
   } = useChatSession({
     sessionId, initialMessages, token, selectedModelId, reasoningEffort, transport: host.transport,
     isSearchMode, isKnowledgeMode, onStreamFinished, spaceId
@@ -252,7 +225,7 @@ export function ChatSession({
 
   const {
     localInput, setLocalInput, selectedSkill, setSelectedSkill, attachments, addFiles, removeFile,
-    textAreaRef, onFormSubmit, uploadFile, ghostText, setGhostText, isPredicting
+    textAreaRef, onFormSubmit, ghostText, setGhostText, isPredicting
   } = useChatInput({
     sendMessage, createSession: createSessionForWorkspace, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
     isSearchMode, isKnowledgeMode, navigate,
