@@ -1173,6 +1173,57 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect((await db.runStep.findMany({ where: { runId: { in: ids }, kind: 'subagent' } })).every(step => step.status === 'failed')).toBe(true);
  });
 
+ it('closes the active child provider stream when its parent is cancelled', async () => {
+  const previous = process.env.OCEAN_SUBAGENT_POLICIES;
+  let parentId: string | undefined;
+  const marker = 'Hold provider until interrupted: active Gateway child';
+  const selectChild = (req: typeof providerContract.requests[number]) =>
+   req.messages.some(message => message.role === 'user' && message.content?.includes(marker));
+  process.env.OCEAN_SUBAGENT_POLICIES = JSON.stringify({ 'held-reader': { modelId: providerModelId, allowedTools: [] } });
+  const until = async (predicate: () => boolean) => {
+   const deadline = Date.now() + 8000;
+   while (!predicate()) {
+    if (Date.now() > deadline) throw new Error('Child provider never opened or closed');
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+  };
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'cancel an active child' }).expect(201);
+   parentId = response.body.run.id;
+   if (!parentId) throw new Error('Missing parent Run identity');
+   const child = await request(app.getHttpServer()).post(`/api/runs/${parentId}/subagents`)
+    .auth(auth(), { type: 'bearer' }).send({ toolCallId: 'held-child', agent: 'held-reader', prompt: marker }).expect(201);
+   const ids = [parentId, child.body.id];
+   worker.start();
+   await until(() => providerContract.requests.some(selectChild));
+   const before = await db.runStep.findFirstOrThrow({ where: { runId: child.body.id, kind: 'model_call', status: 'started' } });
+   expect(providerContract.interruptedRequests.filter(selectChild)).toHaveLength(0);
+
+   await request(app.getHttpServer()).post(`/api/runs/${parentId}/cancel`)
+    .auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await until(() => providerContract.interruptedRequests.some(selectChild));
+   const runs = await db.agentRun.findMany({ where: { id: { in: ids } } });
+   expect(runs).toHaveLength(2);
+   expect(runs.every(run => run.status === 'cancelled' && run.executionToken === null)).toBe(true);
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: before.id } })).toMatchObject({ status: 'interrupted', output: null });
+   expect(await db.outboxEvent.count({ where: { aggregateId: { in: ids }, status: 'pending' } })).toBe(0);
+   expect(await db.auditLog.count({ where: { runId: { in: ids }, action: 'tool.execute' } })).toBe(0);
+   expect(providerContract.requests.filter(selectChild)).toHaveLength(1);
+   expect(providerContract.interruptedRequests.filter(selectChild)).toHaveLength(1);
+  } finally {
+   // If an assertion fails while the loopback stream is held, still cancel
+   // the fixture parent so teardown does not leave an open connection.
+   if (parentId && !providerContract.interruptedRequests.some(selectChild)) {
+    await request(app.getHttpServer()).post(`/api/runs/${parentId}/cancel`)
+     .auth(auth(), { type: 'bearer' }).send({}).timeout(3000).catch(() => {});
+   }
+   worker.stop();
+   if (previous === undefined) delete process.env.OCEAN_SUBAGENT_POLICIES;
+   else process.env.OCEAN_SUBAGENT_POLICIES = previous;
+  }
+ }, 20000);
+
  it('prevents child agents from bypassing their tool policy through HTTP tool requests', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'restricted parent' }).expect(201);
