@@ -234,24 +234,13 @@ export class RunRunner {
       if (await this.handlePersistedModelTools(runId, userId, takeover.priority))
         return { jobId: job.id, runId, status: 'succeeded' };
 
-      const promptCancellation = this.watchRunCancellation(runId);
-      let promptHook: Awaited<ReturnType<GatewayHooks['run']>>;
-      try {
-        await promptCancellation.check();
-        if (promptCancellation.controller.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
-        promptHook = await this.hooks.run('UserPromptSubmit', {
-          prompt: takeover.input,
-          run_id: runId,
-          user_id: userId,
-          space_id: takeover.spaceId,
-        }, { spaceId: takeover.spaceId, signal: promptCancellation.controller.signal });
-      } catch (error) {
-        if (promptCancellation.controller.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
-        throw error;
-      } finally {
-        promptCancellation.stop();
-      }
-      if (promptCancellation.controller.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
+      const promptHook = await this.runCancellableHook('UserPromptSubmit', runId, takeover.spaceId, {
+        prompt: takeover.input,
+        run_id: runId,
+        user_id: userId,
+        space_id: takeover.spaceId,
+      });
+      if (!promptHook) return { jobId: job.id, runId, status: 'succeeded' };
       if (promptHook.blocked) {
         const message = `Hook blocked prompt: ${promptHook.reason}`;
         await this.fencedTransaction(async (tx) => {
@@ -415,10 +404,11 @@ export class RunRunner {
         return { jobId: job.id, runId, status: 'succeeded' };
       }
 
-      const stopHook = await this.hooks.run('Stop', {
+      const stopHook = await this.runCancellableHook('Stop', runId, takeover.spaceId, {
         run_id: runId, user_id: userId, space_id: takeover.spaceId,
         last_assistant_message: fullText,
-      }, { spaceId: takeover.spaceId });
+      });
+      if (!stopHook) return { jobId: job.id, runId, status: 'succeeded' };
       const completionDirective = this.executionDriver.completion(
         !stopHook.blocked,
         stopHook.blocked ? stopHook.reason || 'Continue working before stopping.' : undefined,
@@ -516,6 +506,24 @@ export class RunRunner {
       return { jobId: job.id, runId, status: 'succeeded' };
     } catch (error) {
       return this.handleFailure(job, error);
+    }
+  }
+
+  private async runCancellableHook(
+    event: 'UserPromptSubmit' | 'Stop', runId: string, spaceId: string | undefined,
+    input: Record<string, unknown>,
+  ) {
+    const { controller, check, stop } = this.watchRunCancellation(runId);
+    try {
+      await check();
+      if (controller.signal.aborted) return null;
+      const result = await this.hooks.run(event, input, { spaceId, signal: controller.signal });
+      return controller.signal.aborted ? null : result;
+    } catch (error) {
+      if (controller.signal.aborted) return null;
+      throw error;
+    } finally {
+      stop();
     }
   }
 

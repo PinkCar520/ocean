@@ -1197,6 +1197,40 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    writeFileSync(hookFile, previous);
   }
  }, 12000);
+ it('closes a pending Stop hook provider stream when its Run is cancelled', async () => {
+  const hookMarker = 'Hold provider until interrupted: selected Stop hook';
+  const hookFile = resolve(policyHome, 'hooks.json');
+  const previous = readFileSync(hookFile, 'utf8');
+  writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {
+   Stop: [{ hooks: [{ type: 'prompt', timeout: 5, prompt: `OCEAN_PROMPT_HOOK_FIXTURE: ${hookMarker} $ARGUMENTS` }] }],
+  } }));
+  const matching = (req: typeof providerContract.requests[number]) =>
+   req.messages.some(message => message.role === 'user' && message.content?.includes(hookMarker));
+  const until = async (predicate: () => boolean, message: string) => {
+   const deadline = Date.now() + 2000;
+   while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error(message);
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+  };
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Cancel during terminal review',
+     metadata: { modelId: providerModelId, toolNames: [] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await until(() => providerContract.requests.some(matching), 'Stop hook did not start');
+   const step = await db.runStep.findFirstOrThrow({ where: { runId, kind: 'model_call', status: 'started' } });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await until(() => providerContract.interruptedRequests.some(matching), 'Cancelled Stop hook kept the provider stream open');
+   expect(await db.agentRun.findUnique({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runStep.findUnique({ where: { id: step.id } })).toMatchObject({ status: 'interrupted' });
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
+  } finally {
+   worker.stop();
+   writeFileSync(hookFile, previous);
+  }
+ }, 12000);
  it('persists Stop hook feedback and completes a second model turn through the real queue', async () => {
   const hookFile = resolve(policyHome, 'hooks.json');
   const marker = resolve(policyHome, 'stop-once');
