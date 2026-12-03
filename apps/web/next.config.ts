@@ -11,6 +11,8 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  // Keep Next.js development chrome out of production-entrypoint evidence.
+  ...(process.env.OCEAN_BROWSER_VISUAL_TEST === '1' ? { devIndicators: false as const } : {}),
   transpilePackages: ['@ocean/ui'],
   async headers() {
     return [

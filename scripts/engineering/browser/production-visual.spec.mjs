@@ -20,6 +20,14 @@ function diagnostics(page){
 }
 async function capture(page,info,name,anchor,records){
  await expect(anchor).toBeVisible({timeout:20000});
+ // Playwright considers opacity:0 visible, and screenshot animation controls
+ // do not finish Framer Motion's JS-driven entrance animation.
+ await expect.poll(()=>anchor.evaluate(element=>{
+  for(let node=element;node;node=node.parentElement){
+   if(Number(getComputedStyle(node).opacity)<1)return false;
+  }
+  return true;
+ }),{timeout:20000,message:name+' content must finish fading in'}).toBe(true);
  await page.evaluate(async()=>{await document.fonts.ready;});
  // Wait for actual page layout and animation frames, rather than a placeholder screenshot.
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -42,7 +50,8 @@ async function shell(page,host,lang,theme,info,records){
  await page.getByRole('button',{name:tr.sidebar.projects,exact:true}).click();
  await capture(page,info,prefix+'-projects',page.getByRole('heading',{name:tr.projects.title,exact:true}),records);
  await page.getByRole('button',{name:tr.sidebar.library,exact:true}).click();
- await capture(page,info,prefix+'-skills',page.getByRole('heading',{name:tr.library.common.skillset,exact:true}),records);
+ // The heading is already visible while the catalog is still rendering skeletons.
+ await capture(page,info,prefix+'-skills',page.getByText(tr.library.common.no_results,{exact:true}),records);
  await page.getByRole('button',{name:tr.sidebar.workflows,exact:true}).click();
  await capture(page,info,prefix+'-workflows',page.getByRole('heading',{name:'工作空间',exact:true}),records);
  await sidebar.click();
@@ -60,13 +69,23 @@ async function shell(page,host,lang,theme,info,records){
  await menu.getByRole('button',{name:tr.settings.settings,exact:true}).click();
  const dialog=page.getByRole('dialog',{name:tr.settings.settings});
  await expect(dialog).toBeVisible();
- for(const tab of ['general','account','instructions','permissions','integrations','billing']){
+ const tabHeadings={
+  general:tr.user_center.general.title,
+  account:tr.user_center.tabs.account,
+  instructions:tr.user_center.tabs.instructions,
+  permissions:tr.permissions.title,
+  integrations:tr.user_center.integrations.title,
+  billing:tr.user_center.tabs.billing,
+ };
+ for(const [tab,heading] of Object.entries(tabHeadings)){
   const nav=dialog.getByRole('button',{name:tr.user_center.tabs[tab],exact:true});
   await nav.click();
   await expect(nav).toHaveAttribute('aria-current','page');
-  // Wait for the outgoing motion panel to be removed and real content mounted.
-  await expect(dialog.locator('.flex-1.overflow-y-auto > .h-full')).toBeVisible();
-  await capture(page,info,prefix+'-settings-'+tab,dialog,records);
+  // Active navigation changes before AnimatePresence mounts the incoming panel.
+  const content=tab==='account'
+   ? dialog.getByRole('table',{name:tr.user_center.account.devices,exact:true})
+   : dialog.getByRole('heading',{name:heading,exact:true});
+  await capture(page,info,prefix+'-settings-'+tab,content,records);
  }
  await page.keyboard.press('Escape');
  await expect(dialog).toBeHidden();
