@@ -142,16 +142,16 @@ export function ToolInvocationBadge({
           "flex items-center gap-2 px-3 py-1.5 rounded-lg border transition-all w-fit group/invocation",
           isCompleted
             ? "bg-muted/40 border-border/40 text-muted-foreground opacity-80"
-            : "bg-primary/5 border-primary/15 text-primary shadow-sm shadow-[#EC5B14]/5",
+            : "bg-primary/5 border-primary/15 text-primary shadow-sm shadow-primary/5",
           isSkillActivation && isCompleted && "cursor-pointer hover:bg-muted/60 hover:border-primary/30 hover:opacity-100"
         )}
       >
         <div className={cn(
           "w-4 h-4 rounded-full flex items-center justify-center shrink-0",
-          isCompleted ? "bg-[#716B67]/10" : "bg-primary/10 animate-pulse"
+          isCompleted ? "bg-muted-foreground/10" : "bg-primary/10 animate-pulse"
         )}>
           {isCompleted ? (
-            <div className="w-1.5 h-1.5 rounded-full bg-[#716B67]" />
+            <div className="w-1.5 h-1.5 rounded-full bg-muted-foreground" />
           ) : (
             <div className="w-1.5 h-1.5 rounded-full bg-primary" />
           )}

@@ -2,11 +2,6 @@
 @import "@ocean/ui/styles";
 @source "../../../packages/ui";
 
-/* Web-specific presentation: preserve the existing thinking indicator color. */
-.thinking-pill--active {
-  @apply text-[#A33800];
-}
-
 /* Landing Page Custom Styles */
 .glass-panel {
   background: rgba(252, 249, 248, 0.6);

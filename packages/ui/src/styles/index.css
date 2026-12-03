@@ -58,6 +58,9 @@
   --color-status-warning-tint: var(--color-amber-500);
   --color-status-info: var(--status-info);
   --color-status-info-tint: var(--color-blue-500);
+  --color-status-danger: var(--status-danger);
+  --color-status-danger-tint: var(--color-red-500);
+  --color-thinking-active: var(--thinking-active);
   --shadow-ocean-overlay: 0 10px 30px rgba(0,0,0,0.1);
   --shadow-ocean-toast: 0 4px 24px rgba(0,0,0,0.06);
   --shadow-ocean-focus: 0 0 15px rgba(236,91,20,0.15);
@@ -132,6 +135,8 @@
     --status-success: var(--color-emerald-700);
     --status-warning: var(--color-amber-700);
     --status-info: var(--color-blue-700);
+    --status-danger: var(--color-red-700);
+    --thinking-active: #a33800;
 
     --radius: 0.5rem;          /* 8px default */
     --sidebar: 22 17% 96%;     /* #F6F3F2 */
@@ -169,6 +174,8 @@
     --status-success: var(--color-emerald-400);
     --status-warning: var(--color-amber-400);
     --status-info: var(--color-blue-400);
+    --status-danger: var(--color-red-400);
+    --thinking-active: var(--color-orange-400);
 
     --sidebar: 60 2% 9%;          /* #171716 */
   }
@@ -221,7 +228,7 @@
 }
 
 .thinking-pill--active {
-  @apply bg-primary/10 text-primary;
+  @apply bg-primary/10 text-thinking-active;
 }
 
 .thinking-pill--done {

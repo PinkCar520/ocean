@@ -5,7 +5,7 @@ const tones = {
   neutral: 'bg-muted text-muted-foreground',
   success: 'bg-status-success-tint/10 text-status-success',
   warning: 'bg-status-warning-tint/10 text-status-warning',
-  danger: 'bg-destructive/10 text-destructive',
+  danger: 'bg-status-danger-tint/10 text-status-danger',
   info: 'bg-status-info-tint/10 text-status-info',
 } as const
 

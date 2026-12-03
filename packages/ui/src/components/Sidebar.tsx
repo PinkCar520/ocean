@@ -205,7 +205,7 @@ function ChatRow({
 
               <DropdownMenuSeparator />
 
-              <DropdownMenuItem onClick={() => setIsConfirmOpen(true)} className="gap-3 py-1.5 text-destructive focus:text-destructive focus:bg-destructive/10 cursor-pointer">
+              <DropdownMenuItem onClick={() => setIsConfirmOpen(true)} className="gap-3 py-1.5 text-status-danger focus:text-status-danger focus:bg-status-danger-tint/10 cursor-pointer">
                 <Trash2 className="w-4 h-4" />
                 <span>{t('sidebar.delete')}</span>
               </DropdownMenuItem>
@@ -392,7 +392,7 @@ function ProjectRow({
                 <span>归档项目</span>
               </DropdownMenuItem>
 
-              <DropdownMenuItem onClick={handleDelete} className="gap-3 py-2 text-destructive focus:text-destructive focus:bg-destructive/10 cursor-pointer font-medium text-[13px]">
+              <DropdownMenuItem onClick={handleDelete} className="gap-3 py-2 text-status-danger focus:text-status-danger focus:bg-status-danger-tint/10 cursor-pointer font-medium text-[13px]">
                 <Trash2 className="w-4 h-4" />
                 <span>移除</span>
               </DropdownMenuItem>

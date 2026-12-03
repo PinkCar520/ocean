@@ -93,7 +93,7 @@ export function AllChatsManager({
                     onClick={() => setIsConfirmOpen(true)}
                     aria-label={t('common.delete')}
                     title={t('common.delete')}
-                    className="flex items-center justify-center size-9 shrink-0 rounded-lg bg-destructive/10 text-destructive text-sm font-bold hover:bg-destructive/20 transition-all"
+                    className="flex items-center justify-center size-9 shrink-0 rounded-lg bg-status-danger-tint/10 text-status-danger text-sm font-bold hover:bg-status-danger-tint/20 transition-all"
                   >
                     <Trash2 className="size-4 shrink-0" aria-hidden="true" />
                   </button>

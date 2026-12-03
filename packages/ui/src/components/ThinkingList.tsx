@@ -77,7 +77,7 @@ export function ThinkingList({ steps }: ThinkingListProps) {
                 <div className="flex items-center gap-1 flex-1 min-w-0">
                   <span className={cn(
                     "text-[13.5px] truncate",
-                    step.status === 'done' ? "text-muted-foreground" : "text-primary font-medium"
+                    step.status === 'done' ? "text-muted-foreground" : "text-thinking-active font-medium"
                   )}>
                     {step.label}
                   </span>

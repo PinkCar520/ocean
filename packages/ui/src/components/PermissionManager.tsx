@@ -44,8 +44,8 @@ const DEFAULT_SETTINGS: PermissionSettings = {
 
 const ACTION_COLORS: Record<PermissionAction, { bg: string; text: string; icon: React.ReactNode }> = {
   allow: {
-    bg: 'bg-emerald-500/10',
-    text: 'text-emerald-700 dark:text-emerald-400',
+    bg: 'bg-status-success-tint/10',
+    text: 'text-status-success',
     icon: <CheckCircle2 className="size-4" />,
   },
   deny: {
@@ -54,8 +54,8 @@ const ACTION_COLORS: Record<PermissionAction, { bg: string; text: string; icon: 
     icon: <Ban className="size-4" />,
   },
   ask: {
-    bg: 'bg-amber-500/10',
-    text: 'text-amber-700 dark:text-amber-400',
+    bg: 'bg-status-warning-tint/10',
+    text: 'text-status-warning',
     icon: <AlertCircle className="size-4" />,
   },
 };
@@ -434,9 +434,9 @@ export function PermissionManager({ token }: { token?: string | null }) {
         {testResult && (
           <div className={cn(
             'p-4 rounded-xl flex items-center gap-3',
-            testResult === 'allow' && 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-            testResult === 'deny' && 'bg-destructive/10 text-destructive',
-            testResult === 'ask' && 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+            testResult === 'allow' && 'bg-status-success-tint/10 text-status-success',
+            testResult === 'deny' && 'bg-status-danger-tint/10 text-status-danger',
+            testResult === 'ask' && 'bg-status-warning-tint/10 text-status-warning',
           )}>
             {testResult === 'allow' && <CheckCircle2 className="w-5 h-5" />}
             {testResult === 'deny' && <XCircle className="w-5 h-5" />}

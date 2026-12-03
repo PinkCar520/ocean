@@ -379,9 +379,9 @@ export const ChatMessage = React.memo(({
           {isAssistant && (
             <Tooltip delayDuration={0}>
               <TooltipTrigger asChild>
-                <button onClick={() => copyToClipboard(m)} className="-ml-1.5 p-1.5 hover:bg-muted rounded-md text-muted-foreground transition-colors" aria-label={t('common.copy')}>{copiedId === m.id ? <Check className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5" />}</button>
+                <button onClick={() => copyToClipboard(m)} className="-ml-1.5 p-1.5 hover:bg-muted rounded-md text-muted-foreground transition-colors" aria-label={t('common.copy')}>{copiedId === m.id ? <Check className="w-3.5 h-3.5 text-status-success" /> : <Copy className="w-3.5 h-3.5" />}</button>
               </TooltipTrigger>
-              <TooltipContent side="bottom" className="text-[10px] px-2 py-1 bg-[#4A443F] border-none text-white shadow-none">{copiedId === m.id ? t('common.copied') : t('common.copy')}</TooltipContent>
+              <TooltipContent side="bottom" variant="inverse">{copiedId === m.id ? t('common.copied') : t('common.copy')}</TooltipContent>
             </Tooltip>
           )}
 
@@ -391,7 +391,7 @@ export const ChatMessage = React.memo(({
               <TooltipTrigger asChild>
                 <button onClick={() => handleRegenerate(m.id)} className="p-1.5 hover:bg-muted rounded-md text-muted-foreground transition-colors" aria-label={t('common.regenerate')}><RotateCcw className="w-3.5 h-3.5" /></button>
               </TooltipTrigger>
-              <TooltipContent side="bottom" className="text-[10px] px-2 py-1 bg-[#4A443F] border-none text-white shadow-none">{t('common.regenerate')}</TooltipContent>
+              <TooltipContent side="bottom" variant="inverse">{t('common.regenerate')}</TooltipContent>
             </Tooltip>
           )}
 
@@ -401,7 +401,7 @@ export const ChatMessage = React.memo(({
               <TooltipTrigger asChild>
                 <button onClick={() => startEditing(m.id, m.content || '')} className="p-1.5 hover:bg-muted rounded-md text-muted-foreground transition-colors" aria-label={t('common.edit')}><Pencil className="w-3.5 h-3.5" /></button>
               </TooltipTrigger>
-              <TooltipContent side="bottom" className="max-w-[200px] text-[10px] leading-relaxed px-2 py-1.5 bg-[#4A443F] border-none text-white shadow-lg">
+              <TooltipContent side="bottom" variant="inverse" className="max-w-[200px] leading-relaxed">
                 {t('chat.edit.branch_hint', 'Editing this message will create a new conversation branch. You can switch between branches using the arrows.')}
               </TooltipContent>
             </Tooltip>
@@ -414,13 +414,13 @@ export const ChatMessage = React.memo(({
                 <TooltipTrigger asChild>
                   <button onClick={() => setMessageFeedback(prev => ({ ...prev, [m.id]: prev[m.id] === 'up' ? undefined : 'up' }))} className={cn("p-1.5 rounded-md transition-colors", messageFeedback[m.id] === 'up' ? "bg-primary/10 text-primary" : "hover:bg-muted text-muted-foreground")} aria-label={t('common.good_response', 'Good response')}><ThumbsUp className="w-3.5 h-3.5" /></button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom" className="text-[10px] px-2 py-1 bg-[#4A443F] border-none text-white shadow-none">{t('common.good_response', 'Good response')}</TooltipContent>
+                <TooltipContent side="bottom" variant="inverse">{t('common.good_response', 'Good response')}</TooltipContent>
               </Tooltip>
               <Tooltip delayDuration={0}>
                 <TooltipTrigger asChild>
-                  <button onClick={() => setMessageFeedback(prev => ({ ...prev, [m.id]: prev[m.id] === 'down' ? undefined : 'down' }))} className={cn("p-1.5 rounded-md transition-colors", messageFeedback[m.id] === 'down' ? "bg-red-500/10 text-red-500" : "hover:bg-muted text-muted-foreground")} aria-label={t('common.bad_response', 'Bad response')}><ThumbsDown className="w-3.5 h-3.5" /></button>
+                  <button onClick={() => setMessageFeedback(prev => ({ ...prev, [m.id]: prev[m.id] === 'down' ? undefined : 'down' }))} className={cn("p-1.5 rounded-md transition-colors", messageFeedback[m.id] === 'down' ? "bg-status-danger-tint/10 text-status-danger" : "hover:bg-muted text-muted-foreground")} aria-label={t('common.bad_response', 'Bad response')}><ThumbsDown className="w-3.5 h-3.5" /></button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom" className="text-[10px] px-2 py-1 bg-[#4A443F] border-none text-white shadow-none">{t('common.bad_response', 'Bad response')}</TooltipContent>
+                <TooltipContent side="bottom" variant="inverse">{t('common.bad_response', 'Bad response')}</TooltipContent>
               </Tooltip>
               {m.createdAt && (
                 <span className="invisible ml-1 shrink-0 font-mono text-[10px] tracking-tighter text-muted-foreground/40 group-hover/message:visible">
@@ -462,9 +462,9 @@ export const ChatMessage = React.memo(({
           {isUser && (
             <Tooltip delayDuration={0}>
               <TooltipTrigger asChild>
-                <button onClick={() => copyToClipboard(m)} className="p-1.5 hover:bg-muted rounded-md text-muted-foreground transition-colors" aria-label={t('common.copy')}>{copiedId === m.id ? <Check className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5" />}</button>
+                <button onClick={() => copyToClipboard(m)} className="p-1.5 hover:bg-muted rounded-md text-muted-foreground transition-colors" aria-label={t('common.copy')}>{copiedId === m.id ? <Check className="w-3.5 h-3.5 text-status-success" /> : <Copy className="w-3.5 h-3.5" />}</button>
               </TooltipTrigger>
-              <TooltipContent side="bottom" className="text-[10px] px-2 py-1 bg-[#4A443F] border-none text-white shadow-none">{copiedId === m.id ? t('common.copied') : t('common.copy')}</TooltipContent>
+              <TooltipContent side="bottom" variant="inverse">{copiedId === m.id ? t('common.copied') : t('common.copy')}</TooltipContent>
             </Tooltip>
           )}
         </div>

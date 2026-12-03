@@ -30,10 +30,10 @@ export function PipelineCard({
   const { t } = useTranslation();
 
   const statusStyles: Record<string, StatusStyle> = {
-    success: { text: 'text-[#10B981]', bg: 'bg-[#10B981]/5', border: 'border-[#10B981]/20', icon: CheckCircle2 },
-    running: { text: 'text-[#3B82F6]', bg: 'bg-[#3B82F6]/5', border: 'border-[#3B82F6]/20', icon: CircleDot },
-    failed: { text: 'text-[#F43F5E]', bg: 'bg-[#F43F5E]/5', border: 'border-[#F43F5E]/20', icon: XCircle },
-    paused: { text: 'text-muted-foreground', bg: 'bg-[#716B67]/5', border: 'border-[#716B67]/20', icon: Clock },
+    success: { text: 'text-status-success', bg: 'bg-status-success-tint/5', border: 'border-status-success-tint/20', icon: CheckCircle2 },
+    running: { text: 'text-status-info', bg: 'bg-status-info-tint/5', border: 'border-status-info-tint/20', icon: CircleDot },
+    failed: { text: 'text-status-danger', bg: 'bg-status-danger-tint/5', border: 'border-status-danger-tint/20', icon: XCircle },
+    paused: { text: 'text-muted-foreground', bg: 'bg-muted-foreground/5', border: 'border-muted-foreground/20', icon: Clock },
   };
 
   const currentStatus = statusStyles[status];
@@ -76,20 +76,20 @@ export function PipelineCard({
             {/* Step indicator */}
             <div className={cn(
               "w-8 h-8 rounded-full flex items-center justify-center shrink-0 border-2",
-              step.status === 'success' && "border-[#10B981] bg-[#10B981]/5",
-              step.status === 'running' && "border-[#3B82F6] bg-[#3B82F6]/5 animate-pulse",
-              step.status === 'failed' && "border-[#F43F5E] bg-[#F43F5E]/5",
+              step.status === 'success' && "border-status-success-tint bg-status-success-tint/5",
+              step.status === 'running' && "border-status-info-tint bg-status-info-tint/5 animate-pulse",
+              step.status === 'failed' && "border-status-danger-tint bg-status-danger-tint/5",
               step.status === 'waiting' && "border-border bg-card"
             )}>
-              {step.status === 'success' && <CheckCircle2 className="w-4 h-4 text-[#10B981]" />}
-              {step.status === 'running' && <CircleDot className="w-4 h-4 text-[#3B82F6]" />}
-              {step.status === 'failed' && <XCircle className="w-4 h-4 text-[#F43F5E]" />}
+              {step.status === 'success' && <CheckCircle2 className="w-4 h-4 text-status-success" />}
+              {step.status === 'running' && <CircleDot className="w-4 h-4 text-status-info" />}
+              {step.status === 'failed' && <XCircle className="w-4 h-4 text-status-danger" />}
               {step.status === 'waiting' && <div className="w-2 h-2 rounded-full bg-border" />}
             </div>
             {/* Step name */}
             <span className={cn(
               "flex-1 text-[13px] font-semibold",
-              step.status === 'running' ? "text-[#3B82F6]" : "text-foreground"
+              step.status === 'running' ? "text-status-info" : "text-foreground"
             )}>
               {step.name}
             </span>

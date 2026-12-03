@@ -44,44 +44,44 @@ export function ApprovalCard({
     iconBg: string;
   }> = {
     pending: {
-      icon: <Clock className="w-4 h-4 text-[#F59E0B]" />,
+      icon: <Clock className="w-4 h-4 text-status-warning" />,
       label: t('approval.status.pending', 'Pending'),
-      bg: 'bg-[#F59E0B]/5',
-      border: 'border-[#F59E0B]/20',
-      text: 'text-[#D97706]',
-      iconBg: 'bg-[#F59E0B]/10',
+      bg: 'bg-status-warning-tint/5',
+      border: 'border-status-warning-tint/20',
+      text: 'text-status-warning',
+      iconBg: 'bg-status-warning-tint/10',
     },
     approved: {
-      icon: <Check className="w-4 h-4 text-[#10B981]" />,
+      icon: <Check className="w-4 h-4 text-status-success" />,
       label: t('approval.status.approved', 'Approved'),
-      bg: 'bg-[#10B981]/5',
-      border: 'border-[#10B981]/20',
-      text: 'text-[#059669]',
-      iconBg: 'bg-[#10B981]/10',
+      bg: 'bg-status-success-tint/5',
+      border: 'border-status-success-tint/20',
+      text: 'text-status-success',
+      iconBg: 'bg-status-success-tint/10',
     },
     rejected: {
-      icon: <X className="w-4 h-4 text-[#F43F5E]" />,
+      icon: <X className="w-4 h-4 text-status-danger" />,
       label: t('approval.status.rejected', 'Rejected'),
-      bg: 'bg-[#F43F5E]/5',
-      border: 'border-[#F43F5E]/20',
-      text: 'text-[#DC2626]',
-      iconBg: 'bg-[#F43F5E]/10',
+      bg: 'bg-status-danger-tint/5',
+      border: 'border-status-danger-tint/20',
+      text: 'text-status-danger',
+      iconBg: 'bg-status-danger-tint/10',
     },
     expired: {
-      icon: <AlertTriangle className="w-4 h-4 text-[#6B7280]" />,
+      icon: <AlertTriangle className="w-4 h-4 text-muted-foreground" />,
       label: t('approval.status.expired', 'Expired'),
-      bg: 'bg-[#6B7280]/5',
-      border: 'border-[#6B7280]/20',
-      text: 'text-[#4B5563]',
-      iconBg: 'bg-[#6B7280]/10',
+      bg: 'bg-muted-foreground/5',
+      border: 'border-muted-foreground/20',
+      text: 'text-muted-foreground',
+      iconBg: 'bg-muted-foreground/10',
     },
     superseded: {
-      icon: <AlertTriangle className="w-4 h-4 text-[#6B7280]" />,
+      icon: <AlertTriangle className="w-4 h-4 text-muted-foreground" />,
       label: t('approval.status.superseded', 'Superseded'),
-      bg: 'bg-[#6B7280]/5',
-      border: 'border-[#6B7280]/20',
-      text: 'text-[#4B5563]',
-      iconBg: 'bg-[#6B7280]/10',
+      bg: 'bg-muted-foreground/5',
+      border: 'border-muted-foreground/20',
+      text: 'text-muted-foreground',
+      iconBg: 'bg-muted-foreground/10',
     },
   };
 
@@ -168,7 +168,7 @@ export function ApprovalCard({
       {isPending && (
         <div className="px-6 pb-6 pt-4 border-t border-border/60">
           <div className="flex items-center gap-3 mb-4">
-            <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0" />
+            <AlertTriangle className="w-4 h-4 text-status-warning shrink-0" />
             <span className="text-[12px] text-muted-foreground font-medium flex-1">
               {t('approval.confirm_message', 'Confirm this action?')}
             </span>
