@@ -146,19 +146,28 @@
       {
         "id": "UI-M02",
         "name": "Legacy cleanup",
-        "status": "PARTIAL",
+        "status": "VERIFIED",
         "evidence": [
           "scripts/engineering/toolchain.mjs",
           "scripts/engineering/source-intelligence.mjs"
         ],
-        "remaining": [
-          "Revalidate prior cleanup against actual findings; confirm all external and dynamic consumers"
-        ]
+        "remaining": [],
+        "acceptance": {
+          "status": "ACCEPTED",
+          "reviewer": "Project owner (PinkCar520)",
+          "commit": "26d478cb6c07c4e5f6af8df496d7278b99c1b8b8",
+          "evidence": [
+            "https://github.com/PinkCar520/ocean/actions/runs/47072392603",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373301679",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373320382"
+          ],
+          "scope": "Five legacy components removed; repository references and builds verified. External wildcard consumers not exhaustively established; MCP elicitation and native bridge retained."
+        }
       },
       {
         "id": "UI-M03",
         "name": "Duplicate primitives",
-        "status": "PARTIAL",
+        "status": "VERIFIED",
         "evidence": [
           "scripts/engineering/ui-primitive-audit.mjs",
           "scripts/engineering/ui-primitive-audit.test.mjs",
@@ -170,30 +179,46 @@
           "packages/ui/src/components/ui/overlay-styles.ts",
           "packages/ui/src/components/ui/overlay-styles.spec.tsx"
         ],
-        "remaining": [
-          "Verify canonical visual defaults and interactions in Web and Desktop",
-          "Verify zero unresolved references to removed primitive compatibility entry points",
-          "Independent acceptance"
-        ]
+        "remaining": [],
+        "acceptance": {
+          "status": "ACCEPTED",
+          "reviewer": "Project owner (PinkCar520)",
+          "commit": "26d478cb6c07c4e5f6af8df496d7278b99c1b8b8",
+          "evidence": [
+            "https://github.com/PinkCar520/ocean/actions/runs/47072392603",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373301679",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373320382"
+          ],
+          "scope": "Zero same-name duplicate candidates; canonical dual-host primitive tests passed. No exhaustive visual matrix."
+        }
       },
       {
         "id": "UI-M04",
         "name": "Client boundary",
-        "status": "PARTIAL",
+        "status": "VERIFIED",
         "evidence": [
           "packages/ui/src/chat.ts",
           "packages/ui/src/components/ChatSession.tsx",
           "packages/ui/src/lib/useChatSession.ts",
           "packages/ui/src/lib/useChatInput.ts"
         ],
-        "remaining": [
-          "Audit remaining client entry points and transitive server/client boundaries; verify Web build and independent acceptance"
-        ]
+        "remaining": [],
+        "acceptance": {
+          "status": "ACCEPTED",
+          "reviewer": "Project owner (PinkCar520)",
+          "commit": "26d478cb6c07c4e5f6af8df496d7278b99c1b8b8",
+          "evidence": [
+            "https://github.com/PinkCar520/ocean/actions/runs/47072392603",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373301679",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373320382"
+          ],
+          "scope": "Interactive client boundaries, Web build and production entrypoints passed; bounded to reviewed changes."
+        }
       },
       {
         "id": "UI-M05",
         "name": "ChatSession decomposition",
-        "status": "PARTIAL",
+        "status": "VERIFIED",
         "evidence": [
           "packages/ui/src/lib/message-tree.ts",
           "packages/ui/src/lib/message-tree.spec.ts",
@@ -209,14 +234,23 @@
           "packages/ui/src/lib/display-messages.ts",
           "packages/ui/src/lib/display-messages.spec.ts"
         ],
-        "remaining": [
-          "Verify extracted message actions and rendering in both production hosts; remaining input coordination; independent acceptance of interaction recovery, cross-host behavior and session isolation"
-        ]
+        "remaining": [],
+        "acceptance": {
+          "status": "ACCEPTED",
+          "reviewer": "Project owner (PinkCar520)",
+          "commit": "26d478cb6c07c4e5f6af8df496d7278b99c1b8b8",
+          "evidence": [
+            "https://github.com/PinkCar520/ocean/actions/runs/47072392603",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373301679",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373320382"
+          ],
+          "scope": "Existing decomposition retained; input coordination improved and regression passed. Dedicated autocomplete race test deferred."
+        }
       },
       {
         "id": "UI-M06",
         "name": "Host adapters",
-        "status": "PARTIAL",
+        "status": "VERIFIED",
         "evidence": [
           "packages/ui/src/lib/chat-host.ts",
           "packages/ui/src/lib/chat-host.spec.ts",
@@ -229,14 +263,23 @@
           "packages/ui/src/lib/api-client.spec.ts",
           "packages/ui/src/chat.ts"
         ],
-        "remaining": [
-          "Verify explicit Web cookie and Desktop bearer transport in production host execution; remaining native capability and other shared UI adapter coverage; independent acceptance"
-        ]
+        "remaining": [],
+        "acceptance": {
+          "status": "ACCEPTED",
+          "reviewer": "Project owner (PinkCar520)",
+          "commit": "26d478cb6c07c4e5f6af8df496d7278b99c1b8b8",
+          "evidence": [
+            "https://github.com/PinkCar520/ocean/actions/runs/47072392603",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373301679",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373320382"
+          ],
+          "scope": "Cookie/bearer, persisted recovery and artifact identity/Blob lifecycle verified; native capability coverage and OS-level file save not exhaustive."
+        }
       },
       {
         "id": "UI-M07",
         "name": "Public exports",
-        "status": "PARTIAL",
+        "status": "VERIFIED",
         "evidence": [
           "packages/ui/package.json",
           "packages/ui/src/chat.ts",
@@ -246,14 +289,23 @@
           "scripts/engineering/toolchain.test.mjs",
           "scripts/engineering/architecture-gate.mjs"
         ],
-        "remaining": [
-          "Validate the new private chat and UI-to-host dependency gates against all graph contexts; audit other public subpaths and consumers; preserve compatibility for remaining public consumers; independent acceptance"
-        ]
+        "remaining": [],
+        "acceptance": {
+          "status": "ACCEPTED",
+          "reviewer": "Project owner (PinkCar520)",
+          "commit": "26d478cb6c07c4e5f6af8df496d7278b99c1b8b8",
+          "evidence": [
+            "https://github.com/PinkCar520/ocean/actions/runs/47072392603",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373301679",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373320382"
+          ],
+          "scope": "Public primitive imports migrated and architecture gates passed; remaining wildcard exports retained for compatibility."
+        }
       },
       {
         "id": "UI-M08",
         "name": "Cross-host regression",
-        "status": "PARTIAL",
+        "status": "VERIFIED",
         "evidence": [
           "scripts/engineering/browser/primitive-browser.spec.mjs",
           ".github/workflows/engineering-browser.yml",
@@ -264,9 +316,18 @@
           "apps/gateway/test/worker.postgres.e2e-spec.ts",
           "apps/gateway/scripts/verify-postgres.sh"
         ],
-        "remaining": [
-          "Execute and independently inspect persisted approval recovery across actual ChatSession browser fixtures, Gateway and PostgreSQL Worker; cover live streaming, inquiry recovery, production app routing and native packaging; reviewed visual baselines"
-        ]
+        "remaining": [],
+        "acceptance": {
+          "status": "ACCEPTED",
+          "reviewer": "Project owner (PinkCar520)",
+          "commit": "26d478cb6c07c4e5f6af8df496d7278b99c1b8b8",
+          "evidence": [
+            "https://github.com/PinkCar520/ocean/actions/runs/47072392603",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373301679",
+            "https://github.com/PinkCar520/ocean/pull/143#issuecomment-7373320382"
+          ],
+          "scope": "Dual-host browser, Gateway/PostgreSQL/Worker and nine production entrypoint tests passed; independent screenshot inspection, pixel baselines and native installer execution deferred."
+        }
       }
     ]
   }
