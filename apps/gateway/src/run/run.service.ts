@@ -2,6 +2,7 @@ import { selectedRunSkillMetadata } from './selected-run-skills';
 import { RUN_INQUIRY_TOOL, runInquiryResponseSchema, runInquirySchema } from './run-inquiry';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -279,6 +280,16 @@ export class RunService {
         where: { id },
         data: { status: 'queued' },
       });
+      // The status update above locks the Run. Reject before the event or
+      // delivery is written, rolling back the enqueue transition as well.
+      // Query-only reconciliation happens independently of retry/resume.
+      const unresolved = await transaction.runStep.findFirst({
+        where: { runId: id, kind: 'tool_call', status: 'unknown' },
+        select: { id: true },
+      });
+      if (unresolved) {
+        throw new ConflictException(`Cannot ${action} run while a tool outcome is unknown. Resolve the tool outcome first.`);
+      }
       const sequence = snapshot.events.at(-1)?.sequence ?? -1;
       const event = runEventSchema.parse({
         id: crypto.randomUUID(),

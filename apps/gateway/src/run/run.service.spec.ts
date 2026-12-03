@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 
 import { RunService } from './run.service';
 
@@ -740,6 +740,17 @@ describe('RunService retry/resume (Phase 3 尾项：resume/retry 产品 API)', (
     const lastEvent = events.get(id)!.at(-1)!;
     expect(lastEvent.type).toBe('run.status_changed');
     expect(lastEvent.payload.status).toBe('queued');
+  });
+
+  it('rejects retry before delivery when a tool outcome is unknown', async () => {
+    const id = seedRun('cancelled');
+    prisma.runStep.findFirst.mockResolvedValueOnce({ id: 'unresolved-step' });
+    await expect(service.retry(id, 'user_1')).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.runStep.findFirst).toHaveBeenCalledWith({
+      where: { runId: id, kind: 'tool_call', status: 'unknown' }, select: { id: true },
+    });
+    expect(runEvent.create).not.toHaveBeenCalled();
+    expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
   });
 
   it('retry 幂等：存在 pending run.requested 时不重复投递', async () => {

@@ -1382,6 +1382,66 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   } finally { worker.stop(); writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {} })); }
  }, 20000);
 
+ it('rejects retry of an unknown outcome after a synthetic effect and PostToolUse cancellation', async () => {
+  const hookMarker = 'Hold provider until interrupted: post-effect recovery probe';
+  const path = resolve(policyHome, 'hooks.json');
+  const effectPath = resolve(policyHome, `synthetic-effect-${randomUUID()}`);
+  const previous = readFileSync(path, 'utf8');
+  const echo = registry.get('echo')!;
+  let invocations = 0;
+  registry.register({ ...echo, requiresApproval: false,
+   async execute(input, context) {
+    invocations++;
+    writeFileSync(effectPath, String(invocations));
+    return echo.execute(input, context);
+   },
+  });
+  writeFileSync(path, JSON.stringify({ trustedSpaces: [spaceId], hooks: {
+   PostToolUse: [{ matcher: '^echo$', hooks: [{ type: 'prompt', timeout: 3,
+    prompt: `OCEAN_PROMPT_HOOK_FIXTURE: ${hookMarker} $ARGUMENTS` }] }],
+  } }));
+  const matching = (req: typeof providerContract.requests[number]) =>
+   req.messages.some(message => message.role === 'user' && message.content?.includes(hookMarker));
+  const until = async (condition: () => boolean | Promise<boolean>, explanation: string) => {
+   const deadline = Date.now() + 8000;
+   while (!await condition()) {
+    if (Date.now() >= deadline) throw new Error(explanation);
+    await new Promise(resolve => setTimeout(resolve, 30));
+   }
+  };
+  const before = providerContract.requests.length;
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Produce one synthetic fixture effect',
+     metadata: { modelId: providerModelId, nonInteractive: true, toolNames: ['echo'] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await until(() => providerContract.requests.some(matching), 'PostToolUse did not start');
+   expect(readFileSync(effectPath, 'utf8')).toBe('1');
+   const started = await db.runStep.findFirstOrThrow({ where: { runId, kind: 'tool_call', status: 'started' } });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   expect(await db.runStep.findUnique({ where: { id: started.id } })).toMatchObject({ status: 'unknown', output: null });
+   await until(() => providerContract.interruptedRequests.some(matching), 'PostToolUse did not settle');
+   const deliveries = await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested' } });
+   const events = await db.runEvent.count({ where: { runId } });
+   const blocked = await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`)
+    .auth(auth(), { type: 'bearer' }).send({}).expect(409);
+   expect(blocked.body.message).toContain('tool outcome is unknown');
+   expect(await db.agentRun.findUnique({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested' } })).toBe(deliveries);
+   expect(await db.runEvent.count({ where: { runId } })).toBe(events);
+   expect(invocations).toBe(1);
+   expect(readFileSync(effectPath, 'utf8')).toBe('1');
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(1);
+   expect(await db.runStep.findUnique({ where: { id: started.id } })).toMatchObject({ status: 'unknown', output: null });
+   expect(providerContract.requests.slice(before)).toHaveLength(2);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   writeFileSync(path, previous);
+   rmSync(effectPath, { force: true });
+  }
+ }, 24000);
  it('feeds PostToolUse feedback to the next model turn without losing the known tool result', async () => {
   const file = resolve(policyHome, 'hooks.json');
   try {
