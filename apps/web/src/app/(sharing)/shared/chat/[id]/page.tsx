@@ -1,8 +1,8 @@
 import { cookies } from 'next/headers';
-import { oceanServerFetch } from '../../../../lib/server-gateway';
+import { oceanServerFetch } from '../../../../../lib/server-gateway';
 import { notFound, redirect } from 'next/navigation';
 import type { Metadata } from 'next';
-import { SharedConversationSnapshot, type Snapshot } from '../../../../components/SharedConversationSnapshot';
+import { SharedConversationSnapshot, type Snapshot } from '../../../../../components/SharedConversationSnapshot';
 
 export const metadata: Metadata = {
   title: 'Shared conversation · Ocean',

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
-import { oceanServerFetch } from '../../../../lib/server-gateway';
+import { oceanServerFetch } from '../../../../../lib/server-gateway';
 import { notFound } from 'next/navigation';
-import { SharedConversationSnapshot, type Snapshot } from '../../../../components/SharedConversationSnapshot';
+import { SharedConversationSnapshot, type Snapshot } from '../../../../../components/SharedConversationSnapshot';
 
 export const metadata: Metadata = {
   title: 'Shared conversation · Ocean',
