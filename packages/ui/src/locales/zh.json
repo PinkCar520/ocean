@@ -1,4 +1,30 @@
 {
+  "ui_management": {
+    "delete_project": "删除项目",
+    "delete_project_desc": "确定删除「{{name}}」？此操作不可撤销。",
+    "delete_document": "删除文档",
+    "delete_document_desc": "确定删除「{{name}}」？此操作不可撤销。",
+    "delete_mcp": "删除 MCP 服务器",
+    "delete_mcp_desc": "确定删除「{{name}}」？此操作不可撤销。",
+    "delete_failed": "删除失败，请重试。",
+    "create_failed": "项目创建失败，请重试。",
+    "local_picker_failed": "无法打开文件夹选择器，请确保 Ocean 本地助手已启动并登录。",
+    "local_path_required": "请选择本地项目文件夹。",
+    "local_folder": "本地工作文件夹",
+    "choose_folder": "选择文件夹…",
+    "browse": "浏览",
+    "local_hint": "选择本地工作文件夹作为项目目录。",
+    "cloud_hint": "创建云端协作项目。",
+    "mcp_empty": "尚未配置 MCP 服务器",
+    "mcp_empty_hint": "添加服务器以开始使用。",
+    "project_categories": {
+      "Finance": "财务与审计",
+      "HR": "人事与招聘",
+      "Legal": "法务与合规",
+      "Engineering": "研发与工程",
+      "Operations": "业务运营"
+    }
+  },
   "nav": {
     "dashboard": "工作流",
     "chat": "Chats",

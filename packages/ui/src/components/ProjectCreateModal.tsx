@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { api } from '../lib/api-client';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -14,13 +14,17 @@ interface ProjectCreateModalProps {
 
 export function ProjectCreateModal({ isOpen, onClose, onCreated }: ProjectCreateModalProps) {
   const [newProjectName, setNewProjectName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const [error, setError] = useState('');
+  const close = () => { if (!pending.current) { setError(''); onClose(); } };
 
   const handleQuickCreate = async () => {
     const name = newProjectName.trim();
-    if (!name) {
-      onClose();
-      return;
-    }
+    if (!name || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError('');
     try {
       let finalDescription = '';
 
@@ -30,7 +34,7 @@ export function ProjectCreateModal({ isOpen, onClose, onCreated }: ProjectCreate
         if (res.success && res.path) {
           finalDescription = `(path:${res.path})`;
         } else {
-          alert('本地文件夹创建失败: ' + res.error);
+          throw new Error('Local folder creation failed: ' + (res.error || 'Unknown error'));
         }
       } else {
         // Fallback or daemon API
@@ -40,6 +44,8 @@ export function ProjectCreateModal({ isOpen, onClose, onCreated }: ProjectCreate
         });
         if (rpcRes.success && rpcRes.path) {
           finalDescription = `(path:${rpcRes.path})`;
+        } else {
+          throw new Error('Unable to create a local project folder.');
         }
       }
 
@@ -50,19 +56,22 @@ export function ProjectCreateModal({ isOpen, onClose, onCreated }: ProjectCreate
         description: finalDescription
       });
 
-      if (res.success) {
-        onCreated?.(name);
-      }
+      if (!res.success) throw new Error('Project creation failed.');
+      onCreated?.(name);
+      setNewProjectName('');
+      onClose();
     } catch (err) {
       console.error('Failed to quick create project:', err);
+      setError(err instanceof Error ? err.message : 'Project creation failed. Please try again.');
+    } finally {
+      pending.current = false;
+      setBusy(false);
     }
-    setNewProjectName('');
-    onClose();
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }}>
-      <DialogContent className={cn(CONFIRM_DIALOG_CONTENT, "sm:max-w-[400px]")}>
+    <Dialog open={isOpen} onOpenChange={open => { if (!open) close(); }}>
+      <DialogContent className={cn(CONFIRM_DIALOG_CONTENT, "sm:max-w-[400px]")} showCloseButton={!busy} onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
         <DialogHeader className="pr-8 text-left">
           <DialogTitle>Create New Project</DialogTitle>
           <DialogDescription className="leading-relaxed">
@@ -72,21 +81,25 @@ export function ProjectCreateModal({ isOpen, onClose, onCreated }: ProjectCreate
         <div>
           <Input
             autoFocus
+            disabled={busy}
+            aria-label="Project name"
             value={newProjectName}
             onChange={e => setNewProjectName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleQuickCreate();
-              if (e.key === 'Escape') onClose();
+              if (e.key === 'Escape' && !busy) close();
             }}
             placeholder="e.g. my-awesome-project"
             className="text-sm"
           />
         </div>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter className={CONFIRM_DIALOG_FOOTER}>
           <Button
             type="button"
             variant="outline"
-            onClick={onClose}
+            disabled={busy}
+            onClick={close}
             className={CONFIRM_CANCEL}
           >
             Cancel
@@ -94,6 +107,7 @@ export function ProjectCreateModal({ isOpen, onClose, onCreated }: ProjectCreate
           <Button
             type="button"
             onClick={handleQuickCreate}
+            disabled={busy || !newProjectName.trim()}
             className="shadow-none"
           >
             Create

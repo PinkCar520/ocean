@@ -242,11 +242,135 @@ async function verifyResourceIsolation(page){
  await expect(region.getByLabel('Catalog snapshot')).toHaveText('beta:/api/skills/catalog');
  expect(errors).toEqual([]);
 }
+async function verifyManagement(page,testInfo){
+ const errors=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ let publicId=null, publicRequests=0, revokedRequests=0;
+ await page.route('**/api/sessions/ui-fixture-share/shares',route=>route.fulfill({json:{data:[],publicShareId:publicId}}));
+ await page.route('**/api/sessions/ui-fixture-share/public-share',async route=>{
+  if(route.request().method()==='POST'){
+   publicRequests++;
+   expect(route.request().postDataJSON()).toEqual({leafId:'fixture-leaf'});
+   publicId='fixture-public';
+   await route.fulfill({json:{data:{id:publicId}}});
+  }else if(route.request().method()==='DELETE'){
+   revokedRequests++;publicId=null;await route.fulfill({json:{success:true}});
+  }else await route.abort();
+ });
+ let mcp={id:'ui-fixture-mcp',name:'Fixture MCP',description:'Fixture connection',category:'pm',transport:'stdio',command:'node',args:[],env:{},status:'online',lastCheck:null,enabled:true};
+ let deletionRequests=0,releaseFirstDelete;
+ await page.route('**/api/mcp-servers',route=>route.fulfill({json:{data:mcp?[mcp]:[]}}));
+ await page.route('**/api/mcp-servers/ui-fixture-mcp',async route=>{
+  if(route.request().method()==='PUT'){
+   mcp={...mcp,...route.request().postDataJSON()};
+   await route.fulfill({json:{success:true,data:mcp}});
+  }else if(route.request().method()==='DELETE'){
+   deletionRequests++;
+   if(deletionRequests===1){
+    await new Promise(resolve=>{releaseFirstDelete=resolve});
+    await route.fulfill({status:500,json:{message:'Fixture failure'}});
+   }else{
+    mcp=null;await route.fulfill({json:{success:true}});
+   }
+  }else await route.abort();
+ });
+ await page.getByRole('button',{name:'Test management controls'}).click();
+ const region=page.getByRole('region',{name:'Management fixture'});
+ const desc=region.getByRole('textbox',{name:'Fixture description'});
+ await desc.fill('line one\nline two');
+ await expect(desc).toHaveValue('line one\nline two');
+ const segments=region.getByRole('radiogroup',{name:'Fixture appearance'});
+ const system=segments.getByRole('radio',{name:'System',exact:true});
+ await expect(system).toHaveAttribute('aria-checked','true');
+ await system.focus();
+ await page.keyboard.press('ArrowRight');
+ await expect(segments.getByRole('radio',{name:'Dark',exact:true})).toHaveAttribute('aria-checked','true');
+ await expect(segments.getByRole('radio',{name:'Dark',exact:true})).toBeFocused();
+ await page.keyboard.press('ArrowLeft');
+ await expect(system).toHaveAttribute('aria-checked','true');
+ await expect(region.getByText('Fixture saved',{exact:true})).toBeVisible();
+ await region.getByRole('button',{name:'Dismiss notification'}).click();
+ await expect(region.getByText('Fixture saved',{exact:true})).toBeHidden();
+ const popTrigger=region.getByRole('button',{name:'Open management popover'});
+ await popTrigger.click();
+ const pop=page.getByRole('dialog',{name:'Management popover',exact:true});
+ await expect(pop).toHaveCSS('z-index','300');
+ await pop.getByRole('textbox',{name:'Popover description'}).fill('editable');
+ await page.keyboard.press('Escape');
+ await expect(pop).toBeHidden();
+ await expect(popTrigger).toBeFocused();
+ // Real sharing component: selecting a public scope must NOT publish until confirmed.
+ const share=region.getByRole('button',{name:/^(Share chat|分享聊天)$/});
+ await share.click();
+ const sharePanel=page.getByRole('dialog',{name:/^(Share chat|分享聊天)$/});
+ const scope=sharePanel.getByRole('combobox',{name:/^(General access|常规访问权限)$/});
+ await expect(scope).toBeEnabled();
+ await scope.click();
+ const choices=page.getByRole('listbox');
+ await expect(choices).toBeVisible();
+ await choices.getByRole('option',{name:/^(Anyone with the link|所有人可访问（凭链接）)$/}).click();
+ const publish=sharePanel.getByRole('button',{name:/^(Enable public link|启用公开链接)$/});
+ await expect(publish).toBeVisible();
+ expect(publicRequests).toBe(0);
+ await sharePanel.getByRole('button',{name:/^(Cancel|取消)$/}).click();
+ await expect(publish).toBeHidden();
+ expect(publicRequests).toBe(0);
+ await scope.click();
+ await choices.getByRole('option',{name:/^(Anyone with the link|所有人可访问（凭链接）)$/}).click();
+ await publish.click();
+ await expect.poll(()=>publicRequests).toBe(1);
+ await expect(publish).toBeHidden();
+ // Nested Select escape must close only the list, not the form.
+ await scope.click();
+ await expect(choices).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(choices).toBeHidden();
+ await expect(sharePanel).toBeVisible();
+ await scope.click();
+ await choices.getByRole('option',{name:/^(Only invited people can access|仅受邀用户可访问)$/}).click();
+ await expect.poll(()=>revokedRequests).toBe(1);
+ await expect(scope).toHaveText(/Only invited people can access|仅受邀用户可访问/);
+ await sharePanel.getByRole('button',{name:/^(Close sharing panel|关闭分享浮层)$/}).click();
+ await expect(sharePanel).toBeHidden();
+ // Real MCP server controls: preserve server state on cancel and failed deletion.
+ const enabled=region.getByRole('switch',{name:'Fixture MCP: Enabled'});
+ await expect(enabled).toHaveAttribute('aria-checked','true');
+ await enabled.focus();
+ await page.keyboard.press('Space');
+ await expect(enabled).toHaveAttribute('aria-checked','false');
+ const deleteButton=region.getByRole('button',{name:'Delete Fixture MCP',exact:true});
+ const confirm=page.getByRole('dialog',{name:/^(Delete MCP server|删除 MCP 服务器)$/});
+ await deleteButton.click();
+ await confirm.getByRole('button',{name:/^(Cancel|取消)$/}).click();
+ await expect(confirm).toBeHidden();
+ expect(deletionRequests).toBe(0);
+ await deleteButton.click();
+ const confirmButton=confirm.getByRole('button',{name:/^(Delete|删除)$/});
+ try{
+  await confirmButton.click();
+  await expect.poll(()=>typeof releaseFirstDelete).toBe('function');
+  await expect(confirmButton).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(confirm).toBeVisible();
+  expect(deletionRequests).toBe(1);
+ }finally{releaseFirstDelete?.()}
+ await expect(confirm.getByRole('alert')).toBeVisible();
+ await expect(confirmButton).toBeEnabled();
+ await page.screenshot({path:testInfo.outputPath('management-confirmation-error.png'),animations:'disabled'});
+ await confirmButton.click();
+ await expect(confirm).toBeHidden();
+ await expect(deleteButton).toBeHidden();
+ expect(deletionRequests).toBe(2);
+ await expect(page.locator('body')).not.toHaveCSS('pointer-events','none');
+ expect(errors).toEqual([]);
+}
+
 test('Next.js browser: native primitive interactions and style contracts',async({page},testInfo)=>{
  await page.goto('http://127.0.0.1:5191/engineering-ui-fixture');
  await verify(page,testInfo);
  await verifyRunInteractions(page,testInfo);
  await verifyResourceIsolation(page);
+ await verifyManagement(page,testInfo);
 });
 test('Electron renderer: native primitive interactions and style contracts',async({},testInfo)=>{
  const electron=await _electron.launch({executablePath:desktopRequire('electron'),args:[path.join(root,'scripts/engineering/browser/electron-main.cjs'),'--no-sandbox'],env:{...process.env}});
@@ -255,5 +379,6 @@ test('Electron renderer: native primitive interactions and style contracts',asyn
   await verify(page,testInfo);
  await verifyRunInteractions(page,testInfo);
  await verifyResourceIsolation(page);
+ await verifyManagement(page,testInfo);
  }finally{await electron.close()}
 });

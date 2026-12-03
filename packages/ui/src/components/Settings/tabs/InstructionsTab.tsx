@@ -2,6 +2,7 @@ import React, { useState, useEffect, useId } from 'react';
 import { Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSettings } from '../SettingsContext';
+import { Textarea } from '../../ui/textarea';
 
 export function InstructionsTab() {
   const { t } = useTranslation();
@@ -33,13 +34,13 @@ export function InstructionsTab() {
           <label htmlFor={instructionsId} className="block text-sm font-medium text-foreground">
             {t('user_center.instructions.label', 'How should Ocean respond?')}
           </label>
-          <textarea
+          <Textarea
             id={instructionsId}
             value={editedInstructions}
             onChange={(e) => setEditedInstructions(e.target.value)}
             onBlur={() => updatePreferences({ customInstructions: editedInstructions })}
             placeholder={t('user_center.instructions.placeholder', 'e.g. \"Answer professionally in Chinese. Focus on legal compliance and code quality. Use California law standards for IP discussions.\"')}
-            className="w-full min-h-48 p-3 bg-card border border-border rounded-xl text-sm font-normal text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring resize-y leading-relaxed"
+            className="min-h-48 p-3 border-border rounded-xl font-normal leading-relaxed"
           />
         </div>
       </div>

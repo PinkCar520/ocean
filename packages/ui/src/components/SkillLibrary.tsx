@@ -1,17 +1,19 @@
-import React, { useState, useMemo, useEffect, useId } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   CheckCircle2, Star, Loader2, LayoutGrid, Server, Search, AppWindow
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
 
-import * as Tabs from '@radix-ui/react-tabs';
 import { useTranslation } from 'react-i18next';
 import { api } from '../lib/api-client';
 import { MCPServerManager } from './MCPServerManager';
 import { useInstalledSkills } from '../lib/useInstalledSkills';
 import { Card } from './ui/card';
 import { Input } from './ui/input';
+import { Skeleton } from './ui/skeleton';
+import { SegmentedControl } from './ui/segmented-control';
+import { EmptyState } from './ui/empty-state';
 
 type Category = 'all' | 'pm' | 'cicd' | 'vc' | 'communication' | 'data_science';
 type SubTab = 'apps' | 'marketplace' | 'mcp';
@@ -70,7 +72,6 @@ export function SkillLibrary({
   };
 }) {
   const { t } = useTranslation();
-  const indicatorId = useId();
   const [activeSubTab, setActiveSubTab] = useState<SubTab>('marketplace');
   const [activeFilter, setActiveFilter] = useState<Category>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -216,37 +217,10 @@ export function SkillLibrary({
             <h2 className="text-2xl font-medium tracking-tight leading-tight text-foreground">
               {activeSubTab === 'marketplace' ? t('library.common.skillset') : activeSubTab === 'mcp' ? t('library.common.mcp_servers', 'MCP Servers') : t('library.common.apps', 'Apps')}
             </h2>
-            <Tabs.Root
+            <SegmentedControl<SubTab> variant="content" aria-label={t('library.common.navigation', 'Library navigation')}
               value={activeSubTab}
-              onValueChange={(val) => setActiveSubTab(val as SubTab)}
-            >
-              <Tabs.List aria-label={t('library.common.navigation', 'Library navigation')} className="flex h-10 items-stretch bg-muted rounded-2xl border border-border/50 p-1 gap-1">
-                {subTabs.map((tab) => {
-                  const isActive = activeSubTab === tab.id;
-                  return (
-                    <Tabs.Trigger
-                      key={tab.id}
-                      value={tab.id}
-                      className={cn(
-                        'relative isolate flex items-center gap-1.5 px-3 rounded-xl text-sm font-medium transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-primary',
-                        isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
-                      )}
-                    >
-                      {isActive && (
-                        <motion.span
-                          aria-hidden="true"
-                          layoutId={indicatorId}
-                          className="pointer-events-none absolute inset-0 -z-10 bg-card rounded-xl shadow-sm"
-                          transition={{ duration: 0.3, ease: 'easeOut' }}
-                        />
-                      )}
-                      <tab.icon className="size-4 shrink-0" />
-                      {tab.label}
-                    </Tabs.Trigger>
-                  );
-                })}
-              </Tabs.List>
-            </Tabs.Root>
+              options={subTabs.map(tab => ({ value: tab.id as SubTab, label: <><tab.icon className="size-4 shrink-0" />{tab.label}</> }))}
+              onValueChange={setActiveSubTab} />
           </div>
           <p className="mt-1.5 text-sm font-normal leading-relaxed text-muted-foreground">
             {activeSubTab === 'marketplace'
@@ -310,14 +284,14 @@ export function SkillLibrary({
                   {Array.from({ length: 4 }).map((_, i) => (
                     <Card key={i} className="p-4">
                       <div className="flex items-center gap-3">
-                        <div className="size-9 shrink-0 rounded-lg bg-muted animate-pulse" />
-                        <div className="h-4 w-1/2 rounded bg-muted animate-pulse" />
+                        <Skeleton className="size-9 shrink-0 rounded-lg" />
+                        <Skeleton className="h-4 w-1/2 rounded" />
                       </div>
-                      <div className="mt-3 h-3 w-full rounded bg-muted animate-pulse" />
-                      <div className="mt-2 h-3 w-3/4 rounded bg-muted animate-pulse" />
+                      <Skeleton className="mt-3 h-3 w-full rounded" />
+                      <Skeleton className="mt-2 h-3 w-3/4 rounded" />
                       <div className="mt-4 flex justify-between">
-                        <div className="h-3 w-16 rounded bg-muted animate-pulse" />
-                        <div className="h-3 w-16 rounded bg-muted animate-pulse" />
+                        <Skeleton className="h-3 w-16 rounded" />
+                        <Skeleton className="h-3 w-16 rounded" />
                       </div>
                     </Card>
                   ))}
@@ -393,10 +367,7 @@ export function SkillLibrary({
                       })}
                     </AnimatePresence>
                     {filteredSkills.length === 0 && (
-                      <div className="col-span-full flex flex-col items-center justify-center py-16 text-muted-foreground">
-                        <Search className="mb-3 size-8" />
-                        <p className="text-sm">{t('library.common.no_results', 'No skills found')}</p>
-                      </div>
+                      <EmptyState className="col-span-full" icon={<Search />} title={t('library.common.no_results', 'No skills found')} />
                     )}
                   </div>
                   {activeFilter === 'all' && !searchQuery.trim() && (

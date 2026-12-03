@@ -8,6 +8,7 @@ import { SkillSandbox } from './SkillSandbox';
 import { ConfirmDialog } from './ui/confirm-dialog';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
+import { Textarea } from './ui/textarea';
 import { HeaderIconButton } from './chat/HeaderIconButton';
 import { CONFIRM_DIALOG_CONTENT, CONFIRM_DIALOG_FOOTER, CONFIRM_CANCEL } from './ui/overlay-styles';
 import {
@@ -593,10 +594,10 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
                       Description <Info className="w-3.5 h-3.5 text-muted-foreground/80" />
                     </label>
                     {isFormEditable ? (
-                      <textarea
+                      <Textarea
                         value={activeSkill.description}
                         onChange={e => setActiveSkill({ ...activeSkill, description: e.target.value })}
-                        className="w-full border border-border bg-card rounded-xl p-3 text-sm min-h-20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring resize-y"
+                        className="border-border rounded-xl p-3 min-h-20"
                       />
                     ) : (
                       <div className="text-[14px] leading-relaxed text-foreground">
@@ -714,11 +715,11 @@ export function SkillManager({ token, onMainTabChange, user }: { token?: string 
             </DialogDescription>
           </DialogHeader>
           <div className="mt-4">
-            <textarea
+            <Textarea
               value={aiInstruction}
               onChange={e => setAiInstruction(e.target.value)}
               placeholder="e.g. A code reviewer that checks for security vulnerabilities and performance bottlenecks..."
-              className="w-full bg-card border border-border rounded-xl p-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring min-h-[120px] resize-y"
+              className="border-border rounded-xl p-3 min-h-[120px]"
               disabled={isGenerating}
             />
           </div>

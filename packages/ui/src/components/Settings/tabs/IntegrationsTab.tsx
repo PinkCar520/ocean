@@ -6,6 +6,7 @@ import { AddIntegrationDialog } from '../dialogs/AddIntegrationDialog';
 import { cn } from '../../../lib/utils';
 import { Button } from '../../ui/button';
 import { Card } from '../../ui/card';
+import { Status } from '../../ui/status';
 
 export function IntegrationsTab() {
   const { t } = useTranslation();
@@ -43,7 +44,7 @@ export function IntegrationsTab() {
                   <p className="text-xs text-muted-foreground">{t('user_center.common.user_label')}{cred.username}</p>
                 </div>
               </div>
-              <span className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-medium px-2 py-0.5 rounded-md">{t('user_center.integrations.active')}</span>
+              <Status tone="success" className="py-0.5">{t('user_center.integrations.active')}</Status>
             </div>
             <div className="pt-4 border-t border-border/50 flex items-center justify-between">
               <code className="text-xs font-mono text-muted-foreground">••••••••••••{(cred.token || cred.id).slice(-4)}</code>

@@ -1,0 +1,28 @@
+'use client'
+
+import * as React from 'react'
+import { Textarea, SegmentedControl, Toast, TooltipProvider, Button, Popover, PopoverTrigger, PopoverContent, PopoverClose } from '../../src/index'
+import { ConversationHeader } from '../../src/components/chat/ConversationHeader'
+import { MCPServerManager } from '../../src/components/MCPServerManager'
+
+export function ManagementFixture() {
+  const [appearance, setAppearance] = React.useState('system')
+  const [notification, setNotification] = React.useState(true)
+  return <section aria-label="Management fixture" className="space-y-4 border rounded-xl p-4">
+    <Textarea aria-label="Fixture description" defaultValue="initial" />
+    <SegmentedControl aria-label="Fixture appearance" value={appearance} onValueChange={setAppearance}
+      options={[{ value: 'system', label: 'System' }, { value: 'disabled', label: 'Unavailable theme', disabled: true }, { value: 'dark', label: 'Dark' }]} />
+    {notification && <Toast tone="success" onDismiss={() => setNotification(false)}>Fixture saved</Toast>}
+    <Popover>
+      <PopoverTrigger asChild><Button>Open management popover</Button></PopoverTrigger>
+      <PopoverContent aria-label="Management popover">
+        <Textarea aria-label="Popover description" />
+        <PopoverClose asChild><Button variant="outline">Close management popover</Button></PopoverClose>
+      </PopoverContent>
+    </Popover>
+    <TooltipProvider delayDuration={0}>
+      <div className="flex items-center justify-between"><ConversationHeader sessionId="ui-fixture-share" shareLeafId="fixture-leaf" link={() => 'https://example.invalid/app/chat/ui-fixture-share'} /></div>
+    </TooltipProvider>
+    <MCPServerManager hideHeader token="fixture" />
+  </section>
+}
