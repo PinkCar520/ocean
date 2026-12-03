@@ -276,9 +276,16 @@ export class RunService {
         });
         if (inquiry) throw new BadRequestException('Answer or dismiss the pending inquiry before resuming.');
       }
+      // Compare-and-set the state that was authorized by the initial read.
+      // Another retry/cancellation must not enqueue from a stale snapshot.
       const run = await transaction.agentRun.update({
-        where: { id },
+        where: { id, userId, status: snapshot.run.status, updatedAt: snapshot.run.updatedAt },
         data: { status: 'queued' },
+      }).catch((error: unknown) => {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+          throw new ConflictException(`Cannot ${action} run because its state changed. Check the latest status.`);
+        }
+        throw error;
       });
       // The status update above locks the Run. Reject before the event or
       // delivery is written, rolling back the enqueue transition as well.
@@ -290,11 +297,11 @@ export class RunService {
       if (unresolved) {
         throw new ConflictException(`Cannot ${action} run while a tool outcome is unknown. Resolve the tool outcome first.`);
       }
-      const sequence = snapshot.events.at(-1)?.sequence ?? -1;
+      const sequence = await this.nextRunSequence(transaction, id);
       const event = runEventSchema.parse({
         id: crypto.randomUUID(),
         runId: run.id,
-        sequence: sequence + 1,
+        sequence,
         occurredAt: run.updatedAt.toISOString(),
         type: 'run.status_changed',
         status: 'queued',

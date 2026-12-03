@@ -710,6 +710,7 @@ describe('RunService retry/resume (Phase 3 尾项：resume/retry 产品 API)', (
     });
     events.set(id, [
       {
+        sequence: 0,
         payload: {
           id: `ev_${id}`,
           runId: id,

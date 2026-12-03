@@ -1382,6 +1382,43 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   } finally { worker.stop(); writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {} })); }
  }, 20000);
 
+ it('allows only one retry transition when concurrent requests see the same cancelled Run', async () => {
+  const create = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Concurrent retry fixture', metadata: { toolNames: [] } }).expect(201);
+  const runId = create.body.run.id;
+  await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+  const beforeDeliveries = await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested' } });
+  const beforeEvents = await db.runEvent.count({ where: { runId } });
+  const get = runService.get.bind(runService);
+  let readers = 0;
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  const timer = setTimeout(release, 2500);
+  // Force the real HTTP requests to share their pre-transaction snapshot;
+  // keep the Run transitions, event journal and outbox in real PostgreSQL.
+  const getSpy = jest.spyOn(runService, 'get').mockImplementation(async (id, caller) => {
+   const snapshot = await get(id, caller);
+   if (id === runId && readers < 2) {
+    readers++;
+    if (readers === 2) release();
+    await ready;
+   }
+   return snapshot;
+  });
+  try {
+   const resend = () => request(app.getHttpServer()).post(`/api/runs/${runId}/retry`)
+    .auth(auth(), { type: 'bearer' }).send({}).timeout({ deadline: 8000 });
+   const responses = await Promise.all([resend(), resend()]);
+   expect(readers).toBe(2);
+   expect(responses.map(resp => resp.status).sort()).toEqual([201, 409]);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested' } })).toBe(beforeDeliveries + 1);
+   expect(await db.runEvent.count({ where: { runId } })).toBe(beforeEvents + 1);
+  } finally {
+   clearTimeout(timer);
+   getSpy.mockRestore();
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+  }
+ }, 14000);
  it('rejects retry of an unknown outcome after a synthetic effect and PostToolUse cancellation', async () => {
   const hookMarker = 'Hold provider until interrupted: post-effect recovery probe';
   const path = resolve(policyHome, 'hooks.json');
