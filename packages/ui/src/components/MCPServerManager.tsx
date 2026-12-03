@@ -62,8 +62,8 @@ const STATUS_CONFIG: Record<string, { icon: React.ReactNode; label: string; colo
   online: {
     icon: <CheckCircle2 className="w-4 h-4" />,
     label: 'Online',
-    color: 'text-emerald-700 dark:text-emerald-400',
-    bg: 'bg-emerald-500/10',
+    color: 'text-status-success',
+    bg: 'bg-status-success-tint/10',
   },
   offline: {
     icon: <XCircle className="w-4 h-4" />,
@@ -74,8 +74,8 @@ const STATUS_CONFIG: Record<string, { icon: React.ReactNode; label: string; colo
   degraded: {
     icon: <AlertCircle className="w-4 h-4" />,
     label: 'Degraded',
-    color: 'text-amber-700 dark:text-amber-400',
-    bg: 'bg-amber-500/10',
+    color: 'text-status-warning',
+    bg: 'bg-status-warning-tint/10',
   },
   unknown: {
     icon: <Activity className="w-4 h-4" />,

@@ -112,7 +112,7 @@ export function Settings() {
               <div className="space-y-4">
                 <div className="relative w-fit">
                   <img alt="Current Avatar" className="w-16 h-16 rounded-full object-cover border border-border" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCZlDMJk1uJ8EtEfmEntgsXgBcR9mhEFXeDka0ijjlusU7sXkaU6rXBCekriVfEnq20OBpOcL7VNBYxRAhY5ThHGuowd1Ajaeb23aW8GAoGe2P0IIeSYL_A_X6IqmE_d60HEgUQbF89uuuNN8xOhQP5LjOpIoeWChh5LjqECpnBT9vwS5KUzDDuJ1A1DtL3miFpmyxWmfBzBGlr4bZmu5LeM4senixu13MU__wIlEA9yNW_yqWpFTNKixYdPp2-HWEs9rQOgc1RFmI" />
-                  <button className="absolute bottom-0 -right-2 w-7 h-7 bg-primary text-white rounded-full flex items-center justify-center hover:scale-105 active:scale-95 transition-transform shadow-lg shadow-[#EC5B14]/20 border-2 border-white">
+                  <button className="absolute bottom-0 -right-2 w-7 h-7 bg-primary text-white rounded-full flex items-center justify-center hover:scale-105 active:scale-95 transition-transform shadow-lg shadow-primary/20 border-2 border-white">
                     <Edit2 className="w-3 h-3" />
                   </button>
                 </div>
@@ -136,7 +136,7 @@ export function Settings() {
                 </div>
                 <h3 className="text-xl font-bold tracking-tight text-foreground">Subscription</h3>
               </div>
-              <div className="p-5 bg-gradient-to-br from-[#EC5B14]/5 to-transparent rounded-2xl border border-primary/10 relative overflow-hidden">
+              <div className="p-5 bg-gradient-to-br from-primary/5 to-transparent rounded-2xl border border-primary/10 relative overflow-hidden">
                 <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full blur-2xl -mt-10 -mr-10"></div>
                 <div className="flex justify-between items-start mb-5 relative z-10">
                   <div>
@@ -172,7 +172,7 @@ export function Settings() {
                 <div className="flex flex-col justify-between p-5 bg-muted border border-border/50 rounded-[20px] transition-all hover:shadow-md">
                   <div className="flex items-start justify-between mb-4">
                     <div className="flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-xl bg-card flex items-center justify-center shadow-sm border border-border/50 text-[#FC6D26]">
+                      <div className="w-12 h-12 rounded-xl bg-card flex items-center justify-center shadow-sm border border-border/50 text-brand-gitlab">
                         <TerminalSquare className="w-6 h-6" />
                       </div>
                       <div>
@@ -193,7 +193,7 @@ export function Settings() {
                 <div className="flex flex-col justify-between p-5 bg-muted border border-border/50 rounded-[20px] transition-all hover:shadow-md">
                   <div className="flex items-start justify-between mb-4">
                     <div className="flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-xl bg-card flex items-center justify-center shadow-sm border border-border/50 text-[#00AEEF]">
+                      <div className="w-12 h-12 rounded-xl bg-card flex items-center justify-center shadow-sm border border-border/50 text-brand-jenkins-legacy">
                         <Rocket className="w-6 h-6" />
                       </div>
                       <div>
@@ -215,14 +215,14 @@ export function Settings() {
             {/* Security Quick Actions */}
             <section className="md:col-span-2 flex flex-wrap gap-4 items-center justify-between pt-10 border-t border-border mt-4 mb-12">
               <div className="flex gap-4">
-                <button className="px-6 py-2.5 rounded-full text-[11px] font-bold text-red-600 bg-red-50 hover:bg-red-100 transition-colors uppercase tracking-widest border border-red-200">
+                <button className="px-6 py-2.5 rounded-full text-[11px] font-bold text-status-danger bg-status-danger-tint/10 hover:bg-status-danger-tint/20 transition-colors uppercase tracking-widest border border-status-danger-tint/20">
                   Delete Workspace
                 </button>
                 <button className="px-6 py-2.5 rounded-full text-[11px] font-bold text-muted-foreground hover:text-foreground bg-card border border-border hover:bg-muted transition-colors shadow-sm uppercase tracking-widest">
                   Download Data Export
                 </button>
               </div>
-              <button className="btn-kinetic px-8 py-3 rounded-xl text-sm font-bold text-white shadow-lg shadow-[#EC5B14]/20">
+              <button className="btn-kinetic px-8 py-3 rounded-xl text-sm font-bold text-white shadow-lg shadow-primary/20">
                 Save All Changes
               </button>
             </section>

@@ -5,6 +5,64 @@ import {fileURLToPath} from 'node:url';
 
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 const desktopRequire=createRequire(path.join(root,'apps/desktop/package.json'));
+async function verifyHostThemeAndToast(page){
+ // Electron firstWindow can resolve before the renderer entry and injected Vite CSS are ready.
+ // Require the actual mounted fixture and a computed theme before reading either palette.
+ await expect(page.getByRole('heading',{name:'Ocean primitive regression fixture'})).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--background').trim()),{message:'Shared theme stylesheet must be applied in the renderer'}).not.toBe('');
+ // Loading a named face must return a real, loaded font, not a fallback.
+ const fonts=await page.evaluate(async()=>{
+  const faces=await Promise.all([
+   document.fonts.load('500 16px Inter','Ocean'),
+   document.fonts.load('700 16px Manrope','Ocean')
+  ]);
+  return faces.map(group=>group.length>0&&group.every(face=>face.status==='loaded'));
+ });
+ expect(fonts).toEqual([true,true]);
+ const theme=await page.evaluate(()=>{
+  const root=document.documentElement;
+  const previous=root.classList.contains('dark');
+  const read=()=>{const style=getComputedStyle(root);return Object.fromEntries(['background','foreground','card','primary','muted','border','radius','sidebar'].map(name=>[name,style.getPropertyValue('--'+name).trim()]));};
+  try{
+   root.classList.remove('dark');const light=read();
+   root.classList.add('dark');const dark=read();
+   return {light,dark};
+  }finally{root.classList.toggle('dark',previous);}
+ });
+ expect(theme.light).toEqual({background:'20 40% 98%',foreground:'0 2% 11%',card:'0 0% 100%',primary:'20 86% 50%',muted:'22 17% 96%',border:'20 13% 90%',radius:'0.5rem',sidebar:'22 17% 96%'});
+ expect(theme.dark).toEqual({background:'60 2% 12%',foreground:'0 0% 98%',card:'60 2% 16%',primary:'20 86% 50%',muted:'60 2% 22%',border:'60 2% 28%',radius:'0.5rem',sidebar:'60 2% 9%'});
+ // The semantic palette and Tailwind dark: variants must follow the same root
+ // class, including when the explicit preference is opposite to the OS.
+ const originalDark=await page.evaluate(()=>document.documentElement.classList.contains('dark'));
+ try{
+  const status=page.getByTestId('theme-status');
+  const observed=[];
+  for(const [colorScheme,dark,tone] of [['light',true,'emerald-400'],['dark',false,'emerald-700']]){
+   await page.emulateMedia({colorScheme});
+   const expected=await page.evaluate(({dark,tone})=>{
+    document.documentElement.classList.toggle('dark',dark);
+    const probe=document.createElement('span');
+    probe.style.color='var(--color-'+tone+')';
+    document.body.appendChild(probe);
+    const color=getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+   },{dark,tone});
+   await expect(status).toHaveCSS('color',expected);
+   observed.push(expected);
+  }
+  expect(observed[0]).not.toBe(observed[1]);
+ }finally{
+  await page.evaluate(dark=>document.documentElement.classList.toggle('dark',dark),originalDark);
+  await page.emulateMedia({colorScheme:null});
+ }
+ await page.getByRole('button',{name:'Emit global notification'}).click();
+ const toast=page.getByRole('alert').filter({hasText:'Fixture global notification'});
+ await expect(toast).toBeVisible();
+ await expect(toast).toHaveCSS('pointer-events','auto');
+ await toast.getByRole('button',{name:'Dismiss notification'}).click();
+ await expect(toast).toBeHidden();
+}
 async function verify(page,testInfo){
  const errors=[];
  page.on('pageerror',e=>errors.push(e.message));
@@ -173,6 +231,15 @@ async function verify(page,testInfo){
   await expect(link).toBeVisible();
   await expect(link).toHaveAttribute('target','_blank');
  }
+ const account=page.locator('[data-account-menu]');
+ const submenu=page.locator('[data-account-submenu]:visible');
+ await expect(account).toHaveCSS('border-radius','16px');
+ await expect(submenu).toHaveCSS('border-radius','16px');
+ await expect.poll(async()=>{
+  const a=await account.boundingBox(), b=await submenu.boundingBox();
+  return a&&b?Math.round(b.x-a.x-a.width):null;
+ }).toBe(4);
+ await expect(submenu).toHaveCSS('box-shadow',await account.evaluate(e=>getComputedStyle(e).boxShadow));
  await helpLink.hover();
  await expect(helpLink).toBeVisible();
  await assertPageInteractive();
@@ -274,6 +341,16 @@ async function verifyManagement(page,testInfo){
    }
   }else await route.abort();
  });
+ let folderCreates=0,projectCreates=0;
+ await page.route('**/api/user/node/create-local-project',route=>{
+  folderCreates++;
+  return route.fulfill({json:{success:true,path:'/fixture/duplicate-name'}});
+ });
+ await page.route('**/api/knowledge-projects',route=>{
+  if(route.request().method()!=='POST')return route.fallback();
+  projectCreates++;
+  return route.fulfill({json:{success:true,data:{id:'created-exact-id',name:'duplicate-name'}}});
+ });
  await page.getByRole('button',{name:'Test management controls'}).click();
  const region=page.getByRole('region',{name:'Management fixture'});
  const desc=region.getByRole('textbox',{name:'Fixture description'});
@@ -361,24 +438,125 @@ async function verifyManagement(page,testInfo){
  await expect(confirm).toBeHidden();
  await expect(deleteButton).toBeHidden();
  expect(deletionRequests).toBe(2);
+ await region.getByRole('button',{name:'Create fixture project'}).click();
+ const projectDialog=page.getByRole('dialog',{name:'Create New Project'});
+ await projectDialog.getByRole('textbox',{name:'Project name'}).fill('duplicate-name');
+ await projectDialog.getByRole('button',{name:'Create',exact:true}).click();
+ await expect(projectDialog).toBeHidden();
+ await expect(region.getByLabel('Created project ID')).toHaveText('created-exact-id');
+ expect(folderCreates).toBe(1);
+ expect(projectCreates).toBe(1);
  await expect(page.locator('body')).not.toHaveCSS('pointer-events','none');
  expect(errors).toEqual([]);
 }
 
+async function verifyDesignContracts(page,testInfo){
+ await page.getByRole('button',{name:'Test design contracts'}).click();
+ const region=page.getByRole('region',{name:'Design contract fixture'});
+ const picker=region.getByRole('group',{name:'Permission mode fixture'});
+ const tiers=picker.locator('button[aria-pressed]');
+ await expect(tiers).toHaveCount(3);
+ const originalDark=await page.evaluate(()=>document.documentElement.classList.contains('dark'));
+ try{
+  for(const dark of [false,true]){
+   const expected=await page.evaluate(dark=>{
+    document.documentElement.classList.toggle('dark',dark);
+    // Each probe starts with its final color before insertion. The global
+    // reduced-motion duration override must not produce an intermediate color.
+    const color=token=>{
+     const probe=document.createElement('span');
+     probe.style.setProperty('transition-property','none','important');
+     probe.style.color=token;
+     document.body.appendChild(probe);
+     const value=getComputedStyle(probe).color;
+     probe.remove();
+     return value;
+    };
+    return {neutral:color('hsl(var(--foreground))'),warning:color('oklch(70.5% 0.213 47.604)'),danger:color('var(--status-danger)')};
+   },dark);
+   expect(expected.neutral).not.toBe(expected.warning);
+   expect(expected.danger).not.toBe(expected.neutral);
+   for(let index=0;index<3;index++){
+    const tier=tiers.nth(index);
+    await tier.click();
+    await expect(picker.locator('button[aria-pressed="true"]')).toHaveCount(1);
+    await expect(tier).toHaveAttribute('aria-pressed','true');
+    const check=tier.locator(':scope > span:last-child svg');
+    await expect(check).toHaveCSS('color',index===2?expected.warning:expected.neutral);
+    await expect(check).toHaveCSS('width','16px');
+   }
+   await expect(region.getByTestId('design-danger')).toHaveCSS('color',expected.danger);
+   await page.screenshot({path:testInfo.outputPath((dark?'dark':'light')+'-design-contracts.png'),animations:'disabled'});
+  }
+ }finally{await page.evaluate(dark=>document.documentElement.classList.toggle('dark',dark),originalDark);}
+ const history=region.getByRole('group',{name:'History fixture'});
+ await expect(history.getByRole('heading',{level:1})).toHaveCSS('font-weight','500');
+ await expect(history.getByRole('heading',{name:'Fixture conversation'})).toHaveCSS('font-weight','500');
+ const search=history.getByRole('textbox');
+ await expect(search).toHaveCSS('height','36px');
+ const selectAll=history.getByRole('button').first();
+ await expect(selectAll).toHaveCSS('height','36px');
+ await expect(selectAll.locator('svg')).toHaveCSS('width','16px');
+ await selectAll.click();
+ for(const action of await history.getByRole('button').all()){
+  await expect(action).toHaveCSS('height','36px');
+  await expect(action.locator('svg')).toHaveCSS('width','16px');
+ }
+ await region.getByRole('button',{name:'Open submenu fixture'}).click();
+ const trigger=page.getByRole('menuitem',{name:'Fixture submenu',exact:true});
+ await trigger.hover();
+ const content=page.getByTestId('fixture-submenu');
+ await expect(content).toBeVisible();
+ await expect.poll(async()=>{
+  const a=await trigger.boundingBox(),b=await content.boundingBox();
+  const side=await content.getAttribute('data-side');
+  return a&&b?Math.round(side==='left'?a.x-b.x-b.width:b.x-a.x-a.width):null;
+ }).toBe(4);
+ await content.getByRole('menuitem',{name:'Select fixture submenu'}).click();
+ await expect(region.getByLabel('Submenu selection')).toHaveText('selected');
+}
+
+async function verifyProjectNavigation(page){
+ await page.getByRole('button',{name:'Test project navigation'}).click();
+ const region=page.getByRole('region',{name:'Project navigation fixture'});
+ await expect(region.getByLabel('Active project ID')).toHaveText('fixture-first');
+ await page.getByRole('button',{name:'Slow project',exact:true}).click();
+ await expect(region.getByLabel('Project destination')).toHaveText('fixture-slow');
+ await expect(region.getByLabel('Pending project request')).toHaveText('true');
+ await expect(region.getByLabel('Active project ID')).toHaveText('none');
+ await page.keyboard.press('Control+k');
+ const search=page.getByRole('dialog',{name:'Command Center'});
+ await expect(search).toBeVisible();
+ await search.getByRole('textbox').fill('Fast project');
+ await search.getByRole('textbox').press('Enter');
+ await expect(search).toBeHidden();
+ await expect(region.getByLabel('Project destination')).toHaveText('fixture-fast');
+ await expect(region.getByLabel('Active project ID')).toHaveText('fixture-fast');
+ await region.getByRole('button',{name:'Release slow project'}).click();
+ await expect(region.getByLabel('Pending project request')).toHaveText('false');
+ await expect(region.getByLabel('Active project ID')).toHaveText('fixture-fast');
+}
+
 test('Next.js browser: native primitive interactions and style contracts',async({page},testInfo)=>{
  await page.goto('http://127.0.0.1:5191/engineering-ui-fixture');
+ await verifyHostThemeAndToast(page);
  await verify(page,testInfo);
  await verifyRunInteractions(page,testInfo);
  await verifyResourceIsolation(page);
  await verifyManagement(page,testInfo);
+ await verifyDesignContracts(page,testInfo);
+ await verifyProjectNavigation(page);
 });
 test('Electron renderer: native primitive interactions and style contracts',async({},testInfo)=>{
  const electron=await _electron.launch({executablePath:desktopRequire('electron'),args:[path.join(root,'scripts/engineering/browser/electron-main.cjs'),'--no-sandbox'],env:{...process.env}});
  try{
   const page=await electron.firstWindow();
-  await verify(page,testInfo);
+  await verifyHostThemeAndToast(page);
+ await verify(page,testInfo);
  await verifyRunInteractions(page,testInfo);
  await verifyResourceIsolation(page);
  await verifyManagement(page,testInfo);
+ await verifyDesignContracts(page,testInfo);
+ await verifyProjectNavigation(page);
  }finally{await electron.close()}
 });

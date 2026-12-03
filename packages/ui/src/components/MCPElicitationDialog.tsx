@@ -1,3 +1,5 @@
+import { UI_LAYER } from './ui/layers';
+import { CHAT_OVERLAY_SURFACE, OVERLAY_TITLE } from './ui/overlay-styles';
 import React, { useState, useEffect } from 'react';
 import { X, AlertCircle, Check, XCircle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -81,11 +83,11 @@ function FormField({
 
   return (
     <div className="mb-4">
-      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+      <label className="block text-sm font-medium text-foreground mb-1">
         {label}
-        {required && <span className="text-red-500 ml-1">*</span>}
+        {required && <span className="text-status-danger ml-1">*</span>}
         {schema.description && (
-          <span className="text-gray-500 dark:text-gray-400 font-normal ml-2">
+          <span className="text-muted-foreground font-normal ml-2">
             — {schema.description}
           </span>
         )}
@@ -96,7 +98,7 @@ function FormField({
         <select
           value={value ?? schema.default ?? ''}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-card dark:bg-gray-800 focus:ring-2 focus:ring-blue-500"
+          className="w-full px-3 py-2 border border-border rounded-lg bg-card focus:ring-2 focus:ring-primary"
         >
           {schema.enum.map((opt) => (
             <option key={opt} value={opt}>{opt}</option>
@@ -109,8 +111,8 @@ function FormField({
           value={value ?? schema.default ?? ''}
           onChange={(e) => onChange(e.target.value)}
           placeholder={`请输入 ${label}`}
-          className={`w-full px-3 py-2 border rounded-lg bg-card dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 ${
-            error ? 'border-red-500' : 'border-gray-300 dark:border-gray-600'
+          className={`w-full px-3 py-2 border rounded-lg bg-card focus:ring-2 focus:ring-primary ${
+            error ? 'border-status-danger-tint' : 'border-border'
           }`}
         />
       ) : schema.type === 'number' || schema.type === 'integer' ? (
@@ -120,8 +122,8 @@ function FormField({
           value={value ?? schema.default ?? ''}
           onChange={(e) => onChange(Number(e.target.value))}
           placeholder={`请输入 ${label}`}
-          className={`w-full px-3 py-2 border rounded-lg bg-card dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 ${
-            error ? 'border-red-500' : 'border-gray-300 dark:border-gray-600'
+          className={`w-full px-3 py-2 border rounded-lg bg-card focus:ring-2 focus:ring-primary ${
+            error ? 'border-status-danger-tint' : 'border-border'
           }`}
         />
       ) : schema.type === 'boolean' ? (
@@ -131,14 +133,14 @@ function FormField({
             type="checkbox"
             checked={value ?? schema.default ?? false}
             onChange={(e) => onChange(e.target.checked)}
-            className="h-4 w-4 text-blue-600 border-gray-300 rounded"
+            className="h-4 w-4 text-status-info border-border rounded"
           />
-          <span className="text-sm text-gray-700 dark:text-gray-300">{label}</span>
+          <span className="text-sm text-foreground">{label}</span>
         </label>
       ) : null}
 
       {error && (
-        <p className="text-red-500 text-xs mt-1">{error}</p>
+        <p className="text-status-danger text-xs mt-1">{error}</p>
       )}
     </div>
   );
@@ -217,27 +219,27 @@ export const MCPElicitationDialog: React.FC<MCPElicitationDialogProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+          className={`fixed inset-0 ${UI_LAYER.modal} flex items-center justify-center bg-black/50`}
           onClick={handleCancel}
         >
           <motion.div
             initial={{ scale: 0.95, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.95, opacity: 0 }}
-            className="bg-card dark:bg-gray-800 rounded-xl shadow-xl max-w-lg w-full mx-4 p-6"
+            className={`${CHAT_OVERLAY_SURFACE} border max-w-lg w-full mx-4 p-6`}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center space-x-2">
-                <AlertCircle className="h-5 w-5 text-blue-600" />
-                <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+                <AlertCircle className="h-5 w-5 text-status-info" />
+                <h3 className={OVERLAY_TITLE}>
                   MCP Server 请求补充信息
                 </h3>
               </div>
               <button
                 onClick={onClose}
-                className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                className="text-muted-foreground hover:text-foreground"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -245,13 +247,13 @@ export const MCPElicitationDialog: React.FC<MCPElicitationDialogProps> = ({
 
             {/* Server Badge */}
             <div className="mb-4">
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-status-info-tint/10 text-status-info">
                 {request.serverId}
               </span>
             </div>
 
             {/* Message */}
-            <p className="text-gray-700 dark:text-gray-300 mb-6">
+            <p className="text-foreground mb-6">
               {request.message}
             </p>
 
@@ -274,20 +276,20 @@ export const MCPElicitationDialog: React.FC<MCPElicitationDialogProps> = ({
             <div className="flex items-center justify-end space-x-3">
               <button
                 onClick={handleReject}
-                className="flex items-center px-4 py-2 text-sm font-medium text-red-600 bg-red-50 hover:bg-red-100 dark:bg-red-900/30 dark:text-red-400 dark:hover:bg-red-900/50 rounded-lg transition-colors"
+                className="flex items-center px-4 py-2 text-sm font-medium text-status-danger bg-status-danger-tint/10 hover:bg-status-danger-tint/20 rounded-lg transition-colors"
               >
                 <XCircle className="h-4 w-4 mr-1.5" />
                 拒绝
               </button>
               <button
                 onClick={handleCancel}
-                className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 rounded-lg transition-colors"
+                className="px-4 py-2 text-sm font-medium text-foreground bg-muted hover:bg-muted-foreground/10 rounded-lg transition-colors"
               >
                 取消
               </button>
               <button
                 onClick={handleSubmit}
-                className="flex items-center px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+                className="flex items-center px-4 py-2 text-sm font-medium text-primary-foreground bg-primary hover:bg-primary/90 rounded-lg transition-colors"
               >
                 <Check className="h-4 w-4 mr-1.5" />
                 提交

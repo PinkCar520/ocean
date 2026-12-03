@@ -149,14 +149,14 @@ export function BugCard({
   const normalizedSeverity = (severity ?? '').toLowerCase() as UIBugCardProps['severity'];
 
   const severityColors: Record<string, string> = {
-    high: 'border-[#F43F5E] bg-[#F43F5E]/5 text-[#DC2626]',
-    medium: 'border-[#F59E0B] bg-[#F59E0B]/5 text-[#D97706]',
-    low: 'border-[#10B981] bg-[#10B981]/5 text-[#059669]',
+    high: 'border-status-danger-tint bg-status-danger-tint/5 text-status-danger',
+    medium: 'border-status-warning-tint bg-status-warning-tint/5 text-status-warning',
+    low: 'border-status-success-tint bg-status-success-tint/5 text-status-success',
   };
 
   const statusIcons: Record<string, React.JSX.Element> = {
-    active: <Clock className="w-3.5 h-3.5 text-[#F59E0B]" />,
-    resolved: <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981]" />,
+    active: <Clock className="w-3.5 h-3.5 text-status-warning" />,
+    resolved: <CheckCircle2 className="w-3.5 h-3.5 text-status-success" />,
     closed: <CheckCircle2 className="w-3.5 h-3.5 text-muted-foreground" />,
   };
 
@@ -203,8 +203,8 @@ export function BugCard({
       <div className="px-6 pt-5 pb-4 border-b border-border/60">
         <div className="flex items-center justify-between mb-1">
           <div className="flex items-center gap-2">
-            <div className="bg-blue-50 p-1.5 rounded-lg">
-              <Bug className="w-4 h-4 text-blue-600" />
+            <div className="bg-status-info-tint/10 p-1.5 rounded-lg">
+              <Bug className="w-4 h-4 text-status-info" />
             </div>
             <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-[0.15em]">{id}</span>
           </div>
@@ -338,9 +338,9 @@ export function BugCard({
           disabled={actionState === 'success'}
           className={cn(
             'w-full py-3.5 rounded-[16px] font-bold text-[14px] transition-all duration-200 flex items-center justify-center gap-2 border',
-            actionState === 'idle' && 'bg-gradient-to-br from-[#a33800] to-[#cc4900] text-white border-0 shadow-[0_8px_24px_rgba(163,56,0,0.35)] hover:shadow-[0_12px_32px_rgba(163,56,0,0.45)] hover:from-[#c24200] hover:to-[#e65200] active:scale-[0.98]',
+            actionState === 'idle' && 'bg-gradient-to-br from-brand-gradient-start to-brand-gradient-end text-white border-0 shadow-[0_8px_24px_rgba(163,56,0,0.35)] hover:shadow-[0_12px_32px_rgba(163,56,0,0.45)] hover:from-brand-gradient-hover-start hover:to-brand-gradient-hover-end active:scale-[0.98]',
             actionState === 'loading' && 'bg-muted text-muted-foreground border-border cursor-wait',
-            actionState === 'success' && 'bg-[#10B981]/10 text-[#059669] border-[#10B981]/30 cursor-default'
+            actionState === 'success' && 'bg-status-success-tint/10 text-status-success border-status-success-tint/30 cursor-default'
           )}
         >
           {actionState === 'idle' && <><Rocket className="w-4 h-4" />Create Task &amp; Sync to ZenTao</>}

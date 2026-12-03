@@ -19,12 +19,12 @@ import { useWorkspace, type ProjectCategory } from '../../contexts/WorkspaceCont
 
 type DomainMeta = { labelKey: string; icon: any; color: string; bgColor: string; pathLabelKey: string; branchLabelKey: string };
 const DOMAIN_CONFIG: Record<ProjectCategory, DomainMeta> = {
-  Engineering: { labelKey: 'active_context.project', icon: GitBranch, color: 'text-blue-600 dark:text-blue-400', bgColor: 'bg-blue-500/10', pathLabelKey: 'active_context.path_workdir', branchLabelKey: 'active_context.branch_branch' },
-  Finance: { labelKey: 'active_context.project', icon: Wallet, color: 'text-emerald-600 dark:text-emerald-400', bgColor: 'bg-emerald-500/10', pathLabelKey: 'active_context.path_library', branchLabelKey: 'active_context.branch_period' },
-  Legal: { labelKey: 'active_context.project', icon: Scale, color: 'text-purple-600 dark:text-purple-400', bgColor: 'bg-purple-500/10', pathLabelKey: 'active_context.path_cases', branchLabelKey: 'active_context.branch_compliance' },
-  HR: { labelKey: 'active_context.project', icon: Users, color: 'text-orange-600 dark:text-orange-400', bgColor: 'bg-orange-500/10', pathLabelKey: 'active_context.path_resources', branchLabelKey: 'active_context.branch_recruit' },
-  Operations: { labelKey: 'active_context.project', icon: Briefcase, color: 'text-sky-600 dark:text-sky-400', bgColor: 'bg-sky-500/10', pathLabelKey: 'active_context.path_ops', branchLabelKey: 'active_context.branch_cycle' },
-  Default: { labelKey: 'active_context.project', icon: Terminal, color: 'text-slate-600 dark:text-slate-400', bgColor: 'bg-slate-500/10', pathLabelKey: 'active_context.path_workspace', branchLabelKey: 'active_context.branch_status' },
+  Engineering: { labelKey: 'active_context.project', icon: GitBranch, color: 'text-status-info', bgColor: 'bg-status-info-tint/10', pathLabelKey: 'active_context.path_workdir', branchLabelKey: 'active_context.branch_branch' },
+  Finance: { labelKey: 'active_context.project', icon: Wallet, color: 'text-status-success', bgColor: 'bg-status-success-tint/10', pathLabelKey: 'active_context.path_library', branchLabelKey: 'active_context.branch_period' },
+  Legal: { labelKey: 'active_context.project', icon: Scale, color: 'text-category-legal', bgColor: 'bg-category-legal-tint/10', pathLabelKey: 'active_context.path_cases', branchLabelKey: 'active_context.branch_compliance' },
+  HR: { labelKey: 'active_context.project', icon: Users, color: 'text-category-hr', bgColor: 'bg-category-hr-tint/10', pathLabelKey: 'active_context.path_resources', branchLabelKey: 'active_context.branch_recruit' },
+  Operations: { labelKey: 'active_context.project', icon: Briefcase, color: 'text-category-operations', bgColor: 'bg-category-operations-tint/10', pathLabelKey: 'active_context.path_ops', branchLabelKey: 'active_context.branch_cycle' },
+  Default: { labelKey: 'active_context.project', icon: Terminal, color: 'text-muted-foreground', bgColor: 'bg-muted-foreground/10', pathLabelKey: 'active_context.path_workspace', branchLabelKey: 'active_context.branch_status' },
 };
 
 export type WorkspaceHostHealth = 'signed-out' | 'starting' | 'online' | 'reconnecting' | 'unauthorized' | 'unavailable';
@@ -111,11 +111,11 @@ export function ActiveContextPanel({ onAction, workspacePath, workspaceHostHealt
               </div>
 
               <div className="flex items-center justify-between pt-4 border-t border-border relative z-10">
-                <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+                <div className="flex items-center gap-1.5 text-status-success">
                   <ShieldCheck className="w-3.5 h-3.5" />
                   <span className="text-[10px] font-bold uppercase tracking-tighter">{t('active_context.privacy_mode')}</span>
                 </div>
-                <span className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 rounded-full text-[10px] font-bold border border-emerald-100">{t('active_context.privacy_on')}</span>
+                <span className="bg-status-success-tint/10 text-status-success px-2 py-0.5 rounded-full text-[10px] font-bold border border-status-success-tint/20">{t('active_context.privacy_on')}</span>
               </div>
             </>
           )}
@@ -130,7 +130,7 @@ export function ActiveContextPanel({ onAction, workspacePath, workspaceHostHealt
             <h2 className="text-xs font-bold tracking-widest uppercase">{t('active_context.env_status')}</h2>
           </div>
           <div className="flex items-center gap-1.5" role="status">
-            <span className={cn("w-2 h-2 shrink-0 rounded-full", isOnline ? "bg-emerald-500 animate-pulse" : "bg-slate-300")} aria-hidden="true" />
+            <span className={cn("w-2 h-2 shrink-0 rounded-full", isOnline ? "bg-status-success-tint animate-pulse" : "bg-muted-foreground/40")} aria-hidden="true" />
             <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-tighter">
               {statusLabel}
             </span>
@@ -139,7 +139,7 @@ export function ActiveContextPanel({ onAction, workspacePath, workspaceHostHealt
 
         <div className="bg-card rounded-[16px] flex flex-col border border-border/50 overflow-hidden divide-y divide-border/50 relative z-10">
           <div className="flex items-center gap-3 p-4 hover:bg-muted/30 transition-colors">
-            <FolderOpen className="w-5 h-5 text-orange-500 shrink-0" />
+            <FolderOpen className="w-5 h-5 text-primary shrink-0" />
             <div className="min-w-0 flex flex-col justify-center">
               <p className="text-[10px] font-bold text-muted-foreground/80 uppercase tracking-widest mb-0.5">{t(workspaceHostHealth === undefined ? domain.pathLabelKey : 'active_context.path_workspace')}</p>
               <p className="break-all text-[13px] font-semibold text-foreground">
@@ -149,13 +149,13 @@ export function ActiveContextPanel({ onAction, workspacePath, workspaceHostHealt
           </div>
           {workspaceHostHealth === undefined && (
             <div className="flex items-center gap-3 p-4 hover:bg-muted/30 transition-colors">
-              <Zap className="w-5 h-5 text-blue-500 shrink-0" />
+              <Zap className="w-5 h-5 text-status-info shrink-0" />
               <div className="min-w-0 flex flex-col justify-center">
                 <p className="text-[10px] font-bold text-muted-foreground/80 uppercase tracking-widest mb-0.5">{t(domain.branchLabelKey)}</p>
                 <div className="flex items-center gap-2">
                   <p className="text-[13px] font-semibold text-foreground truncate">{node.currentBranch || t('active_context.default_branch')}</p>
                   {!node.isClean && (
-                    <span className="text-[10px] text-orange-600 dark:text-orange-400 font-bold uppercase tracking-tighter bg-orange-500/10 px-1.5 py-0.5 rounded border border-orange-100">{t('active_context.pending_changes')}</span>
+                    <span className="text-[10px] text-category-hr font-bold uppercase tracking-tighter bg-category-hr-tint/10 px-1.5 py-0.5 rounded border border-category-hr-tint/20">{t('active_context.pending_changes')}</span>
                   )}
                 </div>
               </div>
@@ -165,7 +165,7 @@ export function ActiveContextPanel({ onAction, workspacePath, workspaceHostHealt
             <div className="p-4 relative z-10">
               <div className="flex items-center justify-between mb-3">
                 <span className="text-[10px] font-bold text-muted-foreground/80 uppercase tracking-widest">{t('active_context.system_load')}</span>
-                <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 tracking-tighter flex items-center gap-1">
+                <span className="text-[10px] font-bold text-status-success tracking-tighter flex items-center gap-1">
                   <Activity className="w-2.5 h-2.5" />
                   {t('active_context.stable_running')}
                 </span>
@@ -178,7 +178,7 @@ export function ActiveContextPanel({ onAction, workspacePath, workspaceHostHealt
                   </div>
                   <div className="h-1 bg-border rounded-full overflow-hidden">
                     <motion.div 
-                      className="h-full bg-gradient-to-r from-emerald-400 to-emerald-500"
+                      className="h-full bg-gradient-to-r from-status-success to-status-success-tint"
                       initial={{ width: 0 }}
                       animate={{ width: `${node.cpuUsage}%` }}
                     />

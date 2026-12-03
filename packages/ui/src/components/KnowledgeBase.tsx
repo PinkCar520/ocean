@@ -160,7 +160,7 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
             >
                 <RefreshCw className={cn("w-5 h-5 text-muted-foreground", isLoading && "animate-spin")} />
             </button>
-            <div className="px-4 py-2 bg-[#ffdbce] text-[#783112] rounded-lg text-sm font-semibold flex items-center gap-2">
+            <div className="px-4 py-2 bg-secondary text-secondary-foreground rounded-lg text-sm font-semibold flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
               {t('knowledge_base.status.healthy')}
             </div>
@@ -186,8 +186,8 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
                 <p className="text-sm font-medium text-muted-foreground mb-1">{t('knowledge_base.stats.data_indexed')}</p>
                 <h3 className="text-3xl font-display font-bold">{stats.dataIndexedMb} <span className="text-lg font-medium text-muted-foreground">{t('knowledge_base.stats.unit_mb')}</span></h3>
               </div>
-              <div className="w-12 h-12 rounded-lg bg-blue-50 flex items-center justify-center">
-                <Cloud className="text-blue-600 w-6 h-6" />
+              <div className="w-12 h-12 rounded-lg bg-status-info-tint/10 flex items-center justify-center">
+                <Cloud className="text-status-info w-6 h-6" />
               </div>
             </div>
           </div>
@@ -243,7 +243,7 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
                   {documents.map((doc) => (
                     <tr key={doc.id} className="group hover:bg-background transition-colors cursor-default">
                       <td className="py-4 flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-lg bg-orange-50 flex items-center justify-center">
+                        <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
                            <FileText className="text-primary w-4 h-4" />
                         </div>
                         <span className="font-semibold text-sm">{doc.title}</span>
@@ -275,10 +275,10 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
 
           {/* Sidebar Insights */}
           <div className="space-y-6">
-            <div className="bg-gradient-to-br from-[#cc4900] to-[#EC5B14] p-6 rounded-[16px] text-white shadow-lg shadow-[#EC5B14]/20 relative overflow-hidden group">
+            <div className="bg-gradient-to-br from-brand-action to-primary p-6 rounded-[16px] text-white shadow-lg shadow-primary/20 relative overflow-hidden group">
                <div className="absolute -right-4 -top-4 w-24 h-24 bg-card/20 rounded-full blur-2xl group-hover:scale-150 transition-transform duration-700"></div>
               <h4 className="text-lg font-display font-bold mb-2 flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#ffb599]" />
+                <Sparkles className="w-4 h-4 text-primary-foreground/80" />
                 {t('knowledge_base.sidebar.insight_title')}
               </h4>
               <p className="text-sm text-white/90 leading-relaxed mb-6 font-medium">

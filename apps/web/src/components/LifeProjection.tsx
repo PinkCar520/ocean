@@ -199,7 +199,7 @@ export function LifeProjection({ token }: { token: string | null }) {
                   {memory.tags.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {memory.tags.map((tag) => (
-                        <span key={tag} className="rounded-full bg-sky-100 px-2 py-0.5 text-xs text-sky-700">
+                        <span key={tag} className="rounded-full bg-status-info-tint/10 px-2 py-0.5 text-xs text-status-info">
                           #{tag}
                         </span>
                       ))}
@@ -238,7 +238,7 @@ export function LifeProjection({ token }: { token: string | null }) {
                     </div>
                     <div className="flex items-center gap-2">
                       {grant.expiresAt && (
-                        <span className="text-xs text-amber-600">到期 {new Date(grant.expiresAt).toLocaleDateString()}</span>
+                        <span className="text-xs text-status-warning">到期 {new Date(grant.expiresAt).toLocaleDateString()}</span>
                       )}
                       <button
                         onClick={() => revokeGrant(grant.id)}

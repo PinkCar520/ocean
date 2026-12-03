@@ -21,10 +21,10 @@ export function NodeMonitor() {
   ]);
 
   const metrics = [
-    { label: t('node.metrics.cpu'), value: '12%', icon: Cpu, color: 'text-blue-500' },
-    { label: t('node.metrics.ram'), value: '4.2GB / 16GB', icon: Database, color: 'text-emerald-500' },
-    { label: t('node.metrics.disk'), value: '128GB / 512GB', icon: HardDrive, color: 'text-amber-500' },
-    { label: t('node.metrics.uptime'), value: '12d 4h 32m', icon: Clock, color: 'text-indigo-500' },
+    { label: t('node.metrics.cpu'), value: '12%', icon: Cpu, color: 'text-status-info' },
+    { label: t('node.metrics.ram'), value: '4.2GB / 16GB', icon: Database, color: 'text-status-success' },
+    { label: t('node.metrics.disk'), value: '128GB / 512GB', icon: HardDrive, color: 'text-status-warning' },
+    { label: t('node.metrics.uptime'), value: '12d 4h 32m', icon: Clock, color: 'text-plan-premium' },
   ];
 
   const processes = [
@@ -39,15 +39,15 @@ export function NodeMonitor() {
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2">
             <h2 className="text-2xl font-bold text-foreground tracking-tight">{t('node.title')}</h2>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-600 text-[10px] font-bold uppercase tracking-wider">Online</span>
+            <span className="px-2 py-0.5 rounded-full bg-status-success-tint/10 text-status-success text-[10px] font-bold uppercase tracking-wider">Online</span>
           </div>
           <p className="text-sm text-muted-foreground">PinkCar • Darwin ARM64 • Node.js v20.11.0</p>
         </div>
         <div className="flex gap-3">
-          <button className="p-2.5 rounded-xl border border-border bg-card text-muted-foreground hover:text-blue-600 hover:border-blue-200 transition-all">
+          <button className="p-2.5 rounded-xl border border-border bg-card text-muted-foreground hover:text-status-info hover:border-status-info-tint/20 transition-all">
             <RefreshCw className="w-4 h-4" />
           </button>
-          <button className="px-4 py-2 rounded-xl bg-rose-50 text-rose-600 border border-rose-100 text-[11px] font-bold uppercase tracking-widest hover:bg-rose-100 transition-all flex items-center gap-2">
+          <button className="px-4 py-2 rounded-xl bg-status-danger-tint/10 text-status-danger border border-status-danger-tint/20 text-[11px] font-bold uppercase tracking-widest hover:bg-status-danger-tint/20 transition-all flex items-center gap-2">
             <StopCircle className="w-4 h-4" />
             Terminate Node
           </button>
@@ -78,43 +78,43 @@ export function NodeMonitor() {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
         {/* Terminal Area */}
         <div className="xl:col-span-2 flex flex-col h-[500px]">
-          <div className="bg-slate-900 rounded-t-2xl border-x border-t border-slate-800 p-4 flex items-center justify-between">
+          <div className="bg-terminal-header rounded-t-2xl border-x border-t border-terminal-border p-4 flex items-center justify-between">
             <div className="flex items-center gap-2 ml-2">
-              <TerminalIcon className="w-4 h-4 text-blue-400" />
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">{t('node.terminal')}</span>
+              <TerminalIcon className="w-4 h-4 text-terminal-info" />
+              <span className="text-[11px] font-bold text-terminal-muted uppercase tracking-widest">{t('node.terminal')}</span>
             </div>
             <div className="flex gap-1.5 mr-2">
-              <div className="w-2.5 h-2.5 rounded-full bg-slate-700" />
-              <div className="w-2.5 h-2.5 rounded-full bg-slate-700" />
-              <div className="w-2.5 h-2.5 rounded-full bg-slate-700" />
+              <div className="w-2.5 h-2.5 rounded-full bg-terminal-control" />
+              <div className="w-2.5 h-2.5 rounded-full bg-terminal-control" />
+              <div className="w-2.5 h-2.5 rounded-full bg-terminal-control" />
             </div>
           </div>
-          <div className="flex-1 bg-slate-950 border-x border-slate-800 p-6 font-mono text-[13px] leading-relaxed overflow-y-auto scrollbar-thin scrollbar-thumb-slate-800">
+          <div className="flex-1 bg-terminal-surface border-x border-terminal-border p-6 font-mono text-[13px] leading-relaxed overflow-y-auto scrollbar-thin scrollbar-thumb-terminal-border">
             {terminalLines.map((line, i) => (
-              <div key={i} className="flex gap-3 text-slate-300">
-                <span className="text-slate-600 select-none">$</span>
+              <div key={i} className="flex gap-3 text-code-foreground">
+                <span className="text-terminal-subtle select-none">$</span>
                 <span>{line}</span>
               </div>
             ))}
-            <div className="flex gap-3 items-center text-blue-400 mt-2">
-              <span className="text-slate-600 select-none">$</span>
+            <div className="flex gap-3 items-center text-terminal-info mt-2">
+              <span className="text-terminal-subtle select-none">$</span>
               <motion.div 
                 animate={{ opacity: [1, 0] }} 
                 transition={{ duration: 0.8, repeat: Infinity }} 
-                className="w-2 h-5 bg-blue-500 rounded-sm"
+                className="w-2 h-5 bg-status-info-tint rounded-sm"
               />
-              <span className="text-slate-700 italic text-xs">{t('node.terminal_placeholder')}</span>
+              <span className="text-terminal-muted italic text-xs">{t('node.terminal_placeholder')}</span>
             </div>
           </div>
-          <div className="bg-slate-900 rounded-b-2xl border-x border-b border-slate-800 p-3 flex items-center gap-4">
-             <div className="flex-1 bg-card/5 rounded-xl border border-white/10 px-4 py-1.5 flex items-center gap-3 group focus-within:border-blue-500/50 transition-all">
-                <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+          <div className="bg-terminal-header rounded-b-2xl border-x border-b border-terminal-border p-3 flex items-center gap-4">
+             <div className="flex-1 bg-card/5 rounded-xl border border-white/10 px-4 py-1.5 flex items-center gap-3 group focus-within:border-status-info-tint/50 transition-all">
+                <ChevronRight className="w-3.5 h-3.5 text-terminal-subtle" />
                 <input 
                   placeholder="Type a command..." 
-                  className="bg-transparent border-none text-[13px] text-slate-200 w-full focus:outline-none focus:ring-0 placeholder:text-slate-600"
+                  className="bg-transparent border-none text-[13px] text-terminal-foreground w-full focus:outline-none focus:ring-0 placeholder:text-terminal-subtle"
                 />
              </div>
-             <button className="p-2 rounded-xl bg-blue-600 text-white hover:bg-blue-500 transition-all">
+             <button className="p-2 rounded-xl bg-status-info-action text-white hover:bg-status-info-tint transition-all">
                 <Play className="w-4 h-4 fill-current" />
              </button>
           </div>
@@ -123,23 +123,23 @@ export function NodeMonitor() {
         {/* Process List */}
         <div className={cn(CARD_SURFACE, "p-8 flex flex-col h-[500px]")}>
           <h3 className="text-sm font-bold text-foreground uppercase tracking-widest mb-8 flex items-center gap-2">
-             <Activity className="w-4 h-4 text-blue-500" />
+             <Activity className="w-4 h-4 text-status-info" />
              {t('node.processes')}
           </h3>
           <div className="space-y-4 flex-1 overflow-y-auto pr-2">
             {processes.map(proc => (
-              <div key={proc.pid} className="p-4 rounded-2xl bg-muted border border-border group hover:border-blue-200 hover:bg-card transition-all cursor-default">
+              <div key={proc.pid} className="p-4 rounded-2xl bg-muted border border-border group hover:border-status-info-tint/20 hover:bg-card transition-all cursor-default">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-bold text-foreground truncate max-w-[140px]">{proc.name}</span>
                   <span className="text-[10px] font-mono text-muted-foreground bg-muted px-1.5 py-0.5 rounded">PID {proc.pid}</span>
                 </div>
                 <div className="flex items-center gap-4 text-[10px] font-bold text-muted-foreground uppercase tracking-tighter">
                   <span className="flex items-center gap-1">
-                    <div className="w-1.5 h-1.5 rounded-full bg-blue-400" />
+                    <div className="w-1.5 h-1.5 rounded-full bg-status-info-tint" />
                     CPU {proc.cpu}
                   </span>
                   <span className="flex items-center gap-1">
-                    <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    <div className="w-1.5 h-1.5 rounded-full bg-status-success-tint" />
                     MEM {proc.mem}
                   </span>
                 </div>

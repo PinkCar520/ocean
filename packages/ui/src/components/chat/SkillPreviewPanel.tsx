@@ -126,7 +126,7 @@ export function SkillPreviewPanel({ attachment, onClose }: SkillPreviewPanelProp
               <button
                 className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-md transition-colors"
               >
-                <Cloud className="w-3.5 h-3.5 text-[#32ade6]" />
+                <Cloud className="w-3.5 h-3.5 text-status-info" />
                 Save skill
               </button>
 
@@ -134,7 +134,7 @@ export function SkillPreviewPanel({ attachment, onClose }: SkillPreviewPanelProp
                 onClick={handleCopy}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-md transition-colors"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? <Check className="w-3.5 h-3.5 text-status-success" /> : <Copy className="w-3.5 h-3.5" />}
                 {copied ? 'Copied' : 'Copy'}
                 <ChevronDown className="w-3 h-3 ml-0.5 opacity-60" />
               </button>

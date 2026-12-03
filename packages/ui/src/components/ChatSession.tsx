@@ -92,6 +92,7 @@ export interface ChatSessionProps {
   reserveLeftSidebarToggle?: boolean;
   isLoadingHistory?: boolean;
   onMainTabChange?: (id: string) => void;
+  onOpenProject?: (id: string) => void;
   /** Phase 6 6b：当前 Space（新建会话归属） */
   spaceId?: string;
   /** 当前 Session 绑定的本机目录（仅 Desktop Work 使用） */
@@ -140,6 +141,7 @@ export function ChatSession({
   reserveLeftSidebarToggle,
   isLoadingHistory,
   onMainTabChange,
+  onOpenProject,
   spaceId,
   workspacePath,
   workspacePaths = [],
@@ -508,11 +510,11 @@ export function ChatSession({
               {isLoadingHistory ? (
                 <div key="history-loading" className="flex flex-col mt-8 w-full gap-8 max-w-3xl mx-auto px-2">
                   <div className="flex justify-end w-full opacity-60">
-                    <div className="bg-[#eeece9] w-2/3 h-14 rounded-[20px] animate-pulse rounded-tr-[4px]"></div>
+                    <div className="bg-muted w-2/3 h-14 rounded-[20px] animate-pulse rounded-tr-[4px]"></div>
                   </div>
                   <div className="flex justify-start w-full gap-4 mt-2 opacity-60">
                     <div className="w-8 h-8 rounded-xl bg-border animate-pulse shrink-0"></div>
-                    <div className="flex-1 max-w-[80%] h-32 rounded-[20px] bg-[#fcfcfc] animate-pulse rounded-tl-[4px] border border-[#f0f0f0]"></div>
+                    <div className="flex-1 max-w-[80%] h-32 rounded-[20px] bg-card animate-pulse rounded-tl-[4px] border border-border"></div>
                   </div>
                 </div>
               ) : messages.length === 0 ? (
@@ -664,6 +666,7 @@ export function ChatSession({
           setGhostText={setGhostText}
           isPredicting={isPredicting}
           onMainTabChange={onMainTabChange}
+          onOpenProject={onOpenProject}
           initialPermissionMode={initialPermissionMode}
           workspacePath={selectedWorkspacePath}
           workspacePaths={workspacePaths}
@@ -707,7 +710,7 @@ export function ChatSession({
               </div>
               <button
                 onClick={() => setActiveCapsule(null)}
-                className="p-1.5 hover:bg-[#eeece9] rounded-lg transition-colors"
+                className="p-1.5 hover:bg-muted rounded-lg transition-colors"
               >
                 <CloseIcon className="w-4 h-4" />
               </button>
@@ -715,7 +718,7 @@ export function ChatSession({
             <div className="flex-1 overflow-y-auto bg-card">
               {activeCapsule.artifact ? (
                 <div className="flex flex-col h-full">
-                  <div className="flex items-center justify-between px-6 py-4 border-b border-[#F6F3F2]">
+                  <div className="flex items-center justify-between px-6 py-4 border-b border-border">
                     <h3 className="text-[15px] font-bold text-foreground">{activeCapsule.artifact.title}</h3>
                     <CopyCodeButton code={activeCapsule.artifact.content} />
                   </div>

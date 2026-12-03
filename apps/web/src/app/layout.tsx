@@ -16,16 +16,6 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <head>
-        <style
-          dangerouslySetInnerHTML={{
-            __html: `
-              ::highlight(ocean-conversation-matches) { background-color: #ffe19b; color: #352208; }
-              ::highlight(ocean-conversation-match) { background-color: #ffab57; color: #352208; }
-            `,
-          }}
-        />
-      </head>
       <body>{children}</body>
     </html>
   );

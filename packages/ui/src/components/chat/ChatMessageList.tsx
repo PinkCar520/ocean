@@ -31,20 +31,20 @@ export function ChatMessageList({ messages, visibleMessages, pendingApproval, pe
                       {...(reducedMotion ? { initial: false, animate: { opacity: 1 } } : { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 } })}
                       className="flex w-full gap-4 items-start mb-8"
                     >
-                      <div className="w-8 h-8 rounded-[10px] bg-red-50 flex items-center justify-center shrink-0 mt-1">
-                        <AlertCircle className="w-4 h-4 text-red-500" />
+                      <div className="w-8 h-8 rounded-[10px] bg-status-danger-tint/10 flex items-center justify-center shrink-0 mt-1">
+                        <AlertCircle className="w-4 h-4 text-status-danger" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className="bg-red-50/80 border border-red-200 rounded-[20px] px-5 py-4">
-                          <p className="text-sm font-semibold text-red-700 mb-1">
+                        <div className="bg-status-danger-tint/10 border border-status-danger-tint/20 rounded-[20px] px-5 py-4">
+                          <p className="text-sm font-semibold text-status-danger mb-1">
                             {t('chat.error.title', 'Request failed')}
                           </p>
-                          <p className="text-xs text-red-500/80 break-words">
+                          <p className="text-xs text-status-danger/80 break-words">
                             {error.message || t('chat.error.message', 'Something went wrong while generating the response. Please try again.')}
                           </p>
                           <button
                             onClick={() => handleRetry()}
-                            className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 active:scale-[0.98] transition-all"
+                            className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-destructive text-destructive-foreground text-xs font-semibold hover:bg-destructive/90 active:scale-[0.98] transition-all"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                             {t('chat.error.retry', 'Retry')}

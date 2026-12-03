@@ -56,7 +56,7 @@ export function AllChatsManager({
   return (
     <div className="flex-1 flex flex-col items-center bg-muted overflow-y-auto px-4 sm:px-8 pt-12 pb-24 relative">
       <div className="w-full max-w-5xl">
-        <h1 className="text-2xl font-sans font-semibold tracking-tight text-foreground leading-tight">
+        <h1 className="text-2xl font-sans font-medium tracking-tight text-foreground leading-tight">
           {t('all_chats.title', '历史会话')}
         </h1>
         <p className="mt-1.5 font-sans text-sm font-normal text-muted-foreground max-w-2xl">
@@ -93,7 +93,7 @@ export function AllChatsManager({
                     onClick={() => setIsConfirmOpen(true)}
                     aria-label={t('common.delete')}
                     title={t('common.delete')}
-                    className="flex items-center justify-center size-9 shrink-0 rounded-lg bg-[#EF4444]/10 text-[#EF4444] text-sm font-bold hover:bg-[#EF4444]/20 transition-all"
+                    className="flex items-center justify-center size-9 shrink-0 rounded-lg bg-status-danger-tint/10 text-status-danger text-sm font-bold hover:bg-status-danger-tint/20 transition-all"
                   >
                     <Trash2 className="size-4 shrink-0" aria-hidden="true" />
                   </button>
@@ -144,11 +144,11 @@ export function AllChatsManager({
                     {selectedIds.has(chat.id) ? (
                       <CheckSquare className="size-4 shrink-0 text-primary" />
                     ) : (
-                      <Square className="size-4 shrink-0 text-[#C4C0BE] group-hover:text-muted-foreground transition-colors" />
+                      <Square className="size-4 shrink-0 text-muted-foreground/50 group-hover:text-muted-foreground transition-colors" />
                     )}
                   </div>
                   <div className="flex-1 py-4 px-2 min-w-0">
-                    <h3 className="text-[15px] font-semibold text-foreground truncate pr-4">
+                    <h3 className="text-sm font-medium text-foreground truncate pr-4">
                       {chat.title}
                     </h3>
                     <div className="flex items-center gap-4 mt-1 text-xs text-muted-foreground">

@@ -80,7 +80,7 @@ export function AddIntegrationDialog({ isOpen, onClose }: AddIntegrationDialogPr
           autoFocus
         />
         {testError && <p role="alert" className="text-xs text-destructive">{testError}</p>}
-        {isTestSuccess && <p role="status" className="text-xs text-emerald-600 dark:text-emerald-400">Connection Successful!</p>}
+        {isTestSuccess && <p role="status" className="text-xs text-status-success">Connection Successful!</p>}
         <DialogFooter className="flex-row flex-wrap items-center justify-between gap-2 sm:space-x-0">
           <Button type="button" variant="outline" onClick={executeTestConnection} disabled={!credentialInput || isTesting}>
             {isTesting ? 'Testing...' : 'Test Connection'}

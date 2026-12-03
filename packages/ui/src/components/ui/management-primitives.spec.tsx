@@ -42,7 +42,7 @@ describe('management primitives', () => {
     expect(html).toContain('motion-reduce:transition-none')
   })
   it('renders semantic states, decorative skeletons and readable empty messages', () => {
-    expect(renderToStaticMarkup(<Status tone="danger">Failed</Status>)).toContain('text-destructive')
+    expect(renderToStaticMarkup(<Status tone="danger">Failed</Status>)).toContain('text-status-danger')
     expect(renderToStaticMarkup(<Skeleton />)).toContain('aria-hidden="true"')
     expect(renderToStaticMarkup(<Skeleton />)).toContain('motion-reduce:animate-none')
     expect(renderToStaticMarkup(<EmptyState title="No results" description="Try another search" />)).toContain('Try another search')

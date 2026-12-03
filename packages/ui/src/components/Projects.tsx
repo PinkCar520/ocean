@@ -231,7 +231,7 @@ export function Projects({
                   <button 
                     onClick={e => { e.stopPropagation(); setDeleteTarget({ id: project.id, name: project.name }); }}
                     aria-label={t('common.delete', 'Delete') + ' ' + project.name}
-                    className="bg-background/80 backdrop-blur-md text-muted-foreground p-1.5 rounded-md border border-border/50 hover:bg-red-500 hover:text-white hover:border-red-500 shadow-sm transition-all"
+                    className="bg-background/80 backdrop-blur-md text-muted-foreground p-1.5 rounded-md border border-border/50 hover:bg-destructive hover:text-destructive-foreground hover:border-destructive shadow-sm transition-all"
                     title="删除项目"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -257,7 +257,7 @@ export function Projects({
                       "px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-md border",
                       project.description?.includes('(path:') 
                         ? "bg-muted text-muted-foreground border-border/50" 
-                        : "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20"
+                        : "bg-status-info-tint/10 text-status-info border-status-info-tint/20"
                     )}>
                       {project.description?.includes('(path:') ? 'Local' : 'Cloud'}
                     </span>

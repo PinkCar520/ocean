@@ -44,8 +44,8 @@ const DEFAULT_SETTINGS: PermissionSettings = {
 
 const ACTION_COLORS: Record<PermissionAction, { bg: string; text: string; icon: React.ReactNode }> = {
   allow: {
-    bg: 'bg-emerald-500/10',
-    text: 'text-emerald-700 dark:text-emerald-400',
+    bg: 'bg-status-success-tint/10',
+    text: 'text-status-success',
     icon: <CheckCircle2 className="size-4" />,
   },
   deny: {
@@ -54,8 +54,8 @@ const ACTION_COLORS: Record<PermissionAction, { bg: string; text: string; icon: 
     icon: <Ban className="size-4" />,
   },
   ask: {
-    bg: 'bg-amber-500/10',
-    text: 'text-amber-700 dark:text-amber-400',
+    bg: 'bg-status-warning-tint/10',
+    text: 'text-status-warning',
     icon: <AlertCircle className="size-4" />,
   },
 };
@@ -158,25 +158,25 @@ export function PermissionManager({ token }: { token?: string | null }) {
     default: {
       label: t('permissions.mode.default'),
       icon: <HelpCircle className="w-4 h-4" />,
-      color: 'text-blue-600',
+      color: 'text-status-info',
       description: t('permissions.mode.default_desc'),
     },
     acceptEdits: {
       label: t('permissions.mode.acceptEdits'),
       icon: <Unlock className="w-4 h-4" />,
-      color: 'text-green-600',
+      color: 'text-status-success',
       description: t('permissions.mode.acceptEdits_desc'),
     },
     plan: {
       label: t('permissions.mode.plan'),
       icon: <Eye className="w-4 h-4" />,
-      color: 'text-amber-600',
+      color: 'text-status-warning',
       description: t('permissions.mode.plan_desc'),
     },
     bypassPermissions: {
       label: t('permissions.mode.bypass'),
       icon: <Play className="w-4 h-4" />,
-      color: 'text-purple-600',
+      color: 'text-category-legal',
       description: t('permissions.mode.bypass_desc'),
     },
   };
@@ -380,7 +380,7 @@ export function PermissionManager({ token }: { token?: string | null }) {
                   />
                   <button
                     onClick={() => setEditingRule(null)}
-                    className="px-2 py-1 bg-green-600 text-white rounded text-xs font-medium flex items-center justify-center"
+                    className="px-2 py-1 bg-status-success-action text-white rounded text-xs font-medium flex items-center justify-center"
                   >
                     <Check className="w-3 h-3" />
                   </button>
@@ -396,7 +396,7 @@ export function PermissionManager({ token }: { token?: string | null }) {
                   <button onClick={() => setEditingRule(index)} className="text-muted-foreground hover:text-primary">
                     <Settings2 className="size-4" />
                   </button>
-                  <button onClick={() => removeRule(index)} className="text-red-400 hover:text-red-600">
+                  <button onClick={() => removeRule(index)} className="text-status-danger hover:text-status-danger/80">
                     <Trash2 className="size-4" />
                   </button>
                 </>
@@ -434,9 +434,9 @@ export function PermissionManager({ token }: { token?: string | null }) {
         {testResult && (
           <div className={cn(
             'p-4 rounded-xl flex items-center gap-3',
-            testResult === 'allow' && 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-            testResult === 'deny' && 'bg-destructive/10 text-destructive',
-            testResult === 'ask' && 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+            testResult === 'allow' && 'bg-status-success-tint/10 text-status-success',
+            testResult === 'deny' && 'bg-status-danger-tint/10 text-status-danger',
+            testResult === 'ask' && 'bg-status-warning-tint/10 text-status-warning',
           )}>
             {testResult === 'allow' && <CheckCircle2 className="w-5 h-5" />}
             {testResult === 'deny' && <XCircle className="w-5 h-5" />}

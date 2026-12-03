@@ -3,6 +3,7 @@ import { api } from '../../lib/api-client';
 import type { UserProfile, SaveStatus, SettingsContextType, UserPreferences } from './types';
 import { useTranslation } from 'react-i18next';
 import { resolvePreferredLanguage } from '../../lib/i18n';
+import { applyPreferredTheme } from '../../lib/appearance-preferences';
 
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);
 
@@ -40,15 +41,7 @@ export function SettingsProvider({ children, token, onProfileUpdate }: { childre
     try {
       await api.patch('/api/user/preferences', updates);
       
-      if (updates.theme) {
-        document.documentElement.classList.remove('light', 'dark');
-        if (updates.theme === 'system') {
-          const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-          document.documentElement.classList.add(isDark ? 'dark' : 'light');
-        } else {
-          document.documentElement.classList.add(updates.theme);
-        }
-      }
+      if (updates.theme) applyPreferredTheme(updates.theme);
       if (updates.language) {
         await i18n.changeLanguage(resolvePreferredLanguage(updates.language));
       }

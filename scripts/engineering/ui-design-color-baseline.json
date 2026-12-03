@@ -1,0 +1,284 @@
+{
+  "schemaVersion": 1,
+  "baselineRevision": "2404c5c16c646bc81ac8f82dbb7ef8e09defdb95",
+  "initialScannedFiles": 134,
+  "roots": [
+    "packages/ui/src/components",
+    "apps/web/src",
+    "apps/desktop/src/renderer/src"
+  ],
+  "records": {
+    "apps/web/src/app/code/opengraph-image.tsx": {
+      "disposition": "separate-domain",
+      "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
+      "literals": {
+        "#1c1b1b": 1,
+        "#bcb7b2": 1,
+        "#ff8852": 1,
+        "#fff": 1
+      }
+    },
+    "apps/web/src/app/code/page.tsx": {
+      "disposition": "separate-domain",
+      "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
+      "literals": {
+        "#1c1b1b": 6,
+        "#6f6a65": 11,
+        "#77716c": 1,
+        "#ba4b20": 4,
+        "#bcb7b2": 1,
+        "#d4cec8": 3,
+        "#e7e1dc": 3,
+        "#e9561b": 28,
+        "#f0ebe5": 1,
+        "#f1eeea": 1,
+        "#fcfbf9": 1,
+        "#ff9c70": 1,
+        "#ffad87": 1,
+        "#ffe5d8": 1,
+        "#fff0e8": 1
+      }
+    },
+    "apps/web/src/app/one/page.tsx": {
+      "disposition": "separate-domain",
+      "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
+      "literals": {
+        "#201e1c": 1,
+        "#211e1b": 3,
+        "#625b55": 6,
+        "#b44e23": 2,
+        "#c94b1a": 3,
+        "#cf4917": 1,
+        "#d8d1ca": 3,
+        "#d95e2a": 1,
+        "#dc6536": 1,
+        "#e7e1da": 3,
+        "#e9561b": 1,
+        "#f0ebe5": 1,
+        "#ff9c70": 3,
+        "#ffe4d7": 1
+      }
+    },
+    "apps/web/src/app/opengraph-image.tsx": {
+      "disposition": "separate-domain",
+      "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
+      "literals": {
+        "#1c1b1b": 1,
+        "#6f6a65": 1,
+        "#e9561b": 1,
+        "#fcfbf9": 1
+      }
+    },
+    "apps/web/src/app/product/page.tsx": {
+      "disposition": "separate-domain",
+      "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
+      "literals": {
+        "#211e1b": 3,
+        "#625b55": 4,
+        "#aa461d": 1,
+        "#ad522b": 1,
+        "#c94b1a": 5,
+        "#d5cec6": 1,
+        "#d6d0cb": 1,
+        "#e7e1da": 3,
+        "#fcfbf9": 1,
+        "#ff9a6e": 1,
+        "#ffe4d7": 1
+      }
+    },
+    "apps/web/src/components/CopyCommandButton.tsx": {
+      "disposition": "separate-domain",
+      "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
+      "literals": {
+        "#ff9c70": 1
+      }
+    },
+    "apps/web/src/components/LandingPage.tsx": {
+      "disposition": "separate-domain",
+      "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
+      "literals": {
+        "#171716": 1,
+        "#181817": 1,
+        "#191817": 1,
+        "#1c1b1b": 8,
+        "#1d1d1c": 1,
+        "#211e1b": 3,
+        "#222120": 1,
+        "#29221e": 1,
+        "#292724": 2,
+        "#292827": 1,
+        "#302e2b": 1,
+        "#39332f": 1,
+        "#4b4947": 1,
+        "#5b5550": 2,
+        "#625b55": 2,
+        "#77716c": 14,
+        "#85817d": 1,
+        "#918b85": 1,
+        "#99918a": 2,
+        "#99938d": 1,
+        "#a15c42": 2,
+        "#a7a19c": 1,
+        "#a8a39e": 4,
+        "#a9a29c": 3,
+        "#b34e28": 3,
+        "#b5ada6": 7,
+        "#bf5227": 2,
+        "#c94b1a": 1,
+        "#cf4917": 1,
+        "#d4d0cb": 1,
+        "#ddd7d1": 1,
+        "#ded4cd": 1,
+        "#ded8d3": 1,
+        "#e6e2dd": 2,
+        "#e7e1dc": 3,
+        "#e8e2db": 3,
+        "#e8e2dd": 3,
+        "#e8e3df": 1,
+        "#e9561b": 32,
+        "#e9784b": 8,
+        "#e9e3df": 1,
+        "#e9e4df": 2,
+        "#ece8e5": 1,
+        "#ed5b20": 1,
+        "#ed865b": 1,
+        "#eee9e5": 7,
+        "#f27b4a": 1,
+        "#f4f0eb": 1,
+        "#f4f0ec": 1,
+        "#f5f2ee": 1,
+        "#f7f3ee": 1,
+        "#f7f4f0": 2,
+        "#f7f5f1": 1,
+        "#f8f5f2": 2,
+        "#fcfbf9": 5,
+        "#ff9c70": 17,
+        "#ffdfcf": 1,
+        "#ffe4d6": 1,
+        "#ffe6d8": 1,
+        "#fff0e9": 1
+      }
+    },
+    "apps/web/src/components/ProductSiteShell.tsx": {
+      "disposition": "separate-domain",
+      "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
+      "literals": {
+        "#211e1b": 2,
+        "#645d57": 2,
+        "#c94b1a": 3,
+        "#e7e1da": 2,
+        "#e9561b": 2,
+        "#fcfbf9": 2
+      }
+    },
+    "packages/ui/src/components/ApprovalCenter.tsx": {
+      "disposition": "approved-warning",
+      "reason": "Existing orange warning typography and selected mark for bypassPermissions only.",
+      "literals": {
+        "text-orange-400": 3,
+        "text-orange-500": 1,
+        "text-orange-600": 3
+      }
+    },
+    "packages/ui/src/components/AuthPage.tsx": {
+      "disposition": "protected-appearance",
+      "reason": "Preserve the existing branded authentication illustration; other literals still require review.",
+      "literals": {
+        "#000": 1,
+        "#101116": 1,
+        "#171619": 1,
+        "#1b1b1a": 6,
+        "#26211e": 2,
+        "#292123": 1,
+        "#35302d": 1,
+        "#55504c": 1,
+        "#68635f": 3,
+        "#77716d": 3,
+        "#7a3c36": 1,
+        "#89837f": 1,
+        "#99938e": 3,
+        "#a74d2e": 1,
+        "#a94d39": 2,
+        "#b65330": 1,
+        "#d46b49": 1,
+        "#d9d7d5": 3,
+        "#e5e3e1": 2,
+        "#e9561b": 2,
+        "#e9784b": 5,
+        "#e9e7e5": 1,
+        "#ebebeb": 2,
+        "#f47e51": 1,
+        "#f5f5f5": 2,
+        "#f68b60": 1,
+        "#f7f7f7": 3,
+        "#faf9f8": 1,
+        "#ffb17b": 1,
+        "#ffb17d": 1,
+        "#ffcfaa": 1,
+        "bg-red-50": 1,
+        "border-red-100": 1,
+        "text-red-600": 1
+      }
+    },
+    "packages/ui/src/components/chat/ChatInput.tsx": {
+      "disposition": "approved-warning",
+      "reason": "Approved orange warning icon for bypassPermissions; no other mode uses this color.",
+      "literals": {
+        "text-orange-500": 1
+      }
+    },
+    "packages/ui/src/components/chat/IntegrationsPanel.tsx": {
+      "disposition": "brand",
+      "reason": "Existing third-party GitLab/Jenkins icon backgrounds; status dots migrated.",
+      "literals": {
+        "#0e1529": 1,
+        "#1c1b1b": 2
+      }
+    },
+    "packages/ui/src/components/ChatSession.tsx": {
+      "disposition": "separate-domain",
+      "reason": "Existing dark code artifact preview surface; separate syntax/display domain.",
+      "literals": {
+        "#0d0d0d": 1
+      }
+    },
+    "packages/ui/src/components/Settings/tabs/AccountTab.tsx": {
+      "disposition": "protected-appearance",
+      "reason": "Preserve the user-approved settings appearance. Review any future token migration visually.",
+      "literals": {
+        "bg-red-500": 2,
+        "bg-red-600": 2,
+        "text-red-600": 4
+      }
+    },
+    "packages/ui/src/components/Settings/tabs/BillingTab.tsx": {
+      "disposition": "protected-appearance",
+      "reason": "Preserve the user-approved settings appearance. Review any future token migration visually.",
+      "literals": {
+        "#ec5b14": 1,
+        "bg-red-100": 1,
+        "bg-red-50": 1,
+        "border-red-200": 1,
+        "text-red-600": 2
+      }
+    },
+    "packages/ui/src/components/Settings/tabs/IntegrationsTab.tsx": {
+      "disposition": "brand",
+      "reason": "Third-party integration brand marks; existing colors only.",
+      "literals": {
+        "#00acee": 2,
+        "#fc6d26": 2
+      }
+    },
+    "packages/ui/src/components/Settings/tabs/ProfileTab.tsx": {
+      "disposition": "protected-appearance",
+      "reason": "Preserve the user-approved settings appearance. Review any future token migration visually.",
+      "literals": {
+        "#000": 2,
+        "border-red-500": 2,
+        "ring-red-500": 1,
+        "text-red-500": 1
+      }
+    }
+  }
+}

@@ -45,7 +45,7 @@ export function ThinkingList({ steps }: ThinkingListProps) {
             <div
               className="absolute left-[9px] top-2.5 bottom-2.5 w-px"
               style={{
-                background: 'linear-gradient(to bottom, #EC5B14 0%, #EC5B14 60%, transparent 100%)',
+                background: 'linear-gradient(to bottom, hsl(var(--primary)) 0%, hsl(var(--primary)) 60%, transparent 100%)',
               }}
             />
           )}
@@ -77,7 +77,7 @@ export function ThinkingList({ steps }: ThinkingListProps) {
                 <div className="flex items-center gap-1 flex-1 min-w-0">
                   <span className={cn(
                     "text-[13.5px] truncate",
-                    step.status === 'done' ? "text-[#5C5650]" : "text-[#A33800] font-medium"
+                    step.status === 'done' ? "text-muted-foreground" : "text-thinking-active font-medium"
                   )}>
                     {step.label}
                   </span>

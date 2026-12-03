@@ -1,7 +1,7 @@
 "use client";
 
 import { TooltipProvider } from "@ocean/ui/components/ui/tooltip";
-import { resolvePreferredLanguage } from '@ocean/ui/lib/i18n';
+import { syncAppearancePreferences } from '@ocean/ui/lib/appearance-preferences';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
@@ -14,6 +14,7 @@ import {
 import { ChatSession, useIdentityChatHost, selectIdentityBootstrap, redirectUnauthorized } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
+import { Toaster } from '@ocean/ui/components/GlobalToast';
 import { useConversations } from '@ocean/ui/lib/useConversations';
 import { cn } from '@ocean/ui/lib/utils';
 import { api } from '@ocean/ui/lib/api-client';
@@ -204,6 +205,11 @@ function AppInternal({
     navigate(routes[tab] ?? '/app');
   }, [navigate, setActiveProjectId]);
 
+  const openProject = useCallback((id: string) => {
+    setActiveProjectId(id);
+    navigate(`/app/projects/${encodeURIComponent(id)}`);
+  }, [navigate, setActiveProjectId]);
+
   const [isSettingsOpen, setIsSettingsOpen] = useState(false); // Used for UserMenu Popover
   const accountMenuCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelAccountMenuClose = useCallback(() => {
@@ -378,41 +384,10 @@ function AppInternal({
     [conversations, activeSpaceId],
   );
 
-  // Sync Global Settings from User Profile
+  // Apply the same appearance preferences in both hosts after hydration.
   useEffect(() => {
-    if (user?.preferences) {
-      // Sync Theme
-      if (user.preferences.theme) {
-        const applyTheme = (theme: string) => {
-          document.documentElement.classList.remove('light', 'dark');
-          if (theme === 'system') {
-            const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-            document.documentElement.classList.add(isDark ? 'dark' : 'light');
-            document.documentElement.setAttribute('data-color-mode', isDark ? 'dark' : 'light');
-          } else {
-            document.documentElement.classList.add(theme);
-            document.documentElement.setAttribute('data-color-mode', theme);
-          }
-        };
-
-        applyTheme(user.preferences.theme);
-
-        if (user.preferences.theme === 'system') {
-          const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-          const handler = () => applyTheme('system');
-          mediaQuery.addEventListener('change', handler);
-          return () => mediaQuery.removeEventListener('change', handler);
-        }
-      }
-      
-      // Sync Language
-      if (user.preferences.language) {
-        const language = resolvePreferredLanguage(user.preferences.language);
-        if (i18n.language !== language) void i18n.changeLanguage(language);
-      }
-      
-    }
-  }, [user, i18n]);
+    return syncAppearancePreferences(user?.preferences, i18n);
+  }, [user?.preferences?.theme, user?.preferences?.language, i18n]);
 
   useEffect(() => {
     if (activeTab === 'chat') return;
@@ -481,6 +456,7 @@ function AppInternal({
 
   return (
     <div className="flex h-screen w-full bg-muted font-sans selection:bg-primary/10 selection:text-primary">
+      <Toaster />
       {/* 1. 侧边栏 (Fixed App Shell) */}
       <Sidebar
         resourceClient={webChatHost.transport.api}
@@ -490,7 +466,7 @@ function AppInternal({
         onToggle={toggleSidebar}
         activeMainTab={activeTab}
         onMainTabChange={handleMainTabChange}
-        onOpenProject={(id: string) => navigate(`/app/projects/${id}`)}
+        onOpenProject={openProject}
         onOpenSettings={openAccountMenu}
         onAccountMenuEnter={openAccountMenu}
         onAccountMenuLeave={scheduleAccountMenuClose}
@@ -548,6 +524,8 @@ function AppInternal({
                 onDeleteConversation={deleteConversation}
                 getConversationLink={(id) => new URL(`/app/chat/${encodeURIComponent(id)}`, window.location.origin).href}
                 isLoadingHistory={isLoadingMessages}
+                onMainTabChange={handleMainTabChange}
+                onOpenProject={openProject}
                 t={t}
                 initialPermissionMode={initialPermissionMode}
               />}
@@ -574,17 +552,16 @@ function AppInternal({
               <KnowledgeBase
                 projectId={activeProject.id}
                 onBack={() => {
-                  setActiveProjectId(null);
-                  navigate('/app');
+                  handleMainTabChange('projects');
                 }}
-                initialProject={initialActiveProject ?? activeProject}
-                initialDocuments={initialKnowledgeDocuments}
-                initialStats={initialKnowledgeStats}
+                initialProject={initialActiveProject?.id === activeProject.id ? initialActiveProject : undefined}
+                initialDocuments={initialActiveProject?.id === activeProject.id ? initialKnowledgeDocuments : undefined}
+                initialStats={initialActiveProject?.id === activeProject.id ? initialKnowledgeStats : undefined}
               />
             ) : (
               <Projects
                 initialProjects={initialProjects}
-                onOpenProject={(project) => navigate(`/app/projects/${project.id}`)}
+                onOpenProject={(project) => openProject(project.id)}
                 projectActions={WEB_PROJECT_ACTIONS}
               />
             )

@@ -239,7 +239,6 @@ export function ConversationHeader({ sessionId, conversation, shareLeafId, share
                 <DropdownMenuPortal>
                   <DropdownMenuSubContent
                     ref={projectMenuRef}
-                    sideOffset={6}
                     collisionPadding={8}
                     className={`${CHAT_OVERLAY_SURFACE} titlebar-no-drag w-64 max-w-[calc(100vw-1rem)] p-1 text-foreground`}
                     onEscapeKeyDown={event => {

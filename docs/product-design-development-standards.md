@@ -8,16 +8,30 @@
 
 | 元素 | 规范 |
 | --- | --- |
-| 界面字体 | 使用 `font-sans`（Inter）。展示型标题用 `font-display`（Manrope）。中英文沿用共享字体回退。 |
-| 浮层标题 | 16px / 24px，字重 600。 |
+| 界面字体 | 使用 `font-sans`（Inter）。展示型标题用 `font-display`（Manrope）。两端通过共享 CSS 加载仓库内 OFL 可变字体；中英文沿用共享字体回退。 |
+| 浮层标题 | 15px / snug，字重 500。使用 `OVERLAY_TITLE`。 |
 | 会话标题、菜单项、输入框 | 14px / 20px。会话标题和成员名称用 500，普通标签、菜单项和输入文字用 400。 |
 | 浮层说明 | 14px，行高 1.625，字重 400，用 `muted-foreground`。 |
 | 辅助标签、状态、短说明 | 12px / 16px。普通说明用 400，分区标签用 500。 |
 | 分享操作按钮 | 12px / 20px，字重 400。Invite、Cancel、Enable public link、Stop sharing、Copy link 共用字体规格。 |
-| 颜色 | 正文用 `foreground`，辅助文字用 `muted-foreground`，浮层用 `card`，分隔线用 `border`。品牌主操作用 `primary`，危险操作用 `destructive`。以共享主题变量为准。 |
+| 颜色 | 正文用 `foreground`，辅助文字用 `muted-foreground`，浮层用 `card`，分隔线用 `border`。品牌主操作用 `primary`，危险操作用 `destructive`。以共享主题变量为准。成功、警告、信息、危险状态文本使用 `status-success`、`status-warning`、`status-info`、`status-danger` 及对应 tint；实心危险操作仍使用 `destructive`。 |
 | 间距 | 同一行内相关元素间距通常为 8–12px，分享浮层主要区块间距 16px，左右内边距 20px。用留白建立层级，分隔线区分访问权限和底部操作。 |
 
 文案简短，长标题或邮箱可截断，并提供查看完整文本的方式。交互控件应明确默认、悬浮、键盘聚焦、激活和禁用状态。图标按钮提供可访问名称，悬浮和键盘聚焦提示表达点击后的动作。
+
+### 公共设计契约
+
+| 控件 | 规范 |
+| --- | --- |
+| 普通按钮与输入框 | 36px 高、8px 圆角，保留明确的紧凑/大型变体。 |
+| 标准浮层 | `CHAT_OVERLAY_SURFACE`：16px 圆角、card 背景、border 描边、ocean-overlay 阴影；基准为权限模式选择浮层。 |
+| 标准菜单行 | `CHAT_OVERLAY_ROW` + `OVERLAY_MENU_ROW`：中性 hover/focus、最小高度 36px。 |
+| 二级菜单 | 4px 视觉间隔，复用 `SUBMENU_GAP`；应保持鼠标悬浮桥接及边缘碰撞处理。 |
+| 权限模式 | 普通模式选中勾选使用中性前景；仅全部允许使用橙色警示。不得因视觉治理变更权限行为。 |
+| 历史会话 | 工具栏高 36px、图标 16px，操作左、搜索右；页面标题与会话标题字重 500。 |
+| 浮层层级 | 使用 `UI_LAYER`（200/300/400/450/500/600），局部 stacking context 可保留独立层级。 |
+| 动效 | 保留 SegmentedControl 滑动指示器及 reduced-motion 支持。 |
+| 例外 | 保留经批准的 Account/Profile/Billing 外观、登录插画、官网营销、代码高亮、第三方品牌及原生窗口区域；新例外须说明依据。 |
 
 ### 聊天组件规格
 
@@ -25,7 +39,7 @@
 | --- | --- |
 | 短文字 Tooltip | 参考「登录设备」。复用共享 Tooltip 的 inverse 样式，黑底白字、中等阴影，圆角 6px，左右内边距 12px、上下 6px。文字 12px / 16px，字重 400。悬浮延迟 250ms，键盘聚焦时直接显示，距触发控件 4px。Tooltip 层级随所在浮层，点击打开明细时收起提示。 |
 | 聊天 Header | 高 56px。有会话时显示项目名（如已关联）、会话标题和操作入口。标题、分享及侧栏按钮按控件中心对齐。 |
-| 左右侧栏按钮 | 点击区 32 × 28px，图标 18 × 18px。使用无箭头的左右镜像面板图形，展开时加深面板填充。提示示例为「展开左侧栏」。 |
+| 左右侧栏按钮 | 点击区 32 × 28px，图标 16 × 16px。使用无箭头的左右镜像面板图形，展开时加深面板填充。提示示例为「展开左侧栏」。 |
 | Web 侧栏按钮 | 左右按钮距对应页面边缘 12px。左栏收起时，会话标题给按钮留出空间。 |
 | macOS 侧栏按钮 | 窗口模式下，左按钮在三色窗口按钮右侧，按图标中心对齐。全屏时，两侧按钮在 56px 顶栏内垂直居中。 |
 | 分享浮层 | 锚定 Header 右上角分享按钮，基准宽 432px、外圆角 16px，窄窗口时收缩。标题下用简短文案说明快照范围。右上角关闭按钮点击区 28 × 28px，× 图标 20 × 20px。 |
@@ -72,3 +86,10 @@
 | 搜索／菜单 | 鼠标与键盘、中文输入法、无结果与多结果、窄窗口、浮层层级、关闭和焦点返回。 |
 | 分享 | Owner、受邀者、已登录未受邀者、匿名访客。检查两种访问权限、头像回退、复制链接、撤销与旧链接失效。 |
 | 发布 | 分别记录类型检查、实际界面验证和迁移结果。注明已验证的端、窗口模式和角色，以及仍待验证的场景。 |
+
+
+### Design color engineering gate (M01)
+
+`scripts/engineering/ui-design-color-baseline.json` is a source-derived transitional inventory of literal HEX colors and direct Tailwind palette classes across shared components and Web/Desktop production TSX. `ui-design-color-audit.mjs` enforces exact per-file literal budgets in the existing engineering source-intelligence tests. New files and new literal values receive no implicit allowance; growth fails CI. Reductions must also remove the stale allowance. Updates to a retained palette require explicit design review, not regeneration to make CI pass.
+
+The inventory distinguishes legacy debt from protected visual appearance, public marketing, third-party branding and the approved orange permission warning. A passing inventory gate means no detected literal-color regression, **not** that all legacy debt has been closed. It does not parse arbitrary dynamic CSS, validate all design metrics or replace light/dark visual acceptance.

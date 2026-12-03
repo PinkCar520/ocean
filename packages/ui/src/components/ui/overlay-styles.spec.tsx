@@ -27,7 +27,9 @@ describe('Ocean overlay design contract', () => {
     }
   });
 
-  it('keeps numeric and Tailwind overlay layers in sync', () => {
+  it('preserves the approved stacking order for Tailwind and imperative overlays', () => {
+    expect(UI_LAYER_INDEX).toEqual({ navigation: 200, popover: 300, modal: 400, modalPopover: 450, tooltip: 500, toast: 600 });
+    expect(Object.keys(UI_LAYER_INDEX)).toEqual(Object.keys(UI_LAYER));
     for (const key of Object.keys(UI_LAYER) as Array<keyof typeof UI_LAYER>) {
       expect(UI_LAYER[key]).toBe(`z-[${UI_LAYER_INDEX[key]}]`);
     }

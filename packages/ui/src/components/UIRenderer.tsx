@@ -29,7 +29,7 @@ function BugListRenderer({ uiKit, onAction }: { uiKit: UIKit & { uiType: 'bug_li
   const { items, title } = uiKit.props;
   return (
     <div className="my-3">
-      {title && <h4 className="text-sm font-bold text-slate-700 mb-3">{title}</h4>}
+      {title && <h4 className="text-sm font-bold text-foreground mb-3">{title}</h4>}
       <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
         {items.map((bug: { id: string; title: string; status: 'active' | 'resolved' | 'closed'; assignee: string; severity: 'low' | 'medium' | 'high'; description?: string; createdAt?: string }, i: number) => (
           <BugCard

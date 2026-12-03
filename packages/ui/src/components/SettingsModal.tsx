@@ -10,6 +10,7 @@ import { api } from '../lib/api-client';
 import type { UserPreferences } from './Settings/types';
 import { cn } from '../lib/utils';
 import { UI_LAYER } from './ui/layers';
+import { CHAT_OVERLAY_SURFACE, SUBMENU_GAP } from './ui/overlay-styles';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -76,7 +77,8 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 10, pointerEvents: 'none' }}
             transition={{ duration: 0.2, ease: "easeOut" }}
-            className={cn(UI_LAYER.popover, "fixed left-3 bottom-[72px] w-[260px] bg-card rounded-3xl shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] p-4 flex flex-col gap-1 border border-border")}
+            data-account-menu
+            className={cn(UI_LAYER.popover, CHAT_OVERLAY_SURFACE, "fixed left-3 bottom-[72px] w-[260px] p-4 flex flex-col gap-1 border")}
           >
             {/* User Profile Header */}
             <div className="flex items-center gap-3 mb-4">
@@ -93,7 +95,7 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
                   </span>
                   <button
                     onClick={() => { onUpgradeClick?.(); onClose(); }}
-                    className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-500 hover:bg-amber-500/20 transition-colors"
+                    className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-full bg-status-warning-tint/10 text-status-warning hover:bg-status-warning-tint/20 transition-colors"
                   >
                     <Zap className="w-3.5 h-3.5" />
                     <span className="text-[10px] font-bold tracking-wide uppercase">{t('settings.upgrade', 'UPGRADE')}</span>
@@ -108,15 +110,15 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
               <div className="relative group/lang">
                 <button className="w-full flex items-center justify-between px-2 py-3 text-foreground/80 dark:text-foreground/90 hover:bg-muted rounded-xl transition-colors">
                   <div className="flex items-center gap-3">
-                    <Globe className="w-5 h-5 text-muted-foreground" />
+                    <Globe className="size-4 text-muted-foreground" />
                     <span className="text-sm font-medium">{t('settings.language')}</span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-muted-foreground" />
                 </button>
 
                 {/* Padding keeps the hover area continuous up to the submenu. */}
-                <div className="absolute left-full top-0 z-10 pl-5 invisible opacity-0 transition-all duration-200 group-hover/lang:visible group-hover/lang:opacity-100 group-focus-within/lang:visible group-focus-within/lang:opacity-100">
-                  <div className="w-[200px] p-1.5 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] rounded-[20px] border border-border bg-card">
+                <div style={{ paddingLeft: `calc(1rem + 1px + ${SUBMENU_GAP}px)` }} className="absolute left-full top-0 z-10 invisible opacity-0 transition-all duration-200 group-hover/lang:visible group-hover/lang:opacity-100 group-focus-within/lang:visible group-focus-within/lang:opacity-100">
+                  <div data-account-submenu className={cn(CHAT_OVERLAY_SURFACE, "w-[200px] p-1.5 border")}>
                     {languages.map((lang) => (
                       <button
                         key={lang.code}
@@ -144,7 +146,7 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
               </div>
 
               <button onClick={() => { onNavigateSettings?.(); onClose(); }} className="w-full flex items-center gap-3 px-2 py-3 text-foreground/80 dark:text-foreground/90 hover:bg-muted rounded-xl transition-colors text-left">
-                <Settings className="w-5 h-5 text-muted-foreground" />
+                <Settings className="size-4 text-muted-foreground" />
                 <span className="text-sm font-medium">{t('settings.settings')}</span>
               </button>
 
@@ -157,13 +159,13 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
                   onClick={event => event.currentTarget.focus()}
                   className="w-full flex items-center gap-3 px-2 py-3 text-foreground/80 dark:text-foreground/90 hover:bg-muted group-hover/help:bg-muted group-focus-within/help:bg-muted rounded-xl transition-colors text-left"
                 >
-                  <HelpCircle className="w-5 h-5 text-muted-foreground" />
+                  <HelpCircle className="size-4 text-muted-foreground" />
                   <span className="text-sm font-medium">{t('settings.help')}</span>
                   <ChevronRight className="w-4 h-4 text-muted-foreground ml-auto" />
                 </button>
 
-                <div className="absolute left-full bottom-0 z-10 pl-5 invisible opacity-0 transition-all duration-200 group-hover/help:visible group-hover/help:opacity-100 group-focus-within/help:visible group-focus-within/help:opacity-100">
-                  <div className="w-[240px] p-1.5 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] rounded-[20px] border border-border bg-card">
+                <div style={{ paddingLeft: `calc(1rem + 1px + ${SUBMENU_GAP}px)` }} className="absolute left-full bottom-0 z-10 invisible opacity-0 transition-all duration-200 group-hover/help:visible group-hover/help:opacity-100 group-focus-within/help:visible group-focus-within/help:opacity-100">
+                  <div data-account-submenu className={cn(CHAT_OVERLAY_SURFACE, "w-[240px] p-1.5 border")}>
                     {helpLinks.map(({ key, label, href, icon: Icon, separator }) => (
                       <React.Fragment key={key}>
                         {separator && <div className="mx-2 my-1 border-t border-border/50" />}
@@ -186,9 +188,9 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
 
               <button
                 onClick={() => { onLogout?.(); onClose(); }}
-                className="w-full flex items-center gap-3 px-2 py-3 text-[#EF4444] hover:text-white hover:bg-[#EF4444] rounded-xl transition-colors text-left group"
+                className="w-full flex items-center gap-3 px-2 py-3 text-status-danger hover:text-destructive-foreground hover:bg-destructive rounded-xl transition-colors text-left group"
               >
-                <LogOut className="w-5 h-5 text-[#EF4444] group-hover:text-white" />
+                <LogOut className="size-4 text-status-danger group-hover:text-destructive-foreground" />
                 <span className="text-sm font-medium">{t('settings.sign_out')}</span>
               </button>
             </div>

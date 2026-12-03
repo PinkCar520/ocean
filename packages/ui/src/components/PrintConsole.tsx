@@ -40,16 +40,16 @@ export function PrintConsole({
   const [isPrinting, setIsPrinting] = useState(false);
 
   const statusColors: Record<string, string> = {
-    online: 'text-emerald-500',
-    offline: 'text-rose-500',
-    busy: 'text-amber-500',
+    online: 'text-status-success',
+    offline: 'text-status-danger',
+    busy: 'text-status-warning',
   };
 
   const inkColors: Record<string, string> = {
-    c: 'bg-cyan-400',
-    m: 'bg-pink-400',
-    y: 'bg-yellow-400',
-    k: 'bg-slate-800',
+    c: 'bg-ink-cyan',
+    m: 'bg-ink-magenta',
+    y: 'bg-ink-yellow',
+    k: 'bg-ink-black',
   };
 
   const handlePrint = () => {
@@ -78,7 +78,7 @@ export function PrintConsole({
             {/* Status */}
             <span className={cn(
               "flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-3 py-1 rounded-full",
-              status === 'online' ? "bg-emerald-50 text-emerald-600" : "bg-slate-100 text-slate-500"
+              status === 'online' ? "bg-status-success-tint/10 text-status-success" : "bg-muted text-muted-foreground"
             )}>
               <span className={cn("w-1.5 h-1.5 rounded-full", statusColors[status])} />
               {status}
@@ -119,7 +119,7 @@ export function PrintConsole({
                 Paper Status
               </span>
               <span className="text-[24px] font-bold text-foreground mt-1">{paperPercent}%</span>
-              <span className="text-[11px] text-emerald-600 font-medium">{paperTray}</span>
+              <span className="text-[11px] text-status-success font-medium">{paperTray}</span>
             </div>
           </div>
         </div>
@@ -143,7 +143,7 @@ export function PrintConsole({
           Document Preview
         </span>
         {/* Placeholder image area */}
-        <div className="aspect-video bg-gradient-to-br from-[#1C1B1B]/80 to-[#1C1B1B] rounded-[12px] mb-4 flex items-center justify-center overflow-hidden">
+        <div className="aspect-video bg-gradient-to-br from-preview-paper/80 to-preview-paper rounded-[12px] mb-4 flex items-center justify-center overflow-hidden">
           <FileText className="w-12 h-12 text-white/20" />
         </div>
         <div className="flex items-start justify-between">

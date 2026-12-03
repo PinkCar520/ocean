@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { ChatSession, useIdentityChatHost, resolveDesktopApiInput, redirectUnauthorized } from '@ocean/ui/chat';
 import { useTranslation } from 'react-i18next';
-import { resolvePreferredLanguage } from '@ocean/ui/lib/i18n';
+import { syncAppearancePreferences } from '@ocean/ui/lib/appearance-preferences';
 import { SettingsDialog } from '@ocean/ui/components/Settings/SettingsDialog';
 import { UIGallery } from '@ocean/ui/components/UIGallery';
 import { SkillLibrary } from '@ocean/ui/components/SkillLibrary';
@@ -103,6 +103,14 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     if (saved === 'code') return 'workflows';
     return saved || 'chat';
   });
+  const handleMainTabChange = useCallback((id: string) => {
+    if (id === 'projects') setActiveProjectId(null);
+    setActiveTab(id);
+  }, [setActiveProjectId]);
+  const openProject = useCallback((id: string) => {
+    setActiveProjectId(id);
+    setActiveTab('projects');
+  }, [setActiveProjectId]);
   const [activeSpaceId, setActiveSpaceId] = useState(() => {
     const saved = localStorage.getItem('ocean_active_space');
     return saved?.startsWith('life-') ? saved : 'work';
@@ -392,41 +400,10 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     { id: 'life', label: t('space.tabs.life', '生活') },
   ];
 
-  // Sync Global Settings from User Profile
+  // Apply the same appearance preferences in both hosts after hydration.
   useEffect(() => {
-    let cleanup: (() => void) | undefined;
-    if (user?.preferences) {
-      // Sync Theme
-      if (user.preferences.theme) {
-        const applyTheme = (theme: string) => {
-          document.documentElement.classList.remove('light', 'dark');
-          if (theme === 'system') {
-            const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-            document.documentElement.classList.add(isDark ? 'dark' : 'light');
-          } else {
-            document.documentElement.classList.add(theme);
-          }
-        };
-
-        applyTheme(user.preferences.theme);
-
-        if (user.preferences.theme === 'system') {
-          const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-          const handler = () => applyTheme('system');
-          mediaQuery.addEventListener('change', handler);
-          cleanup = () => mediaQuery.removeEventListener('change', handler);
-        }
-      }
-      
-      // Sync Language
-      if (user.preferences.language) {
-        const language = resolvePreferredLanguage(user.preferences.language);
-        if (i18n.language !== language) void i18n.changeLanguage(language);
-      }
-      
-    }
-    return cleanup;
-  }, [user?.preferences, i18n]);
+    return syncAppearancePreferences(user?.preferences, i18n);
+  }, [user?.preferences?.theme, user?.preferences?.language, i18n]);
 
   useEffect(() => {
     if (activeTab === 'chat') return;
@@ -527,7 +504,8 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         isFullscreen={isFullscreen}
         onToggle={toggleSidebar}
         activeMainTab={activeTab}
-        onMainTabChange={(id: string) => { setActiveTab(id); }}
+        onMainTabChange={handleMainTabChange}
+        onOpenProject={openProject}
         onOpenSettings={openAccountMenu}
         onAccountMenuEnter={openAccountMenu}
         onAccountMenuLeave={scheduleAccountMenuClose}
@@ -610,7 +588,8 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                 reserveDesktopWindowControls={isSidebarCollapsed}
                 alignSidebarToggleWithHeader
                 isLoadingHistory={isLoadingMessages}
-                onMainTabChange={(id: string) => setActiveTab(id)}
+                onMainTabChange={handleMainTabChange}
+                onOpenProject={openProject}
                 t={t}
               />
             </div>
@@ -630,10 +609,10 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
             activeProject?.id ? (
               <KnowledgeBase 
                 projectId={activeProject.id} 
-                onBack={() => setActiveProjectId(null)} 
+                onBack={() => handleMainTabChange('projects')} 
               />
             ) : (
-              <Projects />
+              <Projects onOpenProject={(project) => openProject(project.id)} />
             )
           ) : (
             <UIGallery />
