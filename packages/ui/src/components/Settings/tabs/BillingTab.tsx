@@ -54,7 +54,7 @@ export function BillingTab({ onConversationsCleared }: { onConversationsCleared?
           >
             {t('user_center.usage.delete_all_chats', 'Delete All Chats')}
           </Button>
-          <button 
+          <Button type="button" variant="outline"
             onClick={handleExportData}
             className="h-auto px-6 py-2.5 rounded-full text-[11px] font-bold text-muted-foreground hover:text-foreground bg-card border border-border hover:bg-muted transition-all shadow-sm uppercase tracking-widest"
           >
