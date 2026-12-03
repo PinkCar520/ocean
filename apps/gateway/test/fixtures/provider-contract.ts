@@ -32,6 +32,12 @@ export async function startProviderContract() {
       const longTask = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_LONG_TASK'));
       const toolResults = request.messages.filter(message => message.role === 'tool').length;
       const inquiry = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_INQUIRY'));
+      if (toolResults > 0 && request.messages.some(m => m.role === 'user' && m.content?.includes('OCEAN_PROVIDER_BAD_REQUEST'))) {
+        res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({
+          error: { type: 'invalid_request_error', message: 'Invalid request after tool result' },
+        }));
+        return;
+      }
       const textOnly = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_STREAM'));
       const complete = textOnly || (inquiry ? toolResults > 0 : longTask
         ? toolResults >= 3

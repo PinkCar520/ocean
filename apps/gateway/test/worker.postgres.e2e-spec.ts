@@ -528,6 +528,49 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   } finally { release(); worker.stop(); registry.register(echo); }
  }, 20000);
 
+ it('does not automatically requeue a permanent provider 400 after a committed tool', async () => {
+  const input = 'OCEAN_PROVIDER_BAD_REQUEST: reject the continuation';
+  const echo = registry.get('echo')!;
+  let executions = 0;
+  registry.register({ ...echo, requiresApproval: false, async execute(args) {
+   executions++;
+   return echo.execute(args);
+  } });
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input,
+     metadata: { modelId: providerModelId, nonInteractive: true } }).expect(201);
+   const runId = response.body.run.id;
+   const initial = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, topic: 'run.requested' } });
+   worker.start();
+   const deadline = Date.now() + 10000;
+   while (true) {
+    const run = await db.agentRun.findUniqueOrThrow({ where: { id: runId } });
+    const continuation = await db.outboxEvent.findFirst({
+     where: { aggregateId: runId, topic: 'run.requested', id: { not: initial.id } },
+    });
+    if (run.status === 'failed' && continuation?.status === 'processed') {
+     expect(continuation).toMatchObject({ attempts: 1, lastError: null });
+     break;
+    }
+    if (continuation?.lastError || Date.now() > deadline)
+     throw new Error(`Expected terminal failure, got Run=${run.status}, delivery=${continuation?.status}, attempts=${continuation?.attempts}, error=${continuation?.lastError}`);
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+   const models = await db.runStep.findMany({ where: { runId, kind: 'model_call' }, orderBy: { seq: 'asc' } });
+   expect(models.map(step => step.status)).toEqual(['succeeded', 'failed']);
+   expect(models[1].error).toBe('Model provider rejected the request (HTTP 400).');
+   const requests = providerContract.requests.filter(req => req.messages.some(m => m.role === 'user' && m.content?.includes(input)));
+   expect(requests.map(req => req.messages.filter(m => m.role === 'tool').length)).toEqual([0, 1]);
+   expect(executions).toBe(1);
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(1);
+   expect(await db.auditLog.count({ where: { runId, action: 'tool.execute' } })).toBe(1);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+  }
+ }, 20000);
+
  it('supersedes a persisted approval from an obsolete policy before executing the tool', async () => {
   const echo = registry.get('echo')!;
   registry.register({ ...echo, requiresApproval: true });

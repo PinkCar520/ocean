@@ -2,6 +2,7 @@ import { RetryableError, RunRunner } from './run-runner';
 import type { LeasedRunJob } from '@ocean/contracts';
 import {
   MODEL_GATEWAY,
+  ModelRequestRejectedError,
   type ModelGateway,
   type ModelToolCall,
 } from '../ai/model-gateway';
@@ -795,6 +796,23 @@ describe('RunRunner', () => {
     );
     expect(tx.agentRun.update).not.toHaveBeenCalled();
     expect(tx.runEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('ends a Run on an explicitly rejected model request without scheduling retry', async () => {
+    const { runner, tx, outbox } = createRunner(
+      { id: 'run_1', userId: 'user_1', status: 'queued', input: 'hi' },
+      {
+        startedStep: { id: 'step_1', seq: 1, status: 'started' },
+        generateError: new ModelRequestRejectedError(new Error('provider response details')),
+      },
+    );
+
+    expect(await runner.execute(job)).toMatchObject({
+      status: 'failed', retryable: false, error: 'Model provider rejected the request (HTTP 400).',
+    });
+    expect(tx.agentRun.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: { status: 'failed' } }));
+    expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
+    expect(eventTypes(tx)).toContain('run.failed');
   });
 
   it('returns the run to queued and marks the step failed on retryable model failure', async () => {

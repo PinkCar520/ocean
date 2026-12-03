@@ -17,7 +17,7 @@ import {
   type RunEvent,
   type RunStep,
 } from '@ocean/contracts';
-import { MODEL_GATEWAY, type ModelGateway } from '../ai/model-gateway';
+import { MODEL_GATEWAY, ModelRequestRejectedError, type ModelGateway } from '../ai/model-gateway';
 import type {
   ModelMessage,
   ModelGenerateResult,
@@ -339,6 +339,7 @@ export class RunRunner {
         contextBreakdown = result.contextBreakdown;
       } catch (error) {
         if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
+        if (error instanceof ModelRequestRejectedError) throw error;
         // 模型调用多为网络/上游瞬时问题，放回队列退避重试（第 4 项再细化失败分类）
         throw new RetryableError(
           `model call failed: ${error instanceof Error ? error.message : String(error)}`,
