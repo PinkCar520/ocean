@@ -1,4 +1,4 @@
-import { TooltipProvider } from "@ocean/ui/components/ui/tooltip";
+import { TooltipProvider, cn } from "@ocean/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   workspaceConfigurationSchema,
@@ -27,7 +27,6 @@ import { Sidebar } from '@ocean/ui/components/Sidebar';
 import { SettingsModal } from '@ocean/ui/components/SettingsModal';
 import { AuthPage } from '@ocean/ui/components/AuthPage';
 import { useConversations } from '@ocean/ui/lib/useConversations';
-import { cn } from '@ocean/ui/lib/utils';
 import { Toaster } from '@ocean/ui/components/GlobalToast';
 import { api } from '@ocean/ui/lib/api-client';
 import { SkillManager } from '@ocean/ui/components/SkillManager';

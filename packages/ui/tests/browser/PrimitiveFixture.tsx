@@ -16,6 +16,22 @@ import { HeaderIconButton } from '../../src/components/chat/HeaderIconButton'
 import { UI_LAYER } from '../../src/components/ui/layers'
 import { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent } from '../../src/components/ui/tooltip'
 
+import { ArtifactViewer } from '../../src/components/ArtifactViewer'
+
+function ArtifactTransportFixture() {
+  const [identity, setIdentity] = React.useState('alpha')
+  const fetchArtifact = React.useMemo<typeof fetch>(() => async (input) => {
+    if (input !== '/api/runs/fixture-run/artifacts/fixture-artifact') return new Response('', { status: 404 })
+    return new Response(JSON.stringify({ identity }), { headers: { 'Content-Type': 'application/octet-stream' } })
+  }, [identity])
+  return (
+    <section aria-label="Artifact transport fixture">
+      <Button onClick={() => setIdentity('beta')}>Switch artifact identity</Button>
+      <ArtifactViewer runId="fixture-run" artifactId="fixture-artifact" name="fixture.json" contentType="application/json" fetchArtifact={fetchArtifact} />
+    </section>
+  )
+}
+
 function PrimitiveControls() {
   const profile = 'canonical'
   const D = SharedDialog
@@ -108,6 +124,7 @@ export default function PrimitiveFixture() {
       <Button onClick={() => setAccountOpen(true)}>Open account fixture</Button>
       <SettingsModal isOpen={accountOpen} onClose={() => setAccountOpen(false)} user={{ name: 'Fixture Account', preferences: { language: 'en' } }} />
       <PrimitiveControls />
+      <ArtifactTransportFixture />
       <button type="button" onClick={()=>setShowInteractions(true)}>Test run interactions</button>
       {showInteractions && <InteractionFixture/>}
       <button type="button" onClick={()=>setShowResources(true)}>Test resource isolation</button>
