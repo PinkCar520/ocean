@@ -123,14 +123,25 @@
       {
         "id": "UI-M01",
         "name": "Source and dependency audit",
-        "status": "PARTIAL",
+        "status": "VERIFIED",
         "evidence": [
           "scripts/engineering/source-intelligence.mjs",
-          "scripts/engineering/ui-primitive-audit.mjs"
+          "scripts/engineering/ui-primitive-audit.mjs",
+          "scripts/engineering/browser/production-visual.spec.mjs",
+          "docs/engineering-harness/production-visual-acceptance.md"
         ],
-        "remaining": [
-          "Complete runtime and dependency coverage"
-        ]
+        "remaining": [],
+        "acceptance": {
+          "status": "ACCEPTED",
+          "reviewer": "Project owner (PinkCar520)",
+          "commit": "f6107a55fcef036b42461d8f55a34a294ba25a5f",
+          "evidence": [
+            "https://github.com/PinkCar520/ocean/pull/141#issuecomment-7372103883",
+            "https://github.com/PinkCar520/ocean/actions/runs/47064114711",
+            "https://github.com/PinkCar520/ocean/commit/455d88b25f43ca9a8e9a9c8124c8a6c076ac31d5"
+          ],
+          "scope": "Owner-approved reduced acceptance; exhaustive runtime coverage, independent screenshot inspection and pixel baselines deferred to normal maintenance."
+        }
       },
       {
         "id": "UI-M02",
