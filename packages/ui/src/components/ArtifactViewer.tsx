@@ -21,19 +21,28 @@ export function ArtifactViewer({ runId, artifactId, name, contentType, fetchArti
   const [state, setState] = useState<'loading' | 'error' | 'ready'>('loading');
   const [content, setContent] = useState<string | null>(null);
   const [isImage, setIsImage] = useState(false);
+  const [download, setDownload] = useState<{ url: string; runId: string; artifactId: string; fetcher: ChatTransport['fetch'] } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    let objectUrl: string | undefined;
+    const controller = new AbortController();
     setState('loading');
+    setDownload(null);
     const url = `/api/runs/${runId}/artifacts/${artifactId}`;
-    fetchArtifact(url, { headers: { Accept: 'text/plain' } })
+    fetchArtifact(url, { signal: controller.signal })
       .then(async (res) => {
         if (cancelled) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const raw = await res.text();
+        const blob = await res.blob();
+        const image = !!contentType?.startsWith('image/');
+        const raw = image ? null : await blob.text();
         if (cancelled) return;
-        setContent(raw);
-        setIsImage(!!contentType?.startsWith('image/'));
+        // Never navigate to executable artifact content; download as inert bytes.
+        objectUrl = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
+        setDownload({ url: objectUrl, runId, artifactId, fetcher: fetchArtifact });
+        setContent(image ? objectUrl : raw);
+        setIsImage(image);
         setState('ready');
       })
       .catch((err) => {
@@ -43,31 +52,31 @@ export function ArtifactViewer({ runId, artifactId, name, contentType, fetchArti
       });
     return () => {
       cancelled = true;
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [runId, artifactId, contentType, fetchArtifact]);
 
+  const current = download?.runId === runId && download.artifactId === artifactId && download.fetcher === fetchArtifact;
   const isJson = contentType?.includes('json') || name.endsWith('.json');
 
   return (
     <div className="rounded-lg border border-border bg-card overflow-hidden">
       <div className="flex items-center justify-between border-b border-border bg-muted/40 px-3 py-1.5">
         <span className="text-xs font-medium text-foreground truncate">{name}</span>
-        <a
-          href={`/api/runs/${runId}/artifacts/${artifactId}`}
-          target="_blank"
-          rel="noreferrer"
-          className="shrink-0 text-xs text-primary hover:underline"
-        >
-          打开
-        </a>
+        {current && download && (
+          <a href={download.url} download={name} className="shrink-0 text-xs text-primary hover:underline">
+            下载
+          </a>
+        )}
       </div>
       <div className="p-3">
         {state === 'loading' && <p className="text-xs text-muted-foreground">加载产物…</p>}
         {state === 'error' && <p className="text-xs text-destructive">产物加载失败</p>}
-        {state === 'ready' && isImage && content && (
+        {state === 'ready' && current && isImage && content && (
           <img src={content} alt={name} className="max-h-64 w-auto rounded" />
         )}
-        {state === 'ready' && !isImage && content && (
+        {state === 'ready' && current && !isImage && content && (
           <pre className={`max-h-64 overflow-auto text-xs leading-relaxed ${isJson ? 'text-status-success' : 'text-foreground'}`}>
             {isJson ? (() => {
               try { return JSON.stringify(JSON.parse(content), null, 2); } catch { return content; }
