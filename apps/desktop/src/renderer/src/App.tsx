@@ -103,6 +103,14 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
     if (saved === 'code') return 'workflows';
     return saved || 'chat';
   });
+  const handleMainTabChange = useCallback((id: string) => {
+    if (id === 'projects') setActiveProjectId(null);
+    setActiveTab(id);
+  }, [setActiveProjectId]);
+  const openProject = useCallback((id: string) => {
+    setActiveProjectId(id);
+    setActiveTab('projects');
+  }, [setActiveProjectId]);
   const [activeSpaceId, setActiveSpaceId] = useState(() => {
     const saved = localStorage.getItem('ocean_active_space');
     return saved?.startsWith('life-') ? saved : 'work';
@@ -496,7 +504,8 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
         isFullscreen={isFullscreen}
         onToggle={toggleSidebar}
         activeMainTab={activeTab}
-        onMainTabChange={(id: string) => { setActiveTab(id); }}
+        onMainTabChange={handleMainTabChange}
+        onOpenProject={openProject}
         onOpenSettings={openAccountMenu}
         onAccountMenuEnter={openAccountMenu}
         onAccountMenuLeave={scheduleAccountMenuClose}
@@ -579,8 +588,8 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
                 reserveDesktopWindowControls={isSidebarCollapsed}
                 alignSidebarToggleWithHeader
                 isLoadingHistory={isLoadingMessages}
-                onMainTabChange={(id: string) => setActiveTab(id)}
-                onOpenProject={() => setActiveTab('projects')}
+                onMainTabChange={handleMainTabChange}
+                onOpenProject={openProject}
                 t={t}
               />
             </div>
@@ -600,10 +609,10 @@ function AppInternal({ token, setToken, user, setUser, sessionIdFromUrl, desktop
             activeProject?.id ? (
               <KnowledgeBase 
                 projectId={activeProject.id} 
-                onBack={() => setActiveProjectId(null)} 
+                onBack={() => handleMainTabChange('projects')} 
               />
             ) : (
-              <Projects />
+              <Projects onOpenProject={(project) => openProject(project.id)} />
             )
           ) : (
             <UIGallery />

@@ -10,9 +10,10 @@ interface ProjectCreateModalProps {
   isOpen: boolean;
   onClose: () => void;
   onCreated?: (project: { id: string; name: string }) => void;
+  client?: typeof api;
 }
 
-export function ProjectCreateModal({ isOpen, onClose, onCreated }: ProjectCreateModalProps) {
+export function ProjectCreateModal({ isOpen, onClose, onCreated, client = api }: ProjectCreateModalProps) {
   const [newProjectName, setNewProjectName] = useState('');
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -38,7 +39,7 @@ export function ProjectCreateModal({ isOpen, onClose, onCreated }: ProjectCreate
         }
       } else {
         // Fallback or daemon API
-        const rpcRes = await api.post<any>('/api/user/node/create-local-project', {
+        const rpcRes = await client.post<any>('/api/user/node/create-local-project', {
           projectName: name,
           category: 'Engineering'
         });
@@ -50,7 +51,7 @@ export function ProjectCreateModal({ isOpen, onClose, onCreated }: ProjectCreate
       }
 
       // 2. 存入云端数据库同步状态
-      const res = await api.post<{ success: boolean; data?: { id: string; name: string } }>('/api/knowledge-projects', {
+      const res = await client.post<{ success: boolean; data?: { id: string; name: string } }>('/api/knowledge-projects', {
         name,
         category: 'Engineering',
         description: finalDescription

@@ -404,7 +404,7 @@ function ProjectRow({
   );
 }
 
-function ProjectQuickAddDropdown({ onCreated }: { onCreated?: () => void }) {
+function ProjectQuickAddDropdown({ onCreated, client = api }: { onCreated?: (project: { id: string; name: string }) => void; client?: typeof api }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [isNaming, setIsNaming] = useState(false);
 
@@ -415,19 +415,20 @@ function ProjectQuickAddDropdown({ onCreated }: { onCreated?: () => void }) {
         const res = await (window as any).api.openFolderPicker();
         if (res.success && res.path) path = res.path;
       } else {
-        const res = await api.post<any>('/api/user/node/open-folder-picker');
+        const res = await client.post<any>('/api/user/node/open-folder-picker');
         if (res.success && res.path) path = res.path;
       }
 
       if (path) {
         // 用最后的文件夹名作为项目名
         const name = path.split(/[/\\]/).pop() || 'Imported Project';
-        await api.post<any>('/api/knowledge-projects', {
+        const result = await client.post<{ success: boolean; data?: { id: string; name: string } }>('/api/knowledge-projects', {
           name,
           category: 'Engineering',
           description: `(path:${path})`
         });
-        onCreated?.();
+        if (!result.success || !result.data?.id) throw new Error('Project import failed.');
+        onCreated?.({ id: result.data.id, name: result.data.name || name });
       }
     } catch (err) {
       console.error('Failed to trigger local picker:', err);
@@ -459,9 +460,10 @@ function ProjectQuickAddDropdown({ onCreated }: { onCreated?: () => void }) {
       <ProjectCreateModal 
         isOpen={isNaming} 
         onClose={() => setIsNaming(false)} 
-        onCreated={() => {
+        client={client}
+        onCreated={(project) => {
           setIsNaming(false);
-          onCreated?.();
+          onCreated?.(project);
         }} 
       />
     </>
@@ -503,6 +505,11 @@ export function Sidebar({
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const { projects, fetchProjects: fetchProjectsData } = useProjects(initialProjects, resourceClient);
   const { activeProject, setActiveProjectId } = useWorkspace();
+  const selectProject = (id: string) => {
+    setActiveProjectId(id);
+    if (onOpenProject) onOpenProject(id);
+    else onMainTabChange('chat');
+  };
   const [isDesktop, setIsDesktop] = useState(false);
   const [isElectron, setIsElectron] = useState(false);
   const sidebarPreview = useSidebarPreview(isDesktop && isCollapsed);
@@ -734,7 +741,7 @@ export function Sidebar({
                       <span className="flex-1 text-left">{item.label}</span>
                     </button>
                     {item.id === 'projects' && !visuallyCollapsed && (
-                      <ProjectQuickAddDropdown onCreated={() => { fetchProjectsData(); onMainTabChange('projects'); }} />
+                      <ProjectQuickAddDropdown client={resourceClient} onCreated={project => { void fetchProjectsData(); selectProject(project.id); }} />
                     )}
                   </div>
                   {/* 渲染项目子列表 */}
@@ -745,11 +752,7 @@ export function Sidebar({
                           key={proj.id}
                           project={proj}
                           isActive={activeProject?.id === proj.id}
-                          onClick={() => {
-                            setActiveProjectId(proj.id);
-                            if (onOpenProject) onOpenProject(proj.id);
-                            else onMainTabChange('chat');
-                          }}
+                          onClick={() => selectProject(proj.id)}
                           onDeleted={fetchProjectsData}
                         />
                       ))}
@@ -879,11 +882,7 @@ export function Sidebar({
           if (onLoadConversation) onLoadConversation(id);
           onMainTabChange('chat');
         }}
-        onSelectProject={(id) => {
-          setActiveProjectId(id);
-          onMainTabChange('chat');
-          setIsSearchModalOpen(false);
-        }}
+        onSelectProject={selectProject}
       />
     </>
   );

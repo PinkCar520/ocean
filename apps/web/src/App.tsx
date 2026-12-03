@@ -205,6 +205,11 @@ function AppInternal({
     navigate(routes[tab] ?? '/app');
   }, [navigate, setActiveProjectId]);
 
+  const openProject = useCallback((id: string) => {
+    setActiveProjectId(id);
+    navigate(`/app/projects/${encodeURIComponent(id)}`);
+  }, [navigate, setActiveProjectId]);
+
   const [isSettingsOpen, setIsSettingsOpen] = useState(false); // Used for UserMenu Popover
   const accountMenuCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelAccountMenuClose = useCallback(() => {
@@ -461,7 +466,7 @@ function AppInternal({
         onToggle={toggleSidebar}
         activeMainTab={activeTab}
         onMainTabChange={handleMainTabChange}
-        onOpenProject={(id: string) => navigate(`/app/projects/${id}`)}
+        onOpenProject={openProject}
         onOpenSettings={openAccountMenu}
         onAccountMenuEnter={openAccountMenu}
         onAccountMenuLeave={scheduleAccountMenuClose}
@@ -520,7 +525,7 @@ function AppInternal({
                 getConversationLink={(id) => new URL(`/app/chat/${encodeURIComponent(id)}`, window.location.origin).href}
                 isLoadingHistory={isLoadingMessages}
                 onMainTabChange={handleMainTabChange}
-                onOpenProject={(id) => navigate(`/app/projects/${encodeURIComponent(id)}`)}
+                onOpenProject={openProject}
                 t={t}
                 initialPermissionMode={initialPermissionMode}
               />}
@@ -547,17 +552,16 @@ function AppInternal({
               <KnowledgeBase
                 projectId={activeProject.id}
                 onBack={() => {
-                  setActiveProjectId(null);
-                  navigate('/app');
+                  handleMainTabChange('projects');
                 }}
-                initialProject={initialActiveProject ?? activeProject}
-                initialDocuments={initialKnowledgeDocuments}
-                initialStats={initialKnowledgeStats}
+                initialProject={initialActiveProject?.id === activeProject.id ? initialActiveProject : undefined}
+                initialDocuments={initialActiveProject?.id === activeProject.id ? initialKnowledgeDocuments : undefined}
+                initialStats={initialActiveProject?.id === activeProject.id ? initialKnowledgeStats : undefined}
               />
             ) : (
               <Projects
                 initialProjects={initialProjects}
-                onOpenProject={(project) => navigate(`/app/projects/${project.id}`)}
+                onOpenProject={(project) => openProject(project.id)}
                 projectActions={WEB_PROJECT_ACTIONS}
               />
             )

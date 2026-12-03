@@ -91,7 +91,7 @@ test('both application hosts bind composer navigation and use the created projec
  const web=read('apps/web/src/App.tsx').match(/<ChatSession\b[\s\S]*?\/>/)?.[0]??'';
  const desktop=read('apps/desktop/src/renderer/src/App.tsx').match(/<ChatSession\b[\s\S]*?\/>/)?.[0]??'';
  assert.match(web,/onMainTabChange=\{handleMainTabChange\}/);
- assert.match(web,/onOpenProject=\{[^\n]*encodeURIComponent\(id\)/);
+ assert.match(web,/onOpenProject=\{openProject\}/);
  assert.match(desktop,/onMainTabChange=/);
  assert.match(desktop,/onOpenProject=/);
  const session=read('packages/ui/src/components/ChatSession.tsx');
@@ -112,4 +112,19 @@ test('both hosts synchronize appearance preferences through the tested shared im
     assert.doesNotMatch(source,/matchMedia\('\(prefers-color-scheme: dark\)'\)/);
   }
   assert.match(read('packages/ui/src/components/Settings/SettingsContext.tsx'),/applyPreferredTheme\(updates.theme\)/);
+});
+
+
+test('project entry points share the host destination and keep the selected project identity',()=>{
+  const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
+  for(const p of ['apps/web/src/App.tsx','apps/desktop/src/renderer/src/App.tsx']){
+    const source=read(p);
+    assert.match(source,/<Sidebar\b[\s\S]*?onOpenProject=\{openProject\}/);
+    assert.match(source,/<ChatSession\b[\s\S]*?onOpenProject=\{openProject\}/);
+    assert.match(source,/<Projects\b[\s\S]*?onOpenProject=\{\(project\) => openProject\(project.id\)\}/);
+  }
+  const sidebar=read('packages/ui/src/components/Sidebar.tsx');
+  assert.match(sidebar,/onSelectProject=\{selectProject\}/);
+  assert.match(sidebar,/onClick=\{\(\) => selectProject\(proj.id\)\}/);
+  assert.match(sidebar,/selectProject\(project.id\)/);
 });

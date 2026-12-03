@@ -65,10 +65,20 @@ export function WorkspaceProvider({
   client?: typeof api;
 }) {
   // 首屏必须与 SSR 一致；localStorage 偏好在 hydration 后恢复。
-  const [activeProjectId, setActiveProjectId] = useState<string | null>(
+  const [activeProjectId, updateActiveProjectId] = useState<string | null>(
     initialActiveProject?.id ?? null,
   );
-  const [activeProject, setActiveProject] = useState<ProjectInfo | null>(initialActiveProject);
+  const [projectDetails, setProjectDetails] = useState<ProjectInfo | null>(initialActiveProject);
+  const selectedId = React.useRef(activeProjectId);
+  const requestVersion = React.useRef(0);
+  const activeProject = projectDetails?.id === activeProjectId ? projectDetails : null;
+  const setActiveProjectId = useCallback((id: string | null) => {
+    if (selectedId.current === id) return;
+    selectedId.current = id;
+    requestVersion.current++;
+    updateActiveProjectId(id);
+    setProjectDetails(previous => previous?.id === id ? previous : null);
+  }, []);
   const hasInitialProjectRef = React.useRef(Boolean(initialActiveProject));
   const [projectPreferenceHydrated, setProjectPreferenceHydrated] = useState(
     Boolean(initialActiveProject),
@@ -79,7 +89,7 @@ export function WorkspaceProvider({
       setActiveProjectId(localStorage.getItem('ocean_active_project') || null);
     }
     setProjectPreferenceHydrated(true);
-  }, [initialActiveProject?.id]);
+  }, [initialActiveProject?.id, setActiveProjectId]);
 
   // 当前工作区/项目选择持久化（刷新不丢失）
   useEffect(() => {
@@ -106,16 +116,17 @@ export function WorkspaceProvider({
 
   // 1. 获取项目详情
   const fetchProjectDetails = useCallback(async (id: string) => {
+    if (selectedId.current !== id) return;
+    const version = ++requestVersion.current;
+    const isCurrent = () => selectedId.current === id && requestVersion.current === version;
     try {
-      const res = await client.get<any>(`/api/knowledge-projects/${id}`);
-      if (res.success && res.data) {
-        setActiveProject(res.data);
-      } else {
-        setActiveProject(null);
-      }
+      const res = await client.get<{ success: boolean; data?: ProjectInfo }>(`/api/knowledge-projects/${encodeURIComponent(id)}`);
+      if (!isCurrent()) return;
+      setProjectDetails(res.success && res.data?.id === id ? res.data : null);
     } catch (err) {
+      if (!isCurrent()) return;
       console.error('Failed to fetch project details:', err);
-      setActiveProject(null);
+      setProjectDetails(null);
     }
   }, [client]);
 
@@ -165,14 +176,15 @@ export function WorkspaceProvider({
   useEffect(() => {
     if (hasInitialProjectRef.current) {
       hasInitialProjectRef.current = false;
-      return;
+      if (initialActiveProject?.id === activeProjectId) return;
     }
     if (activeProjectId) {
       fetchProjectDetails(activeProjectId);
     } else {
-      setActiveProject(null);
+      setProjectDetails(null);
     }
-  }, [activeProjectId, fetchProjectDetails]);
+    return () => { requestVersion.current++; };
+  }, [activeProjectId, fetchProjectDetails, initialActiveProject?.id]);
 
   // 定期刷新节点和指标状态
   useEffect(() => {

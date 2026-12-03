@@ -432,6 +432,27 @@ async function verifyManagement(page,testInfo){
  expect(errors).toEqual([]);
 }
 
+async function verifyProjectNavigation(page){
+ await page.getByRole('button',{name:'Test project navigation'}).click();
+ const region=page.getByRole('region',{name:'Project navigation fixture'});
+ await expect(region.getByLabel('Active project ID')).toHaveText('fixture-first');
+ await page.getByRole('button',{name:'Slow project',exact:true}).click();
+ await expect(region.getByLabel('Project destination')).toHaveText('fixture-slow');
+ await expect(region.getByLabel('Pending project request')).toHaveText('true');
+ await expect(region.getByLabel('Active project ID')).toHaveText('none');
+ await page.keyboard.press('Control+k');
+ const search=page.getByRole('dialog',{name:'Command Center'});
+ await expect(search).toBeVisible();
+ await search.getByRole('textbox').fill('Fast project');
+ await search.getByRole('textbox').press('Enter');
+ await expect(search).toBeHidden();
+ await expect(region.getByLabel('Project destination')).toHaveText('fixture-fast');
+ await expect(region.getByLabel('Active project ID')).toHaveText('fixture-fast');
+ await region.getByRole('button',{name:'Release slow project'}).click();
+ await expect(region.getByLabel('Pending project request')).toHaveText('false');
+ await expect(region.getByLabel('Active project ID')).toHaveText('fixture-fast');
+}
+
 test('Next.js browser: native primitive interactions and style contracts',async({page},testInfo)=>{
  await page.goto('http://127.0.0.1:5191/engineering-ui-fixture');
  await verifyHostThemeAndToast(page);
@@ -439,6 +460,7 @@ test('Next.js browser: native primitive interactions and style contracts',async(
  await verifyRunInteractions(page,testInfo);
  await verifyResourceIsolation(page);
  await verifyManagement(page,testInfo);
+ await verifyProjectNavigation(page);
 });
 test('Electron renderer: native primitive interactions and style contracts',async({},testInfo)=>{
  const electron=await _electron.launch({executablePath:desktopRequire('electron'),args:[path.join(root,'scripts/engineering/browser/electron-main.cjs'),'--no-sandbox'],env:{...process.env}});
@@ -449,5 +471,6 @@ test('Electron renderer: native primitive interactions and style contracts',asyn
  await verifyRunInteractions(page,testInfo);
  await verifyResourceIsolation(page);
  await verifyManagement(page,testInfo);
+ await verifyProjectNavigation(page);
  }finally{await electron.close()}
 });

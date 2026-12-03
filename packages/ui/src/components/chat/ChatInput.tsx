@@ -958,6 +958,7 @@ export const ChatInput = React.memo(({
       </div>
 
       <ProjectCreateModal
+        client={client}
         isOpen={isProjectCreateModalOpen}
         onClose={() => setIsProjectCreateModalOpen(false)}
         onCreated={project => {
