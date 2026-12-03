@@ -14,14 +14,13 @@ import { useTranslation } from 'react-i18next';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
 import { Toaster } from '@ocean/ui/components/GlobalToast';
 import { useConversations } from '@ocean/ui/lib/useConversations';
-import { api } from '@ocean/ui/lib/api-client';
 import { logout } from './app/actions/auth';
 import { createSession, deleteSession, renameSession } from './app/actions/sessions';
 import { createProject, deleteProject } from './app/actions/projects';
 import { installSkill, uninstallSkill } from './app/actions/skills';
 
 import { WorkspaceProvider, useWorkspace } from '@ocean/ui/contexts/WorkspaceContext';
-import type { SpaceOption } from './components/SpaceSwitcher';
+import { useWorkspaceSpaces, type SpaceView } from './features/workspace/useWorkspaceSpaces';
 import { WorkProjection } from './components/WorkProjection';
 import { ApprovalPanel } from './components/ApprovalPanel';
 
@@ -199,90 +198,11 @@ function AppInternal({
     await logout();
   };
 
-  // ── Phase 6：Space 切换与当前身份（顶部居中「工作 | 生活」Tab，主区保持原空间投影逻辑） ──
-  type SpaceView = 'work' | 'life';
-  const [spaceView, setSpaceView] = useState<SpaceView>('work');
-  const [activeSpaceId, setActiveSpaceId] = useState<string>('work');
-  const [spacePreferenceHydrated, setSpacePreferenceHydrated] = useState(false);
-  useEffect(() => {
-    const saved = localStorage.getItem('ocean_active_space') ?? 'work';
-    setActiveSpaceId(saved === 'code' ? 'work' : saved);
-    setSpaceView(saved.startsWith('life-') ? 'life' : 'work');
-    setSpacePreferenceHydrated(true);
-  }, []);
+  const { activeSpaceId, handleSpaceViewChange } = useWorkspaceSpaces({ client: webChatHost.transport.api, token, navigate });
   const SPACE_TABS: Array<{ id: SpaceView; label: string }> = [
     { id: 'work', label: t('space.tabs.work', '工作') },
     { id: 'life', label: t('space.tabs.life', '生活') },
   ];
-  const [spaces, setSpaces] = useState<SpaceOption[]>([]);
-
-  useEffect(() => {
-    if (!spacePreferenceHydrated) return;
-    localStorage.setItem('ocean_active_space', activeSpaceId);
-  }, [activeSpaceId, spacePreferenceHydrated]);
-
-  // 首次切换到生活时创建 Life Space
-  const handleCreateLifeSpace = useCallback(async () => {
-    try {
-      const life = await api.post<any>('/api/spaces/life', {});
-      if (life?.data?.id) {
-        setSpaces((prev) =>
-          prev.some((sp) => sp.id === life.data.id)
-            ? prev
-            : [...prev, { id: life.data.id, name: '生活空间', type: 'life', role: 'owner' }],
-        );
-        setActiveSpaceId(life.data.id);
-        setSpaceView('life');
-      }
-    } catch (err) {
-      console.error('[Space] failed to create life space:', err);
-    }
-  }, []);
-
-  // 加载可用 Space 列表；缺省 Work 兜底；当前 Space 不存在时创建 Life
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const json = await api.get<any>('/api/spaces');
-        const list: SpaceOption[] = Array.isArray(json?.data)
-          ? json.data.filter((space: SpaceOption) => space.type !== 'code')
-          : [];
-        if (!cancelled) setSpaces(list);
-        const hasActive = list.some((sp) => sp.id === activeSpaceId);
-        if (!hasActive && activeSpaceId !== 'work') {
-          const life = await api.post<any>('/api/spaces/life', {});
-          if (!cancelled && life?.data?.id) {
-            setSpaces((prev) =>
-              prev.some((sp) => sp.id === life.data.id)
-                ? prev
-                : [...prev, { id: life.data.id, name: '生活空间', type: 'life', role: 'owner' }],
-            );
-          }
-        }
-      } catch (err) {
-        console.error('[Space] failed to load spaces:', err);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [activeSpaceId]);
-
-  // 顶部标签切换（工作 | 生活）
-  const handleSpaceViewChange = useCallback((view: SpaceView) => {
-    if (view === 'work') {
-      setActiveSpaceId('work');
-    } else {
-      // life：有 Life Space 直接切，否则创建
-      const life = spaces.find((sp) => sp.id.startsWith('life-'));
-      if (life) {
-        setActiveSpaceId(life.id);
-      } else {
-        void handleCreateLifeSpace();
-      }
-    }
-    setSpaceView(view);
-    navigate('/app');
-  }, [spaces, handleCreateLifeSpace, navigate]);
 
   // ── Server-First 会话管理 ──
   const {
