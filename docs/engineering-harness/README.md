@@ -2,6 +2,12 @@
 
 Development status is tracked in `manifest.json`. Independent acceptance is separate from implementation and CI.
 
+## Maintenance policy (owner decision, 2026-12-03)
+
+Engineering Harness is maintained as infrastructure, not a standalone expansion roadmap. Preserve existing tools, CI gates, tests and scheduled maintenance. Remaining EH-01–EH-08 gaps are deferred unless a concrete product delivery, observed failure, security issue or regression requires them. `PARTIAL` describes capability coverage, not an active task; global independent acceptance remains pending. Do not reopen work solely to obtain VERIFIED. Use GitHub Issues/Projects for task lifecycle, PRs and Actions for delivery evidence, and independent review for acceptance. Existing governance issues #105, #106, #132 and #133 own their respective scopes; do not duplicate them here.
+
+The owner accepted the bounded UI and Web deliveries (#143 and #145); their evidence is not a global independent Harness acceptance. Manual visual review, native execution, exhaustive semantic analysis and broader coverage remain deferred.
+
 ## Source intelligence (EH-01)
 
 Run `pnpm audit:test` and `pnpm audit:source --output /tmp/source-intelligence.json` from an installed checkout.
@@ -25,10 +31,10 @@ The root [AGENTS.md](../../AGENTS.md) defines the execution and handoff contract
 
 See [static analysis](toolchain.md), [safe transformations](codemod.md), and [verification](verification.md). The existing reusable quality workflow now calls analysis, codemod, and workspace verification as jobs, so deploy's existing dependency on the quality workflow covers those jobs as well. Scheduled maintenance reuses analysis and validates the ledger and engineering documentation; it never modifies product code.
 
-The integration combines module work from PRs #99–#102. These are source provenance, not current independent acceptance. All modules remain PARTIAL. Branch protection settings and the packages/ui full trial are outstanding. Configuration rules and scope limitations are explicit rather than hidden by a success claim.
+The integration combines module work from PRs #99–#102. These are source provenance, not current independent acceptance. All EH modules remain PARTIAL; the shared UI trial has bounded owner acceptance (UI-M01–M08 VERIFIED). Global independent acceptance and unverified branch-protection coverage remain distinct gaps. Configuration rules and scope limitations are explicit rather than hidden by a success claim.
 
 ## Shared UI trial
 
 `pnpm audit:ui SOURCE_REPORT OUTPUT` discovers same-name files directly under `components/` and `components/ui/`. It compares compiler-emitted runtime ASTs (relative import targets normalized), mutually assignable exports, exact string-literal changes, source hashes, import edges and symbol usages from the same clean revision. CI uploads the report next to source intelligence. A match is only a structural candidate, not proof of behavioral or visual equivalence. Unknown dynamic references, unresolved dependencies, public exports and other clone locations still require review. No component is automatically deleted.
 
-The same module ledger records UI-M01–M08; only the candidate-analysis step is implemented so far.
+The same module ledger records UI-M01–M08 with bounded owner acceptance and exact-SHA evidence. Do not repeat that trial unless a concrete change or regression warrants it.
