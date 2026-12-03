@@ -330,5 +330,15 @@
         }
       }
     ]
+  },
+  "lifecycle": {
+    "mode": "MAINTENANCE",
+    "decision": "Owner-approved retirement of the standalone Engineering Harness expansion; remaining capability gaps are deferred unless required by a concrete product task or demonstrated regression.",
+    "issue": 109,
+    "evidence": [
+      "https://github.com/PinkCar520/ocean/pull/145#issuecomment-7375413982",
+      "https://github.com/PinkCar520/ocean/actions/runs/47085826271"
+    ],
+    "limitations": "Capability status and independent acceptance remain unchanged; no global VERIFIED claim."
   }
 }
