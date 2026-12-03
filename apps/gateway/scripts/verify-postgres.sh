@@ -28,6 +28,16 @@ if [ "${1:-}" = '--browser' ]; then
   git diff --check
   exit 0
 fi
+
+# Run the real CLI subprocess cases against this checkout's Worker, not a
+# caller-supplied binary. A missing build must fail instead of skipping them.
+pnpm --filter @ocean/cli build
+export OCEAN_E2E_CLI_ENTRY="$PWD/apps/cli/dist/index.js"
+if [[ ! -s "$OCEAN_E2E_CLI_ENTRY" ]]; then
+  echo "Isolated PostgreSQL acceptance requires the built Ocean CLI entrypoint." >&2
+  exit 1
+fi
+
 pnpm --filter gateway exec jest --runInBand
 pnpm --filter gateway exec jest --config ./test/jest-e2e.json --runInBand
 pnpm --filter @ocean/cli exec vitest run
