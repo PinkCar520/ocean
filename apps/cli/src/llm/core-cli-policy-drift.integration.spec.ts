@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -8,13 +8,17 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 
 const callId = 'policy-write';
 const tsx = createRequire(import.meta.url).resolve('tsx');
 const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
 
-it('rejects a stale stdio approval after a live permission policy edit', async () => {
+it.each([
+  { name: 'rejects stale approval after a live policy edit', interrupt: false, status: 'failed', exit: 1 },
+  { name: 'reports an interrupted turn when the host explicitly denies and interrupts', interrupt: true, status: 'interrupted', exit: 0 },
+])('$name', async ({ interrupt, status, exit }) => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-cli-policy-edit-'));
   const home = join(root, 'home');
   const workspace = join(root, 'workspace');
@@ -31,7 +35,8 @@ it('rejects a stale stdio approval after a live permission policy edit', async (
       for await (const part of req) body += part;
       const { messages, model } = JSON.parse(body);
       requests.push(messages);
-      const continueOnly = messages.some((m: { role: string }) => m.role === 'tool');
+      const continueOnly = messages.some((m: { role: string; content?: string }) => m.role === 'tool' ||
+        (m.role === 'user' && m.content === 'continue after interruption'));
       const delta = continueOnly ? { role: 'assistant', content: 'RECOVERED' } : {
         role: 'assistant',
         tool_calls: [{
@@ -95,16 +100,23 @@ it('rejects a stale stdio approval after a live permission policy edit', async (
         send({ type: 'user', text: 'write once' });
         const approval = await until(() => events.find(e => e.type === 'control_request'));
         expect(approval.request).toMatchObject({ subtype: 'can_use_tool', tool_name: 'file_write', tool_use_id: callId });
-        await writeFile(join(home, '.ocean', 'settings.json'), JSON.stringify({ deny: ['file_write'] }), { mode: 0o600 });
+        if (!interrupt) {
+          await writeFile(join(home, '.ocean', 'settings.json'), JSON.stringify({ deny: ['file_write'] }), { mode: 0o600 });
+        }
         send({ type: 'control_response', response: {
-          request_id: approval.request_id, subtype: 'success', response: { behavior: 'allow', toolUseID: callId },
+          request_id: approval.request_id, subtype: 'success',
+          response: interrupt ? { behavior: 'deny', interrupt: true, toolUseID: callId } : { behavior: 'allow', toolUseID: callId },
         } });
         await until(() => events.some(event => event.type === 'result') || staleWrite);
-        if (staleWrite) throw new Error('A stale approval executed the tool after the policy was changed');
-        expect(events.find(event => event.type === 'result'))
-          .toMatchObject({ status: 'failed', error: expect.stringMatching(/policy change|denied/) });
+        if (staleWrite) throw new Error('The declined or stale approval unexpectedly executed the tool');
+        const result = events.find(event => event.type === 'result');
+        expect(result).toMatchObject({
+          status, sessionId: expect.any(String),
+          ...(interrupt ? {} : { error: expect.stringMatching(/policy change|denied/) }),
+        });
         child.stdin.end();
-        expect((await closed)[0]).toBe(1);
+        expect((await closed)[0]).toBe(exit);
+        return result!.sessionId!;
       } finally {
         lines.close();
         if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
@@ -112,8 +124,17 @@ it('rejects a stale stdio approval after a live permission policy edit', async (
       }
     }
 
-    await awaitApproval();
+    const sessionId = await awaitApproval();
     expect(requests).toHaveLength(1);
+    if (interrupt) {
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        '--import', tsx, cli, '-p', '--workspace', workspace, '--user', 'cli-crash-test',
+        '--model', 'policy-fixture', '--tools', '', '--output-format', 'json', '--resume', sessionId,
+        'continue after interruption',
+      ], { cwd: workspace, env, timeout: 8000 });
+      expect(JSON.parse(stdout)).toMatchObject({ status: 'succeeded', sessionId, text: 'RECOVERED' });
+      expect(requests).toHaveLength(2);
+    }
     await expect(readFile(output)).rejects.toMatchObject({ code: 'ENOENT' });
   } finally {
     provider.closeAllConnections();
