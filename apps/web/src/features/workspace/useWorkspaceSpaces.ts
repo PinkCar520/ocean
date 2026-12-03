@@ -2,7 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatTransport } from '@ocean/ui/chat';
-import type { SpaceOption } from '../../components/SpaceSwitcher';
+export interface SpaceOption {
+  id: string;
+  name: string;
+  type: string;
+  icon?: string | null;
+  role?: string;
+}
 
 export type SpaceView = 'work' | 'life';
 

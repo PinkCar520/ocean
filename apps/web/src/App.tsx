@@ -22,7 +22,7 @@ import { installSkill, uninstallSkill } from './app/actions/skills';
 
 import { WorkspaceProvider, useWorkspace } from '@ocean/ui/contexts/WorkspaceContext';
 import { useWorkspaceSpaces, type SpaceView } from './features/workspace/useWorkspaceSpaces';
-import { WorkProjection } from './components/WorkProjection';
+import { WorkProjection } from '@ocean/ui/components/WorkProjection';
 import { ApprovalPanel } from './components/ApprovalPanel';
 
 
