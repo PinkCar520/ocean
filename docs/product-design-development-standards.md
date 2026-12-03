@@ -14,7 +14,7 @@
 | 浮层说明 | 14px，行高 1.625，字重 400，用 `muted-foreground`。 |
 | 辅助标签、状态、短说明 | 12px / 16px。普通说明用 400，分区标签用 500。 |
 | 分享操作按钮 | 12px / 20px，字重 400。Invite、Cancel、Enable public link、Stop sharing、Copy link 共用字体规格。 |
-| 颜色 | 正文用 `foreground`，辅助文字用 `muted-foreground`，浮层用 `card`，分隔线用 `border`。品牌主操作用 `primary`，危险操作用 `destructive`。以共享主题变量为准。成功、警告、信息使用 `status-success`、`status-warning`、`status-info` 及对应 tint；危险操作仍使用 `destructive`。 |
+| 颜色 | 正文用 `foreground`，辅助文字用 `muted-foreground`，浮层用 `card`，分隔线用 `border`。品牌主操作用 `primary`，危险操作用 `destructive`。以共享主题变量为准。成功、警告、信息、危险状态文本使用 `status-success`、`status-warning`、`status-info`、`status-danger` 及对应 tint；实心危险操作仍使用 `destructive`。 |
 | 间距 | 同一行内相关元素间距通常为 8–12px，分享浮层主要区块间距 16px，左右内边距 20px。用留白建立层级，分隔线区分访问权限和底部操作。 |
 
 文案简短，长标题或邮箱可截断，并提供查看完整文本的方式。交互控件应明确默认、悬浮、键盘聚焦、激活和禁用状态。图标按钮提供可访问名称，悬浮和键盘聚焦提示表达点击后的动作。

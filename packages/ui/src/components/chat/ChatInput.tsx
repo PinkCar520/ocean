@@ -389,7 +389,7 @@ export const ChatInput = React.memo(({
 
 
   return (
-    <div className={cn(
+    <div data-chat-composer className={cn(
       "px-4 md:px-8 z-10 w-full font-sans transition-all duration-500",
       isEmpty ? "pb-4 mt-4" : "pt-2 pb-4 md:pb-8 bg-gradient-to-t from-background via-background to-transparent mt-auto"
     )}>

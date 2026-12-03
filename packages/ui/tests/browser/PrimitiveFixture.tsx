@@ -9,6 +9,7 @@ import { SettingsModal } from '../../src/components/SettingsModal'
 import { ResourceIsolationFixture } from './ResourceIsolationFixture'
 import { ManagementFixture } from './ManagementFixture'
 import { ProjectNavigationFixture } from './ProjectNavigationFixture'
+import { DesignContractFixture } from './DesignContractFixture'
 import { Toaster, globalToast } from '../../src/components/GlobalToast'
 import { Status } from '../../src/components/ui/status'
 import { HeaderIconButton } from '../../src/components/chat/HeaderIconButton'
@@ -78,6 +79,7 @@ export default function PrimitiveFixture() {
   const [showManagement,setShowManagement] = React.useState(false)
   const [accountOpen, setAccountOpen] = React.useState(false)
   const [showProjectNavigation, setShowProjectNavigation] = React.useState(false)
+  const [showDesignContracts, setShowDesignContracts] = React.useState(false)
   return (
     <main className="max-w-3xl mx-auto p-8 flex flex-col gap-6">
       <h1>Ocean primitive regression fixture</h1>
@@ -112,6 +114,8 @@ export default function PrimitiveFixture() {
       {showResources && <ResourceIsolationFixture/>}
       <Button onClick={() => setShowManagement(true)}>Test management controls</Button>
       {showManagement && <ManagementFixture />}
+      <Button onClick={() => setShowDesignContracts(true)}>Test design contracts</Button>
+      {showDesignContracts && <DesignContractFixture />}
       <Button onClick={() => setShowProjectNavigation(true)}>Test project navigation</Button>
       {showProjectNavigation && <ProjectNavigationFixture />}
     </main>

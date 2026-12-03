@@ -142,7 +142,7 @@ test('both hosts use vendored fonts and the shared semantic design tokens',()=>{
   assert.match(read('packages/ui/src/styles/fonts/'+name+'-OFL.txt'),/SIL OPEN FONT LICENSE/);
  }
  assert.ok(!read('apps/desktop/src/renderer/index.html').includes('fonts.googleapis.com/css2'));
- for(const token of ['status-success','status-warning','status-info']){
+ for(const token of ['status-success','status-warning','status-info','status-danger']){
   assert.ok(css.includes('--color-'+token+':'));
   assert.equal([...css.matchAll(new RegExp('--'+token+':','g'))].length,2);
  }
@@ -162,4 +162,17 @@ test('approved chat design contracts are wired into production components',()=>{
  assert.match(read('AllChatsManager.tsx'),/<h3 className="text-sm font-medium/);
  assert.match(read('SettingsModal.tsx'),/CHAT_OVERLAY_SURFACE/);
  assert.doesNotMatch(read('Sidebar.tsx'),/DropdownMenuContent[^\n]*shadow-/);
+});
+
+
+test('migrated business state styles cannot reintroduce hardcoded status colors or host thinking overrides',()=>{
+ const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
+ for(const name of ['ApprovalCard','PipelineCard','BugCard']){
+  const source=read('packages/ui/src/components/'+name+'.tsx');
+  assert.doesNotMatch(source,/(?:text|bg|border)-\[#(?:F59E0B|D97706|10B981|059669|F43F5E|DC2626|3B82F6|6B7280|4B5563|716B67)\]/i);
+  assert.match(source,/text-status-(?:success|warning|danger|info)/);
+ }
+ assert.doesNotMatch(read('apps/web/src/index.css'),/\.thinking-pill--active\s*\{/);
+ assert.match(read('packages/ui/src/styles/index.css'),/\.thinking-pill--active\s*\{\s*@apply bg-primary\/10 text-thinking-active;/);
+ assert.doesNotMatch(read('packages/ui/src/components/chat/ChatMessage.tsx'),/bg-\[#4A443F\]/i);
 });

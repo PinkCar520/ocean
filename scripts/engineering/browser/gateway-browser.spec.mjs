@@ -71,6 +71,29 @@ async function additionalScenarios(page, host, port, errors) {
   expect(await stream.headerValue('content-type')).toContain('text/event-stream');
   await expect(page.getByLabel('Recovered gateway session')).toHaveText(streamId, { timeout: 20000 });
   await expect(page.getByText('OCEAN_PROVIDER_OK', { exact: true })).toHaveCount(1);
+  // Verify the actual production composer after persisted messages have loaded.
+  const composer = page.locator('[data-chat-composer]');
+  await expect(composer).toBeVisible();
+  const originalDark = await page.evaluate(() => document.documentElement.classList.contains('dark'));
+  try {
+    const colors = [];
+    for (const dark of [false, true]) {
+      await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark);
+      const palette = await composer.evaluate(element => {
+        const probe = document.createElement('span');
+        element.appendChild(probe);
+        const color = value => { probe.style.color = value; return getComputedStyle(probe).color; };
+        const result = { actual: color('var(--tw-gradient-from)'), expected: color('hsl(var(--background))') };
+        probe.remove();
+        return result;
+      });
+      expect(palette.actual).toBe(palette.expected);
+      colors.push(palette.actual);
+    }
+    expect(colors[0]).not.toBe(colors[1]);
+  } finally {
+    await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), originalDark);
+  }
   // Shared composer must dispatch the same navigation action in both real Gateway sessions.
   await page.getByRole('button', { name: 'chat.add_context', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Skills', exact: true }).hover();

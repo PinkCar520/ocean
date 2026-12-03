@@ -231,6 +231,15 @@ async function verify(page,testInfo){
   await expect(link).toBeVisible();
   await expect(link).toHaveAttribute('target','_blank');
  }
+ const account=page.locator('[data-account-menu]');
+ const submenu=page.locator('[data-account-submenu]:visible');
+ await expect(account).toHaveCSS('border-radius','16px');
+ await expect(submenu).toHaveCSS('border-radius','16px');
+ await expect.poll(async()=>{
+  const a=await account.boundingBox(), b=await submenu.boundingBox();
+  return a&&b?Math.round(b.x-a.x-a.width):null;
+ }).toBe(4);
+ await expect(submenu).toHaveCSS('box-shadow',await account.evaluate(e=>getComputedStyle(e).boxShadow));
  await helpLink.hover();
  await expect(helpLink).toBeVisible();
  await assertPageInteractive();
@@ -441,6 +450,64 @@ async function verifyManagement(page,testInfo){
  expect(errors).toEqual([]);
 }
 
+async function verifyDesignContracts(page,testInfo){
+ await page.getByRole('button',{name:'Test design contracts'}).click();
+ const region=page.getByRole('region',{name:'Design contract fixture'});
+ const picker=region.getByRole('group',{name:'Permission mode fixture'});
+ const tiers=picker.locator('button[aria-pressed]');
+ await expect(tiers).toHaveCount(3);
+ const originalDark=await page.evaluate(()=>document.documentElement.classList.contains('dark'));
+ try{
+  for(const dark of [false,true]){
+   const expected=await page.evaluate(dark=>{
+    document.documentElement.classList.toggle('dark',dark);
+    const probe=document.createElement('span');
+    document.body.appendChild(probe);
+    const color=token=>{probe.style.color=token;return getComputedStyle(probe).color;};
+    const result={neutral:color('hsl(var(--foreground))'),warning:color('var(--color-orange-500)'),danger:color('var(--color-red-'+(dark?'400':'700')+')')};
+    probe.remove();return result;
+   },dark);
+   expect(expected.neutral).not.toBe(expected.warning);
+   for(let index=0;index<3;index++){
+    const tier=tiers.nth(index);
+    await tier.click();
+    await expect(picker.locator('button[aria-pressed="true"]')).toHaveCount(1);
+    await expect(tier).toHaveAttribute('aria-pressed','true');
+    const check=tier.locator(':scope > span:last-child svg');
+    await expect(check).toHaveCSS('color',index===2?expected.warning:expected.neutral);
+    await expect(check).toHaveCSS('width','16px');
+   }
+   await expect(region.getByTestId('design-danger')).toHaveCSS('color',expected.danger);
+   await page.screenshot({path:testInfo.outputPath((dark?'dark':'light')+'-design-contracts.png'),animations:'disabled'});
+  }
+ }finally{await page.evaluate(dark=>document.documentElement.classList.toggle('dark',dark),originalDark);}
+ const history=region.getByRole('group',{name:'History fixture'});
+ await expect(history.getByRole('heading',{level:1})).toHaveCSS('font-weight','500');
+ await expect(history.getByRole('heading',{name:'Fixture conversation'})).toHaveCSS('font-weight','500');
+ const search=history.getByRole('textbox');
+ await expect(search).toHaveCSS('height','36px');
+ const selectAll=history.getByRole('button').first();
+ await expect(selectAll).toHaveCSS('height','36px');
+ await expect(selectAll.locator('svg')).toHaveCSS('width','16px');
+ await selectAll.click();
+ for(const action of await history.getByRole('button').all()){
+  await expect(action).toHaveCSS('height','36px');
+  await expect(action.locator('svg')).toHaveCSS('width','16px');
+ }
+ await region.getByRole('button',{name:'Open submenu fixture'}).click();
+ const trigger=page.getByRole('menuitem',{name:'Fixture submenu',exact:true});
+ await trigger.hover();
+ const content=page.getByTestId('fixture-submenu');
+ await expect(content).toBeVisible();
+ await expect.poll(async()=>{
+  const a=await trigger.boundingBox(),b=await content.boundingBox();
+  const side=await content.getAttribute('data-side');
+  return a&&b?Math.round(side==='left'?a.x-b.x-b.width:b.x-a.x-a.width):null;
+ }).toBe(4);
+ await content.getByRole('menuitem',{name:'Select fixture submenu'}).click();
+ await expect(region.getByLabel('Submenu selection')).toHaveText('selected');
+}
+
 async function verifyProjectNavigation(page){
  await page.getByRole('button',{name:'Test project navigation'}).click();
  const region=page.getByRole('region',{name:'Project navigation fixture'});
@@ -469,6 +536,7 @@ test('Next.js browser: native primitive interactions and style contracts',async(
  await verifyRunInteractions(page,testInfo);
  await verifyResourceIsolation(page);
  await verifyManagement(page,testInfo);
+ await verifyDesignContracts(page,testInfo);
  await verifyProjectNavigation(page);
 });
 test('Electron renderer: native primitive interactions and style contracts',async({},testInfo)=>{
@@ -480,6 +548,7 @@ test('Electron renderer: native primitive interactions and style contracts',asyn
  await verifyRunInteractions(page,testInfo);
  await verifyResourceIsolation(page);
  await verifyManagement(page,testInfo);
+ await verifyDesignContracts(page,testInfo);
  await verifyProjectNavigation(page);
  }finally{await electron.close()}
 });
