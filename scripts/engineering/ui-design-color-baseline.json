@@ -200,16 +200,6 @@
         "#fcfbf9": 2
       }
     },
-    "apps/web/src/components/SpaceSwitcher.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-emerald-500": 3,
-        "bg-indigo-500": 2,
-        "text-emerald-400": 1,
-        "text-emerald-600": 1
-      }
-    },
     "packages/ui/src/components/ApprovalCard.tsx": {
       "disposition": "legacy-debt",
       "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
@@ -424,48 +414,6 @@
         "text-slate-700": 1
       }
     },
-    "packages/ui/src/components/PermissionManager.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-green-600": 1,
-        "text-amber-600": 1,
-        "text-blue-600": 1,
-        "text-green-600": 1,
-        "text-purple-600": 1,
-        "text-red-400": 1,
-        "text-red-600": 1
-      }
-    },
-    "packages/ui/src/components/PipelineCard.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#a33800": 1,
-        "#c24200": 1,
-        "#cc4900": 1,
-        "#e65200": 1,
-        "bg-slate-300": 1
-      }
-    },
-    "packages/ui/src/components/PrintConsole.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#1c1b1b": 2,
-        "bg-cyan-400": 1,
-        "bg-emerald-50": 1,
-        "bg-pink-400": 1,
-        "bg-slate-100": 1,
-        "bg-slate-800": 1,
-        "bg-yellow-400": 1,
-        "text-amber-500": 1,
-        "text-emerald-500": 1,
-        "text-emerald-600": 2,
-        "text-rose-500": 1,
-        "text-slate-500": 1
-      }
-    },
     "packages/ui/src/components/Settings.tsx": {
       "disposition": "legacy-debt",
       "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
@@ -525,27 +473,6 @@
         "text-red-500": 1
       }
     },
-    "packages/ui/src/components/SkillLibrary.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "bg-blue-500": 1,
-        "bg-emerald-500": 1,
-        "bg-purple-500": 1,
-        "bg-red-500": 1,
-        "bg-sky-500": 1,
-        "text-blue-400": 1,
-        "text-blue-600": 1,
-        "text-emerald-400": 1,
-        "text-emerald-600": 1,
-        "text-purple-400": 1,
-        "text-purple-600": 1,
-        "text-red-400": 1,
-        "text-red-500": 1,
-        "text-sky-400": 1,
-        "text-sky-500": 1
-      }
-    },
     "packages/ui/src/components/TaskPlan.tsx": {
       "disposition": "legacy-debt",
       "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
@@ -602,31 +529,6 @@
       "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
       "literals": {
         "text-slate-700": 1
-      }
-    },
-    "packages/ui/src/components/UpgradeModal.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#1e3a8a": 1,
-        "#2563eb": 1,
-        "#93c5fd": 1,
-        "#dbeafe": 1,
-        "from-amber-400": 1,
-        "text-amber-500": 1,
-        "text-indigo-500": 1,
-        "to-orange-500": 1
-      }
-    },
-    "packages/ui/src/components/ZenTaoTaskCard.tsx": {
-      "disposition": "legacy-debt",
-      "reason": "Existing literals requiring semantic-token review; no new literals or growth permitted.",
-      "literals": {
-        "#a33800": 1,
-        "#e8a87c": 1,
-        "#f5c6a0": 1,
-        "bg-blue-50": 1,
-        "text-blue-600": 1
       }
     }
   }

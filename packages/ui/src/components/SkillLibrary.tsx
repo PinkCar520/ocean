@@ -38,11 +38,11 @@ interface SkillCard {
 
 const ICON_STYLE_MAP: Record<string, { bg: string; color: string }> = {
   CheckCircle2: { bg: 'bg-primary/10', color: 'text-primary' },
-  Rocket: { bg: 'bg-blue-500/10', color: 'text-blue-600 dark:text-blue-400' },
-  GitPullRequest: { bg: 'bg-red-500/10', color: 'text-red-500 dark:text-red-400' },
-  MessageSquare: { bg: 'bg-purple-500/10', color: 'text-purple-600 dark:text-purple-400' },
-  Box: { bg: 'bg-sky-500/10', color: 'text-sky-500 dark:text-sky-400' },
-  Mail: { bg: 'bg-emerald-500/10', color: 'text-emerald-600 dark:text-emerald-400' },
+  Rocket: { bg: 'bg-status-info-tint/10', color: 'text-status-info' },
+  GitPullRequest: { bg: 'bg-status-danger-tint/10', color: 'text-status-danger' },
+  MessageSquare: { bg: 'bg-category-legal-tint/10', color: 'text-category-legal' },
+  Box: { bg: 'bg-category-operations-tint/10', color: 'text-category-operations' },
+  Mail: { bg: 'bg-status-success-tint/10', color: 'text-status-success' },
 };
 
 const SOURCE_LABEL_KEYS: Record<string, string> = {

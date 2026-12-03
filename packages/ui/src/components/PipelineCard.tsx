@@ -124,7 +124,7 @@ export function PipelineCard({
               disabled={!onRetry}
               className={cn(
                 "flex-1 py-3 rounded-[12px] text-[12px] font-bold transition-all uppercase tracking-wider text-white",
-                onRetry ? "bg-gradient-to-br from-[#a33800] to-[#cc4900] hover:from-[#c24200] hover:to-[#e65200]" : "bg-slate-300 cursor-not-allowed"
+                onRetry ? "bg-gradient-to-br from-brand-gradient-start to-brand-gradient-end hover:from-brand-gradient-hover-start hover:to-brand-gradient-hover-end" : "bg-muted text-muted-foreground cursor-not-allowed"
               )}
             >
               {t('pipeline.retry_build', 'Retry Build')}

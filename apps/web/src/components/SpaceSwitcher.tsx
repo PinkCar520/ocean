@@ -55,7 +55,7 @@ export function SpaceSwitcher({
         <span
           className={cn(
             'inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold text-white',
-            active.type === 'life' ? 'bg-emerald-500' : 'bg-indigo-500',
+            active.type === 'life' ? 'bg-space-life' : 'bg-space-work',
           )}
         >
           {active.type === 'life' ? 'L' : 'W'}
@@ -86,7 +86,7 @@ export function SpaceSwitcher({
               <span
                 className={cn(
                   'inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold text-white',
-                  space.type === 'life' ? 'bg-emerald-500' : 'bg-indigo-500',
+                  space.type === 'life' ? 'bg-space-life' : 'bg-space-work',
                 )}
               >
                 {space.type === 'life' ? 'L' : 'W'}
@@ -101,9 +101,9 @@ export function SpaceSwitcher({
                 onCreateLife();
                 setOpen(false);
               }}
-              className="cursor-pointer text-emerald-600 dark:text-emerald-400"
+              className="cursor-pointer text-status-success"
             >
-              <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-[10px] font-bold text-white">L</span>
+              <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-space-life text-[10px] font-bold text-white">L</span>
               <span>创建生活空间（Life）</span>
             </DropdownMenuItem>
           )}

@@ -79,6 +79,18 @@
   --color-terminal-success: #6ee7b7;
   --color-terminal-syntax-string: #facc15;
   --color-terminal-syntax-keyword: #22d3ee;
+  --color-space-work: #6366f1;
+  --color-space-life: #10b981;
+  --color-plan-premium: var(--plan-premium);
+  --color-plan-highlight-start: #fbbf24;
+  --color-plan-highlight-end: #f97316;
+  --color-avatar-warm-start: #f5c6a0;
+  --color-avatar-warm-end: #e8a87c;
+  --color-ink-cyan: #22d3ee;
+  --color-ink-magenta: #f472b6;
+  --color-ink-yellow: #facc15;
+  --color-ink-black: #1e293b;
+  --color-preview-paper: #1c1b1b;
   --color-brand-action: #cc4900;
   --color-brand-action-hover: #a33800;
   --color-brand-gradient-start: #a33800;
@@ -162,6 +174,7 @@
     --status-info: var(--color-blue-700);
     --status-danger: var(--color-red-700);
     --thinking-active: #a33800;
+    --plan-premium: var(--color-indigo-600);
     --category-legal: var(--color-purple-600);
     --category-operations: var(--color-sky-600);
     --category-hr: var(--color-orange-600);
@@ -204,6 +217,7 @@
     --status-info: var(--color-blue-400);
     --status-danger: var(--color-red-400);
     --thinking-active: var(--color-orange-400);
+    --plan-premium: var(--color-indigo-400);
     --category-legal: var(--color-purple-400);
     --category-operations: var(--color-sky-400);
     --category-hr: var(--color-orange-400);

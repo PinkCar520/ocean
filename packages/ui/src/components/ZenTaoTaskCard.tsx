@@ -28,7 +28,7 @@ export function ZenTaoTaskCard({
 
   const priorities: Array<'High' | 'Medium' | 'Low'> = ['High', 'Medium', 'Low'];
   const priorityColors: Record<string, string> = {
-    High: 'border-primary bg-primary/5 text-[#A33800]',
+    High: 'border-primary bg-primary/5 text-thinking-active',
     Medium: 'border-border bg-card text-muted-foreground',
     Low: 'border-border bg-card text-muted-foreground',
   };
@@ -42,8 +42,8 @@ export function ZenTaoTaskCard({
       <div className="px-6 pt-6 pb-5 border-b border-border/60">
         <div className="flex items-center justify-between mb-1">
           <div className="flex items-center gap-2">
-            <div className="bg-blue-50 p-1.5 rounded-lg">
-              <ClipboardList className="w-4 h-4 text-blue-600" />
+            <div className="bg-status-info-tint/10 p-1.5 rounded-lg">
+              <ClipboardList className="w-4 h-4 text-status-info" />
             </div>
             <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-[0.15em]">
               ZenTao Task Integration
@@ -55,7 +55,7 @@ export function ZenTaoTaskCard({
               {assigneesToShow.map((a, i) => (
                 <div
                   key={i}
-                  className="w-7 h-7 rounded-full bg-gradient-to-br from-[#F5C6A0] to-[#E8A87C] border-2 border-white flex items-center justify-center text-[10px] font-bold text-white -ml-2 first:ml-0"
+                  className="w-7 h-7 rounded-full bg-gradient-to-br from-avatar-warm-start to-avatar-warm-end border-2 border-white flex items-center justify-center text-[10px] font-bold text-white -ml-2 first:ml-0"
                   title={a.name}
                 >
                   {a.name.split(' ').map(n => n[0]).join('')}

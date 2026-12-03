@@ -37,7 +37,7 @@ export function UpgradeModal({ isOpen, onClose }: UpgradeModalProps) {
       periodSubtext: billingCycle === 'yearly' ? 'billed annually' : 'billed monthly',
       buttonText: 'Get Pro plan',
       buttonVariant: 'primary',
-      icon: <Zap className="w-5 h-5 text-amber-500" />,
+      icon: <Zap className="w-5 h-5 text-status-warning" />,
       highlight: true,
       featuresTitle: 'Everything in Free and:',
       features: [
@@ -56,7 +56,7 @@ export function UpgradeModal({ isOpen, onClose }: UpgradeModalProps) {
       periodSubtext: billingCycle === 'yearly' ? 'billed annually' : 'billed monthly',
       buttonText: 'Get Max plan',
       buttonVariant: 'primary',
-      icon: <Crown className="w-5 h-5 text-indigo-500" />,
+      icon: <Crown className="w-5 h-5 text-plan-premium" />,
       featuresTitle: 'Everything in Pro, plus:',
       features: [
         'Up to 20x more usage than Pro*',
@@ -92,7 +92,7 @@ export function UpgradeModal({ isOpen, onClose }: UpgradeModalProps) {
                   }`}
                 >
                   Yearly
-                  <span className="text-[10px] text-[#2563EB] bg-[#DBEAFE] dark:bg-[#1E3A8A] dark:text-[#93C5FD] px-1.5 py-0.5 rounded-full font-bold">Save 17%</span>
+                  <span className="text-[10px] text-status-info bg-status-info-tint/10 px-1.5 py-0.5 rounded-full font-bold">Save 17%</span>
                 </button>
               </div>
 
@@ -108,7 +108,7 @@ export function UpgradeModal({ isOpen, onClose }: UpgradeModalProps) {
                     }`}
                   >
                     {plan.highlight && (
-                      <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-gradient-to-r from-amber-400 to-orange-500 text-white text-[10px] font-bold uppercase tracking-wider px-3 py-1 rounded-full shadow-sm whitespace-nowrap">
+                      <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-gradient-to-r from-plan-highlight-start to-plan-highlight-end text-white text-[10px] font-bold uppercase tracking-wider px-3 py-1 rounded-full shadow-sm whitespace-nowrap">
                         Most Popular
                       </div>
                     )}
