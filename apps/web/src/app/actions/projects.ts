@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { mutateGateway } from './gateway';
+import { mutateGateway } from '../../lib/server-gateway';
 
 export async function createProject(input: { name: string; category: string; description: string }) {
   const result = await mutateGateway<any>('/api/knowledge-projects', 'POST', input);

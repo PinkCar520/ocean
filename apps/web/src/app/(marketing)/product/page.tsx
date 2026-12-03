@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ProductSiteShell } from '../../components/ProductSiteShell';
+import { ProductSiteShell } from '../../../components/ProductSiteShell';
 
 export const metadata: Metadata = {
   title: 'Ocean AI — Intelligent work, built around you',

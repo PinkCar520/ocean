@@ -8,7 +8,7 @@
     "apps/desktop/src/renderer/src"
   ],
   "records": {
-    "apps/web/src/app/code/opengraph-image.tsx": {
+    "apps/web/src/app/(marketing)/code/opengraph-image.tsx": {
       "disposition": "separate-domain",
       "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
       "literals": {
@@ -18,7 +18,7 @@
         "#fff": 1
       }
     },
-    "apps/web/src/app/code/page.tsx": {
+    "apps/web/src/app/(marketing)/code/page.tsx": {
       "disposition": "separate-domain",
       "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
       "literals": {
@@ -39,7 +39,7 @@
         "#fff0e8": 1
       }
     },
-    "apps/web/src/app/one/page.tsx": {
+    "apps/web/src/app/(marketing)/one/page.tsx": {
       "disposition": "separate-domain",
       "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
       "literals": {
@@ -69,7 +69,7 @@
         "#fcfbf9": 1
       }
     },
-    "apps/web/src/app/product/page.tsx": {
+    "apps/web/src/app/(marketing)/product/page.tsx": {
       "disposition": "separate-domain",
       "reason": "Public product marketing or social artwork, separate from application UI theme; existing palette only.",
       "literals": {

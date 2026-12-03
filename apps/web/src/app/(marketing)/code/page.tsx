@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { CopyCommandButton } from '../../components/CopyCommandButton';
+import { CopyCommandButton } from '../../../components/CopyCommandButton';
 import type { Metadata } from 'next';
 
 const repository = 'https://github.com/PinkCar520/ocean';

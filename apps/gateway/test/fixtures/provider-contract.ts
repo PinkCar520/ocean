@@ -22,7 +22,12 @@ export async function startProviderContract() {
       for await (const part of req) body += part;
       const request = JSON.parse(body) as ChatRequest;
       requests.push(request);
-      if ([...request.messages].reverse().find(message => message.role === 'user')?.content?.includes('Hold provider until interrupted')) {
+      const latestUser = [...request.messages].reverse().find(message => message.role === 'user')?.content;
+      const parity = latestUser === 'OCEAN_PARITY_START';
+      const parityResume = latestUser === 'OCEAN_PARITY_RESUME';
+      const parityTool = request.tools?.some(tool => tool.function.name === 'file_write') ? 'file_write' : 'echo';
+      if (latestUser?.includes('Hold provider until interrupted') ||
+          (parity && request.messages.some(message => message.role === 'tool' && message.tool_call_id === 'parity-write'))) {
         res.once('close', () => interruptedRequests.push(request));
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.flushHeaders();
@@ -33,11 +38,16 @@ export async function startProviderContract() {
       const toolResults = request.messages.filter(message => message.role === 'tool').length;
       const inquiry = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_INQUIRY'));
       const textOnly = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_STREAM'));
-      const complete = textOnly || (inquiry ? toolResults > 0 : longTask
+      const complete = parityResume || (!parity && (textOnly || (inquiry ? toolResults > 0 : longTask
         ? toolResults >= 3
-        : toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo'));
+        : toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo'))));
       const chunks = complete
         ? [{ role: 'assistant', content: 'OCEAN_PROVIDER_' }, { content: 'OK' }]
+        : parity ? [{ role: 'assistant', tool_calls: [{
+          index: 0, id: 'parity-write', type: 'function',
+          function: { name: parityTool, arguments: JSON.stringify(parityTool === 'file_write'
+            ? { path: 'parity.txt', content: 'approved' } : { text: 'approved' }) },
+        }] }]
         : inquiry ? [{ role: 'assistant', tool_calls: [{
           index: 0, id: 'provider-inquiry', type: 'function',
           function: { name: 'ask_user', arguments: JSON.stringify({ inquiries: [{ id: 'choice', header: 'Color', question: 'Choose a color', type: 'single_select', options: ['Blue', 'Red'] }] }) },

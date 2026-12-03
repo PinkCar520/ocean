@@ -3,12 +3,11 @@
 import { TooltipProvider, cn } from "@ocean/ui";
 import { syncAppearancePreferences } from '@ocean/ui/lib/appearance-preferences';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { useWorkspaceNavigation } from './features/workspace/useWorkspaceNavigation';
+import { workspaceTabPath, workspaceProjectPath } from './features/workspace/routes';
 import dynamic from 'next/dynamic';
+import { useWorkspaceModels } from './features/workspace/useWorkspaceModels';
 import {
-  Sparkles,
-  Cloud,
-  Cpu,
   Menu,
 } from 'lucide-react'
 import { ChatSession, useIdentityChatHost, selectIdentityBootstrap, redirectUnauthorized } from '@ocean/ui/chat';
@@ -16,19 +15,17 @@ import { useTranslation } from 'react-i18next';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
 import { Toaster } from '@ocean/ui/components/GlobalToast';
 import { useConversations } from '@ocean/ui/lib/useConversations';
-import { api } from '@ocean/ui/lib/api-client';
 import { logout } from './app/actions/auth';
 import { createSession, deleteSession, renameSession } from './app/actions/sessions';
 import { createProject, deleteProject } from './app/actions/projects';
 import { installSkill, uninstallSkill } from './app/actions/skills';
 
 import { WorkspaceProvider, useWorkspace } from '@ocean/ui/contexts/WorkspaceContext';
-import type { SpaceOption } from './components/SpaceSwitcher';
-import { WorkProjection } from './components/WorkProjection';
+import { useWorkspaceSpaces, type SpaceView } from './features/workspace/useWorkspaceSpaces';
+import { WorkProjection } from '@ocean/ui/components/WorkProjection';
 import { ApprovalPanel } from './components/ApprovalPanel';
 
 
-const MODEL_ICONS: Record<string, any> = { Sparkles, Cloud, Cpu, Zap: Sparkles };
 const WEB_SESSION_ACTIONS = { create: createSession, rename: renameSession, delete: deleteSession };
 const WEB_PROJECT_ACTIONS = { create: createProject, delete: deleteProject };
 const WEB_SKILL_ACTIONS = { install: installSkill, uninstall: uninstallSkill };
@@ -42,13 +39,6 @@ const UIGallery = dynamic(() => import('@ocean/ui/components/UIGallery').then(mo
 const SettingsDialog = dynamic(() => import('@ocean/ui/components/Settings/SettingsDialog').then(module => module.SettingsDialog));
 const SettingsModal = dynamic(() => import('@ocean/ui/components/SettingsModal').then(module => module.SettingsModal));
 const UpgradeModal = dynamic(() => import('@ocean/ui/components/UpgradeModal').then(module => module.UpgradeModal));
-
-function formatModels(models: any[]) {
-  return models.map((model: any) => ({
-    ...model,
-    icon: MODEL_ICONS[model.icon] || Sparkles,
-  }));
-}
 
 interface AppProps {
   sessionId?: string;
@@ -144,47 +134,7 @@ function AppInternal({
   readOnlyConversation,
 }: any) {
   const { t, i18n } = useTranslation();
-  const router = useRouter();
-  const pathname = usePathname();
-  const routeSessionId = pathname.match(/^\/app\/chat\/([^/]+)$/)?.[1];
-  const routeProjectId = pathname.match(/^\/app\/projects\/([^/]+)$/)?.[1];
-  const activeSessionId = sessionIdFromUrl ?? routeSessionId;
-  const activeTab = initialTab ?? (
-    pathname.startsWith('/app/chats') ? 'all_chats'
-      : pathname.startsWith('/app/skills/studio') ? 'skill_studio'
-        : pathname.startsWith('/app/skills') ? 'library'
-          : pathname.startsWith('/app/projects') ? 'projects'
-            : pathname.startsWith('/app/workflows') ? 'workflows'
-              : 'chat'
-  );
-  const navigationStateKey = `ocean_navigation_state:${pathname}`;
-  const [navigationState, setNavigationState] = useState<unknown>(undefined);
-  useEffect(() => {
-    const value = sessionStorage.getItem(navigationStateKey);
-    if (!value) return;
-    try { setNavigationState(JSON.parse(value)); } catch { setNavigationState(undefined); }
-  }, [navigationStateKey]);
-  const navigate = useCallback((path: string, options?: { replace?: boolean; state?: unknown }) => {
-    const nextPath = path === '/chat' || path.startsWith('/chat/')
-      ? `/app${path}`
-      : path;
-    if (options?.state !== undefined) {
-      sessionStorage.setItem(`ocean_navigation_state:${nextPath}`, JSON.stringify(options.state));
-    }
-    setNavigationState(options?.state);
-    if (options?.replace) router.replace(nextPath);
-    else router.push(nextPath);
-  }, [router]);
-  const navigation = useMemo(() => ({
-    navigate,
-    pathname,
-    state: navigationState,
-    key: `${pathname}:${activeSessionId ?? 'new'}`,
-    clearState: () => {
-      sessionStorage.removeItem(navigationStateKey);
-      setNavigationState(undefined);
-    },
-  }), [navigate, navigationState, navigationStateKey, pathname, activeSessionId]);
+  const { activeSessionId, routeProjectId, activeTab, navigate, navigation } = useWorkspaceNavigation(sessionIdFromUrl, initialTab);
   const { activeProject, setActiveProjectId } = useWorkspace();
 
   useEffect(() => {
@@ -192,21 +142,13 @@ function AppInternal({
   }, [routeProjectId, setActiveProjectId]);
 
   const handleMainTabChange = useCallback((tab: string) => {
-    const routes: Record<string, string> = {
-      chat: '/app',
-      all_chats: '/app/chats',
-      library: '/app/skills',
-      skill_studio: '/app/skills/studio',
-      projects: '/app/projects',
-      workflows: '/app/workflows',
-    };
     if (tab === 'projects') setActiveProjectId(null);
-    navigate(routes[tab] ?? '/app');
+    navigate(workspaceTabPath(tab));
   }, [navigate, setActiveProjectId]);
 
   const openProject = useCallback((id: string) => {
     setActiveProjectId(id);
-    navigate(`/app/projects/${encodeURIComponent(id)}`);
+    navigate(workspaceProjectPath(id));
   }, [navigate, setActiveProjectId]);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false); // Used for UserMenu Popover
@@ -237,20 +179,7 @@ function AppInternal({
     const saved = localStorage.getItem('ocean_sidebar_collapsed');
     if (saved === 'true') setIsSidebarCollapsed(true);
   }, []);
-  const [models, setModels] = useState<any[]>(() => formatModels(initialModels));
-  const initialModelId = (() => {
-    const preferredModelId = user?.preferences?.defaultModel;
-    return initialModels.some((model: any) => model.id === preferredModelId)
-      ? preferredModelId
-      : initialModels[0]?.id || '';
-  })();
-  const [selectedModelId, setSelectedModelId] = useState(initialModelId);
-  useEffect(() => {
-    const savedModelId = localStorage.getItem('ocean_selected_model') || '';
-    if (initialModels.some((model: any) => model.id === savedModelId)) {
-      setSelectedModelId(savedModelId);
-    }
-  }, [initialModels]);
+  const { models, selectedModelId, setSelectedModelId } = useWorkspaceModels({ initialModels, preferredModelId: user?.preferences?.defaultModel, token, isServerBootstrapped, client: webChatHost.transport.api });
 
   const toggleSidebar = () => {
     const newState = !isSidebarCollapsed;
@@ -262,90 +191,11 @@ function AppInternal({
     await logout();
   };
 
-  // ── Phase 6：Space 切换与当前身份（顶部居中「工作 | 生活」Tab，主区保持原空间投影逻辑） ──
-  type SpaceView = 'work' | 'life';
-  const [spaceView, setSpaceView] = useState<SpaceView>('work');
-  const [activeSpaceId, setActiveSpaceId] = useState<string>('work');
-  const [spacePreferenceHydrated, setSpacePreferenceHydrated] = useState(false);
-  useEffect(() => {
-    const saved = localStorage.getItem('ocean_active_space') ?? 'work';
-    setActiveSpaceId(saved === 'code' ? 'work' : saved);
-    setSpaceView(saved.startsWith('life-') ? 'life' : 'work');
-    setSpacePreferenceHydrated(true);
-  }, []);
+  const { activeSpaceId, handleSpaceViewChange } = useWorkspaceSpaces({ client: webChatHost.transport.api, token, navigate });
   const SPACE_TABS: Array<{ id: SpaceView; label: string }> = [
     { id: 'work', label: t('space.tabs.work', '工作') },
     { id: 'life', label: t('space.tabs.life', '生活') },
   ];
-  const [spaces, setSpaces] = useState<SpaceOption[]>([]);
-
-  useEffect(() => {
-    if (!spacePreferenceHydrated) return;
-    localStorage.setItem('ocean_active_space', activeSpaceId);
-  }, [activeSpaceId, spacePreferenceHydrated]);
-
-  // 首次切换到生活时创建 Life Space
-  const handleCreateLifeSpace = useCallback(async () => {
-    try {
-      const life = await api.post<any>('/api/spaces/life', {});
-      if (life?.data?.id) {
-        setSpaces((prev) =>
-          prev.some((sp) => sp.id === life.data.id)
-            ? prev
-            : [...prev, { id: life.data.id, name: '生活空间', type: 'life', role: 'owner' }],
-        );
-        setActiveSpaceId(life.data.id);
-        setSpaceView('life');
-      }
-    } catch (err) {
-      console.error('[Space] failed to create life space:', err);
-    }
-  }, []);
-
-  // 加载可用 Space 列表；缺省 Work 兜底；当前 Space 不存在时创建 Life
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const json = await api.get<any>('/api/spaces');
-        const list: SpaceOption[] = Array.isArray(json?.data)
-          ? json.data.filter((space: SpaceOption) => space.type !== 'code')
-          : [];
-        if (!cancelled) setSpaces(list);
-        const hasActive = list.some((sp) => sp.id === activeSpaceId);
-        if (!hasActive && activeSpaceId !== 'work') {
-          const life = await api.post<any>('/api/spaces/life', {});
-          if (!cancelled && life?.data?.id) {
-            setSpaces((prev) =>
-              prev.some((sp) => sp.id === life.data.id)
-                ? prev
-                : [...prev, { id: life.data.id, name: '生活空间', type: 'life', role: 'owner' }],
-            );
-          }
-        }
-      } catch (err) {
-        console.error('[Space] failed to load spaces:', err);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [activeSpaceId]);
-
-  // 顶部标签切换（工作 | 生活）
-  const handleSpaceViewChange = useCallback((view: SpaceView) => {
-    if (view === 'work') {
-      setActiveSpaceId('work');
-    } else {
-      // life：有 Life Space 直接切，否则创建
-      const life = spaces.find((sp) => sp.id.startsWith('life-'));
-      if (life) {
-        setActiveSpaceId(life.id);
-      } else {
-        void handleCreateLifeSpace();
-      }
-    }
-    setSpaceView(view);
-    navigate('/app');
-  }, [spaces, handleCreateLifeSpace, navigate]);
 
   // ── Server-First 会话管理 ──
   const {
@@ -412,38 +262,6 @@ function AppInternal({
   const handleNewChatAndActivate = () => {
     handleNewChat();
   };
-
-  useEffect(() => {
-    if (selectedModelId) {
-      localStorage.setItem('ocean_selected_model', selectedModelId);
-    }
-  }, [selectedModelId]);
-
-  // 动态获取可用模型
-  useEffect(() => {
-    const fetchModels = async () => {
-      try {
-        const json = await api.get<any>('/api/chat/models');
-        const data = Array.isArray(json) ? json : (json.models || []);
-
-        const formattedModels = formatModels(data);
-
-        setModels(formattedModels);
-        if (formattedModels.length > 0) {
-          setSelectedModelId((currentModelId: string) => {
-            if (formattedModels.some((model: any) => model.id === currentModelId)) return currentModelId;
-            const preferredModelId = user?.preferences?.defaultModel;
-            return formattedModels.some((model: any) => model.id === preferredModelId)
-              ? preferredModelId
-              : formattedModels[0].id;
-          });
-        }
-      } catch (err) {
-        console.error('Failed to fetch models:', err);
-      }
-    };
-    if (token && !isServerBootstrapped) fetchModels();
-  }, [token, isServerBootstrapped, user?.preferences?.defaultModel]);
 
   if (!token) {
     return null;

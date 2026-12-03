@@ -42,6 +42,8 @@ jobs:
         run: pnpm --filter @ocean/contracts build
       - name: Typecheck web
         run: pnpm --filter web typecheck
+      - name: Verify workspace route contract
+        run: node --test apps/web/scripts/workspace-routes.test.mjs
       - name: Build web
         run: pnpm --filter web build
       - name: Smoke test built website

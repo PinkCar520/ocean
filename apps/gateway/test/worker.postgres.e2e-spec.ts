@@ -1128,6 +1128,130 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 30000);
 
+ (cli ? it : it.skip)('keeps an approved side effect and session across interruption and resume in local CLI and Gateway', async () => {
+  const echo = registry.get('echo')!;
+  const initialRequests = providerContract.requests.length;
+  const initialInterrupts = providerContract.interruptedRequests.length;
+  const root = mkdtempSync(resolve(policyHome, 'host-parity-'));
+  const providerModel = providerModelId;
+  const endpoint = await app.getUrl();
+  try {
+   worker.start();
+   for (const host of ['local', 'gateway'] as const) {
+    const workspace = resolve(root, host);
+    mkdirSync(workspace);
+    const file = resolve(workspace, 'parity.txt');
+    const before = providerContract.requests.length;
+    const interruptedBefore = providerContract.interruptedRequests.length;
+    let gatewayWrites = 0;
+    registry.register({ ...echo, requiresApproval: true, effect: 'non-idempotent-write', async execute(input) {
+     gatewayWrites++;
+     writeFileSync(file, String(input.text));
+     return echo.execute(input);
+    } });
+    const hostedSession = host === 'gateway'
+     ? await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Host parity' } })
+     : undefined;
+    const toolName = host === 'local' ? 'file_write' : 'echo';
+    const env = {
+     ...process.env, HOME: workspace, USERPROFILE: workspace,
+     OCEAN_GATEWAY_URL: endpoint, OCEAN_API_KEY: auth(),
+     OCEAN_AGENT_CORE: '', DEFAULT_AI_PROVIDER: 'local',
+     LOCAL_API_KEY: 'fixture', LOCAL_BASE_URL: providerContract.baseURL, LOCAL_MODEL: providerModel,
+    };
+    const invoke = async (prompt: string, resume: string | undefined, interrupt: boolean) => {
+     const child = spawn(process.execPath, [
+      cli!, '-p', '--workspace', workspace, '--user', userId, '--model', providerModel,
+      ...(host === 'gateway' ? ['--gateway'] : ['--permission-mode', 'default', '--setting-sources', '']),
+      '--tools', toolName, ...(resume ? ['--resume', resume] : []),
+      '--input-format', 'stream-json', '--output-format', 'stream-json', '--permission-prompt-tool', 'stdio',
+     ], { cwd: workspace, env, stdio: ['pipe', 'pipe', 'pipe'] });
+     const exited = once(child, 'exit');
+     const lines = createInterface({ input: child.stdout });
+     let stderr = '';
+     const events: any[] = [];
+     let exitCode: number | null | undefined;
+     child.stderr.on('data', chunk => { stderr += String(chunk); });
+     child.stdin.on('error', () => { /* Child exit is checked below. */ });
+     lines.on('line', line => { try { events.push(JSON.parse(line)); } catch { /* Protocol assertions below. */ } });
+     const send = (event: object) => child.stdin.write(JSON.stringify(event) + '
+');
+     const waitUntil = async (check: () => boolean) => {
+      const deadline = Date.now() + 10000;
+      while (!check()) {
+       if (Date.now() >= deadline || child.exitCode !== null) {
+        throw new Error(host + ' parity timeout: ' + stderr + ' ' + JSON.stringify(events));
+       }
+       await new Promise(resolve => setTimeout(resolve, 25));
+      }
+     };
+     try {
+      send({ type: 'user', id: prompt, text: prompt });
+      if (interrupt) {
+       await waitUntil(() => events.some(event => event.type === 'control_request'));
+       const approval = events.find(event => event.type === 'control_request');
+       expect(approval.request).toMatchObject({ subtype: 'can_use_tool', tool_name: toolName, tool_use_id: 'parity-write' });
+       expect(existsSync(file)).toBe(false);
+       send({ type: 'control_response', response: {
+        subtype: 'success', request_id: approval.request_id, response: { behavior: 'allow', toolUseID: 'parity-write' },
+       } });
+       // Interrupt only after the result has made it back to the provider.
+       await waitUntil(() => providerContract.requests.slice(before).some(req =>
+        req.messages.some(message => message.role === 'tool' && message.tool_call_id === 'parity-write')));
+       expect(readFileSync(file, 'utf8')).toBe('approved');
+       send({ type: 'control_request', request_id: 'interrupt', request: { subtype: 'interrupt' } });
+      }
+      await waitUntil(() => events.some(event => event.type === 'result'));
+      child.stdin.end();
+      // Exit must be bounded even if a renderer or protocol regression keeps handles open.
+      const timer = setTimeout(() => child.kill('SIGKILL'), 2000);
+      try { [exitCode] = await exited as [number | null, string | null]; } finally { clearTimeout(timer); }
+      expect({ exitCode, host, stderr }).toMatchObject({ exitCode: 0, host });
+      expect(events.filter(event => event.type === 'control_request')).toHaveLength(interrupt ? 1 : 0);
+      if (interrupt) {
+       expect(events.find(event => event.type === 'control_response' && event.response?.request_id === 'interrupt')?.response)
+        .toMatchObject({ subtype: 'success' });
+      } else {
+       expect(events.filter(event => event.type === 'text_delta').map(event => event.delta).join('')).toContain('OCEAN_PROVIDER_OK');
+      }
+      return events.find(event => event.type === 'result');
+     } finally {
+      lines.close();
+      if (exitCode === undefined && child.exitCode === null) child.kill('SIGKILL');
+      await exited;
+     }
+    };
+    const first = await invoke('OCEAN_PARITY_START', hostedSession?.id, true);
+    expect(first).toMatchObject({ status: 'interrupted', sessionId: expect.any(String) });
+    const interruptDeadline = Date.now() + 5000;
+    while (providerContract.interruptedRequests.length === interruptedBefore && Date.now() < interruptDeadline) {
+     await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    expect(providerContract.interruptedRequests.slice(interruptedBefore)).toHaveLength(1);
+    if (hostedSession) {
+     const run = await db.agentRun.findFirstOrThrow({ where: { userId, metadata: { path: ['sessionId'], equals: hostedSession.id } } });
+     expect(run.status).toBe('cancelled');
+     expect(await db.auditLog.count({ where: { runId: run.id, action: 'tool.execute' } })).toBe(1);
+    }
+    // Detect a real replay even if writing the same bytes would be invisible.
+    writeFileSync(file, 'changed after interruption');
+    const second = await invoke('OCEAN_PARITY_RESUME', first.sessionId, false);
+    expect(second).toMatchObject({ status: 'succeeded', sessionId: first.sessionId });
+    expect(readFileSync(file, 'utf8')).toBe('changed after interruption');
+    expect(gatewayWrites).toBe(host === 'gateway' ? 1 : 0);
+    const requests = providerContract.requests.slice(before);
+    expect(requests).toHaveLength(3);
+    expect(requests.at(-1)?.messages).toContainEqual(expect.objectContaining({ role: 'user', content: 'OCEAN_PARITY_START' }));
+   }
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   providerContract.requests.splice(initialRequests);
+   providerContract.interruptedRequests.splice(initialInterrupts);
+   rmSync(root, { recursive: true, force: true });
+  }
+ }, 45000);
+
  (cli ? it : it.skip)('interrupts an active provider stream from CLI stdin and continues the session', async () => {
   const session = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Control protocol' } });
   const firstRequest = providerContract.requests.length;

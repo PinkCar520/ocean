@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { mutateGateway } from './gateway';
+import { mutateGateway } from '../../lib/server-gateway';
 
 export async function createSession(title: string, spaceId = 'work') {
   const result = await mutateGateway<any>('/api/sessions', 'POST', { channel: 'web', title, spaceId });
