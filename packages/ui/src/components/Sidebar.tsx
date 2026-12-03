@@ -192,7 +192,7 @@ function ChatRow({
               </button>
             </DropdownMenuTrigger>
 
-            <DropdownMenuContent align="end" className="w-44 border-border shadow-[0_5px_10px_rgba(0,0,0,0.01)]">
+            <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuItem onClick={onPin} className="gap-3 py-1.5 cursor-pointer">
                 {chat.pinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
                 <span>{t(chat.pinned ? 'sidebar.unpin' : 'sidebar.pin')}</span>
@@ -205,7 +205,7 @@ function ChatRow({
 
               <DropdownMenuSeparator />
 
-              <DropdownMenuItem onClick={() => setIsConfirmOpen(true)} className="gap-3 py-1.5 text-[#EF4444] focus:text-[#EF4444] focus:bg-[#FEF2F2] cursor-pointer">
+              <DropdownMenuItem onClick={() => setIsConfirmOpen(true)} className="gap-3 py-1.5 text-destructive focus:text-destructive focus:bg-destructive/10 cursor-pointer">
                 <Trash2 className="w-4 h-4" />
                 <span>{t('sidebar.delete')}</span>
               </DropdownMenuItem>
@@ -364,7 +364,7 @@ function ProjectRow({
               </button>
             </DropdownMenuTrigger>
 
-            <DropdownMenuContent align="end" className="w-48 border-border shadow-[0_5px_10px_rgba(0,0,0,0.05)] rounded-xl py-1.5">
+            <DropdownMenuContent align="end" className="w-48 py-1.5">
               <DropdownMenuItem className="gap-3 py-2 cursor-pointer font-medium text-[13px]">
                 <Star className="w-4 h-4 text-muted-foreground" />
                 <span>置顶项目</span>
@@ -392,7 +392,7 @@ function ProjectRow({
                 <span>归档项目</span>
               </DropdownMenuItem>
 
-              <DropdownMenuItem onClick={handleDelete} className="gap-3 py-2 text-[#EF4444] focus:text-[#EF4444] focus:bg-[#FEF2F2] cursor-pointer font-medium text-[13px]">
+              <DropdownMenuItem onClick={handleDelete} className="gap-3 py-2 text-destructive focus:text-destructive focus:bg-destructive/10 cursor-pointer font-medium text-[13px]">
                 <Trash2 className="w-4 h-4" />
                 <span>移除</span>
               </DropdownMenuItem>
@@ -445,7 +445,7 @@ function ProjectQuickAddDropdown({ onCreated, client = api }: { onCreated?: (pro
             <Plus className="w-3.5 h-3.5" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="right" className="w-56 border-border shadow-lg rounded-xl">
+        <DropdownMenuContent align="start" side="right" className="w-56">
           <DropdownMenuItem onClick={() => { setMenuOpen(false); setIsNaming(true); }} className="gap-3 py-2 cursor-pointer font-medium">
             <FolderRoot className="w-4 h-4 text-muted-foreground" />
             <span>New Project</span>

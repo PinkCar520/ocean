@@ -41,10 +41,10 @@ export function NodeStatusIndicator({ token, isCollapsed }: NodeStatusIndicatorP
       
         <Tooltip delayDuration={300}>
           <TooltipTrigger asChild>
-            <div className="absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[#f6f3f2] flex items-center justify-center">
+            <div className="absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-muted flex items-center justify-center">
               <div className={cn(
                 "w-full h-full rounded-full",
-                isOnline ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]" : "bg-slate-300"
+                isOnline ? "bg-status-success-tint shadow-[0_0_8px_rgba(16,185,129,0.6)]" : "bg-muted-foreground/40"
               )} />
             </div>
           </TooltipTrigger>
@@ -65,8 +65,8 @@ export function NodeStatusIndicator({ token, isCollapsed }: NodeStatusIndicatorP
           <div className={cn(
             "flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[9px] font-bold uppercase tracking-wider transition-all",
             isOnline 
-              ? "bg-emerald-50 border-emerald-100 text-emerald-600" 
-              : "bg-slate-50 border-slate-100 text-slate-400"
+              ? "bg-status-success-tint/10 border-status-success-tint/20 text-status-success" 
+              : "bg-muted border-border text-muted-foreground"
           )}>
             <Monitor className="w-2.5 h-2.5" />
             <span>{isOnline ? 'Node On' : 'Node Off'}</span>

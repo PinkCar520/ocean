@@ -136,15 +136,30 @@ test('both hosts use vendored fonts and the shared semantic design tokens',()=>{
  const fonts=[['Inter','047c92f6e2212473dc436020afed689527076d44'],['Manrope','75274da58537d6123b14f2cd0c355ad4681fc2b3']];
  for(const [name,sha] of fonts){
   const data=readFileSync(new URL('../../packages/ui/src/styles/fonts/'+name+'.ttf',import.meta.url));
-  const blob=createHash('sha1').update('blob '+data.length+'\\0').update(data).digest('hex');
+  const blob=createHash('sha1').update('blob '+data.length+String.fromCharCode(0)).update(data).digest('hex');
   assert.equal(blob,sha);
   assert.ok(css.includes('url("./fonts/'+name+'.ttf")'));
   assert.match(read('packages/ui/src/styles/fonts/'+name+'-OFL.txt'),/SIL OPEN FONT LICENSE/);
  }
- assert.doesNotMatch(read('apps/desktop/src/renderer/index.html'),/fonts\\.googleapis\\.com\\/css2/);
+ assert.ok(!read('apps/desktop/src/renderer/index.html').includes('fonts.googleapis.com/css2'));
  for(const token of ['status-success','status-warning','status-info']){
   assert.ok(css.includes('--color-'+token+':'));
   assert.equal([...css.matchAll(new RegExp('--'+token+':','g'))].length,2);
  }
  assert.match(read('packages/ui/src/components/ui/overlay-styles.ts'),/shadow-ocean-overlay/);
+});
+
+
+test('approved chat design contracts are wired into production components',()=>{
+ const read=p=>readFileSync(new URL('../../packages/ui/src/components/'+p,import.meta.url),'utf8');
+ assert.match(read('ui/overlay-styles.ts'),/SUBMENU_GAP = 4/);
+ assert.match(read('ui/dropdown-menu.tsx'),/sideOffset = SUBMENU_GAP/);
+ assert.doesNotMatch(read('chat/ChatInput.tsx'),/<DropdownMenuSubContent\s+sideOffset=/);
+ assert.match(read('chat/ChatInput.tsx'),/from-background via-background/);
+ assert.doesNotMatch(read('ChatSession.tsx'),/bg-\[#(?:eeece9|fcfcfc)\]/i);
+ assert.match(read('ApprovalCenter.tsx'),/m\.warn \? 'text-orange-500' : 'text-foreground'/);
+ assert.match(read('AllChatsManager.tsx'),/<h1 className="text-2xl font-sans font-medium/);
+ assert.match(read('AllChatsManager.tsx'),/<h3 className="text-sm font-medium/);
+ assert.match(read('SettingsModal.tsx'),/CHAT_OVERLAY_SURFACE/);
+ assert.doesNotMatch(read('Sidebar.tsx'),/DropdownMenuContent[^\n]*shadow-/);
 });

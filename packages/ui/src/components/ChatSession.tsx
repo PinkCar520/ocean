@@ -510,11 +510,11 @@ export function ChatSession({
               {isLoadingHistory ? (
                 <div key="history-loading" className="flex flex-col mt-8 w-full gap-8 max-w-3xl mx-auto px-2">
                   <div className="flex justify-end w-full opacity-60">
-                    <div className="bg-[#eeece9] w-2/3 h-14 rounded-[20px] animate-pulse rounded-tr-[4px]"></div>
+                    <div className="bg-muted w-2/3 h-14 rounded-[20px] animate-pulse rounded-tr-[4px]"></div>
                   </div>
                   <div className="flex justify-start w-full gap-4 mt-2 opacity-60">
                     <div className="w-8 h-8 rounded-xl bg-border animate-pulse shrink-0"></div>
-                    <div className="flex-1 max-w-[80%] h-32 rounded-[20px] bg-[#fcfcfc] animate-pulse rounded-tl-[4px] border border-[#f0f0f0]"></div>
+                    <div className="flex-1 max-w-[80%] h-32 rounded-[20px] bg-card animate-pulse rounded-tl-[4px] border border-border"></div>
                   </div>
                 </div>
               ) : messages.length === 0 ? (
@@ -710,7 +710,7 @@ export function ChatSession({
               </div>
               <button
                 onClick={() => setActiveCapsule(null)}
-                className="p-1.5 hover:bg-[#eeece9] rounded-lg transition-colors"
+                className="p-1.5 hover:bg-muted rounded-lg transition-colors"
               >
                 <CloseIcon className="w-4 h-4" />
               </button>

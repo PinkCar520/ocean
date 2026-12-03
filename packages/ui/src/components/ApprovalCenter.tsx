@@ -64,6 +64,7 @@ export function ApprovalCenter({
             <button
               key={m.mode}
               type="button"
+              aria-pressed={active}
               onClick={() => {
                 onSelectMode(m.mode);
                 onClose?.();
@@ -100,7 +101,7 @@ export function ApprovalCenter({
                 <Check
                   className={cn(
                     'h-4 w-4 shrink-0',
-                    m.warn ? 'text-orange-500' : 'text-primary',
+                    m.warn ? 'text-orange-500' : 'text-foreground',
                   )}
                   strokeWidth={3}
                 />

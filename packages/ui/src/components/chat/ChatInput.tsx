@@ -391,7 +391,7 @@ export const ChatInput = React.memo(({
   return (
     <div className={cn(
       "px-4 md:px-8 z-10 w-full font-sans transition-all duration-500",
-      isEmpty ? "pb-4 mt-4" : "pt-2 pb-4 md:pb-8 bg-gradient-to-t from-[#FCF9F8] via-[#FCF9F8] to-transparent mt-auto"
+      isEmpty ? "pb-4 mt-4" : "pt-2 pb-4 md:pb-8 bg-gradient-to-t from-background via-background to-transparent mt-auto"
     )}>
       <div className="max-w-[800px] mx-auto relative">
         {showWorkspaceFolder && (
@@ -518,7 +518,7 @@ export const ChatInput = React.memo(({
 
         <div className={cn(
           "bg-card/70 backdrop-blur-md rounded-2xl p-2 flex flex-col shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] ring-1 transition-all duration-300",
-          isFocused ? "ring-primary/30 shadow-[0_0_15px_rgba(236,91,20,0.15)]" : "ring-[#1C1B1B]/5"
+          isFocused ? "ring-primary/30 shadow-ocean-focus" : "ring-foreground/5"
         )}>
           <AnimatePresence>
             {(attachments.length > 0) && (
@@ -541,7 +541,7 @@ export const ChatInput = React.memo(({
                       }
                     }}>
                     {file.isUploading ? (
-                      <div className="w-4 h-4 rounded-full border-2 border-border border-t-[#EC5B14] animate-spin" />
+                      <div className="w-4 h-4 rounded-full border-2 border-border border-t-primary animate-spin" />
                     ) : (
                       <FileText className="w-4 h-4 text-primary" />
                     )}
@@ -695,7 +695,7 @@ export const ChatInput = React.memo(({
                       <span className="text-sm font-medium text-foreground flex-1">Add to project</span>
                     </DropdownMenuSubTrigger>
                     <DropdownMenuPortal>
-                      <DropdownMenuSubContent sideOffset={8} className="w-56 p-1">
+                      <DropdownMenuSubContent className="w-56 p-1">
                         {projects.map(project => (
                           <DropdownMenuItem
                             key={project.id}
@@ -736,7 +736,7 @@ export const ChatInput = React.memo(({
                       <span className="text-sm font-medium text-foreground flex-1">Skills</span>
                     </DropdownMenuSubTrigger>
                     <DropdownMenuPortal>
-                      <DropdownMenuSubContent sideOffset={8} className="w-60 p-1">
+                      <DropdownMenuSubContent className="w-60 p-1">
                         {installedSkills.map(skill => (
                           <DropdownMenuItem
                             key={skill.id}
@@ -791,7 +791,7 @@ export const ChatInput = React.memo(({
                   >
                     <PermissionIcon
                       className={cn(
-                        'w-4 h-4 sm:w-5 sm:h-5',
+                        'size-4',
                         permissionTier.warn && 'text-orange-500',
                       )}
                     />
