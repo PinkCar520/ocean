@@ -229,7 +229,6 @@ export function ChatSession({
   // ── Local UI State ──
   const [previewAttachment, setPreviewAttachment] = useState<{ name: string; contentType: string; url: string } | null>(null);
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
-  const [showScrollButton, setShowScrollButton] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const runInteraction = useRunInteractions({ sessionId, leafId: currentLeafId, token, isLoading, data, client: host.transport.api, onStreamFinished });
   const { pendingApproval, pendingInquiry } = runInteraction;
@@ -277,7 +276,6 @@ export function ChatSession({
       const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;
       const isNearBottom = scrollHeight - scrollTop - clientHeight < 100;
       userScrolledUpRef.current = !isNearBottom;
-      setShowScrollButton(!isNearBottom);
     }
   };
 
@@ -319,12 +317,6 @@ export function ChatSession({
   useEffect(() => {
     if (textAreaRef.current) textAreaRef.current.focus();
   }, [textAreaRef]);
-
-  const scrollToBottom = () => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-    }
-  };
 
   // ── Actions ──
   const { copiedId, copyToClipboard, messageFeedback, setMessageFeedback, editingMessageId, editText, setEditText, startEditing, cancelEdit, submitEdit, handleRegenerate, handleRetry } = useMessageActions({ host, messages, fullTree, sendMessage, isLoading });

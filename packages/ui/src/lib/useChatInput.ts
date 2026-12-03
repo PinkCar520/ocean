@@ -59,8 +59,10 @@ export function useChatInput({
 
   // 输入草稿持久化（sessionStorage：刷新不丢失，关标签页即清理）
   useEffect(() => {
-    const saved = sessionStorage.getItem('ocean_draft_input');
-    if (saved) setLocalInput(saved);
+    try {
+      const saved = sessionStorage.getItem('ocean_draft_input');
+      if (saved) setLocalInput(saved);
+    } catch { /* Storage may be unavailable in restricted hosts. */ }
   }, []);
   useEffect(() => {
     try {
@@ -71,14 +73,20 @@ export function useChatInput({
   }, [localInput]);
 
   useEffect(() => {
-    const trySkill = localStorage.getItem('ocean_try_skill_name');
-    if (trySkill) {
-      setSelectedSkill({ name: trySkill, provider: 'ocean' });
-      localStorage.removeItem('ocean_try_skill_name');
-    }
+    try {
+      const trySkill = localStorage.getItem('ocean_try_skill_name');
+      if (trySkill) {
+        setSelectedSkill({ name: trySkill, provider: 'ocean' });
+        localStorage.removeItem('ocean_try_skill_name');
+      }
+    } catch { /* Storage may be unavailable in restricted hosts. */ }
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    setIsPredicting(false);
+    setGhostText('');
     const trimmed = localInput.trim();
     if (!trimmed || localInput.endsWith(' ')) {
       setGhostText('');
@@ -110,20 +118,25 @@ export function useChatInput({
       setIsPredicting(true);
       try {
         autocompleteLastReqRef.current = Date.now();
-        const res = await client.post<any>('/api/chat/autocomplete', { prefix: localInput });
+        const res = await client.post<any>('/api/chat/autocomplete', { prefix: localInput }, { signal: controller.signal });
+        if (cancelled) return;
         if (res && res.completion) {
           setGhostText(res.completion);
         } else {
           setGhostText('');
         }
       } catch (e) {
-        setGhostText('');
+        if (!cancelled) setGhostText('');
       } finally {
-        setIsPredicting(false);
+        if (!cancelled) setIsPredicting(false);
       }
     }, 800);
 
-    return () => clearTimeout(handler);
+    return () => {
+      cancelled = true;
+      clearTimeout(handler);
+      controller.abort();
+    };
   }, [localInput, client]);
 
   const uploadFile = useCallback(async (file: File): Promise<{ name: string; contentType: string; url: string }> => {
@@ -167,7 +180,7 @@ export function useChatInput({
   }, []);
 
   const onFormSubmit = useCallback(async (e?: any) => {
-    if (e) e.preventDefault();
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
     if (attachments.some(a => a.isUploading)) return;
     if ((!localInput.trim() && attachments.length === 0) || isLoading) return;
 
@@ -237,6 +250,7 @@ export function useChatInput({
     }
   }, [
     localInput, 
+    selectedSkill,
     attachments, 
     isLoading, 
     sessionIdRef, 
