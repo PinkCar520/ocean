@@ -211,7 +211,7 @@ export function KnowledgeBase({ projectId, onBack, initialProject, initialDocume
             </div>
             <h4 className="text-xl font-display font-bold mb-2">{t('knowledge_base.ingest.title')}</h4>
             <p className="text-muted-foreground text-center max-w-sm mb-6">{t('knowledge_base.ingest.desc')}</p>
-            <button className="bg-foreground text-white px-6 py-2.5 rounded-lg font-semibold text-sm shadow-md hover:bg-foreground/80 transition-colors">{t('knowledge_base.ingest.button')}</button>
+            <button className="bg-foreground text-background px-6 py-2.5 rounded-lg font-semibold text-sm shadow-md hover:bg-foreground/80 transition-colors">{t('knowledge_base.ingest.button')}</button>
           </div>
         </section>
 

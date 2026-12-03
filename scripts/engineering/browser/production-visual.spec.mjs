@@ -37,6 +37,28 @@ async function capture(page,info,name,anchor,records){
  await page.screenshot({path:info.outputPath(file),animations:'disabled',fullPage:true});
  records.push({name,file,url:new URL(page.url()).pathname+new URL(page.url()).hash,viewport,evidence:'production entrypoint with read-only visual data'});
 }
+async function verifyOpaqueTextContrast(locator){
+ await expect(locator).toBeVisible();
+ // Normalize resolved CSS colors to 8-bit sRGB before measuring contrast.
+ const ratio=await locator.evaluate(element=>{
+  const style=getComputedStyle(element);
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=1;
+  const ctx=canvas.getContext('2d');
+  const luminance=color=>{
+   ctx.clearRect(0,0,1,1);
+   ctx.fillStyle=color;
+   ctx.fillRect(0,0,1,1);
+   const [r,g,b,a]=ctx.getImageData(0,0,1,1).data;
+   if(a!==255)throw new Error('Expected opaque project upload text and surface');
+   return [r,g,b].map(v=>v/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4)
+    .reduce((sum,v,i)=>sum+v*[0.2126,0.7152,0.0722][i],0);
+  };
+  const colors=[luminance(style.color),luminance(style.backgroundColor)];
+  return (Math.max(...colors)+0.05)/(Math.min(...colors)+0.05);
+ });
+ expect(ratio,'Project upload text contrast').toBeGreaterThanOrEqual(4.5);
+}
 async function shell(page,host,lang,theme,info,records){
  const tr=locales[lang],prefix=host+'-'+lang+'-'+theme;
  const sidebar=page.getByRole('button',{name:tr.sidebar.new_chat,exact:true});
@@ -57,7 +79,9 @@ async function shell(page,host,lang,theme,info,records){
  const projectTile=page.getByRole('img',{name:'Visual review project',exact:true});
  await capture(page,info,prefix+'-projects',projectTile,records);
  await projectTile.click();
+ await page.mouse.move(0,0);
  await capture(page,info,prefix+'-project-detail',page.getByRole('heading',{name:'Visual review project',level:2,exact:true}),records);
+ await verifyOpaqueTextContrast(page.getByRole('button',{name:tr.knowledge_base.ingest.button,exact:true}));
  await page.getByRole('button',{name:tr.sidebar.library,exact:true}).click();
  // The heading is already visible while the catalog is still rendering skeletons.
  await capture(page,info,prefix+'-skills',page.getByText(tr.library.common.no_results,{exact:true}),records);
