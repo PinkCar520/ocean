@@ -117,6 +117,13 @@ it.skipIf(process.platform === 'win32')('CLI preserves unresolved tool effects a
         expect(await readFile(output, 'utf8')).toBe('initial effect');
         expect(await store.readToolCallJournal(sessionId, workspace, callId)).toMatchObject({ state: 'executing' });
         expect(events.some(event => event.type === 'tool_result')).toBe(false);
+        // A competing process cannot claim this persisted Run while the
+        // original process still owns the turn at the file-write boundary.
+        expect(await resume(sessionId, 'write once')).toMatchObject({
+          code: 1, output: { sessionId, status: 'failed', error: expect.stringMatching(/already has an active Core turn/) },
+        });
+        expect(requests).toHaveLength(1);
+        expect(await readFile(output, 'utf8')).toBe('initial effect');
         child.kill('SIGKILL');
         expect((await closed)[1]).toBe('SIGKILL');
         return sessionId;
@@ -132,7 +139,7 @@ it.skipIf(process.platform === 'win32')('CLI preserves unresolved tool effects a
     expect(requests).toHaveLength(1);
     await writeFile(output, 'external change after crash');
 
-    async function resume(...args: string[]) {
+    async function resume(sessionId: string, ...args: string[]) {
       const processResult = promisify(execFile)(process.execPath, [
         '--import', tsx, cli, '-p', '--workspace', workspace, '--user', 'cli-crash-test',
         '--model', 'crash-fixture', '--tools', '', '--output-format', 'json', '--resume', sessionId, ...args,
@@ -148,18 +155,18 @@ it.skipIf(process.platform === 'win32')('CLI preserves unresolved tool effects a
 
     // A pending, uncertain effect belongs to the original run; neither a
     // replacement prompt nor resuming the saved prompt may bypass recovery.
-    const fresh = await resume('continue safely');
+    const fresh = await resume(sessionId, 'continue safely');
     expect(fresh).toMatchObject({
       code: 1, output: { sessionId, status: 'failed', error: expect.stringMatching(/An unfinished turn is pending/) },
     });
     for (const args of [[], ['write once']]) {
-      expect(await resume(...args)).toMatchObject({
+      expect(await resume(sessionId, ...args)).toMatchObject({
         code: 1, output: { sessionId, status: 'failed', error: expect.stringMatching(/Unresolved tool effects require manual reconciliation/) },
       });
     }
     expect(requests).toHaveLength(1);
 
-    const continuation = await resume('--fork-session', 'continue safely');
+    const continuation = await resume(sessionId, '--fork-session', 'continue safely');
     expect(continuation).toMatchObject({
       code: 0, output: { sessionId: expect.any(String), status: 'succeeded', text: 'RECOVERED' },
     });

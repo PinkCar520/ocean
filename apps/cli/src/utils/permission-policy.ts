@@ -107,9 +107,10 @@ export class PermissionPolicy {
     return this.load().settings.mode ?? 'default';
   }
 
-  /** Current policy fingerprint; changes whenever settings files or mode drift. */
+  /** Approval and dispatch checkpoints must observe external settings edits
+   * even when ordinary permission decisions are still inside the cache TTL. */
   getPolicyVersion(): string {
-    return this.load().policyVersion;
+    return this.load(true).policyVersion;
   }
 
   async setWorkspaceMode(mode: PermissionMode): Promise<void> {
@@ -168,11 +169,11 @@ export class PermissionPolicy {
     this.cached = undefined;
   }
 
-  private load(): ResolvedPolicy {
+  private load(fresh = false): ResolvedPolicy {
     const now = Date.now();
     const sessionMode = typeof this.options.mode === 'function' ? this.options.mode() : this.options.mode;
     const revision = PermissionPolicy.revision;
-    if (this.cached && this.cached.revision === revision && this.cached.sessionMode === sessionMode && now - this.cached.loadedAt < CACHE_TTL_MS) return this.cached;
+    if (!fresh && this.cached && this.cached.revision === revision && this.cached.sessionMode === sessionMode && now - this.cached.loadedAt < CACHE_TTL_MS) return this.cached;
 
     let workspaceRoot: string;
     let homeRoot: string;

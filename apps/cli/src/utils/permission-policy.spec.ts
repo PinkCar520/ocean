@@ -39,8 +39,11 @@ describe('CLI permission policy', () => {
     await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
       mode: 'default', allow: ['Bash(*)'], deny: ['Bash(rm:*)', 'Bash(dd:*)'],
     }));
-    const changed = new PermissionPolicy(workspace, home).evaluateDecision('file_write', { path: 'a.txt' });
-    expect(changed.policyVersion).not.toBe(denied.policyVersion);
+    // An approval checkpoint must see the external edit on the same
+    // instance even if the ordinary lookup cache has not expired.
+    const currentVersion = policy.getPolicyVersion();
+    expect(currentVersion).not.toBe(denied.policyVersion);
+    expect(policy.evaluateDecision('file_write', { path: 'a.txt' }).policyVersion).toBe(currentVersion);
   });
 
   it('persists hook rules atomically and invalidates other active policy instances', async () => {
