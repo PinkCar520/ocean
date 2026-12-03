@@ -333,7 +333,7 @@ describe('RunRunner', () => {
     expect(eventTypes(tx)).toContain('run.failed');
     expect(hooks.run).toHaveBeenCalledWith('UserPromptSubmit', expect.objectContaining({
       prompt: 'hello', run_id: 'run_1', user_id: 'user_1', space_id: 'work',
-    }), { spaceId: 'work' });
+    }), { spaceId: 'work', signal: expect.any(AbortSignal) });
   });
 
   it('does not restart a cancelled Run or call the model', async () => {

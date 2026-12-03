@@ -234,12 +234,24 @@ export class RunRunner {
       if (await this.handlePersistedModelTools(runId, userId, takeover.priority))
         return { jobId: job.id, runId, status: 'succeeded' };
 
-      const promptHook = await this.hooks.run('UserPromptSubmit', {
-        prompt: takeover.input,
-        run_id: runId,
-        user_id: userId,
-        space_id: takeover.spaceId,
-      }, { spaceId: takeover.spaceId });
+      const promptCancellation = this.watchRunCancellation(runId);
+      let promptHook: Awaited<ReturnType<GatewayHooks['run']>>;
+      try {
+        await promptCancellation.check();
+        if (promptCancellation.controller.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
+        promptHook = await this.hooks.run('UserPromptSubmit', {
+          prompt: takeover.input,
+          run_id: runId,
+          user_id: userId,
+          space_id: takeover.spaceId,
+        }, { spaceId: takeover.spaceId, signal: promptCancellation.controller.signal });
+      } catch (error) {
+        if (promptCancellation.controller.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
+        throw error;
+      } finally {
+        promptCancellation.stop();
+      }
+      if (promptCancellation.controller.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
       if (promptHook.blocked) {
         const message = `Hook blocked prompt: ${promptHook.reason}`;
         await this.fencedTransaction(async (tx) => {
@@ -305,22 +317,7 @@ export class RunRunner {
       let toolCalls: ModelToolCall[] = [];
       let providerUsage: ModelGenerateResult['usage'];
       let contextBreakdown: ModelGenerateResult['contextBreakdown'];
-      const modelAbort = new AbortController();
-      let cancellationCheckRunning = false;
-      const checkCancellation = async () => {
-        if (cancellationCheckRunning || modelAbort.signal.aborted) return;
-        cancellationCheckRunning = true;
-        try {
-          const current = await this.prisma.agentRun.findUnique({ where: { id: runId }, select: { status: true } });
-          if (current?.status === 'cancelled') modelAbort.abort(new Error('Run cancelled.'));
-        } catch {
-          // A subsequent check retries transient database read failures.
-        } finally {
-          cancellationCheckRunning = false;
-        }
-      };
-      const cancellationCheck = setInterval(() => void checkCancellation(), 300);
-      cancellationCheck.unref();
+      const { controller: modelAbort, check: checkCancellation, stop: stopCancellationWatch } = this.watchRunCancellation(runId);
       try {
         await checkCancellation();
         if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
@@ -359,7 +356,7 @@ export class RunRunner {
           `model call failed: ${error instanceof Error ? error.message : String(error)}`,
         );
       } finally {
-        clearInterval(cancellationCheck);
+        stopCancellationWatch();
       }
       if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
       if (buffer.length > 0) {
@@ -520,6 +517,26 @@ export class RunRunner {
     } catch (error) {
       return this.handleFailure(job, error);
     }
+  }
+
+  private watchRunCancellation(runId: string) {
+    const controller = new AbortController();
+    let pending = false;
+    const check = async () => {
+      if (pending || controller.signal.aborted) return;
+      pending = true;
+      try {
+        const current = await this.prisma.agentRun.findUnique({ where: { id: runId }, select: { status: true } });
+        if (current?.status === 'cancelled') controller.abort(new Error('Run cancelled.'));
+      } catch {
+        // Retry transient database reads on the next tick.
+      } finally {
+        pending = false;
+      }
+    };
+    const interval = setInterval(() => void check(), 300);
+    interval.unref();
+    return { controller, check, stop: () => clearInterval(interval) };
   }
 
   private async compactCurrentToolHistory(

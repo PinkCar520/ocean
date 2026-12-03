@@ -57,11 +57,16 @@ export async function startProviderContract() {
         }));
         return;
       }
+      const promptHook = user?.startsWith('OCEAN_PROMPT_HOOK_FIXTURE:');
+      const hookVerdict = user?.includes('OCEAN_HOOK_MALFORMED') ? 'not a verdict'
+        : JSON.stringify({ ok: !user?.includes('OCEAN_HOOK_BLOCK'), reason: 'fixture veto' });
       const textOnly = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_STREAM'));
-      const complete = summaryRequest || parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : (longTask || compactTask)
+      const complete = promptHook || summaryRequest || parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : (longTask || compactTask)
         ? latestRound >= 3
         : toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo'))));
-      const chunks = summaryRequest
+      const chunks = promptHook
+        ? [{ role: 'assistant', content: hookVerdict }]
+        : summaryRequest
         ? [{ role: 'assistant', content: 'Earlier echo rounds completed; preserve the remaining result.' }]
         : complete
         ? [{ role: 'assistant', content: 'OCEAN_PROVIDER_' }, { content: 'OK' }]

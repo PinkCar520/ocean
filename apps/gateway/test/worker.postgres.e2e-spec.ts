@@ -109,7 +109,6 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const artifacts = new ArtifactStore(db);
   const hookFile = resolve(policyHome, 'hooks.json');
   writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {} }), { mode: 0o600 });
-  const hooks = GatewayHooks.load(hookFile);
   const spaces = new SpaceService(db);
   const service = runService = new RunService(db, outbox, spaces, artifacts, metrics);
   schedules = new RunScheduleService(db, spaces, service);
@@ -121,6 +120,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    LOCAL_BASE_URL: providerContract.baseURL,
    LOCAL_API_KEY: 'fixture',
   }));
+  const hooks = GatewayHooks.load(hookFile, provider);
   const sim = new SimModelGateway(0);
   const core = new GatewayCoreLifecycle();
   runRunner = new RunRunner(db, {
@@ -1138,6 +1138,65 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 35000);
 
+ it('honors a prompt hook verdict through the durable Worker and actual SDK wire contract', async () => {
+  const hookFile = resolve(policyHome, 'hooks.json');
+  const previous = readFileSync(hookFile, 'utf8');
+  writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {
+   UserPromptSubmit: [{ hooks: [{ type: 'prompt', prompt: 'OCEAN_PROMPT_HOOK_FIXTURE: $ARGUMENTS' }] }],
+  } }));
+  try {
+   worker.start();
+   for (const marker of ['OCEAN_HOOK_BLOCK', 'OCEAN_HOOK_MALFORMED', 'OCEAN_HOOK_ALLOW']) {
+    const allowed = marker === 'OCEAN_HOOK_ALLOW';
+    const before = providerContract.requests.length;
+    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+     .send({ space: { id: spaceId, type: 'work' }, input: marker,
+      metadata: { modelId: providerModelId, nonInteractive: true, toolNames: [] } }).expect(201);
+    const runId = response.body.run.id;
+    await waitFor(runId, allowed ? 'succeeded' : 'failed');
+    const requests = providerContract.requests.slice(before);
+    expect(requests).toHaveLength(allowed ? 2 : 1);
+    expect(requests[0].messages[0].content).toContain('OCEAN_PROMPT_HOOK_FIXTURE');
+    expect(await db.runStep.count({ where: { runId, kind: 'model_call' } })).toBe(allowed ? 1 : 0);
+    expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
+   }
+  } finally {
+   worker.stop();
+   writeFileSync(hookFile, previous);
+  }
+ }, 20000);
+ it('closes a pending prompt hook provider stream when its Run is cancelled', async () => {
+  const marker = 'Hold provider until interrupted: selected prompt hook';
+  const hookFile = resolve(policyHome, 'hooks.json');
+  const previous = readFileSync(hookFile, 'utf8');
+  writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {
+   UserPromptSubmit: [{ hooks: [{ type: 'prompt', timeout: 5, prompt: 'OCEAN_PROMPT_HOOK_FIXTURE: $ARGUMENTS' }] }],
+  } }));
+  const matching = (req: typeof providerContract.requests[number]) =>
+   req.messages.some(message => message.role === 'user' && message.content?.includes(marker));
+  const until = async (predicate: () => boolean, message: string) => {
+   const deadline = Date.now() + 2000;
+   while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error(message);
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+  };
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: marker, metadata: { modelId: providerModelId, toolNames: [] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await until(() => providerContract.requests.some(matching), 'Prompt hook did not start');
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await until(() => providerContract.interruptedRequests.some(matching), 'Cancelled prompt hook kept the provider stream open');
+   expect(await db.agentRun.findUnique({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runStep.count({ where: { runId } })).toBe(0);
+   expect(providerContract.requests.filter(matching)).toHaveLength(1);
+  } finally {
+   worker.stop();
+   writeFileSync(hookFile, previous);
+  }
+ }, 12000);
  it('persists Stop hook feedback and completes a second model turn through the real queue', async () => {
   const hookFile = resolve(policyHome, 'hooks.json');
   const marker = resolve(policyHome, 'stop-once');
