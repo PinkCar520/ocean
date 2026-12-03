@@ -229,6 +229,7 @@ export function InkApp(props: InkAppProps) {
               : undefined,
           },
           prepareContext: async request => compactContext([...request], {
+            boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
             model, systemPrompt, signal: abortController.signal,
             scope: sessionId, previous: props.activeSession.session.compaction,
             usage: props.activeSession.session.usage,

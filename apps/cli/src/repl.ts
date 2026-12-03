@@ -669,6 +669,7 @@ async function runSingleQuery(
             : undefined,
         },
         prepareContext: async request => compactContext([...request], {
+          boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
           model, systemPrompt, signal,
           scope: sessionId,
           previous: session?.compaction,
@@ -951,6 +952,7 @@ async function runReadlineRepl(options: ReplOptions) {
                 : undefined,
             },
             prepareContext: async request => compactContext([...request], {
+              boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
               model, systemPrompt, scope: activeSession.session.id,
               previous: activeSession.session.compaction,
               usage: activeSession.session.usage,
