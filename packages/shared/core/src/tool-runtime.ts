@@ -15,7 +15,7 @@ export interface ToolPolicyContext {
 export interface ToolAuthorization {
   /** Explicit allow only. No implicit approval or skill-provided privilege elevation. */
   evaluate(context: ToolPolicyContext): Promise<'allow' | 'deny' | 'ask'>;
-  approve?(context: ToolPolicyContext): Promise<boolean>;
+  approve?(context: ToolPolicyContext): Promise<boolean | { readonly kind: 'explicit_denial' }>;
   /** Required for callers that need to pin approvals to a mutable policy source. */
   policyVersion?(): Promise<string>;
 }
@@ -30,6 +30,11 @@ export function normalizeToolOutput(result: unknown): unknown {
   if (new TextEncoder().encode(serialized).byteLength > 1024 * 1024)
     return { truncated: true, error: 'Tool output exceeded 1 MiB limit' };
   return result;
+}
+
+/** Only a confirmed response from an approval host can continue the turn. */
+export class ExplicitToolDenial extends Error {
+  constructor() { super('Permission denied by host.'); }
 }
 
 /**
@@ -67,7 +72,11 @@ export class ToolRuntime {
       throw new Error('Tool invocation denied by policy');
     }
     if (decision === 'ask') {
-      if (!this.authorization.approve || !await this.authorization.approve(context)) {
+      const verdict = await this.authorization.approve?.(context);
+      if (verdict && typeof verdict === 'object' && verdict.kind === 'explicit_denial') {
+        throw new ExplicitToolDenial();
+      }
+      if (verdict !== true) {
         await this.rejected(runId, invocationId, descriptor.name, 'approval');
         throw new Error('Tool invocation approval required');
       }

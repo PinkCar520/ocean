@@ -1,5 +1,5 @@
 import { AgentRuntime } from './agent-runtime.js';
-import { ToolRuntime, type ToolAuthorization, type ToolDescriptor } from './tool-runtime.js';
+import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor } from './tool-runtime.js';
 import type { RuntimeEventStore, RuntimeHost, RuntimeSnapshot, ToolInvocation } from './runtime-contract.js';
 import { createHash } from 'node:crypto';
 
@@ -608,9 +608,18 @@ export class AgentExecutionEngine<Message> {
           const descriptor = prepared[callIndex].descriptor;
           signal?.throwIfAborted();
           try { ports.onToolCall?.(call.name, call.input); } catch { /* telemetry cannot affect execution */ }
-          const result = await tools.invoke(runId, call.id, descriptor, call.input);
+          let result: unknown;
+          let denied = false;
+          try {
+            result = await tools.invoke(runId, call.id, descriptor, call.input);
+          } catch (error) {
+            signal?.throwIfAborted();
+            if (!(error instanceof ExplicitToolDenial)) throw error;
+            denied = true;
+            result = { error: error.message };
+          }
           try { ports.onToolResult?.(call.name, result); } catch { /* telemetry cannot affect execution */ }
-          const activated = ports.activatedSkill?.(call.name, result);
+          const activated = denied ? undefined : ports.activatedSkill?.(call.name, result);
           const toolDecision: AgentModelDecision = {
             kind: 'tools', calls: [call],
             text: callIndex === 0 ? decision.text : undefined,
@@ -618,6 +627,15 @@ export class AgentExecutionEngine<Message> {
           const next = ports.toMessages?.(toolDecision, result) ?? [ports.toMessage(toolDecision, result)];
           await ports.transcript.append(sessionId, messages.length, next);
           messages.push(...next);
+          if (denied) {
+            // Only settle a denied model proposal after the durable transcript
+            // contains the error. No host execution or write journal is needed.
+            const snapshot = await runtime.snapshot(runId);
+            await ports.events.append(runId, snapshot.revision, [{
+              type: 'tool.rejected', runId, at: new Date().toISOString(), invocationId: call.id,
+              toolName: call.name, reason: 'approval', transcriptRecorded: true,
+            }]);
+          }
           claimed.add(call.id);
           // An activated skill must only enter durable Runtime state after its
           // invocation/result pair is committed to the Session transcript.

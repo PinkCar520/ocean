@@ -11,6 +11,7 @@ interface ChatRequest {
 export async function startProviderContract() {
   const requests: ChatRequest[] = [];
   const interruptedRequests: ChatRequest[] = [];
+  const droppedContinuations: ChatRequest[] = [];
   const server = createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
@@ -25,7 +26,14 @@ export async function startProviderContract() {
       const holdFirst = user?.includes('OCEAN_RESUME_FIRST_REQUEST') &&
         !requests.some(previous => previous.messages.some(message => message.role === 'user' && message.content === user));
       requests.push(request);
-      if (holdFirst || user?.includes('Hold provider until interrupted')) {
+      const parityStart = user?.includes('OCEAN_PARITY_START');
+      const parityDeny = user?.includes('OCEAN_PARITY_DENY');
+      const parity = parityStart || parityDeny;
+      const hasParityResult = request.messages.some(message => message.role === 'tool' && message.tool_call_id === 'parity-write');
+      const parityResume = user?.includes('OCEAN_PARITY_RESUME');
+      const parityTool = request.tools?.some(tool => tool.function.name === 'file_write') ? 'file_write' : 'echo';
+      if (holdFirst || user?.includes('Hold provider until interrupted') ||
+          (parityStart && hasParityResult)) {
         res.once('close', () => interruptedRequests.push(request));
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.flushHeaders();
@@ -35,12 +43,23 @@ export async function startProviderContract() {
       const longTask = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_LONG_TASK'));
       const toolResults = request.messages.filter(message => message.role === 'tool').length;
       const inquiry = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_INQUIRY'));
+      if (toolResults > 0 && request.messages.some(m => m.role === 'user' && m.content?.includes('OCEAN_PROVIDER_BAD_REQUEST'))) {
+        res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({
+          error: { type: 'invalid_request_error', message: 'Invalid request after tool result' },
+        }));
+        return;
+      }
       const textOnly = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_STREAM'));
-      const complete = textOnly || (inquiry ? toolResults > 0 : longTask
+      const complete = parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : longTask
         ? toolResults >= 3
-        : toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo'));
+        : toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo'))));
       const chunks = complete
         ? [{ role: 'assistant', content: 'OCEAN_PROVIDER_' }, { content: 'OK' }]
+        : parity ? [{ role: 'assistant', tool_calls: [{
+          index: 0, id: 'parity-write', type: 'function',
+          function: { name: parityTool, arguments: JSON.stringify(parityTool === 'file_write'
+            ? { path: 'parity.txt', content: 'approved' } : { text: 'approved' }) },
+        }] }]
         : inquiry ? [{ role: 'assistant', tool_calls: [{
           index: 0, id: 'provider-inquiry', type: 'function',
           function: { name: 'ask_user', arguments: JSON.stringify({ inquiries: [{ id: 'choice', header: 'Color', question: 'Choose a color', type: 'single_select', options: ['Blue', 'Red'] }] }) },
@@ -55,6 +74,18 @@ export async function startProviderContract() {
         id: 'provider-contract', object: 'chat.completion.chunk',
         created: 1, model: request.model,
       };
+      const dropAfterTool = toolResults > 0 && droppedContinuations.length === 0 &&
+        request.messages.some(m => m.role === 'user' && m.content?.includes('OCEAN_TRANSPORT_RETRY'));
+      if (dropAfterTool) {
+        droppedContinuations.push(request);
+        // Send a valid SSE delta, then close the connection before the finish
+        // frame. This is a failed stream, not an HTTP status or user cancel.
+        res.write(`data: ${JSON.stringify({
+          ...envelope, choices: [{ index: 0, delta: { role: 'assistant', content: 'partial' }, finish_reason: null }],
+        })}\n\n`);
+        setTimeout(() => res.destroy(), 25);
+        return;
+      }
       for (const delta of chunks) {
         res.write(`data: ${JSON.stringify({ ...envelope, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
       }
@@ -76,6 +107,7 @@ export async function startProviderContract() {
     baseURL: `http://127.0.0.1:${address.port}/v1`,
     requests,
     interruptedRequests,
+    droppedContinuations,
     close: () => new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve());
     }),

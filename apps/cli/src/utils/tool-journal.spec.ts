@@ -13,6 +13,25 @@ it('persists identity before execution and refuses unknown replay after recovery
  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+it('reports an unresolved outcome only for the session that owns the journal', async () => {
+ const root = await mkdtemp(join(tmpdir(), 'journal-recovery-notice-'));
+ try {
+  const store = new SessionStore(root);
+  const interrupted = await store.create(root);
+  const complete = await store.create(root);
+  await store.save(interrupted.id, root, [{ role: 'user', content: 'first' }]);
+  await store.save(complete.id, root, [{ role: 'user', content: 'second' }]);
+  await expect(store.executeToolCall(interrupted.id, root, 'call', 'write', {}, async () => {
+   throw new Error('lost result');
+  })).rejects.toThrow('lost result');
+  await store.executeToolCall(complete.id, root, 'call', 'write', {}, async () => ({ result: 'settled' }));
+  const restarted = new SessionStore(root);
+  await expect(restarted.hasUnresolvedToolOutcome(interrupted.id, root)).resolves.toBe(true);
+  await expect(restarted.hasUnresolvedToolOutcome(complete.id, root)).resolves.toBe(false);
+  await expect(restarted.hasUnresolvedToolOutcome(interrupted.id, join(root, 'other'))).rejects.toThrow('different workspace');
+ } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { vi } from 'vitest';

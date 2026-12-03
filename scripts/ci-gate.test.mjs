@@ -18,6 +18,15 @@ test('quality checks include types, unit tests, HTTP and fault regressions witho
  assert.doesNotMatch(ci, /continue-on-error|passWithNoTests|\|\| true/);
 });
 
+test('the full PostgreSQL gate builds and requires the local CLI before Worker E2E', () => {
+ const ci = read('.github/workflows/ci.yml');
+ const script = read('apps/gateway/scripts/verify-postgres.sh');
+ assert.match(ci, /name: Isolated PostgreSQL Worker and provider protocol acceptance\s+run: bash apps\/gateway\/scripts\/verify-postgres\.sh\s*\n/);
+ assert.match(script, /if .*--browser.*; then[\s\S]+?exit 0\nfi/);
+ const full = script.slice(script.indexOf('exit 0\nfi') + 'exit 0\nfi'.length);
+ assert.match(full, /pnpm --filter @ocean\/cli build[\s\S]+?export OCEAN_E2E_CLI_ENTRY="\$PWD\/apps\/cli\/dist\/index\.js"[\s\S]+?if \[\[ ! -s "\$OCEAN_E2E_CLI_ENTRY" \]\]; then[\s\S]+?exit 1\nfi[\s\S]+?pnpm --filter gateway exec jest --config \.\/test\/jest-e2e\.json --runInBand/);
+});
+
 test('TCR publication is main-only, quality-gated and does not run on a production host', () => {
  const deploy = read('.github/workflows/deploy.yml');
  assert.doesNotMatch(deploy, /runs-on: self-hosted|DOCKERHUB_|type=raw,value=latest|pull_request_target/);

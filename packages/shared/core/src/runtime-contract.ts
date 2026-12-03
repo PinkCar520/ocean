@@ -22,7 +22,7 @@ export type RuntimeEvent = (
   | { type: 'tool.reconciled'; runId: string; at: string; invocationId: string; outcome: 'succeeded' | 'failed'; result?: unknown }
   | { type: 'run.completion_verified'; runId: string; at: string; checks: readonly string[] }
   | { type: 'skill.activated'; runId: string; at: string; skillId: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[] }
-  | { type: 'tool.rejected'; runId: string; at: string; invocationId: string; toolName: string; reason: 'policy' | 'approval' | 'input' }
+  | { type: 'tool.rejected'; runId: string; at: string; invocationId: string; toolName: string; reason: 'policy' | 'approval' | 'input'; transcriptRecorded?: true }
 ) & { schemaVersion?: 1 };
 export interface ToolInvocation {
   id: string;
@@ -128,6 +128,14 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
       pendingTools[invocation.id] = 'prepared';
     } else if (event.type === 'tool.rejected') {
       if (!event.invocationId.trim() || !event.toolName.trim()) throw new Error('Invalid tool rejection event');
+      if (event.transcriptRecorded === true) {
+        if (event.reason !== 'approval' || state !== 'executing_tools' ||
+            !Object.hasOwn(queuedTools, event.invocationId) ||
+            queuedTools[event.invocationId].toolName !== event.toolName ||
+            Object.hasOwn(pendingTools, event.invocationId))
+          throw new Error('Invalid recorded tool denial');
+        pendingTools[event.invocationId] = 'failed';
+      }
     } else if (event.type === 'skill.activated') {
       if (!event.skillId.trim() || state === 'completed' || state === 'failed' || state === 'cancelled')
         throw new Error('Invalid skill activation identity');

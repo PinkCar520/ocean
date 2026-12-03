@@ -1,4 +1,4 @@
-import type { ToolAuthorization, ToolPolicyContext } from '@ocean/core';
+import type { ToolAuthorization } from '@ocean/core';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 
 export interface CliToolGate {
@@ -11,7 +11,7 @@ export interface CliToolGate {
  */
 export function createCliToolAuthorization(
   policy: PermissionPolicy,
-  approve?: (context: ToolPolicyContext) => Promise<boolean>,
+  approve?: ToolAuthorization['approve'],
   tools: Readonly<Record<string, CliToolGate>> = {},
 ): ToolAuthorization {
   return {

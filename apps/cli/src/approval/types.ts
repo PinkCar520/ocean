@@ -40,6 +40,7 @@ export interface ApprovalDecision {
   updatedPermissions?: readonly unknown[];
   persistUpdates?: () => Promise<void>;
   interrupt?: boolean;
+  explicitDenial?: true;
 }
 
 /**
@@ -52,7 +53,7 @@ export interface ApprovalDecision {
 export type ApprovalHandler = (request: ApprovalRequest) => Promise<ApprovalDecision>;
 
 /** Legacy hook-shaped outcome produced by PermissionRequest hooks. */
-export type HookApproval = PermissionHookOutcome & { persistUpdates?: () => Promise<void> };
+export type HookApproval = PermissionHookOutcome & { persistUpdates?: () => Promise<void>; explicitDenial?: true };
 
 /** Convert the legacy string decision into the unified decision object. */
 export function stringDecisionToApproval(
@@ -80,6 +81,7 @@ export function hookOutcomeToApproval(outcome: HookApproval): ApprovalDecision {
     kind: 'rejected',
     reason: outcome.reason,
     interrupt: outcome.interrupt,
+    ...(outcome.explicitDenial && { explicitDenial: true }),
   };
 }
 

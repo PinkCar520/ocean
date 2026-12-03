@@ -17,7 +17,7 @@ import {
   type RunEvent,
   type RunStep,
 } from '@ocean/contracts';
-import { MODEL_GATEWAY, type ModelGateway } from '../ai/model-gateway';
+import { MODEL_GATEWAY, ModelRequestRejectedError, type ModelGateway } from '../ai/model-gateway';
 import type {
   ModelMessage,
   ModelGenerateResult,
@@ -228,10 +228,10 @@ export class RunRunner {
         };
       }
 
-      // A prior model decision may have proposed several tools. After one
-      // tool settles, dispatch the next durable sibling before calling the
-      // model again; the provider transcript must contain all tool results.
-      if (await this.dispatchRemainingModelTool(runId, userId, takeover.priority))
+      // A duplicate run delivery cannot overtake a persisted tool delivery.
+      // Wait for the existing job, or dispatch an outstanding batch sibling,
+      // before asking the model for another decision.
+      if (await this.handlePersistedModelTools(runId, userId, takeover.priority))
         return { jobId: job.id, runId, status: 'succeeded' };
 
       const promptHook = await this.hooks.run('UserPromptSubmit', {
@@ -339,6 +339,7 @@ export class RunRunner {
         contextBreakdown = result.contextBreakdown;
       } catch (error) {
         if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
+        if (error instanceof ModelRequestRejectedError) throw error;
         // 模型调用多为网络/上游瞬时问题，放回队列退避重试（第 4 项再细化失败分类）
         throw new RetryableError(
           `model call failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -791,11 +792,10 @@ export class RunRunner {
   }
 
   /**
-   * Resume one not-yet-claimed sibling of a previously persisted model tool
-   * decision. The existing RunStep identity and Outbox state are authoritative;
-   * no model request and no external tool execution happen in this method.
+   * Defer to an outstanding delivery or queue the next durable batch sibling.
+   * No model request or tool executes here.
    */
-  private async dispatchRemainingModelTool(
+  private async handlePersistedModelTools(
     runId: string, userId: string, priority: string,
   ): Promise<boolean> {
     return this.fencedTransaction(async tx => {
@@ -805,7 +805,29 @@ export class RunRunner {
         select: { seq: true, output: true },
       });
       const calls = (modelStep?.output as { toolCalls?: ModelToolCall[] } | null)?.toolCalls;
-      if (!modelStep || !Array.isArray(calls) || calls.length < 2) return false;
+      if (!modelStep || !Array.isArray(calls) || calls.length === 0) return false;
+      // A pending outbox delivery is an outstanding side effect, even before
+      // ToolExecutor creates its RunStep. Never advance a sibling or call the
+      // model while the earlier delivery is unresolved.
+      const pending = await tx.outboxEvent.findMany({
+        where: { aggregateId: runId, topic: 'tool.requested', status: 'pending' },
+        select: { payload: true },
+      });
+      const pendingIds = pending.map(row => {
+        const payload = row.payload as { toolCall?: { id?: unknown } } | null;
+        return payload?.toolCall?.id;
+      });
+      if (pendingIds.some(id => typeof id !== 'string'))
+        throw new Error('Unidentifiable pending tool delivery; reconciliation required');
+      // Outbox rows for older batches may coexist with the current model
+      // step. Only the current model batch may influence this resume decision.
+      // Any unidentifiable delivery is a hard consistency failure.
+      const currentBatchIds = new Set(calls.map(call => call.id));
+      const relevantPendingIds = (pendingIds as string[]).filter(id => currentBatchIds.has(id));
+      // A single-call continuation may proceed after its result; absent a
+      // corresponding delivery, leave unknown/missing claims to the Core's
+      // existing fail-closed startModel guard rather than re-enqueueing them.
+      if (calls.length === 1 && relevantPendingIds.length === 0) return false;
       const steps = await tx.runStep.findMany({
         where: { runId, kind: 'tool_call', seq: { gt: modelStep.seq } },
         select: { input: true },
@@ -829,32 +851,13 @@ export class RunRunner {
           status: { notIn: ['succeeded', 'failed', 'cancelled'] } },
         select: { id: true },
       });
-      // A pending outbox delivery is an outstanding side effect, even before
-      // ToolExecutor creates its RunStep. Never advance a sibling or call the
-      // model while the earlier delivery is unresolved.
-      const pending = await tx.outboxEvent.findMany({
-        where: { aggregateId: runId, topic: 'tool.requested', status: 'pending' },
-        select: { payload: true },
-      });
-      const pendingIds = pending.map(row => {
-        const payload = row.payload as { toolCall?: { id?: unknown } } | null;
-        return payload?.toolCall?.id;
-      });
-      if (pendingIds.some(id => typeof id !== 'string'))
-        throw new Error('Unidentifiable pending tool delivery; reconciliation required');
-      // Outbox rows for older batches may coexist with the current model
-      // step. Only the current model batch may influence this resume decision.
-      // Any unidentifiable delivery is a hard consistency failure.
-      const currentBatchIds = new Set(calls.map(call => call.id));
-      const relevantPendingIds = (pendingIds as string[]).filter(id => currentBatchIds.has(id));
       const nextDecision = this.executionDriver.resume(
         { kind: 'tools', calls }, claimed,
         { unfinishedTool: Boolean(unfinished), pendingDeliveryIds: relevantPendingIds },
       );
       if (nextDecision.kind === 'wait_for_host') {
-        // Do not acknowledge the run.requested message as successful while a
-        // prior external effect is still in flight. Ownership is relinquished
-        // and the existing tool-result continuation will resume the run.
+        // The duplicate run delivery can be acknowledged without completing
+        // the Run. The pending tool's existing continuation resumes it.
         await tx.agentRun.update({ where: { id: runId }, data: { status: 'queued' } });
         return true;
       }
