@@ -73,6 +73,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  let pool: Pool;
  let db: PrismaClient;
  let worker: WorkerService;
+ let runRunner: RunRunner;
  let schedules: RunScheduleService;
  let providerContract: Awaited<ReturnType<typeof startProviderContract>>;
  const providerModelId = 'ocean-provider-contract';
@@ -120,7 +121,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }));
   const sim = new SimModelGateway(0);
   const core = new GatewayCoreLifecycle();
-  worker = new WorkerService(new RunRunner(db, {
+  runRunner = new RunRunner(db, {
    generate: req => {
     if (req.modelId === providerModelId) return provider.generate(req);
     if (req.messages.some(message => message.role === 'user' && message.text === 'Gateway delegation fixture')) {
@@ -140,7 +141,8 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     }
     return sim.generate(req);
    },
-  }, outbox, registry, metrics, hooks, core),
+  }, outbox, registry, metrics, hooks, core);
+  worker = new WorkerService(runRunner,
    new ToolExecutor(db, registry, outbox, metrics, new AuditService(db), new PermissionService(policyHome), hooks, subagents, service, core), outbox, db, subagents);
   const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
    { provide: ChatService, useValue: new ChatService(new ConfigService({ CHAT_USE_RUN: 'true' }), service) },
@@ -305,6 +307,69 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(runtimeEvents.filter(event => event.type === 'run.transitioned').at(-1))
    .toMatchObject({ type: 'run.transitioned', to: 'completed' });
  }, 15000);
+ it('acknowledges a duplicate run delivery while one persisted tool is still pending', async () => {
+  const initialRequests = providerContract.requests.length;
+  const echo = registry.get('echo')!;
+  let executions = 0;
+  registry.register({ ...echo, requiresApproval: false, async execute(input) {
+   executions++;
+   return echo.execute(input);
+  } });
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Single pending tool redelivery fixture',
+     metadata: { modelId: providerModelId, nonInteractive: true } }).expect(201);
+   const runId = response.body.run.id;
+   const first = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, topic: 'run.requested' } });
+   // Drive the first leased production RunRunner directly so the Worker cannot
+   // consume the newly persisted tool delivery before its availability is held.
+   const lease = 'single-tool-fixture';
+   const outbox = new OutboxService(db);
+   const claimed = await outbox.claimRunRequests(lease, 100);
+   const firstJob = claimed.find(job => job.id === first.id);
+   await db.outboxEvent.updateMany({
+    where: { lockedBy: lease, id: { not: first.id } }, data: { lockedAt: null, lockedBy: null, attempts: { decrement: 1 } },
+   });
+   if (!firstJob) throw new Error('Fixture run delivery not claimed');
+   const started = await runRunner.execute(firstJob);
+   if (started.status !== 'succeeded') throw new Error('First model turn failed: ' + JSON.stringify(started));
+   expect(await outbox.markProcessed(first.id, lease)).toBe(true);
+   const tool = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, topic: 'tool.requested' } });
+   await db.outboxEvent.update({ where: { id: tool.id }, data: { availableAt: new Date('2099-01-01T00:00:00Z') } });
+   const duplicate = await db.outboxEvent.create({ data: {
+    topic: first.topic, aggregateType: first.aggregateType, aggregateId: runId,
+    payload: { version: 1, runId, userId }, priorityRank: first.priorityRank,
+   } });
+   worker.start();
+   const deadline = Date.now() + 6000;
+   while ((await db.outboxEvent.findUniqueOrThrow({ where: { id: duplicate.id } })).status !== 'processed') {
+    if (Date.now() > deadline) throw new Error('Duplicate run delivery not acknowledged');
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+   const state = await db.agentRun.findUniqueOrThrow({ where: { id: runId } });
+   const stages = await db.runStep.findMany({ where: { runId }, select: { kind: true, status: true, error: true } });
+   if (state.status !== 'queued') throw new Error(JSON.stringify({
+    status: state.status, stages, executions, modelRequests: providerContract.requests.length - initialRequests,
+    tool: await db.outboxEvent.findUniqueOrThrow({ where: { id: tool.id }, select: { status: true, attempts: true } }),
+   }));
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call' } })).toBe(1);
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
+   expect(providerContract.requests.slice(initialRequests)).toHaveLength(1);
+   expect(executions).toBe(0);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'tool.requested', status: 'pending' } })).toBe(1);
+   await db.outboxEvent.update({ where: { id: tool.id }, data: { availableAt: new Date(0) } });
+   await waitFor(runId, 'succeeded');
+   expect(executions).toBe(1);
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(1);
+   expect(await db.auditLog.count({ where: { runId, action: 'tool.execute' } })).toBe(1);
+   expect(providerContract.requests.slice(initialRequests).map(req => req.messages.filter(m => m.role === 'tool').length))
+    .toEqual([0, 1]);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   providerContract.requests.splice(initialRequests);
+  }
+ }, 20000);
  it('completes three provider tool rounds through HTTP, persisted Worker and final model response', async () => {
   const initialRequests = providerContract.requests.length;
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
