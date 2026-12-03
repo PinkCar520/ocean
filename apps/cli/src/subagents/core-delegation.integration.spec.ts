@@ -1,10 +1,12 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
@@ -13,12 +15,13 @@ import { SessionStore } from '../utils/session-store.js';
 const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
 const tsx = createRequire(import.meta.url).resolve('tsx');
 
-it('uses the delegated child on the default Core CLI path without adding child privileges', async () => {
+it('uses the delegated child on the default Core CLI path without privilege escalation and cancels an active child', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-delegation-entry-'));
   const requests: Array<{
     tools?: Array<{ function: { name: string } }>;
     messages: Array<{ role: string; content?: string }>;
   }> = [];
+  let childState: 'not-started' | 'waiting' | 'closed' = 'not-started';
   const provider = createServer(async (incoming, reply) => {
     try {
       let bytes = '';
@@ -27,12 +30,21 @@ it('uses the delegated child on the default Core CLI path without adding child p
       requests.push(request);
       const user = request.messages.findLast((message: { role: string }) => message.role === 'user')?.content;
       const hasResult = request.messages.some((message: { role: string }) => message.role === 'tool');
-      const delegated = user === 'delegate the fixture' && !hasResult &&
+      if (user === 'inspect until interrupted') {
+        reply.once('close', () => { childState = 'closed'; });
+        reply.writeHead(200, { 'content-type': 'text/event-stream' });
+        reply.flushHeaders();
+        childState = 'waiting';
+        return;
+      }
+      const cancelling = user === 'cancel the delegation';
+      const delegated = (user === 'delegate the fixture' || cancelling) && !hasResult &&
         request.tools?.some((tool: { function: { name: string } }) => tool.function.name === 'delegate_task');
       const delta = delegated
         ? { role: 'assistant', tool_calls: [{
-            index: 0, id: 'delegate-fixture', type: 'function',
-            function: { name: 'delegate_task', arguments: '{"agent":"review","task":"inspect one file"}' },
+            index: 0, id: cancelling ? 'delegate-cancel' : 'delegate-fixture', type: 'function',
+            function: { name: 'delegate_task', arguments: JSON.stringify({ agent: 'review',
+              task: cancelling ? 'inspect until interrupted' : 'inspect one file' }) },
           }] }
         : { role: 'assistant', content: user === 'inspect one file' ? 'child-proof' : hasResult ? 'parent-proof' : 'no-delegation' };
       const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({
@@ -84,6 +96,55 @@ it('uses the delegated child on the default Core CLI path without adding child p
       code: 1, stdout: expect.stringContaining('denied by policy'),
     });
     expect(requests).toHaveLength(5);
+
+    const child = spawn(process.execPath, [
+      '--import', tsx, cli, '-p', '--model', 'delegate-model', '--user', 'test-only',
+      '--workspace', root, '--setting-sources', '', '--tools', 'delegate_task,file_read',
+      '--input-format', 'stream-json', '--output-format', 'stream-json',
+    ], { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const closed = once(child, 'close');
+    const lines = createInterface({ input: child.stdout });
+    const events: Array<{ type: string; status?: string; sessionId?: string; response?: { request_id: string; subtype: string } }> = [];
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += String(chunk); });
+    child.stdin.on('error', () => { /* exit is checked below */ });
+    lines.on('line', line => { try { events.push(JSON.parse(line)); } catch { /* diagnostics only */ } });
+    const send = (event: object) => child.stdin.write(JSON.stringify(event) + '\n');
+    const until = async (condition: () => boolean) => {
+      const deadline = Date.now() + 7000;
+      while (!condition()) {
+        if (Date.now() > deadline || child.exitCode !== null)
+          throw new Error(`Delegation interrupt stalled: ${stderr} ${JSON.stringify(events)}`);
+        await delay(15);
+      }
+    };
+    try {
+      send({ type: 'user', text: 'cancel the delegation' });
+      await until(() => childState === 'waiting');
+      send({ type: 'control_request', request_id: 'interrupt-child', request: { subtype: 'interrupt' } });
+      await until(() => childState === 'closed' && events.some(event => event.type === 'result'));
+      expect(events.find(event => event.type === 'result')).toMatchObject({ status: 'interrupted', sessionId: expect.any(String) });
+      expect(events.find(event => event.type === 'control_response' && event.response?.request_id === 'interrupt-child'))
+        .toMatchObject({ response: { subtype: 'success' } });
+      child.stdin.end();
+      const exit = setTimeout(() => child.kill('SIGKILL'), 2000);
+      try { expect((await closed)[0]).toBe(0); } finally { clearTimeout(exit); }
+      expect(requests).toHaveLength(7);
+      const persisted = await new SessionStore(join(root, '.ocean', 'sessions')).list(root);
+      const originalSessionId = events.find(event => event.type === 'result')!.sessionId!;
+      expect(persisted.filter(record => record.subagent?.toolCallId === 'delegate-cancel')).toMatchObject([
+        { subagent: { status: 'cancelled', parentSessionId: originalSessionId } },
+      ]);
+      // A fresh process cannot restart the child via an unresolved parent Run.
+      await expect(invoke('--tools', 'delegate_task', '--resume', originalSessionId)).rejects.toMatchObject({
+        code: 1, stdout: expect.stringContaining('Unresolved tool effects'),
+      });
+      expect(requests).toHaveLength(7);
+    } finally {
+      lines.close();
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await closed;
+    }
   } finally {
     provider.closeAllConnections();
     await new Promise<void>(resolve => provider.close(() => resolve()));
