@@ -749,7 +749,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   } finally { worker.stop(); }
  }, 20000);
 
- it('preserves the first tool result and skips its unstarted sibling after cancellation', async () => {
+ it('preserves completed work when a tool batch is cancelled and explicitly retried', async () => {
   const session = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Cancelled tool batch' } });
   const file = resolve(policyHome, 'cancelled-batch-first-effect');
   const echo = registry.get('echo')!;
@@ -785,6 +785,9 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`)
     .auth(auth(), { type: 'bearer' }).send({}).expect(201);
    expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.outboxEvent.findUniqueOrThrow({ where: { id: parked.id } })).toMatchObject({
+    status: 'processed', lastError: 'Run tree cancelled', attempts: parked.attempts,
+   });
 
    // A new prompt in the same session is not a retry of the cancelled Run.
    const resumed = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
@@ -792,14 +795,6 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      metadata: { sessionId: session.id, nonInteractive: true } }).expect(201);
    worker.start();
    await waitFor(resumed.body.run.id, 'succeeded');
-   const pollDeadline = Date.now() + 5000;
-   while (true) {
-    const queued = await db.outboxEvent.findUniqueOrThrow({ where: { id: parked.id } });
-    if (queued.status === 'processed') break;
-    if (queued.lastError || Date.now() > pollDeadline)
-     throw new Error(`Cancelled continuation was not acknowledged: ${queued.status}, attempts=${queued.attempts}, error=${queued.lastError}`);
-    await new Promise(resolve => setTimeout(resolve, 25));
-   }
    expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
    expect(await db.runStep.findUniqueOrThrow({ where: { id: first.id } })).toMatchObject({
     status: 'succeeded', output: { text: 'one' },
@@ -816,12 +811,26 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(await db.auditLog.count({ where: { runId, action: 'tool.execute' } })).toBe(1);
    expect(effects).toEqual(['one']);
    expect(readFileSync(file, 'utf8')).toBe('one');
+
+   // Only an explicit retry may continue the abandoned batch. It should
+   // dispatch the untouched sibling without replaying the committed tool.
+   writeFileSync(file, 'changed after cancellation');
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`)
+    .auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await waitFor(runId, 'succeeded');
+   expect(effects).toEqual(['one', 'two']);
+   expect(readFileSync(file, 'utf8')).toBe('changed after cancellation');
+   const steps = await db.runStep.findMany({ where: { runId, kind: 'tool_call' }, orderBy: { seq: 'asc' } });
+   expect(steps).toMatchObject([{ id: first.id, status: 'succeeded', output: { text: 'one' } },
+    { status: 'succeeded', output: { text: 'two' } }]);
+   expect(await db.auditLog.count({ where: { runId, action: 'tool.execute' } })).toBe(2);
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(2);
   } finally {
    worker.stop();
    registry.register(echo);
    rmSync(file, { force: true });
   }
- }, 25000);
+ }, 35000);
 
  it('persists Stop hook feedback and completes a second model turn through the real queue', async () => {
   const hookFile = resolve(policyHome, 'hooks.json');
