@@ -485,6 +485,35 @@ async function verifyDesignContracts(page,testInfo){
     await expect(check).toHaveCSS('color',index===2?expected.warning:expected.neutral);
     await expect(check).toHaveCSS('width','16px');
    }
+   // Validate the actual warning text on card and hovered row backgrounds.
+   const warning = tiers.nth(2);
+   await warning.hover();
+   const contrast = await warning.evaluate(button => {
+    const labels = button.querySelectorAll(':scope > span.min-w-0 > span');
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext('2d');
+    const rgb = color => {
+     ctx.clearRect(0,0,1,1);
+     ctx.fillStyle = color;
+     ctx.fillRect(0,0,1,1);
+     return Array.from(ctx.getImageData(0,0,1,1).data);
+    };
+    const lum = color => color.slice(0,3).map(v=>v/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4).reduce((s,v,i)=>s+v*[0.2126,0.7152,0.0722][i],0);
+    const root = getComputedStyle(document.documentElement);
+    const backgrounds = ['--card','--muted'].map(name=>rgb('hsl('+root.getPropertyValue(name)+')'));
+    return [...labels].flatMap(label=>{
+     const fg=rgb(getComputedStyle(label).color);
+     return backgrounds.map(bg=>{
+      const alpha=fg[3]/255;
+      const blended=fg.slice(0,3).map((v,i)=>v*alpha+bg[i]*(1-alpha));
+      const a=lum(blended), b=lum(bg);
+      return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);
+     });
+    });
+   });
+   expect(contrast).toHaveLength(4);
+   for(const ratio of contrast) expect(ratio).toBeGreaterThanOrEqual(4.5);
    await expect(region.getByTestId('design-danger')).toHaveCSS('color',expected.danger);
    await page.screenshot({path:testInfo.outputPath((dark?'dark':'light')+'-design-contracts.png'),animations:'disabled'});
   }

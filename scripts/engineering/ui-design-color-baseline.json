@@ -173,11 +173,9 @@
     },
     "packages/ui/src/components/ApprovalCenter.tsx": {
       "disposition": "approved-warning",
-      "reason": "Existing orange warning typography and selected mark for bypassPermissions only.",
+      "reason": "Approved orange bypassPermissions selected check; warning text uses accessible shared token.",
       "literals": {
-        "text-orange-400": 3,
-        "text-orange-500": 1,
-        "text-orange-600": 3
+        "text-orange-500": 1
       }
     },
     "packages/ui/src/components/AuthPage.tsx": {

@@ -1,0 +1,12 @@
+# M01-E · Production visual acceptance
+
+This suite navigates the actual Next.js application route and Desktop renderer entry point. It uses a local read-only HTTP data server with explicit responses, not a production account or a replacement for the real PostgreSQL/Gateway/Worker tests. Unknown APIs fail with 501; writes fail with 405. The isolated visual identity is never used in a deployed service.
+
+Candidate screenshots and per-test evidence manifests are published in the existing engineering-browser artifact. The initial scope is signed-out entrypoints, chat, history, projects, skills, workflows, search, account menu, and the six actual settings tabs, for English/Chinese and light/dark on both hosts. Account includes the existing ProfileTab.
+
+This is a candidate-capture stage: no approved pixel baseline is implied. The reviewer must inspect actual screenshots, close defects, extend coverage (project detail, populated skills, MCP, skill studio, permission picker, live-run states, sharing, upgrade, marketing, alternate viewports and error/loading states), and explicitly approve reference images before claiming full acceptance. Keep protected settings appearance unchanged. Existing real integration tests remain required.
+
+Run locally with installed locked dependencies and Chromium/Electron:
+```sh
+OCEAN_BROWSER_VISUAL_TEST=1 node scripts/engineering/browser/run.mjs
+```
