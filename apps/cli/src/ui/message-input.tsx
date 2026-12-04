@@ -249,13 +249,13 @@ export function MessageInput({
             const isSelected = absoluteIndex === selectedIndex;
             return (
               <Box key={cmd.name} backgroundColor={isSelected ? cliColors.selection : undefined} paddingX={1}>
-                <Box width={22}>
+                <Box width={Math.min(22, Math.max(16, terminalColumns - 10))} flexShrink={0}>
                   <Text color={isSelected ? cliColors.onAccent : cliColors.muted} bold={isSelected}>
                     {selectionMarker(isSelected)}
                     {cmd.name}
                   </Text>
                 </Box>
-                <Text color={isSelected ? cliColors.onAccent : undefined} dimColor={!isSelected}>{cmd.desc}</Text>
+                <Box flexGrow={1} flexShrink={1}><Text wrap="truncate-end" color={isSelected ? cliColors.onAccent : undefined} dimColor={!isSelected}>{cmd.desc}</Text></Box>
               </Box>
             );
           })}

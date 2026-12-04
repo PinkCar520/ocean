@@ -58,23 +58,25 @@ export function ToolCallDisplay({ toolCalls, toolResults }: ToolCallDisplayProps
         const icon = TOOL_ICONS[tc.name] || '⚙';
         const result = toolResults[i];
         const isDone = !!result;
+        const failed = isDone && (Boolean(result.result?.error) || result.result?.success === false);
+        const statusColor = failed ? cliColors.danger : isDone ? cliColors.success : cliColors.warning;
 
         return (
           <Box key={i} flexDirection="column" marginBottom={1}>
             <Box>
-              <Text bold color={isDone ? cliColors.success : cliColors.warning}>
+              <Text bold color={statusColor}>
                 {`${icon} ${tc.name}`}
               </Text>
               <Text>
                 {` ${formatArgs(tc.args)}`}
               </Text>
               {isDone && (
-                <Text bold color={cliColors.success}>{' ' + cliSymbols.success}</Text>
+                <Text bold color={statusColor}>{' ' + (failed ? cliSymbols.danger : cliSymbols.success)}</Text>
               )}
             </Box>
             {result && (
               <Box marginLeft={2}>
-                <Text color={cliColors.info}>
+                <Text color={failed ? cliColors.danger : cliColors.info}>
                   {`↳ ${formatResult(result.result)}`}
                 </Text>
               </Box>

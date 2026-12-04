@@ -1,4 +1,4 @@
-import { cliHints } from './design/symbols.js';
+import { cliHints, selectionMarker } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
 import React, { useState, useCallback } from 'react';
 import { render, Box, Text, useInput, useApp } from 'ink';
@@ -66,7 +66,7 @@ export function AuthUI({ onSelect }: AuthAppProps) {
       {options.map((opt, i) => (
         <Box key={opt.value} marginLeft={2}>
           <Text color={i === selectedIndex ? cliColors.accent : undefined}>
-            {i === selectedIndex ? '> ' : '  '}
+            {selectionMarker(i === selectedIndex)}
             {opt.label}
           </Text>
         </Box>
