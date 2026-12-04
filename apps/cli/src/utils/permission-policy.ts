@@ -60,7 +60,8 @@ export class PermissionPolicy {
 
   /** Full decision with reason/ruleId/policyVersion and session-grant accounting. */
   evaluateDecision(toolName: string, args?: Record<string, unknown>, mcpServer?: string): PermissionDecision {
-    const policy = this.load();
+    // Session authorization must see external policy changes before reuse.
+    const policy = this.load(!!this.options.grants);
     if (policy.invalid) {
       return {
         action: 'deny',
@@ -73,7 +74,7 @@ export class PermissionPolicy {
       ? this.options.sessionId()
       : this.options.sessionId;
     const sessionGrant = !policy.settings.allowManagedPermissionRulesOnly
-      && (this.options.grants?.allows(sessionId, toolName, args) ?? false);
+      && (this.options.grants?.allows(sessionId, toolName, args, policy.policyVersion) ?? false);
     return evaluatePermissionDecision(toolName, policy.settings, policy.rules, args, mcpServer, {
       sessionGrant,
       policyVersion: policy.policyVersion,
@@ -81,13 +82,17 @@ export class PermissionPolicy {
   }
 
   /** Grant one exact tool call for this session; deny rules still win. */
-  grantSession(toolName: string, args: Record<string, unknown> = {}, ttlMs?: number): void {
+  grantSession(toolName: string, args: Record<string, unknown> = {}, ttlMs?: number, expected?: { sessionId: string; policyVersion: string }): void {
     const sessionId = typeof this.options.sessionId === 'function' ? this.options.sessionId() : this.options.sessionId;
     if (!this.options.grants || !sessionId) throw new Error('Session permission grants are not configured for this policy.');
-    if (this.load().settings.allowManagedPermissionRulesOnly) {
-      throw new Error('Managed settings only allow managed permission rules.');
+    const policy = this.load(true);
+    if (policy.invalid || policy.settings.allowManagedPermissionRulesOnly) {
+      throw new Error('Permission policy does not permit session grants.');
     }
-    this.options.grants.grant(sessionId, toolName, args, ttlMs);
+    if (expected && (expected.sessionId !== sessionId || expected.policyVersion !== policy.policyVersion)) {
+      throw new Error('Session or policy changed during approval.');
+    }
+    this.options.grants.grant(sessionId, toolName, args, ttlMs, policy.policyVersion);
   }
 
   clearSessionGrants(): number {

@@ -281,3 +281,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.10 B05：权限规则更新语义迁入 Core（待 CI）
 
 对照 `restored-src/src/utils/permissions/PermissionUpdate.ts` 的 add/replace/remove/setMode 和 `permissionRuleParser.ts` 的规则内容转义、整工具规则规范化；将 CLI 私有更新解析及纯 reducer 迁入共享 permission-policy，CLI 保留文件锁、持久化目的地权限、托管设置限制及缓存失效。删除等价的 Bash、Bash(*)、Bash() 规则仅作用于被授权的来源及行为，增加真实文件持久化回归。此切片未开放 session/cliArg 或目录授权更新，未改变 Skill command 来源授权，不宣称 Gateway 可持久化 CLI Hook 更新；能力账本不变。
+
+### 11.11 B05：Session 授权上下文（待 CI）
+
+参考 `restored-src/src/hooks/toolPermission/PermissionContext.ts:139–147,291–317` 及 `PermissionUpdate.ts:208–215` 对临时授权与持久化授权分离。复用 Ocean Core 的 SessionPermissionGrants，以精确参数、Session、当前策略指纹约束临时授权；CLI Native Ink 审批在提交前验证请求所属会话和策略，过期请求不写入 grant；生产 Ink Core authorization 使用相同会话 grant。新增外部策略变更、回滚不恢复已失效 grant、切换 Session、取消等回归。未开放参考实现的任意 session/command 规则注入；Skill revision 专属授权和 Gateway 一致性尚未验收，能力账本不变。

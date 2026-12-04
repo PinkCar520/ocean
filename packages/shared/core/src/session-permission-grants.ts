@@ -3,6 +3,7 @@ export interface SessionGrant {
   toolName: string;
   argsKey: string;
   expiresAt: number;
+  policyVersion?: string;
 }
 
 export function canonicalPermissionInput(value: unknown): string {
@@ -36,22 +37,23 @@ const MAX_TTL_MS = 24 * 60 * 60 * 1000;
 export class SessionPermissionGrants {
   private readonly grants = new Map<string, SessionGrant>();
 
-  grant(sessionId: string, toolName: string, args: unknown, ttlMs = DEFAULT_TTL_MS): void {
+  grant(sessionId: string, toolName: string, args: unknown, ttlMs = DEFAULT_TTL_MS, policyVersion?: string): void {
     this.validateIdentity(sessionId, toolName);
     if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > MAX_TTL_MS) throw new Error('Invalid session grant TTL');
     this.grants.set(this.key(sessionId, toolName, args), {
       toolName,
       argsKey: canonicalPermissionInput(args),
       expiresAt: Date.now() + ttlMs,
+      policyVersion,
     });
   }
 
-  allows(sessionId: string | undefined, toolName: string, args: unknown): boolean {
+  allows(sessionId: string | undefined, toolName: string, args: unknown, policyVersion?: string): boolean {
     if (!sessionId) return false;
     const key = this.key(sessionId, toolName, args);
     const grant = this.grants.get(key);
     if (!grant) return false;
-    if (grant.expiresAt <= Date.now()) {
+    if (grant.expiresAt <= Date.now() || grant.policyVersion !== policyVersion) {
       this.grants.delete(key);
       return false;
     }
@@ -82,7 +84,7 @@ export class SessionPermissionGrants {
   }
 
   private validateIdentity(sessionId: string, toolName: string): void {
-    if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 200) throw new Error('Invalid session id for permission grant');
-    if (typeof toolName !== 'string' || toolName.length === 0 || toolName.length > 200) throw new Error('Invalid tool name for permission grant');
+    if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 200 || sessionId.includes('\u0000')) throw new Error('Invalid session id for permission grant');
+    if (typeof toolName !== 'string' || toolName.length === 0 || toolName.length > 200 || toolName.includes('\u0000')) throw new Error('Invalid tool name for permission grant');
   }
 }

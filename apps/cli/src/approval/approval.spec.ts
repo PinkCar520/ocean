@@ -42,7 +42,7 @@ describe('InkApprovalCoordinator', () => {
     expect(coord.decide('call-1', { kind: 'approved', scope: 'session' })).toBe(true);
     const decision = await p;
     expect(decision.kind).toBe('approved');
-    expect(grant).toHaveBeenCalledWith('file_write', { path: 'a.txt', content: 'x' });
+    expect(grant).toHaveBeenCalledWith('file_write', { path: 'a.txt', content: 'x' }, expect.objectContaining({ sessionId: 's1', policyVersion: 'v1' }));
   });
 
   it('resolves with rejected on Deny', async () => {
@@ -95,6 +95,30 @@ describe('InkApprovalCoordinator', () => {
     expect(d2.kind).toBe('cancelled');
     coord.decide('dup', { kind: 'approved', scope: 'once' });
     expect(await p1).toMatchObject({ kind: 'approved' });
+  });
+
+  it('does not create a grant or approve after session or policy drift', async () => {
+    const grant = vi.fn();
+    let sessionId = 's1';
+    let policyVersion = 'v1';
+    const coord = new InkApprovalCoordinator({
+      grantSession: grant,
+      validateRequest: request => request.sessionId === sessionId && request.policyVersion === policyVersion,
+    });
+    const pending = coord.request(makeRequest());
+    sessionId = 's2';
+    coord.decide('call-1', { kind: 'approved', scope: 'session' });
+    expect(await pending).toMatchObject({ kind: 'policy_changed' });
+    sessionId = 's1';
+    const second = coord.request(makeRequest({ toolCallId: 'call-2' }));
+    policyVersion = 'v2';
+    coord.decide('call-2', { kind: 'approved', scope: 'once' });
+    expect(await second).toMatchObject({ kind: 'policy_changed' });
+    expect(grant).not.toHaveBeenCalled();
+    const controller = new AbortController();
+    controller.abort();
+    expect(await coord.request(makeRequest({ signal: controller.signal }))).toMatchObject({ kind: 'cancelled' });
+    expect(coord.getPending()).toHaveLength(0);
   });
 
   it('cancelAll resolves every pending request as cancelled', async () => {

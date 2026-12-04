@@ -9,7 +9,8 @@ export interface PendingApproval {
 
 interface CoordinatorOptions {
   /** Called when the user chooses "Allow for this session". */
-  grantSession?: (toolName: string, args: Record<string, unknown>) => void;
+  grantSession?: (toolName: string, args: Record<string, unknown>, request: ApprovalRequest) => void;
+  validateRequest?: (request: ApprovalRequest) => boolean;
   defaultTimeoutMs?: number;
 }
 
@@ -29,15 +30,18 @@ interface CoordinatorOptions {
 export class InkApprovalCoordinator {
   private readonly pending = new Map<string, PendingApproval>();
   private readonly listeners = new Set<() => void>();
-  private readonly grantSession?: (toolName: string, args: Record<string, unknown>) => void;
+  private readonly grantSession?: (toolName: string, args: Record<string, unknown>, request: ApprovalRequest) => void;
   private readonly defaultTimeoutMs: number;
+  private readonly validateRequest?: CoordinatorOptions['validateRequest'];
 
   constructor(options: CoordinatorOptions = {}) {
     this.grantSession = options.grantSession;
+    this.validateRequest = options.validateRequest;
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? 24 * 60 * 60 * 1000;
   }
 
   request(request: ApprovalRequest): Promise<ApprovalDecision> {
+    if (request.signal?.aborted) return Promise.resolve({ kind: 'cancelled', reason: 'Approval already cancelled.' });
     // Use the toolCallId when available so concurrent approvals stay isolated.
     // Fall back to a generated id; the gate still correlates by toolCallId.
     const id = request.toolCallId ?? randomUUID();
@@ -69,9 +73,15 @@ export class InkApprovalCoordinator {
   decide(id: string, decision: ApprovalDecision): boolean {
     const pending = this.pending.get(id);
     if (!pending) return false;
+    if (pending.request.signal?.aborted) return this.finish(id, { kind: 'cancelled', reason: 'Approval cancelled by signal.' });
+    if (decision.kind === 'approved' && this.validateRequest) {
+      let valid = false;
+      try { valid = this.validateRequest(pending.request); } catch { /* fail closed */ }
+      if (!valid) return this.finish(id, { kind: 'policy_changed', reason: 'Session or policy changed during approval.' });
+    }
     if (decision.kind === 'approved' && decision.scope === 'session') {
       try {
-        this.grantSession?.(pending.request.toolName, pending.request.args);
+        this.grantSession?.(pending.request.toolName, pending.request.args, pending.request);
       } catch {
         // If the session grant is rejected by policy (e.g. managed mode),
         // fall back to a one-off approval for this call only.

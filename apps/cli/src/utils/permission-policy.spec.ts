@@ -110,6 +110,25 @@ describe('CLI permission policy', () => {
     expect(policy.clearSessionGrants()).toBe(2);
   });
 
+  it('binds exact session grants to the policy version and rejects stale approval commits', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(workspace, '.ocean'));
+    const file = path.join(workspace, '.ocean', 'settings.json');
+    await writeFile(file, JSON.stringify({ mode: 'default' }));
+    const grants = new SessionPermissionGrants();
+    const policy = new PermissionPolicy(workspace, home, { grants, sessionId: 's1' });
+    const args = { path: 'notes.txt' };
+    const approval = { sessionId: 's1', policyVersion: policy.getPolicyVersion() };
+    policy.grantSession('file_write', args, undefined, approval);
+    expect(policy.evaluate('file_write', args)).toBe('allow');
+    await writeFile(file, JSON.stringify({ mode: 'default', deny: ['Read(private/**)'] }));
+    expect(policy.evaluate('file_write', args)).toBe('ask');
+    expect(() => policy.grantSession('file_write', args, undefined, approval)).toThrow('changed during approval');
+    await writeFile(file, JSON.stringify({ mode: 'default' }));
+    expect(policy.evaluate('file_write', args)).toBe('ask');
+    expect(() => policy.grantSession('file_write', args, undefined, { ...approval, sessionId: 's2' })).toThrow('changed during approval');
+  });
+
   it('expires session grants and rejects malformed grant identities', async () => {
     const grants = new SessionPermissionGrants();
     grants.grant('s', 'file_write', { path: 'a' }, 1);

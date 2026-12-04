@@ -73,8 +73,12 @@ export function InkApp(props: InkAppProps) {
   const [currentToolResults, setCurrentToolResults] = useState<Array<{ name: string; result: any }>>([]);
   const [selectedModel, setSelectedModel] = useState('');
   const permissionPolicy = useMemo(
-    () => new PermissionPolicy(props.workspace, undefined, { mode: props.toolContext.getPermissionMode }),
-    [props.workspace, props.toolContext.getPermissionMode],
+    () => new PermissionPolicy(props.workspace, undefined, {
+      mode: props.toolContext.getPermissionMode,
+      grants: defaultSessionPermissionGrants,
+      sessionId: () => props.activeSession.session.id,
+    }),
+    [props.workspace, props.toolContext.getPermissionMode, props.activeSession],
   );
   const permissionMode = permissionPolicy.getMode();
   const [mcpOpen, setMcpOpen] = useState(false);
@@ -663,7 +667,9 @@ export async function runInkApp(options: { userId: string; workspace: string; co
     sessionId: () => activeSession.session.id,
   });
   const approvalCoordinator = new InkApprovalCoordinator({
-    grantSession: (toolName, args) => approvalPolicy.grantSession(toolName, args),
+    validateRequest: request => request.sessionId === activeSession.session.id &&
+      request.policyVersion === approvalPolicy.getPolicyVersion(),
+    grantSession: (toolName, args, request) => approvalPolicy.grantSession(toolName, args, undefined, request),
   });
   const approvalHandler: ApprovalHandler = (request: ApprovalRequest) => approvalCoordinator.request(request);
 
