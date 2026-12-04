@@ -1,17 +1,10 @@
-# 01B · Claude Code 能力迁移：覆盖盘点
+# Claude Code 能力迁移：覆盖盘点
 
 基线：Claude Code 2.1.88，仓库中的只读 `restored-src/src`。本次对照 Ocean `076cef3`。这是一轮完整文件清点及 15 个领域的静态入口映射，不是 1,902 个文件逐行审查，也未运行参考实现或执行逐项动态验收。
 
-## 两条研发目标
+## 现行研发口径
 
-| | 01A · Core v2 | 01B · Capability Migration |
-| --- | --- | --- |
-| 目标 | 统一智能体内核和跨 Host 执行 | 对齐成熟智能体的能力与外部可观察行为 |
-| 依据 | [Ocean 架构](../../docs/architecture/v2/ARCHITECTURE.md) | `restored-src/src` 的实现与生产入口 |
-| 验收 | Runtime、Host、Session 架构及真实执行链路 | 一项行为、一份参考源码证据、一条 Ocean 真实入口和可运行用例 |
-| 协作 | 同一研发分支；复用实现和测试 | 不另建能力账本；01A 交付不替代 01B 验收 |
-
-后续阶段不变：02 Composable Agent Architecture → 03 Personal Context → 04 Proactive Agent → 05 Ambient AI。区分 01A/01B 的验收，不拆成两套实现。参考实现中有实验开关、扩展、内部服务和终端界面；出现一个文件不代表默认启用，也不等于 Ocean 必须逐一复制。
+[01 · Ocean Agent Platform](../../docs/architecture/v2/OCEAN_AGENT_PLATFORM.md) 将 Core v2、Claude Code 能力迁移、Composable Agent Architecture 合并为一条主线。三者是同一模块的验收维度，不是三个研发阶段；本文只记录参考能力覆盖证据。参考源码的实验开关、扩展、内部服务和界面需要先确认真实入口，出现一个文件不意味着默认启用或必须照搬。
 
 ## 盘点结果
 

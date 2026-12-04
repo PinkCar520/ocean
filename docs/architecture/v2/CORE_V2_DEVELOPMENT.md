@@ -13,7 +13,7 @@ Core v2 把核心执行语义收敛到共享内核，让 CLI 与 Gateway 用同�
 
 审计目录保存当时的源码证据。审计问题是否已修复，要回到当前源码、测试与账本核对，而不是把旧审计结论当作当前状态。Claude Code 的 `restored-src` 只是行为参考，不是 Ocean 的运行依赖或验收替代。
 
-01A 统一内核架构；[01B 能力迁移覆盖盘点](../../../migration/capabilities/coverage-audit.md)以参考源码逐项对齐行为，两条验收口径独立。
+Core v2 是 [01 · Ocean Agent Platform](./OCEAN_AGENT_PLATFORM.md) 的已有基础；统一内核、[参考能力对齐](../../../migration/capabilities/coverage-audit.md)和可组合化按模块合并交付。本文保留已交付基线与证据，不再定义单独研发阶段。
 
 ## 已合并基线：#149
 

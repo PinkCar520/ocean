@@ -2,7 +2,7 @@
 
 以 `restored-src/src` 对应的 Claude Code 2.1.88 为只读参考。能力通过 Ocean 的命令、界面和运行时交付。权限行为冲突时按参考版本调整。各任务的已知缺口和已有证据见 [迁移账本](manifest.json)。参考源码模块、命令和工具的盘点入口见 [参考清单](reference-inventory.json)。
 
-01B 能力迁移与 01A 内核收敛共用研发分支，但分别验收。见 [15 个领域的覆盖盘点](coverage-audit.md)。
+能力迁移是 [01 · Ocean Agent Platform](../../docs/architecture/v2/OCEAN_AGENT_PLATFORM.md) 每个适用模块的一环，和内核收敛、可组合化同批交付。见 [15 个领域的覆盖盘点](coverage-audit.md)。
 
 | 任务 | 交付范围 | 验收条件 |
 |---|---|---|
