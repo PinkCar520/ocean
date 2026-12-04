@@ -16,7 +16,7 @@ import { security } from './utils/security.js';
 
 import { FileEditTool } from './tools/local/file-edit.js';
 import { PlanTool } from './tools/local/plan.js';
-import { createPowerShellTool } from './tools/powershell.js';
+import { createPowerShellTool, checkPowerShellSubcommandPolicy } from './tools/powershell.js';
 import { TaskManager } from './utils/task-manager.js';
 import { createNotebookRpc } from './tools/notebook-rpc.js';
 
@@ -105,8 +105,14 @@ export async function runDaemon(options: DaemonOptions) {
       const permissionArgs = { ...(data.params || {}),
         ...(data.method.startsWith('git_') ? { action: data.method.slice(4) } : {}),
       };
-      const decision = new PermissionPolicy(process.cwd()).evaluate(permissionName, permissionArgs);
+      const policy = new PermissionPolicy(process.cwd());
+      const decision = policy.evaluate(permissionName, permissionArgs);
       if (decision !== 'allow') throw new Error(`Permission ${decision}: ${data.method}; device RPC has no approval handler.`);
+      if (data.method === 'powershell') {
+        const additional = await checkPowerShellSubcommandPolicy(permissionArgs, process.cwd(),
+          args => policy.evaluateDecision(permissionName, args));
+        if (additional) throw new Error(`Permission ${additional}: PowerShell subcommand; device RPC has no approval handler.`);
+      }
 
       // 1. Path Security Check
       const targetPath = data.params?.path || data.params?.dir || data.params?.cwd;

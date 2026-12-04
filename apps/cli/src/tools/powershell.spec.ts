@@ -2,10 +2,11 @@ import { chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:f
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant } from './powershell.js';
-import { decodePowerShellAst, nativePowerShellReadOnlyPaths, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
+import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from './powershell.js';
+import { decodePowerShellAst, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
 import { execFileSync } from 'node:child_process';
 import { SecurityEngine } from '../utils/security.js';
+import { toAgentToolSet } from './index.js';
 
 describe('CLI PowerShell tool', () => {
   let tempRoot = '';
@@ -44,6 +45,35 @@ describe('CLI PowerShell tool', () => {
     }
   });
 
+  it('requires complete AST coverage and safe pipeline consumers', () => {
+    const first = 'Get-ChildItem';
+    const second = 'Out-Null';
+    const build = (right: string, separator: string) => {
+      const source = first + separator + right;
+      const cmd = (text: string, start: number) => ({
+        name: text, text, start, end: start + text.length, invocationOperator: 'Unknown', redirections: [],
+        elements: [{ kind: 'StringConstantExpressionAst', text, value: text, parameter: null, hasArgument: false }],
+      });
+      const result: PowerShellAstEvidence = {
+        schema: 1, source, valid: true, simple: false, flat: true, errors: [],
+        nodes: ['ScriptBlockAst', 'NamedBlockAst', 'PipelineAst', 'CommandAst', 'StringConstantExpressionAst'],
+        tokens: ['Generic', separator.includes('|') ? 'Pipe' : 'Semi', 'Generic', 'EndOfInput'],
+        commands: [cmd(first, 0), cmd(right, first.length + separator.length)],
+      };
+      return result;
+    };
+    expect(nativePowerShellReadOnlySegments(build(second, ' | '))?.map(x => x.outputOnly)).toEqual([false, true]);
+    expect(nativePowerShellReadOnlySegments(build('Get-Location', '; '))?.map(x => x.text)).toEqual([first, 'Get-Location']);
+    expect(nativePowerShellReadOnlySegments(build('Get-Location', ' | '))).toBeUndefined();
+    expect(nativePowerShellReadOnlySegments(build('Set-Location', '; '))).toBeUndefined();
+    const truncated = build(second, ' | ');
+    truncated.commands.pop();
+    expect(nativePowerShellReadOnlySegments(truncated)).toBeUndefined();
+    const forged = build(second, ' | ');
+    forged.commands[1].start = 0;
+    expect(decodePowerShellAst(JSON.stringify(forged))).toBeUndefined();
+  });
+
   it('uses native PowerShell AST when installed and validates real workspace paths', async () => {
     const executable = resolvePowerShellExecutable();
     // Native execution coverage is explicitly skipped only when the platform
@@ -65,12 +95,26 @@ describe('CLI PowerShell tool', () => {
       "Get-Content -LiteralPath '.env'",
       "Get-Content -LiteralPath '../outside'",
       "Get-Content -LiteralPath 'missing.txt'",
-      "Get-Content -LiteralPath 'notes.txt' | Out-Null",
+      "Get-Content -LiteralPath 'notes.txt' | Get-ChildItem",
       "Get-Content -LiteralPath $(Write-Output 'notes.txt')",
       "Get-Content -LiteralPath 'notes.txt' > copied.txt",
     ]) expect(await checkPowerShellCommandGrant({ command: raw }, tempRoot), raw).toBe(false);
     await expect(readFile(path.join(tempRoot, 'copied.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
-  }, 45000);
+    const pipeline = command + ' | Out-Null';
+    expect(await checkPowerShellCommandGrant({ command: pipeline }, tempRoot)).toBe(true);
+    const tools = await toAgentToolSet({ cwd: tempRoot, userId: 'tester', sessionId: 'native-ps' });
+    const compound = { command: 'Get-ChildItem; Get-Location' };
+    expect(await tools.powershell.commandRulesMatch?.(compound, [['PowerShell(Get-ChildItem:*)']])).toBe(false);
+    expect(await tools.powershell.commandRulesMatch?.(compound, [['PowerShell(Get-ChildItem:*)', 'PowerShell(Get-Location:*)']])).toBe(true);
+    const policy = (input: Record<string, unknown>) => ({
+      action: input.command === 'Get-Location' ? 'deny' as const : 'allow' as const,
+      source: 'rule',
+    });
+    expect(await checkPowerShellSubcommandPolicy(compound, tempRoot, policy)).toBe('deny');
+    expect(await checkPowerShellSubcommandPolicy(compound, tempRoot, input => ({
+      action: input.command === 'Get-Location' ? 'ask' : 'allow', source: 'rule',
+    }))).toBe('ask');
+  }, 90000);
 
   it('chooses the native executable for each platform', () => {
     expect(resolvePowerShellExecutable('win32')).toBe('powershell.exe');

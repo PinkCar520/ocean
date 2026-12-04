@@ -35,10 +35,8 @@ describe('CLI Agent tool adapter', () => {
     expect(await tools.powershell.commandGrantEligible?.(safe)).toBe(true);
     expect(await tools.powershell.commandRulesMatch?.(safe, rules)).toBe(true);
     for (const input of [
-      { command: 'Get-ChildItem | Out-Null' },
       { command: 'Get-ChildItem -Path ..' },
       { command: 'Get-ChildItem', cwd: '../outside' },
-      { command: 'Get-ChildItem; Get-Location' },
       { command: 'gci' },
     ]) expect(await tools.powershell.commandGrantEligible?.(input)).toBe(false);
   });

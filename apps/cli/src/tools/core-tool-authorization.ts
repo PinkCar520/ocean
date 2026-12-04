@@ -7,6 +7,7 @@ export interface CliToolGate {
   commandGrantEligible?: (input: unknown) => boolean | Promise<boolean>;
   commandRulesMatch?: (input: unknown, scopes: readonly (readonly string[] | null)[]) => boolean | Promise<boolean>;
   permissionServer?: string;
+  additionalPermission?: (input: unknown) => Promise<'deny' | 'ask' | undefined>;
   skillCommandPolicyVersion?: (skillId: string) => string | undefined;
   skillInteractivePolicyVersion?: (skillId: string) => string | undefined;
   describeSkillActivation?: (skillId: string) => SkillActivationApproval | undefined;
@@ -28,6 +29,9 @@ export function createCliToolAuthorization(
       const policyDecision = policy.evaluate(context.toolName, input, tool?.permissionServer);
       if (policyDecision === 'deny') return 'deny';
       if (tool?.beforeApproval && await tool.beforeApproval(input)) return 'deny';
+      const additional = await tool?.additionalPermission?.(input);
+      if (additional === 'deny') return 'deny';
+      if (additional === 'ask') return 'ask';
       let requiresApproval = false;
       try {
         requiresApproval = typeof tool?.requiresApproval === 'function'
@@ -44,7 +48,7 @@ export function createCliToolAuthorization(
       // Explicit Ask, managed rules and mandatory tool interaction never
       // inherit a command grant. Both live policy adapters must agree.
       return !!(await tool?.commandGrantEligible?.(input)) && policy.allowsCommandGrant(context.toolName, input, tool?.permissionServer) &&
-        !(tool?.beforeApproval && await tool.beforeApproval(input));
+        !(tool?.beforeApproval && await tool.beforeApproval(input)) && !await tool?.additionalPermission?.(input);
     },
     matchesSkillCommand: async (context, scopes) => {
       const input = context.input as Record<string, unknown>;
@@ -52,7 +56,7 @@ export function createCliToolAuthorization(
       return !!(await tool?.commandGrantEligible?.(input)) &&
         policy.allowsCommandGrant(context.toolName, input, tool?.permissionServer) &&
         !!(await tool?.commandRulesMatch?.(input, scopes)) &&
-        !(tool?.beforeApproval && await tool.beforeApproval(input));
+        !(tool?.beforeApproval && await tool.beforeApproval(input)) && !await tool?.additionalPermission?.(input);
     },
     skillCommandPolicyVersion: async skillId => {
       const version = policy.skillCommandPolicyVersion(skillId);

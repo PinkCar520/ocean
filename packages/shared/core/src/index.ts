@@ -182,5 +182,5 @@ export { AgentExecutionDriver, AgentExecutionEngine, validateAgentModelDecision,
 export type { AgentModelDecision, AgentModelRequestPolicy, AgentModelPort, AgentTranscriptPort, AgentCompletionPort, AgentExecutionPorts, AgentExecutionResult, AgentExecutionDirective, AgentTerminalDirective, AgentFailureDirective, AgentTurnReadiness, AgentTurnPlan } from './agent-execution-engine.js';
 export { chatImageMiddleware } from './chat-image-middleware.js';
 
-export { parseNativePowerShell, decodePowerShellAst, nativePowerShellReadOnlyPaths } from './powershell-ast.js';
-export type { PowerShellAstEvidence, PowerShellAstElement } from './powershell-ast.js';
+export { parseNativePowerShell, decodePowerShellAst, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments } from './powershell-ast.js';
+export type { PowerShellAstEvidence, PowerShellAstElement, PowerShellReadOnlySegment } from './powershell-ast.js';

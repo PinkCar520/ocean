@@ -23,12 +23,19 @@ $result = @{
   simple = ($null -eq $ast.ParamBlock -and $null -eq $ast.BeginBlock -and $null -eq $ast.ProcessBlock -and $null -eq $ast.DynamicParamBlock -and
     $statements.Count -eq 1 -and $statements[0].GetType().Name -eq 'PipelineAst' -and
     $statements[0].PipelineElements.Count -eq 1 -and $commands.Count -eq 1)
+  flat = ($null -eq $ast.ParamBlock -and $null -eq $ast.BeginBlock -and $null -eq $ast.ProcessBlock -and $null -eq $ast.DynamicParamBlock -and
+    $statements.Count -gt 0 -and @($statements | Where-Object { $_.GetType().Name -ne 'PipelineAst' }).Count -eq 0 -and
+    @($statements | ForEach-Object { $_.PipelineElements } | Where-Object { $_.GetType().Name -ne 'CommandAst' }).Count -eq 0 -and
+    @($statements | ForEach-Object { $_.PipelineElements }).Count -eq $commands.Count)
   nodes = @($all | ForEach-Object { $_.GetType().Name })
   tokens = @($tokens | ForEach-Object { $_.Kind.ToString() })
   commands = @($commands | ForEach-Object {
     $cmd = $_
     @{
       name = $cmd.GetCommandName()
+      text = $cmd.Extent.Text
+      start = $cmd.Extent.StartOffset
+      end = $cmd.Extent.EndOffset
       invocationOperator = $cmd.InvocationOperator.ToString()
       redirections = @($cmd.Redirections | ForEach-Object { $_.GetType().Name })
       elements = @($cmd.CommandElements | ForEach-Object {
@@ -59,10 +66,11 @@ export interface PowerShellAstEvidence {
   source: string;
   valid: boolean;
   simple: boolean;
+  flat?: boolean;
   errors: string[];
   nodes: string[];
   tokens: string[];
-  commands: Array<{ name: string | null; invocationOperator: string; redirections: string[]; elements: PowerShellAstElement[] }>;
+  commands: Array<{ name: string | null; text?: string; start?: number; end?: number; invocationOperator: string; redirections: string[]; elements: PowerShellAstElement[] }>;
 }
 
 function stringArray(value: unknown): value is string[] {
@@ -76,11 +84,14 @@ export function decodePowerShellAst(output: string): PowerShellAstEvidence | und
     if (Buffer.byteLength(output, 'utf8') > MAX_OUTPUT_BYTES) return undefined;
     const x = JSON.parse(output.replace(/^\uFEFF/, ''));
     if (!x || x.schema !== 1 || typeof x.source !== 'string' || typeof x.valid !== 'boolean' || typeof x.simple !== 'boolean' ||
-        !stringArray(x.errors) || !stringArray(x.nodes) || !stringArray(x.tokens) || !Array.isArray(x.commands)) return undefined;
+        (x.flat !== undefined && typeof x.flat !== 'boolean') || !stringArray(x.errors) || !stringArray(x.nodes) || !stringArray(x.tokens) || !Array.isArray(x.commands)) return undefined;
     if (!x.commands.every((c: any) => c && nullableString(c.name) && typeof c.invocationOperator === 'string' &&
         stringArray(c.redirections) && Array.isArray(c.elements) && c.elements.every((e: any) =>
           e && typeof e.kind === 'string' && typeof e.text === 'string' && nullableString(e.value) &&
           nullableString(e.parameter) && typeof e.hasArgument === 'boolean'))) return undefined;
+    if (x.commands.some((c: any) => c.text !== undefined &&
+        (typeof c.text !== 'string' || !Number.isInteger(c.start) || !Number.isInteger(c.end) ||
+          c.start < 0 || c.end <= c.start || c.end > x.source.length || x.source.slice(c.start, c.end) !== c.text))) return undefined;
     return x as PowerShellAstEvidence;
   } catch { return undefined; }
 }
@@ -107,7 +118,10 @@ export function nativePowerShellReadOnlyPaths(evidence: PowerShellAstEvidence | 
     'StringConstantExpressionAst', 'CommandParameterAst']);
   if (!evidence.nodes.length || evidence.nodes.some(node => !allowedNodes.has(node)) ||
       evidence.tokens.some(token => ['StopParsing', 'Comment', 'LineContinuation', 'Semi', 'NewLine', 'Pipe', 'Ampersand', 'Dot'].includes(token))) return undefined;
-  const cmd = evidence.commands[0];
+  return literalReadOnlyPaths(evidence.commands[0]);
+}
+
+function literalReadOnlyPaths(cmd: PowerShellAstEvidence['commands'][number]): readonly string[] | undefined {
   if (!cmd.name || cmd.invocationOperator !== 'Unknown' || cmd.redirections.length || !cmd.elements.length) return undefined;
   const [first, ...args] = cmd.elements;
   if (first.kind !== 'StringConstantExpressionAst' || first.text !== first.value ||
@@ -124,4 +138,44 @@ export function nativePowerShellReadOnlyPaths(evidence: PowerShellAstEvidence | 
       arg.value.split(/[\\/]/).some(part => part === '..' || /[ .]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)) ||
       !(arg.text === arg.value || arg.text === "'" + arg.value.replace(/'/g, "''") + "'")) return undefined;
   return [arg.value];
+}
+
+
+export interface PowerShellReadOnlySegment {
+  text: string;
+  name: string;
+  paths: readonly string[];
+  outputOnly: boolean;
+}
+
+/** Every direct pipeline element must independently pass the positive proof.
+ * Nested expressions, control flow and redirections cannot inherit a prefix. */
+export function nativePowerShellReadOnlySegments(evidence: PowerShellAstEvidence | undefined): readonly PowerShellReadOnlySegment[] | undefined {
+  if (!evidence?.valid || evidence.errors.length || !evidence.flat || !evidence.commands.length) return undefined;
+  const allowedNodes = new Set(['ScriptBlockAst', 'NamedBlockAst', 'PipelineAst', 'CommandAst',
+    'StringConstantExpressionAst', 'CommandParameterAst']);
+  if (!evidence.nodes.length || evidence.nodes.some(node => !allowedNodes.has(node)) ||
+      evidence.tokens.some(token => ['StopParsing', 'Comment', 'LineContinuation', 'Ampersand', 'Dot'].includes(token))) return undefined;
+  const segments: PowerShellReadOnlySegment[] = [];
+  let lastEnd = 0;
+  for (const cmd of evidence.commands) {
+    if (!cmd.name || !cmd.text || cmd.start === undefined || cmd.end === undefined || cmd.start < lastEnd ||
+        evidence.source.slice(cmd.start, cmd.end) !== cmd.text) return undefined;
+    const separator = evidence.source.slice(lastEnd, cmd.start);
+    if (!/^[\s;|]*$/.test(separator)) return undefined;
+    lastEnd = cmd.end;
+    const name = cmd.name.toLowerCase();
+    const outputOnly = ['out-null', 'out-string', 'out-host'].includes(name) &&
+      cmd.invocationOperator === 'Unknown' && !cmd.redirections.length && cmd.elements.length === 1 &&
+      cmd.elements[0].kind === 'StringConstantExpressionAst' && cmd.elements[0].text === cmd.elements[0].value &&
+      cmd.elements[0].value?.toLowerCase() === name;
+    // Pipeline binding can supply otherwise implicit paths or parameters.
+    // Only zero-argument output sinks may consume earlier pipeline values.
+    if (separator.includes('|') && !outputOnly) return undefined;
+    const paths = outputOnly ? [] : literalReadOnlyPaths(cmd);
+    if (!paths) return undefined;
+    segments.push({ text: cmd.text, name, paths, outputOnly });
+  }
+  if (!/^[\s;]*$/.test(evidence.source.slice(lastEnd)) || segments.every(segment => segment.outputOnly)) return undefined;
+  return segments;
 }

@@ -329,3 +329,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.22 B05：PowerShell 原生 AST 及 literal-path 验证（待 CI）
 
 对照 restored-src/src/utils/powershell/parser.ts:222–335,1179–1185、PowerShellTool/powershellSecurity.ts:714–785,1042–1051 和 pathValidation.ts:1528–1578，迁入共享 parse-only native AST 机制。固定脚本使用 ParseInput，命令以独立编码数据传递，不执行用户内容；限制输入、输出及 5s 超时，校验 schema 和原文。新增 AST 正向安全证明：单一 cmdlet、明确 LiteralPath、无动态参数、子表达式、重定向、复合管线；CLI Host 校验实际 cwd、真实路径、受保护目录和文件类型，允许安全读取候选匹配已获授权规则。既有无路径字面子集保留；无原生解析证据不扩展。新增结构化 AST 回归与 PowerShell 安装环境下真实解析测试（无可执行文件时跳过原生测试）。完整 PowerShell AST 规则优先级、更多命令/参数、复合语句及跨 Host 动态验收未完结，账本不变。
+
+### 11.23 B05：PowerShell AST 逐子命令权限及设备 Host 复核（待 CI）
+
+对照 restored-src/src/tools/PowerShellTool/powershellPermissions.ts:535–720 的 direct/nested command 枚举、零参数安全输出 cmdlet 与 deny/ask 优先：Core native AST 输出真实 extent 与 flat pipeline 证据，校验原文覆盖，逐子命令正向证明；仅零参数 Out-Null/Out-String/Out-Host 可消费管线输入，其他 pipeline 参数绑定、控制流、动态表达式及重定向不自动授权。CLI 对每个子命令分别匹配 Host 权限与 Skill command union；即使整条前缀允许，后续显式 deny/ask 仍优先。设备 daemon RPC 在本机权限允许后独立复查原生 AST；未建立 Gateway 到设备的可信授权传递，不扩大远程设备权限。新增结构化 AST、原生 PowerShell、CLI 复合规则测试。原生测试依赖安装 pwsh；完整参考参数/路径/别名/重定向语义及跨 Host 独立验收未结束，账本不变。

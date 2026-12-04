@@ -14,7 +14,7 @@ import { createSkillActivationTool } from './skill-tool.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import { createGitAgentTool } from './local/git-agent.js';
 import { createTaskPlanTool, type PlanStorage } from './task-plan.js';
-import { createPowerShellTool, checkPowerShellCommandGrant } from './powershell.js';
+import { createPowerShellTool, resolvePowerShellCommandSegments, checkPowerShellSubcommandPolicy } from './powershell.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
 import { NotebookSnapshots } from '../utils/notebook-snapshots.js';
 import { createNotebookEditTool } from './notebook-edit.js';
@@ -135,7 +135,13 @@ export async function toAgentToolSet(
                 parseShellCommand(input.command).type === 'command' &&
                 security.auditCommand(input.command).allowed &&
                 !!await security.resolveWorkspacePath(input.cwd || '.');
-              if (name === 'powershell') return checkPowerShellCommandGrant(input, execution.cwd, execution.signal);
+              if (name === 'powershell') {
+                const segments = await resolvePowerShellCommandSegments(input, execution.cwd, execution.signal);
+                return !!segments && segments.every(segment => {
+                  const decision = permissionPolicy.evaluateDecision(name, { ...input, command: segment.text });
+                  return decision.action !== 'deny' && !(decision.action === 'ask' && decision.source !== 'default');
+                });
+              }
               if (typeof input?.path !== 'string') return false;
               const resolved = await security.resolveWorkspacePath(input.path);
               const relative = path.relative(execution.cwd, resolved);
@@ -148,10 +154,24 @@ export async function toAgentToolSet(
               const execution = await executionContext();
               const origin = { settingsRoot: execution.cwd, workspaceRoot: execution.cwd };
               const resolved = name === 'bash' || name === 'powershell' ? input : { ...input, path: await new SecurityEngine(execution.cwd).resolveWorkspacePath(input.path) };
-              const nativePowerShellVerified = name === 'powershell' && await checkPowerShellCommandGrant(input, execution.cwd, execution.signal);
-              if (name === 'powershell' && !nativePowerShellVerified) return false;
-              return skillCommandRulesMatch(name, scopes, resolved, origin, undefined, nativePowerShellVerified);
+              if (name === 'powershell') {
+                const segments = await resolvePowerShellCommandSegments(input, execution.cwd, execution.signal);
+                return !!segments && segments.every(segment => {
+                  const args = { ...input, command: segment.text };
+                  const decision = permissionPolicy.evaluateDecision(name, args);
+                  if (decision.action === 'deny' || (decision.action === 'ask' && decision.source !== 'default')) return false;
+                  return segment.outputOnly || skillCommandRulesMatch(name, scopes, args, origin, undefined, true);
+                });
+              }
+              return skillCommandRulesMatch(name, scopes, resolved, origin);
             } catch { return false; }
+          },
+        } : {}),
+        ...(name === 'powershell' ? {
+          additionalPermission: async (input: any) => {
+            const execution = await executionContext();
+            return checkPowerShellSubcommandPolicy(input, execution.cwd,
+              args => permissionPolicy.evaluateDecision(name, args), execution.signal);
           },
         } : {}),
         beforeApproval: async (input: any) => {
@@ -171,7 +191,11 @@ export async function toAgentToolSet(
           if (permissionPolicy.evaluate(name, input) === 'deny') {
             return { error: `Permission policy denied ${name}. Check the active Ocean settings.` };
           }
-          return executeTool(localTool, input, { ...await executionContext(), signal: options?.abortSignal, toolCallId: options?.toolCallId });
+          const execution = await executionContext();
+          if (name === 'powershell' && await checkPowerShellSubcommandPolicy(input, execution.cwd,
+              args => permissionPolicy.evaluateDecision(name, args), options?.abortSignal) === 'deny')
+            return { error: 'PowerShell subcommand denied by active policy.' };
+          return executeTool(localTool, input, { ...execution, signal: options?.abortSignal, toolCallId: options?.toolCallId });
         },
       }];
     }),

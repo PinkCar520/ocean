@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { ToolContext, ToolResult } from '../types.js';
 import { SecurityEngine } from '../utils/security.js';
-import { parseNativePowerShell, nativePowerShellReadOnlyPaths, isPowerShellCommandGrantEligible } from '@ocean/core';
+import { parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, type PowerShellReadOnlySegment } from '@ocean/core';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 
@@ -20,32 +20,67 @@ export function resolvePowerShellExecutable(platform = process.platform): string
 /** Only the trusted Host may turn native parser/path evidence into a grant.
  * Preserve the previous no-path literal subset if PowerShell is unavailable;
  * failure or ambiguity never authorizes a new form. */
-export async function checkPowerShellCommandGrant(input: { command?: unknown; cwd?: string }, workspace: string, signal?: AbortSignal): Promise<boolean> {
-  if (typeof input?.command !== 'string' || signal?.aborted) return false;
+export async function resolvePowerShellCommandSegments(input: { command?: unknown; cwd?: string }, workspace: string, signal?: AbortSignal): Promise<readonly PowerShellReadOnlySegment[] | undefined> {
+  if (typeof input?.command !== 'string' || signal?.aborted) return undefined;
   const security = new SecurityEngine(workspace);
-  if (!security.auditPowerShellCommand(input.command).allowed) return false;
+  if (!security.auditPowerShellCommand(input.command).allowed) return undefined;
   try {
-    const cwd = await security.resolveWorkspacePath(input.cwd || '.');
-    // The previously supported literal/no-path commands need no extra proof.
-    if (isPowerShellCommandGrantEligible(input.command)) return !signal?.aborted;
+    const cwd = await security.resolveReadablePath(input.cwd || '.');
+    if (isPowerShellCommandGrantEligible(input.command)) return [{
+      text: input.command.trim(), name: input.command.trim().split(/\s+/)[0].toLowerCase(), paths: [], outputOnly: false,
+    }];
     const evidence = await parseNativePowerShell(input.command, resolvePowerShellExecutable(), cwd, signal);
-    if (!evidence) return false;
-    const paths = nativePowerShellReadOnlyPaths(evidence);
-    if (!paths) return false;
-    for (const target of paths) {
+    const segments = nativePowerShellReadOnlySegments(evidence);
+    if (!segments) return undefined;
+    for (const segment of segments) for (const target of segment.paths) {
       const lexical = path.resolve(cwd, target.replace(/[\\/]/g, path.sep));
       const resolved = await security.resolveReadablePath(lexical);
       const root = await security.resolveWorkspacePath('.');
       for (const candidate of [lexical, resolved]) {
         const relative = path.relative(root, candidate);
-        if (relative.split(path.sep).some(part => ['.git', '.ocean', '.claude', '.agents', '.vscode', '.ssh', '.aws', '.azure', '.gnupg'].includes(part.toLowerCase()))) return false;
+        if (relative.split(path.sep).some(part => ['.git', '.ocean', '.claude', '.agents', '.vscode', '.ssh', '.aws', '.azure', '.gnupg'].includes(part.toLowerCase()))) return undefined;
       }
       const stat = await fs.stat(resolved);
-      if (!stat.isFile() && !stat.isDirectory()) return false;
-      if (evidence.commands[0].name?.toLowerCase() === 'get-content' && !stat.isFile()) return false;
+      if (!stat.isFile() && !stat.isDirectory()) return undefined;
+      if (segment.name === 'get-content' && !stat.isFile()) return undefined;
     }
-    return !signal?.aborted;
-  } catch { return false; }
+    return signal?.aborted ? undefined : segments;
+  } catch { return undefined; }
+}
+
+export async function checkPowerShellCommandGrant(input: { command?: unknown; cwd?: string }, workspace: string, signal?: AbortSignal): Promise<boolean> {
+  return !!await resolvePowerShellCommandSegments(input, workspace, signal);
+}
+
+/** Inspect all native AST commands, including nested commands, before
+ * applying any whole-script allow. An unparseable input requires approval. */
+export async function checkPowerShellSubcommandPolicy(
+  input: { command?: unknown; cwd?: string }, workspace: string,
+  evaluate: (input: Record<string, unknown>) => { action: 'allow' | 'deny' | 'ask'; source: string },
+  signal?: AbortSignal,
+): Promise<'deny' | 'ask' | undefined> {
+  if (typeof input?.command !== 'string' || signal?.aborted) return 'deny';
+  const security = new SecurityEngine(workspace);
+  if (!security.auditPowerShellCommand(input.command).allowed) return 'deny';
+  if (isPowerShellCommandGrantEligible(input.command)) return undefined;
+  try {
+    const cwd = await security.resolveWorkspacePath(input.cwd || '.');
+    const evidence = await parseNativePowerShell(input.command, resolvePowerShellExecutable(), cwd, signal);
+    if (!evidence?.valid) return 'ask';
+    const full = evaluate(input);
+    const segments = nativePowerShellReadOnlySegments(evidence);
+    let ask = false;
+    for (const command of evidence.commands) {
+      if (!command.text || !command.name) { ask = true; continue; }
+      const decision = evaluate({ ...input, command: command.text });
+      if (decision.action === 'deny') return 'deny';
+      if (decision.action === 'ask' && (decision.source !== 'default' ||
+        (full.action === 'allow' && !segments?.some(segment => segment.text === command.text && segment.outputOnly)))) ask = true;
+    }
+    if (ask || !segments) return 'ask';
+    // Apply identical path constraints to explicit allow and dynamic allow.
+    return await resolvePowerShellCommandSegments(input, workspace, signal) ? undefined : 'ask';
+  } catch { return 'ask'; }
 }
 
 /** Execute a PowerShell command directly, without a second shell parser. */
