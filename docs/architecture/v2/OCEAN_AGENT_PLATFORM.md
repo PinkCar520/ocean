@@ -4,6 +4,10 @@
 
 Core v2、Claude Code Capability Migration 和 Composable Agent Architecture 合并为同一条研发主线。不重做三遍：每个选中的模块一次完成架构统一、参考行为对齐、可组合化及独立验收。既有 #149 和 [Core v2 交接证据](./CORE_V2_DEVELOPMENT.md)继续有效，但不是整个平台验收。
 
+## Phase 0 · Architecture Design
+
+[总体架构设计（待独立评审）](./AGENT_PLATFORM_DESIGN.md) 定义 Core/Harness/Host/Product 的职责、依赖方向、状态所有权、安全不变量与渐进装配切片。先复核现有实现与参考行为，再按模块交付；#167 已在研发的内容和 P0 安全修复可继续。
+
 ## 目标层级与产品
 
 - **产品**：Ocean Code（研发）、Ocean（通用）、OLO（环境式智能体）。
