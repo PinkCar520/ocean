@@ -1,12 +1,13 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef } from 'react';
 import { useInput } from 'ink';
 
 interface UseOceanInputProps {
   initialValue?: string;
   onEnter?: (value: string) => boolean | void; // Return true to keep value (completion)
   onTab?: (value: string) => string | void; // Return new value if completed
-  onUp?: () => void;
-  onDown?: () => void;
+  onUp?: (value: string) => void;
+  onDown?: (value: string) => void;
+  onChange?: (value: string) => void;
   isActive?: boolean;
 }
 
@@ -15,27 +16,36 @@ interface UseOceanInputProps {
  * Manages text state, cursor position, and keyboard events manually.
  * Fixed: Proper Unicode/Chinese character support and stable cursor tracking.
  */
-export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown, isActive = true }: UseOceanInputProps) {
-  const [value, setValue] = useState(initialValue);
-  const [cursorOffset, setCursorOffset] = useState(initialValue.length);
+export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown, onChange, isActive = true }: UseOceanInputProps) {
+  const [value, renderValue] = useState(initialValue);
+  const [cursorOffset, renderCursorOffset] = useState(initialValue.length);
   const valueRef = useRef(value);
   const cursorRef = useRef(cursorOffset);
   const pendingInput = useRef<string | null>(null);
 
-  // Keep refs in sync
-  valueRef.current = value;
-  cursorRef.current = cursorOffset;
+  // Native key events may arrive before React effects or rendering complete.
+  // Refs are the synchronous input model; state is only its rendered projection.
+  const setValue = (next: string) => {
+    if (valueRef.current === next) return;
+    valueRef.current = next;
+    onChange?.(next);
+    renderValue(next);
+  };
+  const setCursorOffset = (next: number) => {
+    cursorRef.current = next;
+    renderCursorOffset(next);
+  };
 
   useInput((input, key) => {
     // Skip if processing a pending batch
     if (pendingInput.current !== null) return;
     // 1. Handle Vertical Navigation (for suggestions)
     if (key.upArrow) {
-      if (onUp) onUp();
+      if (onUp) onUp(valueRef.current);
       return;
     }
     if (key.downArrow) {
-      if (onDown) onDown();
+      if (onDown) onDown(valueRef.current);
       return;
     }
 
@@ -51,9 +61,7 @@ export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown,
         const deleteFrom = [...prevChar].slice(-1).join('').length;
         const newValue = currentValue.slice(0, currentOffset - deleteFrom) + currentValue.slice(currentOffset);
         setValue(newValue);
-        valueRef.current = newValue;
         setCursorOffset(currentOffset - deleteFrom);
-        cursorRef.current = currentOffset - deleteFrom;
       }
       return;
     }
@@ -67,7 +75,6 @@ export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown,
       if (chars.length > 0) {
         const newOffset = currentOffset - chars.at(-1)!.length;
         setCursorOffset(newOffset);
-        cursorRef.current = newOffset;
       }
       return;
     }
@@ -80,7 +87,6 @@ export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown,
         const charLen = [...chars.slice(0, 1).join('')].length;
         const newOffset = Math.min(currentValue.length, currentOffset + charLen);
         setCursorOffset(newOffset);
-        cursorRef.current = newOffset;
       }
       return;
     }
@@ -88,7 +94,6 @@ export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown,
     if (key.ctrl && (input === 'a' || input === 'e')) {
       const offset = input === 'a' ? 0 : valueRef.current.length;
       setCursorOffset(offset);
-      cursorRef.current = offset;
       return;
     }
 
@@ -96,9 +101,7 @@ export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown,
       const offset = cursorRef.current;
       const next = valueRef.current.slice(0, offset) + '\n' + valueRef.current.slice(offset);
       setValue(next);
-      valueRef.current = next;
       setCursorOffset(offset + 1);
-      cursorRef.current = offset + 1;
       return;
     }
 
@@ -108,8 +111,6 @@ export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown,
       if (!keepValue) {
         setValue('');
         setCursorOffset(0);
-        valueRef.current = '';
-        cursorRef.current = 0;
       }
       return;
     }
@@ -122,8 +123,6 @@ export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown,
         if (completed) {
           setValue(completed);
           setCursorOffset(completed.length);
-          valueRef.current = completed;
-          cursorRef.current = completed.length;
         }
       }
       return;
@@ -136,9 +135,7 @@ export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown,
       const newValue = currentValue.slice(0, currentOffset) + input + currentValue.slice(currentOffset);
       const inputLength = input.length;
       setValue(newValue);
-      valueRef.current = newValue;
       setCursorOffset(currentOffset + inputLength);
-      cursorRef.current = currentOffset + inputLength;
     }
   }, { isActive });
 

@@ -42,6 +42,10 @@ function terminal(node: React.ReactElement, columns = 80) {
       await vi.waitFor(() => expect(stdin.isRaw).toBe(true));
       stdin.write(value);
     },
+    burst: async (...keys: string[]) => {
+      await vi.waitFor(() => expect(stdin.isRaw).toBe(true));
+      for (const key of keys) stdin.write(key);
+    },
     close: () => { app.unmount(); app.cleanup(); stdin.destroy(); stdout.destroy(); },
   };
 }
@@ -77,6 +81,18 @@ describe('real Ink terminal design regressions', () => {
       t.reset(); await t.key('\x1b[B');
       await vi.waitFor(() => expect(t.read()).toMatch(/❯ \/login/));
       await t.key('\r'); await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('/login'));
+    });
+  });
+  it('submits the last selected command without waiting for a React render between arrows and Enter', async () => {
+    const submit = vi.fn();
+    await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} />, 80, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
+      await t.key('/');
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10'));
+      await t.burst('\x1b[B', '\x1b[B', '\r');
+      await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('/logout'));
+      expect(submit).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
     });
   });
   it('preserves Chinese text and Unicode editing', async () => {

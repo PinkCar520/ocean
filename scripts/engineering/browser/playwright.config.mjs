@@ -5,7 +5,7 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const visualMode=process.env.OCEAN_BROWSER_VISUAL_TEST==='1';
 export default defineConfig({
  testDir:'.',
- testMatch:visualMode?'production-visual.spec.mjs':process.env.OCEAN_BROWSER_GATEWAY_TEST==='1'?'gateway-browser.spec.mjs':'primitive-browser.spec.mjs',
+ testMatch:visualMode?['production-visual.spec.mjs','oauth-visual.spec.mjs']:process.env.OCEAN_BROWSER_GATEWAY_TEST==='1'?'gateway-browser.spec.mjs':'primitive-browser.spec.mjs',
  timeout:visualMode?180_000:60_000,
  workers:1,
  retries:0,
