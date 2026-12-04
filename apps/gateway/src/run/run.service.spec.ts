@@ -53,11 +53,11 @@ describe('RunService', () => {
   const agentRun = {
     findUnique: jest.fn(async ({ where, include }: any) => {
       let run = where.id ? runs.get(where.id) : undefined;
-      if (where.userId_idempotencyKey) {
+      if (where.userId_idempotencyScope_idempotencyKey) {
         run = [...runs.values()].find(
           (item) =>
-            item.userId === where.userId_idempotencyKey.userId &&
-            item.idempotencyKey === where.userId_idempotencyKey.idempotencyKey,
+            item.userId === where.userId_idempotencyScope_idempotencyKey.userId &&
+            item.idempotencyKey === where.userId_idempotencyScope_idempotencyKey.idempotencyKey,
         );
       }
       return run && include

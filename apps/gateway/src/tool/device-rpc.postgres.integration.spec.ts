@@ -32,6 +32,8 @@ integration('device RPC against PostgreSQL', () => {
     admin = new Pool({ connectionString: url.toString() });
     await admin.query(`CREATE SCHEMA "${schema}"`);
     await admin.query(`
+      CREATE TABLE "${schema}"."spaces" ("id" TEXT PRIMARY KEY, "organizationId" TEXT);
+      INSERT INTO "${schema}"."spaces" VALUES ('work', NULL);
       CREATE TABLE "${schema}"."users" ("id" TEXT PRIMARY KEY, "workId" TEXT NOT NULL UNIQUE);
       CREATE TABLE "${schema}"."sessions" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "spaceId" TEXT NOT NULL, "workspaceSnapshot" JSONB);
       CREATE TABLE "${schema}"."agent_runs" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "spaceId" TEXT NOT NULL, "status" TEXT NOT NULL, "metadata" JSONB);

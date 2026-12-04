@@ -1,3 +1,4 @@
+import { organizationDeviceTools } from '../tool/device.tools';
 import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
 import { SubagentRunsService } from '../run/subagent-runs.service';
@@ -145,7 +146,7 @@ export class ToolExecutor {
       //    业务错误直接终态，不把 Run 置 running 后再失败
       const runCheck = await this.prisma.agentRun.findUnique({
         where: { id: runId },
-        select: { id: true, userId: true, priority: true, spaceId: true, status: true, metadata: true, parentRunId: true },
+        select: { id: true, userId: true, priority: true, spaceId: true, status: true, metadata: true, parentRunId: true, space: { select: { organizationId: true } } },
       });
       if (!runCheck) {
         return {
@@ -164,6 +165,9 @@ export class ToolExecutor {
           retryable: false,
           error: `Run ${runId} does not belong to user ${userId}`,
         };
+      }
+      if (runCheck.space?.organizationId && !organizationDeviceTools.includes(toolCall.name)) {
+        throw new TerminalToolError('Tool is unavailable in this organization.');
       }
       if (!['queued', 'running'].includes(runCheck.status)) return { jobId: job.id, runId, status: 'succeeded' };
       if (!permitsSubagentTool(policyForRun(runCheck.parentRunId, runCheck.metadata), toolCall.name)) throw new TerminalToolError('Subagent policy denied tool');
@@ -225,7 +229,7 @@ export class ToolExecutor {
       let updatedInput: Record<string, unknown> | undefined;
       if (!permissionDenial && requiresApproval) {
         sessionGranted = Boolean(!priorSDKApproval && sessionId && decision.source !== 'rule'
-          && await this.hasSessionGrant(userId, sessionId, toolCall, argsHash, decision.policyVersion));
+          && await this.hasSessionGrant(userId, sessionId, toolCall, argsHash, decision.policyVersion, runCheck.space?.organizationId));
         if (!sessionGranted && nonInteractive) {
           const verdict: HookRunResult = priorSDKApproval ? { blocked: false, reason: '' }
             : await this.hooks.run('PermissionRequest', hookInput, { spaceId: runCheck.spaceId })
@@ -558,6 +562,7 @@ export class ToolExecutor {
     toolCall: ToolCall,
     argsHash: string,
     policyVersion: string,
+    organizationId?: string | null,
   ): Promise<boolean> {
     const grant = await this.prisma.runApproval.findFirst({
       where: {
@@ -566,6 +571,7 @@ export class ToolExecutor {
         toolName: toolCall.name,
         argsHash,
         scope: 'session',
+        ...(organizationId && { run: { space: { organizationId } } }),
         policyVersion,
         status: 'approved',
         expiresAt: { gt: new Date() },

@@ -28,8 +28,11 @@ integration('Run execution ownership against PostgreSQL', () => {
     admin = new Pool({ connectionString: url.toString() });
     await admin.query(`CREATE SCHEMA "${schema}"`);
     await admin.query(`
+      CREATE TABLE "${schema}"."spaces" ("id" TEXT PRIMARY KEY, "organizationId" TEXT);
+      CREATE TABLE "${schema}"."organization_memberships" ("organizationId" TEXT, "userId" TEXT);
+      INSERT INTO "${schema}"."spaces" VALUES ('work', NULL);
       CREATE TABLE "${schema}"."agent_runs" (
-        "id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "status" TEXT NOT NULL,
+        "id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "status" TEXT NOT NULL, "spaceId" TEXT NOT NULL,
         "executionToken" TEXT, "executionJobId" TEXT, "executionAttempt" INTEGER
       );
       CREATE TABLE "${schema}"."outbox_events" (
@@ -37,7 +40,7 @@ integration('Run execution ownership against PostgreSQL', () => {
         "status" TEXT NOT NULL DEFAULT 'pending', "attempts" INTEGER NOT NULL DEFAULT 0,
         "lockedAt" TIMESTAMP(3), "lockedBy" TEXT
       );
-      INSERT INTO "${schema}"."agent_runs" VALUES ('run_1', 'user_1', 'queued', NULL, NULL, NULL);
+      INSERT INTO "${schema}"."agent_runs" VALUES ('run_1', 'user_1', 'queued', 'work', NULL, NULL, NULL);
       INSERT INTO "${schema}"."outbox_events" VALUES ('job_1', 'run.requested', 'run_1', 'pending', 1, NOW(), 'w0');
     `);
     pool = new Pool({ connectionString: url.toString(), options: `-c search_path=${schema}` });
@@ -86,4 +89,17 @@ integration('Run execution ownership against PostgreSQL', () => {
     expect((await admin.query(`SELECT status FROM "${schema}".agent_runs WHERE id = 'run_1'`)).rows[0].status).toBe('queued');
   }, 15000);
 
+  it('fences execution when an organization member is removed', async () => {
+    await admin.query(`
+      INSERT INTO "${schema}".spaces VALUES ('org-space', 'org-1');
+      INSERT INTO "${schema}".organization_memberships VALUES ('org-1', 'user_1');
+      UPDATE "${schema}".agent_runs SET "spaceId" = 'org-space', "executionToken" = NULL WHERE id = 'run_1';
+      UPDATE "${schema}".outbox_events SET attempts = 4, "lockedAt" = clock_timestamp() WHERE id = 'job_1';
+    `);
+    const lease = job(4);
+    expect(await prisma.$transaction(tx => claimRun(tx, lease, 'scoped-worker', 30_000))).toBe(true);
+    await admin.query(`DELETE FROM "${schema}".organization_memberships WHERE "organizationId" = 'org-1'`);
+    await expect(prisma.$transaction(tx => verifyRun(tx, lease, 'scoped-worker', 30_000))).rejects.toBeInstanceOf(LostRunOwnership);
+    expect(await prisma.$transaction(tx => claimRun(tx, lease, 'other-worker', 30_000))).toBe(false);
+  });
 });

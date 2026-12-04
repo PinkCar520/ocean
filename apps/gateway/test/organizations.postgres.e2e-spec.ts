@@ -1,3 +1,8 @@
+import { RunController } from '../src/run/run.controller';
+import { RunService } from '../src/run/run.service';
+import { OutboxService } from '../src/run/outbox.service';
+import { ArtifactStore } from '../src/artifact/artifact.store';
+import { MetricsService } from '../src/obs/metrics.service';
 import type { INestApplication } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
@@ -31,11 +36,12 @@ integration('organization HTTP scope on PostgreSQL', () => {
     if (!['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('Local isolated database required');
     db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href }) });
     const module = await Test.createTestingModule({
-      controllers: [AuthController, OAuthController, SpaceController, SessionController, ConversationShareController],
+      controllers: [RunController, AuthController, OAuthController, SpaceController, SessionController, ConversationShareController],
       providers: [
         { provide: 'PRISMA_CLIENT', useValue: db },
         { provide: JwtService, useValue: new JwtService({ secret: 'isolated-org-test', signOptions: { expiresIn: '5m' } }) },
         { provide: APP_GUARD, useClass: SsoAuthGuard },
+        RunService, OutboxService, ArtifactStore, MetricsService,
         AuthService, ApiKeyService, OAuthService, UserService, SpaceService, SessionService, ConversationShareService,
       ],
     }).compile();
@@ -80,6 +86,17 @@ integration('organization HTTP scope on PostgreSQL', () => {
     await http.get(`/api/sessions/${sessionId}/shares`).set(authorization(enterpriseToken)).expect(404);
     await http.delete('/api/sessions/all').set(authorization(enterpriseToken)).expect(200);
     await http.get(`/api/sessions/${sessionId}`).set(authorization(personalToken)).expect(200);
+
+    const runInput = { input: 'test', space: { id: 'work', type: 'work' }, idempotencyKey: 'same-request' };
+    const personalRun = await http.post('/api/runs').set(authorization(personalToken)).send(runInput).expect(201);
+    const enterpriseRun = await http.post('/api/runs').set(authorization(enterpriseToken)).send(runInput).expect(201);
+    const personalRunId = personalRun.body.run.id;
+    expect(enterpriseRun.body.run.id).not.toBe(personalRunId);
+    await http.get(`/api/runs/${personalRunId}`).set(authorization(enterpriseToken)).expect(404);
+    await http.post(`/api/runs/${personalRunId}/cancel`).set(authorization(enterpriseToken)).expect(404);
+    await http.post(`/api/runs/${personalRunId}/cancel`).set(authorization(personalToken)).expect(201);
+    const listing = await http.get('/api/runs').set(authorization(enterpriseToken)).expect(200);
+    expect(listing.body.map(({ id }: { id: string }) => id)).toEqual([enterpriseRun.body.run.id]);
 
     const { body: { code } } = await http.post('/api/auth/oauth/code').set(authorization(enterpriseToken)).expect(201);
     const exchanged = await http.post('/api/auth/oauth/token').send({ code }).expect(201);

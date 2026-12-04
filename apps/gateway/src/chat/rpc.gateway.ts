@@ -278,7 +278,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
   }
 
-  async sendToHost(hostId: string, method: string, params: any): Promise<any> {
+  async sendToHost(hostId: string, method: string, params: any, organizationId: string | null = null): Promise<any> {
     const host = this.hosts.get(hostId);
     if (!host || !(await this.workspaceHosts.isActive(hostId, host.credentialHash))) {
       throw new RemoteRpcError(`Workspace Host ${hostId} is not online or is no longer authorized.`);
@@ -292,7 +292,15 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
       throw new RemoteRpcError('Workspace Host RPC requires a session.');
     }
     const session = await this.prisma.session.findFirst({
-      where: { id: sessionId, userId: host.userId, space: { organizationId: null } },
+      where: {
+        id: sessionId,
+        userId: host.userId,
+        space: {
+          organizationId,
+          ...(organizationId && { organization: { memberships: { some: { userId: host.userId } } } }),
+        },
+        ...(organizationId && { workspace: { organizationId, userId: host.userId, hostId, status: 'active' } }),
+      },
       select: { workspaceSnapshot: true },
     });
     const storedSnapshot = workspaceSnapshotSchema.safeParse(session?.workspaceSnapshot);

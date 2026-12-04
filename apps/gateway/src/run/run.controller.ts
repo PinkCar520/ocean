@@ -1,8 +1,10 @@
+import { organizationDeviceTools } from '../tool/device.tools';
 import {
   BadRequestException,
   Body,
   Controller,
   Get,
+  ForbiddenException,
   NotFoundException,
   Param,
   Post,
@@ -19,10 +21,12 @@ import {
   toolCallSchema,
 } from '@ocean/contracts';
 
+import { OrganizationRoute } from '../auth/sso.guard';
 import { ArtifactStore } from '../artifact/artifact.store';
 import { RunService } from './run.service';
 
 @Controller('api/runs')
+@OrganizationRoute()
 export class RunController {
   constructor(
     private readonly runService: RunService,
@@ -34,8 +38,8 @@ export class RunController {
    * 重新执行已失败/取消/暂停的 Run（产品级重试入口）。
    */
   @Post(':id/retry')
-  retry(@Param('id') id: string, @Req() request: any) {
-    return this.runService.retry(id, this.userId(request));
+  async retry(@Param('id') id: string, @Req() request: any) {
+    return this.runService.retry(id, await this.authorizeRun(id, request));
   }
 
   /**
@@ -43,8 +47,8 @@ export class RunController {
    * 恢复暂停/等待输入的 Run（产品级续跑入口；审批续跑走 approve/decide）。
    */
   @Post(':id/resume')
-  resume(@Param('id') id: string, @Req() request: any) {
-    return this.runService.resume(id, this.userId(request));
+  async resume(@Param('id') id: string, @Req() request: any) {
+    return this.runService.resume(id, await this.authorizeRun(id, request));
   }
 
   /**
@@ -62,7 +66,7 @@ export class RunController {
     @Body() body: any,
     @Req() request: any,
   ) {
-    const userId = this.userId(request);
+    const userId = await this.authorizeRun(id, request);
     if (!userId) return { success: false, error: 'Unauthorized' };
     if (!body?.name || typeof body.content !== 'string') {
       return { success: false, error: 'name and content(string) are required' };
@@ -83,7 +87,7 @@ export class RunController {
     @Req() request: any,
     @Res() response: Response,
   ) {
-    const userId = this.userId(request);
+    const userId = await this.authorizeRun(id, request);
     await this.runService.getStatus(id, userId); // 归属校验（404/403）
     try {
       const content = await this.artifactStore.load(id, artifactId);
@@ -104,7 +108,7 @@ export class RunController {
   ) {
     const parsed = runPrioritySchema.optional().safeParse(priority);
     if (!parsed.success) throw new BadRequestException('Invalid run priority.');
-    return this.runService.list(this.userId(request), spaceId, parsed.data);
+    return this.runService.list(this.userId(request), spaceId, parsed.data, request.user?.organizationId);
   }
 
   @Post()
@@ -116,27 +120,30 @@ export class RunController {
         issues: parsed.error.issues,
       });
     }
-    return this.runService.create(this.userId(request), parsed.data);
+    const userId = this.userId(request);
+    return request.user.organizationId
+      ? this.runService.create(userId, parsed.data, request.user.organizationId)
+      : this.runService.create(userId, parsed.data);
   }
 
   @Get(':id/status')
   async status(@Param('id') id: string, @Req() request: any) {
-    return { status: await this.runService.getStatus(id, this.userId(request)) };
+    return { status: await this.runService.getStatus(id, await this.authorizeRun(id, request)) };
   }
 
   @Get(':id')
-  get(@Param('id') id: string, @Req() request: any) {
-    return this.runService.get(id, this.userId(request));
+  async get(@Param('id') id: string, @Req() request: any) {
+    return this.runService.get(id, await this.authorizeRun(id, request));
   }
 
   @Post(':id/inquiries/:toolCallId/answer')
-  answerInquiry(@Param('id') id: string, @Param('toolCallId') toolCallId: string, @Body() body: unknown, @Req() request: any) {
-    return this.runService.answerInquiry(id, this.userId(request), toolCallId, body);
+  async answerInquiry(@Param('id') id: string, @Param('toolCallId') toolCallId: string, @Body() body: unknown, @Req() request: any) {
+    return this.runService.answerInquiry(id, await this.authorizeRun(id, request), toolCallId, body);
   }
 
   @Post(':id/cancel')
-  cancel(@Param('id') id: string, @Req() request: any) {
-    return this.runService.cancel(id, this.userId(request));
+  async cancel(@Param('id') id: string, @Req() request: any) {
+    return this.runService.cancel(id, await this.authorizeRun(id, request));
   }
 
   /**
@@ -146,7 +153,7 @@ export class RunController {
    * 相同 idempotencyKey 的重复投递由 Worker 幂等执行（不产生二次外部写）。
    */
   @Post(':id/tool-calls')
-  createToolCall(
+  async createToolCall(
     @Param('id') id: string,
     @Body() body: unknown,
     @Req() request: any,
@@ -158,9 +165,12 @@ export class RunController {
         issues: parsed.error.issues,
       });
     }
+    if (request.user?.organizationId && !organizationDeviceTools.includes(parsed.data.name)) {
+      throw new ForbiddenException('Tool is unavailable in this organization.');
+    }
     return this.runService.createToolCall(
       id,
-      this.userId(request),
+      await this.authorizeRun(id, request),
       parsed.data,
     );
   }
@@ -172,7 +182,7 @@ export class RunController {
    * approved → Run 重新投递 tool.requested 从检查点续跑；rejected → Run cancelled。
    */
   @Post(':id/approvals/:approvalId/decide')
-  decideApproval(
+  async decideApproval(
     @Param('id') id: string,
     @Param('approvalId') approvalId: string,
     @Body() body: unknown,
@@ -191,7 +201,7 @@ export class RunController {
     return this.runService.decideApproval(
       id,
       approvalId,
-      this.userId(request),
+      await this.authorizeRun(id, request),
       parsed.data.decision,
       parsed.data.scope ?? 'once',
       ...changes,
@@ -203,8 +213,8 @@ export class RunController {
    * 步骤明细（model_call/tool_call/approval 的落库记录），供前端展示执行轨迹。
    */
   @Get(':id/steps')
-  steps(@Param('id') id: string, @Req() request: any) {
-    return this.runService.listSteps(id, this.userId(request));
+  async steps(@Param('id') id: string, @Req() request: any) {
+    return this.runService.listSteps(id, await this.authorizeRun(id, request));
   }
 
   /**
@@ -224,7 +234,7 @@ export class RunController {
     @Res() response: Response,
     @Query('after') after?: string,
   ) {
-    const userId = this.userId(request);
+    const userId = await this.authorizeRun(id, request);
     let afterSeq: number | undefined;
     const lastEventIdHeader = request.headers['last-event-id'];
     const afterSource =
@@ -280,6 +290,7 @@ export class RunController {
       if (polling || closed) return;
       polling = true;
       try {
+        await this.runService.assertRunScope(id, userId, request.user?.organizationId);
         const next = await this.runService.listEvents(id, userId, lastSeq);
         if (closed) return;
         if (next.length > 0) send(next);
@@ -310,6 +321,12 @@ export class RunController {
       if (!closed) response.write(`: ping\n\n`);
     }, 15000);
 
+  }
+
+  private async authorizeRun(id: string, request: any): Promise<string> {
+    const userId = this.userId(request);
+    await this.runService.assertRunScope(id, userId, request.user?.organizationId);
+    return userId;
   }
 
   private userId(request: any): string {

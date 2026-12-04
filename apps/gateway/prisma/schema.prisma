@@ -226,6 +226,7 @@ model AgentRun {
   status         String        @default("queued")
   priority       String        @default("interactive") // critical | interactive | background（Phase 4 第 6 项）
   idempotencyKey String?
+  idempotencyScope String @default("")
   metadata       Json?
   events         RunEvent[]
   coreEvents     RuntimeCoreEvent[]
@@ -236,7 +237,7 @@ model AgentRun {
   updatedAt      DateTime      @updatedAt
 
   @@unique([parentRunId, parentToolCallId])
-  @@unique([userId, idempotencyKey])
+  @@unique([userId, idempotencyScope, idempotencyKey])
   @@index([userId, status])
   @@index([spaceId, createdAt])
   @@map("agent_runs")

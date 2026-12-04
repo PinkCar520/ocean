@@ -51,13 +51,14 @@ export class DeviceRpcDispatcher implements OnModuleInit, OnModuleDestroy {
       await this.prisma.outboxEvent.updateMany({ where: { id: row.id, status: 'pending' }, data: { status: 'failed', lastError: 'Device request expired before dispatch.' } });
       return;
     }
-    const run = await this.prisma.agentRun.findUnique({ where: { id: request.runId }, select: { userId: true, status: true } });
+    const run = await this.prisma.agentRun.findUnique({ where: { id: request.runId }, select: { userId: true, status: true, spaceId: true, space: { select: { organizationId: true } } } });
     if (!run || run.userId !== request.userId || run.status !== 'running') {
       await this.prisma.outboxEvent.updateMany({ where: { id: row.id, status: 'pending' }, data: { status: 'cancelled', lastError: 'Run is no longer active.' } });
       return;
     }
+    const organizationId = run.space?.organizationId ?? null;
     const session = await this.prisma.session.findFirst({
-      where: { id: request.sessionId, userId: request.userId },
+      where: { id: request.sessionId, userId: request.userId, spaceId: run.spaceId },
       select: { workspaceSnapshot: true },
     });
     const persistedSnapshot = workspaceSnapshotSchema.safeParse(session?.workspaceSnapshot);
@@ -75,7 +76,7 @@ export class DeviceRpcDispatcher implements OnModuleInit, OnModuleDestroy {
         ...request.input,
         sessionId: request.sessionId,
         workspaceSnapshot: snapshot.data,
-      });
+      }, ...(organizationId ? [organizationId] : []));
       const payload = JSON.parse(JSON.stringify({ ...request, result: result ?? null })) as Prisma.InputJsonValue;
       await this.prisma.outboxEvent.updateMany({ where: { id: row.id, status: 'dispatched', lockedBy: this.instanceId }, data: { status: 'processed', payload, processedAt: new Date(), lockedAt: null, lockedBy: null } });
     } catch (error) {

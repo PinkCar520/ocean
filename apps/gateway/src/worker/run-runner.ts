@@ -1,3 +1,4 @@
+import { organizationDeviceTools } from '../tool/device.tools';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
 import { policyForRun, permitsSubagentTool, type SubagentPolicy } from '../run/subagent-policy';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -132,7 +133,10 @@ export class RunRunner {
       //    Run 不存在 / 用户不匹配属于终态业务错误：直接返回，不写库、不可重试，
       //    由 Worker 确认消息（避免残留消息无限重试）。
       const takeover = await this.fencedTransaction(async (tx) => {
-        const run = await tx.agentRun.findUnique({ where: { id: runId } });
+        const run = await tx.agentRun.findUnique({
+          where: { id: runId },
+          include: { space: { select: { organizationId: true } } },
+        });
         if (!run)
           return { ok: false as const, reason: `Run ${runId} not found` };
         if (run.userId !== userId)
@@ -212,7 +216,11 @@ export class RunRunner {
         return {
           ok: true as const, input: run.input, priority: run.priority, spaceId: run.spaceId,
           policy, modelId, reasoningEffort, settings,
-          toolNames: Array.isArray(metadata?.toolNames) ? metadata.toolNames : undefined,
+          toolNames: run.space?.organizationId
+            ? (sessionMetadata?.sessionId
+              ? organizationDeviceTools.filter(name => !Array.isArray(metadata?.toolNames) || metadata.toolNames.includes(name))
+              : [])
+            : Array.isArray(metadata?.toolNames) ? metadata.toolNames : undefined,
         };
       });
 
