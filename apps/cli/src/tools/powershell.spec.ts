@@ -2,7 +2,9 @@ import { chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:f
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createPowerShellTool, resolvePowerShellExecutable } from './powershell.js';
+import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant } from './powershell.js';
+import { decodePowerShellAst, nativePowerShellReadOnlyPaths, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
+import { execFileSync } from 'node:child_process';
 import { SecurityEngine } from '../utils/security.js';
 
 describe('CLI PowerShell tool', () => {
@@ -11,6 +13,64 @@ describe('CLI PowerShell tool', () => {
   afterEach(async () => {
     if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
   });
+
+  it('accepts only structured, positive AST proof of a literal read-only command', () => {
+    const evidence: PowerShellAstEvidence = {
+      schema: 1, source: "Get-Content -LiteralPath 'notes.txt'", valid: true, simple: true, errors: [],
+      nodes: ['ScriptBlockAst', 'NamedBlockAst', 'PipelineAst', 'CommandAst', 'StringConstantExpressionAst', 'CommandParameterAst'],
+      tokens: ['Generic', 'Parameter', 'StringLiteral', 'EndOfInput'],
+      commands: [{ name: 'Get-Content', invocationOperator: 'Unknown', redirections: [], elements: [
+        { kind: 'StringConstantExpressionAst', text: 'Get-Content', value: 'Get-Content', parameter: null, hasArgument: false },
+        { kind: 'CommandParameterAst', text: '-LiteralPath', value: null, parameter: 'LiteralPath', hasArgument: false },
+        { kind: 'StringConstantExpressionAst', text: "'notes.txt'", value: 'notes.txt', parameter: null, hasArgument: false },
+      ] }],
+    };
+    expect(nativePowerShellReadOnlyPaths(decodePowerShellAst(JSON.stringify(evidence)))).toEqual(['notes.txt']);
+    expect(decodePowerShellAst('invalid')).toBeUndefined();
+    expect(decodePowerShellAst(JSON.stringify({ ...evidence, commands: [{ name: 'Get-Content' }] }))).toBeUndefined();
+    for (const changed of [
+      { ...evidence, valid: false },
+      { ...evidence, simple: false },
+      { ...evidence, nodes: [...evidence.nodes, 'SubExpressionAst'] },
+      { ...evidence, tokens: [...evidence.tokens, 'Pipe'] },
+      { ...evidence, commands: [{ ...evidence.commands[0], invocationOperator: 'Ampersand' }] },
+      { ...evidence, commands: [{ ...evidence.commands[0], redirections: ['FileRedirectionAst'] }] },
+    ]) expect(nativePowerShellReadOnlyPaths(changed)).toBeUndefined();
+    for (const target of ['../outside', '..\\outside', '/outside', 'C:\\Windows', 'env:PATH', 'file*', 'NUL', 'secret.']) {
+      const changed = structuredClone(evidence);
+      changed.commands[0].elements[2].value = target;
+      changed.commands[0].elements[2].text = "'" + target + "'";
+      expect(nativePowerShellReadOnlyPaths(changed), target).toBeUndefined();
+    }
+  });
+
+  it('uses native PowerShell AST when installed and validates real workspace paths', async () => {
+    const executable = resolvePowerShellExecutable();
+    // Native execution coverage is explicitly skipped only when the platform
+    // lacks PowerShell; structured evidence tests above always run.
+    try { execFileSync(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()'], { timeout: 5000 }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-ps-native-'));
+    await writeFile(path.join(tempRoot, 'notes.txt'), 'fixture');
+    await writeFile(path.join(tempRoot, '.env'), 'fixture');
+    const command = "Get-Content -LiteralPath 'notes.txt'";
+    const parsed = await parseNativePowerShell(command, executable, tempRoot);
+    expect(parsed?.valid).toBe(true);
+    expect(nativePowerShellReadOnlyPaths(parsed)).toEqual(['notes.txt']);
+    expect(await checkPowerShellCommandGrant({ command }, tempRoot)).toBe(true);
+    for (const raw of [
+      "Get-Content -LiteralPath '.env'",
+      "Get-Content -LiteralPath '../outside'",
+      "Get-Content -LiteralPath 'missing.txt'",
+      "Get-Content -LiteralPath 'notes.txt' | Out-Null",
+      "Get-Content -LiteralPath $(Write-Output 'notes.txt')",
+      "Get-Content -LiteralPath 'notes.txt' > copied.txt",
+    ]) expect(await checkPowerShellCommandGrant({ command: raw }, tempRoot), raw).toBe(false);
+    await expect(readFile(path.join(tempRoot, 'copied.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+  }, 45000);
 
   it('chooses the native executable for each platform', () => {
     expect(resolvePowerShellExecutable('win32')).toBe('powershell.exe');

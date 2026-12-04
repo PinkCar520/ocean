@@ -325,3 +325,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.21 B05：PowerShell command 规则的安全子集（待 CI）
 
 对照 restored-src/src/tools/PowerShellTool/powershellPermissions.ts:170–280,385–505：修复共享 shell prefix 的 PowerShell 大小写及 tab 边界；known built-in alias 只在 deny/ask 扩展匹配，不扩大 allow。CLI 动态授权仅开放 Get-Location、Get-ChildItem（可选 -Name）无路径、无脚本的字面单命令，同时保留真实 workspace cwd、安全审计和默认审批；Core 匹配器拒绝其他 PowerShell 自动授权。新增 policy 及真实 CLI 工具适配器回归。参考 PowerShell 原生 AST、全部命令别名、参数及文件重定向安全验证尚未移植，Gateway mandatory approval 未放宽；账本不变。
+
+### 11.22 B05：PowerShell 原生 AST 及 literal-path 验证（待 CI）
+
+对照 restored-src/src/utils/powershell/parser.ts:222–335,1179–1185、PowerShellTool/powershellSecurity.ts:714–785,1042–1051 和 pathValidation.ts:1528–1578，迁入共享 parse-only native AST 机制。固定脚本使用 ParseInput，命令以独立编码数据传递，不执行用户内容；限制输入、输出及 5s 超时，校验 schema 和原文。新增 AST 正向安全证明：单一 cmdlet、明确 LiteralPath、无动态参数、子表达式、重定向、复合管线；CLI Host 校验实际 cwd、真实路径、受保护目录和文件类型，允许安全读取候选匹配已获授权规则。既有无路径字面子集保留；无原生解析证据不扩展。新增结构化 AST 回归与 PowerShell 安装环境下真实解析测试（无可执行文件时跳过原生测试）。完整 PowerShell AST 规则优先级、更多命令/参数、复合语句及跨 Host 动态验收未完结，账本不变。

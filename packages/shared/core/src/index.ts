@@ -181,3 +181,6 @@ export type { SkillDescriptor, SkillActivation, SkillBinding } from './skills-ru
 export { AgentExecutionDriver, AgentExecutionEngine, validateAgentModelDecision, nextDurableToolCall, planDurableModelDecision, nextAgentExecutionDirective, planAgentExecutionResume, planAgentCompletion, planAgentFailure, planAgentTurn } from './agent-execution-engine.js';
 export type { AgentModelDecision, AgentModelRequestPolicy, AgentModelPort, AgentTranscriptPort, AgentCompletionPort, AgentExecutionPorts, AgentExecutionResult, AgentExecutionDirective, AgentTerminalDirective, AgentFailureDirective, AgentTurnReadiness, AgentTurnPlan } from './agent-execution-engine.js';
 export { chatImageMiddleware } from './chat-image-middleware.js';
+
+export { parseNativePowerShell, decodePowerShellAst, nativePowerShellReadOnlyPaths } from './powershell-ast.js';
+export type { PowerShellAstEvidence, PowerShellAstElement } from './powershell-ast.js';

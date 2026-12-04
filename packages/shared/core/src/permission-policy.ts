@@ -602,7 +602,7 @@ export function applyPermissionSettingsUpdate(settings: PermissionSettings, upda
 
 /** Command-origin grants reuse the permission grammar, but shell auto-allow is
  * limited to literal, single commands. Never match a compound script by prefix. */
-export function skillCommandRuleMatches(pattern: string, toolName: string, input: unknown, origin?: PermissionRuleOrigin, mcpServer?: string): boolean {
+export function skillCommandRuleMatches(pattern: string, toolName: string, input: unknown, origin?: PermissionRuleOrigin, mcpServer?: string, nativePowerShellVerified = false): boolean {
   const parsed = parseToolPattern(pattern);
   const name = parsed?.toolName ?? pattern;
   if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(name)) return false;
@@ -611,7 +611,7 @@ export function skillCommandRuleMatches(pattern: string, toolName: string, input
     if (typeof args.command !== 'string' || parseShellCommand(args.command).type !== 'command') return false;
   }
   if (['powershell', 'local_powershell', 'PowerShell'].includes(toolName) &&
-      !isPowerShellCommandGrantEligible(args.command)) return false;
+      !isPowerShellCommandGrantEligible(args.command) && !nativePowerShellVerified) return false;
   // Parameterized rules for unknown tool families have no trustworthy input
   // grammar; fail closed instead of falling back to arbitrary string prefixes.
   if (parsed?.content !== undefined && ![

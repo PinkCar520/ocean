@@ -132,7 +132,7 @@ export function parseSkillCommandRules(value: unknown): string[] | undefined {
 
 export function skillCommandRulesMatch(
   name: string, scopes: readonly (readonly string[] | null | undefined)[],
-  input: unknown, origin?: PermissionRuleOrigin, mcpServer?: string,
+  input: unknown, origin?: PermissionRuleOrigin, mcpServer?: string, nativePowerShellVerified = false,
 ): boolean {
-  return scopes.some(scope => scope?.some(rule => skillCommandRuleMatches(rule, name, input, origin, mcpServer)));
+  return scopes.some(scope => scope?.some(rule => skillCommandRuleMatches(rule, name, input, origin, mcpServer, nativePowerShellVerified)));
 }

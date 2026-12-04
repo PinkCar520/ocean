@@ -1,7 +1,7 @@
 import { executeTool } from './base.js';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
-import { parseShellCommand, isPowerShellCommandGrantEligible, skillCommandRulesMatch, type SkillBinding } from '@ocean/core';
+import { parseShellCommand, skillCommandRulesMatch, type SkillBinding } from '@ocean/core';
 import { GitTool } from './local/git.js';
 import * as path from 'node:path';
 import { createCheckpointTool } from './checkpoint.js';
@@ -14,7 +14,7 @@ import { createSkillActivationTool } from './skill-tool.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import { createGitAgentTool } from './local/git-agent.js';
 import { createTaskPlanTool, type PlanStorage } from './task-plan.js';
-import { createPowerShellTool } from './powershell.js';
+import { createPowerShellTool, checkPowerShellCommandGrant } from './powershell.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
 import { NotebookSnapshots } from '../utils/notebook-snapshots.js';
 import { createNotebookEditTool } from './notebook-edit.js';
@@ -135,9 +135,7 @@ export async function toAgentToolSet(
                 parseShellCommand(input.command).type === 'command' &&
                 security.auditCommand(input.command).allowed &&
                 !!await security.resolveWorkspacePath(input.cwd || '.');
-              if (name === 'powershell') return isPowerShellCommandGrantEligible(input?.command) &&
-                security.auditPowerShellCommand(input.command).allowed &&
-                !!await security.resolveWorkspacePath(input.cwd || '.');
+              if (name === 'powershell') return checkPowerShellCommandGrant(input, execution.cwd, execution.signal);
               if (typeof input?.path !== 'string') return false;
               const resolved = await security.resolveWorkspacePath(input.path);
               const relative = path.relative(execution.cwd, resolved);
@@ -150,7 +148,9 @@ export async function toAgentToolSet(
               const execution = await executionContext();
               const origin = { settingsRoot: execution.cwd, workspaceRoot: execution.cwd };
               const resolved = name === 'bash' || name === 'powershell' ? input : { ...input, path: await new SecurityEngine(execution.cwd).resolveWorkspacePath(input.path) };
-              return skillCommandRulesMatch(name, scopes, resolved, origin);
+              const nativePowerShellVerified = name === 'powershell' && await checkPowerShellCommandGrant(input, execution.cwd, execution.signal);
+              if (name === 'powershell' && !nativePowerShellVerified) return false;
+              return skillCommandRulesMatch(name, scopes, resolved, origin, undefined, nativePowerShellVerified);
             } catch { return false; }
           },
         } : {}),
