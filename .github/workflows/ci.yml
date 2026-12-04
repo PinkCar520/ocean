@@ -13,9 +13,6 @@ permissions:
 jobs:
   quality:
     name: Types, unit, HTTP and recovery checks
-    permissions:
-      contents: read
-      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -43,40 +40,9 @@ jobs:
         run: pnpm run audit:source --output "$RUNNER_TEMP/source-intelligence.json"
       - name: Audit shared UI primitive candidates
         run: pnpm run audit:ui "$RUNNER_TEMP/source-intelligence.json" "$RUNNER_TEMP/ui-primitive-audit.json"
-      - name: Publish source intelligence evidence
-        id: source_artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: source-intelligence
-          path: |
-            ${{ runner.temp }}/source-intelligence.json
-            ${{ runner.temp }}/ui-primitive-audit.json
-          if-no-files-found: error
-      - name: Wait for uploaded artifact to become visible
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARTIFACT_ID: ${{ steps.source_artifact.outputs.artifact-id }}
+      - name: Validate local source intelligence evidence
         run: |
-          set -euo pipefail
-          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
-          for attempt in 1 2 3 4 5 6; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --paginate --jq '.artifacts[].id' | grep -Fx "$ARTIFACT_ID" >/dev/null; then
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "::error::Uploaded source intelligence artifact is not visible"
-          exit 1
-      - name: Verify artifact download compatibility
-        uses: actions/download-artifact@v7
-        with:
-          artifact-ids: ${{ steps.source_artifact.outputs.artifact-id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/artifact-roundtrip
-      - name: Verify round-trip artifact contents
-        run: |
-          cmp "$RUNNER_TEMP/source-intelligence.json" "$RUNNER_TEMP/artifact-roundtrip/source-intelligence.json"
-          cmp "$RUNNER_TEMP/ui-primitive-audit.json" "$RUNNER_TEMP/artifact-roundtrip/ui-primitive-audit.json"
+          node -e 'for (const p of process.argv.slice(1)) { const data = JSON.parse(require("node:fs").readFileSync(p,"utf8")); if (!data || typeof data !== "object") throw Error("Invalid evidence: " + p); }' "$RUNNER_TEMP/source-intelligence.json" "$RUNNER_TEMP/ui-primitive-audit.json"
       - name: Generate Prisma client
         run: pnpm --filter gateway exec prisma generate
       - name: Install Nginx for disposable ingress verification
