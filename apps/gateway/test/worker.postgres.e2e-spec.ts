@@ -2135,31 +2135,44 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    writeFileSync(hookFile, previous);
   }
  }, 12000);
- it('persists Stop hook feedback and completes a second model turn through the real queue', async () => {
+ it.each([
+  { maxTurns: 1, expectedStatus: 'failed' },
+  { maxTurns: 2, expectedStatus: 'succeeded' },
+ ])('persists Stop feedback and enforces a $maxTurns-turn limit through the real queue', async ({ maxTurns, expectedStatus }) => {
   const hookFile = resolve(policyHome, 'hooks.json');
-  const marker = resolve(policyHome, 'stop-once');
+  const previous = readFileSync(hookFile, 'utf8');
+  const marker = resolve(policyHome, 'stop-once-' + maxTurns);
+  const before = providerContract.requests.length;
   const script = `const fs=require('node:fs');const p=${JSON.stringify(marker)};if(!fs.existsSync(p)){fs.writeFileSync(p,'1');console.log(JSON.stringify({decision:'block',reason:'verify before stopping'}));}`;
   try {
    writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: { Stop: [{ hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}` }] }] } }));
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
-    .send({ space: { id: spaceId, type: 'work' }, input: 'Stop hook continuation' }).expect(201);
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Stop hook continuation',
+     metadata: { modelId: providerModelId, maxTurns, toolNames: [] } }).expect(201);
    const runId = response.body.run?.id ?? response.body.id;
-   worker.start(); await waitFor(runId, 'succeeded');
-   // The terminal Run status commits before the Worker acknowledges its
-   // outbox message. Wait for the independent durable ack before asserting,
-   // instead of stopping the Worker while the second ack is still in flight.
+   worker.start(); await waitFor(runId, expectedStatus);
+   // Stop feedback always queues a continuation delivery. Even when the
+   // turn limit prevents its model call, wait for its durable acknowledgment.
    const ackDeadline = Date.now() + 5000;
-   let processed = await db.outboxEvent.count({ where: { aggregateId: runId, status: 'processed' } });
+   let processed = await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested', status: 'processed' } });
    while (processed < 2 && Date.now() < ackDeadline) {
     await new Promise(resolve => setTimeout(resolve, 25));
-    processed = await db.outboxEvent.count({ where: { aggregateId: runId, status: 'processed' } });
+    processed = await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested', status: 'processed' } });
    }
    expect(processed).toBe(2);
+   expect(providerContract.requests.slice(before)).toHaveLength(maxTurns);
    const steps = await db.runStep.findMany({ where: { runId, kind: 'model_call' }, orderBy: { seq: 'asc' } });
-   expect(steps).toHaveLength(2);
+   expect(steps).toHaveLength(maxTurns);
+   expect(steps.every(step => step.status === 'succeeded')).toBe(true);
    expect(steps[0].output).toMatchObject({ hookFeedback: 'verify before stopping' });
-   expect(steps[1]).toMatchObject({ status: 'succeeded' });
-  } finally { worker.stop(); writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {} })); }
+   if (maxTurns === 1) {
+    expect((await db.runEvent.findFirstOrThrow({ where: { runId, type: 'run.failed' } })).payload)
+     .toMatchObject({ message: expect.stringContaining('used 1 model turns (limit 1)') });
+   } else {
+    expect(steps[1].output).toMatchObject({ text: 'OCEAN_PROVIDER_OK' });
+    expect(JSON.stringify(providerContract.requests[before + 1].messages)).toContain('verify before stopping');
+   }
+  } finally { worker.stop(); writeFileSync(hookFile, previous); rmSync(marker, { force: true }); }
  }, 20000);
 
  it('allows only one retry transition when concurrent requests see the same cancelled Run', async () => {

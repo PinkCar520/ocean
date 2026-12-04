@@ -198,3 +198,37 @@ it('recovers the exact final reply and keeps the already-settled tool from execu
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+it.each([1, 2])('charges an accepted Stop continuation within a %i-turn CLI budget', async maxSteps => {
+  const workspace = await mkdtemp(join(tmpdir(), 'ocean-stop-feedback-budget-'));
+  try {
+    const runtimeDirectory = join(workspace, 'events');
+    const sessionStore = new SessionStore(join(workspace, 'sessions'));
+    const session = await sessionStore.create(workspace);
+    next.mockResolvedValueOnce({ kind: 'complete', text: 'draft reply' })
+      .mockResolvedValueOnce({ kind: 'complete', text: 'final reply' });
+    const result = runOceanCoreLocal({
+      sessionStore, sessionId: session.id, workspace, runtimeDirectory,
+      prompt: 'Fixture prompt.', maxSteps, model: {} as any, systemPrompt: 'Fixture.', tools: {},
+      authorization: { evaluate: async () => 'deny' as const },
+      completion: {
+        verify: async (_messages: readonly unknown[], text: string) => text === 'draft reply' ? [] : ['verified'],
+        onIncomplete: async () => ({ role: 'user', content: 'Fixture Stop feedback.' }),
+      },
+    });
+    if (maxSteps === 1) await expect(result).rejects.toThrow('Agent execution exceeded maximum steps');
+    else await expect(result).resolves.toMatchObject({ text: 'final reply' });
+    const saved = await sessionStore.loadPersisted(session.id, workspace);
+    const history = await new FileRuntimeEventStore(runtimeDirectory).read(saved.coreTurn!.runId);
+    expect(replayRuntime(saved.coreTurn!.runId, history))
+      .toMatchObject({ modelTurnLimit: maxSteps, state: maxSteps === 1 ? 'failed' : 'completed' });
+    expect(countInlineModelTurns(history)).toBe(maxSteps);
+    expect(saved.messages.slice(1).map(message => message.content)).toEqual([
+      'draft reply', 'Fixture Stop feedback.', ...(maxSteps === 2 ? ['final reply'] : []),
+    ]);
+    expect(next).toHaveBeenCalledTimes(maxSteps);
+    if (maxSteps === 2) expect(next.mock.calls[1][0]).toContainEqual({ role: 'user', content: 'Fixture Stop feedback.' });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

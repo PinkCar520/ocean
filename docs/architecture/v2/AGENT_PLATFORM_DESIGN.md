@@ -357,3 +357,9 @@ CLI 在现有 SessionStore 原子写入中同时保存已验证最终文本与�
 独立源码复审以 `1a511e726033b884bd95594d55913fa927d33ab5` 为准。CLI 恢复只读复核工具 journal，验证与终态补写均受已核对的 Runtime revision 约束，原先两项阻断解除；此结论仅关闭「已验证最终回复的同 Run 恢复」子项，不是整个 A01 或 Phase 0。该提交的 [Quality #1150](https://github.com/PinkCar520/ocean/actions/runs/47356921296) 与 [双平台原生终端 #50](https://github.com/PinkCar520/ocean/actions/runs/47356921797) 均已通过。
 
 Gateway 源码复审确认成功模型步骤、Core 完成和会话回复为同一受所有权保护的事务。原提交只测试取消终态的旧投递，上述新增回归补成功终态；完整 A01 仍需对已持久化的非最终 Stop feedback 与计轮事件之间的恢复边界验收。B06/D01 旧会话、权限持续有效性和兼容迁移仍需独立验收，能力账本不升档。
+
+### 11.28 A01 非最终 Stop 反馈的轮次边界
+
+[CLI](../../../apps/cli/src/llm/core-text-completion-recovery.integration.spec.ts)和 [Gateway](../../../apps/gateway/test/worker.postgres.e2e-spec.ts)的正常路径先保存草稿与 Stop 反馈，再按已用轮次决定是否继续；限额为 1 时不得请求第二次模型；Gateway 仍确认已入队的续跑投递，但确认投递不算模型轮次。限额为 2 时两端均带着原反馈继续。参考 `restored-src/src/query.ts:1267–1301`，Stop 阻断也将助手正文和反馈加入后续上下文；这不是参考实现具有崩溃后轮次记账的证据。
+
+在真实 CLI 会话文件和 Runtime 文件注入中断时，草稿与反馈可以已经落盘、但 `persisting_results` 尚未落盘。当前恢复可漏计这一轮并多发一次模型请求；§11.26 的最终回复回执不覆盖此处。Gateway 将成功模型步骤、反馈和下一投递写在同一事务，本轮的定向测试不覆盖数据库断线。候选修复限于新写入的非最终反馈：沿用现有会话写入与 Run/revision 核验，在本轮未记账时仅补一次，再按原预算继续或停止；不要重跑已接受的 Stop hook，不从旧记录反推缺失回执。本节记录测试与待确认边界，不引入生产行为变更。
