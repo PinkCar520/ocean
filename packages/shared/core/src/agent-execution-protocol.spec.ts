@@ -219,3 +219,43 @@ describe('Skill approval requirements', () => {
   expect((await runtime.snapshot('approval-binding')).skillApprovalTools).toEqual({ review: ['read'] });
  });
 });
+
+describe('Runtime identity dictionaries', () => {
+ it.each(['__proto__', 'constructor', 'toString'])('preserves Skill scopes and tool claims for identity %s through replay', async id => {
+  const { AgentRuntime } = await import('./agent-runtime.js');
+  const { MemoryRuntimeEventStore } = await import('./runtime-memory-store.js');
+  const { replayRuntime } = await import('./runtime-contract.js');
+  const { skillScopesAllowTool } = await import('./skills-runtime.js');
+  const { createHash } = await import('node:crypto');
+  const store = new MemoryRuntimeEventStore();
+  const runtime = new AgentRuntime(store, { execute: async () => null });
+  const runId = 'identity-run';
+  await runtime.create(runId, 'session');
+  await runtime.activateSkill(runId, id, 'project', [], 'a'.repeat(64), ['read']);
+  const initial = replayRuntime(runId, await store.read(runId));
+  expect(Object.hasOwn(initial.skillToolConstraints, id)).toBe(true);
+  expect(Object.values(initial.skillToolConstraints)).toEqual([[]]);
+  expect(skillScopesAllowTool('read', Object.values(initial.skillToolConstraints))).toBe(false);
+  expect(Object.hasOwn(initial.skillApprovalTools!, id)).toBe(true);
+  expect(initial.skillApprovalTools![id]).toEqual(['read']);
+  expect(initial.pendingTools[id]).toBeUndefined();
+  expect(initial.queuedTools[id]).toBeUndefined();
+  await runtime.transition(runId, 'preparing_context');
+  await runtime.transition(runId, 'calling_model');
+  await runtime.transition(runId, 'validating_tools');
+  await runtime.proposeTools(runId, [{ id, name: 'read', input: {} }]);
+  await runtime.transition(runId, 'executing_tools');
+  const invocation = { id, runId, toolName: 'read', input: {},
+   inputDigest: createHash('sha256').update('{}').digest('hex'), host: 'local' as const };
+  await runtime.prepareTool(runId, invocation);
+  const snapshot = await runtime.snapshot(runId);
+  expect(Object.hasOwn(snapshot.queuedTools, id)).toBe(true);
+  expect(Object.hasOwn(snapshot.pendingTools, id)).toBe(true);
+  expect(snapshot.pendingTools[id]).toBe('prepared');
+  await runtime.settlePreparedTool(runId, id, 'succeeded', {});
+  const restored = replayRuntime(runId, JSON.parse(JSON.stringify(await store.read(runId))));
+  expect(Object.hasOwn(restored.pendingTools, id)).toBe(true);
+  expect(restored.pendingTools[id]).toBe('succeeded');
+  expect(Object.values(restored.skillToolConstraints)).toEqual([[]]);
+ });
+});

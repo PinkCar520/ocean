@@ -80,8 +80,10 @@ export function canTransition(from: RuntimeState, to: RuntimeState): boolean {
 }
 /** Pure replay: the event stream is the authority, not the last UI message. */
 export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): RuntimeSnapshot {
-  const pendingTools: Record<string, 'prepared' | 'succeeded' | 'failed' | 'unknown'> = {};
-  const queuedTools: Record<string, { toolName: string; inputDigest: string }> = {};
+  // Persisted identities are data, not object properties inherited from Object.prototype.
+  // Keep the existing Record snapshot contract but use prototype-free dictionaries.
+  const pendingTools: Record<string, 'prepared' | 'succeeded' | 'failed' | 'unknown'> = Object.create(null);
+  const queuedTools: Record<string, { toolName: string; inputDigest: string }> = Object.create(null);
   let state: RuntimeState = 'created';
   let revision = 0;
   let created = false;
@@ -94,7 +96,7 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
   const canRetryCancellation = () => state === 'cancelled' && reconciledSinceCancellation &&
     Object.values(pendingTools).every(value => value === 'succeeded');
   const activeSkills = new Set<string>();
-  const skillToolConstraints: Record<string, readonly string[] | null> = {};
+  const skillToolConstraints: Record<string, readonly string[] | null> = Object.create(null);
   const skillRevisions = new Map<string, string>();
   const skillSources = new Map<string, string>();
   const skillApprovalTools: Record<string, readonly string[]> = Object.create(null);
@@ -218,7 +220,7 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
     ...(modelTurnLimit === undefined ? {} : { modelTurnLimit }),
     ...(canRetryCancellation() ? { retryableAfterReconciliation: true as const } : {}),
     activeSkills: [...activeSkills], skillToolConstraints,
-    ...(Object.keys(skillApprovalTools).length ? { skillApprovalTools: { ...skillApprovalTools } } : {}) };
+    ...(Object.keys(skillApprovalTools).length ? { skillApprovalTools } : {}) };
 }
 
 /** Count accepted inline model decisions from validated Runtime history. A

@@ -269,3 +269,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 
 - **A01：** [真实跨 Host 回归](../../../apps/gateway/test/worker.postgres.e2e-spec.ts) 通过编译 CLI、隔离 PostgreSQL Worker 和回环模型，覆盖新 Run 的最后一轮、已提交只读工具回执后 CLI 重启保持原 Run 和预算、及 Gateway 同 Run 传输失败不算成功步骤。复审另发现文本／Stop-hook 反馈先写 transcript，再进入已计数状态；写入失败后该决策仍可能被重取。工具决策则在验证阶段已计入。关闭前需定义「已接受」与「已提交」的计费点，并对两端补最终文本、反馈写入失败、完成标记写入失败的恢复验收。
 - **B06：** [真实 CLI Skill 版本回归](../../../apps/cli/src/llm/core-cli-skill-revision.integration.spec.ts) 覆盖已激活版本发生变化后不向模型发送恢复请求，新会话显式激活能取得新版。当前旧 CLI 激活回执缺版本时自动续聊拒绝，Gateway 兼容旧已冻结 metadata；不能视为同一种迁移语义。关闭前须阅定旧会话迁移提示、未激活旧会话与未变版本同 Run 的回归，以及 Gateway 实际执行入口的老记录与撤回边界。
+
+### 11.8 R01：Runtime 身份字典加固（待 CI 与独立验收）
+
+基于 af9709e 的独立验收：参考 restored-src/src/skills/loadSkillsDir.ts 使用 Map/Set 管理发现、去重与动态 Skill 身份。Ocean 保留现有 RuntimeSnapshot Record 契约，以无原型字典承载 pendingTools、queuedTools、skillToolConstraints 与追加审批，避免普通对象继承属性导致身份冲突或约束丢失。新增 Core 重放/工具 claim/settle 特殊身份回归及默认 CLI 子进程真实 Skill 激活、模型投影、恶意回传隐藏工具的零效果断言。不改变事件格式或 Skill 名称语义。参考目录根 LICENSE/package.json 在当前源码基线无法取得，未直接复制参考源码，仅借鉴其身份索引设计。此切片不关闭 R02 审批缓存、R03 轮次提交边界或 Phase 0，不提升能力账本。
