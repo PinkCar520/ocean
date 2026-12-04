@@ -168,6 +168,8 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
         throw new Error('Invalid completion verification');
       completionVerified = true;
     } else if (event.type === 'tool.settled') {
+      if (event.outcome !== 'succeeded' && event.outcome !== 'failed' && event.outcome !== 'unknown')
+        throw new Error('Invalid tool settlement outcome');
       if (pendingTools[event.invocationId] !== 'prepared') throw new Error('Tool settlement without preparation');
       pendingTools[event.invocationId] = event.outcome;
     } else if (event.type === 'tool.reconciled') {

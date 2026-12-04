@@ -780,6 +780,35 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   await expect(store.append(runId, 1, [{ type: 'run.transitioned', runId, at, from: 'created', to: 'preparing_context' }])).rejects.toThrow('revision conflict');
  }, 15000);
 
+ it('rejects an unrecognized persisted tool outcome through the real PostgreSQL reader', async () => {
+  const at = '2026-01-01T00:00:00.000Z';
+  const row = await db.agentRun.create({ data: { userId, spaceId, spaceType: 'work', input: 'Journal validation', status: 'paused' } });
+  const runId = row.id;
+  const transition = (from: string, to: string) => ({ type: 'run.transitioned', runId, at, from, to });
+  const prefix = [{ type: 'run.created', runId, at }, transition('created', 'preparing_context'),
+   transition('preparing_context', 'calling_model'), transition('calling_model', 'validating_tools'),
+   transition('validating_tools', 'executing_tools'), { type: 'tool.prepared', runId, at,
+    invocation: { id: 'fixture', runId, toolName: 'echo', input: {},
+     inputDigest: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a', host: 'remote' } }];
+  const settlement = { type: 'tool.settled', runId, at, invocationId: 'fixture', outcome: 'unrecognized' };
+  await db.runtimeCoreEvent.createMany({ data: [...prefix, settlement].map((payload, index) => ({
+   runId, sequence: index + 1, payload,
+  })) });
+  const store = new PrismaRuntimeEventStore(db);
+  await expect(store.read(runId)).rejects.toThrow('Invalid tool settlement outcome');
+  await db.runtimeCoreEvent.updateMany({ where: { runId, sequence: prefix.length + 1 },
+   data: { payload: { ...settlement, outcome: 'unknown' } } });
+  await expect(store.read(runId)).resolves.toHaveLength(prefix.length + 1);
+  await db.runtimeCoreEvent.create({ data: { runId, sequence: prefix.length + 2, payload: {
+   type: 'tool.unrecognized', runId, at, invocationId: 'fixture', outcome: 'succeeded',
+  } } });
+  await expect(store.read(runId)).rejects.toThrow('Unknown runtime event type');
+  await db.runtimeCoreEvent.deleteMany({ where: { runId, sequence: prefix.length + 2 } });
+  await db.runtimeCoreEvent.updateMany({ where: { runId, sequence: 1 },
+   data: { payload: { ...prefix[0], schemaVersion: 2 } } });
+  await expect(store.read(runId)).rejects.toThrow('Unsupported runtime event schema');
+
+ });
  it('recovers a persisted stale running Run during Worker startup', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'recover abandoned execution' }).expect(201);
