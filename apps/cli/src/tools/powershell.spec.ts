@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from './powershell.js';
-import { decodePowerShellAst, collectPowerShellGuardDecisions, collectPowerShellRuleDecisions, collectPowerShellFallbackDecisions, reducePowerShellDecisions, referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo, getPowerShellCommandPrefixStatic, getPowerShellCompoundCommandPrefixesStatic, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
+import { decodePowerShellAst, collectPowerShellGuardDecisions, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, powershellToolCheckExactMatchPermission, powershellToolCheckPermission, collectPowerShellFallbackDecisions, reducePowerShellDecisions, referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo, getPowerShellCommandPrefixStatic, getPowerShellCompoundCommandPrefixesStatic, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
 import { execFileSync } from 'node:child_process';
 import { SecurityEngine } from '../utils/security.js';
 import { toAgentToolSet } from './index.js';
@@ -43,6 +43,30 @@ describe('CLI PowerShell tool', () => {
       changed.commands[0].elements[2].text = "'" + target + "'";
       expect(nativePowerShellReadOnlyPaths(changed), target).toBeUndefined();
     }
+  });
+
+  it('ports exact and prefix rule decisions and Step 5 candidate without granting unverified scripts', () => {
+    const allow = { pattern: 'PowerShell(Get-Location)', action: 'allow' as const };
+    const deny = { pattern: 'PowerShell(Remove-Item:*)', action: 'deny' as const };
+    const context = { rules: { allow: new Map([['Get-Location', allow]]), deny: new Map([['Remove-Item:*', deny]]), ask: new Map() } };
+    expect(powershellToolCheckExactMatchPermission({ command: 'Get-Location' }, context).behavior).toBe('allow');
+    expect(powershellToolCheckExactMatchPermission({ command: 'Remove-Item file.txt' }, context).behavior).toBe('passthrough');
+    expect(powershellToolCheckPermission({ command: 'rm file.txt' }, context).behavior).toBe('deny');
+    const evidence = (parts: string[][]): PowerShellAstEvidence => {
+      let offset = 0;
+      const literal = (text: string) => ({ kind: 'StringConstantExpressionAst', text, value: text, parameter: null, hasArgument: false });
+      return { schema: 1, source: parts.map(p => p.join(' ')).join('; '), valid: true, simple: parts.length === 1, flat: true, errors: [], nodes: ['ScriptBlockAst', 'NamedBlockAst', 'PipelineAst', 'CommandAst', 'StringConstantExpressionAst'], tokens: [],
+        commands: parts.map(words => {
+          const text = words.join(' '), start = offset; offset += text.length + 2;
+          return { name: words[0], text, start, end: start + text.length, invocationOperator: 'Unknown', redirections: [], elements: words.map(literal) };
+        }) };
+    };
+    const evaluate = () => ({ action: 'ask' as const, source: 'default' });
+    const safe = evidence([['Get-Location'], ['Get-Location']]);
+    expect(referencePowerShellPermissionCandidate({ command: safe.source }, safe, process.cwd(), evaluate).behavior).toBe('allow');
+    const unsafe = evidence([['Get-Location'], ['Stop-Process']]);
+    expect(referencePowerShellPermissionCandidate({ command: unsafe.source }, unsafe, process.cwd(), evaluate).behavior).toBe('passthrough');
+    expect(referencePowerShellPermissionCandidate({ command: safe.source }, { ...safe, flat: false }, process.cwd(), evaluate).behavior).toBe('ask');
   });
 
   it('keeps parser-failure restrictions and canonical subcommand deny ahead of earlier ask', () => {

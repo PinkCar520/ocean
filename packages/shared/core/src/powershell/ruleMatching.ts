@@ -226,3 +226,200 @@ export function filterRulesByContentsMatchingInput<T>(
 export function matchesPowerShellRestriction(pattern: string, command: string, behavior: 'deny' | 'ask'): boolean {
   return filterRulesByContentsMatchingInput({ command }, new Map([[pattern, true]]), 'prefix', behavior).length > 0;
 }
+
+/** Source rule decision functions use an explicit rule snapshot, not an
+ * implicit Host policy load. The results are candidates, never grants. */
+type PermissionRule = { pattern: string; action: 'deny' | 'ask' | 'allow' };
+type ToolPermissionContext = { rules: Readonly<Record<PermissionRule['action'], Map<string, PermissionRule>>> };
+type PermissionDecisionReason = { type: 'rule'; rule: PermissionRule } | { type: 'other'; reason: string };
+type PermissionResult = {
+  behavior: 'deny' | 'ask' | 'allow' | 'passthrough';
+  message?: string;
+  updatedInput?: PowerShellInput;
+  decisionReason?: PermissionDecisionReason;
+  suggestions?: PermissionUpdate[];
+};
+function getRuleByContentsForToolName(context: ToolPermissionContext, _tool: string, action: PermissionRule['action']) {
+  return context.rules[action];
+}
+function createPermissionRequestMessage(tool: string, reason?: PermissionDecisionReason): string {
+  return reason?.type === 'other' ? reason.reason : `Permission to use ${tool} requires approval.`;
+}
+
+function matchingRulesForInput(
+  input: PowerShellInput,
+  toolPermissionContext: ToolPermissionContext,
+  matchMode: 'exact' | 'prefix',
+) {
+  const denyRuleByContents = getRuleByContentsForToolName(
+    toolPermissionContext,
+    POWERSHELL_TOOL_NAME,
+    'deny',
+  )
+  const matchingDenyRules = filterRulesByContentsMatchingInput(
+    input,
+    denyRuleByContents,
+    matchMode,
+    'deny',
+  )
+
+  const askRuleByContents = getRuleByContentsForToolName(
+    toolPermissionContext,
+    POWERSHELL_TOOL_NAME,
+    'ask',
+  )
+  const matchingAskRules = filterRulesByContentsMatchingInput(
+    input,
+    askRuleByContents,
+    matchMode,
+    'ask',
+  )
+
+  const allowRuleByContents = getRuleByContentsForToolName(
+    toolPermissionContext,
+    POWERSHELL_TOOL_NAME,
+    'allow',
+  )
+  const matchingAllowRules = filterRulesByContentsMatchingInput(
+    input,
+    allowRuleByContents,
+    matchMode,
+    'allow',
+  )
+
+  return { matchingDenyRules, matchingAskRules, matchingAllowRules }
+}
+
+/**
+ * Check if the command is an exact match for a permission rule.
+ */
+export function powershellToolCheckExactMatchPermission(
+  input: PowerShellInput,
+  toolPermissionContext: ToolPermissionContext,
+): PermissionResult {
+  const trimmedCommand = input.command.trim()
+  const { matchingDenyRules, matchingAskRules, matchingAllowRules } =
+    matchingRulesForInput(input, toolPermissionContext, 'exact')
+
+  if (matchingDenyRules[0] !== undefined) {
+    return {
+      behavior: 'deny',
+      message: `Permission to use ${POWERSHELL_TOOL_NAME} with command ${trimmedCommand} has been denied.`,
+      decisionReason: { type: 'rule', rule: matchingDenyRules[0] },
+    }
+  }
+
+  if (matchingAskRules[0] !== undefined) {
+    return {
+      behavior: 'ask',
+      message: createPermissionRequestMessage(POWERSHELL_TOOL_NAME),
+      decisionReason: { type: 'rule', rule: matchingAskRules[0] },
+    }
+  }
+
+  if (matchingAllowRules[0] !== undefined) {
+    return {
+      behavior: 'allow',
+      updatedInput: input,
+      decisionReason: { type: 'rule', rule: matchingAllowRules[0] },
+    }
+  }
+
+  const decisionReason: PermissionDecisionReason = {
+    type: 'other' as const,
+    reason: 'This command requires approval',
+  }
+  return {
+    behavior: 'passthrough',
+    message: createPermissionRequestMessage(
+      POWERSHELL_TOOL_NAME,
+      decisionReason,
+    ),
+    decisionReason,
+    suggestions: suggestionForExactCommand(trimmedCommand),
+  }
+}
+
+/**
+ * Check permission for a PowerShell command including prefix matches.
+ */
+export function powershellToolCheckPermission(
+  input: PowerShellInput,
+  toolPermissionContext: ToolPermissionContext,
+): PermissionResult {
+  const command = input.command.trim()
+
+  // 1. Check exact match first
+  const exactMatchResult = powershellToolCheckExactMatchPermission(
+    input,
+    toolPermissionContext,
+  )
+
+  // 1a. Deny/ask if exact command has a rule
+  if (
+    exactMatchResult.behavior === 'deny' ||
+    exactMatchResult.behavior === 'ask'
+  ) {
+    return exactMatchResult
+  }
+
+  // 2. Find all matching rules (prefix or exact)
+  const { matchingDenyRules, matchingAskRules, matchingAllowRules } =
+    matchingRulesForInput(input, toolPermissionContext, 'prefix')
+
+  // 2a. Deny if command has a deny rule
+  if (matchingDenyRules[0] !== undefined) {
+    return {
+      behavior: 'deny',
+      message: `Permission to use ${POWERSHELL_TOOL_NAME} with command ${command} has been denied.`,
+      decisionReason: {
+        type: 'rule',
+        rule: matchingDenyRules[0],
+      },
+    }
+  }
+
+  // 2b. Ask if command has an ask rule
+  if (matchingAskRules[0] !== undefined) {
+    return {
+      behavior: 'ask',
+      message: createPermissionRequestMessage(POWERSHELL_TOOL_NAME),
+      decisionReason: {
+        type: 'rule',
+        rule: matchingAskRules[0],
+      },
+    }
+  }
+
+  // 3. Allow if command had an exact match allow
+  if (exactMatchResult.behavior === 'allow') {
+    return exactMatchResult
+  }
+
+  // 4. Allow if command has an allow rule
+  if (matchingAllowRules[0] !== undefined) {
+    return {
+      behavior: 'allow',
+      updatedInput: input,
+      decisionReason: {
+        type: 'rule',
+        rule: matchingAllowRules[0],
+      },
+    }
+  }
+
+  // 5. Passthrough since no rules match, will trigger permission prompt
+  const decisionReason = {
+    type: 'other' as const,
+    reason: 'This command requires approval',
+  }
+  return {
+    behavior: 'passthrough',
+    message: createPermissionRequestMessage(
+      POWERSHELL_TOOL_NAME,
+      decisionReason,
+    ),
+    decisionReason,
+    suggestions: suggestionForExactCommand(command),
+  }
+}

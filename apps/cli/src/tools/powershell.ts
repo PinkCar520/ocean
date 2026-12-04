@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { ToolContext, ToolResult } from '../types.js';
 import { SecurityEngine } from '../utils/security.js';
-import { collectPowerShellGuardDecisions, collectPowerShellFallbackDecisions, collectPowerShellRuleDecisions, reducePowerShellDecisions, parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, analyzePowerShellPaths, classifyPowerShellPath, isDangerousPowerShellRemovalPath, isDangerousPowerShellRemovalRawPath, type PowerShellReadOnlySegment } from '@ocean/core';
+import { collectPowerShellGuardDecisions, collectPowerShellFallbackDecisions, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, reducePowerShellDecisions, parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, analyzePowerShellPaths, classifyPowerShellPath, isDangerousPowerShellRemovalPath, isDangerousPowerShellRemovalRawPath, type PowerShellReadOnlySegment } from '@ocean/core';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 
@@ -108,6 +108,10 @@ export async function checkPowerShellSubcommandPolicy(
       } catch { ask = true; }
     }
     if (ask || !segments) decisions.push({ behavior: 'ask' });
+    // Source positive candidate is an additional guard, not a new grant.
+    const candidate = referencePowerShellPermissionCandidate(commandInput, evidence, cwd, evaluate);
+    if (candidate.behavior === 'deny') decisions.push(candidate);
+    else if (candidate.behavior !== 'allow') decisions.push({ behavior: 'ask' });
     const reduced = reducePowerShellDecisions(decisions);
     if (reduced?.behavior === 'deny') return 'deny';
     if (reduced?.behavior === 'ask') return 'ask';

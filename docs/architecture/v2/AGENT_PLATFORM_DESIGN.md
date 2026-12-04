@@ -464,3 +464,7 @@ Session 写入/追加、Runtime event append 与 query-only journal reconciliati
 ### R02 PowerShell rule matching and subcommand restrictions (pending CI)
 
 直接复制 `utils/permissions/shellRuleMatching.ts` 与 `powershellPermissions.ts` 的 filterRulesByContentsMatchingInput、exact suggestion、规则解析及 parser stripModulePrefix，分别迁入 shell/ruleMatching.ts 和 powershell/ruleMatching.ts；共享 permission-policy 删除旧的小型 PS alias deny normalizer，限制规则复用参考匹配器；保留现有 raw allow 与 Bash 兼容行为，不放宽别名正向授权。主流程将 raw/canonical subcommand deny/ask、parse-failed fallback 与危险删除检查收敛到 powershell/permissions.ts，原参考 PS_ASSIGN_PREFIX_RE 接入现有分片器，CLI 继续使用 Host path/security/managed/session policy 端口，原 fast path 不跳过显式 deny/ask。尚未完成参考 exact allow 和 step 5 正向授权、完整 parser/pathValidation、UI suggestions；不提升账本。
+
+### R02 PowerShell exact and Step 5 source candidate (pending CI)
+
+直接提取 reference matchingRulesForInput、powershellToolCheckExactMatchPermission、powershellToolCheckPermission 至 powershell/ruleMatching.ts，规则快照/建议返回类型作 Ocean 适配；复制 getSubCommandsForPermissionCheck 与 Step 5/6 分支（explicit allow、argLeaksValue、cwd/link guards、read-only fallback、单 statement acceptEdits、fail-closed statement coverage、pending suggestions）至 powershell/permissions.ts。复用 flat AST adapter，实际 Host evaluate callback 保持原权限规则来源；CLI 当前 narrow read-only/path proof 仍必须成立，candidate 仅额外限制而不是直接授权。Exact Allow 的实时规则快照、mode 自动授权调度与建议 UI 尚未装配；未宣称完整等价。新增回归测试，账本不提升。
