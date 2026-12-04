@@ -227,6 +227,60 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     }));
   });
 
+  it('binds Gateway session approval reuse to the frozen Skill revision', async () => {
+    const { skillRevisionDigest } = require('@ocean/core');
+    const metadata = (content: string) => ({
+      sessionId: 'session_1',
+      selectedSkillGuidance: JSON.stringify([{ skill: 'review', content }]),
+      selectedSkillApprovalTools: ['approval.tool'],
+      selectedSkillBindings: [{ id: 'skill_1', source: 'registry', slug: 'review',
+        revision: skillRevisionDigest(['ocean-registry-skill-v1', 'skill_1', 'review', content, null, ['approval.tool']]),
+        requiresApproval: ['approval.tool'] }],
+    });
+    let grantedVersion: string | undefined;
+    for (const content of ['original', 'original', 'revised']) {
+      const { executor, toolExecute, tx, prisma } = createExecutor({
+        run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: metadata(content) },
+      });
+      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockReturnValue({
+        action: 'ask', reason: 'fixture', policyVersion: 'host-v1', source: 'default',
+      } as any);
+      prisma.runApproval.findFirst.mockImplementation(async ({ where }: any) =>
+        where.scope === 'session' && grantedVersion !== undefined && where.policyVersion === grantedVersion
+          ? { id: 'grant_1' } : null);
+      const reuse = content === 'original' && grantedVersion !== undefined;
+      expect(await executor.execute(toolJob({ name: 'approval.tool' }))).toMatchObject({ status: 'succeeded' });
+      if (reuse) {
+        expect(toolExecute).toHaveBeenCalledTimes(1);
+        expect(tx.runApproval.create).not.toHaveBeenCalled();
+      } else {
+        expect(toolExecute).not.toHaveBeenCalled();
+        expect(tx.runApproval.create).toHaveBeenCalledTimes(1);
+        const version = (tx.runApproval.create.mock.calls[0] as any)[0].data.policyVersion;
+        expect(version).toMatch(/^skill-v1:[a-f0-9]{64}$/);
+        if (grantedVersion === undefined) grantedVersion = version;
+        else expect(version).not.toBe(grantedVersion);
+      }
+    }
+  });
+
+  it('does not reuse a session grant for an unversioned historical Skill selection', async () => {
+    const { executor, toolExecute, tx, prisma } = createExecutor({
+      run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: {
+        sessionId: 'session_1', selectedSkillApprovalTools: ['approval.tool'],
+      } },
+      sessionGrant: { id: 'old-grant' },
+    });
+    expect(await executor.execute(toolJob({ name: 'approval.tool' }))).toMatchObject({ status: 'succeeded' });
+    expect(toolExecute).not.toHaveBeenCalled();
+    expect(prisma.runApproval.findFirst).not.toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ scope: 'session' }),
+    }));
+    expect(tx.runApproval.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ sessionId: null, policyVersion: expect.stringMatching(/^skill-v1:/) }),
+    }));
+  });
+
   it('invalidates an approved call when the policy version changed and requests a new approval', async () => {
     const { executor, toolExecute, tx } = createExecutor({
       approval: { status: 'approved', policyVersion: 'old-policy' },
