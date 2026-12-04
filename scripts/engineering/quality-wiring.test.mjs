@@ -131,15 +131,21 @@ test('browser cache stays on Node 24 action and locked platform key',()=>{
  assert.match(wf,/pnpm exec playwright install --with-deps chromium/);
 });
 
-test('source intelligence round trip binds the upload ID and waits for publication without bypassing checks',()=>{
+test('source intelligence is validated locally; evidence publication is nonblocking and no same-job download is required',()=>{
  const ci=read('.github/workflows/ci.yml');
- const deploy=read('.github/workflows/deploy.yml');
- assert.match(ci,/id: source_artifact\n        uses: actions\/upload-artifact@v6/);
- assert.ok(ci.includes('artifact-ids: $'+'{{ steps.source_artifact.outputs.artifact-id }}'));
- assert.match(ci,/for attempt in 1 2 3 4 5 6/);
- assert.match(ci,/Uploaded source intelligence artifact is not visible/);
- assert.match(ci,/cmp "\$RUNNER_TEMP\/source-intelligence.json"/);
- assert.match(ci,/cmp "\$RUNNER_TEMP\/ui-primitive-audit.json"/);
- assert.match(ci,/actions: read/);
- assert.match(deploy,/quality:\n    uses: .\/\.github\/workflows\/ci.yml\n    permissions:\n      contents: read\n      actions: read/);
+ const quality=ci.split('\n  quality:\n')[1].split('\n  engineering-analysis:')[0];
+ assert.match(quality,/name: Generate tracked source intelligence/);
+ assert.match(quality,/name: Audit shared UI primitive candidates/);
+ assert.match(quality,/name: Validate local source intelligence evidence/);
+ assert.ok(quality.includes('JSON.parse'));
+ assert.ok(quality.includes('$RUNNER_TEMP/source-intelligence.json'));
+ assert.ok(quality.includes('$RUNNER_TEMP/ui-primitive-audit.json'));
+ assert.match(quality,/name: Publish source intelligence evidence\n        continue-on-error: true\n        uses: actions\/upload-artifact@v6/);
+ assert.doesNotMatch(quality,/download-artifact|artifact-roundtrip|ARTIFACT_ID|actions: read/);
+ assert.equal((quality.match(/continue-on-error:/g)||[]).length,1);
+ assert.match(quality,/pnpm run ci:typecheck/);
+ assert.match(quality,/pnpm run ci:unit/);
+ assert.match(quality,/pnpm run ci:e2e/);
+ assert.match(quality,/pnpm run ci:faults/);
+ assert.match(quality,/bash apps\/gateway\/scripts\/verify-postgres.sh/);
 });
