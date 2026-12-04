@@ -341,3 +341,11 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.25 B05：PowerShell 多路径、参数缩写与 Provider 限制（待 CI）
 
 对照 restored-src/src/tools/PowerShellTool/pathValidation.ts:768–803,980–1142,1304–1572，原生 AST 附加 ArrayLiteralAst 的字面子节点；路径分析保留每个可知目标，处理路径参数前缀、双位置 source/destination、已知值参数及 leaf-only 相对目标；未知参数、cwd/PSDrive 修改仍保留审批。Provider-qualified 路径仅贡献 deny guess，不触发文件系统访问；区分 Windows 绝对 drive、POSIX PSDrive、UNC/WebDAV 与相对 drive。新增结构化及原生拒绝回归。静态数组与缩写仅扩展限制判断，不扩展自动授权；完整运行时绑定、动态路径、全部 cmdlet 及跨 Host 设备授权仍未完成，账本不变。
+
+### 11.26 A01 最终回复的同 Run 恢复
+
+用户确认（2026-12-04）：只有最终回复尚未保存才允许为它重新请求模型；已保存则恢复原 Run 的原回复，不重复计轮。原有工具回执与审批规则不变。
+
+CLI 在现有 SessionStore 原子写入中同时保存已验证最终文本与绑定原 Run 的回执；核验持有的会话、Run 和前置 transcript 内容。恢复先对照回执摘要、消息位置、Runtime revision、已存验证依据和工具 journal，再补记 Runtime 的完成事件，不重新调用模型或派发工具。没有回执、却疑似已有最终文本的旧未终态记录不猜测，报需人工恢复；旧已终态会话仍可正常继续新一轮。显式无新 prompt 的重试可再次读取新格式的同一最终回复，不改变 Run 或轮次。
+
+[回归](../../../apps/cli/src/llm/core-text-completion-recovery.integration.spec.ts)覆盖文本/Stop 反馈未落盘、提交后报错、验证/终态事件写入失败、二次恢复、旧记录与摘要/Run 不匹配，以及已结算的工具不重放。不保证先前已经流式展示的文本只会显示一次，也不承诺掉电耐久或遗留锁自动清理；Gateway 原有持久路径不变，Phase 0 与能力账本仍按独立验收处理。

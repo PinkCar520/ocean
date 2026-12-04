@@ -119,8 +119,11 @@ export function decodePowerShellAst(output: string): PowerShellAstEvidence | und
         (typeof c.text !== 'string' || !Number.isInteger(c.start) || !Number.isInteger(c.end) ||
           c.start < 0 || c.end <= c.start || c.end > x.source.length || x.source.slice(c.start, c.end) !== c.text))) return undefined;
     if (x.fileRedirections !== undefined && (!Array.isArray(x.fileRedirections) || !x.fileRedirections.every(isLiteralEvidence))) return undefined;
-    if (x.commands.some((c: any) => c.elements.some((e: any) =>
-        !isLiteralEvidence(e) || (e.argument !== undefined && e.argument !== null && !isLiteralEvidence(e.argument))))) return undefined;
+    if (x.commands.some((c: any) => c.elements.some((e: unknown) => {
+      if (!isLiteralEvidence(e)) return true;
+      const argument = (e as PowerShellLiteralEvidence & { argument?: unknown }).argument;
+      return argument !== undefined && argument !== null && !isLiteralEvidence(argument);
+    }))) return undefined;
     return x as PowerShellAstEvidence;
   } catch { return undefined; }
 }

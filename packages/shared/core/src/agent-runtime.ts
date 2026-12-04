@@ -30,8 +30,10 @@ export class AgentRuntime {
     return replayRuntime(runId, await this.store.read(runId));
   }
 
-  async transition(runId: string, to: RuntimeState): Promise<RuntimeSnapshot> {
+  async transition(runId: string, to: RuntimeState, expectedRevision?: number): Promise<RuntimeSnapshot> {
     const current = await this.snapshot(runId);
+    if (expectedRevision !== undefined && current.revision !== expectedRevision)
+      throw new Error('Runtime revision conflict');
     await this.store.append(runId, current.revision, [
       { type: 'run.transitioned', runId, at: stamp(), from: current.state, to },
     ]);
@@ -63,8 +65,10 @@ export class AgentRuntime {
     return this.snapshot(runId);
   }
 
-  async verifyCompletion(runId: string, checks: readonly string[]): Promise<RuntimeSnapshot> {
+  async verifyCompletion(runId: string, checks: readonly string[], expectedRevision?: number): Promise<RuntimeSnapshot> {
     const current = await this.snapshot(runId);
+    if (expectedRevision !== undefined && current.revision !== expectedRevision)
+      throw new Error('Runtime revision conflict');
     if (current.state !== 'calling_model' && current.state !== 'persisting_results')
       throw new Error('Completion verification requires a finishing runtime state');
     await this.store.append(runId, current.revision, [{ type: 'run.completion_verified', runId, at: stamp(), checks }]);

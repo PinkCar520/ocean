@@ -13,7 +13,7 @@ import {
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
 import { SessionTranscriptPort } from '../utils/agent-transcript-port.js';
 import { createCliRuntimeRecovery } from '../utils/core-runtime-recovery.js';
-import type { SessionStore } from '../utils/session-store.js';
+import { readCoreFinalText, type SessionStore } from '../utils/session-store.js';
 import type { LoadedSkill } from '../types.js';
 import { createSessionSkillPort } from '../skills/core-session-skills.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
@@ -92,6 +92,10 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
     if (snapshot.state === 'completed' || snapshot.state === 'failed' || snapshot.state === 'cancelled') {
       if (Object.values(snapshot.pendingTools).some(outcome => outcome === 'prepared' || outcome === 'unknown'))
         throw new Error('Unresolved tool effects require manual reconciliation');
+      // A restart without a new prompt can also recover a final reply whose
+      // terminal event made it to disk before the caller received the result.
+      if (snapshot.state === 'completed' && !prompt.trim() && session.coreTurn?.runId === id &&
+          session.coreTurn.finalText !== undefined) unfinished.push({ id, revision: snapshot.revision });
       continue;
     }
     unfinished.push({ id, revision: snapshot.revision });
@@ -117,25 +121,51 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
       const runtime = new AgentRuntime(events, {
         execute: async () => { throw new Error('Run recovery cannot execute tools'); },
       });
-      const snapshot = await runtime.snapshot(runId);
-      if (snapshot.completionVerified) {
-        // The final transcript was committed before completion was verified.
-        // Preserve it instead of asking the model to answer a second time.
-        const last = session.messages.at(-1);
-        const text = last?.role === 'assistant' && typeof last.content === 'string' ? last.content : '';
-        const completed = await runtime.transition(runId, 'completed');
-        if (text) options.onText?.(text);
-        return { text, snapshot: completed };
+      const history = await events.read(runId);
+      const snapshot = replayRuntime(runId, history);
+      const persisted = await sessionStore.loadPersisted(sessionId, workspace);
+      const final = readCoreFinalText(persisted, runId);
+      if (final) {
+        const count = snapshot.state === 'completed' ? 2 : snapshot.completionVerified ? 1 : 0;
+        const verified = history[final.receipt.runtimeRevision];
+        const stateMatches = snapshot.state === 'calling_model' || snapshot.state === 'completed';
+        if (snapshot.sessionId !== sessionId || !stateMatches ||
+            snapshot.revision !== final.receipt.runtimeRevision + count ||
+            (count > 0 && (verified?.type !== 'run.completion_verified' ||
+              JSON.stringify(verified.checks) !== JSON.stringify(final.receipt.checks))) ||
+            Object.keys(snapshot.queuedTools).some(id => !Object.hasOwn(snapshot.pendingTools, id)) ||
+            Object.values(snapshot.pendingTools).some(outcome => outcome === 'prepared' || outcome === 'unknown'))
+          throw new Error('Saved Core final reply does not match the Run; manual recovery is required.');
+        const recovery = createCliRuntimeRecovery(sessionStore, workspace, events);
+        const valid = history.some(event => event.type === 'tool.prepared')
+          ? (await recovery.verifyToolJournal(sessionId, runId, history, false)) &&
+            (!options.verifyToolJournal || await options.verifyToolJournal(sessionId, runId, history))
+          : (await recovery.verifyTranscript(sessionId)) &&
+            (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history));
+        const checked = readCoreFinalText(await sessionStore.loadPersisted(sessionId, workspace), runId);
+        if (!valid || !checked || checked.text !== final.text ||
+            JSON.stringify(checked.receipt) !== JSON.stringify(final.receipt))
+          throw new Error('Saved Core final reply could not be verified; manual recovery is required.');
+        if (!snapshot.completionVerified) await runtime.verifyCompletion(runId, final.receipt.checks, snapshot.revision);
+        const completed = snapshot.state === 'completed' ? snapshot
+          : await runtime.transition(runId, 'completed', final.receipt.runtimeRevision + 1);
+        if (final.text) options.onText?.(final.text);
+        return { text: final.text, snapshot: completed };
       }
+
+      const last = persisted.messages.at(-1);
+      if (snapshot.completionVerified || (last?.role === 'assistant' && typeof last.content === 'string' &&
+          persisted.messages.length - 1 > (persisted.coreTurn?.promptIndex ?? -1)))
+        throw new Error('Previous final reply has no matching Run receipt; manual recovery is required.');
       await runtime.markInterrupted(runId);
     }
-    return await executeCoreLocal({ ...options, runId, resume }, events);
+    return await executeCoreLocal({ ...options, runId, resume }, events, true);
   } finally {
     await sessionStore.releaseCoreTurn(sessionId, workspace, runId);
   }
 }
 
-async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEventStore) {
+async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEventStore, reserved = false) {
   const unresolved = await options.sessionStore.hasUnresolvedToolOutcome(options.sessionId, options.workspace);
   const saved = await options.sessionStore.loadPersisted(options.sessionId, options.workspace);
   const recoveredState = recoveryStatePrompt(saved);
@@ -194,6 +224,7 @@ async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEv
   };
   const recovery = createCliRuntimeRecovery(options.sessionStore, options.workspace, events);
   const skillPort = createSessionSkillPort(options.skills ?? []);
+  const transcript = new SessionTranscriptPort(options.sessionStore, options.workspace);
   const engine = new AgentExecutionEngine<ModelMessage>({
     events,
     host,
@@ -209,7 +240,11 @@ async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEv
           systemPrompt,
           tools,
         }),
-    transcript: new SessionTranscriptPort(options.sessionStore, options.workspace),
+    transcript: {
+      load: id => transcript.load(id),
+      append: (id, length, messages) => transcript.append(id, length, messages),
+      ...(reserved && { commitFinal: transcript.commitFinal }),
+    },
     reconcileRecovery: async (sessionId, runId, history) => {
       await recovery.reconcileRecovery(sessionId, runId, history);
       await options.reconcileRecovery?.(sessionId, runId, await events.read(runId));

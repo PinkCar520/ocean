@@ -11,6 +11,39 @@ import type { TaskPlanSnapshot } from './task-manager.js';
 const SESSION_VERSION = 1;
 const MAX_SESSION_BYTES = 20 * 1024 * 1024;
 
+export interface CoreFinalTextReceipt {
+  version: 1;
+  runId: string;
+  runtimeRevision: number;
+  messageIndex: number;
+  transcriptDigest: string;
+  checks: readonly string[];
+}
+type CoreFinalWrite = {
+  runId: string; runtimeRevision: number; checks: readonly string[];
+  previous: readonly ModelMessage[];
+};
+const transcriptDigest = (messages: readonly ModelMessage[]) =>
+  createHash('sha256').update(JSON.stringify(messages)).digest('hex');
+
+export function readCoreFinalText(session: StoredSession, runId: string):
+  { text: string; receipt: CoreFinalTextReceipt } | undefined {
+  const receipt = session.coreTurn?.finalText;
+  if (receipt === undefined) return;
+  const invalid = () => new Error('Saved Core final reply receipt is inconsistent; manual recovery is required.');
+  if (!receipt || receipt.version !== 1 || receipt.runId !== runId || session.coreTurn?.runId !== runId ||
+      !Number.isSafeInteger(receipt.runtimeRevision) || receipt.runtimeRevision < 1 ||
+      !Number.isSafeInteger(receipt.messageIndex) || receipt.messageIndex !== session.messages.length - 1 ||
+      receipt.messageIndex <= (session.coreTurn.promptIndex ?? -1) ||
+      receipt.transcriptDigest !== transcriptDigest(session.messages) ||
+      !Array.isArray(receipt.checks) || !receipt.checks.length ||
+      receipt.checks.some(check => typeof check !== 'string' || !check.trim()))
+    throw invalid();
+  const item = session.messages[receipt.messageIndex];
+  if (item?.role !== 'assistant' || typeof item.content !== 'string') throw invalid();
+  return { text: item.content, receipt };
+}
+
 export interface StoredSession {
   version: 1;
   revision?: number;
@@ -20,7 +53,7 @@ export interface StoredSession {
   createdAt: string;
   updatedAt: string;
   messages: ModelMessage[];
-  coreTurn?: { runId: string; ownerPid?: number; promptIndex?: number };
+  coreTurn?: { runId: string; ownerPid?: number; promptIndex?: number; finalText?: CoreFinalTextReceipt };
   subagent?: { ownerPid?: number; updatedAt?: string; parentSessionId: string; toolCallId: string; agent: string; inputDigest: string; status: 'prepared' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'; result?: unknown; error?: string };
   plan?: TaskPlanSnapshot;
   compaction?: Compaction;
@@ -278,7 +311,8 @@ export class SessionStore {
       if (session.title === 'New session') session.title = firstUserText(session.messages) || session.title;
     }
     session.updatedAt = new Date().toISOString();
-    session.coreTurn = { runId, ownerPid: process.pid, promptIndex };
+    const finalText = session.coreTurn?.runId === runId ? session.coreTurn.finalText : undefined;
+    session.coreTurn = { runId, ownerPid: process.pid, promptIndex, ...(finalText !== undefined && { finalText }) };
     await this.write(session);
   }
 
@@ -384,7 +418,8 @@ export class SessionStore {
    * Unlike load() followed by save(), the expectation is checked under
    * SessionStore's cross-process writer lock.
    */
-  async appendMessages(id: string, workspace: string, expectedLength: number, messages: readonly ModelMessage[]): Promise<StoredSession> {
+  async appendMessages(id: string, workspace: string, expectedLength: number, messages: readonly ModelMessage[],
+    final?: CoreFinalWrite): Promise<StoredSession> {
     if (!Number.isSafeInteger(expectedLength) || expectedLength < 0)
       throw new Error('Invalid transcript expected length');
     await this.ensureDirectory();
@@ -400,6 +435,13 @@ export class SessionStore {
       const session = this.drafts.get(id) ?? await this.readFile(filePath);
       if (session.workspace !== path.resolve(workspace)) throw new Error('Session belongs to a different workspace.');
       if (session.messages.length !== expectedLength) throw new Error('Agent transcript revision conflict');
+      if (final && (session.coreTurn?.runId !== final.runId || session.coreTurn.ownerPid !== process.pid ||
+          session.coreTurn.finalText !== undefined ||
+          transcriptDigest(session.messages) !== transcriptDigest(final.previous) ||
+          !Number.isSafeInteger(final.runtimeRevision) || final.runtimeRevision < 1 ||
+          !final.checks.length || final.checks.some(check => typeof check !== 'string' || !check.trim()) ||
+          messages.length !== 1 || messages[0].role !== 'assistant' || typeof messages[0].content !== 'string'))
+        throw new Error('Agent final reply commit conflict');
       const nextMessages = [...session.messages, ...structuredClone(messages)];
       validateTranscript(nextMessages);
       const next: StoredSession = {
@@ -409,6 +451,12 @@ export class SessionStore {
         title: session.title === 'New session' ? firstUserText(nextMessages) || session.title : session.title,
         revision: (session.revision ?? 0) + 1,
       };
+      if (final && next.coreTurn) {
+        next.coreTurn = { ...next.coreTurn, finalText: {
+          version: 1, runId: final.runId, runtimeRevision: final.runtimeRevision,
+          messageIndex: expectedLength, transcriptDigest: transcriptDigest(nextMessages), checks: [...final.checks],
+        } };
+      }
       const serialized = JSON.stringify(next);
       if (Buffer.byteLength(serialized, 'utf8') > MAX_SESSION_BYTES) throw new Error('Session exceeds local storage limit.');
       await atomicWriteFile(filePath, serialized, { defaultMode: 0o600 });

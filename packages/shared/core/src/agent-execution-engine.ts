@@ -17,6 +17,9 @@ export interface AgentModelPort<Message> {
 export interface AgentTranscriptPort<Message> {
   load(sessionId: string): Promise<readonly Message[]>;
   append(sessionId: string, expectedLength: number, messages: readonly Message[]): Promise<void>;
+  /** Optional host CAS: store the final transcript entry and the verified Run receipt together. */
+  commitFinal?(sessionId: string, runId: string, previous: readonly Message[],
+    messages: readonly Message[], checks: readonly string[], runtimeRevision: number): Promise<void>;
 }
 export interface AgentCompletionPort<Message> {
   verify(messages: readonly Message[], text: string): Promise<readonly string[]>;
@@ -676,15 +679,24 @@ export class AgentExecutionEngine<Message> {
         const next = ports.toMessages?.(decision) ?? [ports.toMessage(decision)];
         // The final response is only committed after host verification; if
         // transcript persistence fails, the run must remain recoverable.
-        try {
-          await ports.transcript.append(sessionId, messages.length, next);
-        } catch (error) {
-          await runtime.markInterrupted(runId);
-          throw error;
+        let finalRevision: number | undefined;
+        if (ports.transcript.commitFinal) {
+          // A failed return can follow a successful atomic append. Preserve
+          // the runtime revision so the host can validate the durable receipt.
+          finalRevision = (await runtime.snapshot(runId)).revision;
+          await ports.transcript.commitFinal(sessionId, runId, messages, next, checks, finalRevision);
+        } else {
+          try {
+            await ports.transcript.append(sessionId, messages.length, next);
+          } catch (error) {
+            await runtime.markInterrupted(runId);
+            throw error;
+          }
         }
         messages.push(...next);
-        await runtime.verifyCompletion(runId, checks);
-        return { text: decision.text, snapshot: await runtime.transition(runId, 'completed') };
+        await runtime.verifyCompletion(runId, checks, finalRevision);
+        return { text: decision.text, snapshot: await runtime.transition(runId, 'completed',
+          finalRevision === undefined ? undefined : finalRevision + 1) };
       }
       if (!decision.calls.length) {
         await runtime.transition(runId, 'failed');

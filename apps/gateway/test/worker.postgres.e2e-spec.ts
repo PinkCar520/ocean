@@ -489,12 +489,29 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await db.skill.delete({ where: { slug } });
   }
  }, 15000);
+ // Administrator-managed activation is deliberately non-expanding. Exercise the
+ // intersection path here; the transport regression below exercises explicit Run activation.
+ function restrictFixtureSkillsToManagedPolicy(slugs: readonly string[]): () => void {
+  const name = 'OCEAN_MANAGED_SETTINGS_PATH';
+  const oldPath = process.env[name];
+  const path = resolve(policyHome, `managed-skill-fixture-${randomUUID()}.json`);
+  writeFileSync(path, JSON.stringify({
+   allowManagedPermissionRulesOnly: true,
+   allow: slugs.map(slug => `Skill(${slug})`),
+  }), { mode: 0o600 });
+  process.env[name] = path;
+  return () => {
+   if (oldPath === undefined) delete process.env[name];
+   else process.env[name] = oldPath;
+   rmSync(path, { force: true });
+  };
+ }
  it.each([
   ['absent', {}, ['echo']],
   ['intersecting', { 'allowed-tools': ['echo', 'file_read'] }, ['echo']],
   ['empty', { 'allowed-tools': [] }, []],
   ['disjoint', { 'allowed-tools': ['counter.increment'] }, []],
- ])('enforces the selected skill policy with a %s second scope in Worker', async (_label, manifest, expectedTools) => {
+ ])('enforces non-expanding selected Skill policy with a %s second scope in Worker', async (_label, manifest, expectedTools) => {
   const slug = `approval-skill-${randomUUID()}`;
   const additionalSlug = `scope-skill-${randomUUID()}`;
   const echo = registry.get('echo')!;
@@ -505,6 +522,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    isPublic: false, content: 'Additional scope fixture guidance', manifest, tags: [], triggerKws: [] } });
   registry.register({ ...echo, requiresApproval: false, execute });
   const before = providerContract.requests.length;
+  const restorePolicy = restrictFixtureSkillsToManagedPolicy([slug, additionalSlug]);
   try {
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
     .send({ space: { id: spaceId, type: 'work' }, input: 'Selected skill approval fixture',
@@ -526,6 +544,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    }
   } finally {
    worker.stop();
+   restorePolicy();
    registry.register(echo);
    await db.skill.deleteMany({ where: { slug: { in: [slug, additionalSlug] } } });
   }
@@ -541,6 +560,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const execute = jest.fn(echo.execute);
   const requestStart = providerContract.requests.length;
   registry.register({ ...echo, requiresApproval: false, execute });
+  const restorePolicy = restrictFixtureSkillsToManagedPolicy([slug]);
   try {
    const imported = await request(app.getHttpServer()).post('/api/skills/import')
     .auth(auth(), { type: 'bearer' }).send({ source: 'local', fileContent }).expect(201);
@@ -562,6 +582,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(execute).not.toHaveBeenCalled();
   } finally {
    worker.stop();
+   restorePolicy();
    registry.register(echo);
    await db.skill.deleteMany({ where: { slug } });
   }
@@ -671,12 +692,24 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   try {
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
     .send({ space: { id: spaceId, type: 'work' }, input,
-     metadata: { modelId: providerModelId, nonInteractive: true, maxTurns: 2, selectedSkillRefs: [slug], toolNames: ['echo', 'counter.increment'] } }).expect(201);
+     metadata: { modelId: providerModelId, nonInteractive: true, maxTurns: 2, selectedSkillRefs: [slug], toolNames: ['echo'] } }).expect(201);
    const runId = response.body.run.id;
     const originalBinding = (await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).metadata;
     expect(originalBinding).toMatchObject({ selectedSkillBindings: [{ source: 'registry', slug,
       revision: expect.stringMatching(/^[a-f0-9]{64}$/), allowedTools: ['echo'] }] });
    worker.start();
+   await waitFor(runId, 'waiting_for_approval');
+   const activation = await db.runApproval.findFirstOrThrow({ where: {
+    runId, toolName: 'skill.activate_selection', status: 'pending', scope: 'once',
+   } });
+   expect(activation.args).toMatchObject({
+    skills: [expect.objectContaining({ skill: slug, revision: expect.stringMatching(/^[a-f0-9]{64}$/) })],
+   });
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call' } })).toBe(0);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'tool.requested' } })).toBe(0);
+   expect(executions).toBe(0);
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/approvals/${activation.id}/decide`)
+    .auth(auth(), { type: 'bearer' }).send({ decision: 'approved', scope: 'once' }).expect(201);
    await waitFor(runId, 'succeeded');
     expect((await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).metadata).toMatchObject({
       selectedSkillBindings: (originalBinding as { selectedSkillBindings: unknown }).selectedSkillBindings,
