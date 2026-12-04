@@ -1,3 +1,4 @@
+import { cliColors } from './design/tokens.js';
 import React, { useState, useEffect } from 'react';
 import { Box, Text } from 'ink';
 import type { ModelMessage } from 'ai';
@@ -85,7 +86,7 @@ export function MessageList({
           return (
             <Box key={i} flexDirection="column" marginBottom={1}>
               <Box>
-                <Text bold color="green">
+                <Text bold color={cliColors.success}>
                   {'❯ '}
                 </Text>
                 <Text bold>
@@ -103,7 +104,7 @@ export function MessageList({
           return (
             <Box key={i} flexDirection="column" marginBottom={1}>
               <Box>
-                <Text bold color="cyan">{'▸ '}</Text>
+                <Text bold color={cliColors.accent}>{'▸ '}</Text>
                 <Box flexDirection="column" flexShrink={1}>
                   <Markdown>{content}</Markdown>
                 </Box>
@@ -124,10 +125,10 @@ export function MessageList({
       {streamingText && (
         <Box flexDirection="column" marginBottom={1}>
           <Box>
-            <Text bold color="cyan">{'▸ '}</Text>
+            <Text bold color={cliColors.accent}>{'▸ '}</Text>
             <Box flexDirection="column" flexShrink={1}>
               <StreamingMarkdown>{streamingText}</StreamingMarkdown>
-              <Text bold color="cyan">{cursorVisible ? CURSOR : ' '}</Text>
+              <Text bold color={cliColors.accent}>{cursorVisible ? CURSOR : ' '}</Text>
             </Box>
           </Box>
         </Box>
@@ -136,7 +137,7 @@ export function MessageList({
       {/* Thinking indicator with spinner */}
       {isThinking && !streamingText && toolCalls.length === 0 && (
         <Box marginBottom={1}>
-          <Text bold color="cyan">
+          <Text bold color={cliColors.accent}>
             {`${SPINNERS[spinnerFrame]} Thinking...`}
           </Text>
         </Box>
@@ -149,10 +150,10 @@ export function MessageList({
             <Text bold
               color={
                 commandType === 'error'
-                  ? 'yellow'
+                  ? cliColors.warning
                   : commandType === 'help'
-                    ? 'white'
-                    : 'green'
+                    ? cliColors.foreground
+                    : cliColors.success
               }
             >
               {commandOutput}
@@ -164,7 +165,7 @@ export function MessageList({
       {/* Error */}
       {error && (
         <Box flexDirection="column" marginBottom={1}>
-          <Text bold color="red">{`✗ ${error}`}</Text>
+          <Text bold color={cliColors.danger}>{`✗ ${error}`}</Text>
         </Box>
       )}
     </Box>

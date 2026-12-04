@@ -1,3 +1,4 @@
+import { cliColors } from './design/tokens.js';
 import React, { useState, useEffect } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
 import type { LoadedSkill } from '../types.js';
@@ -52,19 +53,19 @@ export function SkillsPanel({ skills, enabled, onToggle, onClose }: {
   const wide = size.cols >= 42;
   const nameWidth = Math.max(4, Math.min(24, Math.max(12, ...skills.map(s => s.manifest.name.length + 2)), size.cols - (wide ? 25 : 8)));
   return <Box flexDirection="column">
-    <Text color="cyan">{'─'.repeat(Math.max(1,size.cols-1))}</Text>
+    <Text color={cliColors.accent}>{'─'.repeat(Math.max(1,size.cols-1))}</Text>
     <Box flexDirection="column" paddingX={1}>
-      <Text color="cyan" bold>Skills</Text>
+      <Text color={cliColors.accent} bold>Skills</Text>
       <Text dimColor>{searching || query ? `${list.length}/${skills.length} skills` : `${skills.length} skills`} · {searching ? 'type to filter · ↓/enter to select · Esc to clear' : 'enter/space to cycle, / to search, t to sort, Esc to close'}</Text>
-      <Box borderStyle="round" borderColor={searching ? 'cyan' : 'gray'} marginTop={1} paddingX={1}>
+      <Box borderStyle="round" borderColor={searching ? cliColors.accent : cliColors.muted} marginTop={1} paddingX={1}>
         <Text wrap="truncate-end">⌕ {query ? <Text>{query}{searching && <Text inverse>{' '}</Text>}</Text> : searching ? <Text><Text inverse>S</Text><Text dimColor>earch skills…</Text></Text> : <Text dimColor>Search skills…</Text>}</Text>
       </Box>
       {list.slice(start,start+visible).map(s => {
         const current = s === active;
         return <Box key={skillKey(s)}>
-          <Text color="cyan">{current ? '❯ ' : '  '}</Text>
-          <Text color={enabled(s) ? 'green' : 'gray'}>{enabled(s) ? '✓ ' : '○ '}</Text>
-          <Box width={nameWidth}><Text wrap="truncate-end" color={current ? 'cyan' : undefined}>{s.manifest.name}</Text></Box>
+          <Text color={cliColors.accent}>{current ? '❯ ' : '  '}</Text>
+          <Text color={enabled(s) ? cliColors.success : cliColors.muted}>{enabled(s) ? '✓ ' : '○ '}</Text>
+          <Box width={nameWidth}><Text wrap="truncate-end" color={current ? cliColors.accent : undefined}>{s.manifest.name}</Text></Box>
           {wide && <Text dimColor>{s.source ?? 'project'} · ~{catalogTokens(s)} tok</Text>}
         </Box>;
       })}

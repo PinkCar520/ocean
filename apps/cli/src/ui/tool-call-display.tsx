@@ -1,3 +1,4 @@
+import { cliColors } from './design/tokens.js';
 import React from 'react';
 import { Box, Text } from 'ink';
 
@@ -60,19 +61,19 @@ export function ToolCallDisplay({ toolCalls, toolResults }: ToolCallDisplayProps
         return (
           <Box key={i} flexDirection="column" marginBottom={1}>
             <Box>
-              <Text bold color={isDone ? 'green' : 'yellow'}>
+              <Text bold color={isDone ? cliColors.success : cliColors.warning}>
                 {`${icon} ${tc.name}`}
               </Text>
               <Text>
                 {` ${formatArgs(tc.args)}`}
               </Text>
               {isDone && (
-                <Text bold color="green">{' ✓'}</Text>
+                <Text bold color={cliColors.success}>{' ✓'}</Text>
               )}
             </Box>
             {result && (
               <Box marginLeft={2}>
-                <Text color="cyan">
+                <Text color={cliColors.info}>
                   {`↳ ${formatResult(result.result)}`}
                 </Text>
               </Box>

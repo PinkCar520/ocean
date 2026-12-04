@@ -1,3 +1,4 @@
+import { cliColors } from './design/tokens.js';
 import React, { useState, useCallback } from 'react';
 import { render, Box, Text, useInput, useApp } from 'ink';
 import chalk from 'chalk';
@@ -48,10 +49,10 @@ export function AuthUI({ onSelect }: AuthAppProps) {
   });
 
   return (
-    <Box flexDirection="column" padding={1} borderStyle="round" borderColor="cyan">
+    <Box flexDirection="column" padding={1} borderStyle="round" borderColor={cliColors.accent}>
       <Box marginBottom={1}>
         <Text bold>Welcome to </Text>
-        <Text bold color="cyan">Ocean Code</Text>
+        <Text bold color={cliColors.accent}>Ocean Code</Text>
         <Text dimColor>, Ocean Code's command-line AI assistant</Text>
       </Box>
 
@@ -63,7 +64,7 @@ export function AuthUI({ onSelect }: AuthAppProps) {
 
       {options.map((opt, i) => (
         <Box key={opt.value} marginLeft={2}>
-          <Text color={i === selectedIndex ? 'cyan' : undefined}>
+          <Text color={i === selectedIndex ? cliColors.accent : undefined}>
             {i === selectedIndex ? '> ' : '  '}
             {opt.label}
           </Text>
