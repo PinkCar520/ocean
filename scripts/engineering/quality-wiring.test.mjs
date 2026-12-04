@@ -49,7 +49,7 @@ test('existing Ruleset check aggregates every quality dependency and fails close
   assert.ok(gate.includes(key+': $'+'{{ needs.'+job+'.result }}'));
  }
  const script=gate.split('        run: |\n')[1].split('\n').map(line=>line.replace(/^ {10}/,'')).join('\n');
- const green={...Object.fromEntries(Object.keys(pairs).map(key=>[key,'success'])),WEBSITE_REQUIRED:'true',IOS_REQUIRED:'true'};
+ const green={...Object.fromEntries(Object.keys(pairs).map(key=>[key,'success'])),BROWSER_REQUIRED:'true',WEBSITE_REQUIRED:'true',IOS_REQUIRED:'true'};
  const run=env=>spawnSync('bash',['-c',script],{env:{PATH:process.env.PATH,...env},encoding:'utf8'});
  assert.equal(run(green).status,0);
  for(const key of Object.keys(pairs)){
@@ -60,7 +60,7 @@ test('existing Ruleset check aggregates every quality dependency and fails close
   delete missing[key];
   assert.equal(run(missing).status,1,key+' missing');
  }
- for(const key of ['WEBSITE','IOS']){
+ for(const key of ['BROWSER','WEBSITE','IOS']){
   const required=key+'_REQUIRED';
   assert.equal(run({...green,[required]:'false',[key]:'skipped'}).status,0);
   for(const value of ['false','', 'unknown'])assert.equal(run({...green,[required]:value}).status,1);
@@ -85,14 +85,14 @@ test('product validation uses one reusable execution per relevant PR',()=>{
  assert.match(ci,/PR_BASE_SHA: \$\{\{ github.event.pull_request.base.sha \}\}/);
 });
 test('scope includes shared contracts, lockfiles, deleted or renamed paths and OLO',()=>{
- assert.deepEqual(affectedProducts(['docs/README.md']),{website:false,ios:false});
+ assert.deepEqual(affectedProducts(['docs/README.md']),{website:false,ios:false,browser:true});
  for(const path of ['apps/web/a','packages/ui/a','packages/contracts/a','pnpm-workspace.yaml','pnpm-lock.yaml','.github/workflows/website.yml']){
-  assert.deepEqual(affectedProducts([path]),{website:true,ios:false});
+  assert.deepEqual(affectedProducts([path]),{website:true,ios:false,browser:true});
  }
  for(const path of ['products/olo/a','.github/workflows/olo-ios.yml']){
-  assert.deepEqual(affectedProducts([path]),{website:false,ios:true});
+  assert.deepEqual(affectedProducts([path]),{website:false,ios:true,browser:true});
  }
- assert.deepEqual(affectedProducts(['apps/web/a','products/olo/a']),{website:true,ios:true});
+ assert.deepEqual(affectedProducts(['apps/web/a','products/olo/a']),{website:true,ios:true,browser:true});
 });
 test('PR scope fails closed on missing or stale checkout and uses an untruncated NUL diff',()=>{
  const sha='a'.repeat(40),base='b'.repeat(40);
@@ -103,8 +103,43 @@ test('PR scope fails closed on missing or stale checkout and uses an untruncated
   assert.deepEqual(args,['diff','--name-only','--no-renames','-z',base,sha,'--']);
   return Array.from({length:350},(_,i)=>'docs/'+i).concat(['products/olo/a','packages/contracts/line\nbreak']).join('\0')+'\0';
  };
- assert.deepEqual(determineScope('pull_request',sha,base,git),{website:true,ios:true});
+ assert.deepEqual(determineScope('pull_request',sha,base,git),{website:true,ios:true,browser:true});
  assert.throws(()=>determineScope('pull_request',sha,'c'.repeat(40),git),/does not match/);
  assert.throws(()=>determineScope('pull_request',sha,'',git),/Missing/);
- assert.deepEqual(determineScope('push',sha,null,()=>{throw Error('unexpected git')}),{website:false,ios:false});
+ assert.deepEqual(determineScope('push',sha,null,()=>{throw Error('unexpected git')}),{website:false,ios:false,browser:true});
+});
+
+test('browser is skipped only for audited CLI visual surfaces',()=>{
+ const safe=['apps/cli/src/ui/status-bar.tsx','apps/cli/src/ui/design/tokens.ts','apps/cli/docs/design-system.md'];
+ assert.equal(affectedProducts(safe).browser,false);
+ for(const path of ['apps/cli/src/llm/chat.ts','apps/cli/src/ui/new-component.tsx','packages/core/a','packages/ui/a','apps/gateway/a','apps/web/a','apps/desktop/a','pnpm-lock.yaml','.github/workflows/ci.yml','scripts/engineering/product-scope.mjs','unknown']) {
+  assert.equal(affectedProducts([...safe,path]).browser,true,path);
+ }
+ assert.equal(affectedProducts([]).browser,true);
+ const ci=read('.github/workflows/ci.yml');
+ assert.match(ci,/engineering-browser:\n    needs: product-scope\n    if: needs\.product-scope\.outputs\.browser == 'true'/);
+ assert.match(ci,/browser: \$\{\{ steps\.scope\.outputs\.browser \}\}/);
+});
+
+test('browser cache stays on Node 24 action and locked platform key',()=>{
+ const wf=read('.github/workflows/engineering-browser.yml');
+ assert.match(wf,/runs-on: ubuntu-24\.04/);
+ assert.match(wf,/uses: actions\/cache@v5/);
+ assert.ok(wf.includes('~/.cache/ms-playwright'));
+ assert.ok(wf.includes('~/.cache/electron'));
+ assert.ok(wf.includes("hashFiles('pnpm-lock.yaml')"));
+ assert.match(wf,/pnpm exec playwright install --with-deps chromium/);
+});
+
+test('source intelligence round trip binds the upload ID and waits for publication without bypassing checks',()=>{
+ const ci=read('.github/workflows/ci.yml');
+ const deploy=read('.github/workflows/deploy.yml');
+ assert.match(ci,/id: source_artifact\n        uses: actions\/upload-artifact@v6/);
+ assert.ok(ci.includes('artifact-ids: $'+'{{ steps.source_artifact.outputs.artifact-id }}'));
+ assert.match(ci,/for attempt in 1 2 3 4 5 6/);
+ assert.match(ci,/Uploaded source intelligence artifact is not visible/);
+ assert.match(ci,/cmp "\$RUNNER_TEMP\/source-intelligence.json"/);
+ assert.match(ci,/cmp "\$RUNNER_TEMP\/ui-primitive-audit.json"/);
+ assert.match(ci,/actions: read/);
+ assert.match(deploy,/quality:\n    uses: .\/\.github\/workflows\/ci.yml\n    permissions:\n      contents: read\n      actions: read/);
 });
