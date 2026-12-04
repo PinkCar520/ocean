@@ -81,6 +81,16 @@ export class PermissionPolicy {
     });
   }
 
+  /** Command grants may satisfy only a default ask under a live, unmanaged policy. */
+  allowsCommandGrant(toolName: string, args?: Record<string, unknown>): boolean {
+    const policy = this.load(true);
+    if (policy.invalid || policy.settings.allowManagedPermissionRulesOnly) return false;
+    const decision = evaluatePermissionDecision(toolName, policy.settings, policy.rules, args, undefined, {
+      policyVersion: policy.policyVersion,
+    });
+    return decision.action === 'ask' && decision.source === 'default';
+  }
+
   /** Grant one exact tool call for this session; deny rules still win. */
   grantSession(toolName: string, args: Record<string, unknown> = {}, ttlMs?: number, expected?: { sessionId: string; policyVersion: string }): void {
     const sessionId = typeof this.options.sessionId === 'function' ? this.options.sessionId() : this.options.sessionId;

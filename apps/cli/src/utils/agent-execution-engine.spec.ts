@@ -403,6 +403,29 @@ describe('Skill scopes constrain shared ToolRuntime authorization', () => {
   expect(contexts[0]).toMatch(/^[a-f0-9]{64}$/);
   expect(contexts[0]).not.toBe(contexts[1]);
  });
+ it('reuses a confirmed command grant only for identical inputs in the same execution', async () => {
+  const approvals: unknown[] = [];
+  const { engine, calls } = fixture([
+   { kind: 'tools', calls: [{ id: 'one', name: 'shell', input: { path: 'a' } }] },
+   { kind: 'tools', calls: [{ id: 'two', name: 'shell', input: { path: 'a' } }] },
+   { kind: 'tools', calls: [{ id: 'three', name: 'shell', input: { path: 'b' } }] },
+   { kind: 'complete', text: 'done' },
+  ]);
+  const ports = (engine as any).ports as AgentExecutionPorts<Message>;
+  ports.restoreSkills = async () => [{ id: 'review', source: 'project', revision: 'a'.repeat(64), allowedTools: ['shell'] }];
+  ports.authorization = {
+   evaluate: async () => 'ask', policyVersion: async () => 'v1',
+   canReuseCommandGrant: async () => true,
+   approve: async context => {
+    expect(context.commandGrantEligible).toBe(true);
+    approvals.push(context.input);
+    return { kind: 'command_allow' };
+   },
+  };
+  await engine.run('session', 'command-scope');
+  expect(calls()).toBe(3);
+  expect(approvals).toEqual([{ path: 'a' }, { path: 'b' }]);
+ });
  it('never elevates host permission even when an activated skill lists a tool', async () => {
   const { engine, calls } = fixture([
    { kind: 'tools', calls: [{ id: 'denied', name: 'shell', input: {} }] },

@@ -28,7 +28,11 @@ function summarizeArgs(args: Record<string, unknown>): string {
 
 export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
   const [selected, setSelected] = useState(0);
-  const options = pending.request.skillApprovalContext ? OPTIONS.filter(option => option.decision.scope !== 'session') : OPTIONS;
+  const options = pending.request.skillApprovalContext
+    ? pending.request.commandGrantEligible
+      ? [OPTIONS[0], { label: 'Allow identical calls in this Skill run', decision: { kind: 'approved', scope: 'command' } as ApprovalDecision }, OPTIONS[2]]
+      : OPTIONS.filter(option => option.decision.scope !== 'session')
+    : OPTIONS;
 
   // Reset selection when the pending request changes.
   useEffect(() => {

@@ -4,6 +4,7 @@ import type { PermissionPolicy } from '../utils/permission-policy.js';
 export interface CliToolGate {
   requiresApproval?: boolean | ((input: unknown) => boolean);
   beforeApproval?: (input: unknown) => Promise<string | undefined> | string | undefined;
+  commandGrantEligible?: (input: unknown) => boolean;
 }
 
 /** Bridge existing layered CLI permissions and tool-specific safety guards.
@@ -30,6 +31,14 @@ export function createCliToolAuthorization(
         requiresApproval = true;
       }
       return policyDecision === 'ask' || requiresApproval ? 'ask' : 'allow';
+    },
+    canReuseCommandGrant: async context => {
+      const input = context.input as Record<string, unknown>;
+      const tool = tools[context.toolName];
+      // Explicit Ask, managed rules and mandatory tool interaction never
+      // inherit a command grant. Both live policy adapters must agree.
+      return !!tool?.commandGrantEligible?.(input) && policy.allowsCommandGrant(context.toolName, input) &&
+        !(tool.beforeApproval && await tool.beforeApproval(input));
     },
     policyVersion: async () => policy.getPolicyVersion(),
     approve,

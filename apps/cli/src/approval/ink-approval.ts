@@ -87,7 +87,11 @@ export class InkApprovalCoordinator {
         // fall back to a one-off approval for this call only.
       }
     }
-    return this.finish(id, { ...decision, scope: decision.kind === 'approved' ? 'once' : decision.scope });
+    const scope = decision.kind === 'approved'
+      ? decision.scope === 'command' && pending.request.skillApprovalContext && pending.request.commandGrantEligible
+        ? 'command' : 'once'
+      : decision.scope;
+    return this.finish(id, { ...decision, scope });
   }
 
   cancelAll(reason = 'Coordinator closed.'): void {

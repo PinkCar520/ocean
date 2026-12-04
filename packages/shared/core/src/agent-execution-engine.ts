@@ -480,17 +480,56 @@ export class AgentExecutionEngine<Message> {
         event.allowedTools ?? null, event.requiresApproval ?? null,
       ])])).digest('hex');
     };
+    // Ephemeral command grants belong to this execution only. Recovery and
+    // new Runs require fresh approval, even if Skill activation is restored.
+    const commandGrants = new Set<string>();
+    let commandGrantEpoch: string | undefined;
+    const commandGrantKey = async (context: import('./tool-runtime.js').ToolPolicyContext): Promise<string | undefined> => {
+      if (!baseAuthorization.canReuseCommandGrant || !baseAuthorization.policyVersion) return undefined;
+      const snapshot = await runtime.snapshot(runId);
+      const activations = (await ports.events.read(runId)).filter(event => event.type === 'skill.activated');
+      if (!activations.length || activations.some(event => !event.skillRevision)) return undefined;
+      const skill = await skillApprovalContext();
+      if (!skill) return undefined;
+      const host = await baseAuthorization.policyVersion();
+      const epoch = JSON.stringify([runId, skill, host]);
+      if (commandGrantEpoch !== epoch) {
+        commandGrants.clear();
+        commandGrantEpoch = epoch;
+      }
+      if (!Object.values(snapshot.skillToolConstraints).some(scope => scope?.includes(context.toolName)) ||
+          skillRequiresToolApproval([context.toolName], Object.values(snapshot.skillApprovalTools ?? {})) ||
+          !await baseAuthorization.canReuseCommandGrant(context)) return undefined;
+      return createHash('sha256').update(JSON.stringify([epoch, context.toolName, context.input])).digest('hex');
+    };
     const tools = new ToolRuntime(ports.events, ports.host, {
       evaluate: async context => {
         const snapshot = await runtime.snapshot(runId);
         if (!skillScopesAllowTool(context.toolName, Object.values(snapshot.skillToolConstraints))) return 'deny';
         const decision = await baseAuthorization.evaluate(context);
         if (decision === 'deny') return 'deny';
-        return decision === 'ask' || skillRequiresToolApproval([context.toolName], Object.values(snapshot.skillApprovalTools ?? {}))
-          ? 'ask' : 'allow';
+        if (skillRequiresToolApproval([context.toolName], Object.values(snapshot.skillApprovalTools ?? {}))) return 'ask';
+        if (decision === 'ask') {
+          const key = await commandGrantKey(context);
+          return key && commandGrants.has(key) ? 'allow' : 'ask';
+        }
+        return 'allow';
       },
       approve: baseAuthorization.approve
-        ? async context => baseAuthorization.approve!({ ...context, skillApprovalContext: await skillApprovalContext() }) : undefined,
+        ? async context => {
+          const key = await commandGrantKey(context);
+          const verdict = await baseAuthorization.approve!({
+            ...context, skillApprovalContext: await skillApprovalContext(), commandGrantEligible: !!key,
+          });
+          if (verdict && typeof verdict === 'object' && verdict.kind === 'command_allow') {
+            // Never persist or broaden the grant. Recheck identity, exact
+            // parameters and Host policy before accepting the approval.
+            if (!key || key !== await commandGrantKey(context)) return false;
+            commandGrants.add(key);
+            return true;
+          }
+          return verdict;
+        } : undefined,
       policyVersion: async () => {
         const host = await baseAuthorization.policyVersion?.();
         const snapshot = await runtime.snapshot(runId);

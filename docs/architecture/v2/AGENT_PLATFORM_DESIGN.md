@@ -289,3 +289,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.12 B05/B06：Skill 审批动态上下文（待 CI）
 
 对照参考 SkillTool.ts:768–806 的 command 来源动态上下文及 PermissionContext.ts 的临时/持久授权区分，Core 从 durable skill.activated 事件构造包含身份、来源、revision、权限声明的 Run 作用域指纹，并传递真实 CLI 审批回调。CLI Native 与远程审批对 Skill 上下文保守采用单次审批；禁止将其写入通用 Session grant 或复用旧通用 grant，远程记录绑定独立指纹。新增 Core 执行和两个审批 Host 的回归。参考实现的自动 allow 注入尚未迁移，Ocean 继续保持 deny 与显式 ask 优先、Skill 不自行授予权限；Gateway Worker 已有独立绑定，仍需统一语义和验收。账本不变。
+
+### 11.13 B05/B06：command 动态授权生命周期（待 CI）
+
+对照参考 SkillTool.ts:768–806 及 permissions.ts:1157–1315 的 command 来源规则与优先级。Ocean 采用保守的显式 Native 审批：仅在版本化 Skill 已声明该工具且 Host 确认为默认 ask 的本地编辑工具上提供 command 授权；同一运行中相同参数、Skill 上下文和策略指纹可复用，终止/恢复时不持久化、不跨 Run。明确 ask、deny、managed policy、Skill 强制审批、工具安全门不被覆盖。与参考自动注入 allowed-tools 的语义仍有差异，Gateway Worker/远程授权及独立验收未完成，账本不变。

@@ -13,11 +13,15 @@ export interface ToolPolicyContext {
   input: unknown;
   /** Runtime-derived Skill authorization context; never provided by model input. */
   skillApprovalContext?: string;
+  /** Host-certified eligibility for exact, Run-local command grants. */
+  commandGrantEligible?: boolean;
 }
 export interface ToolAuthorization {
   /** Explicit allow only. No implicit approval or skill-provided privilege elevation. */
   evaluate(context: ToolPolicyContext): Promise<'allow' | 'deny' | 'ask'>;
-  approve?(context: ToolPolicyContext): Promise<boolean | { readonly kind: 'explicit_denial' }>;
+  approve?(context: ToolPolicyContext): Promise<boolean | { readonly kind: 'explicit_denial' } | { readonly kind: 'command_allow' }>;
+  /** Only default approval gates may be satisfied by a previously confirmed command grant. */
+  canReuseCommandGrant?(context: ToolPolicyContext): Promise<boolean>;
   /** Required for callers that need to pin approvals to a mutable policy source. */
   policyVersion?(): Promise<string>;
 }

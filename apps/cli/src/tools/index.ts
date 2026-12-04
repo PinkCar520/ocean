@@ -88,6 +88,10 @@ export async function toAgentToolSet(
         requiresApproval: (input: any) => (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) || permissionPolicy.requiresApproval(name, input, {
           alwaysAskInBypass: name === 'powershell',
         }),
+        // Local edits only; never extend to shell, MCP or checkpoint.
+        ...(['file_write', 'file_edit', 'file_patch'].includes(name) ? {
+          commandGrantEligible: (input: any) => permissionPolicy.allowsCommandGrant(name, input),
+        } : {}),
         beforeApproval: async (input: any) => {
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.`;

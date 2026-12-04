@@ -54,6 +54,17 @@ describe('InkApprovalCoordinator', () => {
     expect(grant).not.toHaveBeenCalled();
   });
 
+  it('preserves command scope only for an eligible Skill approval without writing a session grant', async () => {
+    const grant = vi.fn();
+    const coord = new InkApprovalCoordinator({ grantSession: grant });
+    for (const eligible of [true, false]) {
+      const pending = coord.request(makeRequest({ skillApprovalContext: 'a'.repeat(64), commandGrantEligible: eligible }));
+      coord.decide('call-1', { kind: 'approved', scope: 'command' });
+      expect(await pending).toMatchObject({ kind: 'approved', scope: eligible ? 'command' : 'once' });
+    }
+    expect(grant).not.toHaveBeenCalled();
+  });
+
   it('resolves with rejected on Deny', async () => {
     const coord = new InkApprovalCoordinator();
     const p = coord.request(makeRequest());

@@ -28,6 +28,7 @@ export interface ApprovalRequest {
   policyVersion: string;
   /** Scoped approval must not create or reuse a generic Session grant. */
   skillApprovalContext?: string;
+  commandGrantEligible?: boolean;
   signal?: AbortSignal;
   /** Deadline in ms from request creation; defaults to a sane per-mode value. */
   timeoutMs?: number;
@@ -36,7 +37,7 @@ export interface ApprovalRequest {
 export interface ApprovalDecision {
   kind: ApprovalDecisionKind;
   /** once = only this call; session = grant the exact args for the session. */
-  scope?: 'once' | 'session';
+  scope?: 'once' | 'session' | 'command';
   reason?: string;
   updatedInput?: Record<string, unknown>;
   updatedPermissions?: readonly unknown[];
