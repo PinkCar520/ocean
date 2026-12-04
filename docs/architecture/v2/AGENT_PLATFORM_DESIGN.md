@@ -432,3 +432,7 @@ Session 写入/追加、Runtime event append 与 query-only journal reconciliati
 ### 11.38 A04 重复文件锁收敛（待 CI）
 
 复审发现 §11.37 在 CLI 新增了与已有 Shared Core `filesystem/file-system.ts:withProcessFileLock` 职责重叠的实现；原实现已服务 Checkpoints 和 Permission Settings，且按 PID/age 回收，可能抢占活跃进程。删除 CLI 实现文件，将 §11.37 的所有权协议直接合入现有共享模块，`withProcessFileLock` 只作带超时的 acquireProcessLock 包装；Session/Runtime/Journal 通过原 CLI file-system re-export 复用同一机制。保留每个调用者既有锁路径、即时冲突/有限等待和 CAS，不改变外部副作用恢复。安全兼容决策：旧目录（包括只有 PID 的旧 owner.json）、旧空文件、未知主机、遗留回收栅栏均须人工核验，`staleMs` 仅保留调用兼容、不再授权按年龄抢占。旧进程与新版不得混用锁目录，升级前停止旧进程，核验后处理遗留锁；不宣称支持共享文件系统、所有 Windows 文件系统或掉电耐久。增加同一路径两种 API 互斥、零 staleMs 不抢占活跃 owner、真实已退出 owner 回收和旧目录拒绝回归。此为收敛修复，不新增能力模块、不提升 manifest。
+
+### R02 PowerShell Cmdlet 参数表源码迁移（待 CI）
+
+从仓库 `restored-src/src/tools/PowerShellTool/pathValidation.ts` 原样提取 39 个 Cmdlet 配置、matchesParam，直接迁入 Core `powershell-path-config.ts`；同时迁入 commonParameters.ts 的 Common Parameters 以及 parser.ts 的 COMMON_ALIASES，替换 Ocean 原通用参数/少量别名表。现有 AST 绑定适配器消费 per-cmdlet path/leaf/switch/value、positionalSkip/optionalWrite，保留数组子节点与 source/destination 角色；未知 colon 参数保留 deny 候选，动态非路径值仍需审批。不扩大原有自动授权正向证明。参考 extractPathsFromCommand 的完整动态绑定、cwd 变化、read-only 判定及 validatePath 仍待后续迁移；不是整个文件直接替换或完整等价声明。账本不变。

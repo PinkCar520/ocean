@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { powerShellPathConfig, powerShellPathParameterKind } from './powershell-path-config.js';
 
 const execute = promisify(execFile);
 const MAX_INPUT_BYTES = 4500;
@@ -229,35 +230,9 @@ export function powerShellDenyFragments(source: string): readonly string[] {
   }).filter(Boolean))];
 }
 
-const PATH_COMMANDS: Readonly<Record<string, 'read' | 'write'>> = Object.freeze({
-  'get-content': 'read', 'get-item': 'read', 'get-childitem': 'read', 'test-path': 'read',
-  'resolve-path': 'read', 'get-filehash': 'read', 'import-csv': 'read',
-  'set-content': 'write', 'add-content': 'write', 'clear-content': 'write', 'remove-item': 'write',
-  'new-item': 'write', 'copy-item': 'write', 'move-item': 'write', 'rename-item': 'write',
-  'out-file': 'write', 'tee-object': 'write', 'export-csv': 'write', 'export-clixml': 'write',
-});
-const PATH_ALIASES: Readonly<Record<string, string>> = Object.freeze({
-  cat: 'get-content', gc: 'get-content', type: 'get-content', gi: 'get-item',
-  ls: 'get-childitem', dir: 'get-childitem', gci: 'get-childitem',
-  sc: 'set-content', ac: 'add-content', clc: 'clear-content',
-  rm: 'remove-item', ri: 'remove-item', del: 'remove-item', erase: 'remove-item',
-  rd: 'remove-item', rmdir: 'remove-item', cp: 'copy-item', cpi: 'copy-item',
-  mv: 'move-item', mi: 'move-item', rni: 'rename-item', ni: 'new-item',
-});
 export interface PowerShellPathAccess { operation: 'read' | 'write'; target: string; }
 export interface PowerShellPathAnalysis { accesses: PowerShellPathAccess[]; ambiguous: boolean; }
 
-const PATH_PARAMS = ['path', 'literalpath', 'pspath', 'lp', 'filepath', 'destination', 'newname'];
-const COMMON_SWITCHES = ['force', 'recurse', 'name', 'hidden', 'directory', 'file', 'readonly', 'system',
-  'verbose', 'debug', 'whatif', 'confirm', 'passthru', 'append', 'noclobber', 'nonewline', 'raw', 'asbytestream'];
-const COMMON_VALUES = ['filter', 'include', 'exclude', 'credential', 'encoding', 'stream', 'totalcount',
-  'tail', 'readcount', 'value', 'inputobject', 'width', 'depth', 'erroraction', 'errorvariable',
-  'warningaction', 'warningvariable', 'informationaction', 'informationvariable', 'outvariable', 'outbuffer',
-  'pipelinevariable', 'progressaction', 'itemtype', 'type', 'algorithm', 'delimiter', 'variable'];
-function pathParameter(name: string): string | undefined {
-  // Prefix matching contributes restrictive checks only, never allow authority.
-  return PATH_PARAMS.includes(name) ? name : PATH_PARAMS.find(p => name.length > 0 && p.startsWith(name));
-}
 
 /** Extract literal targets including arrays and positional source/destination.
  * Ambiguous bindings still contribute all known path checks; they never prove
@@ -280,42 +255,56 @@ export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerSh
   };
   for (const cmd of evidence.commands) {
     const rawName = cmd.name?.toLowerCase().split('\\').pop() ?? '';
-    const name = Object.hasOwn(PATH_ALIASES, rawName) ? PATH_ALIASES[rawName] : rawName;
+    const { canonical: name, config } = powerShellPathConfig(rawName);
     if (['set-location', 'push-location', 'pop-location', 'new-psdrive', 'remove-psdrive', 'cd', 'chdir', 'sl', 'pushd', 'popd'].includes(name))
       ambiguous = true;
-    if (!Object.hasOwn(PATH_COMMANDS, name)) continue;
-    const operation = PATH_COMMANDS[name];
+    if (!config) continue;
+    const operation = config.operationType === 'read' ? 'read' : 'write';
     const args = cmd.elements.slice(1);
     const positional: PowerShellLiteralEvidence[] = [];
     let source: string[] = [], destination: string[] = [], leaf: string[] = [];
     let sourceBound = false, destinationBound = false, leafBound = false;
-    const dual = ['copy-item', 'move-item'].includes(name);
+    const dual = ['copy-item', 'move-item', 'compress-archive', 'expand-archive'].includes(name);
+    let namedUri = false;
+    const checkValue = (value: PowerShellLiteralEvidence | null | undefined) => {
+      if (!value || (value.kind !== 'StringConstantExpressionAst' && value.kind !== 'ConstantExpressionAst')) ambiguous = true;
+    };
     for (let i = 0; i < args.length; i++) {
       const element = args[i];
       if (element.kind !== 'CommandParameterAst') { positional.push(element); continue; }
       const parameter = element.parameter?.toLowerCase() ?? '';
-      const matched = pathParameter(parameter);
-      const leafParam = matched === 'newname' || (name === 'new-item' && parameter === 'name');
-      if (matched || leafParam) {
-        const next = element.hasArgument ? element.argument : args[i + 1]?.kind !== 'CommandParameterAst' ? args[++i] : undefined;
-        const targets = values(next);
-        if (parameter !== matched && !leafParam) ambiguous = true;
+      const kind = powerShellPathParameterKind(config, parameter);
+      const destinationParam = dual && ['destination', 'destinationpath'].some(p => p.startsWith(parameter));
+      const leafParam = kind === 'leaf' || (name === 'rename-item' && parameter.length > 0 && 'newname'.startsWith(parameter));
+      const take = () => element.hasArgument ? element.argument :
+        args[i + 1] && args[i + 1].kind !== 'CommandParameterAst' ? args[++i] : undefined;
+      if (kind === 'path' || leafParam) {
+        const targets = values(take());
+        if (!config.pathParams.includes('-' + parameter) && !leafParam) ambiguous = true;
         if (leafParam) { leafBound = true; leaf.push(...targets); }
-        else if (matched === 'destination') { destinationBound = true; destination.push(...targets); }
+        else if (destinationParam) { destinationBound = true; destination.push(...targets); }
         else { sourceBound = true; source.push(...targets); }
-      } else if (COMMON_SWITCHES.includes(parameter)) {
+      } else if (kind === 'switch') {
         if (element.hasArgument) ambiguous = true;
-      } else if (COMMON_VALUES.includes(parameter)) {
-        if (!element.hasArgument && args[i + 1]?.kind !== 'CommandParameterAst') i++;
+      } else if (kind === 'value') {
+        if (parameter && 'uri'.startsWith(parameter)) namedUri = true;
+        checkValue(take());
       } else {
-        // Unknown or abbreviated non-path parameters can consume positionals.
-        // Keep candidate paths for restrictions but do not prove binding.
+        // Reference: unknown parameters require Ask; colon-bound literals
+        // still contribute to path-level Deny, never to an automatic grant.
         ambiguous = true;
+        if (element.hasArgument) add(operation, values(element.argument));
       }
     }
-    if (!sourceBound && positional.length) source = values(positional.shift());
+    if (!namedUri && config.positionalSkip) positional.splice(0, config.positionalSkip);
+    if (!config.pathParams.length && positional.length) ambiguous = true;
+    if (!sourceBound && positional.length && config.pathParams.length) source = values(positional.shift());
     if (dual && !destinationBound && positional.length) destination = values(positional.shift());
-    if (name === 'rename-item' && !leafBound && positional.length) leaf = values(positional.shift());
+    if ((name === 'rename-item' || name === 'new-item') && !leafBound && positional.length) leaf = values(positional.shift());
+    // Preserve Ocean's known source/destination roles; reference's extra
+    // positional paths are restrictive candidates for other cmdlets.
+    if (!['set-content', 'add-content', 'set-item', 'new-item', 'rename-item'].includes(name) && config.pathParams.length)
+      for (const item of positional) source.push(...values(item));
     add(operation, source);
     if (name === 'copy-item' || name === 'move-item') add('read', source);
     add('write', destination);
@@ -330,7 +319,7 @@ export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerSh
         add('write', [parent + item]);
       }
     }
-    if ((dual && !destination.length) || (operation === 'write' && !source.length && !destination.length)) ambiguous = true;
+    if ((dual && !destination.length) || (operation === 'write' && !config.optionalWrite && !source.length && !destination.length)) ambiguous = true;
   }
   for (const target of evidence.fileRedirections ?? []) add('write', values(target));
   if (evidence.nodes.includes('FileRedirectionAst') && !evidence.fileRedirections?.length) ambiguous = true;

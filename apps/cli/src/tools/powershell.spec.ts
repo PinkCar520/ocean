@@ -131,6 +131,40 @@ describe('CLI PowerShell tool', () => {
     expect(analyzePowerShellPaths(evidence).ambiguous).toBe(true);
   });
 
+  it('uses reference per-cmdlet paths, aliases, switch/value parameters and optional writes', () => {
+    const scalar = (value: string) => ({ kind: 'StringConstantExpressionAst', text: value, value, parameter: null, hasArgument: false });
+    const param = (name: string) => ({ kind: 'CommandParameterAst', text: '-' + name, value: null, parameter: name, hasArgument: false });
+    const cmd = (name: string, ...args: PowerShellAstEvidence['commands'][number]['elements']) => ({
+      name, invocationOperator: 'Unknown', redirections: [], elements: [scalar(name), ...args],
+    });
+    const evidence: PowerShellAstEvidence = {
+      schema: 1, source: 'fixture', valid: true, simple: false, errors: [], nodes: [], tokens: [],
+      commands: [
+        cmd('Get-Content', param('Raw'), param('Head'), scalar('2'), scalar('notes.txt')),
+        cmd('epcsv', param('NoTypeInformation'), param('Encoding'), scalar('utf8'), scalar('export.csv')),
+        cmd('Compress-Archive', scalar('source'), param('DestinationPath'), scalar('archive.zip')),
+        cmd('iwr', scalar('https://example.com'), param('OutFile'), scalar('download.txt')),
+        cmd('irm', scalar('https://example.com')),
+        cmd('Get-Acl', scalar('acl.txt')),
+        cmd('Clear-Item', param('LiteralPath'), scalar('private.txt')),
+      ],
+    };
+    const result = analyzePowerShellPaths(evidence);
+    expect(result.accesses).toEqual([
+      { operation: 'read', target: 'notes.txt' },
+      { operation: 'write', target: 'export.csv' },
+      { operation: 'write', target: 'source' },
+      { operation: 'write', target: 'archive.zip' },
+      { operation: 'write', target: 'download.txt' },
+      { operation: 'read', target: 'acl.txt' },
+      { operation: 'write', target: 'private.txt' },
+    ]);
+    expect(result.ambiguous).toBe(false);
+    const dynamic = { ...evidence, commands: [cmd('Set-Content', param('Value'), scalar('placeholder'), scalar('notes.txt'))] };
+    dynamic.commands[0].elements[2] = { ...scalar('$variable'), kind: 'VariableExpressionAst' };
+    expect(analyzePowerShellPaths(dynamic).ambiguous).toBe(true);
+  });
+
   it('does not confuse provider or network paths with filesystem paths', () => {
     expect(classifyPowerShellPath('C:\\notes.txt', 'win32')).toEqual({ kind: 'filesystem', candidate: 'C:/notes.txt' });
     expect(classifyPowerShellPath('C:\\notes.txt', 'linux')).toEqual({ kind: 'review' });
