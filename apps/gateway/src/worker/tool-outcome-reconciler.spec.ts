@@ -4,6 +4,7 @@ const identity = { runId: 'run-1', stepId: 'step-1', toolName: 'external.write',
 function setup() {
   const step = { id: identity.stepId, runId: identity.runId, kind: 'tool_call', status: 'unknown', idempotencyKey: identity.idempotencyKey, input: { name: identity.toolName, input: identity.input, idempotencyKey: identity.idempotencyKey }, output: null };
   const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([{ id: identity.runId }]),
     runStep: {
       findUnique: jest.fn().mockResolvedValue(step),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -21,7 +22,8 @@ describe('external tool outcome reconciliation', () => {
     expect(await reconciler.reconcile(identity.stepId)).toBe('succeeded');
     expect(adapter.query).toHaveBeenCalledWith(identity);
     expect(tx.runStep.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: identity.stepId, runId: identity.runId, status: 'unknown', idempotencyKey: identity.idempotencyKey },
+      where: { id: identity.stepId, runId: identity.runId, status: 'unknown', idempotencyKey: identity.idempotencyKey,
+        input: { equals: expect.objectContaining({ name: identity.toolName }) } },
       data: expect.objectContaining({ status: 'succeeded', output: { receipt: 'r-1' } }),
     }));
   });

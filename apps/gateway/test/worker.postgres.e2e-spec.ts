@@ -1812,16 +1812,18 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
   }
  }, 14000);
- it('rejects retry of an unknown outcome after a synthetic effect and PostToolUse cancellation', async () => {
-  const hookMarker = 'Hold provider until interrupted: post-effect recovery probe';
+ it.each([false, true])('reconciles a cancelled tool and continues on explicit retry (batch=%s)', async batch => {
+  const hookMarker = `Hold provider until interrupted: post-effect recovery probe batch=${batch}`;
   const path = resolve(policyHome, 'hooks.json');
   const effectPath = resolve(policyHome, `synthetic-effect-${randomUUID()}`);
   const previous = readFileSync(path, 'utf8');
   const echo = registry.get('echo')!;
   let invocations = 0;
+  const dispatched: string[] = [];
   registry.register({ ...echo, requiresApproval: false,
    async execute(input, context) {
     invocations++;
+    dispatched.push(String(input.text));
     writeFileSync(effectPath, String(invocations));
     return echo.execute(input, context);
    },
@@ -1842,7 +1844,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const before = providerContract.requests.length;
   try {
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
-    .send({ space: { id: spaceId, type: 'work' }, input: 'Produce one synthetic fixture effect',
+    .send({ space: { id: spaceId, type: 'work' }, input: batch ? 'OCEAN_HISTORY_BATCH_START: cancelled first effect' : 'Produce one synthetic fixture effect',
      metadata: { modelId: providerModelId, nonInteractive: true, toolNames: ['echo'] } }).expect(201);
    const runId = response.body.run.id;
    worker.start();
@@ -1865,6 +1867,54 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(1);
    expect(await db.runStep.findUnique({ where: { id: started.id } })).toMatchObject({ status: 'unknown', output: null });
    expect(providerContract.requests.slice(before)).toHaveLength(2);
+   const stream = await new PrismaRuntimeEventStore(db).read(runId);
+   const invocation = (started.input as { id: string }).id;
+   expect(stream).toContainEqual(expect.objectContaining({
+    type: 'tool.settled', invocationId: invocation, outcome: 'unknown',
+   }));
+   expect(stream.at(-1)).toMatchObject({ type: 'run.transitioned', to: 'cancelled' });
+
+   // The isolated provider reports its own receipt; no executor is called.
+   // The wrong key cannot advance either journal.
+   const key = started.idempotencyKey;
+   if (!key) throw new Error('Expected a durable provider idempotency key');
+   const query = jest.fn()
+    .mockResolvedValueOnce({ status: 'succeeded', idempotencyKey: key + '-wrong', output: { receipt: 'wrong' } })
+    .mockResolvedValueOnce({ status: 'succeeded', idempotencyKey: key, output: { receipt: 'fixture-cancel-proof' } });
+   const reconciler = new ToolOutcomeReconciler(db, new Map([['echo', { query }]]));
+   await expect(reconciler.reconcile(started.id)).rejects.toThrow('idempotency');
+   expect(await new PrismaRuntimeEventStore(db).read(runId)).toEqual(stream);
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: started.id } })).toMatchObject({ status: 'unknown' });
+   await expect(reconciler.reconcile(started.id)).resolves.toBe('succeeded');
+   expect(await new PrismaRuntimeEventStore(db).read(runId)).toEqual([
+    ...stream, expect.objectContaining({ type: 'tool.reconciled', invocationId: invocation, outcome: 'succeeded',
+     result: { receipt: 'fixture-cancel-proof' } }),
+   ]);
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: started.id } }))
+    .toMatchObject({ status: 'succeeded', output: { receipt: 'fixture-cancel-proof' } });
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, status: 'pending' } })).toBe(0);
+   expect(providerContract.requests.slice(before)).toHaveLength(2);
+   expect(invocations).toBe(1);
+
+   writeFileSync(path, previous);
+   const explicitRetry = await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`)
+    .auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   expect(explicitRetry.body.run.status).toBe('queued');
+   await waitFor(runId, 'succeeded');
+   const expectedCount = batch ? 2 : 1;
+   expect(dispatched).toEqual(batch ? ['one', 'two'] : ['provider-round-trip']);
+   expect(invocations).toBe(expectedCount);
+   expect(readFileSync(effectPath, 'utf8')).toBe(String(expectedCount));
+   const resumed = providerContract.requests.slice(before + 2);
+   expect(resumed).toHaveLength(1);
+   const receipts = resumed[0].messages.filter(message => message.role === 'tool');
+   expect(receipts.map(message => message.tool_call_id))
+    .toEqual(batch ? ['history-echo-one', 'history-echo-two'] : ['provider-echo']);
+   expect(receipts[0].content).toContain('fixture-cancel-proof');
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(expectedCount);
+   expect((await new PrismaRuntimeEventStore(db).read(runId)).filter(event => event.type === 'run.retry_after_reconciliation')).toHaveLength(1);
+
   } finally {
    worker.stop();
    registry.register(echo);
@@ -1954,6 +2004,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    const runtimeEvents = await new PrismaRuntimeEventStore(db).read(runId);
    expect(runtimeEvents.at(-1)).toMatchObject({ type: 'run.transitioned', to: 'cancelled' });
    expect(runtimeEvents.some(event => event.type === 'tool.prepared')).toBe(false);
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`).auth(auth(), { type: 'bearer' }).send({}).expect(409);
    const settled = await request(app.getHttpServer()).get(`/api/runs/${runId}/events`).auth(auth(), { type: 'bearer' })
     .set('Last-Event-ID', String(cursor.sequence)).timeout({ deadline: 6000 }).expect(200);
    expect(settled.text).toContain('"status":"cancelled"');

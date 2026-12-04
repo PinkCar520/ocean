@@ -303,6 +303,24 @@ export class RunService {
       if (unresolved) {
         throw new ConflictException(`Cannot ${action} run while a tool outcome is unknown. Resolve the tool outcome first.`);
       }
+      if (action === 'retry' && snapshot.run.status === 'cancelled') {
+        const journal = new PrismaRuntimeEventStore(transaction);
+        const history = await journal.read(id);
+        if (history.length) {
+          const runtime = replayRuntime(id, history);
+          if (Object.values(runtime.pendingTools).some(value => value === 'prepared' || value === 'unknown')) {
+            throw new ConflictException('Cannot retry while a Core tool outcome is unknown. Resolve the tool outcome first.');
+          }
+          if (runtime.state === 'cancelled') {
+            if (!runtime.retryableAfterReconciliation) {
+              throw new ConflictException('Cannot retry a finalized Run without verified successful tool receipts. Start a new Run instead.');
+            }
+            await journal.append(id, runtime.revision, [{
+              type: 'run.retry_after_reconciliation', runId: id, at: run.updatedAt.toISOString(),
+            }]);
+          }
+        }
+      }
       const sequence = await this.nextRunSequence(transaction, id);
       const event = runEventSchema.parse({
         id: crypto.randomUUID(),
@@ -419,11 +437,22 @@ export class RunService {
     await tx.outboxEvent.updateMany({ where: { aggregateId: { in: ids }, topic: 'device.rpc', status: 'pending' },
       data: { status: 'cancelled', lockedAt: null, lockedBy: null, lastError: 'Run tree cancelled before dispatch' } });
     const steps = await tx.runStep.findMany({ where: { runId: { in: ids }, status: 'started' }, orderBy: { seq: 'asc' } });
+    const interruptedCalls = new Map<string, Set<string>>();
     for (const step of steps) {
       const status = step.kind === 'model_call' ? 'interrupted' : step.kind === 'subagent' || step.kind === 'approval' ? 'failed' : 'unknown';
       const completed = await tx.runStep.update({ where: { id: step.id }, data: {
         status, completedAt: new Date(), error: status === 'unknown' ? 'Run cancelled; external outcome requires reconciliation' : 'Run cancelled',
       } });
+      if (status === 'unknown' && step.kind === 'tool_call') {
+        // RunStep includes execution-only fields beyond the wire ToolCall.
+        const input = step.input as { id?: unknown } | null;
+        const invocationId = toolCallSchema.shape.id.safeParse(input?.id);
+        if (invocationId.success) {
+          const calls = interruptedCalls.get(step.runId) ?? new Set<string>();
+          calls.add(invocationId.data);
+          interruptedCalls.set(step.runId, calls);
+        }
+      }
       const event = runEventSchema.parse({ id: crypto.randomUUID(), runId: step.runId,
         sequence: await this.nextRunSequence(tx, step.runId), occurredAt: new Date().toISOString(), type: 'run.step_completed',
         step: { id: completed.id, runId: step.runId, seq: completed.seq, kind: completed.kind, status: completed.status,
@@ -432,6 +461,25 @@ export class RunService {
           startedAt: completed.startedAt.toISOString(), completedAt: completed.completedAt!.toISOString() },
       });
       await tx.runEvent.create({ data: { id: event.id, runId: event.runId, sequence: event.sequence, type: event.type, payload: event as any } });
+    }
+    for (const [runId, calls] of interruptedCalls) {
+      const journal = new PrismaRuntimeEventStore(tx);
+      const history = await journal.read(runId);
+      if (!history.length) continue;
+      const runtime = replayRuntime(runId, history);
+      const prepared = [...calls].filter(id => Object.hasOwn(runtime.pendingTools, id) && runtime.pendingTools[id] === 'prepared');
+      if (!prepared.length || runtime.state !== 'executing_tools') continue;
+      // The Run and its closing deliveries remain locked in this transaction.
+      // Record uncertainty rather than promoting a late response to a receipt.
+      // Runs cancelled before dispatch have no prepared call and keep their
+      // existing explicit retry path.
+      const at = new Date().toISOString();
+      await journal.append(runId, runtime.revision, [
+        ...prepared.map(invocationId => ({
+          type: 'tool.settled' as const, runId, invocationId, outcome: 'unknown' as const, at,
+        })),
+        { type: 'run.transitioned', runId, from: runtime.state, to: 'cancelled', at },
+      ]);
     }
     for (const row of affected) {
       if ((row.metadata as any)?.subagentsPending) await tx.agentRun.update({ where: { id: row.id }, data: {

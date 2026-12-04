@@ -16,6 +16,7 @@ export interface RuntimeIdentity {
 export type RuntimeEvent = (
   | { type: 'run.created'; runId: string; at: string; sessionId?: string; schemaVersion?: 1 }
   | { type: 'run.transitioned'; runId: string; at: string; from: RuntimeState; to: RuntimeState }
+  | { type: 'run.retry_after_reconciliation'; runId: string; at: string }
   | { type: 'tool.proposed'; runId: string; at: string; invocationId: string; toolName: string; inputDigest: string }
   | { type: 'tool.prepared'; runId: string; at: string; invocation: ToolInvocation }
   | { type: 'tool.settled'; runId: string; at: string; invocationId: string; outcome: 'succeeded' | 'failed' | 'unknown'; result?: unknown }
@@ -47,6 +48,7 @@ export interface RuntimeSnapshot {
   pendingTools: Readonly<Record<string, 'prepared' | 'succeeded' | 'failed' | 'unknown'>>;
   queuedTools: Readonly<Record<string, { toolName: string; inputDigest: string }>>;
   completionVerified: boolean;
+  retryableAfterReconciliation?: true;
   activeSkills: readonly string[];
   /** Null means the skill imposes no additional tool constraints. */
   skillToolConstraints: Readonly<Record<string, readonly string[] | null>>;
@@ -81,6 +83,11 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
   let created = false;
   let sessionId: string | undefined;
   let completionVerified = false;
+  let reconciledSinceCancellation = false;
+  // The Gateway can rebuild a complete tool transcript from successful
+  // receipts. Failed outcomes stay recorded but do not reopen this run.
+  const canRetryCancellation = () => state === 'cancelled' && reconciledSinceCancellation &&
+    Object.values(pendingTools).every(value => value === 'succeeded');
   const activeSkills = new Set<string>();
   const skillToolConstraints: Record<string, readonly string[] | null> = {};
   for (const event of events) {
@@ -100,6 +107,14 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
       if (event.to === 'completed' && !completionVerified) throw new Error('Completion requires independent verification');
       if (event.to !== 'completed') completionVerified = false;
       state = event.to;
+      if (state === 'cancelled') reconciledSinceCancellation = false;
+    } else if (event.type === 'run.retry_after_reconciliation') {
+      // This is a recorded explicit host retry, not a normal Worker-driven
+      // transition. All original claims and receipts remain in the stream.
+      if (!canRetryCancellation())
+        throw new Error('Retry requires a reconciled cancelled run with successful tool receipts');
+      reconciledSinceCancellation = false;
+      state = 'executing_tools';
     } else if (event.type === 'tool.proposed') {
       if (state !== 'validating_tools' || !event.invocationId.trim() ||
           !event.toolName.trim() || !/^[a-f0-9]{64}$/.test(event.inputDigest) ||
@@ -155,12 +170,18 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
     } else if (event.type === 'tool.settled') {
       if (pendingTools[event.invocationId] !== 'prepared') throw new Error('Tool settlement without preparation');
       pendingTools[event.invocationId] = event.outcome;
-    } else {
-      if (pendingTools[event.invocationId] !== 'unknown') throw new Error('Only unknown tool outcomes can be reconciled');
+    } else if (event.type === 'tool.reconciled') {
+      if (pendingTools[event.invocationId] !== 'unknown' || (event.outcome !== 'succeeded' && event.outcome !== 'failed'))
+        throw new Error('Only unknown tool outcomes can be reconciled');
       pendingTools[event.invocationId] = event.outcome;
+      if (state === 'cancelled') reconciledSinceCancellation = true;
+    } else {
+      throw new Error('Unknown runtime event type');
     }
     revision++;
   }
   if (!created) throw new Error('Runtime event stream missing creation');
-  return { runId, sessionId, state, revision, pendingTools, queuedTools, completionVerified, activeSkills: [...activeSkills], skillToolConstraints };
+  return { runId, sessionId, state, revision, pendingTools, queuedTools, completionVerified,
+    ...(canRetryCancellation() ? { retryableAfterReconciliation: true as const } : {}),
+    activeSkills: [...activeSkills], skillToolConstraints };
 }
