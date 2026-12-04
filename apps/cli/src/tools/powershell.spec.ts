@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from './powershell.js';
-import { decodePowerShellAst, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
+import { decodePowerShellAst, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
 import { execFileSync } from 'node:child_process';
 import { SecurityEngine } from '../utils/security.js';
 import { toAgentToolSet } from './index.js';
@@ -101,6 +101,47 @@ describe('CLI PowerShell tool', () => {
     expect(analyzePowerShellPaths(evidence).ambiguous).toBe(true);
   });
 
+  it('extracts array targets, abbreviated parameters and both copy paths', () => {
+    const scalar = (value: string) => ({ kind: 'StringConstantExpressionAst', text: value, value });
+    const arg = (value: string) => ({ ...scalar(value), parameter: null, hasArgument: false });
+    const evidence: PowerShellAstEvidence = {
+      schema: 1, source: 'fixture', valid: true, simple: false, errors: [], nodes: [], tokens: [],
+      commands: [
+        { name: 'Get-Content', invocationOperator: 'Unknown', redirections: [], elements: [
+          arg('Get-Content'), { kind: 'CommandParameterAst', text: '-Lit', parameter: 'Lit', value: null, hasArgument: false },
+          { kind: 'ArrayLiteralAst', text: "'notes.txt','private.txt'", value: null, parameter: null, hasArgument: false,
+            items: [scalar('notes.txt'), scalar('private.txt')] },
+        ] },
+        { name: 'Copy-Item', invocationOperator: 'Unknown', redirections: [], elements: [
+          arg('Copy-Item'), arg('source.txt'), arg('destination.txt'),
+        ] },
+      ],
+    };
+    const analysis = analyzePowerShellPaths(decodePowerShellAst(JSON.stringify(evidence))!);
+    expect(analysis.ambiguous).toBe(true);
+    expect(analysis.accesses).toEqual([
+      { operation: 'read', target: 'notes.txt' },
+      { operation: 'read', target: 'private.txt' },
+      { operation: 'write', target: 'source.txt' },
+      { operation: 'read', target: 'source.txt' },
+      { operation: 'write', target: 'destination.txt' },
+    ]);
+    evidence.commands[0].elements[2].items!.push({ kind: 'VariableExpressionAst', text: '$file', value: null });
+    expect(analyzePowerShellPaths(evidence).accesses).toEqual(analysis.accesses);
+    expect(analyzePowerShellPaths(evidence).ambiguous).toBe(true);
+  });
+
+  it('does not confuse provider or network paths with filesystem paths', () => {
+    expect(classifyPowerShellPath('C:\\notes.txt', 'win32')).toEqual({ kind: 'filesystem', candidate: 'C:/notes.txt' });
+    expect(classifyPowerShellPath('C:\\notes.txt', 'linux')).toEqual({ kind: 'review' });
+    expect(classifyPowerShellPath('C:notes.txt', 'win32')).toEqual({ kind: 'review' });
+    expect(classifyPowerShellPath('env:HOME')).toEqual({ kind: 'review' });
+    expect(classifyPowerShellPath('FileSystem::/private/file')).toEqual({ kind: 'review', candidate: '/private/file' });
+    expect(classifyPowerShellPath('Microsoft.PowerShell.Core\\FileSystem::/private/file')).toEqual({ kind: 'review', candidate: '/private/file' });
+    expect(classifyPowerShellPath('\\\\server\\share\\file')).toEqual({ kind: 'network' });
+    expect(classifyPowerShellPath('FileSystem::\\\\server\\share\\file')).toEqual({ kind: 'review' });
+  });
+
   it('preserves configured deny candidates when native parsing fails', () => {
     expect(powerShellDenyFragments("Get-Location; $x = & 'Get-Content' private.txt")).toContain('Get-Content private.txt');
     expect(powerShellDenyFragments('Get-Location; Get-`Content private.txt')).toContain('Get-Content private.txt');
@@ -152,6 +193,8 @@ describe('CLI PowerShell tool', () => {
     });
     expect(await checkPowerShellSubcommandPolicy({ command }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
     expect(await checkPowerShellSubcommandPolicy({ command: "Get-Location > notes.txt" }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
+    expect(await checkPowerShellSubcommandPolicy({ command: "Get-Content -Lit 'other.txt','notes.txt'" }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
+    expect(await checkPowerShellSubcommandPolicy({ command: "Get-Content -LiteralPath 'FileSystem::notes.txt'" }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
   }, 120000);
 
   it('chooses the native executable for each platform', () => {

@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { ToolContext, ToolResult } from '../types.js';
 import { SecurityEngine } from '../utils/security.js';
-import { parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, powerShellDenyFragments, analyzePowerShellPaths, type PowerShellReadOnlySegment } from '@ocean/core';
+import { parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, type PowerShellReadOnlySegment } from '@ocean/core';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 
@@ -94,11 +94,16 @@ export async function checkPowerShellSubcommandPolicy(
     for (const { operation, target } of pathAnalysis.accesses) {
       // Non-filesystem providers, wildcards and expansions require review.
       // Preserve explicit lexical deny matches before attempting resolution.
-      if (/^(?:\\\\|\/\/)|[\r\n\0*?[\]~$]|(?<!^[a-zA-Z]):/.test(target)) { ask = true; continue; }
-      const lexical = path.resolve(cwd, target.replace(/[\\/]/g, path.sep));
+      const classification = classifyPowerShellPath(target);
+      if (classification.kind !== 'filesystem') ask = true;
+      if (!classification.candidate) continue;
+      const lexical = path.resolve(cwd, classification.candidate);
+      // Never touch a provider-qualified path. The guessed filesystem path
+      // exists only to preserve explicitly configured deny rules.
       const raw = evaluatePath?.(operation, lexical);
       if (raw?.action === 'deny') return 'deny';
       if (raw?.action === 'ask' && raw.source !== 'default') ask = true;
+      if (classification.kind !== 'filesystem') continue;
       try {
         const resolved = operation === 'read'
           ? await security.resolveReadablePath(lexical)

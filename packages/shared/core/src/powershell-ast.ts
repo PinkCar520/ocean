@@ -15,6 +15,13 @@ $ast = [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]
 $statements = @($ast.EndBlock.Statements | Where-Object { $null -ne $_ })
 $commands = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
 $all = @($ast.FindAll({ param($n) $true }, $true))
+function Get-OceanLiteralArray($node) {
+  if ($node -isnot [System.Management.Automation.Language.ArrayLiteralAst]) { return }
+  foreach ($item in $node.Elements) {
+    @{ kind = $item.GetType().Name; text = $item.Extent.Text;
+      value = if ($item -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $item.Value } else { $null } }
+  }
+}
 $result = @{
   schema = 1
   source = $source
@@ -50,19 +57,21 @@ $result = @{
           value = if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $element.Value } else { $null }
           parameter = if ($element -is [System.Management.Automation.Language.CommandParameterAst]) { $element.ParameterName } else { $null }
           hasArgument = ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $null -ne $element.Argument)
+          items = @(Get-OceanLiteralArray $element)
           argument = if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $null -ne $element.Argument) {
             @{ text = $element.Argument.Extent.Text; kind = $element.Argument.GetType().Name;
-              value = if ($element.Argument -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $element.Argument.Value } else { $null } }
+              value = if ($element.Argument -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $element.Argument.Value } else { $null };
+              items = @(Get-OceanLiteralArray $element.Argument) }
           } else { $null }
         }
       })
     }
   })
 }
-Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject $result -Depth 8 -Compress
+Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject $result -Depth 12 -Compress
 `;
 
-export interface PowerShellLiteralEvidence { kind: string; text: string; value: string | null; }
+export interface PowerShellLiteralEvidence { kind: string; text: string; value: string | null; items?: PowerShellLiteralEvidence[]; }
 export interface PowerShellAstElement {
   kind: string;
   text: string;
@@ -70,6 +79,7 @@ export interface PowerShellAstElement {
   parameter: string | null;
   hasArgument: boolean;
   argument?: PowerShellLiteralEvidence | null;
+  items?: PowerShellLiteralEvidence[];
 }
 export interface PowerShellAstEvidence {
   schema: 1;
@@ -91,7 +101,9 @@ function nullableString(value: unknown): boolean {
   return value === null || typeof value === 'string';
 }
 function isLiteralEvidence(value: any): value is PowerShellLiteralEvidence {
-  return !!value && typeof value.kind === 'string' && typeof value.text === 'string' && nullableString(value.value);
+  const scalar = (v: any) => !!v && typeof v.kind === 'string' && typeof v.text === 'string' && nullableString(v.value);
+  return scalar(value) && (value.items === undefined || (Array.isArray(value.items) &&
+    value.items.length <= 128 && value.items.every((item: any) => scalar(item) && item.items === undefined)));
 }
 export function decodePowerShellAst(output: string): PowerShellAstEvidence | undefined {
   try {
@@ -108,7 +120,7 @@ export function decodePowerShellAst(output: string): PowerShellAstEvidence | und
           c.start < 0 || c.end <= c.start || c.end > x.source.length || x.source.slice(c.start, c.end) !== c.text))) return undefined;
     if (x.fileRedirections !== undefined && (!Array.isArray(x.fileRedirections) || !x.fileRedirections.every(isLiteralEvidence))) return undefined;
     if (x.commands.some((c: any) => c.elements.some((e: any) =>
-        e.argument !== undefined && e.argument !== null && !isLiteralEvidence(e.argument)))) return undefined;
+        !isLiteralEvidence(e) || (e.argument !== undefined && e.argument !== null && !isLiteralEvidence(e.argument))))) return undefined;
     return x as PowerShellAstEvidence;
   } catch { return undefined; }
 }
@@ -232,43 +244,109 @@ const PATH_ALIASES: Readonly<Record<string, string>> = Object.freeze({
 export interface PowerShellPathAccess { operation: 'read' | 'write'; target: string; }
 export interface PowerShellPathAnalysis { accesses: PowerShellPathAccess[]; ambiguous: boolean; }
 
-/** Extract explicit and first positional path arguments for permission checks,
- * including colon-bound parameters and AST redirection targets. This analysis
- * does not grant execution authority or claim full runtime parameter binding. */
+const PATH_PARAMS = ['path', 'literalpath', 'pspath', 'lp', 'filepath', 'destination', 'newname'];
+const COMMON_SWITCHES = ['force', 'recurse', 'name', 'hidden', 'directory', 'file', 'readonly', 'system',
+  'verbose', 'debug', 'whatif', 'confirm', 'passthru', 'append', 'noclobber', 'nonewline', 'raw', 'asbytestream'];
+const COMMON_VALUES = ['filter', 'include', 'exclude', 'credential', 'encoding', 'stream', 'totalcount',
+  'tail', 'readcount', 'value', 'inputobject', 'width', 'depth', 'erroraction', 'errorvariable',
+  'warningaction', 'warningvariable', 'informationaction', 'informationvariable', 'outvariable', 'outbuffer',
+  'pipelinevariable', 'progressaction', 'itemtype', 'type', 'algorithm', 'delimiter', 'variable'];
+function pathParameter(name: string): string | undefined {
+  // Prefix matching contributes restrictive checks only, never allow authority.
+  return PATH_PARAMS.includes(name) ? name : PATH_PARAMS.find(p => name.length > 0 && p.startsWith(name));
+}
+
+/** Extract literal targets including arrays and positional source/destination.
+ * Ambiguous bindings still contribute all known path checks; they never prove
+ * that a script is safe. */
 export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerShellPathAnalysis {
   const accesses: PowerShellPathAccess[] = [];
   let ambiguous = false;
-  const add = (operation: 'read' | 'write', value: PowerShellLiteralEvidence | null | undefined) => {
-    if (value?.kind !== 'StringConstantExpressionAst' || typeof value.value !== 'string' || !value.value.trim()) {
-      ambiguous = true; return;
-    }
-    accesses.push({ operation, target: value.value });
+  const values = (value: PowerShellLiteralEvidence | null | undefined): string[] => {
+    const items = value?.kind === 'ArrayLiteralAst' ? value.items ?? [] : value ? [value] : [];
+    if (!items.length) ambiguous = true;
+    return items.flatMap(item => {
+      if (item.kind !== 'StringConstantExpressionAst' || typeof item.value !== 'string' || !item.value.trim()) {
+        ambiguous = true; return [];
+      }
+      return [item.value];
+    });
+  };
+  const add = (operation: 'read' | 'write', targets: readonly string[]) => {
+    for (const target of targets) accesses.push({ operation, target });
   };
   for (const cmd of evidence.commands) {
     const rawName = cmd.name?.toLowerCase().split('\\').pop() ?? '';
     const name = Object.hasOwn(PATH_ALIASES, rawName) ? PATH_ALIASES[rawName] : rawName;
+    if (['set-location', 'push-location', 'pop-location', 'new-psdrive', 'remove-psdrive', 'cd', 'chdir', 'sl', 'pushd', 'popd'].includes(name))
+      ambiguous = true;
     if (!Object.hasOwn(PATH_COMMANDS, name)) continue;
     const operation = PATH_COMMANDS[name];
-    let found = false;
     const args = cmd.elements.slice(1);
+    const positional: PowerShellLiteralEvidence[] = [];
+    let source: string[] = [], destination: string[] = [], leaf: string[] = [];
+    let sourceBound = false, destinationBound = false, leafBound = false;
+    const dual = ['copy-item', 'move-item'].includes(name);
     for (let i = 0; i < args.length; i++) {
       const element = args[i];
-      if (element.kind !== 'CommandParameterAst') continue;
+      if (element.kind !== 'CommandParameterAst') { positional.push(element); continue; }
       const parameter = element.parameter?.toLowerCase() ?? '';
-      if (!['path', 'literalpath', 'pspath', 'lp', 'filepath', 'destination', 'newname'].includes(parameter)) continue;
-      const target = element.hasArgument ? element.argument : args[++i];
-      if (parameter === 'newname') { ambiguous = true; continue; } // relative to source, not cwd
-      add(operation, target);
-      if (name === 'copy-item' && parameter !== 'destination') add('read', target);
-      found = true;
+      const matched = pathParameter(parameter);
+      const leafParam = matched === 'newname' || (name === 'new-item' && parameter === 'name');
+      if (matched || leafParam) {
+        const next = element.hasArgument ? element.argument : args[i + 1]?.kind !== 'CommandParameterAst' ? args[++i] : undefined;
+        const targets = values(next);
+        if (parameter !== matched && !leafParam) ambiguous = true;
+        if (leafParam) { leafBound = true; leaf.push(...targets); }
+        else if (matched === 'destination') { destinationBound = true; destination.push(...targets); }
+        else { sourceBound = true; source.push(...targets); }
+      } else if (COMMON_SWITCHES.includes(parameter)) {
+        if (element.hasArgument) ambiguous = true;
+      } else if (COMMON_VALUES.includes(parameter)) {
+        if (!element.hasArgument && args[i + 1]?.kind !== 'CommandParameterAst') i++;
+      } else {
+        // Unknown or abbreviated non-path parameters can consume positionals.
+        // Keep candidate paths for restrictions but do not prove binding.
+        ambiguous = true;
+      }
     }
-    if (!found && args[0]?.kind !== 'CommandParameterAst' && args.length) {
-      add(operation, args[0]);
-      if (name === 'copy-item') add('read', args[0]);
-      if (['copy-item', 'move-item', 'rename-item'].includes(name)) ambiguous = true;
-    } else if (!found && args.length) ambiguous = true;
+    if (!sourceBound && positional.length) source = values(positional.shift());
+    if (dual && !destinationBound && positional.length) destination = values(positional.shift());
+    if (name === 'rename-item' && !leafBound && positional.length) leaf = values(positional.shift());
+    add(operation, source);
+    if (name === 'copy-item' || name === 'move-item') add('read', source);
+    add('write', destination);
+    if (leaf.length) {
+      // Leaf names are relative to source (new-item: directory; rename-item:
+      // source parent). Keep these ambiguous until Host-specific resolution.
+      ambiguous = true;
+      for (const base of source) for (const item of leaf) {
+        if (/[/\\:]/.test(item) || item === '.' || item === '..') continue;
+        const normalized = base.replace(/\\/g, '/');
+        const parent = name === 'rename-item' ? normalized.slice(0, normalized.lastIndexOf('/') + 1) : normalized.replace(/\/$/, '') + '/';
+        add('write', [parent + item]);
+      }
+    }
+    if ((dual && !destination.length) || (operation === 'write' && !source.length && !destination.length)) ambiguous = true;
   }
-  for (const target of evidence.fileRedirections ?? []) add('write', target);
+  for (const target of evidence.fileRedirections ?? []) add('write', values(target));
   if (evidence.nodes.includes('FileRedirectionAst') && !evidence.fileRedirections?.length) ambiguous = true;
   return { accesses, ambiguous };
+}
+
+/** Provider-qualified paths can contribute deny guesses only. Never resolve
+ * UNC/network locations or non-filesystem PSDrives on the host. */
+export function classifyPowerShellPath(target: string, platform: NodeJS.Platform = process.platform):
+  { kind: 'filesystem' | 'review' | 'network'; candidate?: string } {
+  const clean = target.replace(/\\/g, '/');
+  if (clean.startsWith('//') || /DavWWWRoot|@SSL@/i.test(clean)) return { kind: 'network' };
+  if (clean.includes('::')) {
+    const tail = clean.slice(clean.indexOf('::') + 2);
+    const candidate = classifyPowerShellPath(tail, platform);
+    return candidate.kind === 'filesystem' ? { kind: 'review', candidate: candidate.candidate } : { kind: 'review' };
+  }
+  if (/[\r\n\0*?[\]~$]/.test(clean)) return { kind: 'review' };
+  if (clean.includes(':') && !(platform === 'win32' && /^[a-z]:\//i.test(clean) && !clean.slice(2).includes(':')))
+    return { kind: 'review' };
+  return { kind: 'filesystem', candidate: clean };
 }

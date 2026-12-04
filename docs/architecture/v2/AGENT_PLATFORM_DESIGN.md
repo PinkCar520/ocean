@@ -337,3 +337,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.24 B05：PowerShell 文件权限与降级 Deny（待 CI）
 
 对照 powershellPermissions.ts:720–930 的 parse-failed deny 扫描和 pathValidation.ts 的 cmdlet path config：Core AST 增加 colon-bound 参数与 file redirection 目标，提取已知读写 cmdlet 的路径，识别常见别名；CLI/Daemon 对词法路径及真实路径执行文件级 Read/Edit Deny/Ask 检查，未知或动态目标保留审批，原始/规范命令限制优先于 allow。原生解析失败时保守扫描仅贡献 Deny，不允许扩大授权。增加结构化、原生回归。此切片未实现完整参数绑定、全部别名、多路径数组、provider 或写入自动授权；未放宽 Gateway 设备授权边界，账本不变。
+
+### 11.25 B05：PowerShell 多路径、参数缩写与 Provider 限制（待 CI）
+
+对照 restored-src/src/tools/PowerShellTool/pathValidation.ts:768–803,980–1142,1304–1572，原生 AST 附加 ArrayLiteralAst 的字面子节点；路径分析保留每个可知目标，处理路径参数前缀、双位置 source/destination、已知值参数及 leaf-only 相对目标；未知参数、cwd/PSDrive 修改仍保留审批。Provider-qualified 路径仅贡献 deny guess，不触发文件系统访问；区分 Windows 绝对 drive、POSIX PSDrive、UNC/WebDAV 与相对 drive。新增结构化及原生拒绝回归。静态数组与缩写仅扩展限制判断，不扩展自动授权；完整运行时绑定、动态路径、全部 cmdlet 及跨 Host 设备授权仍未完成，账本不变。
