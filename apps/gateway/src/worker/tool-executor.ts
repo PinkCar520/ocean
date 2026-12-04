@@ -514,48 +514,44 @@ export class ToolExecutor {
     idempotencyKey: string,
     toolCall: ToolCall,
   ): Promise<{ id: string } | null> {
-    // The unique column is the authoritative identity. Fall back to the legacy
-    // JSON scan only for rows created before the column existed.
-    const columnHit = await this.prisma.runStep.findFirst({
-      where: { runId, kind: 'tool_call', idempotencyKey },
-      orderBy: { seq: 'desc' },
+    // Compare indexed and historical identities in one snapshot. Two
+    // candidates already prove ambiguity; never pick the newest receipt.
+    const hits = await this.prisma.runStep.findMany({
+      where: { runId, kind: 'tool_call', OR: [
+        { idempotencyKey },
+        { input: { path: ['idempotencyKey'], equals: idempotencyKey } },
+        { input: { path: ['toolCall', 'idempotencyKey'], equals: idempotencyKey } },
+      ] },
+      select: { id: true, status: true, input: true, idempotencyKey: true },
+      take: 2,
     });
-    let hit = columnHit;
-    if (!hit) {
-      const steps = await this.prisma.runStep.findMany({
-        where: { runId, kind: 'tool_call' },
-        orderBy: { seq: 'desc' },
-      });
-      hit = steps.find((step) => this.inputKey(step.input) === idempotencyKey) ?? null;
+    if (hits.length > 1) throw new UnknownToolResult('Ambiguous tool journal; automatic replay prohibited.');
+    const hit = hits[0];
+    if (!hit) return null;
+
+    const entry = hit.input as Prisma.JsonObject | null;
+    const storedCall = entry?.toolCall;
+    const nested = storedCall && typeof storedCall === 'object' && !Array.isArray(storedCall)
+      ? storedCall as Prisma.JsonObject : undefined;
+    const prior = nested ?? entry;
+    const recordedKeys = [hit.idempotencyKey ?? undefined, entry?.idempotencyKey, nested?.idempotencyKey]
+      .filter(key => key !== undefined);
+    if (!prior || !recordedKeys.length || recordedKeys.some(key => key !== idempotencyKey) ||
+        (entry && Object.hasOwn(entry, 'toolCall') &&
+          (!nested || Object.hasOwn(entry, 'name') || Object.hasOwn(entry, 'input'))) ||
+        prior.name !== toolCall.name || !isDeepStrictEqual(prior.input, toolCall.input)) {
+      throw new TerminalToolError('Idempotency key conflicts with tool or arguments.');
     }
-    if (hit) {
-      const prior = hit.input as unknown as ToolCall;
-      if (prior.name !== toolCall.name || !isDeepStrictEqual(prior.input, toolCall.input)) {
-        throw new TerminalToolError('Idempotency key conflicts with tool or arguments.');
-      }
+    if (hit.status === 'succeeded') return { id: hit.id };
+    // Legacy entries cannot be reclaimed through the unique-column execution
+    // fence. Keep the existing bounded retry behavior for indexed read-only calls.
+    if (!hit.idempotencyKey || entry?.hookUpdatedInput === true || nested?.hookUpdatedInput === true ||
+        !isReadOnlyTool(toolCall.name, toolCall.input)) {
+      throw new UnknownToolResult('Prior tool result unknown; automatic replay prohibited.');
     }
-    if (hit && hit.status !== 'succeeded' && ((hit.input as Prisma.JsonObject | null)?.hookUpdatedInput === true || !isReadOnlyTool(toolCall.name, toolCall.input))) throw new UnknownToolResult('Prior tool result unknown; automatic replay prohibited.');
-    return hit?.status === 'succeeded' ? { id: hit.id } : null;
+    return null;
   }
 
-  private inputKey(input: Prisma.JsonValue | null): string | undefined {
-    if (
-      input &&
-      typeof input === 'object' &&
-      !Array.isArray(input) &&
-      'idempotencyKey' in input &&
-      typeof (input as Record<string, unknown>).idempotencyKey === 'string'
-    ) {
-      return (input as { idempotencyKey: string }).idempotencyKey;
-    }
-    return undefined;
-  }
-
-  /**
-   * 审批门（Phase 4.5）：需要审批的工具首次到达时创建审批步骤 + RunApproval(pending)，
-   * Run → waiting_for_approval；已有审批记录则按状态决定是否可执行（approved 续跑）。
-   * 崩溃续跑（消息回队列重试）时已有 pending 记录 → 不再重复创建。
-   */
   private validateApproval(
     approval: { runId: string | null; userId: string | null; toolCallId: string | null; expiresAt: Date | null },
     runId: string, userId: string, toolCall: ToolCall,

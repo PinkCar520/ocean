@@ -1150,6 +1150,35 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 18000);
 
+ it('checks legacy receipt identities without executing tools', async () => {
+  const row = await db.agentRun.create({ data: { userId, spaceId, spaceType: 'work', input: 'Receipt verification', status: 'paused' } });
+  const runId = row.id;
+  const executor = new ToolExecutor(db, registry, new OutboxService(db), metrics, new AuditService(db));
+  const lookup = (key: string) => (executor as unknown as {
+   findSucceededByIdempotencyKey(id: string, key: string, tool: { id: string; name: string; input: object; idempotencyKey: string }): Promise<{ id: string } | null>;
+  }).findSucceededByIdempotencyKey(runId, key, { id: 'fixture', name: 'echo', input: { text: 'receipt' }, idempotencyKey: key });
+  const add = (seq: number, key: string, status: string, { nested = false, column, text = 'receipt' }: {
+   nested?: boolean; column?: string; text?: string;
+  } = {}) => {
+   const call = { id: 'fixture', name: 'echo', input: { text }, idempotencyKey: key };
+   return db.runStep.create({ data: { runId, seq, kind: 'tool_call', status, idempotencyKey: column,
+    input: nested ? { toolCall: call } : call } });
+  };
+  const nested = await add(1, 'old-nested', 'succeeded', { nested: true });
+  await add(2, 'ambiguous', 'unknown', { nested: true });
+  await add(3, 'ambiguous', 'succeeded', { column: 'ambiguous' });
+  await add(4, 'conflicting', 'succeeded', { text: 'unrelated' });
+  await add(5, 'conflicting', 'succeeded');
+  await add(6, 'nested-unknown', 'unknown', { nested: true });
+  await add(7, 'json-key', 'succeeded', { column: 'column-key' });
+  await expect(lookup('nested-unknown')).rejects.toThrow('Prior tool result unknown');
+  await expect(lookup('ambiguous')).rejects.toThrow('Ambiguous tool journal');
+  await expect(lookup('conflicting')).rejects.toThrow('Ambiguous tool journal');
+  await expect(lookup('column-key')).rejects.toThrow('Idempotency key conflicts');
+  await expect(lookup('json-key')).rejects.toThrow('Idempotency key conflicts');
+  await expect(lookup('old-nested')).resolves.toEqual({ id: nested.id });
+  await expect(lookup('unused')).resolves.toBeNull();
+ });
  it('does not repeat a tool side effect when its persisted delivery is duplicated', async () => {
   const echo = registry.get('echo')!;
   let executions = 0;

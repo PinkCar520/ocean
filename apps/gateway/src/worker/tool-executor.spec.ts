@@ -92,7 +92,10 @@ function createExecutor(
     },
     runStep: {
       findFirst: jest.fn().mockResolvedValue(options.idempotentStep ?? null),
-      findMany: jest.fn().mockResolvedValue(options.succeededSteps ?? []),
+      findMany: jest.fn(async ({ where }: any) => [
+        ...(where?.OR && options.idempotentStep ? [options.idempotentStep] : []),
+        ...(options.succeededSteps ?? []),
+      ]),
     },
     runApproval: {
       findFirst: jest.fn(async ({ where }: any) => {
