@@ -122,3 +122,101 @@ B06 切片：CLI loader/core-session-skills 与 Gateway selected-run-skills/impo
 | 5 | 独立验收 | 精确 SHA 的 Quality Gate/相关产品 CI、独立 review，逐项与唯一 manifest 对齐；不虚报 equivalent |
 
 Phase 0 设计门禁：确认上述职责、依赖、状态所有权和安全不变量；评审真实源码证据与 legacy 路径；明确每个模块的参考适用性、真实消费者及迁移删除条件。当前仅完成代表入口核对与设计草案；尚未独立评审、全量逐行为对照或证明所有依赖方向。不要把设计草案或 CI 通过视为平台完成。
+
+## 9. Phase 0 详细设计：Core 决策与 Host 执行边界
+
+观测基线：`1ccae75782ff1b263fddc97766ccb3804b6a0b58`。下述行号固定于该提交；使用源码而非历史报告判定。编号为设计/验证切片，不是第二份迁移账本。
+
+### 9.1 已存在的执行契约和待核对边界
+
+| 决策 | Inline CLI | Durable Gateway | 设计结论 |
+| --- | --- | --- | --- |
+| 模型调用前门禁 | Engine.execute 529–536：状态推进、prepareContext、model.next | RunRunner.ensureStepStarted 1161–1198：事务内真实 RunStep/Outbox 证据 → planTurn → Core startModel；289 先于摘要/模型请求 | Gateway 已有真实前置门禁，不能把 367–374 的模型返回后固定空列表误认成前置门禁缺失。CLI 与 Gateway 统一 readiness 语义仍须通过真实入口验证。 |
+| 模型输出 | Engine.validateAgentModelDecision、完整 proposal | RunRunner 367–385 使用 driver 处理返回值，拒绝混合 inquiry/delegate 批次 | 模型输出与前置 readiness 分为两个决策入口；不以虚构的空 Host 状态充当持久事实。 |
+| 普通工具批次 | Engine 592–642：完整意图持久化、顺序 dispatch、ToolRuntime、transcript、activation | RunRunner 1119–1140：普通批次 queueTools 与 outbox/RunStep 同事务；ToolExecutor 执行与结算 | 保留两种调度方式；要求等价 proposal/claim/receipt/terminal 语义，不强制相同 IO。 |
+| 异步询问与委派 | CLI activate/delegate 等经工具适配；询问入口需另核实 | RunRunner 381–385、1119–1140：inquiry/delegate_task 专用协议，绕过普通 queueTools；inquiry 写 waiting_for_input | 这是明确的待审分支，不直接判定为安全漏洞。先证明等待、恢复、取消、结果回填的完整事件轨迹，再决定复用何种 Core 指令；不能只改一个 queueTools 条件。 |
+| 未知效果 | Engine 483–503 与 CLI core-local-runtime 77–107：持久事件及 transcript/journal 核验 | WorkerModule 的生产 outcome adapter map 为空；Host 负责事务与可信 query-only 查询 | 两端保留 fail-closed；真实外部回执/断电仍是独立证据缺口。 |
+
+源码：[Engine](../../../packages/shared/core/src/agent-execution-engine.ts)、[CLI Core](../../../apps/cli/src/llm/core-local-runtime.ts)、[RunRunner](../../../apps/gateway/src/worker/run-runner.ts)、[ToolExecutor](../../../apps/gateway/src/worker/tool-executor.ts)。
+
+### 9.2 决策—事实—效果协议
+
+拟定职责（优先沿用现有 AgentExecutionDriver 与 RuntimeEventStore，不创建第二个 driver）：
+
+- Host 提供可核验事实：run/session identity、revision/lease、取消、未结工具、待投递、持久 model decision、已结回执。事实与派发意图在同一 owner/fence 下核对，过期事实不得授权新效果。
+- Core 计算有界指令：call_model / wait_for_host / dispatch / complete / cancel / fail 或 retry；询问和委派专用协议是否需要新增 wait 指令，由真实轨迹决定。错误或未知输入不得退化为 call_model。
+- Host 执行指令：先提交可原子持久化的状态，再发起 IO；结果返回 Core 更新状态。SSE/日志只是派生观察，不能代替工具回执。区分已提交意图与实际调用，不承诺外部效果与数据库事务的原子性。
+- 预算/上下文/Hook 是 Harness 行为；Core 决定何时调用这些 ports 与是否可推进。权限拒绝不能被 Hook、Skill 或 Profile 覆盖。模型返回后再次检查取消和 owner，不能把前置检查当永久授权。
+
+### 9.3 A01/A02/A04/A05 验收与退出条件
+
+复用现有真实 CLI 子进程、HTTP→PostgreSQL→Worker、native/browser acceptance；先写能重现差异的测试，再迁移实现。归一化轨迹只忽略时间、Host 特定投递 ID 等非语义字段，不忽略拒绝类型、调用身份、效果数量或终态。
+
+| 场景 | 必须证明 |
+| --- | --- |
+| 零工具、单工具、两工具 | 同类决策、完整 proposal、各效果次数及终态；不以 stdout 字符串相等代替 |
+| 模型前存在未结工具/投递 | 包括摘要 provider 在内的模型调用均不得开始；取消优先 |
+| 普通 deny / deny+interrupt | 拒绝零效果；普通拒绝可反馈模型，显式中断取消且新 prompt 按会话规则运行 |
+| 进程退出于 proposal/claim/receipt/transcript 边界 | 原 Run 身份稳定；可证实回执只读复用，未知效果不重放；工具禁用分叉具有独立身份 |
+| Inquiry / delegate_task | 正常等待、答案或子任务回填、父取消、重复投递、崩溃恢复、混合批次拒绝；专用路径与普通工具协议的差异有记录 |
+| 临时/兼容 CLI、Gateway 旧直驱 | 真实入口清点、默认配置与显式启用路径；临时模式不落盘且保持授权/取消语义；兼容退役需行为回归、用户迁移与回滚说明 |
+
+独立审查实际调用链及精确 SHA；对外部真实 Provider、非合作文件竞争和硬断电另列证据。未完成之前不提升 CAP-GATEWAY-E2E 或其他状态。
+
+## 10. Phase 0 详细设计：B06 Skills × D01 最小装配切片
+
+### 10.1 参考行为与 Ocean 当前差异
+
+参考 `restored-src/src/skills/loadSkillsDir.ts` 237–264、317–398：frontmatter 包含 allowed-tools、version、invocation flags、hooks、fork 等；构造 prompt 时非 MCP 来源允许受控 shell 插值，MCP 来源跳过该执行；allowed-tools 可进入 command 级 allow rule。此处仅是源码证据，尚未运行参考实现。Ocean 有意采用更保守的约束：Skill 只能收窄工具集合或追加审批，不因声明自动授权，不照搬 shell 插值或参考产品的授权语义。其他字段按真实需求与参考入口逐项决定适用性。
+
+| 已核查入口 | 事实 | 待验收/设计缺口 |
+| --- | --- | --- |
+| CLI loader 22–49、162–196 | YAML normalizeTools 去重/trim，保留 undefined 与 []；native 目录优先，同优先级冲突隔离，共享 resolveSkills | 与 Gateway exact-name 校验、历史字符串格式有差异；不能直接替换 parser 导致兼容回归 |
+| CLI core-session-skills 1–62 | 目录 catalog 为发现权威，成功 activate_skill 的 name/sourcePath 绑定；从 transcript 配对恢复并读取当前 catalog | activation metadata 无来源版本/内容摘要字段；旧 activation 在新 Run 或未记录 activation 的恢复窗口中可能读取新版本，须用真实编辑/重启测试确认 |
+| Engine 468–481、505–516、622–642 | activeSkills/skillToolConstraints 约束执行，policyVersion 含约束；activation 发生在 transcript 持久化之后 | 已记录同一 Run 约束与跨 Run 重新发现需分别验证；现有 activation port 未携带 requiresApproval 或版本字段，不能由此断言 CLI 全链路没有审批约束 |
+| Gateway selected-run-skills 1–84 | owner/public 可见性，拒绝歧义，取选中 Skill 内容和 manifest；allowlist 交集、审批列表并集；Run 固定 guidance | 当前输出无统一 Skill binding/source digest；Gateway 与 CLI 的发现/激活模式不必相同，但有效约束、持久语义需要共享 |
+| Gateway RunRunner 279–285、ToolExecutor 201–244 | 选中 guidance 用户权威；Run toolNames 与实时权限共同阻止派发；skill approval 参与现有授权流 | 验证 provider 可见工具、实际派发与授权重验一致，测试审批规则变化及别名，不把声明当执行许可 |
+
+源码：[CLI loader](../../../apps/cli/src/skills/loader.ts)、[CLI activation](../../../apps/cli/src/skills/core-session-skills.ts)、[Gateway selected Skills](../../../apps/gateway/src/run/selected-run-skills.ts)、[Gateway policy parser](../../../apps/gateway/src/skill/policy-tool-list.ts)。
+
+### 10.2 最小候选契约
+
+不是实现代码，不预先创建通用 Plugin/Capability 框架。先从现有 SessionSkillActivation、RuntimeEvent skill.activated 与 Gateway metadata 提取共同事实：
+
+```ts
+type SkillBinding = {
+  id: string;                 // adapter-scoped stable identity, not display name
+  source: string;             // normalized provenance; verified by Host
+  revision: string;           // content/policy version or canonical digest
+  allowedTools?: readonly string[]; // absent = no extra restriction; [] = deny all
+  requiresApproval?: readonly string[]; // additional requirements, not grants
+};
+```
+
+revision 必须由 Host 在读取经过授权的原始内容与规则后生成，不信任模型、客户端或 Skill 文本声明的 hash；规范化编码、版本边界及存储位置需在实现切片中确定。历史记录无 revision 时不得伪造；已有 Run 的旧约束保留，无法证明旧内容时给出显式重新激活/迁移或安全拒绝，不默默换成更宽的规则。
+
+共同纯策略计算：
+- 有效 allowlist 是实际 Host 工具集合与所有**已声明** allowlist 的交集。无附加限制保持原集合，任何显式空集合拒绝全部受约束的工具（独立控制面操作的例外须有明确契约）。
+- 追加审批是适用规则的并集；与实时 Host deny/ask/allow、工具强制审批及既有有效 grant 协同，但绝不覆盖 deny。批准的输入和 policy version 变化后重新校验。别名/工具名规范化必须来自已登记描述符。
+- Discovery 只显示元数据；activation 通过用户或受授权工具触发，绑定真实 catalog revision。GUIDANCE 属于数据，不是更高优先级指令。
+- Host 自己负责来源发现、registry/文件授权、激活时机、正文载入和存储；Core/Harness 共享约束运算及绑定验证，不引入 DB 或文件系统依赖。
+- 新 Run 按已明确的会话激活语义绑定版本；恢复旧 Run 固定已持久 binding 且实时重验权限。不可获得的旧版本 fail-closed；是否允许用户显式选择新版本是产品行为，不是自动恢复。
+
+### 10.3 交付切片与验证矩阵
+
+1. 不重做 #167 的 import → selected Run 实现。首先用现有实际入口对比纯规则语义与来源校验，建立可运行的 fixture；确认 CLI 审批真实消费者与 Gateway sync 路径。
+2. 在现有共享包中提取经两端真实调用证明的最小规则函数。保留 Host 解析器历史语法；不要把 Gateway BadRequestException 或 CLI fs/YAML 依赖放进共享规则。逐步接线、删除重复函数并验证两个 Host。
+3. 独立新增/扩展版本化 binding 的持久协议（旧事件可读），验证修改 Skill 内容/规则后重启与同 Run 恢复的版本边界。此步骤需要明确迁移方案，不在设计文档提交中变更 schema。
+4. 用第二个真实消费者验证是否需要通用 capability 生命周期/依赖契约，再扩展 D01–D04；不能因 Skills 一个例子宣称整个装配框架交付。
+
+| 测试 | 期望 |
+| --- | --- |
+| absent / [] / 两个有交集或无交集的 allowlist | 两端共享规则计算一致；工具投影和实际派发都不能扩大权限 |
+| invalid names、历史字符串、重复/别名 | 保留有证据的历史兼容；非法输入不产生隐式授权 |
+| requires-approval、全拒绝、旧 grant、policy 变更 | deny 优先，追加审批绑定实际输入与策略；没有批准不发生效果 |
+| discovery / explicit selection / activation | 未激活正文不注入；歧义、不可见 registry、伪造 tool-result 不得激活 |
+| 修改文件或 registry 后同 Run 重启 | 原 binding/内容证据与约束不静默变更；无可信旧版本安全拒绝，显式新 Run 区分 |
+| import / sync / plugin 与跨工作区隔离 | 每种来源用实际默认入口验证；不以导入测试替代同步、自动激活、插件生命周期 |
+| host 支持缺失/初始化失败 | 必需 capability 不可用时明确拒绝；可选降级有记录且不削弱安全 |
+
+Phase 0 退出：独立核对上述源码范围、明确 ABI/事件兼容与生产调用链，批准设计后执行第一批 P0 和 B06 切片。此追加章节完成的是详细设计与待验证矩阵，不声称任何新运行行为、动态测试或独立验收已完成。
