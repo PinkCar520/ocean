@@ -20,8 +20,14 @@ function terminal(node: React.ReactElement, columns = 80) {
   const stdout = Object.assign(new Writable({
     write(chunk, _encoding, callback) { output += chunk.toString(); callback(); },
   }), { columns, rows: 40, isTTY: false });
+  // Ink enables raw input through the TTY contract (including ref/unref).
+  // PassThrough supplies actual readable bytes, but not the TTY lifecycle.
   const stdin = Object.assign(new PassThrough(), {
-    isTTY: true, setRawMode: (_mode: boolean) => stdin,
+    isTTY: true,
+    isRaw: false,
+    ref() { return this; },
+    unref() { return this; },
+    setRawMode(mode: boolean) { this.isRaw = mode; return this; },
   });
   const app = render(node, {
     stdout: stdout as unknown as NodeJS.WriteStream,
@@ -32,7 +38,10 @@ function terminal(node: React.ReactElement, columns = 80) {
   return {
     read: () => stripAnsi(output),
     reset: () => { output = ''; },
-    key: (value: string) => stdin.write(value),
+    key: async (value: string) => {
+      await vi.waitFor(() => expect(stdin.isRaw).toBe(true));
+      stdin.write(value);
+    },
     close: () => { app.unmount(); app.cleanup(); stdin.destroy(); stdout.destroy(); },
   };
 }
@@ -55,7 +64,7 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
       expect(t.read()).toContain('─'.repeat(columns - 1));
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
-      t.reset(); t.key('/');
+      t.reset(); await t.key('/');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10 of 15'));
       expect(t.read()).not.toContain('/exit');
     });
@@ -64,28 +73,28 @@ describe('real Ink terminal design regressions', () => {
     const submit = vi.fn();
     await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
-      t.key('/'); await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10'));
-      t.reset(); t.key('\x1b[B');
+      await t.key('/'); await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10'));
+      t.reset(); await t.key('\x1b[B');
       await vi.waitFor(() => expect(t.read()).toMatch(/❯ \/login/));
-      t.key('\r'); await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('/login'));
+      await t.key('\r'); await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('/login'));
     });
   });
   it('preserves Chinese text and Unicode editing', async () => {
     const submit = vi.fn();
     await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
-      t.key('你好世界'); await vi.waitFor(() => expect(t.read()).toContain('你好世界'));
-      t.key('\x7f'); await vi.waitFor(() => expect(t.read()).toContain('你好世'));
-      t.key('\r'); await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('你好世'));
+      await t.key('你好世界'); await vi.waitFor(() => expect(t.read()).toContain('你好世界'));
+      await t.key('\x7f'); await vi.waitFor(() => expect(t.read()).toContain('你好世'));
+      await t.key('\r'); await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('你好世'));
     });
   });
   it('renders login and supports keyboard selection', async () => {
     const select = vi.fn();
     await withTerminal(<AuthUI onSelect={select} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Sign in with Browser'));
-      t.reset(); t.key('\x1b[B');
+      t.reset(); await t.key('\x1b[B');
       await vi.waitFor(() => expect(t.read()).toContain('❯ 2. Sign in with Device Code'));
-      t.key('\r'); await vi.waitFor(() => expect(select).toHaveBeenCalledWith('headless'));
+      await t.key('\r'); await vi.waitFor(() => expect(select).toHaveBeenCalledWith('headless'));
     });
   });
   it('renders approval and keeps denial semantics', async () => {
@@ -94,7 +103,7 @@ describe('real Ink terminal design regressions', () => {
     await withTerminal(<ApprovalPrompt pending={pending} onDecide={decide} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Approval required'));
       expect(t.read()).toContain('Allow for this session');
-      t.key('3'); await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('test', expect.objectContaining({ kind: 'rejected' })));
+      await t.key('3'); await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('test', expect.objectContaining({ kind: 'rejected' })));
     });
   });
   it('renders skills and toggles the actual selected skill', async () => {
@@ -102,7 +111,7 @@ describe('real Ink terminal design regressions', () => {
     await withTerminal(<SkillsPanel skills={[skill]} enabled={() => false} onToggle={toggle} onClose={() => {}} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Search skills'));
       expect(t.read()).toContain('code-review');
-      t.key('\r'); await vi.waitFor(() => expect(toggle).toHaveBeenCalledWith(skill));
+      await t.key('\r'); await vi.waitFor(() => expect(toggle).toHaveBeenCalledWith(skill));
     });
   });
   it('renders MCP empty state and closes without connecting', async () => {
@@ -110,7 +119,7 @@ describe('real Ink terminal design regressions', () => {
     const manager = { getManagedServers: () => [] } as unknown as McpClientManager;
     await withTerminal(<McpPanel manager={manager} onClose={close} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('No MCP servers configured'));
-      t.key('\x1b'); await vi.waitFor(() => expect(close).toHaveBeenCalled());
+      await t.key('\x1b'); await vi.waitFor(() => expect(close).toHaveBeenCalled());
     });
   });
   it('renders Markdown messages and distinguishes tool errors from success', async () => {
