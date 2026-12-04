@@ -4,6 +4,11 @@ import {renderOAuthCallback} from '../../../apps/cli/src/ui/oauth-callback-page.
 
 test('standalone OAuth hosts share the same visual shell',()=>{
  const login=renderOAuthLogin({}),callback=renderOAuthCallback(true);
+ for(const html of [login,callback,renderOAuthLogin({language:'zh-CN'}),renderOAuthCallback(false,'zh-CN')]){
+  expect(html).not.toContain('class="mark"');
+  expect(html).not.toContain('.mark{');
+  expect(html).toContain('<div class="brand" aria-label="Ocean"><span>Ocean<span class="dot">.</span></span></div>');
+ }
  expect(login.match(/<style>([\s\S]*?)<\/style>/)[1]).toBe(callback.match(/<style>([\s\S]*?)<\/style>/)[1]);
  expect(login.match(/<div class="brand"[\s\S]*?<\/div>/)[0]).toBe(callback.match(/<div class="brand"[\s\S]*?<\/div>/)[0]);
 });
