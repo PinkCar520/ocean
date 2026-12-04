@@ -32,10 +32,10 @@ interface StatusBarProps {
 
 export function StatusBar({ userId, displayName, workspace, model, skills, permissionMode }: StatusBarProps) {
   const providerColor = model.includes('qwen') || model.includes('deepseek')
-    ? 'magenta'
+    ? cliColors.provider
     : model.includes('Gemma')
-      ? 'blue'
-      : 'cyan';
+      ? cliColors.info
+      : cliColors.info;
 
   return (
     <Box flexDirection="column" paddingTop={1} paddingBottom={1}>

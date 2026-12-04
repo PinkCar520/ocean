@@ -1,3 +1,4 @@
+import { cliColors } from '../design/tokens.js';
 import chalk from 'chalk';
 import { marked, type Token, type Tokens } from 'marked';
 import type { CliHighlight } from '../../utils/cli-highlight.js';
@@ -53,7 +54,7 @@ export function formatToken(token: Token, ctx: FormatContext = {}): string {
     }
     case 'codespan':
       // 行内代码
-      return chalk.cyan(token.text);
+      return cliColors.monochrome ? token.text : cliColors.info?.startsWith('#') ? chalk.hex(cliColors.info)(token.text) : chalk.cyan(token.text);
     case 'em':
       return chalk.italic((token.tokens ?? []).map((child) => formatToken(child, { highlight, parent })).join(''));
     case 'strong':

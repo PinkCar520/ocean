@@ -161,7 +161,7 @@ export function MessageInput({
     if (!value && !isThinking) {
       return (
         <Text>
-          <Text key="cursor-empty" backgroundColor={cliColors.accent} color={cliColors.onAccent}>
+          <Text key="cursor-empty" backgroundColor={cliColors.selection} inverse={cliColors.monochrome} color={cliColors.onAccent}>
             {' '}
           </Text>
           <Text key="placeholder" dimColor>
@@ -186,7 +186,8 @@ export function MessageInput({
         <Text 
           key={i} 
           color={isCursor ? cliColors.onAccent : color} 
-          backgroundColor={isCursor ? cliColors.accent : undefined}
+          backgroundColor={isCursor ? cliColors.selection : undefined}
+          inverse={isCursor && cliColors.monochrome}
         >
           {char}
         </Text>
@@ -246,7 +247,7 @@ export function MessageInput({
             const absoluteIndex = startIndex + relativeIndex;
             const isSelected = absoluteIndex === selectedIndex;
             return (
-              <Box key={cmd.name} backgroundColor={isSelected ? cliColors.accent : undefined} paddingX={isSelected ? 1 : 0}>
+              <Box key={cmd.name} backgroundColor={isSelected ? cliColors.selection : undefined} paddingX={isSelected ? 1 : 0}>
                 <Box width={22}>
                   <Text color={isSelected ? cliColors.onAccent : cliColors.muted} bold={isSelected}>
                     {isSelected ? '› ' : '  '}
