@@ -982,6 +982,71 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 13000);
 
+ it('serializes HTTP retry behind an in-flight terminal model acknowledgment', async () => {
+  const created = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Terminal ack and retry fixture', metadata: { toolNames: [] } }).expect(201);
+  const runId = created.body.run.id;
+  await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+  const outbox = new OutboxService(db);
+  await db.$transaction(tx => outbox.enqueueRunRequested(tx, { version: 1, runId, userId }));
+  const stale = (await outbox.claimRunRequests('terminal-ack-race', 100, 30_000)).find(job => job.payload.runId === runId);
+  if (!stale) throw new Error('Expected a leased stale model delivery');
+
+  const gate = await pool.connect();
+  let ack: ReturnType<RunRunner['execute']> | undefined;
+  let retry: Promise<request.Response> | undefined;
+  let holding = false;
+  const waitForBlocked = async (blocker: number, query: string) => {
+   const deadline = Date.now() + 2500;
+   do {
+    const { rows } = await pool.query<{ pid: number }>(`
+     SELECT pid FROM pg_stat_activity
+     WHERE $1 = ANY(pg_blocking_pids(pid)) AND query ILIKE $2
+    `, [blocker, query]);
+    if (rows[0]) return rows[0].pid;
+    await new Promise(resolve => setTimeout(resolve, 25));
+   } while (Date.now() < deadline);
+   throw new Error(`Did not observe real lock contention for ${query}`);
+  };
+  try {
+   // Keep the real acknowledgement transaction between its Run lock and
+   // its Outbox update. Verify both waits rather than relying on sleeps
+   // to place the HTTP retry on the other side of the Run lock.
+   await gate.query('BEGIN');
+   holding = true;
+   const { rows: [{ pid }] } = await gate.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+   await gate.query('SELECT id FROM outbox_events WHERE id = $1 FOR UPDATE', [stale.id]);
+   ack = runRunner.execute(stale);
+   void ack.catch(() => {});
+   const ackPid = await waitForBlocked(pid, '%UPDATE outbox_events SET status%');
+   retry = request(app.getHttpServer()).post(`/api/runs/${runId}/retry`)
+    .auth(auth(), { type: 'bearer' }).send({}).timeout({ deadline: 8000 }).then(response => response);
+   void retry.catch(() => {});
+   await waitForBlocked(ackPid, '%UPDATE%agent_runs%');
+   expect(await db.runStep.count({ where: { runId } })).toBe(0);
+   await gate.query('COMMIT');
+   holding = false;
+
+   expect(await ack).toMatchObject({ status: 'succeeded' });
+   expect((await retry).status).toBe(201);
+   const pending = await db.outboxEvent.findMany({ where: { aggregateId: runId, topic: 'run.requested', status: 'pending' } });
+   expect(pending).toHaveLength(1);
+   expect(pending[0]).toMatchObject({ attempts: 0, lockedAt: null, lockedBy: null });
+   expect(pending[0].id).not.toBe(stale.id);
+   expect(await db.outboxEvent.findUniqueOrThrow({ where: { id: stale.id } }))
+    .toMatchObject({ status: 'processed', attempts: stale.attempts, lockedAt: null, lockedBy: null });
+
+   worker.start();
+   await waitFor(runId, 'succeeded');
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call' } })).toBe(1);
+  } finally {
+   if (holding) await gate.query('ROLLBACK');
+   gate.release();
+   await Promise.allSettled([ack, retry]);
+   worker.stop();
+  }
+ }, 20000);
+
  it('retains a ToolExecutor delivery when a different Worker still owns the Run', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'Contended delivery fixture', metadata: { toolNames: ['echo'] } }).expect(201);
