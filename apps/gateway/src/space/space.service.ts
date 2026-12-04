@@ -37,7 +37,7 @@ export class SpaceService {
   /** 校验 Space 存在并返回引用（不存在 → 404）。 */
   async requireSpace(spaceId: string): Promise<SpaceRef> {
     const space = await this.prisma.space.findUnique({
-      where: { id: spaceId },
+      where: { id: spaceId, organizationId: null },
       select: { id: true, type: true },
     });
     if (!space) {
@@ -210,10 +210,17 @@ export class SpaceService {
     return { id, type: 'life' };
   }
 
+  async requireOrganizationSpace(userId: string, organizationId: string, spaceId = 'work'): Promise<SpaceRef> {
+    const spaces = await this.listOrganizationSpaces(userId, organizationId);
+    const space = spaces.find(candidate => candidate.id === spaceId || candidate.type === spaceId);
+    if (!space) throw new NotFoundException('Space not found in the current organization.');
+    return { id: space.id, type: space.type };
+  }
+
   /** 用户可见的 Space 列表（有 Membership 的 Space）。 */
   async listSpaces(userId: string) {
     return this.prisma.space.findMany({
-      where: { memberships: { some: { userId } } },
+      where: { organizationId: null, memberships: { some: { userId } } },
       select: {
         id: true,
         slug: true,
@@ -224,6 +231,33 @@ export class SpaceService {
       },
       orderBy: { createdAt: 'asc' },
     });
+  }
+
+  async listOrganizationSpaces(userId: string, organizationId: string) {
+    const member = await this.prisma.organizationMembership.findUnique({
+      where: { organizationId_userId: { organizationId, userId } },
+      select: { role: true },
+    });
+    if (!member) throw new ForbiddenException('Organization membership required.');
+
+    await this.prisma.space.createMany({
+      data: [
+        { type: 'code', name: 'Code' },
+        { type: 'work', name: 'Work' },
+        { type: 'life', name: 'Life' },
+      ].map(({ type, name }) => {
+        const id = `${type}-${organizationId}`;
+        return { id, slug: id, organizationId, type, name };
+      }),
+      skipDuplicates: true,
+    });
+
+    const spaces = await this.prisma.space.findMany({
+      where: { organizationId, organization: { memberships: { some: { userId } } } },
+      select: { id: true, slug: true, name: true, type: true, icon: true },
+      orderBy: { type: 'asc' },
+    });
+    return spaces.map(space => ({ ...space, memberships: [{ role: member.role.toLowerCase() }] }));
   }
 
   private async ensureMembership(

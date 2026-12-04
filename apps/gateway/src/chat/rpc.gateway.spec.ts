@@ -27,7 +27,7 @@ describe('RpcGateway authentication and response binding', () => {
     prisma.session.findFirst.mockResolvedValue(null);
     const foreign = socket('web', { sessionId: 's-b' }, 'ocean_sk_valid');
     await gateway.handleConnection(foreign as never);
-    expect(prisma.session.findFirst).toHaveBeenCalledWith({ where: { id: 's-b', userId: 'db-a' }, select: { id: true } });
+    expect(prisma.session.findFirst).toHaveBeenCalledWith({ where: { id: 's-b', userId: 'db-a', space: { organizationId: null } }, select: { id: true } });
     expect(foreign.disconnect).toHaveBeenCalled();
     expect(gateway.getOnlineUsers()).toEqual([]);
   });
@@ -41,6 +41,24 @@ describe('RpcGateway authentication and response binding', () => {
     await gateway.handleConnection(web as never);
     expect(jwt.verify).toHaveBeenCalledWith('signed.jwt.token');
     expect(web.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('binds organization Web sockets to the credential scope and rechecks membership before delivery', async () => {
+    jwt.verify.mockReturnValue({ sub: 'db-a', workId: 'alice', jti: 'device', organizationId: 'org-a' });
+    prisma.user.findFirst.mockResolvedValueOnce({ id: 'db-a', workId: 'alice' });
+    prisma.session.findFirst.mockResolvedValueOnce({ id: 's-a' });
+    const web = socket('web', { sessionId: 's-a' }, 'signed.jwt.token');
+    gateway.server = { sockets: { sockets: new Map([[web.id, web]]) } } as never;
+    await gateway.handleConnection(web as never);
+    expect(prisma.session.findFirst).toHaveBeenCalledWith({
+      where: { id: 's-a', userId: 'db-a', space: { organizationId: 'org-a' } },
+      select: { id: true },
+    });
+
+    prisma.user.findFirst.mockResolvedValueOnce(null);
+    await gateway.pushToWebClient('s-a', 'event', {});
+    expect(web.disconnect).toHaveBeenCalledWith(true);
+    expect(web.emit).not.toHaveBeenCalled();
   });
 
   it('derives the CLI identity from the API key without trusting a local username', async () => {
@@ -121,7 +139,7 @@ describe('RpcGateway authentication and response binding', () => {
     await new Promise(resolve => setImmediate(resolve));
     const request = emit.mock.calls[0][1];
     expect(prisma.session.findFirst).toHaveBeenCalledWith({
-      where: { id: 'session-a', user: { workId: 'alice' } },
+      where: { id: 'session-a', user: { workId: 'alice' }, space: { organizationId: null } },
       select: { workspaceSnapshot: true },
     });
     expect(request).toMatchObject({

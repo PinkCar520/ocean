@@ -69,3 +69,39 @@ export async function logout() {
   cookieStore.delete('ocean_session');
   redirect('/auth');
 }
+
+export async function loadOrganizations() {
+  if (process.env.OCEAN_ORGANIZATIONS_ENABLED !== 'true') return null;
+  const token = (await cookies()).get('ocean_session')?.value;
+  if (!token) return null;
+  const gateway = process.env.OCEAN_GATEWAY_URL ?? 'http://localhost:3000';
+  const response = await fetch(`${gateway}/api/auth/organizations`, {
+    headers: { authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('Could not load organizations');
+  return await response.json() as {
+    organizationId: string | null;
+    memberships: { organization: { id: string; name: string } }[];
+  };
+}
+
+export async function switchOrganization(id: string) {
+  const store = await cookies();
+  const token = store.get('ocean_session')?.value;
+  if (!token || process.env.OCEAN_ORGANIZATIONS_ENABLED !== 'true') return false;
+  const gateway = process.env.OCEAN_GATEWAY_URL ?? 'http://localhost:3000';
+  const response = await fetch(`${gateway}/api/auth/organizations/${encodeURIComponent(id)}/switch`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  if (!response.ok) return false;
+  const { access_token } = await response.json();
+  if (typeof access_token !== 'string') return false;
+  store.set('ocean_session', access_token, {
+    httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production',
+    path: '/', maxAge: 7 * 24 * 60 * 60,
+  });
+  return true;
+}

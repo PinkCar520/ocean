@@ -75,3 +75,38 @@ for(const lang of ['en','zh'])for(const theme of ['light','dark']){
   }finally{await context.close();}
  });
 }
+
+test('CLI browser login authorizes the selected organization', async ({ page }) => {
+  let selected;
+  const callback = 'http://127.0.0.1:58080/callback';
+  const login = renderOAuthLogin({ redirectUri: callback, state: 'fixture-state', organizationsEnabled: true });
+  await page.route('http://oauth.test/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/authorize') return route.fulfill({ contentType: 'text/html', body: login });
+    if (path === '/api/auth/login') return route.fulfill({ json: { access_token: 'fixture-token' } });
+    if (path === '/api/auth/organizations') return route.fulfill({ json: {
+      organizationId: selected,
+      memberships: [
+        { organization: { id: 'personal', name: 'Personal' } },
+        { organization: { id: 'enterprise', name: 'Enterprise' } },
+      ],
+    } });
+    if (path === '/api/auth/organizations/enterprise/switch') {
+      selected = 'enterprise';
+      return route.fulfill({ json: { organizationId: selected } });
+    }
+    if (path === '/api/auth/oauth/code') {
+      expect(selected).toBe('enterprise');
+      return route.fulfill({ json: { code: 'fixture-code' } });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await page.route(callback + '?*', route => route.fulfill({ body: 'Received' }));
+  await page.goto('http://oauth.test/authorize');
+  await page.getByLabel('Email address', { exact: true }).fill('tester@example.com');
+  await page.getByLabel('Password', { exact: true }).fill('fixture-password');
+  await page.getByRole('button', { name: 'Sign In to Ocean' }).click();
+  await page.getByLabel('Organization').selectOption('enterprise');
+  await page.getByRole('button', { name: 'Authorize CLI' }).click();
+  await expect(page).toHaveURL(callback + '?state=fixture-state&code=fixture-code');
+});

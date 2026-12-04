@@ -8,6 +8,7 @@ import {
   Req,
   UnauthorizedException,
 } from '@nestjs/common';
+import { OrganizationRoute } from '../auth/sso.guard';
 import { RunService } from './run.service';
 
 /**
@@ -35,8 +36,9 @@ export class ExternalApprovalController {
 
   /** GET /api/approvals/pending —— Web 对话窗口审批面板轮询当前用户待审批。 */
   @Get('pending')
+  @OrganizationRoute()
   pending(@Req() request: any) {
-    return this.runService.listPendingApprovals(this.userId(request));
+    return this.runService.listPendingApprovals(this.userId(request), request.user?.organizationId);
   }
 
   /** POST /api/approvals/session-grant/lookup —— CLI 在创建审批前查询会话级精确授权。 */
@@ -52,12 +54,14 @@ export class ExternalApprovalController {
 
   /** GET /api/approvals/:id —— CLI 轮询审批结果。 */
   @Get(':id')
+  @OrganizationRoute()
   get(@Param('id') id: string, @Req() request: any) {
-    return this.runService.getExternalApproval(id, this.userId(request));
+    return this.runService.getExternalApproval(id, this.userId(request), request.user?.organizationId);
   }
 
   /** POST /api/approvals/:id/decide —— Web 对话窗口批准/拒绝（body.decision: approved|rejected）。 */
   @Post(':id/decide')
+  @OrganizationRoute()
   decide(
     @Param('id') id: string,
     @Body() body: any,
@@ -76,6 +80,7 @@ export class ExternalApprovalController {
       this.userId(request),
       decision,
       scope ?? 'once',
+      ...(request.user?.organizationId ? [request.user.organizationId] : []),
     );
   }
 

@@ -3,6 +3,7 @@ import { RunController } from './run.controller';
 
 function createController() {
   const runService = {
+    assertRunScope: jest.fn(),
     listEvents: jest.fn(),
     getStatus: jest.fn(),
   };

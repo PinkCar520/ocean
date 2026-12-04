@@ -23,6 +23,8 @@ model User {
 
   // 关联信息
   preferences        UserPreference?
+  organizationMemberships OrganizationMembership[]
+  organizationInvitations OrganizationInvitation[]
   credentials        UserCredential[]
   sessions           Session[]
   receivedChatShares ConversationShare[]
@@ -47,6 +49,63 @@ model User {
   @@map("users")
 }
 
+enum OrganizationKind {
+  PERSONAL
+  ENTERPRISE
+}
+
+enum OrganizationRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+model Organization {
+  id          String                   @id @default(uuid())
+  name        String
+  kind        OrganizationKind
+  memberships OrganizationMembership[]
+  invitations OrganizationInvitation[]
+  workspaces  Workspace[]
+  spaces      Space[]
+  loginSessions LoginSession[]
+  apiKeys     ApiKey[]
+  createdAt   DateTime                 @default(now())
+  updatedAt   DateTime                 @updatedAt
+
+  @@map("organizations")
+}
+
+model OrganizationMembership {
+  organizationId String
+  userId         String
+  role           OrganizationRole @default(MEMBER)
+  employeeId     String?
+  ssoIssuer      String?
+  ssoSubject     String?
+  createdAt      DateTime         @default(now())
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, userId])
+  @@unique([organizationId, employeeId])
+  @@unique([organizationId, ssoIssuer, ssoSubject])
+  @@index([userId])
+  @@map("organization_memberships")
+}
+
+model OrganizationInvitation {
+  organizationId String
+  userId         String
+  expiresAt      DateTime
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, userId])
+  @@index([userId])
+  @@map("organization_invitations")
+}
+
 // ─────────────────────────────────────────────
 // Phase 5：Space 数据边界（ADR-001）
 // Code / Work / Life 建模为一级 Space；会话、记忆、连接、
@@ -54,6 +113,8 @@ model User {
 // 默认拒绝，只能通过显式 ContextGrant 开放。
 // ─────────────────────────────────────────────
 model Space {
+  organizationId String?
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   id          String  @id // 人工可读 ID（'work' / 'code' / 'life'），避免 UUID 谜语
   slug        String  @unique // 唯一别名
   name        String
@@ -83,6 +144,7 @@ model Space {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([organizationId])
   @@map("spaces")
 }
 
@@ -164,6 +226,7 @@ model AgentRun {
   status         String        @default("queued")
   priority       String        @default("interactive") // critical | interactive | background（Phase 4 第 6 项）
   idempotencyKey String?
+  idempotencyScope String @default("")
   metadata       Json?
   events         RunEvent[]
   coreEvents     RuntimeCoreEvent[]
@@ -174,7 +237,7 @@ model AgentRun {
   updatedAt      DateTime      @updatedAt
 
   @@unique([parentRunId, parentToolCallId])
-  @@unique([userId, idempotencyKey])
+  @@unique([userId, idempotencyScope, idempotencyKey])
   @@index([userId, status])
   @@index([spaceId, createdAt])
   @@map("agent_runs")
@@ -328,6 +391,8 @@ model LoginSession {
   id        String   @id
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId String?
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   userAgent    String?
   location     String?
   createdAt    DateTime @default(now())
@@ -359,6 +424,8 @@ model ApiKey {
   id     String @id @default(uuid())
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId String?
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   key         String    @unique // ocean_sk_ 前缀的 API Key
   name        String // Key 名称/备注，如 "CLI Daemon", "VSCode Extension"
@@ -398,6 +465,8 @@ model Workspace {
   id       String @id @default(uuid())
   userId   String
   user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId String?
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   name     String
   hostId   String
   platform String
@@ -412,6 +481,7 @@ model Workspace {
   updatedAt DateTime @updatedAt
 
   @@index([userId, status, updatedAt])
+  @@index([organizationId, userId, status, updatedAt])
   @@map("workspaces")
 }
 
@@ -808,6 +878,7 @@ model MCPResourceCache {
 
 // OAuth 授权码存储（支持多实例部署，5 分钟过期）
 model AuthCode {
+  organizationId String?
   id        String   @id @default(uuid())
   code      String   @unique // 授权码
   userId    String // 用户 UUID

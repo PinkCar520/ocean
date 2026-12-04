@@ -59,12 +59,12 @@ export class ChatService {
     private runService: RunService,
   ) {}
 
-  getPendingChatInteraction(sessionId: string, userId: string, userMessageIds: string[]) {
-    return this.runService.getPendingChatInteraction(sessionId, userId, userMessageIds);
+  getPendingChatInteraction(sessionId: string, userId: string, userMessageIds: string[], organizationId?: string) {
+    return this.runService.getPendingChatInteraction(sessionId, userId, userMessageIds, organizationId);
   }
 
-  getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[]) {
-    return this.runService.getSessionTokenUsage(sessionId, userId, modelId, branchUserIds);
+  getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[], organizationId?: string) {
+    return this.runService.getSessionTokenUsage(sessionId, userId, modelId, branchUserIds, organizationId);
   }
 
   /** 是否启用 Run 驱动聊天（默认开启，CHAT_USE_RUN=false 显式回退旧直驱；Run 引擎稳定后移除旧链路）。 */
@@ -85,6 +85,7 @@ export class ChatService {
       search?: boolean;
       knowledge?: boolean;
       spaceId?: string;
+      organizationId?: string;
     },
     modelId: string | undefined,
     sessionId: string | undefined,
@@ -106,12 +107,15 @@ export class ChatService {
     // 不能使用工号 workId（否则 User W1 has no access）。
     const userId = ctx.dbId ?? ctx.userId;
     const spaceId = ctx.spaceId ?? 'work';
-    const snapshot = await this.runService.create(userId, {
+    const runRequest = {
       space: { id: spaceId, type: 'work' },
       input,
       priority: 'interactive',
       metadata: { sessionId, modelId, ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
-    });
+    } satisfies Parameters<RunService['create']>[1];
+    const snapshot = ctx.organizationId
+      ? await this.runService.create(userId, runRequest, ctx.organizationId)
+      : await this.runService.create(userId, runRequest);
     const runId = snapshot.run.id;
     let after = snapshot.events.at(-1)?.sequence ?? -1;
     const deadline = Date.now() + RUN_TIMEOUT_MS;
@@ -134,6 +138,7 @@ export class ChatService {
         await this.runService.cancel(runId, userId);
         signal.throwIfAborted();
       }
+      if (ctx.organizationId) await this.runService.assertRunScope(runId, userId, ctx.organizationId);
       const events = await this.runService.listEvents(runId, userId, after);
       for (const event of events) {
         after = Math.max(after, event.sequence);

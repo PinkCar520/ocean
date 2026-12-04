@@ -104,7 +104,7 @@ const webAuthLabels = {
   }
 };
 
-export function renderOAuthLogin(input: { redirectUri?: string; state?: string; port?: string; language?: string | string[] }): string {
+export function renderOAuthLogin(input: { redirectUri?: string; state?: string; port?: string; language?: string | string[]; organizationsEnabled?: boolean }): string {
   const lang = isChinese(input.language) ? 'zh' : 'en';
   const labels = webAuthLabels[lang];
   const t = lang === 'zh' ? {
@@ -115,7 +115,7 @@ export function renderOAuthLogin(input: { redirectUri?: string; state?: string; 
     submit: labels.sign_in_button, loading: 'Signing in…', failure: 'Sign-in failed. Check your credentials and try again.', network: 'Network error. Please try again.'
   };
   // Encode request values as JSON, never interpolate raw input into executable JS.
-  const data = JSON.stringify({ redirectUri: input.redirectUri || '', state: input.state || '', port: input.port || '', t }).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  const data = JSON.stringify({ redirectUri: input.redirectUri || '', state: input.state || '', port: input.port || '', organizationsEnabled: input.organizationsEnabled, t }).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   const unavailable = lang === 'zh' ? '暂未接入' : 'Not yet available';
   const body = '<header class="intro"><h1>' + t.title + '</h1><p>' + t.subtitle + '</p></header>' +
     '<section class="panel" data-auth-form><form id="loginForm">' +
@@ -130,6 +130,11 @@ export function renderOAuthLogin(input: { redirectUri?: string; state?: string; 
     'form.addEventListener("submit",async(e)=>{e.preventDefault();btn.disabled=true;btn.querySelector("span").textContent=config.t.loading;err.hidden=true;let navigating=false;' +
     'try{const res=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:document.getElementById("email").value,password:document.getElementById("password").value})});const data=await res.json();' +
     'if(!data.access_token){err.textContent=config.t.failure;err.hidden=false;return;}' +
+    'if(config.organizationsEnabled){const response=await fetch("/api/auth/organizations");if(!response.ok)throw new Error();const {memberships}=await response.json();if(!memberships.length)throw new Error();' +
+    'const select=document.createElement("select");select.setAttribute("aria-label",document.documentElement.lang==="zh-CN"?"组织":"Organization");for(const {organization} of memberships)select.add(new Option(organization.name,organization.id));' +
+    'const authorize=document.createElement("button");authorize.type="submit";authorize.textContent=document.documentElement.lang==="zh-CN"?"授权 CLI":"Authorize CLI";const picker=document.createElement("form");picker.append(select,err,authorize);form.replaceWith(picker);navigating=true;' +
+    'picker.addEventListener("submit",async(event)=>{event.preventDefault();authorize.disabled=true;err.hidden=true;try{const active=await fetch("/api/auth/organizations");if(!active.ok)throw new Error();if((await active.json()).organizationId!==select.value){const switched=await fetch("/api/auth/organizations/"+encodeURIComponent(select.value)+"/switch",{method:"POST"});if(!switched.ok)throw new Error();}' +
+    'const issued=await fetch("/api/auth/oauth/code",{method:"POST"});if(!issued.ok)throw new Error();const {code}=await issued.json();const target=new URL(config.redirectUri);target.searchParams.set("state",config.state);target.searchParams.set("code",code);window.location.replace(target.href);}catch{err.textContent=config.t.network;err.hidden=false;authorize.disabled=false;}});return;}' +
     'const url="/api/auth/oauth/callback?token="+encodeURIComponent(data.access_token)+(config.redirectUri?"&redirect_uri="+encodeURIComponent(config.redirectUri):"")+(config.state?"&state="+encodeURIComponent(config.state):"")+(config.port?"&port="+encodeURIComponent(config.port):"");window.location.href=url;navigating=true;' +
     '}catch{err.textContent=config.t.network;err.hidden=false;}finally{if(!navigating){btn.disabled=false;btn.querySelector("span").textContent=config.t.submit;}}});</script>';
   return shell(lang, t.title, body, script).replace('</head>', '<style>'+formCss+'</style></head>');

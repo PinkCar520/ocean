@@ -27,6 +27,12 @@ const editSchema = z.object({
   if (value.mode !== 'delete' && value.new_source === undefined) context.addIssue({ code: 'custom', message: 'new_source is required for replace and insert.' });
 });
 
+/** Tools whose only execution route is the scoped Workspace Host broker. */
+export const organizationDeviceTools: readonly string[] = [
+  'local_notebook_read', 'local_notebook_edit', 'local_file_read',
+  'local_file_write', 'local_file_edit', 'local_file_patch', 'local_lsp',
+];
+
 export function createDeviceTools(broker: DeviceRpcBroker): Tool[] {
   return [
     {

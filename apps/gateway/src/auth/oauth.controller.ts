@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   Post,
@@ -11,12 +12,26 @@ import {
 } from '@nestjs/common';
 import { Response } from 'express';
 import { JwtService } from '@nestjs/jwt';
-import { OAuthService } from './oauth.service';
 import { renderOAuthLogin } from './oauth-login-page';
+import { OAuthService } from './oauth.service';
 import { UserService } from './user.service';
-import { IS_PUBLIC_KEY } from './sso.guard';
+import { IS_PUBLIC_KEY, OrganizationRoute } from './sso.guard';
 
 const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
+
+function cliCallback(redirectUri: string, port: string) {
+  let url: URL;
+  try {
+    url = new URL(redirectUri || `http://localhost:${port}/callback`);
+  } catch {
+    throw new BadRequestException('Invalid CLI callback.');
+  }
+  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname) ||
+      !url.port || url.pathname !== '/callback' || url.username || url.password || url.search || url.hash) {
+    throw new BadRequestException('CLI callback must use a loopback address.');
+  }
+  return url;
+}
 
 @Controller('api/auth')
 export class OAuthController {
@@ -40,21 +55,23 @@ export class OAuthController {
     @Req() req: any,
     @Res() res: Response,
   ) {
-    // If user is already authenticated via JWT
-    if (req.user?.workId) {
-      const code = await this.oauthService.generateAuthCode(
-        req.user.dbId,
-        req.user.workId,
-      );
-      const callbackUrl = redirectUri || `http://localhost:${port}/callback`;
-      const separator = callbackUrl.includes('?') ? '&' : '?';
-      const finalUrl = `${callbackUrl}${separator}code=${code}&state=${state || ''}`;
-      return res.redirect(finalUrl);
-    }
-
-    const html = renderOAuthLogin({ redirectUri, state, port, language: req.headers?.['accept-language'] });
+    const callback = cliCallback(redirectUri, port);
+    const html = renderOAuthLogin({
+      redirectUri: callback.href, state, port,
+      language: req.headers?.['accept-language'],
+      organizationsEnabled: process.env.OCEAN_ORGANIZATIONS_ENABLED === 'true',
+    });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(html);
+  }
+
+  @Post('oauth/code')
+  @OrganizationRoute()
+  async authorizeCli(@Req() req: any) {
+    if (!req.user?.loginSessionId || (process.env.OCEAN_ORGANIZATIONS_ENABLED === 'true' && !req.user.organizationId)) {
+      throw new UnauthorizedException('Select a valid login session before authorizing the CLI.');
+    }
+    return { code: await this.oauthService.generateAuthCode(req.user.dbId, req.user.workId, req.user.organizationId) };
   }
 
   /**
@@ -82,6 +99,9 @@ export class OAuthController {
       throw new UnauthorizedException('Invalid or expired token.');
     }
 
+    if (payload.organizationId !== undefined) {
+      throw new UnauthorizedException('Organization login is unavailable for this OAuth flow.');
+    }
     if (payload.jti && !(await this.userService.hasLoginSession(payload.jti, payload.sub))) {
       throw new UnauthorizedException('Login session has ended.');
     }
@@ -93,10 +113,10 @@ export class OAuthController {
     );
 
     // Redirect to CLI local callback
-    const callbackUrl = redirectUri || `http://localhost:${port}/callback`;
-    const separator = callbackUrl.includes('?') ? '&' : '?';
-    const finalUrl = `${callbackUrl}${separator}code=${code}&state=${state || ''}`;
-    res.redirect(finalUrl);
+    const target = cliCallback(redirectUri, port);
+    target.searchParams.set('state', state || '');
+    target.searchParams.set('code', code);
+    res.redirect(target.href);
   }
 
   /**

@@ -34,7 +34,7 @@ import {
   generateTitleRequestSchema,
   type ChatMessage,
 } from '@ocean/contracts';
-import { IS_PUBLIC_KEY } from '../auth/sso.guard';
+import { IS_PUBLIC_KEY, OrganizationRoute } from '../auth/sso.guard';
 import { UserService } from '../auth/user.service';
 import { SpaceService } from '../space/space.service';
 
@@ -51,6 +51,7 @@ interface StoredChatMessage {
 interface ChatRequestContext {
   user?: {
     dbId?: string;
+    organizationId?: string;
     workId?: string;
   };
 }
@@ -100,6 +101,7 @@ export class ChatController {
   ) {}
 
   @Get('sessions/:sessionId/pending-interaction')
+  @OrganizationRoute()
   async getPendingChatInteraction(
     @Param('sessionId') sessionId: string,
     @Query('leafId') leafId: string | undefined,
@@ -107,13 +109,14 @@ export class ChatController {
   ) {
     const userId = req.user?.dbId;
     if (!userId) throw new UnauthorizedException();
-    const history = await this.sessionService.getMessages(sessionId, userId);
+    const history = await this.sessionService.getMessages(sessionId, userId, req.user?.organizationId);
     const branch = messagePath(history, leafId || history.at(-1)?.id);
     return { interaction: await this.chatService.getPendingChatInteraction(sessionId, userId,
-      branch.filter(message => message.role === 'user').slice(-32).map(message => message.id)) };
+      branch.filter(message => message.role === 'user').slice(-32).map(message => message.id), req.user?.organizationId) };
   }
 
   @Get('sessions/:sessionId/usage')
+  @OrganizationRoute()
   async getSessionTokenUsage(
     @Param('sessionId') sessionId: string,
     @Query('modelId') modelId: string | undefined,
@@ -122,10 +125,10 @@ export class ChatController {
   ) {
     const userId = req.user?.dbId;
     if (!userId) throw new UnauthorizedException();
-    const history = await this.sessionService.getMessages(sessionId, userId);
+    const history = await this.sessionService.getMessages(sessionId, userId, req.user?.organizationId);
     const branch = messagePath(history, leafId || history.at(-1)?.id);
     return this.chatService.getSessionTokenUsage(sessionId, userId, modelId,
-      branch.filter(message => message.role === 'user').map(message => message.id));
+      branch.filter(message => message.role === 'user').map(message => message.id), req.user?.organizationId);
   }
 
   /**
@@ -155,12 +158,13 @@ export class ChatController {
    */
   @Public()
   @Get('models')
+  @OrganizationRoute()
   async getModels(@Req() req: any) {
     const models = this.skillOrchestrator.getAvailableModels();
     return {
       models,
       debug: {
-        dbId: req.user?.dbId, // 验证影子用户 UUID
+        dbId: req.user?.dbId,
         workId: req.user?.workId,
         synced: !!req.user?.dbId,
       },
@@ -172,6 +176,7 @@ export class ChatController {
    * 返回当前登录用户的影子用户详情（由 SsoAuthGuard 注入）
    */
   @Get('me')
+  @OrganizationRoute()
   async getMe(@Req() req: any) {
     // req.user 是由 SsoAuthGuard 在鉴权通过后注入的
     return {
@@ -187,6 +192,7 @@ export class ChatController {
    * Web 端主聊天接口（SSE 直接流式）
    */
   @Post()
+  @OrganizationRoute()
   async handleChatStream(
     @Body() rawBody: unknown,
     @Req() req: ChatRequestContext,
@@ -200,6 +206,10 @@ export class ChatController {
       });
     }
     const body = parsedBody.data;
+    const organizationId = req.user?.organizationId;
+    if (organizationId && !this.chatService.isRunMode()) {
+      throw new BadRequestException('Organization chat requires Gateway Run mode.');
+    }
     if ((body.nonInteractive || body.sdkApproval || body.toolNames !== undefined || body.systemPrompt !== undefined || body.appendSystemPrompt !== undefined) && !this.chatService.isRunMode()) {
       throw new BadRequestException('Non-interactive execution requires Gateway Run mode.');
     }
@@ -263,23 +273,27 @@ export class ChatController {
         const session = await this.sessionService.getSessionById(
           sessionId,
           dbUserId,
+          undefined,
+          organizationId,
         );
         if (session?.spaceId) resolvedSpaceId = session.spaceId;
         if (session) {
           if (finalSkillIds && finalSkillIds.length > 0) {
             await this.sessionService.updateSession(sessionId, dbUserId, {
               activeSkillId: finalSkillIds[0],
-            });
+            }, organizationId);
           } else if (session.activeSkillId) {
             finalSkillIds = [session.activeSkillId];
           }
         }
       } catch (err) {
+        if (organizationId) throw err;
         console.warn(`[Gateway] Session binding failed for ${sessionId}:`, err);
       }
     }
 
-    const ctx: SkillContext = {
+    const ctx: SkillContext & { organizationId?: string } = {
+      organizationId,
       userId: req.user?.workId || 'Anonymous',
       dbId: req.user?.dbId,
       source: 'web',
@@ -308,6 +322,7 @@ export class ChatController {
             const history = await this.sessionService.getMessages(
               sessionId,
               dbUserId,
+              organizationId,
             );
             const parentId = Object.prototype.hasOwnProperty.call(
               body,

@@ -61,7 +61,7 @@ import { registerPluginCommands } from './commands/plugins.js';
 import { registerVoiceCommands } from './commands/voice.js';
 import { registerRemoteCommands } from './commands/remote.js';
 import { registerSessionCommands } from './commands/sessions.js';
-import { resolveApiKey, saveCredentials, removeCredentials, getAutoUserId } from './utils/auth.js';
+import { readStoredIdentity, resolveApiKey, saveCredentials, removeCredentials, getAutoUserId } from './utils/auth.js';
 
 const program = new Command();
 
@@ -336,6 +336,7 @@ program
   .command('login')
   .description('Authenticate with Gateway')
   .option('--api-key <key>', 'Directly set API Key')
+  .option('--switch-organization', 'Sign in again and choose an organization in the browser')
   .action(async (options) => {
     const gatewayUrl = process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000';
 
@@ -343,6 +344,16 @@ program
       await saveCredentials({ apiKey: options.apiKey });
       console.log(chalk.green('✓ API Key saved.'));
       await enterCliSession();
+      return;
+    }
+
+    if (options.switchOrganization) {
+      if (process.env.OCEAN_API_KEY) {
+        console.error('Unset OCEAN_API_KEY before switching organizations.');
+        process.exitCode = 1;
+        return;
+      }
+      await browserOAuthFlow(gatewayUrl);
       return;
     }
 
@@ -375,7 +386,9 @@ program
     if (!key) {
       console.log(chalk.yellow('Not logged in. Use `ocean login` to authenticate.'));
     } else {
-      const userId = await getAutoUserId();
+      const identity = await readStoredIdentity();
+      const userId = identity.userId ?? await getAutoUserId();
+      if (identity.organizationId) console.log(chalk.bold('Organization: ') + identity.organizationId);
       console.log(chalk.bold('Status: ') + chalk.green('Logged In'));
       console.log(chalk.bold('Identity: ') + chalk.cyan(userId));
     }
@@ -420,7 +433,7 @@ async function browserOAuthFlow(gatewayUrl: string) {
     await open.default(authUrl);
     
     spinner.text = 'Waiting for authorization in browser...';
-    await waitForOAuthCode({ port, callbackPath, gatewayUrl, spinner });
+    await waitForOAuthCode({ port, callbackPath, gatewayUrl, spinner, state });
 
   } catch (err: any) {
     spinner.fail(`Browser login failed: ${err.message}`);
@@ -451,7 +464,7 @@ async function headlessOAuthFlow(gatewayUrl: string) {
     console.log(chalk.yellow(`\nPlease visit this URL to authorize:\n  ${chalk.cyan(authUrl)}\n`));
     
     spinner.text = 'Waiting for authorization...';
-    await waitForOAuthCode({ port, callbackPath, gatewayUrl, spinner });
+    await waitForOAuthCode({ port, callbackPath, gatewayUrl, spinner, state });
 
   } catch (err: any) {
     spinner.fail(`Headless login failed: ${err.message}`);
@@ -478,11 +491,13 @@ const findPort = async (): Promise<number> => {
 async function waitForOAuthCode({
   port,
   callbackPath,
+  state,
   gatewayUrl,
   spinner,
 }: {
   port: number;
   callbackPath: string;
+  state: string;
   gatewayUrl: string;
   spinner: Ora;
 }) {
@@ -493,6 +508,10 @@ async function waitForOAuthCode({
       const url = new URL(req.url!, `http://127.0.0.1:${port}`);
 
       if (url.pathname === callbackPath) {
+        if (url.searchParams.get('state') !== state) {
+          res.writeHead(400).end('Invalid authorization state');
+          return;
+        }
         const code = url.searchParams.get('code');
         if (code) {
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -503,7 +522,8 @@ async function waitForOAuthCode({
           res.end(renderOAuthCallback(false, req.headers['accept-language']));
           reject(new Error('Authorization failed: missing code'));
         }
-        setTimeout(() => server.close(), 500);
+        clearTimeout(timeout);
+        server.close();
       } else {
         res.writeHead(404).end();
       }
@@ -511,7 +531,7 @@ async function waitForOAuthCode({
 
     server.listen(port, '127.0.0.1');
     server.on('error', reject);
-    setTimeout(() => {
+    const timeout = setTimeout(() => {
       server.close();
       reject(new Error('Login timed out after 5 minutes.'));
     }, 5 * 60 * 1000);
@@ -531,8 +551,8 @@ async function waitForOAuthCode({
     throw new Error(`Failed to obtain API Key: ${data.message || 'Unknown error'}`);
   }
 
-  await saveCredentials({ apiKey: data.key, userId: data.workId });
-  spinner.succeed(`Authentication successful. Logged in as ${data.workId}.`);
+  await saveCredentials({ apiKey: data.key, userId: data.workId, organizationId: data.organizationId });
+  spinner.succeed(`Authentication successful. Logged in as ${data.workId}${data.organizationId ? ` (organization ${data.organizationId})` : ''}.`);
 }
 
 // ─── Legacy: Start Command ───────────────────────────────────

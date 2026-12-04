@@ -80,6 +80,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const principal = await this.authenticate(client);
       if (!client.connected) return;
       if (!sessionId && ((typeof userId === 'string' && userId) || (clientType === 'cli' && !userId))) {
+        if (principal.organizationId) throw new Error('Organization credentials require an organization-aware CLI connection');
         if (userId && userId !== principal.workId) throw new Error('Identity mismatch');
         client.data.rpcPrincipal = { ...principal, role: 'cli' };
         this.clients.set(principal.workId, client.id);
@@ -87,7 +88,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
         return;
       }
       if (typeof sessionId === 'string' && sessionId && !userId) {
-        const session = await this.prisma.session.findFirst({ where: { id: sessionId, userId: principal.userId }, select: { id: true } });
+        const session = await this.prisma.session.findFirst({ where: { id: sessionId, userId: principal.userId, space: { organizationId: principal.organizationId ?? null } }, select: { id: true } });
         if (!session || !client.connected) throw new Error('Session access denied');
         client.data.rpcPrincipal = { ...principal, role: 'web', sessionId };
         this.webClients.set(sessionId, client.id);
@@ -100,7 +101,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  private async authenticate(client: Socket): Promise<{ userId: string; workId: string }> {
+  private async authenticate(client: Socket): Promise<{ userId: string; workId: string; organizationId?: string; loginSessionId?: string }> {
     const supplied = client.handshake.auth?.token;
     const header = client.handshake.headers.authorization;
     const token = (typeof supplied === 'string' && supplied) ||
@@ -108,21 +109,24 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
       readCookie(client.handshake.headers.cookie, OCEAN_SESSION_COOKIE) || '';
     if (token.startsWith('ocean_sk_')) {
       const user = await this.apiKeys.findUserByApiKey(token);
-      if (user) return user;
+      if (user && !user.organizationId) return user;
       throw new Error('Invalid API key');
     }
-    const payload = this.jwt.verify<{ sub?: unknown; workId?: unknown; jti?: string }>(token);
+    const payload = this.jwt.verify<{ sub?: unknown; workId?: unknown; jti?: string; organizationId?: unknown }>(token);
+    const organizationId = payload.organizationId;
+    if (organizationId !== undefined && (typeof organizationId !== 'string' || !payload.jti)) throw new Error('Invalid organization credential');
     if (typeof payload.sub !== 'string' || typeof payload.workId !== 'string') throw new Error('Invalid token');
     const user = await this.prisma.user.findFirst({
       where: {
         id: payload.sub,
         workId: payload.workId,
-        ...(payload.jti && { loginSessions: { some: { id: payload.jti, expiresAt: { gt: new Date() } } } }),
+        ...(payload.jti && { loginSessions: { some: { id: payload.jti, organizationId: organizationId ?? null, expiresAt: { gt: new Date() } } } }),
+        ...(organizationId && { organizationMemberships: { some: { organizationId } } }),
       },
       select: { id: true, workId: true },
     });
     if (!user) throw new Error('Unknown user');
-    return { userId: user.id, workId: user.workId };
+    return { userId: user.id, workId: user.workId, organizationId, loginSessionId: payload.jti };
   }
 
   handleDisconnect(client: Socket) {
@@ -211,7 +215,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private async mayUpdateSession(client: Socket, sessionId: string): Promise<boolean> {
     const principal = client.data.rpcPrincipal;
     if (principal?.role !== 'cli' || this.clients.get(principal.workId) !== client.id || typeof sessionId !== 'string') return false;
-    return !!await this.prisma.session.findFirst({ where: { id: sessionId, userId: principal.userId }, select: { id: true } });
+    return !!await this.prisma.session.findFirst({ where: { id: sessionId, userId: principal.userId, space: { organizationId: null } }, select: { id: true } });
   }
 
   // 下发指令到特定用户的 CLI 并等待返回结果
@@ -219,7 +223,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (method === 'notebook_read' || method === 'notebook_edit') {
       if (typeof params?.sessionId !== 'string' || !params.sessionId) throw new Error('Notebook RPC requires a session.');
       const session = await this.prisma.session.findFirst({
-        where: { id: params.sessionId, user: { workId: userId } }, select: { id: true },
+        where: { id: params.sessionId, user: { workId: userId }, space: { organizationId: null } }, select: { id: true },
       });
       if (!session) throw new Error('Notebook session access denied.');
     }
@@ -254,7 +258,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
   ): Promise<any> {
     if (sessionId) {
       const session = await this.prisma.session.findFirst({
-        where: { id: sessionId, user: { workId } },
+        where: { id: sessionId, user: { workId }, space: { organizationId: null } },
         select: { workspaceSnapshot: true },
       });
       if (!session) throw new RemoteRpcError('Workspace tool session access denied.');
@@ -274,7 +278,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
   }
 
-  async sendToHost(hostId: string, method: string, params: any): Promise<any> {
+  async sendToHost(hostId: string, method: string, params: any, organizationId: string | null = null): Promise<any> {
     const host = this.hosts.get(hostId);
     if (!host || !(await this.workspaceHosts.isActive(hostId, host.credentialHash))) {
       throw new RemoteRpcError(`Workspace Host ${hostId} is not online or is no longer authorized.`);
@@ -288,7 +292,15 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
       throw new RemoteRpcError('Workspace Host RPC requires a session.');
     }
     const session = await this.prisma.session.findFirst({
-      where: { id: sessionId, userId: host.userId },
+      where: {
+        id: sessionId,
+        userId: host.userId,
+        space: {
+          organizationId,
+          ...(organizationId && { organization: { memberships: { some: { userId: host.userId } } } }),
+        },
+        ...(organizationId && { workspace: { organizationId, userId: host.userId, hostId, status: 'active' } }),
+      },
       select: { workspaceSnapshot: true },
     });
     const storedSnapshot = workspaceSnapshotSchema.safeParse(session?.workspaceSnapshot);
@@ -309,10 +321,29 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   // 向指定的 Web Session 客户端推送 AI 流数据块
-  pushToWebClient(sessionId: string, eventName: string, payload: any) {
+  async pushToWebClient(sessionId: string, eventName: string, payload: any) {
     const socketId = this.webClients.get(sessionId);
     if (socketId) {
-      this.server.to(socketId).emit(eventName, payload);
+      const socket = this.server.sockets.sockets.get(socketId);
+      const principal = socket?.data.rpcPrincipal;
+      if (!socket || principal?.role !== 'web') return;
+      if (principal.organizationId) {
+        const active = await this.prisma.user.findFirst({
+          where: {
+            id: principal.userId,
+            organizationMemberships: { some: { organizationId: principal.organizationId } },
+            loginSessions: { some: {
+              id: principal.loginSessionId, organizationId: principal.organizationId, expiresAt: { gt: new Date() },
+            } },
+          },
+          select: { id: true },
+        });
+        if (!active) {
+          socket.disconnect(true);
+          return;
+        }
+      }
+      if (this.webClients.get(sessionId) === socketId && socket.connected) socket.emit(eventName, payload);
     } else {
       console.warn(
         `[RpcGateway] pushToWebClient: No web client for session ${sessionId}. Event "${eventName}" dropped. Connected sessions: [${Array.from(this.webClients.keys()).join(', ')}]`,

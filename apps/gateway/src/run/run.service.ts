@@ -50,40 +50,58 @@ export class RunService {
     private readonly metrics: MetricsService,
   ) {}
 
-  async list(userId: string, spaceId?: string, priority?: CreateRunRequest['priority']): Promise<AgentRun[]> {
-    if (spaceId) await this.spaceService.requireAccessibleSpace(userId, spaceId);
+  async list(userId: string, spaceId?: string, priority?: CreateRunRequest['priority'], organizationId: string | null = null): Promise<AgentRun[]> {
+    if (spaceId) {
+      spaceId = organizationId
+        ? (await this.spaceService.requireOrganizationSpace(userId, organizationId, spaceId)).id
+        : (await this.spaceService.requireAccessibleSpace(userId, spaceId)).id;
+    }
     const runs = await this.prisma.agentRun.findMany({
-      where: { userId, spaceId, priority },
+      where: { userId, spaceId, priority, space: { organizationId } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 100,
     });
     return runs.map((run) => this.toContract(run));
   }
 
-  async create(
-    userId: string,
-    request: CreateRunRequest,
-  ): Promise<RunSnapshot> {
+  async assertRunScope(id: string, userId: string, organizationId: string | null = null): Promise<void> {
+    const run = await this.prisma.agentRun.findUnique({
+      where: {
+        id,
+        space: {
+          organizationId,
+          ...(organizationId && { organization: { memberships: { some: { userId } } } }),
+        },
+      },
+      select: { userId: true },
+    });
+    if (!run) throw new NotFoundException(`Run ${id} not found`);
+    if (run.userId !== userId) throw new ForbiddenException(`Run ${id} does not belong to current user`);
+  }
+
+  async create(userId: string, request: CreateRunRequest, organizationId: string | null = null): Promise<RunSnapshot> {
     if (request.idempotencyKey) {
       const existing = await this.prisma.agentRun.findUnique({
         where: {
-          userId_idempotencyKey: {
-            userId,
-            idempotencyKey: request.idempotencyKey,
-          },
+          userId_idempotencyScope_idempotencyKey: { userId, idempotencyScope: organizationId ?? '', idempotencyKey: request.idempotencyKey },
+          space: { organizationId },
         },
       });
       if (existing) return this.get(existing.id, userId);
     }
 
-    // Phase 5：Run 必须归属存在的 Space，且用户可访问（隔离边界）；
-    // spaceType 以 Space 表为准（不信任客户端传入的 type，避免与 Space.type 不一致）。
-    const spaceRef = await this.spaceService.requireAccessibleSpace(
-      userId,
-      request.space.id,
-    );
+    const space = organizationId
+      ? await this.spaceService.requireOrganizationSpace(userId, organizationId, request.space.id)
+      : await this.spaceService.requireAccessibleSpace(userId, request.space.id);
+    const sessionId = request.metadata?.sessionId;
+    if (organizationId && sessionId !== undefined) {
+      if (typeof sessionId !== 'string' || !await this.prisma.session.findFirst({
+        where: { id: sessionId, userId, spaceId: space.id, status: 'active' },
+        select: { id: true },
+      })) throw new NotFoundException('Session not found in the requested Space.');
+    }
 
-    return this.prisma.$transaction(tx => this.createInTransaction(tx, userId, request, spaceRef));
+    return this.prisma.$transaction(tx => this.createInTransaction(tx, userId, request, space, organizationId));
   }
 
   /** The caller has resolved Space access and owns the enclosing transaction. */
@@ -92,6 +110,7 @@ export class RunService {
     userId: string,
     request: CreateRunRequest,
     spaceRef: { id: string; type: string },
+    organizationId: string | null = null,
   ): Promise<RunSnapshot> {
     const run = await transaction.agentRun.create({
       data: {
@@ -101,6 +120,7 @@ export class RunService {
         input: request.input,
         status: 'queued',
         priority: request.priority ?? 'interactive',
+        idempotencyScope: organizationId ?? '',
         idempotencyKey: request.idempotencyKey,
         metadata: request.metadata as Prisma.InputJsonValue | undefined,
       },
@@ -172,11 +192,11 @@ export class RunService {
     return this.requeueRun(id, userId, RESUMABLE_STATUSES, 'resume');
   }
 
-  async getPendingChatInteraction(sessionId: string, userId: string, userMessageIds: string[]) {
+  async getPendingChatInteraction(sessionId: string, userId: string, userMessageIds: string[], organizationId: string | null = null) {
     if (!userMessageIds.length) return null;
     const run = await this.prisma.agentRun.findFirst({
       where: {
-        userId, parentRunId: null, status: { in: ['waiting_for_approval', 'waiting_for_input'] },
+        userId, space: { organizationId }, parentRunId: null, status: { in: ['waiting_for_approval', 'waiting_for_input'] },
         AND: [
           { metadata: { path: ['sessionId'], equals: sessionId } },
           { OR: userMessageIds.map(id => ({ metadata: { path: ['chatUserMessageId'], equals: id } })) },
@@ -490,13 +510,14 @@ export class RunService {
     return events.map((event) => runEventSchema.parse(event.payload));
   }
 
-  async getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[]) {
+  async getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[], organizationId: string | null = null) {
     const records = await this.prisma.$queryRaw<Array<{
       modelId: string | null; userMessageId: string | null; summary: boolean; usage: Prisma.JsonValue; breakdown?: Prisma.JsonValue;
     }>>`
       WITH runs AS (
-        SELECT id, metadata, "createdAt" FROM agent_runs
-        WHERE "userId" = ${userId} AND metadata->>'sessionId' = ${sessionId}
+        SELECT r.id, r.metadata, r."createdAt" FROM agent_runs r JOIN spaces s ON s.id = r."spaceId"
+        WHERE r."userId" = ${userId} AND r.metadata->>'sessionId' = ${sessionId}
+          AND s."organizationId" IS NOT DISTINCT FROM ${organizationId}::text
       ), calls AS (
         SELECT r.metadata->>'modelId' AS "modelId", r.metadata->>'chatUserMessageId' AS "userMessageId",
           false AS summary, s.output->'usage' AS usage, s.output->'contextBreakdown' AS breakdown, COALESCE(s."completedAt", s."startedAt") AS at, s.id
@@ -906,6 +927,7 @@ export class RunService {
     const argsHash = createHash('sha256').update(canonicalPermissionInput(input.args ?? {})).digest('hex');
     const grant = await this.prisma.runApproval.findFirst({
       where: {
+        ...this.approvalScope(null),
         userId,
         sessionId: input.sessionId,
         toolName: input.toolName,
@@ -920,19 +942,24 @@ export class RunService {
     return { granted: !!grant };
   }
 
+  private approvalScope(organizationId: string | null): Prisma.RunApprovalWhereInput {
+    const run = { space: { organizationId } };
+    return organizationId ? { run } : { OR: [{ runId: null }, { run }] };
+  }
+
   /** 当前用户的待审批列表（Web 对话窗口审批面板轮询）。 */
-  async listPendingApprovals(userId: string) {
+  async listPendingApprovals(userId: string, organizationId: string | null = null) {
     return this.prisma.runApproval.findMany({
-      where: { userId, status: 'pending' },
+      where: { userId, status: 'pending', ...this.approvalScope(organizationId) },
       orderBy: { createdAt: 'desc' },
       take: 20,
     });
   }
 
   /** 单条审批状态（CLI 轮询；无 Run 外部审批）。 */
-  async getExternalApproval(approvalId: string, userId: string) {
+  async getExternalApproval(approvalId: string, userId: string, organizationId: string | null = null) {
     const approval = await this.prisma.runApproval.findUnique({
-      where: { id: approvalId },
+      where: { ...this.approvalScope(organizationId), id: approvalId },
     });
     if (!approval || approval.userId !== userId) {
       throw new NotFoundException(`Approval ${approvalId} not found`);
@@ -949,10 +976,11 @@ export class RunService {
     userId: string,
     decision: 'approved' | 'rejected',
     scope: 'once' | 'session' = 'once',
+    organizationId: string | null = null,
   ) {
     if (scope !== 'once' && scope !== 'session') throw new BadRequestException('Invalid approval scope');
     const approval = await this.prisma.runApproval.findUnique({
-      where: { id: approvalId },
+      where: { ...this.approvalScope(organizationId), id: approvalId },
     });
     if (!approval || approval.userId !== userId) {
       throw new NotFoundException(`Approval ${approvalId} not found`);

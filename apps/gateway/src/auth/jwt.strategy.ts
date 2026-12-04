@@ -20,6 +20,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: any) {
+    if (payload.organizationId !== undefined) {
+      throw new UnauthorizedException('Organization credentials require organization-aware authentication.');
+    }
     return {
       userId: payload.sub,
       workId: payload.workId,

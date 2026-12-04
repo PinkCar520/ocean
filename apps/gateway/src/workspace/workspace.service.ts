@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -29,18 +30,21 @@ function toJson(value: unknown): Prisma.InputJsonValue {
 export class WorkspaceService {
   constructor(@Inject('PRISMA_CLIENT') private readonly prisma: PrismaClient) {}
 
-  list(userId: string) {
+  async list(userId: string, organizationId: string | null = null) {
+    await this.assertOrganizationAccess(userId, organizationId);
     return this.prisma.workspace.findMany({
-      where: { userId, status: 'active' },
+      where: { userId, organizationId, status: 'active' },
       orderBy: { updatedAt: 'desc' },
     });
   }
 
-  async create(userId: string, value: unknown) {
+  async create(userId: string, value: unknown, organizationId: string | null = null) {
+    await this.assertOrganizationAccess(userId, organizationId);
     const configuration = parseConfiguration(value);
     return this.prisma.workspace.create({
       data: {
         userId,
+        organizationId,
         ...configuration,
         roots: toJson(configuration.roots),
         cwd: toJson(configuration.cwd),
@@ -54,13 +58,15 @@ export class WorkspaceService {
     id: string,
     expectedRevision: number,
     value: unknown,
+    organizationId: string | null = null,
   ) {
+    await this.assertOrganizationAccess(userId, organizationId);
     if (!Number.isInteger(expectedRevision) || expectedRevision < 1) {
       throw new BadRequestException('A positive expectedRevision is required');
     }
     const configuration = parseConfiguration(value);
-    const result = await this.prisma.workspace.updateMany({
-      where: { id, userId, status: 'active', revision: expectedRevision },
+    const rows = await this.prisma.workspace.updateManyAndReturn({
+      where: { id, userId, organizationId, status: 'active', revision: expectedRevision },
       data: {
         ...configuration,
         roots: toJson(configuration.roots),
@@ -69,18 +75,19 @@ export class WorkspaceService {
         revision: { increment: 1 },
       },
     });
-    if (result.count !== 1) {
-      await this.assertCurrentRevision(userId, id);
+    if (!rows.length) {
+      await this.assertCurrentRevision(userId, id, organizationId);
       throw new ConflictException(
         'Workspace changed since it was loaded; reload before updating',
       );
     }
-    return this.prisma.workspace.findUniqueOrThrow({ where: { id } });
+    return rows[0];
   }
 
-  async archive(userId: string, id: string) {
+  async archive(userId: string, id: string, organizationId: string | null = null) {
+    await this.assertOrganizationAccess(userId, organizationId);
     const result = await this.prisma.workspace.updateMany({
-      where: { id, userId, status: 'active' },
+      where: { id, userId, organizationId, status: 'active' },
       data: { status: 'archived', revision: { increment: 1 } },
     });
     if (result.count !== 1) {
@@ -89,11 +96,20 @@ export class WorkspaceService {
     return { id, status: 'archived' };
   }
 
-  private async assertCurrentRevision(userId: string, id: string) {
+  private async assertCurrentRevision(userId: string, id: string, organizationId: string | null) {
     const workspace = await this.prisma.workspace.findFirst({
-      where: { id, userId, status: 'active' },
+      where: { id, userId, organizationId, status: 'active' },
       select: { id: true },
     });
     if (!workspace) throw new NotFoundException(`Workspace ${id} not found`);
+  }
+
+  private async assertOrganizationAccess(userId: string, organizationId: string | null) {
+    if (organizationId === null) return;
+    const membership = await this.prisma.organizationMembership.findUnique({
+      where: { organizationId_userId: { organizationId, userId } },
+      select: { userId: true },
+    });
+    if (!membership) throw new ForbiddenException('Organization membership required.');
   }
 }

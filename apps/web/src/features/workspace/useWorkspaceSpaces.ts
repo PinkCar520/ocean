@@ -74,7 +74,10 @@ export function useWorkspaceSpaces({ client, token, navigate }: {
         if (cancelled) return;
         setSpaces(list);
         const hasActive = list.some((sp) => sp.id === activeSpaceId);
-        if (!hasActive && activeSpaceId !== 'work') {
+        const work = list.find(space => space.type === 'work');
+        if (!hasActive && work && work.id !== 'work') {
+          setActiveSpaceId(work.id);
+        } else if (!hasActive && activeSpaceId !== 'work') {
           const life = await client.post<any>('/api/spaces/life', {}, { signal: controller.signal });
           if (!cancelled && life?.data?.id) {
             setSpaces((prev) =>
@@ -95,10 +98,10 @@ export function useWorkspaceSpaces({ client, token, navigate }: {
   const handleSpaceViewChange = useCallback((view: SpaceView) => {
     if (view === 'work') {
       createRequest.current?.abort();
-      setActiveSpaceId('work');
+      setActiveSpaceId(spaces.find(space => space.type === 'work')?.id ?? 'work');
     } else {
       // life：有 Life Space 直接切，否则创建
-      const life = spaces.find((sp) => sp.id.startsWith('life-'));
+      const life = spaces.find((sp) => sp.type === 'life');
       if (life) {
         createRequest.current?.abort();
         setActiveSpaceId(life.id);

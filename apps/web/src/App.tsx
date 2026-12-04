@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { Sidebar } from '@ocean/ui/components/Sidebar';
 import { Toaster } from '@ocean/ui/components/GlobalToast';
 import { useConversations } from '@ocean/ui/lib/useConversations';
+import { OrganizationSelector } from './features/workspace/OrganizationSelector';
 import { logout } from './app/actions/auth';
 import { createSession, deleteSession, renameSession } from './app/actions/sessions';
 import { createProject, deleteProject } from './app/actions/projects';
@@ -393,6 +394,7 @@ function AppInternal({
       {token && <ApprovalPanel />}
       {isSettingsOpen && <SettingsModal
         isOpen={isSettingsOpen}
+        organizationSelector={<OrganizationSelector />}
         onMenuEnter={cancelAccountMenuClose}
         onMenuLeave={scheduleAccountMenuClose}
         onClose={() => { cancelAccountMenuClose(); setIsSettingsOpen(false); }}

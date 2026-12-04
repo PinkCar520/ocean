@@ -268,6 +268,25 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   await request(app.getHttpServer()).post(`/api/runs/${runs[0].id}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
  });
 
+ it('runs an organization-bound request through a real Worker', async () => {
+  const org = await db.organization.create({
+   data: { name: 'Worker test', kind: 'ENTERPRISE', memberships: { create: { userId } } },
+  });
+  const jti = randomUUID();
+  await db.loginSession.create({
+   data: { id: jti, userId, organizationId: org.id, expiresAt: new Date(Date.now() + 60_000) },
+  });
+  const token = jwt.sign({ sub: userId, workId: userId, jti, organizationId: org.id }, { expiresIn: '1m' });
+  const response = await request(app.getHttpServer()).post('/api/runs').auth(token, { type: 'bearer' })
+   .send({ space: { id: 'work', type: 'work' }, input: 'Organization model run' }).expect(201);
+  const runId = response.body.run.id;
+  worker.start();
+  try { await waitFor(runId, 'succeeded'); } finally { worker.stop(); }
+  const steps = await db.runStep.findMany({ where: { runId } });
+  expect(steps).toEqual([expect.objectContaining({ kind: 'model_call', status: 'succeeded' })]);
+  await request(app.getHttpServer()).get(`/api/runs/${runId}`).auth(auth(), { type: 'bearer' }).expect(404);
+ }, 15000);
+
  it('returns persisted model-driven delegation results to the parent model', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'Gateway delegation fixture', metadata: { nonInteractive: true } }).expect(201);

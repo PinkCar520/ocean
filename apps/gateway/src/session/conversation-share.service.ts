@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 
@@ -28,17 +28,17 @@ function sharedSnapshot({ session, ...snapshot }: {
 export class ConversationShareService {
   constructor(@Inject('PRISMA_CLIENT') private readonly prisma: PrismaClient) {}
 
-  private async ownedSession(sessionId: string, userId: string) {
+  private async ownedSession(sessionId: string, userId: string, organizationId: string | null) {
     const session = await this.prisma.session.findFirst({
-      where: { id: sessionId, userId },
+      where: { id: sessionId, userId, space: { organizationId } },
       select: { title: true },
     });
     if (!session) throw new NotFoundException('Conversation not found.');
     return session;
   }
 
-  async list(sessionId: string, ownerId: string) {
-    await this.ownedSession(sessionId, ownerId);
+  async list(sessionId: string, ownerId: string, organizationId: string | null = null) {
+    await this.ownedSession(sessionId, ownerId, organizationId);
     const [data, publicShare] = await Promise.all([
       this.prisma.conversationShare.findMany({
         where: { sessionId, revokedAt: null },
@@ -53,12 +53,13 @@ export class ConversationShareService {
     return { data, publicShareId: publicShare?.id ?? null };
   }
 
-  async findRecipient(sessionId: string, ownerId: string, identifier: string) {
-    await this.ownedSession(sessionId, ownerId);
+  async findRecipient(sessionId: string, ownerId: string, identifier: string, organizationId: string | null = null) {
+    await this.ownedSession(sessionId, ownerId, organizationId);
     const recipients = await this.prisma.user.findMany({
-      where: { OR: [
+      where: { ...(organizationId && { organizationMemberships: { some: { organizationId } } }), OR: [
         { workId: { equals: identifier, mode: 'insensitive' } },
         { email: { equals: identifier, mode: 'insensitive' } },
+        ...(organizationId ? [{ organizationMemberships: { some: { organizationId, employeeId: identifier } } }] : []),
       ] },
       select: { id: true, name: true, workId: true },
       take: 2,
@@ -70,10 +71,10 @@ export class ConversationShareService {
     return recipient;
   }
 
-  async invite(sessionId: string, ownerId: string, recipientId: string, leafId: string) {
-    const session = await this.ownedSession(sessionId, ownerId);
-    if (recipientId === ownerId || !await this.prisma.user.findUnique({
-      where: { id: recipientId },
+  async invite(sessionId: string, ownerId: string, recipientId: string, leafId: string, organizationId: string | null = null) {
+    const session = await this.ownedSession(sessionId, ownerId, organizationId);
+    if (recipientId === ownerId || !await this.prisma.user.findFirst({
+      where: { id: recipientId, ...(organizationId && { organizationMemberships: { some: { organizationId } } }) },
       select: { id: true },
     })) {
       throw new BadRequestException('The selected account is unavailable.');
@@ -130,8 +131,9 @@ export class ConversationShareService {
     return messages;
   }
 
-  async publish(sessionId: string, ownerId: string, leafId: string) {
-    const { title } = await this.ownedSession(sessionId, ownerId);
+  async publish(sessionId: string, ownerId: string, leafId: string, organizationId: string | null = null) {
+    if (organizationId) throw new ForbiddenException('Organization conversations cannot be published publicly.');
+    const { title } = await this.ownedSession(sessionId, ownerId, organizationId);
     const messages = await this.snapshotMessages(sessionId, leafId);
     return this.prisma.publicConversationShare.upsert({
       where: { sessionId },
@@ -142,13 +144,13 @@ export class ConversationShareService {
     });
   }
 
-  async unpublish(sessionId: string, ownerId: string) {
-    await this.ownedSession(sessionId, ownerId);
+  async unpublish(sessionId: string, ownerId: string, organizationId: string | null = null) {
+    await this.ownedSession(sessionId, ownerId, organizationId);
     await this.prisma.publicConversationShare.deleteMany({ where: { sessionId } });
   }
 
-  async originalSession(id: string, ownerId: string) {
-    const where = { id, session: { userId: ownerId } };
+  async originalSession(id: string, ownerId: string, organizationId: string | null = null) {
+    const where = { id, session: { userId: ownerId, space: { organizationId } } };
     const select = { sessionId: true };
     const [publicShare, invitation] = await Promise.all([
       this.prisma.publicConversationShare.findFirst({ where, select }),
@@ -159,26 +161,27 @@ export class ConversationShareService {
 
   async readPublic(id: string) {
     const snapshot = await this.prisma.publicConversationShare.findUnique({
-      where: { id },
+      where: { id, session: { space: { organizationId: null } } },
       select: snapshotSelect,
     });
     if (!snapshot) throw new NotFoundException('Shared conversation not found.');
     return sharedSnapshot(snapshot);
   }
 
-  async revoke(sessionId: string, ownerId: string, id: string) {
-    await this.ownedSession(sessionId, ownerId);
+  async revoke(sessionId: string, ownerId: string, id: string, organizationId: string | null = null) {
+    await this.ownedSession(sessionId, ownerId, organizationId);
     await this.prisma.conversationShare.updateMany({
       where: { id, sessionId, revokedAt: null },
       data: { revokedAt: new Date(), messages: [] },
     });
   }
 
-  async read(id: string, userId: string) {
+  async read(id: string, userId: string, organizationId: string | null = null) {
     const snapshot = await this.prisma.conversationShare.findFirst({
       where: {
         id,
         revokedAt: null,
+        session: { space: { organizationId, ...(organizationId && { organization: { memberships: { some: { userId } } } }) } },
         OR: [{ recipientId: userId }, { session: { userId } }],
       },
       select: snapshotSelect,
