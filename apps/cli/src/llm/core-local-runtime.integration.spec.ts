@@ -414,6 +414,8 @@ describe('CLI Skill activation and Session restoration', () => {
   const runtime = new FileRuntimeEventStore(join(root, 'events'));
   const state = replayRuntime('activate-run', await runtime.read('activate-run'));
   expect(state.skillToolConstraints.review).toEqual(allowedTools);
+  expect(next.mock.calls[0][2]).toEqual({ skillToolScopes: [] });
+  expect(next.mock.calls[1][2]).toEqual({ skillToolScopes: [allowedTools] });
   const transcript = await sessions.loadPersisted(session.id, root);
   expect(transcript.messages.map(m => m.role)).toEqual(['user', 'assistant', 'tool']);
   next.mockResolvedValueOnce({
@@ -425,5 +427,6 @@ describe('CLI Skill activation and Session restoration', () => {
   const restored = replayRuntime('restored-run', await runtime.read('restored-run'));
   expect(restored.activeSkills).toEqual(['review']);
   expect(restored.skillToolConstraints.review).toEqual(allowedTools);
+  expect(next.mock.calls[2][2]).toEqual({ skillToolScopes: [allowedTools] });
  });
 });

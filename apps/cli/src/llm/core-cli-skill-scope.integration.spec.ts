@@ -13,15 +13,22 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
   const root = await mkdtemp(join(tmpdir(), 'ocean-cli-skill-scope-'));
   const home = join(root, 'home');
   const requests: unknown[][] = [];
+  const visibleTools: string[][] = [];
+  let obeyEmptyScope = false;
   const server = createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return res.writeHead(404).end();
       let body = '';
       for await (const part of req) body += part;
-      const { model, messages } = JSON.parse(body);
+      const { model, messages, tools } = JSON.parse(body);
       requests.push(messages);
+      const names = (Array.isArray(tools) ? tools : []).map((tool: { function: { name: string } }) => tool.function.name);
+      visibleTools.push(names);
       const results = messages.filter((message: { role: string }) => message.role === 'tool').length;
-      const name = ['activate_skill', 'file_read'][results];
+      const requested = ['activate_skill', 'file_read'][results];
+      // One scenario obeys the projected scope; another deliberately returns
+      // a hidden tool to exercise the independent execution fence.
+      const name = obeyEmptyScope && requested && !names.includes(requested) ? undefined : requested;
       const delta = name ? { role: 'assistant', tool_calls: [{
         index: 0, id: `skill-scope-${results}`, type: 'function', function: {
           name, arguments: JSON.stringify(results === 0 ? { skill_name: 'scope-fixture' } : { path: 'note.txt' }),
@@ -47,8 +54,10 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture',
       LOCAL_BASE_URL: `http://127.0.0.1:${addr.port}/v1`, LOCAL_MODEL: 'scope-fixture' };
     await mkdir(home);
-    for (const empty of [false, true]) {
-      const workspace = join(root, empty ? 'scope-empty' : 'scope-absent');
+    for (const scenario of ['absent', 'empty-obey', 'empty-adversarial'] as const) {
+      const empty = scenario !== 'absent';
+      obeyEmptyScope = scenario === 'empty-obey';
+      const workspace = join(root, 'scope-' + scenario);
       const skill = join(workspace, '.ocean', 'skills', 'scope-fixture');
       await mkdir(skill, { recursive: true });
       await writeFile(join(workspace, 'note.txt'), 'SCOPE_FILE_CONTENT');
@@ -70,10 +79,16 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
       expect(calls.length, JSON.stringify(result)).toBeGreaterThanOrEqual(2);
       expect(JSON.stringify(calls[0])).not.toContain('SCOPE_ACTIVATION_GUIDANCE');
       expect(JSON.stringify(calls[1])).toContain('SCOPE_ACTIVATION_GUIDANCE');
-      expect(outcome.ok).toBe(!empty);
-      if (empty) {
+      expect(visibleTools[start]).toEqual(expect.arrayContaining(['activate_skill', 'file_read']));
+      expect(visibleTools[start + 1]).toEqual(empty ? [] : expect.arrayContaining(['activate_skill', 'file_read']));
+      expect(outcome.ok).toBe(scenario !== 'empty-adversarial');
+      if (scenario === 'empty-adversarial') {
         expect(calls).toHaveLength(2);
         expect(result).toMatchObject({ status: 'failed', error: expect.stringContaining('denied by policy') });
+        expect(JSON.stringify(calls)).not.toContain('SCOPE_FILE_CONTENT');
+      } else if (scenario === 'empty-obey') {
+        expect(calls).toHaveLength(2);
+        expect(result).toMatchObject({ status: 'succeeded', text: 'SCOPE_OK' });
         expect(JSON.stringify(calls)).not.toContain('SCOPE_FILE_CONTENT');
       } else {
         expect(calls).toHaveLength(3);
@@ -86,4 +101,4 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   }
-}, 35000);
+}, 50000);

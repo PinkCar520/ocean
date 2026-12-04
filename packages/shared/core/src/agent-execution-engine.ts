@@ -7,8 +7,12 @@ import { createHash } from 'node:crypto';
 export type AgentModelDecision =
   | { kind: 'complete'; text: string }
   | { kind: 'tools'; calls: readonly { id: string; name: string; input: unknown }[]; text?: string };
+/** A model-facing restriction derived from durable Runtime state, never authorization. */
+export interface AgentModelRequestPolicy {
+  skillToolScopes: readonly (readonly string[] | null)[];
+}
 export interface AgentModelPort<Message> {
-  next(messages: readonly Message[], signal?: AbortSignal): Promise<AgentModelDecision>;
+  next(messages: readonly Message[], signal?: AbortSignal, policy?: AgentModelRequestPolicy): Promise<AgentModelDecision>;
 }
 export interface AgentTranscriptPort<Message> {
   load(sessionId: string): Promise<readonly Message[]>;
@@ -533,7 +537,12 @@ export class AgentExecutionEngine<Message> {
       let decision: AgentModelDecision;
       try {
         const context = ports.prepareContext ? await ports.prepareContext(messages, signal) : messages;
-        decision = validateAgentModelDecision(await ports.model.next(context, signal));
+        // Reload persisted activation scopes before each request, including recovery.
+        // Dispatch still independently checks the current scope and live authorization.
+        const modelSnapshot = await runtime.snapshot(runId);
+        decision = validateAgentModelDecision(await ports.model.next(context, signal, {
+          skillToolScopes: Object.values(modelSnapshot.skillToolConstraints),
+        }));
       } catch (error) {
         await runtime.transition(runId, signal?.aborted ? 'cancelled' : 'failed');
         throw error;

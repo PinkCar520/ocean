@@ -1,5 +1,5 @@
 import { generateText, type ModelMessage } from 'ai';
-import type { AgentModelPort, AgentModelDecision } from '@ocean/core';
+import { skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
 
 /** AI SDK adapter for the portable Agent Core. The model never executes tools.
  * Tool effects are exclusively dispatched by the host ToolRuntime.
@@ -16,12 +16,17 @@ export function createAiSdkModelPort(options: {
     }),
   );
   return {
-    async next(messages, signal): Promise<AgentModelDecision> {
+    async next(messages, signal, policy): Promise<AgentModelDecision> {
       const result = await generateText({
         model: options.model,
         system: options.systemPrompt,
         messages: [...messages],
         tools: definitions,
+        // Keep definitions for historical tool results and response validation;
+        // activeTools narrows only the current provider request. [] means none.
+        activeTools: policy?.skillToolScopes.some(scope => scope !== null)
+          ? Object.keys(definitions).filter(name => skillScopesAllowTool(name, policy.skillToolScopes))
+          : undefined,
         maxRetries: 0,
         abortSignal: signal,
       });

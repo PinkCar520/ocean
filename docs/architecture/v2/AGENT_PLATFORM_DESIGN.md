@@ -238,3 +238,9 @@ Phase 0 退出：独立核对上述源码范围、明确 ABI/事件兼容与生�
 本切片只复用现有 Core 包的 Skill 规则，不新增通用注册器。CLI Engine 在真实派发前调用共享 `skillScopesAllowTool`；Gateway 从 registry 解析选中 Skill 后，用同一规则收窄 Run 的工具候选集，Worker 仍走既有授权与派发校验。保留未声明、显式空列表、交集和已有审批行为；不改变前端语法、历史记录、审批策略或生命周期。CLI 仍未按 Skill scope 收窄 provider schema，本切片不宣称等同于 Gateway 工具投影或已完成版本化 binding。
 
 复现入口：[默认 CLI 子进程](../../../apps/cli/src/llm/core-cli-skill-scope.integration.spec.ts) 使用隔离目录和 loopback 模型运行发现 → 激活 → 读文件，校验正文只在激活后进入请求、空 scope 拒绝读取；[CLI 恢复测试](../../../apps/cli/src/llm/core-local-runtime.integration.spec.ts) 覆盖限制在下一 Run 的恢复；[Gateway PostgreSQL Worker](../../../apps/gateway/test/worker.postgres.e2e-spec.ts) 覆盖 absent／空／有交集／无交集、模型可见工具和未批准零效果。账本不变，切片和架构关闭仍需对新提交复审。
+
+### 11.2 CLI 模型可见工具切片（待精确提交 CI 和独立复审）
+
+基于 1ebf332 的现有共享 scope 规则：Engine 每次请求（包括恢复后）读取持久 Runtime 的 skillToolConstraints，通过可选 AgentModelRequestPolicy 传给现有非流式/流式 CLI model ports。两种 AI SDK adapter 保留历史定义，使用 activeTools 计算当前 provider 请求的交集；无约束不改变默认工具集合，显式空集合不暴露任何工具。现有 ToolRuntime 独立实时授权不变，无 activate_skill 特权例外。Gateway 已有 Run toolNames 投影，未重构其执行路径。
+
+测试新增两种 adapter 的交集/空集合断言、Session 恢复后的模型请求策略断言，以及默认 CLI 子进程 provider 实际工具列表与遵守/恶意忽略空 scope 的两种行为验证。CI 尚待运行；此切片不关闭版本绑定、同 Run 预算、追加审批和普通拒绝语义差异，不调整 manifest 状态。
