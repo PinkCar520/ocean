@@ -101,6 +101,7 @@ export class ChatController {
   ) {}
 
   @Get('sessions/:sessionId/pending-interaction')
+  @OrganizationRoute()
   async getPendingChatInteraction(
     @Param('sessionId') sessionId: string,
     @Query('leafId') leafId: string | undefined,
@@ -108,13 +109,14 @@ export class ChatController {
   ) {
     const userId = req.user?.dbId;
     if (!userId) throw new UnauthorizedException();
-    const history = await this.sessionService.getMessages(sessionId, userId);
+    const history = await this.sessionService.getMessages(sessionId, userId, req.user?.organizationId);
     const branch = messagePath(history, leafId || history.at(-1)?.id);
     return { interaction: await this.chatService.getPendingChatInteraction(sessionId, userId,
-      branch.filter(message => message.role === 'user').slice(-32).map(message => message.id)) };
+      branch.filter(message => message.role === 'user').slice(-32).map(message => message.id), req.user?.organizationId) };
   }
 
   @Get('sessions/:sessionId/usage')
+  @OrganizationRoute()
   async getSessionTokenUsage(
     @Param('sessionId') sessionId: string,
     @Query('modelId') modelId: string | undefined,
@@ -123,10 +125,10 @@ export class ChatController {
   ) {
     const userId = req.user?.dbId;
     if (!userId) throw new UnauthorizedException();
-    const history = await this.sessionService.getMessages(sessionId, userId);
+    const history = await this.sessionService.getMessages(sessionId, userId, req.user?.organizationId);
     const branch = messagePath(history, leafId || history.at(-1)?.id);
     return this.chatService.getSessionTokenUsage(sessionId, userId, modelId,
-      branch.filter(message => message.role === 'user').map(message => message.id));
+      branch.filter(message => message.role === 'user').map(message => message.id), req.user?.organizationId);
   }
 
   /**

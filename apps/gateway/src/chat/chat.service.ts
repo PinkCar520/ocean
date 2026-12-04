@@ -59,12 +59,12 @@ export class ChatService {
     private runService: RunService,
   ) {}
 
-  getPendingChatInteraction(sessionId: string, userId: string, userMessageIds: string[]) {
-    return this.runService.getPendingChatInteraction(sessionId, userId, userMessageIds);
+  getPendingChatInteraction(sessionId: string, userId: string, userMessageIds: string[], organizationId?: string) {
+    return this.runService.getPendingChatInteraction(sessionId, userId, userMessageIds, organizationId);
   }
 
-  getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[]) {
-    return this.runService.getSessionTokenUsage(sessionId, userId, modelId, branchUserIds);
+  getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[], organizationId?: string) {
+    return this.runService.getSessionTokenUsage(sessionId, userId, modelId, branchUserIds, organizationId);
   }
 
   /** 是否启用 Run 驱动聊天（默认开启，CHAT_USE_RUN=false 显式回退旧直驱；Run 引擎稳定后移除旧链路）。 */

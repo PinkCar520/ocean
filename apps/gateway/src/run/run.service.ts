@@ -192,11 +192,11 @@ export class RunService {
     return this.requeueRun(id, userId, RESUMABLE_STATUSES, 'resume');
   }
 
-  async getPendingChatInteraction(sessionId: string, userId: string, userMessageIds: string[]) {
+  async getPendingChatInteraction(sessionId: string, userId: string, userMessageIds: string[], organizationId: string | null = null) {
     if (!userMessageIds.length) return null;
     const run = await this.prisma.agentRun.findFirst({
       where: {
-        userId, parentRunId: null, status: { in: ['waiting_for_approval', 'waiting_for_input'] },
+        userId, space: { organizationId }, parentRunId: null, status: { in: ['waiting_for_approval', 'waiting_for_input'] },
         AND: [
           { metadata: { path: ['sessionId'], equals: sessionId } },
           { OR: userMessageIds.map(id => ({ metadata: { path: ['chatUserMessageId'], equals: id } })) },
@@ -510,13 +510,14 @@ export class RunService {
     return events.map((event) => runEventSchema.parse(event.payload));
   }
 
-  async getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[]) {
+  async getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[], organizationId: string | null = null) {
     const records = await this.prisma.$queryRaw<Array<{
       modelId: string | null; userMessageId: string | null; summary: boolean; usage: Prisma.JsonValue; breakdown?: Prisma.JsonValue;
     }>>`
       WITH runs AS (
-        SELECT id, metadata, "createdAt" FROM agent_runs
-        WHERE "userId" = ${userId} AND metadata->>'sessionId' = ${sessionId}
+        SELECT r.id, r.metadata, r."createdAt" FROM agent_runs r JOIN spaces s ON s.id = r."spaceId"
+        WHERE r."userId" = ${userId} AND r.metadata->>'sessionId' = ${sessionId}
+          AND s."organizationId" IS NOT DISTINCT FROM ${organizationId}::text
       ), calls AS (
         SELECT r.metadata->>'modelId' AS "modelId", r.metadata->>'chatUserMessageId' AS "userMessageId",
           false AS summary, s.output->'usage' AS usage, s.output->'contextBreakdown' AS breakdown, COALESCE(s."completedAt", s."startedAt") AS at, s.id
