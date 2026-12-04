@@ -23,6 +23,8 @@ type CoreFinalWrite = {
   runId: string; runtimeRevision: number; checks: readonly string[];
   previous: readonly ModelMessage[];
 };
+export type CoreStopFeedbackReceipt = Omit<CoreFinalTextReceipt, 'checks'>;
+type CoreStopFeedbackWrite = Omit<CoreFinalWrite, 'checks'>;
 const transcriptDigest = (messages: readonly ModelMessage[]) =>
   createHash('sha256').update(JSON.stringify(messages)).digest('hex');
 
@@ -44,6 +46,23 @@ export function readCoreFinalText(session: StoredSession, runId: string):
   return { text: item.content, receipt };
 }
 
+export function readCoreStopFeedback(session: StoredSession, runId: string, requireTail: boolean):
+  CoreStopFeedbackReceipt | undefined {
+  const receipt = session.coreTurn?.stopFeedback;
+  if (receipt === undefined) return;
+  const invalid = () => new Error('Saved Core Stop feedback receipt is inconsistent; manual recovery is required.');
+  if (!receipt || receipt.version !== 1 || receipt.runId !== runId || session.coreTurn?.runId !== runId ||
+      !Number.isSafeInteger(receipt.runtimeRevision) || receipt.runtimeRevision < 1 ||
+      !Number.isSafeInteger(receipt.messageIndex) || receipt.messageIndex <= (session.coreTurn.promptIndex ?? -1) ||
+      receipt.messageIndex > session.messages.length - 2 ||
+      (requireTail && receipt.messageIndex !== session.messages.length - 2) ||
+      session.messages[receipt.messageIndex]?.role !== 'assistant' ||
+      session.messages[receipt.messageIndex + 1]?.role !== 'user' ||
+      receipt.transcriptDigest !== transcriptDigest(session.messages.slice(0, receipt.messageIndex + 2)))
+    throw invalid();
+  return receipt;
+}
+
 export interface StoredSession {
   version: 1;
   revision?: number;
@@ -53,7 +72,7 @@ export interface StoredSession {
   createdAt: string;
   updatedAt: string;
   messages: ModelMessage[];
-  coreTurn?: { runId: string; ownerPid?: number; promptIndex?: number; finalText?: CoreFinalTextReceipt };
+  coreTurn?: { runId: string; ownerPid?: number; promptIndex?: number; finalText?: CoreFinalTextReceipt; stopFeedback?: CoreStopFeedbackReceipt };
   subagent?: { ownerPid?: number; updatedAt?: string; parentSessionId: string; toolCallId: string; agent: string; inputDigest: string; status: 'prepared' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'; result?: unknown; error?: string };
   plan?: TaskPlanSnapshot;
   compaction?: Compaction;
@@ -312,7 +331,9 @@ export class SessionStore {
     }
     session.updatedAt = new Date().toISOString();
     const finalText = session.coreTurn?.runId === runId ? session.coreTurn.finalText : undefined;
-    session.coreTurn = { runId, ownerPid: process.pid, promptIndex, ...(finalText !== undefined && { finalText }) };
+    const stopFeedback = session.coreTurn?.runId === runId ? session.coreTurn.stopFeedback : undefined;
+    session.coreTurn = { runId, ownerPid: process.pid, promptIndex,
+      ...(finalText !== undefined && { finalText }), ...(stopFeedback !== undefined && { stopFeedback }) };
     await this.write(session);
   }
 
@@ -419,7 +440,7 @@ export class SessionStore {
    * SessionStore's cross-process writer lock.
    */
   async appendMessages(id: string, workspace: string, expectedLength: number, messages: readonly ModelMessage[],
-    final?: CoreFinalWrite): Promise<StoredSession> {
+    final?: CoreFinalWrite, stop?: CoreStopFeedbackWrite): Promise<StoredSession> {
     if (!Number.isSafeInteger(expectedLength) || expectedLength < 0)
       throw new Error('Invalid transcript expected length');
     await this.ensureDirectory();
@@ -442,6 +463,13 @@ export class SessionStore {
           !final.checks.length || final.checks.some(check => typeof check !== 'string' || !check.trim()) ||
           messages.length !== 1 || messages[0].role !== 'assistant' || typeof messages[0].content !== 'string'))
         throw new Error('Agent final reply commit conflict');
+      if (stop && (final || session.coreTurn?.runId !== stop.runId || session.coreTurn.ownerPid !== process.pid ||
+          session.coreTurn.finalText !== undefined || expectedLength <= (session.coreTurn.promptIndex ?? -1) ||
+          transcriptDigest(session.messages) !== transcriptDigest(stop.previous) ||
+          !Number.isSafeInteger(stop.runtimeRevision) || stop.runtimeRevision < 1 ||
+          (session.coreTurn.stopFeedback && session.coreTurn.stopFeedback.runtimeRevision >= stop.runtimeRevision) ||
+          messages.length !== 2 || messages[0].role !== 'assistant' || messages[1].role !== 'user'))
+        throw new Error('Agent Stop feedback commit conflict');
       const nextMessages = [...session.messages, ...structuredClone(messages)];
       validateTranscript(nextMessages);
       const next: StoredSession = {
@@ -455,6 +483,12 @@ export class SessionStore {
         next.coreTurn = { ...next.coreTurn, finalText: {
           version: 1, runId: final.runId, runtimeRevision: final.runtimeRevision,
           messageIndex: expectedLength, transcriptDigest: transcriptDigest(nextMessages), checks: [...final.checks],
+        } };
+      }
+      if (stop && next.coreTurn) {
+        next.coreTurn = { ...next.coreTurn, stopFeedback: {
+          version: 1, runId: stop.runId, runtimeRevision: stop.runtimeRevision,
+          messageIndex: expectedLength, transcriptDigest: transcriptDigest(nextMessages),
         } };
       }
       const serialized = JSON.stringify(next);

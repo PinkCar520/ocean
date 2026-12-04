@@ -18,6 +18,8 @@ export interface AgentTranscriptPort<Message> {
   load(sessionId: string): Promise<readonly Message[]>;
   append(sessionId: string, expectedLength: number, messages: readonly Message[]): Promise<void>;
   /** Optional host CAS: store the final transcript entry and the verified Run receipt together. */
+  commitStopFeedback?(sessionId: string, runId: string, previous: readonly Message[],
+    messages: readonly Message[], runtimeRevision: number): Promise<void>;
   commitFinal?(sessionId: string, runId: string, previous: readonly Message[],
     messages: readonly Message[], checks: readonly string[], runtimeRevision: number): Promise<void>;
 }
@@ -663,14 +665,22 @@ export class AgentExecutionEngine<Message> {
           const completion = driver.completion(false, typeof feedback === 'string' ? feedback : feedback === undefined ? undefined : 'host-feedback');
           if (completion.kind === 'continue_model' && feedback !== undefined) {
             const assistant = ports.toMessages?.(decision) ?? [ports.toMessage(decision)];
-            try {
-              await ports.transcript.append(sessionId, messages.length, [...assistant, feedback]);
-            } catch (error) {
-              await runtime.markInterrupted(runId);
-              throw error;
+            const batch = [...assistant, feedback];
+            const revision = (await runtime.snapshot(runId)).revision;
+            if (ports.transcript.commitStopFeedback) {
+              // An error may follow a successful atomic append. Leave the
+              // model revision available so the Host can prove the receipt.
+              await ports.transcript.commitStopFeedback(sessionId, runId, messages, batch, revision);
+            } else {
+              try {
+                await ports.transcript.append(sessionId, messages.length, batch);
+              } catch (error) {
+                await runtime.markInterrupted(runId);
+                throw error;
+              }
             }
             messages.push(...assistant, feedback);
-            await runtime.transition(runId, 'persisting_results');
+            await runtime.transition(runId, 'persisting_results', revision);
             continue;
           }
           await runtime.transition(runId, 'failed');

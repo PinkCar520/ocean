@@ -13,7 +13,7 @@ import {
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
 import { SessionTranscriptPort } from '../utils/agent-transcript-port.js';
 import { createCliRuntimeRecovery } from '../utils/core-runtime-recovery.js';
-import { readCoreFinalText, type SessionStore } from '../utils/session-store.js';
+import { readCoreFinalText, readCoreStopFeedback, type SessionStore } from '../utils/session-store.js';
 import type { LoadedSkill } from '../types.js';
 import { createSessionSkillPort } from '../skills/core-session-skills.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
@@ -153,6 +153,30 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         return { text: final.text, snapshot: completed };
       }
 
+      const stop = readCoreStopFeedback(persisted, runId, false);
+      if (stop) {
+        const charged = history[stop.runtimeRevision];
+        if (!(charged?.type === 'run.transitioned' && charged.from === 'calling_model' && charged.to === 'persisting_results')) {
+          if (snapshot.state !== 'calling_model' || snapshot.revision !== stop.runtimeRevision ||
+              snapshot.sessionId !== sessionId ||
+              Object.keys(snapshot.queuedTools).some(id => !Object.hasOwn(snapshot.pendingTools, id)) ||
+              Object.values(snapshot.pendingTools).some(outcome => outcome === 'prepared' || outcome === 'unknown'))
+            throw new Error('Saved Core Stop feedback does not match the Run; manual recovery is required.');
+          readCoreStopFeedback(persisted, runId, true);
+          const recovery = createCliRuntimeRecovery(sessionStore, workspace, events);
+          const valid = history.some(event => event.type === 'tool.prepared')
+            ? (await recovery.verifyToolJournal(sessionId, runId, history, false)) &&
+              (!options.verifyToolJournal || await options.verifyToolJournal(sessionId, runId, history))
+            : (await recovery.verifyTranscript(sessionId)) &&
+              (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history));
+          const checked = readCoreStopFeedback(await sessionStore.loadPersisted(sessionId, workspace), runId, true);
+          if (!valid || JSON.stringify(checked) !== JSON.stringify(stop))
+            throw new Error('Saved Core Stop feedback could not be verified; manual recovery is required.');
+          options.signal?.throwIfAborted();
+          await runtime.transition(runId, 'persisting_results', stop.runtimeRevision);
+        }
+      }
+
       const last = persisted.messages.at(-1);
       if (snapshot.completionVerified || (last?.role === 'assistant' && typeof last.content === 'string' &&
           persisted.messages.length - 1 > (persisted.coreTurn?.promptIndex ?? -1)))
@@ -243,7 +267,7 @@ async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEv
     transcript: {
       load: id => transcript.load(id),
       append: (id, length, messages) => transcript.append(id, length, messages),
-      ...(reserved && { commitFinal: transcript.commitFinal }),
+      ...(reserved && { commitFinal: transcript.commitFinal, commitStopFeedback: transcript.commitStopFeedback }),
     },
     reconcileRecovery: async (sessionId, runId, history) => {
       await recovery.reconcileRecovery(sessionId, runId, history);
