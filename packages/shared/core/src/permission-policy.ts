@@ -498,3 +498,71 @@ export function permissionHookVerdict(event: string, specific: Record<string, un
     };
   }
 }
+
+
+/** Host owns destination access, locking and persistence; Core owns the rule update semantics. */
+export type PermissionSettingsDestination = 'userSettings' | 'projectSettings' | 'localSettings';
+export type PermissionSettingsUpdate =
+  | { destination: PermissionSettingsDestination; type: 'setMode'; mode: PermissionMode }
+  | { destination: PermissionSettingsDestination; type: 'addRules' | 'replaceRules' | 'removeRules'; behavior: PermissionAction; patterns: readonly string[] };
+
+function ruleIdentity(pattern: string): string {
+  const parsed = parseToolPattern(pattern);
+  return JSON.stringify(parsed ? [parsed.toolName, parsed.content ?? null] : [pattern, null]);
+}
+
+/** Parse the whole request before any Host writes; unsupported destinations fail closed. */
+export function parsePermissionSettingsUpdate(value: unknown): PermissionSettingsUpdate {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid hook permission update.');
+  const { destination, behavior, type, rules, mode } = value as Record<string, unknown>;
+  if (destination !== 'userSettings' && destination !== 'projectSettings' && destination !== 'localSettings') {
+    throw new Error('Unsupported hook permission update destination.');
+  }
+  if (type === 'setMode') {
+    const parsed = parsePermissionSettings({ mode });
+    if (!parsed?.mode) throw new Error('Invalid hook permission mode.');
+    return { destination, type, mode: parsed.mode };
+  }
+  if ((type !== 'addRules' && type !== 'replaceRules' && type !== 'removeRules') ||
+      (behavior !== 'allow' && behavior !== 'deny' && behavior !== 'ask') || !Array.isArray(rules)) {
+    throw new Error('Unsupported hook permission update.');
+  }
+  const patterns = rules.map((rule: unknown) => {
+    if (!rule || typeof rule !== 'object' || Array.isArray(rule)) throw new Error('Invalid hook permission rule.');
+    const { toolName, ruleContent } = rule as Record<string, unknown>;
+    if (typeof toolName !== 'string' || !toolName.trim() || /[()\u0000-\u001f\u007f]/.test(toolName) ||
+        (ruleContent !== undefined && typeof ruleContent !== 'string')) throw new Error('Invalid hook permission rule.');
+    if (!ruleContent || ruleContent === '*') return toolName;
+    const escaped = ruleContent.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+    return toolName + '(' + escaped + ')';
+  });
+  if (!parsePermissionSettings({ [behavior]: patterns })) throw new Error('Invalid hook permission rule.');
+  return { destination, type, behavior, patterns };
+}
+
+/** Immutable, source-local reduction; no cross-source deletion or implicit grant.
+ * Equivalent whole-tool spellings (e.g. Bash and Bash(*)) share one identity. */
+export function applyPermissionSettingsUpdate(settings: PermissionSettings, update: PermissionSettingsUpdate): PermissionSettings {
+  if (update.type === 'setMode') return { ...settings, mode: update.mode };
+  const { behavior, patterns, type } = update;
+  const identities = new Set(patterns.map(ruleIdentity));
+  if (type === 'addRules') {
+    const existing = settings[behavior] ?? [];
+    const seen = new Set([...existing, ...(settings.permissions?.[behavior] ?? []),
+      ...(settings.rules ?? []).filter(rule => rule.action === behavior).map(rule => rule.pattern)].map(ruleIdentity));
+    const appended = patterns.filter(pattern => {
+      const key = ruleIdentity(pattern);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return { ...settings, [behavior]: [...existing, ...appended] };
+  }
+  const keep = (pattern: string) => type === 'removeRules' && !identities.has(ruleIdentity(pattern));
+  return {
+    ...settings,
+    [behavior]: type === 'replaceRules' ? [...new Map(patterns.map(pattern => [ruleIdentity(pattern), pattern])).values()] : settings[behavior]?.filter(keep),
+    ...(settings.rules && { rules: settings.rules.filter(rule => rule.action !== behavior || keep(rule.pattern)) }),
+    ...(settings.permissions && { permissions: { ...settings.permissions, [behavior]: settings.permissions[behavior]?.filter(keep) } }),
+  };
+}

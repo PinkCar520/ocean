@@ -66,6 +66,33 @@ describe('CLI permission policy', () => {
     expect(reader.getMode()).toBe('default');
   });
 
+  it('removes equivalent rule spellings from only the selected settings source', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(workspace, '.ocean'));
+    await mkdir(path.join(home, '.ocean'));
+    const localFile = path.join(workspace, '.ocean', 'settings.local.json');
+    const userFile = path.join(home, '.ocean', 'settings.json');
+    const userSettings = { permissions: { deny: ['Bash(*)'] } };
+    await writeFile(userFile, JSON.stringify(userSettings));
+    await writeFile(localFile, JSON.stringify({
+      allow: ['Bash(*)', 'Read'], permissions: { allow: ['Bash()'], deny: ['Write'] },
+      rules: [{ action: 'allow', pattern: 'Bash' }, { action: 'ask', pattern: 'Bash' }],
+    }));
+    const reader = new PermissionPolicy(workspace, home);
+    const before = reader.getPolicyVersion();
+    await new PermissionPolicy(workspace, home).applyHookUpdates([
+      { type: 'removeRules', destination: 'localSettings', behavior: 'allow', rules: [{ toolName: 'Bash' }] },
+      { type: 'addRules', destination: 'localSettings', behavior: 'allow', rules: [{ toolName: 'Read', ruleContent: '*' }] },
+    ]);
+    expect(JSON.parse(await readFile(localFile, 'utf8'))).toEqual({
+      allow: ['Read'], permissions: { allow: [], deny: ['Write'] },
+      rules: [{ action: 'ask', pattern: 'Bash' }],
+    });
+    expect(JSON.parse(await readFile(userFile, 'utf8'))).toEqual(userSettings);
+    expect(reader.getPolicyVersion()).not.toBe(before);
+    expect(reader.evaluate('bash', { command: 'pwd' })).toBe('deny');
+  });
+
   it('applies exact session grants after deny checks and scopes them to one session', async () => {
     const { workspace, home } = await createRoots();
     await mkdir(path.join(workspace, '.ocean'));

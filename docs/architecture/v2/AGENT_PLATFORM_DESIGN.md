@@ -277,3 +277,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.9 B06/B05：Skill 激活权限规则迁移（待 CI）
 
 直接核对参考 `restored-src/src/tools/SkillTool/SkillTool.ts:443–575` 和 `restored-src/src/utils/permissions/permissions.ts:1157–1315`：Skill 名称精确匹配、显式 `:*` 前缀及规则前导斜杠规范化；拒绝和明确询问优先于允许。迁入共享 permission-policy 的 activate_skill 参数匹配，实际 CLI 工具适配器复用已有 deny/ask 门，并增加拒绝时不读取正文的回归及两端策略适配器对照。参考源码未直接复制（授权许可未确认）。本切片不将 Skill allowed-tools 自动转为授权规则，也不声称 Gateway registry 选择已经接入同等激活审批；持久化、版本授权及 command 来源权限仍须独立设计和验收。账本不变。
+
+### 11.10 B05：权限规则更新语义迁入 Core（待 CI）
+
+对照 `restored-src/src/utils/permissions/PermissionUpdate.ts` 的 add/replace/remove/setMode 和 `permissionRuleParser.ts` 的规则内容转义、整工具规则规范化；将 CLI 私有更新解析及纯 reducer 迁入共享 permission-policy，CLI 保留文件锁、持久化目的地权限、托管设置限制及缓存失效。删除等价的 Bash、Bash(*)、Bash() 规则仅作用于被授权的来源及行为，增加真实文件持久化回归。此切片未开放 session/cliArg 或目录授权更新，未改变 Skill command 来源授权，不宣称 Gateway 可持久化 CLI Hook 更新；能力账本不变。

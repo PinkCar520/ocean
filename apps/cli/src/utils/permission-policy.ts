@@ -13,6 +13,9 @@ import {
   type PermissionDecision,
   type PermissionSettings,
   type PermissionMode,
+  type PermissionSettingsDestination as SettingsDestination,
+  parsePermissionSettingsUpdate,
+  applyPermissionSettingsUpdate,
 } from '@ocean/core/permission-policy';
 import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
@@ -120,13 +123,13 @@ export class PermissionPolicy {
   async applyHookUpdates(updates: readonly unknown[], signal?: AbortSignal): Promise<void> {
     if (this.load().settings.allowManagedPermissionRulesOnly) throw new Error('Permission updates are disabled by managed settings.');
     // Validate the entire batch before changing any files.
-    const changes = updates.map(parseHookUpdate);
+    const changes = updates.map(parsePermissionSettingsUpdate);
     const destinations = new Set(changes.map(change => change.destination));
     for (const destination of destinations) {
       const matching = changes.filter(change => change.destination === destination);
       await this.updateSettings(destination, settings => {
         signal?.throwIfAborted();
-        return matching.reduce((current, change) => change.apply(current), settings);
+        return matching.reduce(applyPermissionSettingsUpdate, settings);
       }, signal);
     }
   }
@@ -301,49 +304,4 @@ export class PermissionPolicy {
       return 'invalid';
     }
   }
-}
-
-type SettingsDestination = 'userSettings' | 'projectSettings' | 'localSettings';
-
-function parseHookUpdate(value: unknown): {
-  destination: SettingsDestination;
-  apply: (settings: PermissionSettings) => PermissionSettings;
-} {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid hook permission update.');
-  const { destination, behavior, type, rules, mode } = value as Record<string, unknown>;
-  if (destination !== 'userSettings' && destination !== 'projectSettings' && destination !== 'localSettings') {
-    throw new Error('Unsupported hook permission update destination.');
-  }
-  if (type === 'setMode') {
-    const parsed = parsePermissionSettings({ mode });
-    if (!parsed?.mode) throw new Error('Invalid hook permission mode.');
-    return { destination, apply: settings => ({ ...settings, mode: parsed.mode }) };
-  }
-  if ((type !== 'addRules' && type !== 'replaceRules' && type !== 'removeRules')
-    || (behavior !== 'allow' && behavior !== 'deny' && behavior !== 'ask') || !Array.isArray(rules)) {
-    throw new Error('Unsupported hook permission update.');
-  }
-  const patterns = rules.map(rule => {
-    if (!rule || typeof rule.toolName !== 'string' || !rule.toolName.trim()
-      || (rule.ruleContent !== undefined && typeof rule.ruleContent !== 'string')) {
-      throw new Error('Invalid hook permission rule.');
-    }
-    return rule.ruleContent ? `${rule.toolName}(${rule.ruleContent})` : rule.toolName;
-  });
-  if (!parsePermissionSettings({ [behavior]: patterns })) throw new Error('Invalid hook permission rule.');
-  return {
-    destination,
-    apply: settings => {
-      if (type === 'addRules') {
-        return { ...settings, [behavior]: [...new Set([...(settings[behavior] ?? []), ...patterns])] };
-      }
-      const keep = (pattern: string) => type === 'removeRules' && !patterns.includes(pattern);
-      return {
-        ...settings,
-        [behavior]: type === 'replaceRules' ? [...new Set(patterns)] : settings[behavior]?.filter(keep),
-        ...(settings.rules && { rules: settings.rules.filter(rule => rule.action !== behavior || keep(rule.pattern)) }),
-        ...(settings.permissions && { permissions: { ...settings.permissions, [behavior]: settings.permissions[behavior]?.filter(keep) } }),
-      };
-    },
-  };
 }
