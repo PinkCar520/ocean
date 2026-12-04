@@ -153,6 +153,22 @@ describe('CLI permission policy', () => {
     expect(grants.allows('s', 'file_write', { nested: { b: 2, a: 1 } })).toBe(true);
   });
 
+  it('never lets an exact session grant override an explicit MCP server Ask', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(workspace, '.ocean'));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
+      mcp: { servers: { docs: { permissions: 'ask' }, other: { permissions: 'deny' } } },
+    }));
+    const grants = new SessionPermissionGrants();
+    const policy = new PermissionPolicy(workspace, home, { grants, sessionId: 's' });
+    const args = { query: 'review' };
+    for (const tool of ['mcp__docs__search', 'mcp__docs:search', 'mcp__other__search'])
+      policy.grantSession(tool, args);
+    expect(policy.evaluateDecision('mcp__docs__search', args, 'docs')).toMatchObject({ action: 'ask', source: 'mcp-server' });
+    expect(policy.evaluateDecision('mcp__docs:search', args, 'docs')).toMatchObject({ action: 'ask', source: 'mcp-server' });
+    expect(policy.evaluate('mcp__other__search', args, 'other')).toBe('deny');
+  });
+
   it('does not let MCP server allow override tool ask or deny', async () => {
     const { workspace, home } = await createRoots();
     await mkdir(path.join(workspace, '.ocean'));

@@ -497,6 +497,15 @@ export class AgentExecutionEngine<Message> {
             : await baseAuthorization.skillCommandPolicyVersion?.(id);
           if (current !== version)
             throw new Error('Skill command authorization changed; start a new Run.');
+          if (baseAuthorization.verifySkillBinding) {
+            const receipt = (await ports.events.read(runId)).slice().reverse().find(event =>
+              event.type === 'skill.activated' && event.skillId === id);
+            if (!receipt || receipt.type !== 'skill.activated' || !receipt.skillRevision ||
+                !await baseAuthorization.verifySkillBinding({
+                  id, source: receipt.source, revision: receipt.skillRevision,
+                  allowedTools: receipt.allowedTools, requiresApproval: receipt.requiresApproval,
+                })) throw new Error('Skill command binding changed; start a new Run.');
+          }
           command.push(scope);
         }
       }

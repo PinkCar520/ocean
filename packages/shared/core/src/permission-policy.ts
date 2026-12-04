@@ -256,15 +256,15 @@ export function evaluatePermissionDecision(
     return evaluateToolDecision(toolName, rules, args, settings.mode ?? 'default', policyVersion, serverName);
   }
 
-  if (options.sessionGrant) {
-    return decision('allow', `Session grant for ${toolName} with these exact arguments.`, policyVersion, 'session', `session:${toolName}`);
-  }
-
   if (server?.permissions === 'ask') {
     return settings.mode === 'dontAsk'
       ? decision('deny', `dontAsk denies MCP server ${serverName}.`, policyVersion, 'mcp-server', `mcp:${serverName}`)
       : decision('ask', `MCP server ${serverName} requires approval.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
   }
+  if (options.sessionGrant) {
+    return decision('allow', `Session grant for ${toolName} with these exact arguments.`, policyVersion, 'session', `session:${toolName}`);
+  }
+
   if (server?.permissions === 'allow') {
     return decision('allow', `MCP server ${serverName} allows the tool.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
   }

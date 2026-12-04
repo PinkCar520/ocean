@@ -1,7 +1,7 @@
 import { executeTool } from './base.js';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
-import { parseShellCommand, skillCommandRulesMatch } from '@ocean/core';
+import { parseShellCommand, skillCommandRulesMatch, type SkillBinding } from '@ocean/core';
 import { GitTool } from './local/git.js';
 import * as path from 'node:path';
 import { createCheckpointTool } from './checkpoint.js';
@@ -106,6 +106,15 @@ export async function toAgentToolSet(
         ...(name === 'activate_skill' ? {
           skillCommandPolicyVersion: (skillId: string) => permissionPolicy.skillCommandPolicyVersion(skillId),
           skillInteractivePolicyVersion: (skillId: string) => permissionPolicy.skillInteractivePolicyVersion(skillId),
+          verifySkillBinding: (binding: SkillBinding) => {
+            const skill = skills.find(item => item.manifest.name === binding.id);
+            if (!skill || (skill.source ?? 'project') !== binding.source || permissionPolicy.evaluate('activate_skill', { skill_name: binding.id }) === 'deny') return false;
+            try {
+              return skillRevision(skill, skill.content) === binding.revision &&
+                JSON.stringify(skill.manifest['allowed-tools'] ?? null) === JSON.stringify(binding.allowedTools ?? null) &&
+                JSON.stringify(skill.manifest['requires-approval'] ?? null) === JSON.stringify(binding.requiresApproval ?? null);
+            } catch { return false; }
+          },
           describeSkillActivation: (skillId: string) => {
             const policyVersion = permissionPolicy.skillInteractivePolicyVersion(skillId);
             const skill = skills.find(item => item.manifest.name === skillId);

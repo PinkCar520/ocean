@@ -36,6 +36,8 @@ export interface ToolAuthorization {
   skillCommandPolicyVersion?(skillId: string): Promise<string | undefined>;
   skillInteractivePolicyVersion?(skillId: string): Promise<string | undefined>;
   describeSkillActivation?(skillId: string): Promise<SkillActivationApproval | undefined>;
+  /** Revalidate the exact live Skill identity, content and policy before reusing its authority. */
+  verifySkillBinding?(binding: import('./skills-runtime.js').SkillBinding): Promise<boolean>;
   /** Required for callers that need to pin approvals to a mutable policy source. */
   policyVersion?(): Promise<string>;
 }

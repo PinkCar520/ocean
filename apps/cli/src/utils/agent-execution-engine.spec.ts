@@ -495,6 +495,34 @@ describe('Skill scopes constrain shared ToolRuntime authorization', () => {
    }
   }
  });
+ it('revokes a live Skill command grant if the activated content changes between model and tool execution', async () => {
+  const { engine, events, calls } = fixture([
+   { kind: 'tools', calls: [{ id: 'skill', name: 'activate_skill', input: { skill_name: 'review' } }] },
+   { kind: 'tools', calls: [{ id: 'write', name: 'shell', input: { path: 'a' } }] },
+   { kind: 'complete', text: 'done' },
+  ]);
+  const ports = (engine as any).ports as AgentExecutionPorts<Message>;
+  const binding = { id: 'review', source: 'project' as const, revision: 'a'.repeat(64), allowedTools: ['shell'] };
+  let current = binding.revision;
+  const next = ports.model.next.bind(ports.model);
+  ports.model.next = async (...args) => {
+   const decision = await next(...args);
+   if (decision.kind === 'tools' && decision.calls[0]?.id === 'write') current = 'b'.repeat(64);
+   return decision;
+  };
+  ports.resolveTool = name => ({ name, host: 'local', validate: x => x });
+  ports.activatedSkill = name => name === 'activate_skill' ? binding : undefined;
+  ports.authorization = {
+   evaluate: async context => context.toolName === 'activate_skill' ? 'allow' : 'ask',
+   policyVersion: async () => 'v1',
+   skillCommandPolicyVersion: async () => 'v1',
+   verifySkillBinding: async saved => saved.revision === current,
+   canReuseCommandGrant: async () => true,
+  };
+  await expect(engine.run('session', 'drift-command')).rejects.toThrow('Skill command binding changed');
+  expect(calls()).toBe(1);
+  expect((await events.read('drift-command')).some(event => event.type === 'tool.prepared' && event.invocation.id === 'write')).toBe(false);
+ });
  it('never elevates host permission even when an activated skill lists a tool', async () => {
   const { engine, calls } = fixture([
    { kind: 'tools', calls: [{ id: 'denied', name: 'shell', input: {} }] },

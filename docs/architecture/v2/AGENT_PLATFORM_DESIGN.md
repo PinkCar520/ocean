@@ -317,3 +317,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.19 B05/B06：CLI 交互 Skill 授权及远程审批（待 CI）
 
 参考 SkillTool.ts:443–575 的非安全属性 Ask、768–806 的授权后 command union：CLI 对含 allowed-tools 的 Skill 在未有明确 allow 时请求审批；Native Ink 展示规则与 revision，区分仅激活和激活并授权，远程审批发送同一冻结授权目标，禁用通用 Session 缓存。Core 在批准前后核对 Host 授权、实际 Skill revision 和规则，交互授权来源写入 Runtime Event，恢复时重查原策略；旧 transcript-only 不提升权限。新增 Core/Native/远程回归。仍待 CI、真实 Web/Desktop 审批展示和跨 Host 动态独立验收，PowerShell/其他未评估工具保留强制门禁，账本不变。
+
+### 11.20 B05/B06：动态授权实时版本撤销与 MCP Ask 优先级（待 CI）
+
+继承并行提交的 Skill interactive approval 协议，不创建重复审批体系。Core 在每次模型投影及工具执行时，利用持久化 activation receipt 调用 CLI catalog 的实时版本验证；正文、来源或工具声明漂移时拒绝继续，同一 Run 不静默继承旧权限。修正共享 permission-policy 中 MCP server Ask 位于 sessionGrant 之后的优先级缺陷。新增模型调用期间 Skill 内容漂移和两种 MCP 名称语法下缓存授权不可覆盖 Ask 的回归。Gateway 冻结 registry selection 的恢复语义仍需独立验收；不修改能力账本。
