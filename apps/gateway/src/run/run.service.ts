@@ -303,7 +303,7 @@ export class RunService {
       if (unresolved) {
         throw new ConflictException(`Cannot ${action} run while a tool outcome is unknown. Resolve the tool outcome first.`);
       }
-      if (action === 'retry' && snapshot.run.status === 'cancelled') {
+      if (action === 'retry' && (snapshot.run.status === 'cancelled' || snapshot.run.status === 'failed')) {
         const journal = new PrismaRuntimeEventStore(transaction);
         const history = await journal.read(id);
         if (history.length) {
@@ -311,8 +311,13 @@ export class RunService {
           if (Object.values(runtime.pendingTools).some(value => value === 'prepared' || value === 'unknown')) {
             throw new ConflictException('Cannot retry while a Core tool outcome is unknown. Resolve the tool outcome first.');
           }
+          if (runtime.state === 'failed' || runtime.state === 'completed') {
+            // This Core stream is finalized and cannot execute another turn.
+            // Returning 201 here would reserve a delivery the Worker cannot use.
+            throw new ConflictException('Cannot retry a finalized Run. Start a new Run instead.');
+          }
           if (runtime.state === 'cancelled') {
-            if (!runtime.retryableAfterReconciliation) {
+            if (snapshot.run.status !== 'cancelled' || !runtime.retryableAfterReconciliation) {
               throw new ConflictException('Cannot retry a finalized Run without verified successful tool receipts. Start a new Run instead.');
             }
             await journal.append(id, runtime.revision, [{

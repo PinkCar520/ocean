@@ -1251,6 +1251,14 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(executions).toBe(1);
    expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(1);
    expect(await db.auditLog.count({ where: { runId, action: 'tool.execute' } })).toBe(1);
+
+   worker.stop();
+   const queuedBefore = await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested' } });
+   const retry = await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`)
+    .auth(auth(), { type: 'bearer' }).send({}).expect(409);
+   expect(retry.body.message).toContain('Start a new Run');
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested' } })).toBe(queuedBefore);
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'failed' });
   } finally {
    worker.stop();
    registry.register(echo);

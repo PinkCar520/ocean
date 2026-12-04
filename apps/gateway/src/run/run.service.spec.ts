@@ -679,6 +679,7 @@ describe('RunService retry/resume (Phase 3 尾项：resume/retry 产品 API)', (
     outboxEvent: { findFirst: jest.fn().mockResolvedValue(null) },
     runApproval: { findUnique: jest.fn(), update: jest.fn() },
     runStep: { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn(), update: jest.fn() },
+    runtimeCoreEvent: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(async (operation: (t: any) => unknown) =>
       operation(prisma),
     ),
