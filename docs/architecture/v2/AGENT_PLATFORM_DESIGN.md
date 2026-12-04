@@ -1,6 +1,6 @@
 # 01 · Ocean Agent Platform — Phase 0 架构设计
 
-状态：设计草案，待独立评审（#168）。源码观测基线：`9c68bc45fe633dc3807ed5ff6ded9164b1b078ed`，已合并基线 `1b07a41637e45ad7a33bb8b8194c5a75bbe5df65`。本设计不是能力验收或生产上线声明。
+状态：独立源码复审要求继续修改，Phase 0 未退出（#168，见 §11.33）。初始源码观测基线：`9c68bc45fe633dc3807ed5ff6ded9164b1b078ed`，已合并基线 `1b07a41637e45ad7a33bb8b8194c5a75bbe5df65`。本设计不是能力验收或生产上线声明。
 
 **One Agent Core. Multiple Hosts. Persistent Sessions. Composable Capabilities.**
 
@@ -121,7 +121,7 @@ B06 切片：CLI loader/core-session-skills 与 Gateway selected-run-skills/impo
 | 4 | D02/D03/D05/D06 | 多产品/Host 真实装配、依赖负例、资源释放、策略隔离及持久恢复 |
 | 5 | 独立验收 | 精确 SHA 的 Quality Gate/相关产品 CI、独立 review，逐项与唯一 manifest 对齐；不虚报 equivalent |
 
-Phase 0 设计门禁：确认上述职责、依赖、状态所有权和安全不变量；评审真实源码证据与 legacy 路径；明确每个模块的参考适用性、真实消费者及迁移删除条件。当前仅完成代表入口核对与设计草案；尚未独立评审、全量逐行为对照或证明所有依赖方向。不要把设计草案或 CI 通过视为平台完成。
+Phase 0 设计门禁：确认上述职责、依赖、状态所有权和安全不变量；评审真实源码证据与 legacy 路径；明确每个模块的参考适用性、真实消费者及迁移删除条件。已独立复审代表入口，当前接受范围与剩余阻断见 §11.33；未全量逐行为对照或证明所有依赖方向。不要把独立子项复审或 CI 通过视为平台完成。
 
 ## 9. Phase 0 详细设计：Core 决策与 Host 执行边界
 
@@ -400,3 +400,15 @@ Gateway 源码复审确认成功模型步骤、Core 完成和会话回复为同�
 | OLO 可选语音采集 | [语音端点](../../../products/olo/services/api/src/olo_api/main.py)调用 [CaptureOnlyAgentHost](../../../products/olo/services/api/src/olo_api/voice_capture_host.py)保存意图，返回 `202 / captured`；[仓库装配](../../../products/olo/services/api/src/olo_api/repository.py)默认 PostgreSQL，也有显式内存模式。 | 受理不代表审批、派发或执行。未验证共享 Core 的授权、运行事件和真实回执能从此链路贯通；本次只做源码对照，未运行 iOS 或 OLO 服务。 |
 
 [当前 RootShell](../../../products/olo/OLO/App/RootShell.swift)仍把 Voice、Activity、Memory 作为常规入口。产品目标仍是日常只保留语音与交互动画，原界面保留作内部审计；尚未验证入口隔离，本次不改界面或重定产品范围。未来若由共享 Core 接管某一 OLO 能力，须先验证同一请求只有一个执行 owner、同一副作用不会因同步重试重放，并区分采集、批准和完成事件；不把本地执行与远端采集默认为双向运行时。
+
+### 11.33 Phase 0 独立复审结论
+
+复审基线 `f88f131211f9ae0fc432e5a20cf4b700e4264a52`，其 [Quality #1157](https://github.com/PinkCar520/ocean/actions/runs/47393241980)（含 Inference、恢复及浏览器）和 [Native #57](https://github.com/PinkCar520/ocean/actions/runs/47393241978)（Linux/macOS）均通过。结论：**要求继续修改，不退出 Phase 0**。这是独立源码与执行证据复审，不是 GitHub 人工批准。
+
+| 子项 | 复审确认 | 仍未完成 |
+| --- | --- | --- |
+| A01 最终回复与中断恢复 | §11.26 的 CLI 已保存最终回复同 Run 恢复，以及 §11.27 的 Gateway 最终回复事务可见性和成功后重复投递，均有窄范围证据；不再重复实现。 | §11.28 的非最终 Stop 反馈虽可先落盘，但崩溃后仍可漏计一轮；正常预算测试不能关闭故障窗口。参考实现不提供等价的持久补记规则，待确定 Ocean 恢复策略后再验收。 |
+| B06/D01 最小 Skills 装配 | 真实 CLI/Gateway 的工具投影与派发复核、CLI 同版本续跑和旧无版本拒绝、Gateway 复用历史冻结约束且不扩权，获得窄范围认可。 | 未验收所有激活入口、完整授权生命周期或真实多产品装配；不宣布 B06/D01 整体等价。 |
+| A05 Host 归属与兼容 | §11.30–11.32 区分了 CLI 旧纯文本对话升级、Gateway 旧直驱入口、Desktop 执行节点，以及 OLO 本地 Swift 与远端仅采集的职责。 | 既有活动 Run 的兼容回滚、打包 Desktop/OLO 接入和 OLO 日常／审计入口隔离尚无真实验收证据。 |
+
+Gateway 的 [Worker 装配](../../../apps/gateway/src/worker/worker.module.ts)仍未注册生产外部回执适配器；环回模型、原生终端和数据库夹具均不能证明真实外部效果或断电耐久。本节只归档复审结论，不更改生产行为、能力账本状态或兼容退役条件。
