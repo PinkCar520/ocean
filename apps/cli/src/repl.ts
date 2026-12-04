@@ -927,11 +927,11 @@ async function runReadlineRepl(options: ReplOptions) {
                 workspace: options.workspace,
                 policyVersion: approvalPolicy.getPolicyVersion(),
                 skillApprovalContext: context.skillApprovalContext,
-            skillActivationApproval: context.skillActivationApproval,
+                skillActivationApproval: context.skillActivationApproval,
               });
               if (decision.persistUpdates) await decision.persistUpdates();
               if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
-          return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
+              return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
             } : undefined,
             tools,
           );

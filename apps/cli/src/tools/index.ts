@@ -1,4 +1,5 @@
 import { executeTool } from './base.js';
+import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch } from '@ocean/core';
 import { GitTool } from './local/git.js';
@@ -52,6 +53,16 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
   return tools;
 }
 
+/** All local and remote SDK tools expose the same optional authorization gates. */
+interface AgentTool extends CliToolGate {
+  description: string;
+  inputSchema: any;
+  toModelOutput?: any;
+  requiresApproval: (input: any) => boolean;
+  beforeApproval: (input: any) => Promise<string | undefined>;
+  execute: (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string }) => Promise<any>;
+}
+
 /** Adapt local tools to the current AI SDK contract and pass cancellation to executors. */
 export async function toAgentToolSet(
   context: ToolContext,
@@ -81,7 +92,7 @@ export async function toAgentToolSet(
 
   const taskPlan = localToolSet.task_plan;
   const skillHasRules = (input: any) => !!skills.find(skill => skill.manifest.name === input?.skill_name)?.manifest['allowed-tools']?.length;
-  const tools = Object.fromEntries(
+  const tools: Record<string, AgentTool> = Object.fromEntries(
     Object.entries(localToolSet).map(([name, definition]) => {
       const localTool = definition as any;
       return [name, {

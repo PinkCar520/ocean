@@ -23,9 +23,9 @@ export function createCliToolAuthorization(
   return {
     evaluate: async context => {
       const input = context.input as Record<string, unknown>;
-      const policyDecision = policy.evaluate(context.toolName, input);
-      if (policyDecision === 'deny') return 'deny';
       const tool = tools[context.toolName];
+      const policyDecision = policy.evaluate(context.toolName, input, tool?.permissionServer);
+      if (policyDecision === 'deny') return 'deny';
       if (tool?.beforeApproval && await tool.beforeApproval(input)) return 'deny';
       let requiresApproval = false;
       try {
@@ -43,7 +43,7 @@ export function createCliToolAuthorization(
       // Explicit Ask, managed rules and mandatory tool interaction never
       // inherit a command grant. Both live policy adapters must agree.
       return !!(await tool?.commandGrantEligible?.(input)) && policy.allowsCommandGrant(context.toolName, input, tool?.permissionServer) &&
-        !(tool.beforeApproval && await tool.beforeApproval(input));
+        !(tool?.beforeApproval && await tool.beforeApproval(input));
     },
     matchesSkillCommand: async (context, scopes) => {
       const input = context.input as Record<string, unknown>;
@@ -51,7 +51,7 @@ export function createCliToolAuthorization(
       return !!(await tool?.commandGrantEligible?.(input)) &&
         policy.allowsCommandGrant(context.toolName, input, tool?.permissionServer) &&
         !!(await tool?.commandRulesMatch?.(input, scopes)) &&
-        !(tool.beforeApproval && await tool.beforeApproval(input));
+        !(tool?.beforeApproval && await tool.beforeApproval(input));
     },
     skillCommandPolicyVersion: async skillId => {
       const version = policy.skillCommandPolicyVersion(skillId);
