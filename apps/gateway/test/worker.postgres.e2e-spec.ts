@@ -866,6 +866,85 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 12000);
 
+ it('delivers the committed end of the Run SSE stream even when cancellation lands between polls', async () => {
+  const start = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'SSE terminal race fixture', metadata: { toolNames: [] } }).expect(201);
+  const id = start.body.run.id;
+  let reads = 0;
+  const listEvents = runService.listEvents.bind(runService);
+  const spy = jest.spyOn(runService, 'listEvents').mockImplementation(async (runId, owner, after) => {
+   const events = await listEvents(runId, owner, after);
+   if (runId === id && ++reads === 2) {
+    expect(events).toHaveLength(0);
+    await request(app.getHttpServer()).post(`/api/runs/${id}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   }
+   return events;
+  });
+  try {
+   const sse = await request(app.getHttpServer()).get(`/api/runs/${id}/events`)
+    .auth(auth(), { type: 'bearer' }).timeout({ deadline: 8000 }).expect(200);
+   const events = await db.runEvent.findMany({ where: { runId: id }, orderBy: { sequence: 'asc' } });
+   expect(events).toHaveLength(2);
+   const last = events.at(-1)!;
+   expect(last.payload).toMatchObject({ status: 'cancelled' });
+   expect(sse.text).toContain(`id: ${last.sequence}\nevent: run`);
+   expect(sse.text.indexOf('event: done')).toBeGreaterThan(sse.text.indexOf('"status":"cancelled"'));
+   const reconnected = await request(app.getHttpServer()).get(`/api/runs/${id}/events`)
+    .auth(auth(), { type: 'bearer' }).set('Last-Event-ID', String(last.sequence))
+    .timeout({ deadline: 6000 }).expect(200);
+   expect(reconnected.text).toContain('event: done');
+   expect(reconnected.text).not.toContain('event: run');
+  } finally {
+   spy.mockRestore();
+  }
+ }, 18000);
+
+ it('uses the stored event sequence to resume historic SSE rows with a stale payload sequence', async () => {
+  const start = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Historic SSE cursor fixture', metadata: { toolNames: [] } }).expect(201);
+  const id = start.body.run.id;
+  await request(app.getHttpServer()).post(`/api/runs/${id}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+  const events = await db.runEvent.findMany({ where: { runId: id }, orderBy: { sequence: 'asc' } });
+  expect(events).toHaveLength(2);
+  const terminal = events.at(-1)!;
+  await db.runEvent.update({ where: { id: terminal.id }, data: { payload: { ...(terminal.payload as Record<string, unknown>), sequence: 0 } as any } });
+  const sse = await request(app.getHttpServer()).get(`/api/runs/${id}/events`).auth(auth(), { type: 'bearer' })
+   .set('Last-Event-ID', String(events[0].sequence)).timeout({ deadline: 7000 }).expect(200);
+  const ids = [...sse.text.matchAll(/^id: (\d+)$/gm)].map(match => Number(match[1]));
+  expect(ids).toEqual([terminal.sequence]);
+  expect(sse.text).toContain(`"sequence":${terminal.sequence}`);
+  expect(sse.text).toContain('event: done');
+ }, 13000);
+
+ it('keeps newly written approval event IDs and sequences consistent with their database rows', async () => {
+  const echo = registry.get('echo')!;
+  registry.register({ ...echo, requiresApproval: true });
+  try {
+   const start = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 stream approval fixture', metadata: { toolNames: ['echo'] } }).expect(201);
+   const id = start.body.run.id;
+   worker.start();
+   await waitFor(id, 'waiting_for_approval');
+   worker.stop();
+   const approval = await db.runApproval.findFirstOrThrow({ where: { runId: id, status: 'pending' } });
+   const old = await db.runEvent.findFirstOrThrow({ where: { runId: id }, orderBy: { sequence: 'desc' } });
+   await request(app.getHttpServer()).post(`/api/runs/${id}/approvals/${approval.id}/decide`)
+    .auth(auth(), { type: 'bearer' }).send({ decision: 'rejected' }).expect(201);
+   const rows = await db.runEvent.findMany({
+    where: { runId: id, sequence: { gt: old.sequence } }, orderBy: { sequence: 'asc' },
+   });
+   expect(rows).toHaveLength(2);
+   for (const row of rows) expect(row.payload).toMatchObject({ id: row.id, sequence: row.sequence });
+   const sse = await request(app.getHttpServer()).get(`/api/runs/${id}/events`).auth(auth(), { type: 'bearer' })
+    .set('Last-Event-ID', String(old.sequence)).timeout({ deadline: 7000 }).expect(200);
+   expect([...sse.text.matchAll(/^id: (\d+)$/gm)].map(match => Number(match[1]))).toEqual(rows.map(row => row.sequence));
+   expect(sse.text).toContain('event: done');
+  } finally {
+   worker.stop();
+   registry.register(echo);
+  }
+ }, 13000);
+
  it('acknowledges a stale model delivery on a terminal Run without repeated backoff', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'Terminal delivery fixture', metadata: { toolNames: [] } }).expect(201);

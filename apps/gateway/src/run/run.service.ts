@@ -153,7 +153,7 @@ export class RunService {
 
     return runSnapshotSchema.parse({
       run: this.toContract(run),
-      events: run.events.map((event) => runEventSchema.parse(event.payload)),
+      events: run.events.map(event => this.decodeRunEvent(event)),
     });
   }
 
@@ -506,7 +506,13 @@ export class RunService {
       },
       orderBy: { sequence: 'asc' },
     });
-    return events.map((event) => runEventSchema.parse(event.payload));
+    return events.map(event => this.decodeRunEvent(event));
+  }
+
+  private decodeRunEvent(event: { sequence: number; payload: Prisma.JsonValue }): RunEvent {
+    // Historic approval payloads sometimes used zero regardless of their
+    // stored sequence. Use the same cursor in SQL and on the wire.
+    return runEventSchema.parse({ ...(event.payload as Prisma.JsonObject), sequence: event.sequence });
   }
 
   async getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[]) {
@@ -606,6 +612,21 @@ export class RunService {
     if (run.userId !== userId)
       throw new ForbiddenException(`Run ${id} does not belong to current user`);
     return run.status;
+  }
+
+  private async appendApprovalEvent(
+    tx: Prisma.TransactionClient, runId: string, now: Date,
+    details: Pick<Extract<RunEvent, { type: 'run.status_changed' }>, 'type' | 'status'> |
+      Pick<Extract<RunEvent, { type: 'run.step_completed' }>, 'type' | 'step'>,
+  ): Promise<void> {
+    const event = runEventSchema.parse({
+      ...details, runId, id: crypto.randomUUID(),
+      sequence: await this.nextRunSequence(tx, runId), occurredAt: now.toISOString(),
+    });
+    await tx.runEvent.create({ data: {
+      id: event.id, runId, sequence: event.sequence, type: event.type,
+      payload: event as Prisma.InputJsonValue, occurredAt: now,
+    } });
   }
 
   /** 事件序列：取当前最大 sequence + 1（事务内调用，保证单调且不冲突）。 */
@@ -718,24 +739,7 @@ export class RunService {
           data: { status: 'expired', decidedAt: new Date() },
         });
         if (!claimed.count) throw new Error('Approval changed during decision.');
-        const now = new Date();
-        await transaction.runEvent.create({
-          data: {
-            id: crypto.randomUUID(),
-            runId,
-            sequence: await this.nextRunSequence(transaction, runId),
-            type: 'run.status_changed',
-            payload: {
-              id: crypto.randomUUID(),
-              runId,
-              sequence: 0,
-              occurredAt: now.toISOString(),
-              type: 'run.status_changed',
-              status: 'cancelled',
-            } as Prisma.InputJsonValue,
-            occurredAt: now,
-          },
-        });
+        await this.appendApprovalEvent(transaction, runId, new Date(), { type: 'run.status_changed', status: 'cancelled' });
       });
       return this.get(runId, userId);
     }
@@ -780,31 +784,12 @@ export class RunService {
           },
         },
       });
-      await transaction.runEvent.create({
-        data: {
-          id: crypto.randomUUID(),
-          runId,
-          sequence: await this.nextRunSequence(transaction, runId),
-          type: 'run.step_completed',
-          payload: {
-            id: crypto.randomUUID(),
-            runId,
-            sequence: 0,
-            occurredAt: now.toISOString(),
-            type: 'run.step_completed',
-            step: {
-              id: approvalId,
-              runId,
-              seq: stepRow.seq,
-              kind: 'approval',
-              status: stepStatus,
-              input: stepRow.input,
-              output: { decision },
-              startedAt: stepRow.startedAt.toISOString(),
-              completedAt: now.toISOString(),
-            },
-          },
-          occurredAt: now,
+      await this.appendApprovalEvent(transaction, runId, now, {
+        type: 'run.step_completed',
+        step: {
+          id: approvalId, runId, seq: stepRow.seq, kind: 'approval', status: stepStatus,
+          input: stepRow.input, output: { decision },
+          startedAt: stepRow.startedAt.toISOString(), completedAt: now.toISOString(),
         },
       });
 
@@ -816,23 +801,7 @@ export class RunService {
             `Approval ${approvalId} has no toolCall input to resume`,
           );
         }
-        await transaction.runEvent.create({
-          data: {
-            id: crypto.randomUUID(),
-            runId,
-            sequence: await this.nextRunSequence(transaction, runId),
-            type: 'run.status_changed',
-            payload: {
-              id: crypto.randomUUID(),
-              runId,
-              sequence: 0,
-              occurredAt: new Date().toISOString(),
-              type: 'run.status_changed',
-              status: 'queued',
-            },
-            occurredAt: new Date(),
-          },
-        });
+        await this.appendApprovalEvent(transaction, runId, now, { type: 'run.status_changed', status: 'queued' });
         await this.outbox.enqueueToolRequested(
           transaction,
           {
@@ -844,23 +813,7 @@ export class RunService {
           priorityRankOf(run.priority),
         );
       } else {
-        await transaction.runEvent.create({
-          data: {
-            id: crypto.randomUUID(),
-            runId,
-            sequence: await this.nextRunSequence(transaction, runId),
-            type: 'run.status_changed',
-            payload: {
-              id: crypto.randomUUID(),
-              runId,
-              sequence: 0,
-              occurredAt: new Date().toISOString(),
-              type: 'run.status_changed',
-              status: 'cancelled',
-            },
-            occurredAt: new Date(),
-          },
-        });
+        await this.appendApprovalEvent(transaction, runId, now, { type: 'run.status_changed', status: 'cancelled' });
       }
     });
 

@@ -280,10 +280,13 @@ export class RunController {
       if (polling || closed) return;
       polling = true;
       try {
+        // Terminal status and its final events commit together. Read status
+        // first so the cursor scan includes events committed with that status.
+        const status = knownStatus ?? await this.runService.getStatus(id, userId);
+        if (closed) return;
         const next = await this.runService.listEvents(id, userId, lastSeq);
         if (closed) return;
         if (next.length > 0) send(next);
-        const status = knownStatus ?? await this.runService.getStatus(id, userId);
         if (TERMINAL_STATUSES.has(status)) close();
       } catch {
         close(false);
