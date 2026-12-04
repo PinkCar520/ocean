@@ -169,6 +169,15 @@ describe('CLI permission policy', () => {
     expect(policy.evaluate('mcp__other__search', args, 'other')).toBe('deny');
   });
 
+  it('matches PowerShell reference alias and whitespace restrictions without widening raw allow', async () => {
+    const { evaluateToolDecision, normalizeRules } = await import('@ocean/core');
+    const rules = normalizeRules({ deny: ['PowerShell(Microsoft.PowerShell.Management\\Remove-Item:*)'], ask: ['PowerShell(gc:*)'] });
+    expect(evaluateToolDecision('powershell', rules, { command: 'rm\tfile.txt' }).action).toBe('deny');
+    expect(evaluateToolDecision('powershell', rules, { command: 'Get-Content file.txt' }).action).toBe('ask');
+    const allow = normalizeRules({ allow: ['PowerShell(Get-Content:*)'] });
+    expect(evaluateToolDecision('powershell', allow, { command: 'gc file.txt' }).action).toBe('ask');
+  });
+
   it('matches PowerShell prefixes case-insensitively and honors deny/ask aliases', async () => {
     const { workspace, home } = await createRoots();
     await mkdir(path.join(workspace, '.ocean'));

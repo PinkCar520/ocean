@@ -1192,7 +1192,7 @@ export function resolveToCanonical(name: string): string {
   if (!lower.includes('\\') && !lower.includes('/')) {
     lower = lower.replace(WINDOWS_PATHEXT, '')
   }
-  const alias = COMMON_ALIASES[lower]
+  const alias = Object.hasOwn(COMMON_ALIASES, lower) ? COMMON_ALIASES[lower] : undefined
   if (alias) {
     return alias.toLowerCase()
   }

@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from './powershell.js';
-import { decodePowerShellAst, collectPowerShellGuardDecisions, reducePowerShellDecisions, referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo, getPowerShellCommandPrefixStatic, getPowerShellCompoundCommandPrefixesStatic, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
+import { decodePowerShellAst, collectPowerShellGuardDecisions, collectPowerShellRuleDecisions, collectPowerShellFallbackDecisions, reducePowerShellDecisions, referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo, getPowerShellCommandPrefixStatic, getPowerShellCompoundCommandPrefixesStatic, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
 import { execFileSync } from 'node:child_process';
 import { SecurityEngine } from '../utils/security.js';
 import { toAgentToolSet } from './index.js';
@@ -43,6 +43,21 @@ describe('CLI PowerShell tool', () => {
       changed.commands[0].elements[2].text = "'" + target + "'";
       expect(nativePowerShellReadOnlyPaths(changed), target).toBeUndefined();
     }
+  });
+
+  it('keeps parser-failure restrictions and canonical subcommand deny ahead of earlier ask', () => {
+    const evaluate = (args: Record<string, unknown>) => ({
+      action: String(args.command).startsWith('Remove-Item') ? 'deny' as const : 'ask' as const,
+      source: String(args.command).startsWith('Remove-Item') ? 'deny-rule' : 'default',
+    });
+    expect(reducePowerShellDecisions(collectPowerShellFallbackDecisions({ command: 'Get-Location; $x %= Remove-Item notes.txt' }, evaluate))?.behavior).toBe('deny');
+    const defaultAsk = () => ({ action: 'ask' as const, source: 'default' });
+    expect(reducePowerShellDecisions(collectPowerShellFallbackDecisions({ command: 'Remove-Item /' }, defaultAsk))?.behavior).toBe('deny');
+    expect(reducePowerShellDecisions(collectPowerShellFallbackDecisions({ command: 'Get-Location' }, defaultAsk))?.behavior).toBe('ask');
+    const literal = (text: string) => ({ kind: 'StringConstantExpressionAst', text, value: text, parameter: null, hasArgument: false });
+    const evidence: PowerShellAstEvidence = { schema: 1, source: 'fixture', valid: true, simple: false, errors: [], nodes: [], tokens: [],
+      commands: [{ name: 'Remove-Item', text: " & 'Remove-Item' notes.txt", invocationOperator: 'Ampersand', redirections: [], elements: [literal('Remove-Item'), literal('notes.txt')] }] };
+    expect(reducePowerShellDecisions(collectPowerShellRuleDecisions({ command: 'fixture' }, evidence, evaluate))?.behavior).toBe('deny');
   });
 
   it('collects reference provider and script requirement asks while Deny wins over Ask and Allow', async () => {

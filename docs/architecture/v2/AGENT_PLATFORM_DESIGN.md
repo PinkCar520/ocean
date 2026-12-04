@@ -460,3 +460,7 @@ Session 写入/追加、Runtime event append 与 query-only journal reconciliati
 ### R02 PowerShell 源码目录治理及权限主流程迁移续接（待 CI）
 
 将 13 个 PowerShell/Shell 源文件迁移至 `packages/shared/core/src/powershell/` 和 `shell/`，采用 camelCase 文件名，原文件删除，不保留双份；根 index 导出保持兼容。manifest 中旧路径随移动更正，不提升状态。`powershell/permissions.ts` 直接提取 powershellPermissions.ts 的 Provider/UNC scan 与 deny > ask > allow reducer，接入 CLI 当前授权流程；原生 AST 记录 UsingStatements 与 ScriptRequirements，沿用现有 security、gitSafety 与 Host path/evaluate 端口。此次仅迁移主流程部分分支，完整原生 parser、reference pathValidation、rule matching 与 mode/readOnly 正向授权仍未等价；未扩大授权。旧文档路径为历史提交记录。新增回归，等待 CI。
+
+### R02 PowerShell rule matching and subcommand restrictions (pending CI)
+
+直接复制 `utils/permissions/shellRuleMatching.ts` 与 `powershellPermissions.ts` 的 filterRulesByContentsMatchingInput、exact suggestion、规则解析及 parser stripModulePrefix，分别迁入 shell/ruleMatching.ts 和 powershell/ruleMatching.ts；共享 permission-policy 删除旧的小型 PS alias deny normalizer，限制规则复用参考匹配器；保留现有 raw allow 与 Bash 兼容行为，不放宽别名正向授权。主流程将 raw/canonical subcommand deny/ask、parse-failed fallback 与危险删除检查收敛到 powershell/permissions.ts，原参考 PS_ASSIGN_PREFIX_RE 接入现有分片器，CLI 继续使用 Host path/security/managed/session policy 端口，原 fast path 不跳过显式 deny/ask。尚未完成参考 exact allow 和 step 5 正向授权、完整 parser/pathValidation、UI suggestions；不提升账本。

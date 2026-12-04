@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { homedir } from 'node:os';
 export { getManagedPermissionPaths } from './managed-permission-settings.js';
 import { parseShellCommand } from './shell-ast.js';
+import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
 /** Shared permission policy contract used by the Gateway and local CLI. */
 export const IS_PUBLIC_KEY = 'isPublic';
 
@@ -329,7 +330,7 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
       // Deny/ask may over-match known aliases, but an allow must never
       // inherit a grant for a differently named or module-qualified command.
       return caseInsensitive && rule.action !== 'allow' &&
-        shellRuleMatches(normalizePowerShellDenyCommand(content), normalizePowerShellDenyCommand(candidate), true);
+        matchesPowerShellRestriction(content.trim(), candidate, rule.action);
     });
   }
   if (['Edit', 'Write', 'Read', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit', 'local_notebook_read',
@@ -375,21 +376,6 @@ function matchesFileRule(pattern: string, candidate: string, origin?: Permission
   if (!local || local === '..' || local.startsWith(`..${path.sep}`) || path.isAbsolute(local)) return false;
   if (pattern.endsWith('/**')) pattern = pattern.slice(0, -3);
   return ignore().add(pattern).ignores(local.split(path.sep).join('/'));
-}
-
-/** Canonicalize only known built-in aliases for fail-safe deny/ask matching.
- * This is not a general PowerShell parser; no alias-derived allow is issued. */
-function normalizePowerShellDenyCommand(command: string): string {
-  const match = /^(\S+?)(?=\s|:\*$|$)([\s\S]*)$/.exec(command.trim());
-  if (!match) return command;
-  const name = match[1].split('\\').pop()!.toLowerCase();
-  const aliases: Record<string, string> = {
-    pwd: 'get-location', gl: 'get-location',
-    ls: 'get-childitem', dir: 'get-childitem', gci: 'get-childitem',
-    cat: 'get-content', type: 'get-content', gc: 'get-content',
-    rm: 'remove-item', ri: 'remove-item', del: 'remove-item', erase: 'remove-item', rd: 'remove-item', rmdir: 'remove-item',
-  };
-  return (Object.hasOwn(aliases, name) ? aliases[name] : name) + match[2].replace(/^\s+/, ' ');
 }
 
 /** Narrow literal cmdlet subset for dynamic grants until native AST/path

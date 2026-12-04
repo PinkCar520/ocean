@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { ToolContext, ToolResult } from '../types.js';
 import { SecurityEngine } from '../utils/security.js';
-import { collectPowerShellGuardDecisions, reducePowerShellDecisions, parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, isDangerousPowerShellRemovalPath, isDangerousPowerShellRemovalRawPath, type PowerShellReadOnlySegment } from '@ocean/core';
+import { collectPowerShellGuardDecisions, collectPowerShellFallbackDecisions, collectPowerShellRuleDecisions, reducePowerShellDecisions, parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, analyzePowerShellPaths, classifyPowerShellPath, isDangerousPowerShellRemovalPath, isDangerousPowerShellRemovalRawPath, type PowerShellReadOnlySegment } from '@ocean/core';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 
@@ -64,34 +64,22 @@ export async function checkPowerShellSubcommandPolicy(
   if (typeof input?.command !== 'string' || signal?.aborted) return 'deny';
   const security = new SecurityEngine(workspace);
   if (!security.auditPowerShellCommand(input.command).allowed) return 'deny';
-  if (isPowerShellCommandGrantEligible(input.command)) return undefined;
+  const whole = evaluate(input);
+  if (whole.action === 'deny') return 'deny';
+  if (isPowerShellCommandGrantEligible(input.command)) return whole.action === 'ask' && whole.source !== 'default' ? 'ask' : undefined;
   try {
     const cwd = await security.resolveWorkspacePath(input.cwd || '.');
     const evidence = await parseNativePowerShell(input.command, resolvePowerShellExecutable(), cwd, signal);
+    const commandInput = { ...input, command: input.command };
     if (!evidence?.valid) {
-      for (const command of powerShellDenyFragments(input.command)) {
-        if (evaluate({ ...input, command }).action === 'deny') return 'deny';
-      }
-      return 'ask';
+      return reducePowerShellDecisions(collectPowerShellFallbackDecisions(commandInput, evaluate))?.behavior === 'deny' ? 'deny' : 'ask';
     }
-    const full = evaluate(input);
     const segments = nativePowerShellReadOnlySegments(evidence);
-    // Preserve reference Ask while continuing the deny scan: deny wins.
-    const decisions = await collectPowerShellGuardDecisions(evidence, cwd);
+    const decisions = [
+      ...await collectPowerShellGuardDecisions(evidence, cwd),
+      ...collectPowerShellRuleDecisions(commandInput, evidence, evaluate, segments),
+    ];
     let ask = false;
-    for (const command of evidence.commands) {
-      if (!command.text || !command.name) { ask = true; continue; }
-      const decision = evaluate({ ...input, command: command.text });
-      if (decision.action === 'deny') return 'deny';
-      // Match resolved AST command names for restrictions only, including
-      // quoted invocation names and backtick escapes.
-      const tail = command.elements.slice(1).map(element => element.text).join(' ');
-      const canonical = evaluate({ ...input, command: [command.name, tail].filter(Boolean).join(' ') });
-      if (canonical.action === 'deny') return 'deny';
-      if (canonical.action === 'ask' && canonical.source !== 'default') ask = true;
-      if (decision.action === 'ask' && (decision.source !== 'default' ||
-        (full.action === 'allow' && !segments?.some(segment => segment.text === command.text && segment.outputOnly)))) ask = true;
-    }
     const pathAnalysis = analyzePowerShellPaths(evidence);
     if (pathAnalysis.ambiguous) ask = true;
     for (const { operation, target, removal, denyOnly } of pathAnalysis.accesses) {

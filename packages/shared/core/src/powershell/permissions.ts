@@ -2,8 +2,8 @@
  * ordered decision reduction. Existing Ocean policy/path ports remain the
  * authoritative host adapters, not a separate permission engine.
  */
-import type { PowerShellAstEvidence } from './ast.js';
-import { adaptPowerShellSecurityEvidence, PS_TOKENIZER_DASH_CHARS } from './readOnlyValidation.js';
+import { powerShellDenyFragments, isDangerousPowerShellRemovalRawPath, type PowerShellAstEvidence, type PowerShellReadOnlySegment } from './ast.js';
+import { adaptPowerShellSecurityEvidence, PS_TOKENIZER_DASH_CHARS, resolveToCanonical } from './readOnlyValidation.js';
 import { referencePowerShellSecurity } from './security.js';
 import { referencePowerShellGitSafety } from './gitSafety.js';
 import { containsVulnerableUncPath } from '../shell/readOnlyValidation.js';
@@ -111,6 +111,56 @@ export async function collectPowerShellGuardDecisions(evidence: PowerShellAstEvi
   }
   if (evidence.fileRedirections?.length) {
     decisions.push({ behavior: 'ask', message: 'Command contains file redirections that could write to arbitrary paths' });
+  }
+  return decisions;
+}
+
+/** Host rule adapter: keeps the live managed/session policy authoritative. */
+type EvaluateRule = (input: Record<string, unknown>) => { action: 'allow' | 'deny' | 'ask'; source: string };
+
+/** Reference parse-failed restriction scan; no exact Allow escape hatch. */
+export function collectPowerShellFallbackDecisions(input: { command: string }, evaluate: EvaluateRule): PowerShellPermissionDecision[] {
+  const decisions: PowerShellPermissionDecision[] = [];
+  for (const command of powerShellDenyFragments(input.command)) {
+    const firstTok = command.split(/\s+/)[0] ?? '';
+    if (resolveToCanonical(firstTok) === 'remove-item') {
+      for (const arg of command.split(/\s+/).slice(1)) {
+        if (PS_TOKENIZER_DASH_CHARS.has(arg[0] ?? '')) continue;
+        if (isDangerousPowerShellRemovalRawPath(arg)) decisions.push({ behavior: 'deny', message: 'Dangerous system path removal' });
+      }
+    }
+    if (evaluate({ ...input, command }).action === 'deny') decisions.push({ behavior: 'deny' });
+  }
+  decisions.push({ behavior: 'ask' });
+  return decisions;
+}
+
+/** Reference per-subcommand deny/ask collection, using raw and canonical
+ * command forms. Preserve Ocean's explicit full-script allow coverage gate.
+ * A subcommand's default Ask is not an explicit deny/ask rule.
+ */
+export function collectPowerShellRuleDecisions(
+  input: { command: string }, evidence: PowerShellAstEvidence, evaluate: EvaluateRule,
+  segments?: readonly PowerShellReadOnlySegment[],
+): PowerShellPermissionDecision[] {
+  const decisions: PowerShellPermissionDecision[] = [];
+  const full = evaluate(input);
+  if (full.action === 'deny' || (full.action === 'ask' && full.source !== 'default')) {
+    decisions.push({ behavior: full.action });
+  }
+  const parsed = adaptPowerShellSecurityEvidence(evidence);
+  for (const element of parsed.statements.flatMap(s => [...s.commands, ...(s.nestedCommands ?? [])])) {
+    if (!element.text || !element.name) { decisions.push({ behavior: 'ask' }); continue; }
+    const canonicalSubCmd = element.name !== '' ? [element.name, ...element.args].join(' ') : null;
+    const raw = evaluate({ ...input, command: element.text });
+    const canonical = canonicalSubCmd === null ? raw : evaluate({ ...input, command: canonicalSubCmd });
+    if (raw.action === 'deny' || canonical.action === 'deny') {
+      decisions.push({ behavior: 'deny' });
+    } else if ((raw.action === 'ask' && raw.source !== 'default') ||
+        (canonical.action === 'ask' && canonical.source !== 'default') ||
+        (raw.action === 'ask' && full.action === 'allow' && !segments?.some(segment => segment.text === element.text && segment.outputOnly))) {
+      decisions.push({ behavior: 'ask' });
+    }
   }
   return decisions;
 }

@@ -183,7 +183,7 @@ export type { AgentModelDecision, AgentModelRequestPolicy, AgentModelPort, Agent
 export { chatImageMiddleware } from './chat-image-middleware.js';
 
 export { parseNativePowerShell, decodePowerShellAst, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, isDangerousPowerShellRemovalPath, isDangerousPowerShellRemovalRawPath } from './powershell/ast.js';
-export { collectPowerShellGuardDecisions, reducePowerShellDecisions } from './powershell/permissions.js';
+export { collectPowerShellGuardDecisions, collectPowerShellFallbackDecisions, collectPowerShellRuleDecisions, reducePowerShellDecisions } from './powershell/permissions.js';
 export type { PowerShellPermissionDecision } from './powershell/permissions.js';
 export { referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo } from './powershell/gitSafety.js';
 export { getCommandPrefixStatic as getPowerShellCommandPrefixStatic, getCompoundCommandPrefixesStatic as getPowerShellCompoundCommandPrefixesStatic } from './powershell/staticPrefix.js';

@@ -248,12 +248,13 @@ export function nativePowerShellReadOnlySegments(evidence: PowerShellAstEvidence
 
 /** Degraded parser mode: fragments may only contribute Deny, never Allow.
  * False positives are preferable to silently downgrading a configured deny. */
+const PS_ASSIGN_PREFIX_RE = /^\$[\w:]+\s*(?:[+\-*/%]|\?\?)?\s*=\s*/
 export function powerShellDenyFragments(source: string): readonly string[] {
   const normalized = source.replace(/`[\r\n]+\s*/g, '').replace(/`/g, '');
   return [...new Set([source, ...normalized.split(/[;|\r\n{}()&]+/)].map(fragment => {
     let value = fragment.trim();
     for (let i = 0; i < 32; i++) {
-      const next = value.replace(/^\$[\w:]+\s*(?:=|\+=|-=|\*=|\/=)\s*/, '');
+      const next = value.replace(PS_ASSIGN_PREFIX_RE, '');
       if (next === value) break;
       value = next;
     }
