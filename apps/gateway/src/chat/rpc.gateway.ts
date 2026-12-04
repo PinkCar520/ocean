@@ -108,10 +108,11 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
       readCookie(client.handshake.headers.cookie, OCEAN_SESSION_COOKIE) || '';
     if (token.startsWith('ocean_sk_')) {
       const user = await this.apiKeys.findUserByApiKey(token);
-      if (user) return user;
+      if (user && !user.organizationId) return user;
       throw new Error('Invalid API key');
     }
-    const payload = this.jwt.verify<{ sub?: unknown; workId?: unknown; jti?: string }>(token);
+    const payload = this.jwt.verify<{ sub?: unknown; workId?: unknown; jti?: string; organizationId?: unknown }>(token);
+    if (payload.organizationId !== undefined) throw new Error('Organization credentials are unavailable for this connection');
     if (typeof payload.sub !== 'string' || typeof payload.workId !== 'string') throw new Error('Invalid token');
     const user = await this.prisma.user.findFirst({
       where: {

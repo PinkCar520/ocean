@@ -228,6 +228,14 @@ describe('SessionService.createSession workspace binding', () => {
         workspaceSnapshot,
       ),
     ).rejects.toThrow('Workspace 00000000-0000-4000-8000-000000000001 not found');
+    expect(prisma.workspace.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: workspaceSnapshot.workspaceId,
+        userId: 'user-1',
+        organizationId: null,
+        status: 'active',
+      },
+    });
     expect(prisma.session.create).not.toHaveBeenCalled();
   });
 

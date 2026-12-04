@@ -1,4 +1,4 @@
-import { Injectable, Inject, NotFoundException } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { randomBytes, createHash } from 'crypto';
 
@@ -38,7 +38,11 @@ export class ApiKeyService {
   async createApiKey(
     userId: string,
     dto: CreateApiKeyDto,
+    organizationId: string | null = null,
   ): Promise<ApiKeyResponse> {
+    if (organizationId && !(await this.getOrganizationMembership(userId, organizationId))) {
+      throw new ForbiddenException('Organization membership required.');
+    }
     // Generate key with prefix
     const randomPart = randomBytes(32).toString('hex');
     const key = `ocean_sk_${randomPart}`;
@@ -49,6 +53,7 @@ export class ApiKeyService {
     const apiKey = await this.prisma.apiKey.create({
       data: {
         userId,
+        organizationId,
         key: keyHash,
         name: dto.name,
         permissions: dto.permissions ?? ['read', 'write', 'execute'],
@@ -72,7 +77,7 @@ export class ApiKeyService {
    */
   async findUserByApiKey(
     apiKey: string,
-  ): Promise<{ userId: string; workId: string } | null> {
+  ) {
     const keyHash = createHash('sha256').update(apiKey).digest('hex');
 
     const record = await this.prisma.apiKey.findUnique({
@@ -93,6 +98,9 @@ export class ApiKeyService {
     if (record.expiresAt && record.expiresAt < new Date()) {
       return null;
     }
+    const organizationId = record.organizationId;
+    const membership = organizationId && await this.getOrganizationMembership(record.userId, organizationId);
+    if (organizationId && !membership) return null;
 
     // Update last used time
     await this.prisma.apiKey.update({
@@ -103,15 +111,16 @@ export class ApiKeyService {
     return {
       userId: record.user.id,
       workId: record.user.workId,
+      ...(membership && { organizationId, organizationRole: membership.role }),
     };
   }
 
   /**
    * List all API keys for a user (without exposing full keys)
    */
-  async listApiKeys(userId: string): Promise<ApiKeyListResponse[]> {
+  async listApiKeys(userId: string, organizationId: string | null = null): Promise<ApiKeyListResponse[]> {
     const keys = await this.prisma.apiKey.findMany({
-      where: { userId, revoked: false },
+      where: { userId, organizationId, revoked: false },
       orderBy: { createdAt: 'desc' },
     });
 
@@ -129,9 +138,9 @@ export class ApiKeyService {
   /**
    * Revoke an API key
    */
-  async revokeApiKey(userId: string, keyId: string): Promise<void> {
+  async revokeApiKey(userId: string, keyId: string, organizationId: string | null = null): Promise<void> {
     const key = await this.prisma.apiKey.findFirst({
-      where: { id: keyId, userId },
+      where: { id: keyId, userId, organizationId },
     });
 
     if (!key) {
@@ -141,6 +150,13 @@ export class ApiKeyService {
     await this.prisma.apiKey.update({
       where: { id: keyId },
       data: { revoked: true },
+    });
+  }
+
+  private getOrganizationMembership(userId: string, organizationId: string) {
+    return this.prisma.organizationMembership.findUnique({
+      where: { organizationId_userId: { organizationId, userId } },
+      select: { role: true },
     });
   }
 }

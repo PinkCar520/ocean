@@ -19,12 +19,13 @@ interface SettingsModalProps {
   onMenuLeave?: () => void;
   onNavigateSettings?: () => void;
   onUpgradeClick?: () => void;
+  organizationSelector?: React.ReactNode;
   onLogout?: () => void;
   onPreferencesUpdate?: (preferences: UserPreferences) => void;
   user?: any;
 }
 
-export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNavigateSettings, onUpgradeClick, onLogout, onPreferencesUpdate, user }: SettingsModalProps) {
+export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNavigateSettings, onUpgradeClick, organizationSelector, onLogout, onPreferencesUpdate, user }: SettingsModalProps) {
   const { i18n, t } = useTranslation();
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -145,6 +146,7 @@ export function SettingsModal({ isOpen, onClose, onMenuEnter, onMenuLeave, onNav
                 </div>
               </div>
 
+              {organizationSelector}
               <button onClick={() => { onNavigateSettings?.(); onClose(); }} className="w-full flex items-center gap-3 px-2 py-3 text-foreground/80 dark:text-foreground/90 hover:bg-muted rounded-xl transition-colors text-left">
                 <Settings className="size-4 text-muted-foreground" />
                 <span className="text-sm font-medium">{t('settings.settings')}</span>

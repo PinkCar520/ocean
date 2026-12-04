@@ -2,6 +2,8 @@ import {
   CanActivate,
   ExecutionContext,
   Injectable,
+  ForbiddenException,
+  SetMetadata,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -12,6 +14,8 @@ import { ApiKeyService } from './api-key.service';
 import { OCEAN_SESSION_COOKIE, readCookie } from './auth-cookie';
 
 export const IS_PUBLIC_KEY = 'isPublic';
+const ORGANIZATION_ROUTE = 'organizationRoute';
+export const OrganizationRoute = () => SetMetadata(ORGANIZATION_ROUTE, true);
 
 @Injectable()
 export class SsoAuthGuard implements CanActivate {
@@ -28,6 +32,10 @@ export class SsoAuthGuard implements CanActivate {
       context.getClass(),
     ]);
     if (isPublic) return true;
+    const acceptsOrganization = this.reflector.getAllAndOverride<boolean>(ORGANIZATION_ROUTE, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
 
     const request = context.switchToHttp().getRequest();
     const authHeader = request.headers['authorization'] || '';
@@ -40,6 +48,9 @@ export class SsoAuthGuard implements CanActivate {
     if (bearerToken.startsWith('ocean_sk_')) {
       const user = await this.apiKeyService.findUserByApiKey(bearerToken);
       if (user) {
+        if (user.organizationId && !acceptsOrganization) {
+          throw new ForbiddenException('Organization access is unavailable for this request.');
+        }
         const dbUser = await this.userService.getUserFullProfile(user.workId);
         request.user = {
           workId: user.workId,
@@ -48,6 +59,7 @@ export class SsoAuthGuard implements CanActivate {
           preferences: dbUser?.preferences,
           role: 'developer',
           authType: 'api-key',
+          ...(user.organizationId && { organizationId: user.organizationId, organizationRole: user.organizationRole }),
         };
         return true;
       }
@@ -68,8 +80,18 @@ export class SsoAuthGuard implements CanActivate {
         const dbUser = await this.userService.getUserFullProfile(
           payload.workId,
         );
-        if (!dbUser || (payload.jti && !(await this.userService.hasLoginSession(payload.jti, payload.sub)))) {
+        const organizationId = payload.organizationId;
+        if (organizationId !== undefined && (typeof organizationId !== 'string' || !payload.jti)) {
+          throw new UnauthorizedException('Invalid organization credential.');
+        }
+        if (!dbUser || dbUser.id !== payload.sub || (payload.jti && !(await this.userService.hasLoginSession(payload.jti, payload.sub, organizationId)))) {
           throw new UnauthorizedException('Login session has ended.');
+        }
+        const membership = organizationId
+          ? await this.userService.getOrganizationMembership(payload.sub, organizationId)
+          : undefined;
+        if (organizationId && (!membership || !acceptsOrganization)) {
+          throw new ForbiddenException('Organization access is unavailable for this request.');
         }
         request.user = {
           loginSessionId: payload.jti,
@@ -79,6 +101,7 @@ export class SsoAuthGuard implements CanActivate {
           preferences: dbUser?.preferences,
           role: 'developer',
           authType: bearerToken ? 'jwt' : 'cookie',
+          ...(membership && { organizationId, organizationRole: membership.role }),
         };
         if (payload.jti) {
           const sessionId = payload.jti;
@@ -92,6 +115,7 @@ export class SsoAuthGuard implements CanActivate {
         }
         return true;
       } catch (err: any) {
+        if (err instanceof UnauthorizedException || err instanceof ForbiddenException) throw err;
         console.error('[SsoAuthGuard] JWT verification failed:', err.message);
         // JWT verification failed (invalid signature, expired, etc.)
         // Fall through to other auth methods or throw at the end

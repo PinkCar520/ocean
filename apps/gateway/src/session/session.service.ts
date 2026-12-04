@@ -120,6 +120,7 @@ export class SessionService {
         where: {
           id: parsed.data.workspaceId,
           userId,
+          organizationId: null,
           status: 'active',
         },
       });

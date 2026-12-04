@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { WorkspaceService } from './workspace.service';
@@ -69,7 +70,7 @@ describe('WorkspaceService', () => {
 
   it('uses optimistic revision checks when updating', async () => {
     const workspace = {
-      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      updateManyAndReturn: jest.fn().mockResolvedValue([]),
       findFirst: jest.fn().mockResolvedValue({ id: 'workspace-1' }),
     };
     const service = createService(workspace);
@@ -77,11 +78,12 @@ describe('WorkspaceService', () => {
     await expect(
       service.update('user-1', 'workspace-1', 1, configuration),
     ).rejects.toBeInstanceOf(ConflictException);
-    expect(workspace.updateMany).toHaveBeenCalledWith(
+    expect(workspace.updateManyAndReturn).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           id: 'workspace-1',
           userId: 'user-1',
+          organizationId: null,
           status: 'active',
           revision: 1,
         },
@@ -94,7 +96,7 @@ describe('WorkspaceService', () => {
 
   it('does not disclose or modify a Workspace owned by another user', async () => {
     const workspace = {
-      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      updateManyAndReturn: jest.fn().mockResolvedValue([]),
       findFirst: jest.fn().mockResolvedValue(null),
     };
     const service = createService(workspace);
@@ -115,8 +117,29 @@ describe('WorkspaceService', () => {
       status: 'archived',
     });
     expect(workspace.updateMany).toHaveBeenCalledWith({
-      where: { id: 'workspace-1', userId: 'user-1', status: 'active' },
+      where: { id: 'workspace-1', userId: 'user-1', organizationId: null, status: 'active' },
       data: { status: 'archived', revision: { increment: 1 } },
+    });
+  });
+
+  it('requires membership and includes the selected organization in workspace queries', async () => {
+    const workspace = { findMany: jest.fn().mockResolvedValue([]) };
+    const organizationMembership = {
+      findUnique: jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ userId: 'user-1' }),
+    };
+    const service = new WorkspaceService({ workspace, organizationMembership } as never);
+
+    await expect(service.list('user-1', 'org-1')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(workspace.findMany).not.toHaveBeenCalled();
+
+    await service.list('user-1', 'org-1');
+    expect(organizationMembership.findUnique).toHaveBeenLastCalledWith({
+      where: { organizationId_userId: { organizationId: 'org-1', userId: 'user-1' } },
+      select: { userId: true },
+    });
+    expect(workspace.findMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', organizationId: 'org-1', status: 'active' },
+      orderBy: { updatedAt: 'desc' },
     });
   });
 });

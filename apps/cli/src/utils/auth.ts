@@ -13,6 +13,16 @@ const CRED_PATH = CONFIG.CRED_PATH;
  * 1. OCEAN_API_KEY environment variable
  * 2. ~/.ocean/credentials.json
  */
+export async function readStoredIdentity(): Promise<{ userId?: string; organizationId?: string }> {
+  if (process.env.OCEAN_API_KEY) return {};
+  try {
+    const stored = JSON.parse(await fs.readFile(CRED_PATH, 'utf-8'));
+    return { userId: stored.userId, organizationId: stored.organizationId };
+  } catch {
+    return {};
+  }
+}
+
 export async function resolveApiKey(): Promise<string | null> {
   if (process.env.OCEAN_API_KEY) return process.env.OCEAN_API_KEY;
 
@@ -28,7 +38,7 @@ export async function resolveApiKey(): Promise<string | null> {
 /**
  * Save credentials to ~/.ocean/credentials.json
  */
-export async function saveCredentials(creds: { apiKey: string; userId?: string }): Promise<void> {
+export async function saveCredentials(creds: { apiKey: string; userId?: string; organizationId?: string | null }): Promise<void> {
   // Ensure directory exists
   await fs.mkdir(CRED_DIR, { recursive: true });
 
@@ -38,7 +48,7 @@ export async function saveCredentials(creds: { apiKey: string; userId?: string }
     existing = JSON.parse(await fs.readFile(CRED_PATH, 'utf-8'));
   } catch { /* ignore */ }
 
-  const updated = { ...existing, ...creds, updatedAt: new Date().toISOString() };
+  const updated = { ...existing, ...creds, userId: creds.userId, organizationId: creds.organizationId ?? null, updatedAt: new Date().toISOString() };
   await fs.writeFile(CRED_PATH, JSON.stringify(updated, null, 2), 'utf-8');
 
   // Set restrictive permissions (owner read/write only)
