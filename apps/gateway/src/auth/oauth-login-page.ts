@@ -7,7 +7,6 @@ const css = `
 body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px 16px;font-family:Inter,system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);font-size:14px;line-height:1.5}
 main{width:100%;max-width:380px}
 .brand{display:flex;align-items:center;justify-content:center;gap:10px;margin:0 0 32px;font-size:24px;font-weight:650;letter-spacing:-.05em}
-.mark{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:var(--brand);color:#1b1b1a;font-size:20px;font-weight:750;letter-spacing:-.08em}
 .dot{color:var(--brand)}
 h1{font-size:28px;line-height:1.2;letter-spacing:-.035em;font-weight:650;margin:0 0 10px;text-align:center}
 p{margin:0;color:var(--muted);text-align:center}
@@ -33,7 +32,7 @@ function isChinese(language: string | string[] | undefined): boolean {
   return /^zh(?:[-_;,]|$)/i.test(String(language || '').trim());
 }
 function shell(lang: 'en'|'zh', title: string, body: string, script = ''): string {
-  return `<!doctype html><html lang="${lang === 'zh' ? 'zh-CN' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title} · Ocean Code</title><style>${css}</style></head><body><main><div class="brand" aria-label="Ocean"><span class="mark" aria-hidden="true">O.</span><span>Ocean<span class="dot">.</span></span></div>${body}<p class="footer">Ocean Code</p></main>${script}</body></html>`;
+  return `<!doctype html><html lang="${lang === 'zh' ? 'zh-CN' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title} · Ocean Code</title><style>${css}</style></head><body><main><div class="brand" aria-label="Ocean"><span>Ocean<span class="dot">.</span></span></div>${body}<p class="footer">Ocean Code</p></main>${script}</body></html>`;
 }
 
 const formCss = `

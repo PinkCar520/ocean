@@ -5,3 +5,7 @@ Reference: packages/ui/src/components/AuthPage.tsx and packages/ui/src/styles/in
 ## Web login form parity follow-up
 
 The reference is the actual AuthPage form, not the earlier standalone orange OAuth panel. Match the Web locale strings, email/lock/arrow/globe/fingerprint icons, 48px fields, 44px alternative buttons, 26px card, 12px controls, 44px input left padding and neutral sign-in action. Preserve the existing standalone Gateway route and lightweight callback. Password recovery, SSO and biometrics are unbound placeholders in the current Web AuthPage; show corresponding explicitly aria-disabled controls with a localized unavailable tooltip, do not fake authentication. Dark uses the existing standalone scheme adaptation. Form parity is source-aligned, not a claim of pixel-identical output or actual shared React component; the visual tests enforce properties and produce screenshots for review.
+
+## Brand mark follow-up
+
+Remove the circular orange O. badge from standalone CLI browser login and callback surfaces. Keep the Ocean. wordmark, form, status icons, colors and OAuth behavior unchanged. The Web/Desktop brand is not changed. Browser regression asserts no circular mark in login or callback and retains the shared wordmark.
