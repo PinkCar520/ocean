@@ -1,3 +1,4 @@
+import { cliSymbols, selectionMarker, terminalRule, cliHints } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
 import React, { useState, useEffect } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
@@ -49,14 +50,14 @@ export function McpPanel({ manager, onClose }: { manager: McpClientManager; onCl
   const start = Math.max(0, index-visible+1);
   const window = rows.slice(start,start+visible);
   return <Box flexDirection="column">
-    <Text color={cliColors.accent}>{'─'.repeat(Math.max(1,(stdout.columns || 80)-1))}</Text>
+    <Text color={cliColors.accent}>{terminalRule(stdout.columns || 80)}</Text>
     <Box flexDirection="column" paddingX={1}>
       <Text color={cliColors.accent} bold>{detail && selected ? selected.name : 'Manage MCP servers'}</Text>
       {!detail && <>
         <Text dimColor>{rows.length} servers</Text>
         {window.map((s,i) => <Box key={s.name} flexDirection="column">
           {(i===0 || window[i-1].scope!==s.scope) && <Box marginTop={1}><Text bold>{s.scope} MCPs </Text><Text dimColor wrap="truncate-end">({s.file || 'SDK'})</Text></Box>}
-          <Box><Text color={cliColors.accent}>{start+i===index?'❯ ':'  '}</Text><Text color={s.status==='connected'?cliColors.success:s.status==='needs-auth'?cliColors.warning:s.status==='failed'?cliColors.danger:cliColors.muted}>{s.status==='connected'?'✓ ':s.status==='needs-auth'?'⚠ ':s.status==='failed'?'✗ ':'○ '}</Text>
+          <Box><Text color={cliColors.accent}>{selectionMarker(start+i===index)}</Text><Text color={s.status==='connected'?cliColors.success:s.status==='needs-auth'?cliColors.warning:s.status==='failed'?cliColors.danger:cliColors.muted}>{(s.status==='connected'?cliSymbols.success:s.status==='needs-auth'?cliSymbols.warning:s.status==='failed'?cliSymbols.danger:cliSymbols.inactive)+' '}</Text>
           <Box width={width}><Text color={start+i===index?cliColors.accent:undefined} wrap="truncate-end">{s.name}</Text></Box>
           <Text dimColor wrap="truncate-end">{s.status==='connected'?s.tools.length+' tools':s.status==='needs-auth'?'needs authentication':!s.trusted?'untrusted':s.status}</Text></Box>
         </Box>)}
@@ -66,11 +67,11 @@ export function McpPanel({ manager, onClose }: { manager: McpClientManager; onCl
         <Text dimColor>Status: {selected.status}</Text><Text dimColor>Scope: {selected.scope}</Text><Text dimColor>Transport: {selected.transport}</Text>
         {!selected.trusted && <Text color={cliColors.warning}>Untrusted workspace configuration. Enable from a trusted personal configuration.</Text>}
         {selected.status==='needs-auth' && <Text color={cliColors.warning}>Authentication required. Interactive OAuth is not yet supported.</Text>}
-        {showTools ? selected.tools.length ? selected.tools.slice(0,Math.max(1,(stdout.rows||24)-9)).map(name=><Text key={name} wrap="truncate-end">{name}</Text>) : <Text dimColor>No available tools</Text> : actions.map((name,i)=><Text key={name} color={i===action?cliColors.accent:undefined}>{i===action?'❯ ':'  '}{name}</Text>)}
+        {showTools ? selected.tools.length ? selected.tools.slice(0,Math.max(1,(stdout.rows||24)-9)).map(name=><Text key={name} wrap="truncate-end">{name}</Text>) : <Text dimColor>No available tools</Text> : actions.map((name,i)=><Text key={name} color={i===action?cliColors.accent:undefined}>{selectionMarker(i===action)}{name}</Text>)}
       </>}
       {busy && <Text dimColor>Updating connection…</Text>}
       {error && <Text color={cliColors.danger}>{error}</Text>}
-      <Box marginTop={1}><Text dimColor italic>{showTools?'Esc to go back':'↑/↓ to navigate · Enter to confirm · Esc to cancel'}</Text></Box>
+      <Box marginTop={1}><Text dimColor italic>{showTools?'Esc to go back':cliHints.select}</Text></Box>
     </Box>
   </Box>;
 }

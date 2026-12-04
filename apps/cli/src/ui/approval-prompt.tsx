@@ -1,3 +1,4 @@
+import { cliSymbols, cliHints } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
 import React, { useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
@@ -62,7 +63,7 @@ export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
   return (
     <Box flexDirection="column" marginTop={1} marginBottom={1}>
       <Box>
-        <Text color={cliColors.warning} bold>⚠ Approval required</Text>
+        <Text color={cliColors.warning} bold>{cliSymbols.warning} Approval required</Text>
       </Box>
       <Box>
         <Text>Tool: </Text>
@@ -77,12 +78,12 @@ export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
         <Text>{summarizeArgs(request.args)}</Text>
       </Box>
       <Box marginTop={1}>
-        <Text dimColor>Use ↑/↓ to choose, Enter to confirm, Esc to deny.</Text>
+        <Text dimColor>{cliHints.approval}</Text>
       </Box>
       {OPTIONS.map((option, index) => (
         <Box key={option.label} paddingLeft={1}>
           <Text color={index === selected ? cliColors.accent : undefined} dimColor={index !== selected} bold={index === selected}>
-            {index === selected ? '›' : ' '} [{index + 1}] {option.label}
+            {index === selected ? cliSymbols.selection : ' '} [{index + 1}] {option.label}
           </Text>
         </Box>
       ))}

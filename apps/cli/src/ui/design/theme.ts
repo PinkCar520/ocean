@@ -5,7 +5,7 @@ export function resolveCliTheme(env: NodeJS.ProcessEnv = process.env): CliTheme 
   const last = env.COLORFGBG?.split(';').at(-1);
   if (last && /^\d+$/.test(last)) {
     const index = Number(last);
-    if (index >= 0 && index <= 15) return index === 7 || index >= 9 ? 'light' : 'dark';
+    if (index >= 0 && index <= 15) return index === 7 || index === 15 ? 'light' : index === 0 || index === 8 ? 'dark' : 'terminal';
   }
   return 'terminal';
 }

@@ -1,3 +1,4 @@
+import { cliSymbols } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
 import React, { useState, useEffect } from 'react';
 import { Box, Text } from 'ink';
@@ -9,7 +10,7 @@ import { Markdown, StreamingMarkdown } from './markdown/markdown.js';
 const SPINNERS = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 // Blinking cursor for typing animation
-const CURSOR = '▊';
+const CURSOR = cliSymbols.cursor;
 
 /** Extract readable text from string or AI SDK content parts. */
 function extractText(content: unknown): string {
@@ -87,7 +88,7 @@ export function MessageList({
             <Box key={i} flexDirection="column" marginBottom={1}>
               <Box>
                 <Text bold color={cliColors.success}>
-                  {'❯ '}
+                  {cliSymbols.selection + ' '}
                 </Text>
                 <Text bold>
                   {extractText(msg.content)}
@@ -104,7 +105,7 @@ export function MessageList({
           return (
             <Box key={i} flexDirection="column" marginBottom={1}>
               <Box>
-                <Text bold color={cliColors.accent}>{'▸ '}</Text>
+                <Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
                 <Box flexDirection="column" flexShrink={1}>
                   <Markdown>{content}</Markdown>
                 </Box>
@@ -125,7 +126,7 @@ export function MessageList({
       {streamingText && (
         <Box flexDirection="column" marginBottom={1}>
           <Box>
-            <Text bold color={cliColors.accent}>{'▸ '}</Text>
+            <Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
             <Box flexDirection="column" flexShrink={1}>
               <StreamingMarkdown>{streamingText}</StreamingMarkdown>
               <Text bold color={cliColors.accent}>{cursorVisible ? CURSOR : ' '}</Text>
@@ -165,7 +166,7 @@ export function MessageList({
       {/* Error */}
       {error && (
         <Box flexDirection="column" marginBottom={1}>
-          <Text bold color={cliColors.danger}>{`✗ ${error}`}</Text>
+          <Text bold color={cliColors.danger}>{`${cliSymbols.danger} ${error}`}</Text>
         </Box>
       )}
     </Box>

@@ -1,3 +1,4 @@
+import { cliSymbols, selectionMarker, terminalRule } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { Box, Text, useCursor, useStdout } from 'ink';
@@ -70,7 +71,7 @@ export function MessageInput({
       stdout.off('resize', handleResize);
     };
   }, [stdout]);
-  const rule = '─'.repeat(Math.max(1, terminalColumns - 1));
+  const rule = terminalRule(terminalColumns);
   // 输入内容区留 1 列余量（前缀 3 列），避免末行写满整行触发终端自动换行
   const inputWidth = Math.max(1, terminalColumns - 4);
 
@@ -232,7 +233,7 @@ export function MessageInput({
       </Box>     
       <Box>
         <Box marginRight={1}>
-          <Text bold color={isWaiting ? cliColors.success : cliColors.muted}>{'› '}</Text>
+          <Text bold color={isWaiting ? cliColors.accent : cliColors.muted}>{cliSymbols.selection + ' '}</Text>
         </Box>
         <Box width={inputWidth}>{renderedContent}</Box>
       </Box>
@@ -247,10 +248,10 @@ export function MessageInput({
             const absoluteIndex = startIndex + relativeIndex;
             const isSelected = absoluteIndex === selectedIndex;
             return (
-              <Box key={cmd.name} backgroundColor={isSelected ? cliColors.selection : undefined} paddingX={isSelected ? 1 : 0}>
+              <Box key={cmd.name} backgroundColor={isSelected ? cliColors.selection : undefined} paddingX={1}>
                 <Box width={22}>
                   <Text color={isSelected ? cliColors.onAccent : cliColors.muted} bold={isSelected}>
-                    {isSelected ? '› ' : '  '}
+                    {selectionMarker(isSelected)}
                     {cmd.name}
                   </Text>
                 </Box>

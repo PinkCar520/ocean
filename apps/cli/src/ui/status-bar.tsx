@@ -1,3 +1,4 @@
+import { OCEAN_ICON } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
 import React from 'react';
 import { Box, Text } from 'ink';
@@ -7,11 +8,6 @@ import type { LoadedSkill } from '../types.js';
 
 const { version: CLI_VERSION } = createRequire(import.meta.url)('../../package.json') as { version: string };
 
-const OCEAN_ICON = [
-  "   ░▄████▄░",
-  "  ▓██▓██▓██▓",
-  "   ▀██  ██▀"
-].join('\n');
 
 /** Collapse the home directory to `~` for display. */
 function displayWorkspace(workspace: string): string {
@@ -31,11 +27,7 @@ interface StatusBarProps {
 }
 
 export function StatusBar({ userId, displayName, workspace, model, skills, permissionMode }: StatusBarProps) {
-  const providerColor = model.includes('qwen') || model.includes('deepseek')
-    ? cliColors.provider
-    : model.includes('Gemma')
-      ? cliColors.info
-      : cliColors.info;
+  const providerColor = /qwen|deepseek/i.test(model) ? cliColors.provider : cliColors.info;
 
   return (
     <Box flexDirection="column" paddingTop={1} paddingBottom={1}>

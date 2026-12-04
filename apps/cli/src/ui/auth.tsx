@@ -1,3 +1,4 @@
+import { cliHints } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
 import React, { useState, useCallback } from 'react';
 import { render, Box, Text, useInput, useApp } from 'ink';
@@ -72,7 +73,7 @@ export function AuthUI({ onSelect }: AuthAppProps) {
       ))}
 
       <Box marginTop={1}>
-        <Text dimColor italic>Use arrow keys to select, Enter to confirm</Text>
+        <Text dimColor italic>{cliHints.auth}</Text>
       </Box>
     </Box>
   );
