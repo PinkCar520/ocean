@@ -1154,6 +1154,79 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 13000);
 
+ it('commits the Gateway final reply with the original Run before acknowledging duplicate model delivery', async () => {
+  const session = await db.session.create({ data: { userId, spaceId, channel: 'web', title: 'Final reply fixture' } });
+  const before = providerContract.requests.length;
+  const gate = await pool.connect();
+  let locked = false;
+  const waitUntil = async <T>(read: () => Promise<T | undefined | null>, missing: string): Promise<T> => {
+   const deadline = Date.now() + 4500;
+   do {
+    const value = await read();
+    if (value != null) return value;
+    await new Promise(resolve => setTimeout(resolve, 25));
+   } while (Date.now() < deadline);
+   throw new Error(missing);
+  };
+  const pendingChat = request(app.getHttpServer()).post('/api/chat').auth(auth(), { type: 'bearer' })
+   .send({ modelId: providerModelId, sessionId: session.id, stream: true, maxTurns: 1, toolNames: [],
+    messages: [{ role: 'user', content: 'Gateway final reply commit fixture' }] })
+   .timeout({ deadline: 15000 }).then(response => response);
+  void pendingChat.catch(() => {});
+  try {
+   const run = await waitUntil(() => db.agentRun.findFirst({
+    where: { userId, metadata: { path: ['sessionId'], equals: session.id } },
+   }), 'Chat did not create the durable Run');
+   const runtime = new PrismaRuntimeEventStore(db);
+   const reply = () => db.message.findMany({ where: { sessionId: session.id, role: 'assistant' } });
+   const verified = async () => (await runtime.read(run.id)).filter(event =>
+    event.type === 'run.transitioned' && event.to === 'completed');
+   await gate.query('BEGIN');
+   locked = true;
+   const { rows: [{ pid }] } = await gate.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+   await gate.query('SELECT id FROM sessions WHERE id = $1 FOR UPDATE', [session.id]);
+   worker.start();
+   await waitUntil(async () => (await pool.query<{ pid: number }>(
+    'SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND query ILIKE $2',
+    [pid, '%FROM sessions WHERE id%FOR UPDATE%'],
+   )).rows[0], 'Worker did not reach the final reply transaction');
+   expect(providerContract.requests.slice(before)).toHaveLength(1);
+   expect(await reply()).toHaveLength(0);
+   expect(await verified()).toHaveLength(0);
+   expect(await db.runStep.count({ where: { runId: run.id, kind: 'model_call', status: 'succeeded' } })).toBe(0);
+   expect((await db.agentRun.findUniqueOrThrow({ where: { id: run.id } })).status).toBe('running');
+   await gate.query('COMMIT');
+   locked = false;
+
+   const response = await pendingChat;
+   expect(response.status).toBe(200);
+   expect(response.text).toContain('OCEAN_PROVIDER_OK');
+   await waitFor(run.id, 'succeeded');
+   const [saved] = await reply();
+   const { chatUserMessageId } = run.metadata as { chatUserMessageId: string };
+   expect(typeof chatUserMessageId).toBe('string');
+   expect(saved).toMatchObject({ parentId: chatUserMessageId, content: 'OCEAN_PROVIDER_OK',
+    parts: [{ type: 'text', text: 'OCEAN_PROVIDER_OK', completedRunId: run.id }] });
+   await db.$transaction(tx => new OutboxService(db).enqueueRunRequested(tx, { version: 1, runId: run.id, userId }));
+   const lastDelivery = await db.outboxEvent.findFirstOrThrow({
+    where: { aggregateId: run.id, topic: 'run.requested' }, orderBy: { createdAt: 'desc' },
+   });
+   await waitUntil(async () => {
+    const row = await db.outboxEvent.findUniqueOrThrow({ where: { id: lastDelivery.id } });
+    return row.status === 'processed' ? row : undefined;
+   }, 'Worker did not acknowledge the duplicate delivery');
+   expect((await reply()).map(row => row.id)).toEqual([saved.id]);
+   expect(await verified()).toHaveLength(1);
+   expect(await db.runStep.count({ where: { runId: run.id, kind: 'model_call', status: 'succeeded' } })).toBe(1);
+   expect(providerContract.requests.slice(before)).toHaveLength(1);
+  } finally {
+   if (locked) await gate.query('ROLLBACK');
+   gate.release();
+   await Promise.allSettled([pendingChat]);
+   worker.stop();
+  }
+ }, 25000);
+
  it('serializes HTTP retry behind an in-flight terminal model acknowledgment', async () => {
   const created = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'Terminal ack and retry fixture', metadata: { toolNames: [] } }).expect(201);

@@ -349,3 +349,11 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 CLI 在现有 SessionStore 原子写入中同时保存已验证最终文本与绑定原 Run 的回执；核验持有的会话、Run 和前置 transcript 内容。恢复先对照回执摘要、消息位置、Runtime revision、已存验证依据和工具 journal，再补记 Runtime 的完成事件，不重新调用模型或派发工具。没有回执、却疑似已有最终文本的旧未终态记录不猜测，报需人工恢复；旧已终态会话仍可正常继续新一轮。显式无新 prompt 的重试可再次读取新格式的同一最终回复，不改变 Run 或轮次。
 
 [回归](../../../apps/cli/src/llm/core-text-completion-recovery.integration.spec.ts)覆盖文本/Stop 反馈未落盘、提交后报错、验证/终态事件写入失败、二次恢复、旧记录与摘要/Run 不匹配，以及已结算的工具不重放。不保证先前已经流式展示的文本只会显示一次，也不承诺掉电耐久或遗留锁自动清理；Gateway 原有持久路径不变，Phase 0 与能力账本仍按独立验收处理。
+
+### 11.27 A01 Gateway 最终回复的提交边界
+
+[真实 PostgreSQL / Worker 回归](../../../apps/gateway/test/worker.postgres.e2e-spec.ts)从 Chat 创建原 Run，在 Worker 提交最终回复时持有 Session 行锁。另一连接在锁释放前看不到已完成的模型步骤、Core 完成事件或助手消息；提交后将重复模型投递交给同一 Worker，核对原 Run 只有一个完成事件、一条最终回复、一次 provider 请求。此回归不改变 Gateway 生产逻辑，也不把模型已流出的文本视为已提交。它不覆盖断电、数据库故障恢复或 Stop hook 副作用。
+
+独立源码复审以 `1a511e726033b884bd95594d55913fa927d33ab5` 为准。CLI 恢复只读复核工具 journal，验证与终态补写均受已核对的 Runtime revision 约束，原先两项阻断解除；此结论仅关闭「已验证最终回复的同 Run 恢复」子项，不是整个 A01 或 Phase 0。该提交的 [Quality #1150](https://github.com/PinkCar520/ocean/actions/runs/47356921296) 与 [双平台原生终端 #50](https://github.com/PinkCar520/ocean/actions/runs/47356921797) 均已通过。
+
+Gateway 源码复审确认成功模型步骤、Core 完成和会话回复为同一受所有权保护的事务。原提交只测试取消终态的旧投递，上述新增回归补成功终态；完整 A01 仍需对已持久化的非最终 Stop feedback 与计轮事件之间的恢复边界验收。B06/D01 旧会话、权限持续有效性和兼容迁移仍需独立验收，能力账本不升档。
