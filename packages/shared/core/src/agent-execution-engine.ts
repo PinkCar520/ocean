@@ -1,6 +1,6 @@
 import { AgentRuntime } from './agent-runtime.js';
 import { skillScopesAllowTool, skillRequiresToolApproval, skillPermissionContextDigest, skillCommandRulesMatch } from './skills-runtime.js';
-import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor } from './tool-runtime.js';
+import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor, type SkillActivationApproval } from './tool-runtime.js';
 import { countInlineModelTurns, hasModelTurnBudget, type RuntimeEventStore, type RuntimeHost, type RuntimeSnapshot, type ToolInvocation } from './runtime-contract.js';
 import { createHash } from 'node:crypto';
 
@@ -477,12 +477,13 @@ export class AgentExecutionEngine<Message> {
       // Include identity, source, revision and policy from durable activation events.
       return skillPermissionContextDigest(runId, activations.map(event => [
         event.skillId, event.source, event.skillRevision ?? null,
-        event.allowedTools ?? null, event.requiresApproval ?? null, event.commandPolicyVersion ?? null,
+        event.allowedTools ?? null, event.requiresApproval ?? null, event.commandPolicyVersion ?? null, event.commandAuthorizationSource ?? null,
       ]));
     };
     // Separate legacy restrictions from authorized command-source allow rules.
     // A persisted authorization is valid only while the original live Host
     // policy version and explicit activation rule remain in force.
+    const interactiveActivations = new Map<string, SkillActivationApproval>();
     const skillPermissionScopes = async (snapshot: RuntimeSnapshot) => {
       const restrictions: (readonly string[] | null)[] = [];
       const command: (readonly string[] | null)[] = [];
@@ -491,8 +492,10 @@ export class AgentExecutionEngine<Message> {
         if (version === undefined) {
           restrictions.push(scope);
         } else {
-          if (!baseAuthorization.skillCommandPolicyVersion ||
-              await baseAuthorization.skillCommandPolicyVersion(id) !== version)
+          const current = snapshot.skillInteractiveCommandApprovals?.[id]
+            ? await baseAuthorization.skillInteractivePolicyVersion?.(id)
+            : await baseAuthorization.skillCommandPolicyVersion?.(id);
+          if (current !== version)
             throw new Error('Skill command authorization changed; start a new Run.');
           command.push(scope);
         }
@@ -542,9 +545,20 @@ export class AgentExecutionEngine<Message> {
       approve: baseAuthorization.approve
         ? async context => {
           const key = await commandGrantKey(context);
+          const requested = context.toolName === 'activate_skill' && context.input && typeof context.input === 'object'
+            ? (context.input as { skill_name?: unknown }).skill_name : undefined;
+          const activation = typeof requested === 'string' ? await baseAuthorization.describeSkillActivation?.(requested) : undefined;
           const verdict = await baseAuthorization.approve!({
             ...context, skillApprovalContext: await skillApprovalContext(), commandGrantEligible: !!key,
+            skillActivationApproval: activation,
           });
+          if (verdict && typeof verdict === 'object' && verdict.kind === 'skill_activation_allow') {
+            if (!activation || activation.skillId !== requested ||
+                await baseAuthorization.skillInteractivePolicyVersion?.(activation.skillId) !== activation.policyVersion ||
+                JSON.stringify(await baseAuthorization.describeSkillActivation?.(activation.skillId)) !== JSON.stringify(activation)) return false;
+            interactiveActivations.set(context.invocationId, activation);
+            return true;
+          }
           if (verdict && typeof verdict === 'object' && verdict.kind === 'command_allow') {
             // Never persist or broaden the grant. Recheck identity, exact
             // parameters and Host policy before accepting the approval.
@@ -714,6 +728,12 @@ export class AgentExecutionEngine<Message> {
           }
           try { ports.onToolResult?.(call.name, result); } catch { /* telemetry cannot affect execution */ }
           const activated = denied ? undefined : ports.activatedSkill?.(call.name, result);
+          const interactive = interactiveActivations.get(call.id);
+          interactiveActivations.delete(call.id);
+          if (interactive && (!activated || activated.id !== interactive.skillId || activated.revision !== interactive.revision ||
+              JSON.stringify(activated.allowedTools) !== JSON.stringify(interactive.allowedTools) ||
+              await baseAuthorization.skillInteractivePolicyVersion?.(interactive.skillId) !== interactive.policyVersion))
+            throw new Error('Skill activation changed after approval; start a new Run.');
           const toolDecision: AgentModelDecision = {
             kind: 'tools', calls: [call],
             text: callIndex === 0 ? decision.text : undefined,
@@ -737,7 +757,8 @@ export class AgentExecutionEngine<Message> {
             const authorized = activated.id === requestedSkill && activated.revision && commandVersion &&
               await baseAuthorization.skillCommandPolicyVersion?.(activated.id) === commandVersion
               ? commandVersion : undefined;
-            await runtime.activateSkill(runId, activated.id, activated.source, activated.allowedTools, activated.revision, activated.requiresApproval, authorized);
+            await runtime.activateSkill(runId, activated.id, activated.source, activated.allowedTools, activated.revision, activated.requiresApproval,
+              interactive?.policyVersion ?? authorized, interactive ? 'interactive' : undefined);
           }
         }
       } catch (error) {

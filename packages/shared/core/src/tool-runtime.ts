@@ -6,6 +6,12 @@ export interface ToolDescriptor<Input = unknown> {
   host: ToolInvocation['host'];
   validate(input: unknown): Input | Promise<Input>;
 }
+export interface SkillActivationApproval {
+  skillId: string;
+  revision: string;
+  allowedTools: readonly string[];
+  policyVersion: string;
+}
 export interface ToolPolicyContext {
   runId: string;
   invocationId: string;
@@ -15,17 +21,21 @@ export interface ToolPolicyContext {
   skillApprovalContext?: string;
   /** Host-certified eligibility for exact, Run-local command grants. */
   commandGrantEligible?: boolean;
+  /** Host-derived consent target, not part of model input. */
+  skillActivationApproval?: SkillActivationApproval;
 }
 export interface ToolAuthorization {
   /** Explicit allow only. No implicit approval or skill-provided privilege elevation. */
   evaluate(context: ToolPolicyContext): Promise<'allow' | 'deny' | 'ask'>;
-  approve?(context: ToolPolicyContext): Promise<boolean | { readonly kind: 'explicit_denial' } | { readonly kind: 'command_allow' }>;
+  approve?(context: ToolPolicyContext): Promise<boolean | { readonly kind: 'explicit_denial' } | { readonly kind: 'command_allow' } | { readonly kind: 'skill_activation_allow' }>;
   /** Only default approval gates may be satisfied by a previously confirmed command grant. */
   canReuseCommandGrant?(context: ToolPolicyContext): Promise<boolean>;
   /** Host matches authorized rules against real execution arguments and root. */
   matchesSkillCommand?(context: ToolPolicyContext, scopes: readonly (readonly string[] | null)[]): Promise<boolean>;
   /** Current explicit activation authorization, never inferred from Skill data. */
   skillCommandPolicyVersion?(skillId: string): Promise<string | undefined>;
+  skillInteractivePolicyVersion?(skillId: string): Promise<string | undefined>;
+  describeSkillActivation?(skillId: string): Promise<SkillActivationApproval | undefined>;
   /** Required for callers that need to pin approvals to a mutable policy source. */
   policyVersion?(): Promise<string>;
 }

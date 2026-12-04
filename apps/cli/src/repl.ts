@@ -632,6 +632,7 @@ async function runSingleQuery(
             workspace: options.workspace,
             policyVersion: approvalPolicy.getPolicyVersion(),
             skillApprovalContext: context.skillApprovalContext,
+            skillActivationApproval: context.skillActivationApproval,
             signal,
           });
           if (decision.kind === 'rejected' && decision.interrupt) {
@@ -645,6 +646,7 @@ async function runSingleQuery(
           if (decision.persistUpdates) await decision.persistUpdates();
           // Updated inputs require validation and a new approval; never reuse
           // a verdict for mutated parameters or an interrupted turn.
+          if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
           return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
         } : undefined,
         tools,
@@ -925,9 +927,11 @@ async function runReadlineRepl(options: ReplOptions) {
                 workspace: options.workspace,
                 policyVersion: approvalPolicy.getPolicyVersion(),
                 skillApprovalContext: context.skillApprovalContext,
+            skillActivationApproval: context.skillActivationApproval,
               });
               if (decision.persistUpdates) await decision.persistUpdates();
-              return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
+              if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
+          return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
             } : undefined,
             tools,
           );

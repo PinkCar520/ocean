@@ -1,4 +1,4 @@
-import type { ToolAuthorization } from '@ocean/core';
+import type { ToolAuthorization, SkillActivationApproval } from '@ocean/core';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 
 export interface CliToolGate {
@@ -8,6 +8,8 @@ export interface CliToolGate {
   commandRulesMatch?: (input: unknown, scopes: readonly (readonly string[] | null)[]) => boolean | Promise<boolean>;
   permissionServer?: string;
   skillCommandPolicyVersion?: (skillId: string) => string | undefined;
+  skillInteractivePolicyVersion?: (skillId: string) => string | undefined;
+  describeSkillActivation?: (skillId: string) => SkillActivationApproval | undefined;
 }
 
 /** Bridge existing layered CLI permissions and tool-specific safety guards.
@@ -54,6 +56,14 @@ export function createCliToolAuthorization(
     skillCommandPolicyVersion: async skillId => {
       const version = policy.skillCommandPolicyVersion(skillId);
       return version && tools.activate_skill?.skillCommandPolicyVersion?.(skillId) === version ? version : undefined;
+    },
+    skillInteractivePolicyVersion: async skillId => {
+      const version = policy.skillInteractivePolicyVersion(skillId);
+      return version && tools.activate_skill?.skillInteractivePolicyVersion?.(skillId) === version ? version : undefined;
+    },
+    describeSkillActivation: async skillId => {
+      const target = tools.activate_skill?.describeSkillActivation?.(skillId);
+      return target && policy.skillInteractivePolicyVersion(skillId) === target.policyVersion ? target : undefined;
     },
     policyVersion: async () => policy.getPolicyVersion(),
     approve,

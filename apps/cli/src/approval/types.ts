@@ -1,3 +1,4 @@
+import type { SkillActivationApproval } from '@ocean/core';
 import type { PermissionHookOutcome } from '@ocean/core/permission-policy';
 
 /**
@@ -29,6 +30,7 @@ export interface ApprovalRequest {
   /** Scoped approval must not create or reuse a generic Session grant. */
   skillApprovalContext?: string;
   commandGrantEligible?: boolean;
+  skillActivationApproval?: SkillActivationApproval;
   signal?: AbortSignal;
   /** Deadline in ms from request creation; defaults to a sane per-mode value. */
   timeoutMs?: number;
@@ -37,7 +39,7 @@ export interface ApprovalRequest {
 export interface ApprovalDecision {
   kind: ApprovalDecisionKind;
   /** once = only this call; session = grant the exact args for the session. */
-  scope?: 'once' | 'session' | 'command';
+  scope?: 'once' | 'session' | 'command' | 'skill';
   reason?: string;
   updatedInput?: Record<string, unknown>;
   updatedPermissions?: readonly unknown[];

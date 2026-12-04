@@ -207,9 +207,11 @@ export function InkApp(props: InkAppProps) {
               policyVersion: props.getPolicyVersion(),
               skillApprovalContext: context.skillApprovalContext,
               commandGrantEligible: context.commandGrantEligible,
+              skillActivationApproval: context.skillActivationApproval,
               signal: abortController.signal,
             });
             if (decision.persistUpdates) await decision.persistUpdates();
+            if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
             if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'command') return { kind: 'command_allow' as const };
             return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
           },

@@ -28,7 +28,10 @@ function summarizeArgs(args: Record<string, unknown>): string {
 
 export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
   const [selected, setSelected] = useState(0);
-  const options = pending.request.skillApprovalContext
+  const options = pending.request.skillActivationApproval
+    ? [{ label: 'Activate and allow declared tools in this Run', decision: { kind: 'approved', scope: 'skill' } as ApprovalDecision },
+      { label: 'Activate without automatic permissions', decision: { kind: 'approved', scope: 'once' } as ApprovalDecision }, OPTIONS[2]]
+    : pending.request.skillApprovalContext
     ? pending.request.commandGrantEligible
       ? [OPTIONS[0], { label: 'Allow identical calls in this Skill run', decision: { kind: 'approved', scope: 'command' } as ApprovalDecision }, OPTIONS[2]]
       : OPTIONS.filter(option => option.decision.scope !== 'session')
@@ -82,6 +85,11 @@ export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
         <Text dimColor>Arguments:</Text>
         <Text>{summarizeArgs(request.args)}</Text>
       </Box>
+      {request.skillActivationApproval && <Box flexDirection="column">
+        <Text dimColor>Requested Skill command rules:</Text>
+        {request.skillActivationApproval.allowedTools.map((rule, index) => <Text key={index}>{JSON.stringify(rule)}</Text>)}
+        <Text dimColor>Revision: {request.skillActivationApproval.revision}</Text>
+      </Box>}
       <Box marginTop={1}>
         <Text dimColor>{cliHints.approval}</Text>
       </Box>

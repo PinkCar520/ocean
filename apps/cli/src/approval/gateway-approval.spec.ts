@@ -75,6 +75,21 @@ describe('Gateway CLI approval binding', () => {
     expect(versions[0]).not.toBe(versions[1]);
   });
 
+  it('requests a scoped Skill activation approval with its frozen revision and command list', async () => {
+    const bodies: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      expect(String(url)).not.toContain('/lookup');
+      if (init?.body) bodies.push(JSON.parse(init.body));
+      return new Response(init?.method === 'POST' ? '{"id":"activation"}' : '{"status":"approved"}');
+    }));
+    const handler = createGatewayApprovalHandler({ gatewayUrl: 'http://gateway.test', apiKey: 'key', sessionId: 's', pollIntervalMs: 0, policyVersion: () => 'v1' });
+    const target = { skillId: 'review', revision: 'a'.repeat(64), allowedTools: ['Bash(git diff:*)'], policyVersion: 'v1' };
+    expect(await handler('activate_skill', { skill_name: 'review' }, { toolCallId: 'activation', skillActivationApproval: target }))
+      .toEqual({ kind: 'approved', scope: 'skill' });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ args: { skill_name: 'review', skillActivationApproval: target }, policyVersion: expect.stringMatching(/^skill-cli-v1:/) });
+  });
+
   it('pins the policy fingerprint and refuses approval after local policy changes', async () => {
     let version = 'policy-v1';
     const bodies: any[] = [];

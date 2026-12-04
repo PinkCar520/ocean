@@ -460,6 +460,41 @@ describe('Skill scopes constrain shared ToolRuntime authorization', () => {
   expect(calls()).toBe(3);
   expect((await events.snapshot('auto-command')).skillCommandPolicyVersions?.review).toBe('v1');
  });
+ it('binds an interactive activation to its exact revision before granting command rules', async () => {
+  for (const changed of [false, true]) {
+   const { engine, events, calls } = fixture([
+    { kind: 'tools', calls: [{ id: 'skill', name: 'activate_skill', input: { skill_name: 'review' } }] },
+    { kind: 'tools', calls: [{ id: 'first', name: 'shell', input: { path: 'a' } }] },
+    { kind: 'tools', calls: [{ id: 'second', name: 'shell', input: { path: 'b' } }] },
+    { kind: 'complete', text: 'done' },
+   ]);
+   const ports = (engine as any).ports as AgentExecutionPorts<Message>;
+   const target = { skillId: 'review', revision: 'a'.repeat(64), allowedTools: ['shell'], policyVersion: 'v1' };
+   ports.resolveTool = name => ({ name, host: 'local', validate: x => x });
+   ports.activatedSkill = name => name === 'activate_skill' ? {
+    id: 'review', source: 'project', revision: changed ? 'b'.repeat(64) : target.revision, allowedTools: ['shell'],
+   } : undefined;
+   ports.authorization = {
+    evaluate: async () => 'ask', policyVersion: async () => 'v1',
+    skillInteractivePolicyVersion: async () => 'v1',
+    describeSkillActivation: async () => target,
+    canReuseCommandGrant: async () => true,
+    approve: async context => {
+     expect(context.skillActivationApproval).toEqual(target);
+     return { kind: 'skill_activation_allow' };
+    },
+   };
+   if (changed) {
+    await expect(engine.run('session', 'interactive-command')).rejects.toThrow('Skill activation changed after approval');
+    expect(calls()).toBe(1);
+    expect((await events.snapshot('interactive-command')).activeSkills).toEqual([]);
+   } else {
+    await engine.run('session', 'interactive-command');
+    expect(calls()).toBe(3);
+    expect((await events.snapshot('interactive-command')).skillInteractiveCommandApprovals?.review).toBe(true);
+   }
+  }
+ });
  it('never elevates host permission even when an activated skill lists a tool', async () => {
   const { engine, calls } = fixture([
    { kind: 'tools', calls: [{ id: 'denied', name: 'shell', input: {} }] },

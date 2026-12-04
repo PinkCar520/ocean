@@ -10,6 +10,7 @@ import type { McpClientManager } from '../mcp/client.js';
 import { createBashTool, createFileReadTool, createFileWriteTool, createFileEditTool, createFilePatchTool, createGrepTool, createGlobTool } from './core-tools.js';
 import type { LoadedSkill, ToolContext } from '../types.js';
 import { createSkillActivationTool } from './skill-tool.js';
+import { skillRevision } from '../skills/skill-revision.js';
 import { createGitAgentTool } from './local/git-agent.js';
 import { createTaskPlanTool, type PlanStorage } from './task-plan.js';
 import { createPowerShellTool } from './powershell.js';
@@ -79,6 +80,7 @@ export async function toAgentToolSet(
   };
 
   const taskPlan = localToolSet.task_plan;
+  const skillHasRules = (input: any) => !!skills.find(skill => skill.manifest.name === input?.skill_name)?.manifest['allowed-tools']?.length;
   const tools = Object.fromEntries(
     Object.entries(localToolSet).map(([name, definition]) => {
       const localTool = definition as any;
@@ -86,11 +88,20 @@ export async function toAgentToolSet(
         description: localTool.description,
         inputSchema: localTool.inputSchema,
         ...(localTool.toModelOutput ? { toModelOutput: localTool.toModelOutput } : {}),
-        requiresApproval: (input: any) => (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) || permissionPolicy.requiresApproval(name, input, {
+        requiresApproval: (input: any) => (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) ||
+          (name === 'activate_skill' && skillHasRules(input) && !permissionPolicy.skillCommandPolicyVersion(input.skill_name)) || permissionPolicy.requiresApproval(name, input, {
           alwaysAskInBypass: name === 'powershell',
         }),
         ...(name === 'activate_skill' ? {
           skillCommandPolicyVersion: (skillId: string) => permissionPolicy.skillCommandPolicyVersion(skillId),
+          skillInteractivePolicyVersion: (skillId: string) => permissionPolicy.skillInteractivePolicyVersion(skillId),
+          describeSkillActivation: (skillId: string) => {
+            const policyVersion = permissionPolicy.skillInteractivePolicyVersion(skillId);
+            const skill = skills.find(item => item.manifest.name === skillId);
+            const allowedTools = skill?.manifest['allowed-tools'];
+            if (!policyVersion || !skill || !allowedTools?.length) return undefined;
+            return { skillId, revision: skillRevision(skill, skill.content), allowedTools: [...allowedTools], policyVersion };
+          },
         } : {}),
         // Command permissions are checked against the same resolved execution
         // context as the tool. Protected configuration stays interactive.
@@ -121,6 +132,8 @@ export async function toAgentToolSet(
           },
         } : {}),
         beforeApproval: async (input: any) => {
+          if (name === 'activate_skill' && skillHasRules(input) && permissionPolicy.getMode() === 'dontAsk' && !permissionPolicy.skillCommandPolicyVersion(input.skill_name))
+            return 'dontAsk mode blocks Skill activation without an explicit allow rule.';
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.`;
           }

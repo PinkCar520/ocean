@@ -22,7 +22,7 @@ export type RuntimeEvent = (
   | { type: 'tool.settled'; runId: string; at: string; invocationId: string; outcome: 'succeeded' | 'failed' | 'unknown'; result?: unknown }
   | { type: 'tool.reconciled'; runId: string; at: string; invocationId: string; outcome: 'succeeded' | 'failed'; result?: unknown }
   | { type: 'run.completion_verified'; runId: string; at: string; checks: readonly string[] }
-  | { type: 'skill.activated'; runId: string; at: string; skillId: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; skillRevision?: string; requiresApproval?: readonly string[]; commandPolicyVersion?: string }
+  | { type: 'skill.activated'; runId: string; at: string; skillId: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; skillRevision?: string; requiresApproval?: readonly string[]; commandPolicyVersion?: string; commandAuthorizationSource?: 'interactive' }
   | { type: 'tool.rejected'; runId: string; at: string; invocationId: string; toolName: string; reason: 'policy' | 'approval' | 'input'; transcriptRecorded?: true }
 ) & { schemaVersion?: 1 };
 export interface ToolInvocation {
@@ -58,6 +58,7 @@ export interface RuntimeSnapshot {
   skillApprovalTools?: Readonly<Record<string, readonly string[]>>;
   /** Explicit Host activation authorization; absent for historical activations. */
   skillCommandPolicyVersions?: Readonly<Record<string, string>>;
+  skillInteractiveCommandApprovals?: Readonly<Record<string, true>>;
 }
 export interface RuntimeEventStore {
   append(runId: string, expectedRevision: number, events: readonly RuntimeEvent[]): Promise<number>;
@@ -102,6 +103,7 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
   const skillRevisions = new Map<string, string>();
   const skillSources = new Map<string, string>();
   const skillCommandPolicyVersions: Record<string, string> = Object.create(null);
+  const skillInteractiveCommandApprovals: Record<string, true> = Object.create(null);
   const skillApprovalTools: Record<string, readonly string[]> = Object.create(null);
   for (const event of events) {
     if (event.runId !== runId) throw new Error('Runtime event belongs to another run');
@@ -184,9 +186,13 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
       const priorCommand = skillCommandPolicyVersions[event.skillId];
       if (event.commandPolicyVersion !== undefined && (!event.skillRevision || typeof event.commandPolicyVersion !== 'string' || !event.commandPolicyVersion || event.commandPolicyVersion.length > 256))
         throw new Error('Invalid Skill command authorization');
-      if (priorCommand !== undefined && event.commandPolicyVersion !== priorCommand)
+      if (event.commandAuthorizationSource !== undefined && (event.commandAuthorizationSource !== 'interactive' || !event.commandPolicyVersion))
+        throw new Error('Invalid Skill interactive command authorization');
+      if (priorCommand !== undefined && (event.commandPolicyVersion !== priorCommand ||
+          !!skillInteractiveCommandApprovals[event.skillId] !== (event.commandAuthorizationSource === 'interactive')))
         throw new Error('Skill command authorization cannot change within a Run');
       if (event.commandPolicyVersion !== undefined) skillCommandPolicyVersions[event.skillId] = event.commandPolicyVersion;
+      if (event.commandAuthorizationSource === 'interactive') skillInteractiveCommandApprovals[event.skillId] = true;
       if (event.skillRevision !== undefined && !/^[a-f0-9]{64}$/.test(event.skillRevision))
         throw new Error('Invalid Skill revision');
       if (priorRevision !== undefined && event.skillRevision !== priorRevision)
@@ -230,7 +236,8 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
     ...(canRetryCancellation() ? { retryableAfterReconciliation: true as const } : {}),
     activeSkills: [...activeSkills], skillToolConstraints,
     ...(Object.keys(skillApprovalTools).length ? { skillApprovalTools } : {}),
-    ...(Object.keys(skillCommandPolicyVersions).length ? { skillCommandPolicyVersions } : {}) };
+    ...(Object.keys(skillCommandPolicyVersions).length ? { skillCommandPolicyVersions } : {}),
+    ...(Object.keys(skillInteractiveCommandApprovals).length ? { skillInteractiveCommandApprovals } : {}) };
 }
 
 /** Count accepted inline model decisions from validated Runtime history. A

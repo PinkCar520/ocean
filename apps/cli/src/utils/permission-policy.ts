@@ -91,6 +91,14 @@ export class PermissionPolicy {
     return decision.action === 'allow' && decision.source === 'rule' ? decision.policyVersion : undefined;
   }
 
+  /** A human may authorize a Skill only in a mode permitting interactive grants. */
+  skillInteractivePolicyVersion(skillId: string): string | undefined {
+    const policy = this.load(true);
+    if (policy.invalid || policy.settings.allowManagedPermissionRulesOnly || ['plan', 'dontAsk'].includes(policy.settings.mode ?? 'default')) return undefined;
+    const decision = evaluatePermissionDecision('activate_skill', policy.settings, policy.rules, { skill_name: skillId }, undefined, { policyVersion: policy.policyVersion });
+    return decision.action === 'deny' ? undefined : decision.policyVersion;
+  }
+
   /** Command grants may satisfy only a default ask under a live, unmanaged policy. */
   allowsCommandGrant(toolName: string, args?: Record<string, unknown>, mcpServer?: string): boolean {
     const policy = this.load(true);

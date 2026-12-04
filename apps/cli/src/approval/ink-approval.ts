@@ -79,7 +79,7 @@ export class InkApprovalCoordinator {
       try { valid = this.validateRequest(pending.request); } catch { /* fail closed */ }
       if (!valid) return this.finish(id, { kind: 'policy_changed', reason: 'Session or policy changed during approval.' });
     }
-    if (decision.kind === 'approved' && decision.scope === 'session' && !pending.request.skillApprovalContext) {
+    if (decision.kind === 'approved' && decision.scope === 'session' && !pending.request.skillApprovalContext && !pending.request.skillActivationApproval) {
       try {
         this.grantSession?.(pending.request.toolName, pending.request.args, pending.request);
       } catch {
@@ -88,8 +88,9 @@ export class InkApprovalCoordinator {
       }
     }
     const scope = decision.kind === 'approved'
-      ? decision.scope === 'command' && pending.request.skillApprovalContext && pending.request.commandGrantEligible
-        ? 'command' : 'once'
+      ? decision.scope === 'skill' && pending.request.toolName === 'activate_skill' && pending.request.skillActivationApproval
+        ? 'skill' : decision.scope === 'command' && pending.request.skillApprovalContext && pending.request.commandGrantEligible
+          ? 'command' : 'once'
       : decision.scope;
     return this.finish(id, { ...decision, scope });
   }

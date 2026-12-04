@@ -172,7 +172,7 @@ export type { RuntimeIdentity, RuntimeState, RuntimeEvent, RuntimeSnapshot, Runt
 export { MemoryRuntimeEventStore } from './runtime-memory-store.js';
 export { AgentRuntime } from './agent-runtime.js';
 export { ToolRuntime, normalizeToolOutput } from './tool-runtime.js';
-export type { ToolDescriptor, ToolAuthorization, ToolPolicyContext } from './tool-runtime.js';
+export type { ToolDescriptor, ToolAuthorization, ToolPolicyContext, SkillActivationApproval } from './tool-runtime.js';
 export { assembleContext, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from './context-engine.js';
 export type { ContextLayers, ContextBudgetEvidence } from './context-engine.js';
 export { resolveSkills, skillAllowedTools, skillScopesAllowTool, skillRequiresToolApproval, skillRevisionDigest, skillPermissionContextDigest, skillApprovalPolicyVersion, skillActivationAuthorizesCommand, skillCommandAllows, parseSkillCommandRules, skillCommandRulesMatch } from './skills-runtime.js';

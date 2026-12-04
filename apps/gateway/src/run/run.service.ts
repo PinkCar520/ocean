@@ -1083,6 +1083,8 @@ export class RunService {
       await this.decideApproval(approval.runId, approvalId, userId, decision, scope);
       return this.getExternalApproval(approvalId, userId);
     }
+    if (scope === 'session' && approval.policyVersion?.startsWith('skill-cli-v1:'))
+      throw new BadRequestException('Skill-scoped approvals cannot create a session grant.');
     if (scope === 'session' && !approval.sessionId) {
       throw new BadRequestException('Session approval requires a session-scoped request');
     }

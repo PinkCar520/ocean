@@ -65,6 +65,19 @@ describe('InkApprovalCoordinator', () => {
     expect(grant).not.toHaveBeenCalled();
   });
 
+  it('allows Skill activation scope only with a Host-provided revision and never writes a generic session grant', async () => {
+    const grant = vi.fn();
+    const coord = new InkApprovalCoordinator({ grantSession: grant });
+    const target = { skillId: 'review', revision: 'a'.repeat(64), allowedTools: ['Bash(git diff:*)'], policyVersion: 'v1' };
+    const pending = coord.request(makeRequest({ toolName: 'activate_skill', skillActivationApproval: target }));
+    coord.decide('call-1', { kind: 'approved', scope: 'skill' });
+    expect(await pending).toMatchObject({ kind: 'approved', scope: 'skill' });
+    const ordinary = coord.request(makeRequest({ toolName: 'activate_skill' }));
+    coord.decide('call-1', { kind: 'approved', scope: 'skill' });
+    expect(await ordinary).toMatchObject({ kind: 'approved', scope: 'once' });
+    expect(grant).not.toHaveBeenCalled();
+  });
+
   it('resolves with rejected on Deny', async () => {
     const coord = new InkApprovalCoordinator();
     const p = coord.request(makeRequest());
