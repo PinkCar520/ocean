@@ -62,6 +62,7 @@ import { ToolExecutor } from '../src/worker/tool-executor';
 import { WorkerService } from '../src/worker/worker.service';
 import { ToolOutcomeReconciler, type ToolOutcomeQueryAdapter } from '../src/worker/tool-outcome-reconciler';
 import { ConfigService } from '@nestjs/config';
+import { ModelRegistry } from '../src/runtime/model.registry';
 import { AiSdkModelGateway } from '../src/ai/ai-sdk-model-gateway';
 import { startProviderContract } from './fixtures/provider-contract';
 import { SimModelGateway } from '../src/ai/sim-model-gateway';
@@ -148,10 +149,14 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }, outbox, registry, metrics, hooks, core);
   worker = new WorkerService(runRunner,
    new ToolExecutor(db, registry, outbox, metrics, new AuditService(db), new PermissionService(policyHome), hooks, subagents, service, core), outbox, db, subagents);
+  const catalogConfig = new ConfigService();
+  const configuredModels: Record<string, string> = { LOCAL_MODEL: providerModelId, OPENAI_MODEL: 'catalog-fixture-model' };
+  jest.spyOn(catalogConfig, 'get').mockImplementation(key => configuredModels[String(key)]);
+  const modelRegistry = new ModelRegistry(catalogConfig);
   const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
    { provide: ChatService, useValue: new ChatService(new ConfigService({ CHAT_USE_RUN: 'true' }), service) },
    { provide: SpaceService, useValue: spaces },
-   { provide: SkillOrchestrator, useValue: {} },
+   { provide: SkillOrchestrator, useValue: { getAvailableModels: () => modelRegistry.getAvailableModels() } },
    { provide: SkillLoader, useValue: {} },
    { provide: RpcGateway, useValue: { isUserOnline: () => false } },
    { provide: 'PRISMA_CLIENT', useValue: db },
@@ -231,6 +236,14 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await db.agentRun.delete({ where: { id: run.id } });
   }
  }, 15000);
+
+ it('returns the configured model catalog from the HTTP models route', async () => {
+  const response = await request(app.getHttpServer()).get('/api/chat/models').expect(200);
+  expect(response.body.models).toEqual([
+   { id: 'catalog-fixture-model', name: 'catalog-fixture-model', provider: 'openai', icon: 'Zap', color: 'text-green-500' },
+   { id: providerModelId, name: providerModelId, provider: 'local', icon: 'Terminal', color: 'text-gray-500' },
+  ]);
+ });
 
  it('rejects unauthenticated creation without persisting a Run', async () => {
   await request(app.getHttpServer()).post('/api/runs').send({ space: { id: spaceId, type: 'work' }, input: 'hello' }).expect(401);
