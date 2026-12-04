@@ -671,7 +671,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   try {
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
     .send({ space: { id: spaceId, type: 'work' }, input,
-     metadata: { modelId: providerModelId, nonInteractive: true, selectedSkillRefs: [slug], toolNames: ['echo', 'counter.increment'] } }).expect(201);
+     metadata: { modelId: providerModelId, nonInteractive: true, maxTurns: 2, selectedSkillRefs: [slug], toolNames: ['echo', 'counter.increment'] } }).expect(201);
    const runId = response.body.run.id;
     const originalBinding = (await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).metadata;
     expect(originalBinding).toMatchObject({ selectedSkillBindings: [{ source: 'registry', slug,
@@ -2563,6 +2563,131 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  }, 30000);
 
  const cli = process.env.OCEAN_E2E_CLI_ENTRY;
+ (cli ? it : it.skip)('stops fresh CLI and Gateway Runs at the explicit model-turn boundary', async () => {
+  const workspace = mkdtempSync(resolve(tmpdir(), 'ocean-turn-limit-'));
+  const echo = registry.get('echo')!;
+  const executeEcho = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: false, execute: executeEcho });
+  const env = { ...process.env, HOME: workspace, USERPROFILE: workspace, OCEAN_API_KEY: auth(),
+   OCEAN_GATEWAY_URL: await app.getUrl(), DEFAULT_AI_PROVIDER: 'local', LOCAL_MODEL: providerModelId,
+   LOCAL_BASE_URL: providerContract.baseURL, LOCAL_API_KEY: 'fixture', OCEAN_AGENT_CORE: '' };
+  const query = async (prompt: string, withTool: boolean) => {
+   const proc = promisify(execFile)(process.execPath, [cli!, '-p', '--workspace', workspace, '--user', userId,
+    '--model', providerModelId, '--tools', withTool ? 'file_read' : '', '--setting-sources', '',
+    '--max-turns', '1', '--output-format', 'json', prompt], { env, cwd: workspace, timeout: 12000 });
+   proc.child.stdin?.end();
+   return proc.then(result => JSON.parse(result.stdout), error => JSON.parse(error.stdout));
+  };
+  const run = async (input: string, tools: string[]) => (await request(app.getHttpServer()).post('/api/runs')
+   .auth(auth(), { type: 'bearer' }).send({ space: { id: spaceId, type: 'work' }, input,
+    metadata: { modelId: providerModelId, nonInteractive: true, maxTurns: 1, toolNames: tools } }).expect(201)).body.run.id;
+  const calls = (prompt: string) => providerContract.requests.filter(req =>
+   req.messages.some(message => message.role === 'user' && message.content === prompt));
+  try {
+   writeFileSync(resolve(workspace, 'note.txt'), 'CLI turn-budget receipt');
+   expect(await query('CLI budget terminal fixture', false))
+    .toMatchObject({ status: 'succeeded', text: 'OCEAN_PROVIDER_OK' });
+   expect(calls('CLI budget terminal fixture')).toHaveLength(1);
+   const cappedCli = await query('OCEAN_BUDGET_ROUNDS: CLI fresh tool', true);
+   expect(cappedCli).toMatchObject({ status: 'failed', error: 'Agent execution exceeded maximum steps' });
+   const saved = JSON.parse(readFileSync(resolve(workspace, '.ocean', 'sessions', cappedCli.sessionId + '.json'), 'utf8'));
+   expect(saved.messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant', 'tool']);
+   expect(JSON.stringify(saved.messages.at(-1))).toContain('CLI turn-budget receipt');
+   expect(calls('OCEAN_BUDGET_ROUNDS: CLI fresh tool')).toHaveLength(1);
+
+   worker.start();
+   const terminal = await run('Gateway budget terminal fixture', []);
+   await waitFor(terminal, 'succeeded');
+   expect(calls('Gateway budget terminal fixture')).toHaveLength(1);
+   const capped = await run('OCEAN_BUDGET_ROUNDS: Gateway fresh tool', ['echo']);
+   await waitFor(capped, 'failed');
+   expect((await db.runEvent.findFirstOrThrow({ where: { runId: capped, type: 'run.failed' } })).payload)
+    .toMatchObject({ message: expect.stringContaining('used 1 model turns (limit 1)') });
+   expect(calls('OCEAN_BUDGET_ROUNDS: Gateway fresh tool')).toHaveLength(1);
+   expect(executeEcho).toHaveBeenCalledTimes(1);
+   expect(await db.runStep.findMany({ where: { runId: capped, kind: 'tool_call' }, select: { status: true, output: true } }))
+    .toEqual([{ status: 'succeeded', output: { text: 'budget-receipt' } }]);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   rmSync(workspace, { recursive: true, force: true });
+  }
+ }, 35000);
+
+ (cli ? it : it.skip)('preserves the model-turn budget after a settled receipt and same-Run restart', async () => {
+  const workspace = mkdtempSync(resolve(tmpdir(), 'ocean-resume-budget-'));
+  const localPrompt = 'OCEAN_BUDGET_ROUNDS: CLI resume after receipt';
+  const gatewayPrompt = 'OCEAN_BUDGET_ROUNDS: Gateway after receipt';
+  const echo = registry.get('echo')!;
+  const executeEcho = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: false, execute: executeEcho });
+  writeFileSync(resolve(workspace, 'note.txt'), 'READ_ONLY_BUDGET_RECEIPT');
+  const env = { ...process.env, HOME: workspace, USERPROFILE: workspace, OCEAN_API_KEY: auth(),
+   OCEAN_GATEWAY_URL: await app.getUrl(), DEFAULT_AI_PROVIDER: 'local', LOCAL_MODEL: providerModelId,
+   LOCAL_BASE_URL: providerContract.baseURL, LOCAL_API_KEY: 'fixture', OCEAN_AGENT_CORE: '' };
+  const args = [cli!, '-p', '--workspace', workspace, '--user', userId, '--model', providerModelId,
+   '--tools', 'file_read', '--setting-sources', '', '--max-turns', '2'];
+  const child = spawn(process.execPath, [...args, '--output-format', 'stream-json', localPrompt],
+   { cwd: workspace, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const exited = once(child, 'exit');
+  let output = '', errors = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { errors += chunk; });
+  const calls = (prompt: string) => providerContract.requests.filter(req =>
+   req.messages.some(message => message.role === 'user' && message.content === prompt));
+  try {
+   const deadline = Date.now() + 10000;
+   while (!calls(localPrompt).some(req => req.messages.some(message => message.tool_call_id === 'budget-round-1'))) {
+    if (child.exitCode !== null || Date.now() > deadline) throw new Error('Missing first durable tool receipt: ' + errors);
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+   expect(calls(localPrompt)).toHaveLength(2);
+   child.kill('SIGKILL');
+   expect((await exited)[1]).toBe('SIGKILL');
+   const sessionId = output.trim().split('\n').map(line => JSON.parse(line))
+    .find(event => event.type === 'session')?.sessionId;
+   expect(sessionId).toEqual(expect.any(String));
+   const sessionFile = resolve(workspace, '.ocean', 'sessions', sessionId + '.json');
+   const runId = JSON.parse(readFileSync(sessionFile, 'utf8')).coreTurn.runId;
+   const resumed = promisify(execFile)(process.execPath, [...args, '--output-format', 'json', '--resume', sessionId],
+    { cwd: workspace, env, timeout: 12000 });
+   resumed.child.stdin?.end();
+
+   const outcome = await resumed.then(result => ({ succeeded: true, stdout: result.stdout }),
+    error => ({ succeeded: false, stdout: error.stdout }));
+   expect(outcome.succeeded).toBe(false);
+   expect(JSON.parse(outcome.stdout)).toMatchObject({
+    status: 'failed', sessionId, error: 'Agent execution exceeded maximum steps',
+   });
+   const saved = JSON.parse(readFileSync(sessionFile, 'utf8'));
+   expect(saved.coreTurn.runId).toBe(runId);
+   expect(saved.messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant', 'tool', 'assistant', 'tool']);
+   const requests = calls(localPrompt);
+   expect(requests).toHaveLength(3);
+   expect(requests.map(req => req.messages.filter(message => message.role === 'tool').map(message => message.tool_call_id)))
+    .toEqual([[], ['budget-round-1'], ['budget-round-1']]);
+
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: gatewayPrompt,
+     metadata: { modelId: providerModelId, nonInteractive: true, maxTurns: 2, toolNames: ['echo'] } }).expect(201);
+   const gatewayRunId = response.body.run.id;
+   worker.start();
+   await waitFor(gatewayRunId, 'failed');
+   expect((await db.runEvent.findFirstOrThrow({ where: { runId: gatewayRunId, type: 'run.failed' } })).payload)
+    .toMatchObject({ message: expect.stringContaining('used 2 model turns (limit 2)') });
+   expect(calls(gatewayPrompt)).toHaveLength(2);
+   expect(executeEcho).toHaveBeenCalledTimes(2);
+   expect(await db.runStep.count({ where: { runId: gatewayRunId, kind: 'model_call', status: 'succeeded' } })).toBe(2);
+   expect(await db.runStep.count({ where: { runId: gatewayRunId, kind: 'tool_call', status: 'succeeded' } })).toBe(2);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+   await exited;
+   rmSync(workspace, { recursive: true, force: true });
+  }
+ }, 35000);
+
  (cli ? it : it.skip)('replays the same model input after CLI SIGKILL and through the Gateway Worker', async () => {
   const home = mkdtempSync(resolve(tmpdir(), 'ocean-cli-resume-'));
   const prompt = 'OCEAN_RESUME_FIRST_REQUEST';

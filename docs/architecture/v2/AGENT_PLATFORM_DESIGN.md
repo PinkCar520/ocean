@@ -262,3 +262,10 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.6 Gateway 持久化 Skill binding（待 CI 和复审）
 
 复用已有 Run 创建事务中的 registry 可见性、guidance 冻结和权限投影。Core 导出 SkillBinding 与有版本域的摘要计算；CLI 保留原 v1 摘要字节序列。Gateway 在 server 生成的 selectedSkillBindings 记录 id、registry 来源、slug、版本、allowlist 与追加审批。输入中的同名字段不可信，先剥离。Worker 模型与工具入口校验保存的 binding、guidance、有效工具子集及审批并集；重试不读取被修改的 registry。旧 Run 无 binding 时保留原有 frozen metadata，不虚构版本。摘要是内部一致性证据而非签名或对数据库恶意写入的防护。新增 metadata 负例以及已有真实 PostgreSQL provider continuation 重试测试的版本稳定性断言；未宣称 CLI/Gateway 生命周期完全相同或迁移账本能力等价。
+
+### 11.7 精确基线复审与跨 Host 回归
+
+独立复审的生产源码基线为 `87585cbe49847efb38a1543e01333078bde9d560`。**仍要求修改，不退出 Phase 0，不视为 GitHub 人工批准。** 已有 CLI/Gateway 模型投影、派发校验与 Skill 版本接线；本轮不重复实现，也不将上述能力状态上调。
+
+- **A01：** [真实跨 Host 回归](../../../apps/gateway/test/worker.postgres.e2e-spec.ts) 通过编译 CLI、隔离 PostgreSQL Worker 和回环模型，覆盖新 Run 的最后一轮、已提交只读工具回执后 CLI 重启保持原 Run 和预算、及 Gateway 同 Run 传输失败不算成功步骤。复审另发现文本／Stop-hook 反馈先写 transcript，再进入已计数状态；写入失败后该决策仍可能被重取。工具决策则在验证阶段已计入。关闭前需定义「已接受」与「已提交」的计费点，并对两端补最终文本、反馈写入失败、完成标记写入失败的恢复验收。
+- **B06：** [真实 CLI Skill 版本回归](../../../apps/cli/src/llm/core-cli-skill-revision.integration.spec.ts) 覆盖已激活版本发生变化后不向模型发送恢复请求，新会话显式激活能取得新版。当前旧 CLI 激活回执缺版本时自动续聊拒绝，Gateway 兼容旧已冻结 metadata；不能视为同一种迁移语义。关闭前须阅定旧会话迁移提示、未激活旧会话与未变版本同 Run 的回归，以及 Gateway 实际执行入口的老记录与撤回边界。
