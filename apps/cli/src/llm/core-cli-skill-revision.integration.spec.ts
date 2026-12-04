@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { it } from 'vitest';
 
-it('does not use revised Skill guidance on an interrupted CLI Run; a fresh activation reads the new version', async () => {
+it.each(['unchanged', 'revised'] as const)('recovers an interrupted CLI Run with %s Skill guidance only when its revision matches', async scenario => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-guidance-resume-'));
   const home = join(root, 'home'), workspace = join(root, 'workspace');
   const catalog = join(workspace, '.ocean', 'skills', 'guide-fixture');
@@ -84,6 +84,17 @@ it('does not use revised Skill guidance on an interrupted CLI Run; a fresh activ
     const read = async () => JSON.parse(await readFile(join(home, '.ocean', 'sessions', sessionId + '.json'), 'utf8'));
     const runId = (await read()).coreTurn.runId;
     assert.ok(JSON.stringify(records[1]).includes(oldBody));
+    if (scenario === 'unchanged') {
+      const resumed = await invoke('--output-format', 'json', '--resume', sessionId).done;
+      assert.equal(resumed.code, 0, resumed.errors);
+      assert.equal(JSON.parse(resumed.output).sessionId, sessionId);
+      assert.equal((await read()).coreTurn.runId, runId);
+      assert.equal(records.length, 3);
+      assert.equal(records[2].active, true);
+      assert.ok(JSON.stringify(records[2]).includes(oldBody));
+      assert.ok(!JSON.stringify(records[2]).includes(newBody));
+      return;
+    }
     await write(newBody);
     const resume = await invoke('--output-format', 'json', '--resume', sessionId).done;
     assert.equal(resume.code, 1, resume.errors);

@@ -360,6 +360,12 @@ Gateway 源码复审确认成功模型步骤、Core 完成和会话回复为同�
 
 ### 11.28 A01 非最终 Stop 反馈的轮次边界
 
-[CLI](../../../apps/cli/src/llm/core-text-completion-recovery.integration.spec.ts)和 [Gateway](../../../apps/gateway/test/worker.postgres.e2e-spec.ts)的正常路径先保存草稿与 Stop 反馈，再按已用轮次决定是否继续；限额为 1 时不得请求第二次模型；Gateway 仍确认已入队的续跑投递，但确认投递不算模型轮次。限额为 2 时两端均带着原反馈继续。参考 `restored-src/src/query.ts:1267–1301`，Stop 阻断也将助手正文和反馈加入后续上下文；这不是参考实现具有崩溃后轮次记账的证据。
+[CLI](../../../apps/cli/src/llm/core-text-completion-recovery.integration.spec.ts)和 [Gateway](../../../apps/gateway/test/worker.postgres.e2e-spec.ts)的正常路径先保存草稿与 Stop 反馈，再按已用轮次决定是否继续；限额为 1 时不得请求第二次模型；Gateway 仍确认已入队的续跑投递，但确认投递不算模型轮次。限额为 2 时两端均带着原反馈继续。参考 `restored-src/src/query.ts:1267–1301`，Stop 阻断也将助手正文和反馈加入后续上下文，并原样传递该分支的内存 `turnCount`。这不是 Ocean 持久化模型调用预算的等价计数，不能直接移植为崩溃后补记规则。
 
 在真实 CLI 会话文件和 Runtime 文件注入中断时，草稿与反馈可以已经落盘、但 `persisting_results` 尚未落盘。当前恢复可漏计这一轮并多发一次模型请求；§11.26 的最终回复回执不覆盖此处。Gateway 将成功模型步骤、反馈和下一投递写在同一事务，本轮的定向测试不覆盖数据库断线。候选修复限于新写入的非最终反馈：沿用现有会话写入与 Run/revision 核验，在本轮未记账时仅补一次，再按原预算继续或停止；不要重跑已接受的 Stop hook，不从旧记录反推缺失回执。本节记录测试与待确认边界，不引入生产行为变更。
+
+### 11.29 B06/D01 已保存 Skill 的续跑边界
+
+参考 `restored-src/src/utils/conversationRecovery.ts:376–400,556–558`，会话恢复从已存附件恢复名称、路径及正文，不重复注入已发过的列表；这不证明恢复时可以沿用旧授权。Ocean 两个 Host 保留不同的历史证据边界，不为兼容凭空补发授权。
+
+[真实 CLI 子进程](../../../apps/cli/src/llm/core-cli-skill-revision.integration.spec.ts)验证：正文和版本不变时，中断后仍按同一 Run 发送原正文；变更或老激活缺版本时，在模型请求前拒绝恢复；没有 Skill 激活的旧普通会话仍可继续。[生产 Worker 回归](../../../apps/gateway/test/worker.postgres.e2e-spec.ts)用隔离 PostgreSQL 保存旧版 Run 的冻结正文、工具范围与强制审批，验证即使同名目录记录改变仍只读取冻结内容，不补发激活授权、不执行未经批准的工具。本节不改变生产策略，也不宣布两端历史迁移语义等价；Phase 0 和能力账本状态不变。

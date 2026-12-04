@@ -549,6 +549,55 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await db.skill.deleteMany({ where: { slug: { in: [slug, additionalSlug] } } });
   }
  }, 15000);
+ it('continues a legacy selected Skill from restrictive frozen metadata without reopening activation', async () => {
+  const slug = `historical-skill-${randomUUID()}`;
+  const guidance = 'OCEAN_HISTORICAL_SELECTION_FROZEN_GUIDANCE';
+  const current = 'OCEAN_CURRENT_CATALOG_GUIDANCE_NOT_BOUND_TO_RUN';
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  const before = providerContract.requests.length;
+  // The queued Run predates selection binding identities, not the saved
+  // restricted tool list and mandatory approval snapshot. Seed that exact
+  // historical database shape instead of asking today's API to forge it.
+  const metadata = {
+   modelId: providerModelId, nonInteractive: true, toolNames: ['echo'],
+   selectedSkillGuidance: JSON.stringify([{ skill: slug, content: guidance }]),
+   selectedSkillApprovalTools: ['echo'],
+  };
+  const run = await db.$transaction(async tx => {
+   const historical = await tx.agentRun.create({ data: {
+    userId, spaceId, spaceType: 'work', status: 'queued', input: 'Selected skill approval fixture', metadata,
+   } });
+   await new OutboxService(db).enqueueRunRequested(tx, { version: 1, runId: historical.id, userId });
+   return historical;
+  });
+  await db.skill.create({ data: { slug, name: 'New catalog entry', userId, isPublic: false,
+   content: current, manifest: { 'allowed-tools': ['counter.increment'] }, tags: [], triggerKws: [] } });
+  registry.register({ ...echo, requiresApproval: false, execute });
+  try {
+   worker.start();
+   await waitFor(run.id, 'succeeded');
+   const requests = providerContract.requests.slice(before);
+   expect(requests).toHaveLength(2);
+   for (const req of requests) {
+    expect(req.tools?.map(tool => tool.function.name)).toEqual(['echo']);
+    expect(JSON.stringify(req.messages)).toContain(guidance);
+    expect(JSON.stringify(req.messages)).not.toContain(current);
+   }
+   expect(requests.at(-1)?.messages.find(message => message.role === 'tool')?.content).toContain('requires approval');
+   expect((await db.agentRun.findUniqueOrThrow({ where: { id: run.id } })).metadata).toEqual(metadata);
+   expect(await db.runApproval.count({ where: { runId: run.id, toolName: 'skill.activate_selection' } })).toBe(0);
+   const attempts = await db.runStep.findMany({ where: { runId: run.id, kind: 'tool_call' }, select: { output: true } });
+   expect(attempts).toEqual([{ output: { error: expect.stringContaining('requires approval') } }]);
+   expect(await db.auditLog.count({ where: { runId: run.id, action: 'tool.execute' } })).toBe(0);
+   expect(execute).not.toHaveBeenCalled();
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   await db.skill.delete({ where: { slug } });
+  }
+ }, 15000);
+
  it('preserves a local YAML import tool policy when the selected Skill reaches Worker', async () => {
   const slug = `yaml-policy-${randomUUID()}`;
   const guidance = 'Imported YAML policy fixture guidance';
