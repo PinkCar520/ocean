@@ -91,11 +91,16 @@ export class ToolExecutor {
     if (!claimed) {
       const run = await this.prisma.agentRun.findUnique({
         where: { id: job.payload.runId },
-        select: { id: true, userId: true },
+        select: { id: true, userId: true, status: true },
       });
       if (!run) return { jobId: job.id, runId: job.payload.runId, status: 'failed', retryable: false, error: `Run ${job.payload.runId} not found` };
       if (run.userId !== job.payload.userId) {
         return { jobId: job.id, runId: job.payload.runId, status: 'failed', retryable: false, error: `Run ${job.payload.runId} does not belong to user ${job.payload.userId}` };
+      }
+      if (run.status === 'queued' || run.status === 'running') {
+        // Still runnable: another owner or an expired attempt is a retryable
+        // claim miss. Acknowledging here would silently lose this delivery.
+        return { jobId: job.id, runId: job.payload.runId, status: 'failed', retryable: true, error: 'Run ownership unavailable' };
       }
       return { jobId: job.id, runId: job.payload.runId, status: 'succeeded' };
     }

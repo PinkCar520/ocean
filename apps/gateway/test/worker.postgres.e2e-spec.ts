@@ -866,6 +866,54 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 12000);
 
+ it('retains a ToolExecutor delivery when a different Worker still owns the Run', async () => {
+  const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Contended delivery fixture', metadata: { toolNames: ['echo'] } }).expect(201);
+  const runId = response.body.run.id;
+  const outbox = new OutboxService(db);
+  const token = `owner-${randomUUID()}`;
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: false, execute });
+  const oldDelay = process.env.WORKER_RETRY_DELAY_MS;
+  process.env.WORKER_RETRY_DELAY_MS = '10000';
+  try {
+   const active = (await outbox.claimRunRequests('contended-model-owner', 100, 30_000)).find(job => job.payload.runId === runId);
+   if (!active) throw new Error('Expected fixture owner delivery');
+   expect(await db.$transaction(tx => claimRun(tx, active, token, 30_000))).toBe(true);
+   await db.agentRun.update({ where: { id: runId }, data: { status: 'running' } });
+   await db.$transaction(tx => outbox.enqueueToolRequested(tx, { version: 1, runId, userId,
+    toolCall: { id: 'contended-echo', name: 'echo', input: { text: 'delivered once' }, idempotencyKey: 'contended-echo' } }));
+   const tool = await db.outboxEvent.findFirstOrThrow({ where: { topic: 'tool.requested', aggregateId: runId } });
+   worker.start();
+   const deadline = Date.now() + 6000;
+   let settled = await db.outboxEvent.findUniqueOrThrow({ where: { id: tool.id } });
+   while (settled.attempts < 1 || settled.lockedBy) {
+    if (Date.now() > deadline) throw new Error('The contender did not settle its claim');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    settled = await db.outboxEvent.findUniqueOrThrow({ where: { id: tool.id } });
+   }
+   expect(settled.status).toBe('pending');
+   expect(execute).not.toHaveBeenCalled();
+   await db.$transaction(tx => verifyRun(tx, active, token, 30_000));
+
+   await db.$transaction(async tx => {
+    await tx.agentRun.update({ where: { id: runId }, data: { executionToken: null, executionJobId: null, executionAttempt: null } });
+    await tx.outboxEvent.update({ where: { id: active.id }, data: { status: 'processed', lockedAt: null, lockedBy: null } });
+    await tx.outboxEvent.update({ where: { id: tool.id }, data: { availableAt: new Date(0) } });
+   });
+   await waitFor(runId, 'succeeded');
+   expect(execute).toHaveBeenCalledTimes(1);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   if (oldDelay === undefined) delete process.env.WORKER_RETRY_DELAY_MS;
+   else process.env.WORKER_RETRY_DELAY_MS = oldDelay;
+   await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
+   await db.agentRun.delete({ where: { id: runId } });
+  }
+ }, 18000);
+
  it('does not repeat a tool side effect when its persisted delivery is duplicated', async () => {
   const echo = registry.get('echo')!;
   let executions = 0;
