@@ -23,7 +23,7 @@
     "unverified"
   ],
   "nextCapabilityId": "CAP-GATEWAY-E2E",
-  "updatedAt": "2026-12-05T07:22:44+08:00",
+  "updatedAt": "2026-12-05T07:30:00+08:00",
   "capabilities": [
     {
       "id": "CAP-PERMISSION-DECISION",
@@ -33,7 +33,8 @@
       "aEvidence": [
         "restored-src/src/types/permissions.ts:44",
         "restored-src/src/utils/permissions/permissions.ts",
-        "restored-src/src/utils/permissions/permissionRuleParser.ts"
+        "restored-src/src/utils/permissions/permissionRuleParser.ts",
+        "restored-src/src/tools/PowerShellTool/pathValidation.ts"
       ],
       "bEvidence": [
         "packages/shared/core/src/permission-policy.ts",
@@ -63,7 +64,10 @@
         "packages/shared/core/src/tool-runtime.ts",
         "packages/shared/core/src/agent-execution-engine.ts",
         "packages/shared/core/src/runtime-contract.ts",
-        "apps/cli/src/skills/core-session-skills.ts"
+        "apps/cli/src/skills/core-session-skills.ts",
+        "packages/shared/core/src/powershell-path-config.ts",
+        "packages/shared/core/src/powershell-ast.ts:262–310",
+        "apps/cli/src/tools/powershell.ts:92–110"
       ],
       "contractTests": [
         "apps/cli/src/utils/permission-policy.spec.ts",
@@ -73,13 +77,15 @@
         "apps/cli/src/approval/gateway-approval.spec.ts",
         "apps/cli/src/skills/core-session-skills.spec.ts",
         "apps/cli/src/utils/agent-execution-engine.spec.ts",
-        "apps/cli/src/llm/core-local-runtime.integration.spec.ts"
+        "apps/cli/src/llm/core-local-runtime.integration.spec.ts",
+        "apps/cli/src/tools/powershell.spec.ts"
       ],
       "testResult": "2026-11-17: all 22 migrations applied to isolated pgvector PG16; Gateway 49 suites / 303 tests, E2E 2 suites / 24 tests, CLI 28 files / 176 tests passed, zero skipped; CLI/Gateway tsc, Prisma validate, diff check passed. Real Bash parser AST replaces whitespace/operator heuristics. Only literal single-command safe forms are auto-read-only; expansions/redirects/compound syntax and traversal fail closed. Duplicate rule IDs are unique across layers and suffix-like literal pattern collisions. 2026-11-21: Gateway Jest resolves the CLI permission and session-grant subpaths through the shared core package. Permission parity and tool runtime targeted regression passed (2 suites / 16 tests). 2026-11-22: Ocean Core v2 PR #17 quality workflow 44938703238 passed (typecheck, unit, HTTP E2E, fault recovery, isolated PostgreSQL). Shared runtime adapters are additive; existing CLI/Gateway primary Agent Loops are not yet unified, so status remains partial.",
       "gaps": [
         "Complex Bash ASTs/expansions remain conservatively non-read-only rather than fully semantically classified.",
         "Lexical path classification does not replace runtime workspace/symlink validation.",
-        "Generated duplicate IDs are stable for a given policy ordering, not permanent editor UUIDs."
+        "Generated duplicate IDs are stable for a given policy ordering, not permanent editor UUIDs.",
+        "Archive cmdlets: classify archive/source access as a read separately from destination write and require the corresponding path-policy decision. At 4a8c42b the AST analyzer reports the source as write for these dual-path cases, and the current synthetic contract does not verify the read-policy boundary. Static finding only; not dynamically reproduced or accepted as equivalent."
       ],
       "notes": "Permission decisions now expose stable reason/source/rule metadata, exact session grants and file-content policy versions. Approvals pin that version; a changed settings file supersedes an approved call and requests a fresh decision. 2026-11-22 PR #18: CLI print, readline, Ink and default one-shot dispatch portable AgentExecutionEngine. Gateway queued Worker uses shared AgentRuntime lifecycle in fenced Prisma transactions. Full model/tool proposal batches, restored restrictive Skill scopes and journal-backed CLI recovery added. Gateway queue side effects remain Host Adapter responsibilities; AgentExecutionEngine owns model planning and the durable lifecycle. No equivalent promotion without final verified CI and mainline parity."
     },
@@ -303,12 +309,13 @@
       "contractTests": [
         "apps/cli/src/utils/checkpoints.spec.ts",
         "apps/cli/src/utils/file-system.spec.ts",
-        "apps/gateway/test/worker.postgres.e2e-spec.ts"
+        "apps/gateway/test/worker.postgres.e2e-spec.ts",
+        "apps/cli/src/utils/process-lock.spec.ts"
       ],
-      "testResult": "2026-11-17: all 22 migrations applied to isolated pgvector PG16; Gateway 49 suites / 303 tests, E2E 2 suites / 24 tests, CLI 28 files / 176 tests passed, zero skipped; CLI/Gateway tsc, Prisma validate, diff check passed. Gateway checkpoint.write/rollback tools require normal approval and administrator-mapped Space roots; real Worker E2E verifies no write before approval, persisted checkpoint ID, conflict refusal after an external edit and successful rollback after expected content is restored. CLI and Gateway now share the Node-only core checkpoint implementation.",
+      "testResult": "2026-11-17: all 22 migrations applied to isolated pgvector PG16; Gateway 49 suites / 303 tests, E2E 2 suites / 24 tests, CLI 28 files / 176 tests passed, zero skipped; CLI/Gateway tsc, Prisma validate, diff check passed. Gateway checkpoint.write/rollback tools require normal approval and administrator-mapped Space roots; real Worker E2E verifies no write before approval, persisted checkpoint ID, conflict refusal after an external edit and successful rollback after expected content is restored. CLI and Gateway now share the Node-only core checkpoint implementation. 2026-12-05 (UTC+8): #167 lock consolidation commit ccf933e9ac0034eefcc91e6a0e5b1c3ba2b42d93 passed Quality #1164 (47445963080) and Native #64 (47445963040). Local process-lock regressions cover active owner refusal, exited owner reclamation, both lock APIs using the same protocol, legacy/foreign/damaged lock refusal, and preservation of Session/Runtime CAS and query-only journal reconciliation. This is not filesystem-wide or physical power-loss acceptance.",
       "gaps": [
         "Existing-file replacement still has a final comparison-to-rename race against non-cooperating writers; atomic no-clobber creation is protected.",
-        "Stale lock reclamation still uses PID/age heuristics and does not completely exclude PID reuse."
+        "Same-host reclamation uses confirmed process exit, identity matching and a per-owner fence, not lock age. Legacy, foreign or interrupted-reaping locks require manual verification. PID reuse may prevent automatic reclamation; mixed binaries, shared filesystems and abrupt power-loss durability remain unverified."
       ]
     },
     {
