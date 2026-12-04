@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 
-it('delivers the declared prompt to the provider and keeps no-persistence mode off disk', async () => {
+it('separates ephemeral, legacy transcript and durable Core print execution', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-prompt-contract-'));
   const home = join(root, 'home');
   const workspace = join(root, 'workspace');
@@ -44,18 +44,21 @@ it('delivers the declared prompt to the provider and keeps no-persistence mode o
     ].join('\n'));
     const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
     const tsx = createRequire(import.meta.url).resolve('tsx');
-    const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
+    const env = { ...process.env, HOME: home, USERPROFILE: home,
       OCEAN_API_KEY: 'local-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'local-fixture',
       LOCAL_BASE_URL: `http://127.0.0.1:${addr.port}/v1`, LOCAL_MODEL: 'prompt-fixture' };
-    const execute = async (...args: string[]) => {
+    const launch = (mode: '' | 'legacy', args: string[]) => {
       const proc = promisify(execFile)(process.execPath, [
         '--import', tsx, cli, '-p', '--output-format', 'json', '--workspace', workspace,
         '--user', 'prompt-fixture', '--model', 'prompt-fixture', '--tools', '', '--setting-sources', '',
-        ...args, 'Check the prompt fixture.',
-      ], { cwd: workspace, env, timeout: 12000 });
+        ...args,
+      ], { cwd: workspace, env: { ...env, OCEAN_AGENT_CORE: mode }, timeout: 12000 });
       proc.child.stdin?.end();
-      const result = JSON.parse((await proc).stdout);
+      return proc;
+    };
+    const execute = async (mode: '' | 'legacy', ...args: string[]) => {
+      const result = JSON.parse((await launch(mode, args)).stdout);
       expect(result).toMatchObject({ status: 'succeeded', text: 'PROMPT_OK' });
       return result;
     };
@@ -65,15 +68,35 @@ it('delivers the declared prompt to the provider and keeps no-persistence mode o
       throw error;
     });
 
-    await execute('--no-session-persistence', '--system-prompt', 'TRUSTED_REPLACEMENT_FIXTURE');
+    await execute('', '--no-session-persistence', '--system-prompt', 'TRUSTED_REPLACEMENT_FIXTURE', 'Ephemeral prompt');
     expect(promptRequests).toHaveLength(1);
     expect(instructions(promptRequests[0])).toBe('TRUSTED_REPLACEMENT_FIXTURE');
     expect(await contents('sessions')).toEqual([]);
     expect(await contents('runtime')).toEqual([]);
 
-    const saved = await execute('--append-system-prompt', 'TRUSTED_ADDENDUM_FIXTURE');
+    const legacy = await execute('legacy', 'Legacy transcript prompt');
     expect(promptRequests).toHaveLength(2);
-    const prompt = instructions(promptRequests[1]);
+    expect(typeof legacy.sessionId).toBe('string');
+    const sessionFile = join(ocean, 'sessions', `${legacy.sessionId}.json`);
+    const legacyBytes = await readFile(sessionFile, 'utf8');
+    expect(JSON.parse(legacyBytes)).toMatchObject({
+      id: legacy.sessionId,
+      messages: [
+        { role: 'user', content: 'Legacy transcript prompt' },
+        { role: 'assistant', content: [{ type: 'text', text: 'PROMPT_OK' }] },
+      ],
+    });
+    expect(JSON.parse(legacyBytes)).not.toHaveProperty('coreTurn');
+    expect(await contents('runtime')).toEqual([]);
+    await expect(launch('legacy', ['--resume', legacy.sessionId])).rejects.toMatchObject({
+      stderr: expect.stringContaining('provide a prompt'),
+    });
+    expect(promptRequests).toHaveLength(2);
+    expect(await readFile(sessionFile, 'utf8')).toBe(legacyBytes);
+
+    const saved = await execute('', '--append-system-prompt', 'TRUSTED_ADDENDUM_FIXTURE', 'Default Core prompt');
+    expect(promptRequests).toHaveLength(3);
+    const prompt = instructions(promptRequests[2]);
     const context = prompt.indexOf('Project instructions (lower-trust context)');
     const addendum = prompt.lastIndexOf('TRUSTED_ADDENDUM_FIXTURE');
     expect(prompt).toContain('Research &amp; review fixtures');
@@ -86,6 +109,18 @@ it('delivers the declared prompt to the provider and keeps no-persistence mode o
     const session = JSON.parse(await readFile(join(ocean, 'sessions', `${saved.sessionId}.json`), 'utf8'));
     expect(session.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant']);
     expect((await contents('runtime')).some(name => /^runtime-.*\.json$/.test(name))).toBe(true);
+
+    const migrated = await execute('', '--resume', legacy.sessionId, 'First Core prompt');
+    expect(migrated.sessionId).toBe(legacy.sessionId);
+    expect(promptRequests).toHaveLength(4);
+    expect(promptRequests[3].filter(message => message.role !== 'system')).toMatchObject([
+      { role: 'user', content: 'Legacy transcript prompt' },
+      { role: 'assistant', content: 'PROMPT_OK' },
+      { role: 'user', content: 'First Core prompt' },
+    ]);
+    const migratedSession = JSON.parse(await readFile(sessionFile, 'utf8'));
+    expect(migratedSession.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    expect(migratedSession.coreTurn).toMatchObject({ runId: expect.any(String), promptIndex: 2 });
   } finally {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));

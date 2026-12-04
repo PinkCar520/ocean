@@ -369,3 +369,16 @@ Gateway 源码复审确认成功模型步骤、Core 完成和会话回复为同�
 参考 `restored-src/src/utils/conversationRecovery.ts:376–400,556–558`，会话恢复从已存附件恢复名称、路径及正文，不重复注入已发过的列表；这不证明恢复时可以沿用旧授权。Ocean 两个 Host 保留不同的历史证据边界，不为兼容凭空补发授权。
 
 [真实 CLI 子进程](../../../apps/cli/src/llm/core-cli-skill-revision.integration.spec.ts)验证：正文和版本不变时，中断后仍按同一 Run 发送原正文；变更或老激活缺版本时，在模型请求前拒绝恢复；没有 Skill 激活的旧普通会话仍可继续。[生产 Worker 回归](../../../apps/gateway/test/worker.postgres.e2e-spec.ts)用隔离 PostgreSQL 保存旧版 Run 的冻结正文、工具范围与强制审批，验证即使同名目录记录改变仍只读取冻结内容，不补发激活授权、不执行未经批准的工具。本节不改变生产策略，也不宣布两端历史迁移语义等价；Phase 0 和能力账本状态不变。
+
+### 11.30 本地 CLI print 兼容与迁移边界
+
+[CLI 参数入口](../../../apps/cli/src/index.ts)和 [本地执行分流](../../../apps/cli/src/repl.ts)将三种行为分开。[真实子进程及 loopback 模型回归](../../../apps/cli/src/llm/core-cli-prompt-contract.integration.spec.ts)覆盖：
+
+| 模式 | 已验证行为 |
+|---|---|
+| 默认本地 print | 保存对话及 Core Runtime；用户和项目上下文仍标注为低信任内容。 |
+| `--no-session-persistence` | 不写对话或 Runtime，不是可恢复的 Session。与参考 `restored-src/src/main.tsx:991,1855–1858,2679–2682` 的 print 不落盘行为一致；这不证明两者采用同一执行循环。 |
+| `OCEAN_AGENT_CORE=legacy` 本地 print | 普通文本请求保存对话，不创建 Core Run。只传 `--resume` 而不给新提示会拒绝，不发送模型请求，也不改写原对话。 |
+| 旧纯文本对话转回默认 Core | 去掉 legacy 设置，显式用 `--resume <session-id>` 携带新提示；保留 Session ID 和已保存对话，新提示创建新的 Core Run，不是恢复旧执行。 |
+
+这里不覆盖活跃 Core Run 切回旧执行链路、带历史工具效果的会话降级、交互式 legacy 或 Gateway 的 `CHAT_USE_RUN=false`。这些不能据此标记兼容路径可退役；旧 Skill 激活仍遵循 §11.29 的验证规则。
