@@ -27,3 +27,32 @@ export async function verifyRun(tx: Prisma.TransactionClient, job: LeasedRunJob,
   `);
   if (rows.length !== 1) throw new LostRunOwnership('Run execution ownership or lease lost');
 }
+
+/** Startup recovery is a competing owner, not an exception to lease fencing. */
+export async function lockStaleRunForRecovery(
+  tx: Prisma.TransactionClient, run: { id: string; userId: string }, cutoff: Date, leaseMs: number,
+): Promise<boolean> {
+  const [current] = await tx.$queryRaw<Array<{
+    executionToken: string | null; executionJobId: string | null; executionAttempt: number | null;
+  }>>(Prisma.sql`
+    SELECT "executionToken", "executionJobId", "executionAttempt"
+    FROM agent_runs
+    WHERE id = ${run.id} AND "userId" = ${run.userId} AND status = 'running' AND "updatedAt" < (${cutoff.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+    FOR UPDATE
+  `);
+  if (!current) return false;
+  if (!current.executionToken || !current.executionJobId || current.executionAttempt === null) return true;
+  // Lock the delivery even if it looks expired: a concurrent heartbeat
+  // cannot refresh it between the lease check and clearing Run ownership.
+  const [delivery] = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT id FROM outbox_events WHERE id = ${current.executionJobId} FOR UPDATE
+  `);
+  if (!delivery) return true;
+  const [live] = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT e.id FROM outbox_events e
+    WHERE e.id = ${delivery.id} AND e.status = 'pending'
+      AND e.attempts = ${current.executionAttempt}
+      AND e."lockedAt" > clock_timestamp() - (${leaseMs} * INTERVAL '1 millisecond')
+  `);
+  return !live;
+}

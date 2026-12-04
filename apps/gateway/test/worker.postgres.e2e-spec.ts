@@ -1,3 +1,4 @@
+import { claimRun, verifyRun } from '../src/worker/run-ownership';
 import { countTextTokens } from '@ocean/core';
 import { SkillController as RegistrySkillController } from '../src/skill-registry/skill.controller';
 import { SkillService } from '../src/skill-registry/skill.service';
@@ -798,6 +799,41 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(await db.outboxEvent.count({ where: { aggregateId: runId, status: 'processed' } })).toBe(1);
   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(1);
  }, 15000);
+
+ it('keeps a stale-looking active Run until its actual Worker lease expires', async () => {
+  const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Recovery lease fixture', metadata: { toolNames: [] } }).expect(201);
+  const runId = response.body.run.id;
+  const started = await db.runStep.create({ data: { runId, seq: 1, kind: 'tool_call', status: 'started',
+   input: { id: 'lease-fixture', name: 'echo', input: {}, idempotencyKey: 'lease-fixture' } } });
+  const token = `owner-${randomUUID()}`;
+  const before = providerContract.requests.length;
+  try {
+   const outbox = new OutboxService(db);
+   const leased = (await outbox.claimRunRequests('local-active-owner', 100, 30_000))
+    .find(job => job.payload.runId === runId);
+   if (!leased) throw new Error('Fixture failed to claim the Run delivery');
+   expect(await db.$transaction(tx => claimRun(tx, leased, token, 30_000))).toBe(true);
+   await db.agentRun.update({ where: { id: runId }, data: { status: 'running', updatedAt: new Date(Date.now() - 600_000) } });
+   const priorEvents = await db.runEvent.count({ where: { runId } });
+   await worker['recoverStaleRuns']();
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'running', executionToken: token });
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: started.id } })).toMatchObject({ status: 'started' });
+   expect(await db.runEvent.count({ where: { runId } })).toBe(priorEvents);
+   await db.$transaction(tx => verifyRun(tx, leased, token, 30_000));
+
+   await db.$executeRaw`UPDATE outbox_events SET "lockedAt" = NOW() - INTERVAL '1 minute' WHERE id = ${leased.id}`;
+   await worker['recoverStaleRuns']();
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'failed', executionToken: null });
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: started.id } })).toMatchObject({ status: 'unknown' });
+   expect(await db.runEvent.count({ where: { runId } })).toBe(priorEvents + 1);
+   expect(providerContract.requests.slice(before)).toHaveLength(0);
+  } finally {
+   await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
+   await db.runStep.deleteMany({ where: { runId } });
+   await db.agentRun.delete({ where: { id: runId } });
+  }
+ }, 12000);
 
  it('does not repeat a tool side effect when its persisted delivery is duplicated', async () => {
   const echo = registry.get('echo')!;

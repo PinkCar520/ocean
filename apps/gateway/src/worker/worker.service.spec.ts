@@ -46,6 +46,7 @@ function createWorker(
   };
 
   const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([{ executionToken: null, executionJobId: null, executionAttempt: null }]),
     agentRun: {
       findUnique: jest.fn().mockResolvedValue({
         id: 'run_1',
@@ -273,15 +274,40 @@ describe('WorkerService', () => {
     expect(prisma.agentRun.findMany).toHaveBeenCalled();
   });
 
+  it('does not mutate a stale candidate with a live execution lease', async () => {
+    const { worker, tx } = createWorker({ staleRuns: [{ id: 'run_1', userId: 'user_1' }] });
+    tx.$queryRaw
+      .mockResolvedValueOnce([{ executionToken: 'active-owner', executionJobId: 'delivery', executionAttempt: 1 }])
+      .mockResolvedValueOnce([{ id: 'delivery' }])
+      .mockResolvedValueOnce([{ id: 'delivery' }]);
+
+    await (worker as never as { recoverStaleRuns(): Promise<void> }).recoverStaleRuns();
+
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(tx.runStep.findFirst).not.toHaveBeenCalled();
+    expect(tx.agentRun.update).not.toHaveBeenCalled();
+    expect(tx.outboxEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('does not recover with a lease setting rejected by the execution owner', async () => {
+    const old = process.env.WORKER_LEASE_MS;
+    process.env.WORKER_LEASE_MS = '250';
+    try {
+      const { worker, prisma } = createWorker({ staleRuns: [{ id: 'run_1', userId: 'user_1' }] });
+      await expect((worker as never as { recoverStaleRuns(): Promise<void> }).recoverStaleRuns())
+        .rejects.toThrow('Invalid WORKER_LEASE_MS');
+      expect(prisma.agentRun.findMany).not.toHaveBeenCalled();
+    } finally {
+      if (old === undefined) delete process.env.WORKER_LEASE_MS;
+      else process.env.WORKER_LEASE_MS = old;
+    }
+  });
+
   it('does not touch runs that are no longer in running state', async () => {
     const { worker, tx } = createWorker({
       staleRuns: [{ id: 'run_1', userId: 'user_1' }],
     });
-    tx.agentRun.findUnique.mockResolvedValue({
-      id: 'run_1',
-      userId: 'user_1',
-      status: 'succeeded',
-    });
+    tx.$queryRaw.mockResolvedValue([]);
 
     await (
       worker as never as { recoverStaleRuns(): Promise<void> }
