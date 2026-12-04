@@ -130,3 +130,16 @@ test('browser cache stays on Node 24 action and locked platform key',()=>{
  assert.ok(wf.includes("hashFiles('pnpm-lock.yaml')"));
  assert.match(wf,/pnpm exec playwright install --with-deps chromium/);
 });
+
+test('source intelligence round trip binds the upload ID and waits for publication without bypassing checks',()=>{
+ const ci=read('.github/workflows/ci.yml');
+ const deploy=read('.github/workflows/deploy.yml');
+ assert.match(ci,/id: source_artifact\n        uses: actions\/upload-artifact@v6/);
+ assert.ok(ci.includes('artifact-ids: $'+'{{ steps.source_artifact.outputs.artifact-id }}'));
+ assert.match(ci,/for attempt in 1 2 3 4 5 6/);
+ assert.match(ci,/Uploaded source intelligence artifact is not visible/);
+ assert.match(ci,/cmp "\$RUNNER_TEMP\/source-intelligence.json"/);
+ assert.match(ci,/cmp "\$RUNNER_TEMP\/ui-primitive-audit.json"/);
+ assert.match(ci,/actions: read/);
+ assert.match(deploy,/quality:\n    uses: .\/\.github\/workflows\/ci.yml\n    permissions:\n      contents: read\n      actions: read/);
+});

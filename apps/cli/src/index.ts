@@ -9,6 +9,7 @@
  */
 
 import { Command, Option } from 'commander';
+import { renderOAuthCallback } from './ui/oauth-callback-page.js';
 import { parsePermissionSettings } from '@ocean/core/permission-policy';
 import type { ToolContext } from './types.js';
 import * as path from 'node:path';
@@ -495,22 +496,11 @@ async function waitForOAuthCode({
         const code = url.searchParams.get('code');
         if (code) {
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(`
-            <!DOCTYPE html>
-            <html><head><title>Ocean Auth Complete</title>
-            <style>
-              body{font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;background:#f6f3f2;margin:0}
-              .card{background:#fff;padding:40px;border-radius:16px;text-align:center;box-shadow:0 4px 24px rgba(0,0,0,0.08)}
-              h1{color:#1c1b1b;font-size:20px;margin:0 0 8px}
-              p{color:#716b67;font-size:14px;margin:0}
-            </style>
-            </head><body><div class="card"><h1>✓ Authorization Successful</h1>
-            <p>You can close this window and return to the terminal.</p></div></body></html>
-          `);
+          res.end(renderOAuthCallback(true, req.headers['accept-language']));
           resolve(code);
         } else {
-          res.writeHead(400);
-          res.end('Missing code parameter');
+          res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(renderOAuthCallback(false, req.headers['accept-language']));
           reject(new Error('Authorization failed: missing code'));
         }
         setTimeout(() => server.close(), 500);
