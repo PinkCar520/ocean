@@ -72,12 +72,25 @@ function adaptCommand(cmd: PowerShellAstEvidence['commands'][number]): ParsedCom
   return adaptSecurityCommand(cmd);
 }
 
+function classifyCommandName(
+  name: string,
+): 'cmdlet' | 'application' | 'unknown' {
+  if (/^[A-Za-z]+-[A-Za-z][A-Za-z0-9_]*$/.test(name)) {
+    return 'cmdlet'
+  }
+  if (/[.\\/]/.test(name)) {
+    return 'application'
+  }
+  return 'unknown'
+}
+
+
 function adaptSecurityCommand(cmd: PowerShellAstEvidence['commands'][number]): ParsedCommandElement {
   const args = cmd.elements.slice(1);
   const name = cmd.name ?? cmd.elements[0]?.text ?? '';
   return {
     name,
-    nameType: /[.\\/]/.test(name) ? 'application' : 'cmdlet',
+    nameType: classifyCommandName(name),
     elementType: 'CommandAst',
     args: args.map(e => e.kind === 'StringConstantExpressionAst' ? e.value ?? e.text : e.text),
     text: cmd.text ?? '',

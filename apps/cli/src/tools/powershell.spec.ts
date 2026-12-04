@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from './powershell.js';
-import { decodePowerShellAst, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
+import { decodePowerShellAst, referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo, getPowerShellCommandPrefixStatic, getPowerShellCompoundCommandPrefixesStatic, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
 import { execFileSync } from 'node:child_process';
 import { SecurityEngine } from '../utils/security.js';
 import { toAgentToolSet } from './index.js';
@@ -43,6 +43,47 @@ describe('CLI PowerShell tool', () => {
       changed.commands[0].elements[2].text = "'" + target + "'";
       expect(nativePowerShellReadOnlyPaths(changed), target).toBeUndefined();
     }
+  });
+
+  it('checks Git paths and repository indicators using the actual execution cwd', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-ps-git-'));
+    expect(isGitInternalPathPS('HEAD', tempRoot)).toBe(true);
+    expect(isDotGitPathPS('GIT~1/config', tempRoot)).toBe(true);
+    expect(isDotGitPathPS('hooks/project', tempRoot)).toBe(false);
+    expect(isDotGitPathPS(path.join(tempRoot, '.git', 'config'), tempRoot)).toBe(true);
+    expect(await isCurrentDirectoryBareGitRepo(tempRoot)).toBe(false);
+    await writeFile(path.join(tempRoot, 'HEAD'), 'fixture');
+    expect(await isCurrentDirectoryBareGitRepo(tempRoot)).toBe(true);
+    await mkdir(path.join(tempRoot, '.git'));
+    await writeFile(path.join(tempRoot, '.git', 'HEAD'), 'ref: refs/heads/main');
+    expect(await isCurrentDirectoryBareGitRepo(tempRoot)).toBe(false);
+    const literal = (text: string) => ({ kind: 'StringConstantExpressionAst', text, value: text, parameter: null, hasArgument: false });
+    const evidence: PowerShellAstEvidence = {
+      schema: 1, source: 'fixture', valid: true, simple: false, errors: [], nodes: [], tokens: [],
+      commands: [{ name: 'Set-Content', invocationOperator: 'Unknown', redirections: [],
+        elements: [literal('Set-Content'), literal('.git/config'), literal('fixture')] }],
+    };
+    expect(await referencePowerShellGitSafety(evidence, tempRoot)).toBe(true);
+  });
+
+  it('extracts reference static prefixes without broadening missing-spec native commands', async () => {
+    const evidence = (parts: string[][]): PowerShellAstEvidence => {
+      let offset = 0;
+      const literal = (text: string) => ({ kind: 'StringConstantExpressionAst', text, value: text, parameter: null, hasArgument: false });
+      return { schema: 1, source: parts.map(p => p.join(' ')).join('; '), valid: true, simple: parts.length === 1, flat: true, errors: [], nodes: [], tokens: [],
+        commands: parts.map(words => {
+          const text = words.join(' '), start = offset;
+          offset += text.length + 2;
+          return { name: words[0], text, start, end: start + text.length, invocationOperator: 'Unknown', redirections: [], elements: words.map(literal) };
+        }) };
+    };
+    expect(await getPowerShellCommandPrefixStatic(evidence([['Get-Process']]))).toEqual({ commandPrefix: 'Get-Process' });
+    expect(await getPowerShellCommandPrefixStatic(evidence([['Write-Output', 'hello']]))).toEqual({ commandPrefix: null });
+    expect(await getPowerShellCommandPrefixStatic(evidence([['git', 'status']]))).toEqual({ commandPrefix: null });
+    const loader = async (name: string) => name === 'git' ? { name: 'git', subcommands: [{ name: 'status' }, { name: 'log' }] } : null;
+    expect(await getPowerShellCommandPrefixStatic(evidence([['git', 'status']]), loader)).toEqual({ commandPrefix: 'git status' });
+    expect(await getPowerShellCompoundCommandPrefixesStatic(evidence([['git', 'status'], ['Git', 'log']]), undefined, loader)).toEqual([]);
+    expect(await getPowerShellCommandPrefixStatic(undefined)).toBeNull();
   });
 
   it('ports reference acceptEdits candidate semantics without overriding the Host grant boundary', () => {

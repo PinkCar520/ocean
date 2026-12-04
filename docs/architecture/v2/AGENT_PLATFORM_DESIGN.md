@@ -452,3 +452,7 @@ Session 写入/追加、Runtime event append 与 query-only journal reconciliati
 ### R02 PowerShell modeValidation 源码复制（待 CI）
 
 参考文件实际名为 `PowerShellTool/modeValidation.ts`，直接复制 `ACCEPT_EDITS_ALLOWED_CMDLETS`、`isAcceptEditsAllowedCmdlet`、`isItemTypeParamAbbrev`、`isSymlinkCreatingCommand` 和完整 `checkPermissionMode` 判断体；仅适配 types/import。复用已有 flat AST adapter（提取同一函数，不重写 parser），referencePowerShellMode 输出候选 allow/passthrough。链接创建与复合路径 namespace 变化接入 Core analyzePowerShellPaths，保留 deny 检查。当前 mode allow 不直接赋予写权限；参考 pathValidation/permissions 全局排序及实际权限模式调度仍待接入验收。保持 Ocean 硬拒绝、CLI/Gateway 现有授权边界，新增结构化回归测试，不提升账本。
+
+### R02 PowerShell gitSafety/staticPrefix 源码复制（待 CI）
+
+复制 `PowerShellTool/gitSafety.ts` 全部路径规范化与 Git 内部路径判定，及 utils/git.ts 的 bare-repo 检测（异步 stat、显式传入实际执行 cwd，避免进程 cwd 混用）；从 powershellPermissions.ts 移植 Git 写入、归档、cwd 组合 Ask 守卫并接入现有 CLI/设备 RPC 授权检查，Deny 扫描继续优先。复制 `utils/powershell/staticPrefix.ts` 与 `utils/shell/specPrefix.ts`、registry 类型及 parser classifyCommandName；现有 native flat AST adapter 复用，外部命令 Fig spec 由显式 loader 提供，未装配 Fig registry 时拒绝生成外部命令建议，防止无 spec 的宽泛授权。未接入交互 UI 的持久授权建议，未扩大 grant 范围。增加 cwd/Git/静态前缀测试；账本不变。
