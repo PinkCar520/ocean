@@ -120,3 +120,13 @@ test('browser is skipped only for audited CLI visual surfaces',()=>{
  assert.match(ci,/engineering-browser:\n    needs: product-scope\n    if: needs\.product-scope\.outputs\.browser == 'true'/);
  assert.match(ci,/browser: \$\{\{ steps\.scope\.outputs\.browser \}\}/);
 });
+
+test('browser cache stays on Node 24 action and locked platform key',()=>{
+ const wf=read('.github/workflows/engineering-browser.yml');
+ assert.match(wf,/runs-on: ubuntu-24\.04/);
+ assert.match(wf,/uses: actions\/cache@v5/);
+ assert.ok(wf.includes('~/.cache/ms-playwright'));
+ assert.ok(wf.includes('~/.cache/electron'));
+ assert.ok(wf.includes("hashFiles('pnpm-lock.yaml')"));
+ assert.match(wf,/pnpm exec playwright install --with-deps chromium/);
+});

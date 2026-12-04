@@ -1,3 +1,5 @@
+import { cliSymbols, selectionMarker, terminalRule } from './design/symbols.js';
+import { cliColors } from './design/tokens.js';
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { Box, Text, useCursor, useStdout } from 'ink';
 import wrapAnsiNpm from 'wrap-ansi';
@@ -69,7 +71,7 @@ export function MessageInput({
       stdout.off('resize', handleResize);
     };
   }, [stdout]);
-  const rule = '─'.repeat(Math.max(1, terminalColumns - 1));
+  const rule = terminalRule(terminalColumns);
   // 输入内容区留 1 列余量（前缀 3 列），避免末行写满整行触发终端自动换行
   const inputWidth = Math.max(1, terminalColumns - 4);
 
@@ -160,7 +162,7 @@ export function MessageInput({
     if (!value && !isThinking) {
       return (
         <Text>
-          <Text key="cursor-empty" backgroundColor="cyan" color="black">
+          <Text key="cursor-empty" backgroundColor={cliColors.selection} inverse={cliColors.monochrome} color={cliColors.onAccent}>
             {' '}
           </Text>
           <Text key="placeholder" dimColor>
@@ -178,14 +180,15 @@ export function MessageInput({
     const fullText = value;
     for (let i = 0; i <= fullText.length; i++) {
       let char = fullText[i] || ' ';
-      let color = (isCommand && i < commandPart.length) ? 'cyan' : 'white';
+      let color = (isCommand && i < commandPart.length) ? cliColors.accent : cliColors.foreground;
 
       const isCursor = i === cursorOffset;
       segments.push(
         <Text 
           key={i} 
-          color={isCursor ? 'black' : color} 
-          backgroundColor={isCursor ? 'cyan' : undefined}
+          color={isCursor ? cliColors.onAccent : color} 
+          backgroundColor={isCursor ? cliColors.selection : undefined}
+          inverse={isCursor && cliColors.monochrome}
         >
           {char}
         </Text>
@@ -197,7 +200,7 @@ export function MessageInput({
     if (isCommand && firstSpace === -1 && activeMatches[selectedIndex]) {
       const matchName = activeMatches[selectedIndex].name;
       if (matchName !== value) {
-        segments.push(<Text key="ghost" color="gray" italic>{matchName.slice(value.length)}</Text>);
+        segments.push(<Text key="ghost" color={cliColors.muted} italic>{matchName.slice(value.length)}</Text>);
       }
     }
 
@@ -226,16 +229,16 @@ export function MessageInput({
   return (
     <Box flexDirection="column" marginTop={1}>
       <Box>
-        <Text color="gray">{rule}</Text>
+        <Text color={cliColors.muted}>{rule}</Text>
       </Box>     
       <Box>
         <Box marginRight={1}>
-          <Text bold color={isWaiting ? 'green' : 'gray'}>{'› '}</Text>
+          <Text bold color={isWaiting ? cliColors.accent : cliColors.muted}>{cliSymbols.selection + ' '}</Text>
         </Box>
         <Box width={inputWidth}>{renderedContent}</Box>
       </Box>
       <Box>
-        <Text color="gray">{rule}</Text>
+        <Text color={cliColors.muted}>{rule}</Text>
       </Box>
 
       {/* Suggestions List - Interactive & Scrolling */}
@@ -245,14 +248,14 @@ export function MessageInput({
             const absoluteIndex = startIndex + relativeIndex;
             const isSelected = absoluteIndex === selectedIndex;
             return (
-              <Box key={cmd.name} backgroundColor={isSelected ? 'cyan' : undefined} paddingX={isSelected ? 1 : 0}>
-                <Box width={22}>
-                  <Text color={isSelected ? 'black' : 'gray'} bold={isSelected}>
-                    {isSelected ? '› ' : '  '}
+              <Box key={cmd.name} backgroundColor={isSelected ? cliColors.selection : undefined} paddingX={1}>
+                <Box width={Math.min(22, Math.max(16, terminalColumns - 10))} flexShrink={0}>
+                  <Text color={isSelected ? cliColors.onAccent : cliColors.muted} bold={isSelected}>
+                    {selectionMarker(isSelected)}
                     {cmd.name}
                   </Text>
                 </Box>
-                <Text color={isSelected ? 'black' : 'dimColor'}>{cmd.desc}</Text>
+                <Box flexGrow={1} flexShrink={1}><Text wrap="truncate-end" color={isSelected ? cliColors.onAccent : undefined} dimColor={!isSelected}>{cmd.desc}</Text></Box>
               </Box>
             );
           })}

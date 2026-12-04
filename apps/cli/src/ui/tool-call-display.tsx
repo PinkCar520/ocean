@@ -1,3 +1,5 @@
+import { cliSymbols } from './design/symbols.js';
+import { cliColors } from './design/tokens.js';
 import React from 'react';
 import { Box, Text } from 'ink';
 
@@ -33,12 +35,12 @@ function formatArgs(args: any): string {
 
 function formatResult(result: any): string {
   if (typeof result === 'string') return result.slice(0, 80);
-  if (result?.error) return `✗ ${result.error}`;
+  if (result?.error) return `${cliSymbols.danger} ${result.error}`;
   if (result?.data?.kind === 'image') return `Image: ${result.data.path} (${result.data.mediaType}, ${result.data.size} bytes)`;
   if (result?.data?.kind === 'notebook') return `Notebook: ${result.data.path} (${result.data.cellCount} cells)`;
   if (Array.isArray(result?.tasks) && typeof result?.mode === 'string') {
-    const icons: Record<string, string> = { todo: '○', doing: '◐', done: '✓', failed: '✗' };
-    const lines = result.tasks.map((task: any) => `${icons[task.status] ?? '○'} ${task.id}. ${task.subject}`);
+    const icons: Record<string, string> = { todo: cliSymbols.inactive, doing: cliSymbols.working, done: cliSymbols.success, failed: cliSymbols.danger };
+    const lines = result.tasks.map((task: any) => `${icons[task.status] ?? cliSymbols.inactive} ${task.id}. ${task.subject}`);
     return [result.message ?? `Plan mode: ${result.mode}`, ...lines].join('\n').slice(0, 320);
   }
   if (result?.data) {
@@ -56,23 +58,25 @@ export function ToolCallDisplay({ toolCalls, toolResults }: ToolCallDisplayProps
         const icon = TOOL_ICONS[tc.name] || '⚙';
         const result = toolResults[i];
         const isDone = !!result;
+        const failed = isDone && (Boolean(result.result?.error) || result.result?.success === false);
+        const statusColor = failed ? cliColors.danger : isDone ? cliColors.success : cliColors.warning;
 
         return (
           <Box key={i} flexDirection="column" marginBottom={1}>
             <Box>
-              <Text bold color={isDone ? 'green' : 'yellow'}>
+              <Text bold color={statusColor}>
                 {`${icon} ${tc.name}`}
               </Text>
               <Text>
                 {` ${formatArgs(tc.args)}`}
               </Text>
               {isDone && (
-                <Text bold color="green">{' ✓'}</Text>
+                <Text bold color={statusColor}>{' ' + (failed ? cliSymbols.danger : cliSymbols.success)}</Text>
               )}
             </Box>
             {result && (
               <Box marginLeft={2}>
-                <Text color="cyan">
+                <Text color={failed ? cliColors.danger : cliColors.info}>
                   {`↳ ${formatResult(result.result)}`}
                 </Text>
               </Box>
