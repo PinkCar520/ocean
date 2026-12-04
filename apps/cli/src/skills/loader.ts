@@ -85,7 +85,10 @@ function loadSkill(skillPath: string): LoadedSkill | null {
       const info = fs.lstatSync(skillMd);
       if (!info.isFile() || info.isSymbolicLink() || info.size > 256 * 1024 || fs.realpathSync(skillPath) !== canonicalPath) throw new Error('Unsafe skill path');
       const loaded = parseFrontmatter(fs.readFileSync(skillMd, 'utf8'));
-      if (loaded.manifest?.name !== manifest.name) throw new Error('Skill metadata changed; reload catalog');
+      // Body-only edits remain lazy. A changed policy cannot be paired with
+      // stale discovery metadata: rediscover before activating that version.
+      if (!loaded.manifest || JSON.stringify(loaded.manifest) !== JSON.stringify(manifest))
+        throw new Error('Skill metadata changed; reload catalog');
       return loaded.body;
     },
     sourcePath: skillPath,

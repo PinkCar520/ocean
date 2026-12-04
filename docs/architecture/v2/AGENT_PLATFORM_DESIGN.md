@@ -250,3 +250,7 @@ Phase 0 退出：独立核对上述源码范围、明确 ABI/事件兼容与生�
 新建 inline Run 在既有 run.created 事件中记录原始 modelTurnLimit；恢复从经验证的事件历史计算已接受模型决策边界（calling_model → validating_tools / persisting_results / completed），不把未取得决策的 provider 尝试或压缩请求算作轮次。收到有效决策并进入工具验证即保守计费，即使后续 proposal 或 transcript 持久化失败。恢复时限额不超过原始上限；若旧记录无上限，则仅以当前/默认限额和已记录轮次约束，不伪造历史配置。旧事件可读；旧版本运行器不会实施新增限制，回滚需单独评估。
 
 Gateway 继续以持久化 succeeded model_call RunStep 计数和现有配置/请求/子任务上限计算，双方共享 hasModelTurnBudget 判定。未改变 Gateway 的 Run 配置持久化、异步工具协议或计数边界，尚未声称同 Run 轮次预算完全等价。新增 Core 事件重放测试与 CLI 文件存储、真实工具 journal、transcript 故障和新 SessionStore 实例恢复的 1/2 轮边界回归；恢复传入更大的上限也不能追加预算。下一步验证 Gateway 实际入口的边界及配置变化、提交决策计费差异与旧版本回滚。能力账本状态不变。
+
+### 11.4 CLI Skill 来源版本切片（待 CI）
+
+保持正文按需加载：正文单独修改可重新读取，但元数据变化必须重新发现，不把新正文与过期工具/审批声明组合。生产 activate_skill 读取一次正文，生成 host-derived SHA-256（版本域、发现身份/来源/路径、描述、allowlist、追加审批声明、兼容字段、正文），随真实工具回执持久化；恢复核对正确配对的调用、回执及当前已授权目录版本。无法证明版本、来源消失或内容/策略变化时拒绝该会话自动恢复，提示开启新会话；旧无版本回执没有安全回填依据，因此不猜测旧权限。Core skill.activated 兼容新增可选 skillRevision，拒绝同 Run 已绑定版本变化/降级。现有实时授权不变，未授权模型输出不能提供规则。该严格旧会话恢复行为需要独立评审与升级说明；尚未统一 Gateway 版本化 binding、完整 CLI 追加审批或运行全量参考验收。不更新 manifest 状态。

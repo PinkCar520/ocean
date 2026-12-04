@@ -13,6 +13,7 @@ vi.mock('./core-model-adapter.js', () => ({
   createAiSdkModelPort: () => ({ next }),
 }));
 import { runOceanCoreLocal } from './core-local-runtime.js';
+import { createSkillActivationTool } from '../tools/skill-tool.js';
 
 const roots: string[] = [];
 beforeEach(() => next.mockReset());
@@ -430,8 +431,7 @@ describe('CLI Skill activation and Session restoration', () => {
   };
   const executeRead = vi.fn(async () => ({ file: 'x' }));
   const tools = {
-   activate_skill: { inputSchema: z.object({ skill_name: z.string() }),
-    execute: async () => ({ skill: 'review', sourcePath: skill.sourcePath, instructions: 'Review instructions' }) },
+   activate_skill: createSkillActivationTool([skill]),
    shell: { inputSchema: z.object({ command: z.string() }), execute: executeRead },
   };
   const options = {
@@ -465,5 +465,12 @@ describe('CLI Skill activation and Session restoration', () => {
   expect(restored.activeSkills).toEqual(['review']);
   expect(restored.skillToolConstraints.review).toEqual(allowedTools);
   expect(next.mock.calls[2][2]).toEqual({ skillToolScopes: [allowedTools] });
+  expect((await runtime.read('restored-run')).find(event => event.type === 'skill.activated'))
+   .toMatchObject({ skillRevision: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  const changed = { ...skill, manifest: { ...skill.manifest, 'allowed-tools': ['shell'] } };
+  await expect(runOceanCoreLocal({ ...options, skills: [changed], runId: 'changed-skill-run' }))
+   .rejects.toThrow('version changed');
+  expect(next).toHaveBeenCalledTimes(3);
+  expect(executeRead).not.toHaveBeenCalled();
  });
 });

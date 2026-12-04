@@ -183,3 +183,19 @@ describe('persisted inline model turn budget', () => {
   expect((await runtime.snapshot('legacy')).modelTurnLimit).toBeUndefined();
  });
 });
+
+describe('versioned Skill activation', () => {
+ it('persists a binding and rejects a different version or downgrade within a Run', async () => {
+  const { AgentRuntime } = await import('./agent-runtime.js');
+  const { MemoryRuntimeEventStore } = await import('./runtime-memory-store.js');
+  const store = new MemoryRuntimeEventStore();
+  const runtime = new AgentRuntime(store, { execute: async () => null });
+  await runtime.create('skill-version', 'session');
+  await runtime.activateSkill('skill-version', 'review', 'project', [], 'a'.repeat(64));
+  await expect(runtime.activateSkill('skill-version', 'review', 'project', ['shell'], 'b'.repeat(64)))
+   .rejects.toThrow('Skill revision cannot change');
+  await expect(runtime.activateSkill('skill-version', 'review', 'project', ['shell']))
+   .rejects.toThrow('Skill revision cannot change');
+  expect((await runtime.snapshot('skill-version')).skillToolConstraints.review).toEqual([]);
+ });
+});

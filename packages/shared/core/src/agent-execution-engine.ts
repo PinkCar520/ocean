@@ -47,9 +47,9 @@ export interface AgentExecutionPorts<Message> {
   /** Host restores previously activated skills from durable Session evidence.
    * Skill scopes only constrain tools; they never grant host permissions.
    */
-  restoreSkills?(sessionId: string): Promise<readonly { id: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[] }[]>;
+  restoreSkills?(sessionId: string): Promise<readonly { id: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; revision?: string }[]>;
   /** Skill host identifies a successful activation without granting permissions. */
-  activatedSkill?(toolName: string, result: unknown): { id: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[] } | undefined;
+  activatedSkill?(toolName: string, result: unknown): { id: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; revision?: string } | undefined;
   completion: AgentCompletionPort<Message>;
 }
 export interface AgentExecutionResult {
@@ -511,13 +511,13 @@ export class AgentExecutionEngine<Message> {
       // constraints already recorded for this run.
       for (const skill of await ports.restoreSkills?.(sessionId) ?? []) {
         if (!snapshot.activeSkills.includes(skill.id))
-          await runtime.activateSkill(runId, skill.id, skill.source, skill.allowedTools);
+          await runtime.activateSkill(runId, skill.id, skill.source, skill.allowedTools, skill.revision);
       }
     } else {
       await runtime.create(runId, sessionId, maxSteps ?? 30);
       try {
         for (const skill of await ports.restoreSkills?.(sessionId) ?? [])
-          await runtime.activateSkill(runId, skill.id, skill.source, skill.allowedTools);
+          await runtime.activateSkill(runId, skill.id, skill.source, skill.allowedTools, skill.revision);
       } catch (error) {
         await runtime.markInterrupted(runId);
         await runtime.transition(runId, 'failed');
@@ -653,7 +653,7 @@ export class AgentExecutionEngine<Message> {
           claimed.add(call.id);
           // An activated skill must only enter durable Runtime state after its
           // invocation/result pair is committed to the Session transcript.
-          if (activated) await runtime.activateSkill(runId, activated.id, activated.source, activated.allowedTools);
+          if (activated) await runtime.activateSkill(runId, activated.id, activated.source, activated.allowedTools, activated.revision);
         }
       } catch (error) {
         await runtime.transition(runId, signal?.aborted ? 'cancelled' : 'interrupted');

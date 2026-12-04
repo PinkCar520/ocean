@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { LoadedSkill } from '../types.js';
+import { skillRevision } from '../skills/skill-revision.js';
 
 /** Expose loaded, versioned workspace skills through an explicit model tool. */
 export function createSkillActivationTool(skills: LoadedSkill[]) {
@@ -12,10 +13,12 @@ export function createSkillActivationTool(skills: LoadedSkill[]) {
     async execute(input: { skill_name: string }) {
       const skill = skills.find((item) => item.manifest.name === input.skill_name);
       if (!skill) return { error: `Skill "${input.skill_name}" is not available in this workspace.` };
+      const instructions = skill.content;
       return {
         skill: skill.manifest.name,
-        instructions: skill.content,
+        instructions,
         sourcePath: skill.sourcePath,
+        skillRevision: skillRevision(skill, instructions),
       };
     },
   };

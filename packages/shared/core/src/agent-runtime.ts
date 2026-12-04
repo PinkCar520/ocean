@@ -49,12 +49,13 @@ export class AgentRuntime {
 
   async activateSkill(
     runId: string, skillId: string, source: 'plugin' | 'user' | 'project',
-    allowedTools?: readonly string[],
+    allowedTools?: readonly string[], skillRevision?: string,
   ): Promise<RuntimeSnapshot> {
     const current = await this.snapshot(runId);
     await this.store.append(runId, current.revision, [{
       type: 'skill.activated', runId, at: stamp(), skillId, source,
       ...(allowedTools === undefined ? {} : { allowedTools: [...allowedTools] }),
+      ...(skillRevision === undefined ? {} : { skillRevision }),
     }]);
     return this.snapshot(runId);
   }

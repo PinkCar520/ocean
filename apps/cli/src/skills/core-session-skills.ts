@@ -1,10 +1,12 @@
 import type { ModelMessage } from 'ai';
 import type { LoadedSkill } from '../types.js';
+import { skillRevision } from './skill-revision.js';
 
 export interface SessionSkillActivation {
   id: string;
   source: 'plugin' | 'user' | 'project';
   allowedTools?: readonly string[];
+  revision?: string;
 }
 
 /** Skills are discovered by the host. Activation results can only identify a
@@ -12,25 +14,40 @@ export interface SessionSkillActivation {
  */
 export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
   const catalog = new Map(skills.map(skill => [skill.manifest.name, skill]));
-  const describe = (name: string): SessionSkillActivation | undefined => {
+  const describe = (name: string, revision?: string): SessionSkillActivation | undefined => {
     const skill = catalog.get(name);
     if (!skill) return undefined;
     const allowed = skill.manifest['allowed-tools'];
     return {
       id: skill.manifest.name,
       source: skill.source ?? 'project',
+      ...(revision === undefined ? {} : { revision }),
       ...(allowed === undefined ? {} : { allowedTools: [...allowed] }),
     };
   };
-  const activatedSkill = (toolName: string, output: unknown): SessionSkillActivation | undefined => {
+  const activatedSkill = (toolName: string, output: unknown, restoring = false): SessionSkillActivation | undefined => {
     if (toolName !== 'activate_skill' || !output || typeof output !== 'object' || Array.isArray(output))
       return undefined;
     const result = output as Record<string, unknown>;
     if (typeof result.skill !== 'string' || typeof result.sourcePath !== 'string' || result.error)
       return undefined;
     const skill = catalog.get(result.skill);
-    if (!skill || skill.sourcePath !== result.sourcePath) return undefined;
-    return describe(result.skill);
+    if (!skill || skill.sourcePath !== result.sourcePath) {
+      if (restoring) throw new Error('Previously activated Skill source is unavailable; start a new session.');
+      return undefined;
+    }
+    if (result.skillRevision === undefined) {
+      // Old results did not record the policy version. Live compatibility
+      // adapters may still emit them, but recovery must not infer old scope
+      // from a potentially changed catalog.
+      if (restoring) throw new Error('Previously activated Skill has no version evidence; start a new session.');
+      return describe(result.skill);
+    }
+    if (typeof result.skillRevision !== 'string' || typeof result.instructions !== 'string' ||
+        skillRevision(skill, result.instructions) !== result.skillRevision ||
+        skillRevision(skill, skill.content) !== result.skillRevision)
+      throw new Error('Previously activated Skill version changed; start a new session.');
+    return describe(result.skill, result.skillRevision);
   };
   const restoreSkills = (messages: readonly ModelMessage[]): SessionSkillActivation[] => {
     const calls = new Map<string, string>();
@@ -49,8 +66,12 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
           const output = part.output as unknown;
           const value = output && typeof output === 'object' && 'type' in output &&
             output.type === 'json' && 'value' in output ? output.value : output;
-          const skill = activatedSkill('activate_skill', value);
-          if (skill?.id === requested) active.set(skill.id, skill);
+          // Only a correctly paired successful receipt can create a binding.
+          if (part.toolName === 'activate_skill' && value && typeof value === 'object' &&
+              'skill' in value && value.skill === requested) {
+            const skill = activatedSkill('activate_skill', value, true);
+            if (skill) active.set(skill.id, skill);
+          }
           calls.delete(part.toolCallId);
         }
       }

@@ -22,7 +22,7 @@ export type RuntimeEvent = (
   | { type: 'tool.settled'; runId: string; at: string; invocationId: string; outcome: 'succeeded' | 'failed' | 'unknown'; result?: unknown }
   | { type: 'tool.reconciled'; runId: string; at: string; invocationId: string; outcome: 'succeeded' | 'failed'; result?: unknown }
   | { type: 'run.completion_verified'; runId: string; at: string; checks: readonly string[] }
-  | { type: 'skill.activated'; runId: string; at: string; skillId: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[] }
+  | { type: 'skill.activated'; runId: string; at: string; skillId: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; skillRevision?: string }
   | { type: 'tool.rejected'; runId: string; at: string; invocationId: string; toolName: string; reason: 'policy' | 'approval' | 'input'; transcriptRecorded?: true }
 ) & { schemaVersion?: 1 };
 export interface ToolInvocation {
@@ -93,6 +93,7 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
     Object.values(pendingTools).every(value => value === 'succeeded');
   const activeSkills = new Set<string>();
   const skillToolConstraints: Record<string, readonly string[] | null> = {};
+  const skillRevisions = new Map<string, string>();
   for (const event of events) {
     if (event.runId !== runId) throw new Error('Runtime event belongs to another run');
     if (event.schemaVersion !== undefined && event.schemaVersion !== 1) throw new Error('Unsupported runtime event schema');
@@ -165,6 +166,12 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
           (!Array.isArray(event.allowedTools) ||
            event.allowedTools.some(tool => typeof tool !== 'string' || !tool.trim())))
         throw new Error('Invalid skill tool constraints');
+      const priorRevision = skillRevisions.get(event.skillId);
+      if (event.skillRevision !== undefined && !/^[a-f0-9]{64}$/.test(event.skillRevision))
+        throw new Error('Invalid Skill revision');
+      if (priorRevision !== undefined && event.skillRevision !== priorRevision)
+        throw new Error('Skill revision cannot change within a Run');
+      if (event.skillRevision !== undefined) skillRevisions.set(event.skillId, event.skillRevision);
       activeSkills.add(event.skillId);
       skillToolConstraints[event.skillId] = event.allowedTools === undefined
         ? null : [...new Set(event.allowedTools)];
