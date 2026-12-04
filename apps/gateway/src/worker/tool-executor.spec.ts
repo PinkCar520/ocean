@@ -289,7 +289,7 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
       });
       const name = scenario === 'undeclared' ? 'other.tool' : 'command.tool';
       registry.register({ name, description: 'test command tool', requiresApproval: scenario === 'mandatory', execute: toolExecute });
-      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockImplementation((tool: string) => ({
+      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockImplementation((tool: unknown) => ({
         action: tool === 'activate_skill' ? (scenario === 'revoked' ? 'deny' : 'allow') : 'ask',
         reason: 'fixture', policyVersion: 'host-v1',
         source: tool === 'activate_skill' || scenario === 'explicit-ask' ? 'rule' : 'default',
@@ -322,7 +322,7 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
         run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata },
       });
       registry.register({ name: 'bash', description: 'test shell', execute: toolExecute });
-      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockImplementation((tool: string) => ({
+      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockImplementation((tool: unknown) => ({
         action: tool === 'activate_skill' ? 'allow' : 'ask', source: tool === 'activate_skill' ? 'rule' : 'default',
         reason: 'fixture', policyVersion: 'host-v1',
       } as any));

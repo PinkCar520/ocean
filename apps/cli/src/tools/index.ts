@@ -204,8 +204,8 @@ export async function toAgentToolSet(
       // MCP server tools can have arbitrary side effects; require approval by default.
       requiresApproval: (input: any) => permissionPolicy.evaluate(definition.name, input, definition.server) === 'ask',
       permissionServer: definition.server,
-      commandGrantEligible: (input: any) => permissionPolicy.allowsCommandGrant(definition.name, input, definition.server),
-      commandRulesMatch: (input: any, scopes: readonly (readonly string[] | null)[]) => skillCommandRulesMatch(definition.name, scopes, input, undefined, definition.server),
+      commandGrantEligible: async (input: any) => permissionPolicy.allowsCommandGrant(definition.name, input, definition.server),
+      commandRulesMatch: async (input: any, scopes: readonly (readonly string[] | null)[]) => skillCommandRulesMatch(definition.name, scopes, input, undefined, definition.server),
       beforeApproval: async (input: any) => {
         if (await taskPlan.isPlanMode()) {
           return `Plan mode is active. MCP tool ${definition.name} is blocked until task_plan(action="exit") ends planning.`;
