@@ -467,8 +467,8 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    else process.env.WORKER_CHAT_CONTEXT_TOKENS = previousLimit;
   }
  }, 45000);
- it('routes legacy Gateway plain chat without creating a Run and rejects Run-only options before dispatch', async () => {
-  const config = jest.spyOn(chatConfig, 'get').mockReturnValue('false');
+ it('routes legacy Gateway plain chat separately from an already queued durable Run', async () => {
+  const config = jest.spyOn(chatConfig, 'get').mockReturnValue('true');
   const fallback = jest.spyOn(legacyChat, 'streamResponse').mockImplementation(async (_messages, _ctx, _model, _session, write) => {
    write?.({ type: 'start' });
    write?.({ type: 'text-start', id: 'legacy-fixture' });
@@ -480,6 +480,17 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    .auth(auth(), { type: 'bearer' }).timeout({ deadline: 10000 });
   const base = { text: 'Plain legacy request', stream: true };
   try {
+   const input = 'Gateway ingress switch queued Run fixture';
+   const before = providerContract.requests.length;
+   const created = await request(app.getHttpServer()).post('/api/runs')
+    .auth(auth(), { type: 'bearer' }).send({ space: { id: spaceId, type: 'work' },
+     input, metadata: { modelId: providerModelId, maxTurns: 1, toolNames: [] } }).expect(201);
+   expect(created.body.run.status).toBe('queued');
+   const runId = created.body.run.id;
+   const delivery = await db.outboxEvent.findFirstOrThrow({
+    where: { aggregateId: runId, topic: 'run.requested', status: 'pending' },
+   });
+   config.mockReturnValue('false');
    const runsBefore = await db.agentRun.count({ where: { userId } });
    for (const options of [{ nonInteractive: true }, { sdkApproval: true },
     { toolNames: [] }, { systemPrompt: 'Replacement fixture' }, { appendSystemPrompt: 'Addendum fixture' }]) {
@@ -493,7 +504,25 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(fallback).toHaveBeenCalledTimes(1);
    expect(fallback.mock.calls[0][0]).toEqual([{ role: 'user', content: 'Plain legacy request' }]);
    expect(await db.agentRun.count({ where: { userId } })).toBe(runsBefore);
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'queued' });
+   expect(providerContract.requests.slice(before)).toHaveLength(0);
+
+   worker.start();
+   await waitFor(runId, 'succeeded');
+   const deadline = Date.now() + 4000;
+   while ((await db.outboxEvent.findUniqueOrThrow({ where: { id: delivery.id } })).status !== 'processed') {
+    if (Date.now() > deadline) throw new Error('Worker did not settle the original durable delivery');
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+   const calls = providerContract.requests.slice(before);
+   expect(calls).toHaveLength(1);
+   expect(calls[0].messages.some(message => message.role === 'user' && message.content?.includes(input))).toBe(true);
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(1);
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
+   expect(await db.agentRun.count({ where: { userId } })).toBe(runsBefore);
+   expect(fallback).toHaveBeenCalledTimes(1);
   } finally {
+   worker.stop();
    config.mockRestore();
    fallback.mockRestore();
   }
