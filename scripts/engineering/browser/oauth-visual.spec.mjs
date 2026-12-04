@@ -42,10 +42,21 @@ for(const lang of ['en','zh'])for(const theme of ['light','dark']){
   }
   try{
    await page.goto('http://oauth.test/authorize');
-   const email=page.getByLabel(zh?'邮箱':'Email',{exact:true});
+   const email=page.getByLabel(zh?'电子邮箱':'Email address',{exact:true});
    const password=page.getByLabel(zh?'密码':'Password',{exact:true});
-   const submit=page.getByRole('button',{name:zh?'登录并授权':'Sign in & authorize'});
+   const submit=page.getByRole('button',{name:zh?'登录 Ocean':'Sign In to Ocean'});
    await expect(submit).toBeVisible();
+   await expect(page.getByRole('button',{name:zh?'忘记密码？':'Forgot?'})).toHaveAttribute('aria-disabled','true');
+   await expect(page.getByRole('button',{name:zh?'SSO 门户':'SSO Portal'})).toHaveAttribute('aria-disabled','true');
+   await expect(page.getByRole('button',{name:zh?'生物识别':'Bio-Logic'})).toHaveAttribute('aria-disabled','true');
+   await expect(page.locator('[data-auth-form] svg')).toHaveCount(5);
+   await expect(email).toHaveCSS('height','48px');
+   await expect(email).toHaveCSS('padding-left','44px');
+   await expect(email).toHaveCSS('border-radius','12px');
+   await expect(submit).toHaveCSS('height','48px');
+   await expect(page.locator('.alt').first()).toHaveCSS('height','44px');
+   await expect(page.locator('[data-auth-form]')).toHaveCSS('border-radius','26px');
+   if(theme==='light')await expect(submit).toHaveCSS('background-color','rgb(27, 27, 26)');
    await capture('login');
    await email.fill('tester@example.com');
    await password.fill('fixture-password');
