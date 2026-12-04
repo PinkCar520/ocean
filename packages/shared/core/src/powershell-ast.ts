@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { homedir } from 'node:os';
+import { dirname } from 'node:path';
 import { powerShellPathConfig, powerShellPathParameterKind } from './powershell-path-config.js';
 
 const execute = promisify(execFile);
@@ -50,6 +52,19 @@ $result = @{
       end = $cmd.Extent.EndOffset
       invocationOperator = $cmd.InvocationOperator.ToString()
       redirections = @($cmd.Redirections | ForEach-Object { $_.GetType().Name })
+      expressionPipelineSources = @(
+        if ($cmd.Parent -is [System.Management.Automation.Language.PipelineAst]) {
+          foreach ($part in $cmd.Parent.PipelineElements) {
+            if ($part -eq $cmd) { break }
+            if ($part -is [System.Management.Automation.Language.CommandExpressionAst]) {
+              $expr = $part.Expression
+              @{ kind = $expr.GetType().Name; text = $expr.Extent.Text;
+                value = if ($expr -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $expr.Value } else { $null };
+                items = @(Get-OceanLiteralArray $expr) }
+            }
+          }
+        }
+      )
       elements = @($cmd.CommandElements | ForEach-Object {
         $element = $_
         @{
@@ -92,7 +107,7 @@ export interface PowerShellAstEvidence {
   errors: string[];
   nodes: string[];
   tokens: string[];
-  commands: Array<{ name: string | null; text?: string; start?: number; end?: number; invocationOperator: string; redirections: string[]; elements: PowerShellAstElement[] }>;
+  commands: Array<{ name: string | null; text?: string; start?: number; end?: number; invocationOperator: string; redirections: string[]; expressionPipelineSources?: PowerShellLiteralEvidence[]; elements: PowerShellAstElement[] }>;
 }
 
 function stringArray(value: unknown): value is string[] {
@@ -119,6 +134,8 @@ export function decodePowerShellAst(output: string): PowerShellAstEvidence | und
     if (x.commands.some((c: any) => c.text !== undefined &&
         (typeof c.text !== 'string' || !Number.isInteger(c.start) || !Number.isInteger(c.end) ||
           c.start < 0 || c.end <= c.start || c.end > x.source.length || x.source.slice(c.start, c.end) !== c.text))) return undefined;
+    if (x.commands.some((c: any) => c.expressionPipelineSources !== undefined &&
+        (!Array.isArray(c.expressionPipelineSources) || !c.expressionPipelineSources.every(isLiteralEvidence)))) return undefined;
     if (x.fileRedirections !== undefined && (!Array.isArray(x.fileRedirections) || !x.fileRedirections.every(isLiteralEvidence))) return undefined;
     if (x.commands.some((c: any) => c.elements.some((e: unknown) => {
       if (!isLiteralEvidence(e)) return true;
@@ -230,7 +247,7 @@ export function powerShellDenyFragments(source: string): readonly string[] {
   }).filter(Boolean))];
 }
 
-export interface PowerShellPathAccess { operation: 'read' | 'write'; target: string; }
+export interface PowerShellPathAccess { operation: 'read' | 'write'; target: string; denyOnly?: true; removal?: true; }
 export interface PowerShellPathAnalysis { accesses: PowerShellPathAccess[]; ambiguous: boolean; }
 
 
@@ -250,8 +267,8 @@ export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerSh
       return [item.value];
     });
   };
-  const add = (operation: 'read' | 'write', targets: readonly string[]) => {
-    for (const target of targets) accesses.push({ operation, target });
+  const add = (operation: 'read' | 'write', targets: readonly string[], removal = false, denyOnly = false) => {
+    for (const target of targets) accesses.push({ operation, target, ...(removal && { removal: true as const }), ...(denyOnly && { denyOnly: true as const }) });
   };
   for (const cmd of evidence.commands) {
     const rawName = cmd.name?.toLowerCase().split('\\').pop() ?? '';
@@ -260,6 +277,13 @@ export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerSh
       ambiguous = true;
     if (!config) continue;
     const operation = config.operationType === 'read' ? 'read' : 'write';
+    const isRemoval = name === 'remove-item';
+    // Reference checkPathConstraintsForStatement: expression pipeline sources
+    // cannot establish path safety. Known literals still reach the deny pass.
+    for (const expression of cmd.expressionPipelineSources ?? []) {
+      ambiguous = true;
+      add(operation, values(expression), isRemoval, true);
+    }
     const args = cmd.elements.slice(1);
     const positional: PowerShellLiteralEvidence[] = [];
     let source: string[] = [], destination: string[] = [], leaf: string[] = [];
@@ -279,7 +303,9 @@ export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerSh
       const take = () => element.hasArgument ? element.argument :
         args[i + 1] && args[i + 1].kind !== 'CommandParameterAst' ? args[++i] : undefined;
       if (kind === 'path' || leafParam) {
-        const targets = values(take());
+        const argument = take();
+        if (element.hasArgument && hasComplexColonValue(argument?.text ?? '')) ambiguous = true;
+        const targets = values(argument);
         if (!config.pathParams.includes('-' + parameter) && !leafParam) ambiguous = true;
         if (leafParam) { leafBound = true; leaf.push(...targets); }
         else if (destinationParam) { destinationBound = true; destination.push(...targets); }
@@ -288,15 +314,19 @@ export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerSh
         if (element.hasArgument) ambiguous = true;
       } else if (kind === 'value') {
         if (parameter && 'uri'.startsWith(parameter)) namedUri = true;
-        checkValue(take());
+        const argument = take();
+        if (element.hasArgument && hasComplexColonValue(argument?.text ?? '')) ambiguous = true;
+        checkValue(argument);
       } else {
         // Reference: unknown parameters require Ask; colon-bound literals
         // still contribute to path-level Deny, never to an automatic grant.
         ambiguous = true;
-        if (element.hasArgument) add(operation, values(element.argument));
+        if (element.hasArgument) add(operation, values(element.argument), isRemoval, true);
       }
     }
-    if (!namedUri && config.positionalSkip) positional.splice(0, config.positionalSkip);
+    if (!namedUri && config.positionalSkip) {
+      for (const item of positional.splice(0, config.positionalSkip)) checkValue(item);
+    }
     if (!config.pathParams.length && positional.length) ambiguous = true;
     if (!sourceBound && positional.length && config.pathParams.length) source = values(positional.shift());
     if (dual && !destinationBound && positional.length) destination = values(positional.shift());
@@ -305,10 +335,11 @@ export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerSh
     // positional paths are restrictive candidates for other cmdlets.
     if (!['set-content', 'add-content', 'set-item', 'new-item', 'rename-item'].includes(name) && config.pathParams.length)
       for (const item of positional) source.push(...values(item));
-    add(operation, source);
+    add(operation, source, isRemoval);
     if (name === 'copy-item' || name === 'move-item') add('read', source);
     add('write', destination);
     if (leaf.length) {
+      if (!source.length && name === 'new-item') add('write', leaf.filter(item => !/[/\\:]/.test(item) && item !== '.' && item !== '..'), false, true);
       // Leaf names are relative to source (new-item: directory; rename-item:
       // source parent). Keep these ambiguous until Host-specific resolution.
       ambiguous = true;
@@ -321,24 +352,141 @@ export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerSh
     }
     if ((dual && !destination.length) || (operation === 'write' && !config.optionalWrite && !source.length && !destination.length)) ambiguous = true;
   }
-  for (const target of evidence.fileRedirections ?? []) add('write', values(target));
+  for (const target of evidence.fileRedirections ?? []) add('write', values(target).filter(value => !/^\$null$/i.test(value)));
   if (evidence.nodes.includes('FileRedirectionAst') && !evidence.fileRedirections?.length) ambiguous = true;
   return { accesses, ambiguous };
 }
 
-/** Provider-qualified paths can contribute deny guesses only. Never resolve
- * UNC/network locations or non-filesystem PSDrives on the host. */
-export function classifyPowerShellPath(target: string, platform: NodeJS.Platform = process.platform):
-  { kind: 'filesystem' | 'review' | 'network'; candidate?: string } {
-  const clean = target.replace(/\\/g, '/');
-  if (clean.startsWith('//') || /DavWWWRoot|@SSL@/i.test(clean)) return { kind: 'network' };
-  if (clean.includes('::')) {
-    const tail = clean.slice(clean.indexOf('::') + 2);
-    const candidate = classifyPowerShellPath(tail, platform);
-    return candidate.kind === 'filesystem' ? { kind: 'review', candidate: candidate.candidate } : { kind: 'review' };
+// Reference pathValidation.ts helpers, preserved directly; only the removal
+// names are namespaced to the existing Ocean PowerShell module.
+const GLOB_PATTERN_REGEX = /[*?[\]]/;
+
+function hasComplexColonValue(rawValue: string): boolean {
+  return (
+    rawValue.includes(',') ||
+    rawValue.startsWith('(') ||
+    rawValue.startsWith('[') ||
+    rawValue.includes('`') ||
+    rawValue.includes('@(') ||
+    rawValue.startsWith('@{') ||
+    rawValue.includes('$')
+  )
+}
+
+function expandTilde(filePath: string): string {
+  if (
+    filePath === '~' ||
+    filePath.startsWith('~/') ||
+    filePath.startsWith('~\\')
+  ) {
+    return homedir() + filePath.slice(1)
   }
-  if (/[\r\n\0*?[\]~$]/.test(clean)) return { kind: 'review' };
-  if (clean.includes(':') && !(platform === 'win32' && /^[a-z]:\//i.test(clean) && !clean.slice(2).includes(':')))
+  return filePath
+}
+
+export function isDangerousPowerShellRemovalRawPath(filePath: string): boolean {
+  const expanded = expandTilde(filePath.replace(/^['"]|['"]$/g, '')).replace(
+    /\\/g,
+    '/',
+  )
+  return isDangerousPowerShellRemovalPath(expanded)
+}
+
+function getGlobBaseDirectory(filePath: string): string {
+  const globMatch = filePath.match(GLOB_PATTERN_REGEX)
+  if (!globMatch || globMatch.index === undefined) {
+    return filePath
+  }
+  const beforeGlob = filePath.substring(0, globMatch.index)
+  const lastSepIndex = Math.max(
+    beforeGlob.lastIndexOf('/'),
+    beforeGlob.lastIndexOf('\\'),
+  )
+  if (lastSepIndex === -1) return '.'
+  return beforeGlob.substring(0, lastSepIndex + 1) || '/'
+}
+
+const WINDOWS_DRIVE_ROOT_REGEX = /^[A-Za-z]:\/?$/
+const WINDOWS_DRIVE_CHILD_REGEX = /^[A-Za-z]:\/[^/]+$/
+
+/**
+ * Checks if a resolved path is dangerous for removal operations (rm/rmdir).
+ * Dangerous paths are:
+ * - Wildcard '*' (removes all files in directory)
+ * - Any path ending with '/*' or '\*' (e.g., /path/to/dir/*, C:\foo\*)
+ * - Root directory (/)
+ * - Home directory (~)
+ * - Direct children of root (/usr, /tmp, /etc, etc.)
+ * - Windows drive root (C:\, D:\) and direct children (C:\Windows, C:\Users)
+ */
+export function isDangerousPowerShellRemovalPath(resolvedPath: string): boolean {
+  // Callers pass both slash forms; collapse runs so C:\\Windows (valid in
+  // PowerShell) doesn't bypass the drive-child check.
+  const forwardSlashed = resolvedPath.replace(/[\\/]+/g, '/')
+
+  if (forwardSlashed === '*' || forwardSlashed.endsWith('/*')) {
+    return true
+  }
+
+  const normalizedPath =
+    forwardSlashed === '/' ? forwardSlashed : forwardSlashed.replace(/\/$/, '')
+
+  if (normalizedPath === '/') {
+    return true
+  }
+
+  if (WINDOWS_DRIVE_ROOT_REGEX.test(normalizedPath)) {
+    return true
+  }
+
+  const normalizedHome = homedir().replace(/[\\/]+/g, '/')
+  if (normalizedPath === normalizedHome) {
+    return true
+  }
+
+  // Direct children of root: /usr, /tmp, /etc (but not /usr/local)
+  const parentDir = dirname(normalizedPath)
+  if (parentDir === '/') {
+    return true
+  }
+
+  if (WINDOWS_DRIVE_CHILD_REGEX.test(normalizedPath)) {
+    return true
+  }
+
+  return false
+}
+
+/** Reference validatePath's lexical guards adapted to Ocean's Host boundary.
+ * Review candidates are deny-only: never probe providers or network paths,
+ * expand a wildcard or grant a permission based on a guessed path.
+ */
+export function classifyPowerShellPath(target: string, platform: NodeJS.Platform = process.platform,
+  operation: 'read' | 'write' = 'read'):
+  { kind: 'filesystem' | 'review' | 'network'; candidate?: string } {
+  if (/[\r\n\0]/.test(target)) return { kind: 'review' };
+  const clean = expandTilde(target).replace(/\\/g, '/');
+  if (clean.startsWith('//') || /DavWWWRoot|@SSL@/i.test(clean)) return { kind: 'network' };
+  // Both guesses are purely lexical, including after escape removal. No
+  // recursive provider stripping, which could obscure an UNC/PSDrive target.
+  if (clean.includes('`') || clean.includes('::')) {
+    const guess = clean.includes('`') ? clean.replace(/`/g, '') : clean.slice(clean.indexOf('::') + 2);
+    if (guess.includes('::') || guess === clean) return { kind: 'review' };
+    const checked = classifyPowerShellPath(guess, platform, operation);
+    return checked.kind === 'filesystem' ? { kind: 'review', candidate: checked.candidate } : { kind: 'review' };
+  }
+  if (clean.includes('$') || clean.includes('%') || clean.startsWith('~')) return { kind: 'review' };
+  const providerPathRegex = platform === 'win32' ? /^[a-z0-9]{2,}:/i : /^[a-z0-9]+:/i;
+  if (providerPathRegex.test(clean) ||
+      (clean.includes(':') && !(platform === 'win32' && /^[a-z]:\//i.test(clean) && !clean.slice(2).includes(':'))))
     return { kind: 'review' };
+  if (GLOB_PATTERN_REGEX.test(clean)) {
+    if (operation === 'write') return { kind: 'review' };
+    const candidate = clean.split('/').includes('..') ? clean : getGlobBaseDirectory(clean);
+    return { kind: 'review', candidate };
+  }
+  // Ocean keeps tilde-derived paths restrictive until Host authorization
+  // explicitly supports home directories.
+  if (target === '~' || /^~[\\/]/.test(target)) return { kind: 'review', candidate: clean };
   return { kind: 'filesystem', candidate: clean };
 }

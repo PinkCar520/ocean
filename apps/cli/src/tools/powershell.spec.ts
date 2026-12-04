@@ -165,6 +165,23 @@ describe('CLI PowerShell tool', () => {
     expect(analyzePowerShellPaths(dynamic).ambiguous).toBe(true);
   });
 
+  it('preserves reference pipeline-source and wildcard deny evidence without granting execution', () => {
+    const literal = (value: string) => ({ kind: 'StringConstantExpressionAst', text: value, value });
+    const evidence: PowerShellAstEvidence = {
+      schema: 1, source: 'fixture', valid: true, simple: false, errors: [], nodes: [], tokens: [],
+      commands: [{ name: 'Get-Content', invocationOperator: 'Unknown', redirections: [],
+        expressionPipelineSources: [literal('private.txt')],
+        elements: [{ ...literal('Get-Content'), parameter: null, hasArgument: false }] }],
+    };
+    expect(analyzePowerShellPaths(decodePowerShellAst(JSON.stringify(evidence))!)).toEqual({
+      accesses: [{ operation: 'read', target: 'private.txt', denyOnly: true }], ambiguous: true,
+    });
+    expect(classifyPowerShellPath('private/*.txt', 'linux')).toEqual({ kind: 'review', candidate: 'private/' });
+    expect(classifyPowerShellPath('private/*.txt', 'linux', 'write')).toEqual({ kind: 'review' });
+    expect(classifyPowerShellPath('file%TEMP%')).toEqual({ kind: 'review' });
+    expect(classifyPowerShellPath('pri`vate.txt')).toEqual({ kind: 'review', candidate: 'private.txt' });
+  });
+
   it('does not confuse provider or network paths with filesystem paths', () => {
     expect(classifyPowerShellPath('C:\\notes.txt', 'win32')).toEqual({ kind: 'filesystem', candidate: 'C:/notes.txt' });
     expect(classifyPowerShellPath('C:\\notes.txt', 'linux')).toEqual({ kind: 'review' });
@@ -229,6 +246,8 @@ describe('CLI PowerShell tool', () => {
     expect(await checkPowerShellSubcommandPolicy({ command: "Get-Location > notes.txt" }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
     expect(await checkPowerShellSubcommandPolicy({ command: "Get-Content -Lit 'other.txt','notes.txt'" }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
     expect(await checkPowerShellSubcommandPolicy({ command: "Get-Content -LiteralPath 'FileSystem::notes.txt'" }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
+    expect(await checkPowerShellSubcommandPolicy({ command: "'notes.txt' | Get-Content" }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
+    expect(await checkPowerShellSubcommandPolicy({ command: 'Remove-Item /' }, tempRoot, allow)).toBe('deny');
   }, 120000);
 
   it('chooses the native executable for each platform', () => {

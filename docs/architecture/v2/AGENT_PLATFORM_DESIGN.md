@@ -436,3 +436,7 @@ Session 写入/追加、Runtime event append 与 query-only journal reconciliati
 ### R02 PowerShell Cmdlet 参数表源码迁移（待 CI）
 
 从仓库 `restored-src/src/tools/PowerShellTool/pathValidation.ts` 原样提取 39 个 Cmdlet 配置、matchesParam，直接迁入 Core `powershell-path-config.ts`；同时迁入 commonParameters.ts 的 Common Parameters 以及 parser.ts 的 COMMON_ALIASES，替换 Ocean 原通用参数/少量别名表。现有 AST 绑定适配器消费 per-cmdlet path/leaf/switch/value、positionalSkip/optionalWrite，保留数组子节点与 source/destination 角色；未知 colon 参数保留 deny 候选，动态非路径值仍需审批。不扩大原有自动授权正向证明。参考 extractPathsFromCommand 的完整动态绑定、cwd 变化、read-only 判定及 validatePath 仍待后续迁移；不是整个文件直接替换或完整等价声明。账本不变。
+
+### R02 PowerShell 路径检查源码迁移续接（待 CI）
+
+直接迁入参考 pathValidation.ts 的 hasComplexColonValue、expandTilde、getGlobBaseDirectory、isDangerousRemovalRawPath 与 permissions/pathValidation.ts 的系统目录删除保护函数；Ocean AST 增加 expression pipeline source 证据，按 checkPathConstraintsForStatement 对表达式管道强制 ask 并保留字面量 deny 检查。validatePath 的反引号、provider、UNC、变量、glob 基目录及 tilde 分支接入现有 classifyPowerShellPath，猜测仅用于 deny，不探测 provider/network，不扩大自动授权；remove-item 原始和已解析系统路径硬拒绝。保留 Ocean 已有数组与 source/destination 绑定，不复制第二套提取器。尚非完整移植：参考 sandbox/internal path allow、动态参数/管道、权限建议与全部 read-only 验收仍待迁移，账本不变。
