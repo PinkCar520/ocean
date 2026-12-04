@@ -16,6 +16,7 @@ export {
   getManagedPermissionPaths,
   permissionHookVerdict,
   isReadOnlyTool,
+  isPowerShellCommandGrantEligible,
   matchRule,
   normalizeRules,
   wildcardToRegex,

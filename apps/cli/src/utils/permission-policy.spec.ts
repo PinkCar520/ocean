@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PermissionPolicy } from './permission-policy.js';
-import { SessionPermissionGrants } from '@ocean/core';
+import { SessionPermissionGrants, skillCommandRulesMatch } from '@ocean/core';
 
 describe('CLI permission policy', () => {
   let tempRoot = '';
@@ -167,6 +167,22 @@ describe('CLI permission policy', () => {
     expect(policy.evaluateDecision('mcp__docs__search', args, 'docs')).toMatchObject({ action: 'ask', source: 'mcp-server' });
     expect(policy.evaluateDecision('mcp__docs:search', args, 'docs')).toMatchObject({ action: 'ask', source: 'mcp-server' });
     expect(policy.evaluate('mcp__other__search', args, 'other')).toBe('deny');
+  });
+
+  it('matches PowerShell prefixes case-insensitively and honors deny/ask aliases', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(workspace, '.ocean'));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
+      allow: ['PowerShell(*)'], deny: ['PowerShell(ls:*)'], ask: ['PowerShell(pwd:*)'],
+    }));
+    const policy = new PermissionPolicy(workspace, home);
+    expect(policy.evaluate('powershell', { command: 'GET-CHILDITEM -Name' })).toBe('deny');
+    expect(policy.evaluate('powershell', { command: 'Get-Location' })).toBe('ask');
+    expect(skillCommandRulesMatch('powershell', [['PowerShell(Get-ChildItem:*)']], { command: 'get-childitem -Name' })).toBe(true);
+    expect(skillCommandRulesMatch('powershell', [['PowerShell(Get-ChildItem:*)']], { command: 'Get-ChildItem | Out-Null' })).toBe(false);
+    expect(skillCommandRulesMatch('powershell', [['PowerShell(*)']], { command: 'Get-ChildItem -Path ..' })).toBe(false);
+    expect(skillCommandRulesMatch('powershell', [['PowerShell(*)']], { command: 'Get-Location; Get-ChildItem' })).toBe(false);
+    expect(skillCommandRulesMatch('powershell', [['PowerShell(*)']], { command: 'ls' })).toBe(false);
   });
 
   it('does not let MCP server allow override tool ask or deny', async () => {

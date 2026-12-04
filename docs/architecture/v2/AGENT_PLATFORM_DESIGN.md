@@ -321,3 +321,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.20 B05/B06：动态授权实时版本撤销与 MCP Ask 优先级（待 CI）
 
 继承并行提交的 Skill interactive approval 协议，不创建重复审批体系。Core 在每次模型投影及工具执行时，利用持久化 activation receipt 调用 CLI catalog 的实时版本验证；正文、来源或工具声明漂移时拒绝继续，同一 Run 不静默继承旧权限。修正共享 permission-policy 中 MCP server Ask 位于 sessionGrant 之后的优先级缺陷。新增模型调用期间 Skill 内容漂移和两种 MCP 名称语法下缓存授权不可覆盖 Ask 的回归。Gateway 冻结 registry selection 的恢复语义仍需独立验收；不修改能力账本。
+
+### 11.21 B05：PowerShell command 规则的安全子集（待 CI）
+
+对照 restored-src/src/tools/PowerShellTool/powershellPermissions.ts:170–280,385–505：修复共享 shell prefix 的 PowerShell 大小写及 tab 边界；known built-in alias 只在 deny/ask 扩展匹配，不扩大 allow。CLI 动态授权仅开放 Get-Location、Get-ChildItem（可选 -Name）无路径、无脚本的字面单命令，同时保留真实 workspace cwd、安全审计和默认审批；Core 匹配器拒绝其他 PowerShell 自动授权。新增 policy 及真实 CLI 工具适配器回归。参考 PowerShell 原生 AST、全部命令别名、参数及文件重定向安全验证尚未移植，Gateway mandatory approval 未放宽；账本不变。

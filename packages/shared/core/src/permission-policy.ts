@@ -324,7 +324,13 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
   if (['Bash', 'bash', 'local_bash', 'PowerShell', 'powershell', 'local_powershell'].includes(parsed.toolName)) {
     const caseInsensitive = ['PowerShell', 'powershell', 'local_powershell'].includes(parsed.toolName);
     if (typeof args?.command === 'string') candidates.push(args.command.trim());
-    return candidates.some((candidate: string) => shellRuleMatches(content, candidate, caseInsensitive));
+    return candidates.some((candidate: string) => {
+      if (shellRuleMatches(content, candidate, caseInsensitive)) return true;
+      // Deny/ask may over-match known aliases, but an allow must never
+      // inherit a grant for a differently named or module-qualified command.
+      return caseInsensitive && rule.action !== 'allow' &&
+        shellRuleMatches(normalizePowerShellDenyCommand(content), normalizePowerShellDenyCommand(candidate), true);
+    });
   }
   if (['Edit', 'Write', 'Read', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit', 'local_notebook_read',
     'file_edit', 'file_write', 'file_read', 'file_patch', 'local_file_edit', 'local_file_read', 'lsp', 'local_lsp', 'LSP'].includes(parsed.toolName)) {
@@ -371,12 +377,38 @@ function matchesFileRule(pattern: string, candidate: string, origin?: Permission
   return ignore().add(pattern).ignores(local.split(path.sep).join('/'));
 }
 
+/** Canonicalize only known built-in aliases for fail-safe deny/ask matching.
+ * This is not a general PowerShell parser; no alias-derived allow is issued. */
+function normalizePowerShellDenyCommand(command: string): string {
+  const match = /^(\S+?)(?=\s|:\*$|$)([\s\S]*)$/.exec(command.trim());
+  if (!match) return command;
+  const name = match[1].split('\\').pop()!.toLowerCase();
+  const aliases: Record<string, string> = {
+    pwd: 'get-location', gl: 'get-location',
+    ls: 'get-childitem', dir: 'get-childitem', gci: 'get-childitem',
+    cat: 'get-content', type: 'get-content', gc: 'get-content',
+    rm: 'remove-item', ri: 'remove-item', del: 'remove-item', erase: 'remove-item', rd: 'remove-item', rmdir: 'remove-item',
+  };
+  return (Object.hasOwn(aliases, name) ? aliases[name] : name) + match[2].replace(/^\s+/, ' ');
+}
+
+/** Narrow literal cmdlet subset for dynamic grants until native AST/path
+ * validation is available. No variables, scripts, pipes, paths or aliases. */
+export function isPowerShellCommandGrantEligible(command: unknown): boolean {
+  return typeof command === 'string' &&
+    /^(?:Get-Location|Get-ChildItem(?:[ \t]+-Name)?)[ \t]*$/i.test(command.trimStart().replace(/^[ \t]+/, '')) &&
+    !/[\r\n]/.test(command);
+}
+
 /** Mirrors the shell permission rule grammar: exact, legacy prefix, and escaped wildcard. */
 function shellRuleMatches(pattern: string, command: string, caseInsensitive: boolean): boolean {
   const trimmed = pattern.trim();
   if (trimmed.endsWith(':*')) {
     const prefix = trimmed.slice(0, -2).trimEnd();
-    return command === prefix || command.startsWith(`${prefix} `);
+    const left = caseInsensitive ? command.toLowerCase() : command;
+    const right = caseInsensitive ? prefix.toLowerCase() : prefix;
+    return left === right || left.startsWith(`${right} `) ||
+      (caseInsensitive && left.startsWith(`${right}\t`));
   }
 
   let regexPattern = '';
@@ -578,6 +610,8 @@ export function skillCommandRuleMatches(pattern: string, toolName: string, input
   if (['bash', 'local_bash', 'Bash'].includes(toolName)) {
     if (typeof args.command !== 'string' || parseShellCommand(args.command).type !== 'command') return false;
   }
+  if (['powershell', 'local_powershell', 'PowerShell'].includes(toolName) &&
+      !isPowerShellCommandGrantEligible(args.command)) return false;
   // Parameterized rules for unknown tool families have no trustworthy input
   // grammar; fail closed instead of falling back to arbitrary string prefixes.
   if (parsed?.content !== undefined && ![

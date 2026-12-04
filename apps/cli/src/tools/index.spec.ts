@@ -26,6 +26,23 @@ describe('CLI Agent tool adapter', () => {
     expect(tools.powershell.requiresApproval({ command: 'Get-ChildItem' })).toBe(true);
   });
 
+  it('offers PowerShell command grants only for explicitly scoped literal read-only cmdlets', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-ps-grant-'));
+    const tools = await toAgentToolSet({ cwd: tempRoot, userId: 'tester', sessionId: 'ps-grant' });
+    const rules = [['PowerShell(Get-ChildItem:*)']];
+    const safe = { command: 'Get-ChildItem -Name' };
+    expect(tools.powershell.requiresApproval(safe)).toBe(true);
+    expect(await tools.powershell.commandGrantEligible?.(safe)).toBe(true);
+    expect(await tools.powershell.commandRulesMatch?.(safe, rules)).toBe(true);
+    for (const input of [
+      { command: 'Get-ChildItem | Out-Null' },
+      { command: 'Get-ChildItem -Path ..' },
+      { command: 'Get-ChildItem', cwd: '../outside' },
+      { command: 'Get-ChildItem; Get-Location' },
+      { command: 'gci' },
+    ]) expect(await tools.powershell.commandGrantEligible?.(input)).toBe(false);
+  });
+
   it('exposes MCP schemas, requires approval, and propagates cancellation', async () => {
     const callTool = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'found' }] });
     const manager = {

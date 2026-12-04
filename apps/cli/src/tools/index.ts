@@ -1,7 +1,7 @@
 import { executeTool } from './base.js';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
-import { parseShellCommand, skillCommandRulesMatch, type SkillBinding } from '@ocean/core';
+import { parseShellCommand, isPowerShellCommandGrantEligible, skillCommandRulesMatch, type SkillBinding } from '@ocean/core';
 import { GitTool } from './local/git.js';
 import * as path from 'node:path';
 import { createCheckpointTool } from './checkpoint.js';
@@ -125,7 +125,7 @@ export async function toAgentToolSet(
         } : {}),
         // Command permissions are checked against the same resolved execution
         // context as the tool. Protected configuration stays interactive.
-        ...(['file_write', 'file_edit', 'file_patch', 'notebook_edit', 'bash'].includes(name) ? {
+        ...(['file_write', 'file_edit', 'file_patch', 'notebook_edit', 'bash', 'powershell'].includes(name) ? {
           commandGrantEligible: async (input: any) => {
             if (!permissionPolicy.allowsCommandGrant(name, input)) return false;
             try {
@@ -134,6 +134,9 @@ export async function toAgentToolSet(
               if (name === 'bash') return typeof input?.command === 'string' &&
                 parseShellCommand(input.command).type === 'command' &&
                 security.auditCommand(input.command).allowed &&
+                !!await security.resolveWorkspacePath(input.cwd || '.');
+              if (name === 'powershell') return isPowerShellCommandGrantEligible(input?.command) &&
+                security.auditPowerShellCommand(input.command).allowed &&
                 !!await security.resolveWorkspacePath(input.cwd || '.');
               if (typeof input?.path !== 'string') return false;
               const resolved = await security.resolveWorkspacePath(input.path);
@@ -146,7 +149,7 @@ export async function toAgentToolSet(
             try {
               const execution = await executionContext();
               const origin = { settingsRoot: execution.cwd, workspaceRoot: execution.cwd };
-              const resolved = name === 'bash' ? input : { ...input, path: await new SecurityEngine(execution.cwd).resolveWorkspacePath(input.path) };
+              const resolved = name === 'bash' || name === 'powershell' ? input : { ...input, path: await new SecurityEngine(execution.cwd).resolveWorkspacePath(input.path) };
               return skillCommandRulesMatch(name, scopes, resolved, origin);
             } catch { return false; }
           },
