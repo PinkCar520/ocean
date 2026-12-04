@@ -1314,6 +1314,46 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 25000);
 
+ it('rolls back Gateway final completion when PostgreSQL rejects the assistant message', async () => {
+  const sessionId = randomUUID();
+  const session = await db.session.create({ data: { id: sessionId, userId, spaceId, channel: 'web', title: 'Final rollback fixture' } });
+  const before = providerContract.requests.length;
+  // The suite requires a loopback database. Only this fixture's assistant
+  // inserts are rejected; the production finalization transaction still runs.
+  const { rows: [{ quoted }] } = await pool.query<{ quoted: string }>('SELECT quote_literal($1::text) AS quoted', [sessionId]);
+  await pool.query(`ALTER TABLE messages ADD CONSTRAINT final_reply_fixture_rollback
+   CHECK ("sessionId" <> ${quoted} OR role <> 'assistant') NOT VALID`);
+  try {
+   worker.start();
+   await request(app.getHttpServer()).post('/api/chat').auth(auth(), { type: 'bearer' })
+    .send({ modelId: providerModelId, sessionId: session.id, stream: true, maxTurns: 1, toolNames: [],
+     messages: [{ role: 'user', content: 'Gateway final reply rollback fixture' }] })
+    .timeout({ deadline: 15000 }).expect(200);
+   const run = await db.agentRun.findFirstOrThrow({ where: { userId,
+    metadata: { path: ['sessionId'], equals: session.id } } });
+   await waitFor(run.id, 'failed');
+   const checkpoint = await db.runStep.findMany({ where: { runId: run.id }, select: { kind: true, status: true, error: true } });
+   expect(checkpoint).toEqual([{ kind: 'model_call', status: 'failed', error: expect.stringContaining('final_reply_fixture_rollback') }]);
+   const messages = await db.message.findMany({ where: { sessionId }, select: { role: true, content: true } });
+   expect(messages).toEqual([{ role: 'user', content: 'Gateway final reply rollback fixture' }]);
+   const events = await new PrismaRuntimeEventStore(db).read(run.id);
+   expect(events.some(event => event.type === 'run.transitioned' && event.to === 'completed')).toBe(false);
+   expect(await db.runEvent.count({ where: { runId: run.id, type: 'run.step_completed' } })).toBe(0);
+   expect(await db.runEvent.count({ where: { runId: run.id, type: 'run.failed' } })).toBe(1);
+   const deadline = Date.now() + 4000;
+   while (!await db.outboxEvent.count({ where: { aggregateId: run.id, topic: 'run.requested', status: 'processed' } })) {
+    if (Date.now() > deadline) throw new Error('Worker did not settle the terminal delivery');
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+   expect(await db.outboxEvent.count({ where: { aggregateId: run.id, status: 'pending' } })).toBe(0);
+   expect(providerContract.requests.slice(before)).toHaveLength(1);
+   expect(await db.runStep.count({ where: { runId: run.id, kind: 'tool_call' } })).toBe(0);
+  } finally {
+   worker.stop();
+   await pool.query('ALTER TABLE messages DROP CONSTRAINT final_reply_fixture_rollback');
+  }
+ }, 25000);
+
  it('serializes HTTP retry behind an in-flight terminal model acknowledgment', async () => {
   const created = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'Terminal ack and retry fixture', metadata: { toolNames: [] } }).expect(201);
