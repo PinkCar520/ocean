@@ -1219,6 +1219,56 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   } finally { worker.stop(); registry.register(echo); rmSync(file, { force: true }); }
  }, 20000);
 
+ it('restores a completed two-tool batch on the next chat Run without dispatching it again', async () => {
+  const session = await db.session.create({ data: { userId, spaceId, channel: 'web', title: 'Tool history fixture' } });
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: false, execute });
+  const send = (input: string, toolNames: string[], branch: { parentId?: string | null } = {}) =>
+   request(app.getHttpServer()).post('/api/chat').auth(auth(), { type: 'bearer' })
+    .send({ modelId: providerModelId, sessionId: session.id, stream: true, toolNames,
+     messages: [{ role: 'user', content: input }], ...branch })
+    .timeout({ deadline: 10000 }).expect(200);
+  const wire = (before: number, input: string) => {
+   const delivered = providerContract.requests.slice(before);
+   expect(delivered).toHaveLength(1);
+   expect(JSON.stringify(delivered[0].messages)).toContain(input);
+   return delivered[0].messages;
+  };
+  try {
+   worker.start();
+   const initial = await send('OCEAN_HISTORY_BATCH_START', ['echo']);
+   expect(initial.text).toContain('OCEAN_PROVIDER_');
+   expect(execute).toHaveBeenCalledTimes(2);
+   const firstRun = await db.agentRun.findFirstOrThrow({ where: { userId, metadata: { path: ['sessionId'], equals: session.id } } });
+   expect(firstRun.status).toBe('succeeded');
+   expect(await db.runStep.count({ where: { runId: firstRun.id, kind: 'tool_call', status: 'succeeded' } })).toBe(2);
+
+   const beforeNext = providerContract.requests.length;
+   const next = await send('OCEAN_HISTORY_BATCH_FOLLOWUP', []);
+   expect(next.text).toContain('OCEAN_PROVIDER_');
+   const messages = wire(beforeNext, 'OCEAN_HISTORY_BATCH_FOLLOWUP');
+   const batch = messages.findIndex(message => message.role === 'assistant' && message.tool_calls?.length === 2);
+   expect(batch).toBeGreaterThanOrEqual(0);
+   expect(messages[batch].tool_calls?.map(call => call.id)).toEqual(['history-echo-one', 'history-echo-two']);
+   expect(messages.slice(batch + 1, batch + 3).map(message => ({
+    role: message.role, id: message.tool_call_id, output: JSON.parse(message.content!),
+   }))).toEqual([
+    { role: 'tool', id: 'history-echo-one', output: { text: 'one' } },
+    { role: 'tool', id: 'history-echo-two', output: { text: 'two' } },
+   ]);
+
+   const beforeFork = providerContract.requests.length;
+   const fork = await send('OCEAN_HISTORY_BATCH_ROOT', [], { parentId: null });
+   expect(fork.text).toContain('OCEAN_PROVIDER_');
+   expect(wire(beforeFork, 'OCEAN_HISTORY_BATCH_ROOT').some(message => message.role === 'tool')).toBe(false);
+   expect(execute).toHaveBeenCalledTimes(2);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+  }
+ }, 25000);
+
  it('persists and executes the full two-tool model batch before model continuation', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs')
    .auth(auth(), { type: 'bearer' })

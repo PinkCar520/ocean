@@ -772,6 +772,39 @@ describe('RunRunner', () => {
     ]);
   });
 
+  it('restores only complete ordered multi-tool history that fits the budget', async () => {
+    const { runner, prisma } = createRunner(null);
+    const a = { id: 'a', name: 'echo', input: { text: 'one' } };
+    const b = { id: 'b', name: 'echo', input: { text: 'two' } };
+    const results = [
+      { kind: 'tool_call', input: { toolCall: a }, output: { text: 'one' } },
+      { kind: 'tool_call', input: b, output: { text: 'two' } },
+    ];
+    const final = { kind: 'model_call', output: { text: 'answer', toolCalls: [] } };
+    const prior = (calls: unknown[] = [a, b], steps: unknown[] = results, modelId = 'deepseek-flash') => ({
+      metadata: { modelId, chatUserMessageId: 'question' },
+      steps: [{ kind: 'model_call', output: { text: '', toolCalls: calls } }, ...steps, final],
+    });
+    const rows = [{ id: 'question', role: 'user', text: 'read both' },
+      { parentId: 'question', role: 'assistant', text: 'answer', runId: 'previous' }];
+    const read = (budget?: number) => runner['restoreChatHistory'](rows, 'session', 'owner', 'deepseek-flash', budget);
+    const fallback = [{ role: 'user', text: 'read both' }, { role: 'assistant', text: 'answer' }];
+    prisma.agentRun.findFirst.mockResolvedValue(prior());
+    expect(await read()).toMatchObject([
+      fallback[0], { role: 'assistant', toolCalls: [a, b] },
+      { role: 'tool', toolCallId: 'a' }, { role: 'tool', toolCallId: 'b' }, fallback[1],
+    ]);
+    expect(await read(8)).toEqual(fallback);
+    for (const malformed of [
+      prior([a, a]), prior([a, b], [results[0]]), prior([a, b], results.slice().reverse()),
+      prior([a, b], [...results, results[0]]), prior([a, b], [results[0], { ...results[1], input: { ...b, name: 'other' } }]),
+      prior([a, b], results, 'different-model'),
+    ]) {
+      prisma.agentRun.findFirst.mockResolvedValue(malformed);
+      expect(await read()).toEqual(fallback);
+    }
+  });
+
   it('rebuilds conversation context from succeeded steps when continuing the loop', async () => {
     const { runner, gateway } = createRunner(
       { id: 'run_1', userId: 'user_1', status: 'queued', input: '继续' },

@@ -4,7 +4,7 @@ import { once } from 'node:events';
 interface ChatRequest {
   model: string;
   stream: boolean;
-  messages: Array<{ role: string; content: string | null; tool_call_id?: string }>;
+  messages: Array<{ role: string; content: string | null; tool_call_id?: string; tool_calls?: Array<{ id: string }> }>;
   tools?: Array<{ function: { name: string } }>;
 }
 
@@ -60,6 +60,7 @@ export async function startProviderContract() {
       const promptHook = user?.startsWith('OCEAN_PROMPT_HOOK_FIXTURE:');
       const hookVerdict = user?.includes('OCEAN_HOOK_MALFORMED') ? 'not a verdict'
         : JSON.stringify({ ok: !user?.includes('OCEAN_HOOK_BLOCK'), reason: 'fixture veto' });
+      const batch = user?.includes('OCEAN_HISTORY_BATCH_START');
       const textOnly = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_STREAM'));
       const complete = promptHook || summaryRequest || parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : (longTask || compactTask)
         ? latestRound >= 3
@@ -75,6 +76,10 @@ export async function startProviderContract() {
           function: { name: parityTool, arguments: JSON.stringify(parityTool === 'file_write'
             ? { path: 'parity.txt', content: 'approved' } : { text: 'approved' }) },
         }] }]
+        : batch ? [{ role: 'assistant', tool_calls: ['one', 'two'].map((text, index) => ({
+          index, id: `history-echo-${text}`, type: 'function',
+          function: { name: 'echo', arguments: JSON.stringify({ text }) },
+        })) }]
         : inquiry ? [{ role: 'assistant', tool_calls: [{
           index: 0, id: 'provider-inquiry', type: 'function',
           function: { name: 'ask_user', arguments: JSON.stringify({ inquiries: [{ id: 'choice', header: 'Color', question: 'Choose a color', type: 'single_select', options: ['Blue', 'Red'] }] }) },

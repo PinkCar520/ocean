@@ -793,23 +793,41 @@ export class RunRunner {
         const metadata = run?.metadata as { modelId?: string; chatUserMessageId?: string } | undefined;
         if (run && metadata?.modelId === modelId && metadata?.chatUserMessageId === row.parentId) {
           const transcript: ModelMessage[] = [];
-          let pendingCall: ModelToolCall | undefined;
+          let calls: ModelToolCall[] = [];
+          let nextResult = 0;
+          const seenIds = new Set<string>();
           let valid = true;
           for (const step of run.steps) {
             if (step.kind === 'model_call') {
               const output = step.output as Partial<ModelGenerateResult> | null;
-              if (pendingCall || !output || (output.toolCalls?.length ?? 0) > 1) { valid = false; break; }
-              pendingCall = output.toolCalls?.[0];
+              if (nextResult < calls.length || !output ||
+                  (output.toolCalls !== undefined && !Array.isArray(output.toolCalls))) { valid = false; break; }
+              calls = output.toolCalls ?? [];
+              nextResult = 0;
+              for (const call of calls) {
+                if (!call || typeof call.id !== 'string' || !call.id.trim() ||
+                    typeof call.name !== 'string' || !call.name.trim() || seenIds.has(call.id) ||
+                    !call.input || typeof call.input !== 'object' || Array.isArray(call.input)) {
+                  valid = false;
+                  break;
+                }
+                seenIds.add(call.id);
+              }
+              if (!valid) break;
               transcript.push({ role: 'assistant', text: output.text, toolCalls: output.toolCalls,
                 ...(output.reasoning && { reasoning: output.reasoning }) });
-            } else if (step.kind === 'tool_call' && pendingCall) {
-              const input = step.input as { id?: string; toolCall?: { id?: string } } | null;
-              if ((input?.toolCall?.id ?? input?.id) !== pendingCall.id) { valid = false; break; }
-              transcript.push({ role: 'tool', toolCallId: pendingCall.id, toolName: pendingCall.name, result: step.output });
-              pendingCall = undefined;
+            } else if (step.kind === 'tool_call') {
+              // Gateway dispatches a model batch in order. A missing, orphaned
+              // or mismatched receipt degrades the entire prior reply to text.
+              const call = calls[nextResult];
+              const stored = step.input as (Partial<ModelToolCall> & { toolCall?: Partial<ModelToolCall> }) | null;
+              const input = stored?.toolCall ?? stored;
+              if (!call || !input || input.id !== call.id || input.name !== call.name) { valid = false; break; }
+              transcript.push({ role: 'tool', toolCallId: call.id, toolName: call.name, result: step.output });
+              nextResult++;
             }
           }
-          if (valid && !pendingCall && transcript.at(-1)?.role === 'assistant' &&
+          if (valid && nextResult === calls.length && transcript.at(-1)?.role === 'assistant' &&
               transcript.flatMap(part => part.role === 'assistant' ? [part.text ?? ''] : []).join('') === row.text) {
             const size = countTextTokens(JSON.stringify(transcript));
             if (size <= toolBudget) { replay = transcript; toolBudget -= size; }
