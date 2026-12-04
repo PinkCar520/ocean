@@ -27,3 +27,28 @@ describe('Ocean CLI design roles', () => {
     }
   });
 });
+
+function luminance(hex: string): number {
+  const channels = hex.slice(1).match(/.{2}/g)!.map(value => {
+    const s = parseInt(value, 16) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+}
+function contrast(a: string, b: string): number {
+  const x = luminance(a), y = luminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+describe('reference terminal contrast', () => {
+  it.each([['light', '#FAF9F5'], ['dark', '#151515']])(
+    '%s semantic foregrounds meet 4.5:1 on the reference background',
+    (theme, background) => {
+      const colors = resolveCliColors({ OCEAN_CLI_THEME: theme });
+      for (const role of ['brand', 'accent', 'muted', 'success', 'warning', 'danger', 'info', 'provider'] as const) {
+        expect(contrast(colors[role]!, background), role).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(contrast(colors.selection!, '#000000')).toBeGreaterThanOrEqual(4.5);
+    },
+  );
+});

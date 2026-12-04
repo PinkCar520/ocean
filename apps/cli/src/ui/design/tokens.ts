@@ -17,7 +17,7 @@ export function resolveCliColors(env: NodeJS.ProcessEnv = process.env) {
     warning: color(light ? '#92400E' : theme === 'dark' ? '#FBBF24' : 'yellow'),
     danger: color(light ? '#B91C1C' : theme === 'dark' ? '#F87171' : 'red'),
     info: color(light ? '#075985' : theme === 'dark' ? '#7DD3FC' : 'cyan'),
-    provider: color(light ? '#7E22CE' : 'magenta'),
+    provider: color(light ? '#7E22CE' : theme === 'dark' ? '#C084FC' : 'magenta'),
     foreground: undefined,
     monochrome: disabled,
   };
