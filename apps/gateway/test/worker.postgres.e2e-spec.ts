@@ -1179,6 +1179,68 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   await expect(lookup('old-nested')).resolves.toEqual({ id: nested.id });
   await expect(lookup('unused')).resolves.toBeNull();
  });
+ it.each(['flat', 'nested', 'ambiguous', 'unresolved'] as const)(
+  'settles a normal Worker delivery after backfilling historical receipts (%s)', async kind => {
+   const prompt = 'Historical receipt Worker fixture ' + kind;
+   const created = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: prompt,
+     metadata: { modelId: providerModelId, nonInteractive: true, toolNames: ['echo'] } }).expect(201);
+   const runId = created.body.run.id;
+   const key = 'journal-' + kind;
+   const call = { id: key, name: 'echo', input: { text: 'local fixture' }, idempotencyKey: key };
+   const echo = registry.get('echo')!;
+   const execute = jest.fn(echo.execute);
+   registry.register({ ...echo, requiresApproval: false, execute });
+   try {
+    await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
+    await db.runStep.create({ data: { runId, seq: 1, kind: 'model_call', status: 'succeeded',
+     output: { text: '', toolCalls: [call] } } });
+    const first = await db.runStep.create({ data: { runId, seq: 2, kind: 'tool_call',
+     status: kind === 'unresolved' ? 'unknown' : 'succeeded',
+     input: kind === 'nested' || kind === 'unresolved' ? { toolCall: call } : call,
+     output: kind === 'unresolved' ? undefined : { receipt: 'old-' + kind } } });
+    if (kind === 'ambiguous') await db.runStep.create({ data: {
+     runId, seq: 3, kind: 'tool_call', status: 'unknown', input: { toolCall: call },
+    } });
+    // Exact static backfill SQL, only on this suite's isolated native database.
+    // This projects old data in a new schema, not a complete old-image upgrade.
+    await db.$transaction(async tx => {
+     await tx.$executeRawUnsafe('CREATE TEMP TABLE run_steps (LIKE public.run_steps INCLUDING DEFAULTS) ON COMMIT DROP');
+     await tx.$executeRaw`INSERT INTO pg_temp.run_steps SELECT * FROM public.run_steps WHERE "runId" = ${runId}`;
+     await tx.$executeRawUnsafe(readFileSync(resolve(process.cwd(),
+      'prisma/migrations/20261122010000_tool_idempotency_backfill/migration.sql'), 'utf8'));
+     await tx.$executeRaw`UPDATE public.run_steps original SET "idempotencyKey" = migrated."idempotencyKey"
+      FROM pg_temp.run_steps migrated WHERE original.id = migrated.id AND original."runId" = ${runId}`;
+    });
+    expect((await db.runStep.findUniqueOrThrow({ where: { id: first.id } })).idempotencyKey)
+     .toBe(kind === 'flat' || kind === 'ambiguous' ? key : null);
+    const outbox = new OutboxService(db);
+    await db.$transaction(tx => outbox.enqueueToolRequested(tx, { version: 1, runId, userId, toolCall: call }));
+    const toolDelivery = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, topic: 'tool.requested' } });
+    worker.start();
+    const matched = kind === 'flat' || kind === 'nested';
+    await waitFor(runId, matched ? 'succeeded' : 'failed');
+    const deadline = Date.now() + 5000;
+    while ((await db.outboxEvent.findUniqueOrThrow({ where: { id: toolDelivery.id } })).status !== 'processed') {
+     if (Date.now() > deadline) throw new Error('Historical receipt delivery did not settle');
+     await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    expect(execute).not.toHaveBeenCalled();
+    expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(kind === 'ambiguous' ? 2 : 1);
+    const wire = providerContract.requests.filter(req => req.messages.some(m => m.role === 'user' && m.content?.includes(prompt)));
+    if (matched) {
+     expect(wire).toHaveLength(1);
+     const receipts = wire[0].messages.filter(message => message.role === 'tool');
+     expect(receipts[0]).toMatchObject({ tool_call_id: key });
+     expect(receipts[0].content).toContain('old-' + kind);
+    } else {
+     expect(wire).toHaveLength(0);
+     expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'unknown' } })).toBe(1);
+    }
+   } finally { worker.stop(); registry.register(echo); }
+  }, 20000,
+ );
+
  it('does not repeat a tool side effect when its persisted delivery is duplicated', async () => {
   const echo = registry.get('echo')!;
   let executions = 0;
