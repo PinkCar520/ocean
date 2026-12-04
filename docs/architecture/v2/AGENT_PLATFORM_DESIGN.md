@@ -388,3 +388,15 @@ Gateway 源码复审确认成功模型步骤、Core 完成和会话回复为同�
 `CHAT_USE_RUN=false` 是 [Gateway 聊天入口](../../../apps/gateway/src/chat/chat.controller.ts)的兼容开关，不是 CLI 开关。默认配置下聊天走 Run；显式关闭时，普通文本聊天转交旧直驱处理器。[隔离 HTTP/数据库回归](../../../apps/gateway/test/worker.postgres.e2e-spec.ts)记录：普通请求流式返回夹具回执且不创建 Run；显式 nonInteractive、SDK 审批、工具列表和系统提示词替换或追加在转交前返回 400。旧处理器的流以本地夹具代替，未调用模型或工具，不能据此宣称旧处理器运行能力或生产回滚已验收。
 
 这个开关不负责迁移或重放已有 Run。参考 CLI 的 print 会话持久化选项见 §11.30，它不对应 Ocean 的 Gateway 路由开关；也不能把停止旧直驱当成安全退役，仍需独立验收已有任务和会话的迁移。
+
+### 11.32 A05 Desktop 与 Embedded/OLO 的实际执行归属
+
+源码基线 `987b3b6184f24f8518f5d6d49faaf7c39f41d816`。这里区分已有入口与 §3 的目标，不把传输复用或 API 受理当成 Core 接入。
+
+| 路径 | 当前实际职责 | 验收边界 |
+| --- | --- | --- |
+| Desktop | [打包配置](../../../apps/desktop/electron.vite.config.ts)将 [CLI workspace-host 入口](../../../apps/cli/src/workspace-host.ts)构建为 utility process；[Electron 主进程](../../../apps/desktop/src/main/index.ts)管理其生命周期。[连接处理器](../../../apps/cli/src/workspace-host-connection.ts)执行受限的 Gateway 文件与 Notebook RPC，不在该进程运行模型循环。 | [监督器测试](../../../apps/desktop/src/main/workspace-host.test.mjs)用 Electron 替身验证切换账号时关闭前一进程；[连接测试](../../../apps/cli/src/workspace-host.spec.ts)验证身份确认前不派发、旧通用 RPC 不在该入口暴露。两者不是打包 Desktop 连真实 Gateway/Worker 的端到端证据。 |
+| OLO iPhone 本地 | [RootShell](../../../products/olo/OLO/App/RootShell.swift)组装 Swift [ControlledAgentRuntime](../../../products/olo/OLO/App/ControlledAgentRuntime.swift)，该运行时管理本地任务、确认、工具调用、结果核验和保存。[同步器](../../../products/olo/OLO/App/OLOAgentControlPlaneSync.swift)可将意图与回执同步，但不接管本地执行。 | 这是已存在的本地执行路径，不是 TS Core 的 Host adapter，也没有证明两端接管同一个 Run。 |
+| OLO 可选语音采集 | [语音端点](../../../products/olo/services/api/src/olo_api/main.py)调用 [CaptureOnlyAgentHost](../../../products/olo/services/api/src/olo_api/voice_capture_host.py)保存意图，返回 `202 / captured`；[仓库装配](../../../products/olo/services/api/src/olo_api/repository.py)默认 PostgreSQL，也有显式内存模式。 | 受理不代表审批、派发或执行。未验证共享 Core 的授权、运行事件和真实回执能从此链路贯通；本次只做源码对照，未运行 iOS 或 OLO 服务。 |
+
+[当前 RootShell](../../../products/olo/OLO/App/RootShell.swift)仍把 Voice、Activity、Memory 作为常规入口。产品目标仍是日常只保留语音与交互动画，原界面保留作内部审计；尚未验证入口隔离，本次不改界面或重定产品范围。未来若由共享 Core 接管某一 OLO 能力，须先验证同一请求只有一个执行 owner、同一副作用不会因同步重试重放，并区分采集、批准和完成事件；不把本地执行与远端采集默认为双向运行时。
