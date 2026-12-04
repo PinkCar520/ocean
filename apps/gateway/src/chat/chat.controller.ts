@@ -67,18 +67,24 @@ function messageText(message: ChatMessage | undefined): string {
 function messagePath(
   messages: StoredChatMessage[],
   leafId: string | null | undefined,
+  requireComplete = false,
 ): StoredChatMessage[] {
-  if (!leafId) return [];
+  if (leafId == null) return [];
   const byId = new Map<string, StoredChatMessage>(
     messages.map((message) => [message.id, message]),
   );
   const path: StoredChatMessage[] = [];
   const seen = new Set<string>();
-  let current = byId.get(leafId);
-  while (current && !seen.has(current.id)) {
-    seen.add(current.id);
+  let id: string | null | undefined = leafId;
+  while (id != null) {
+    const current: StoredChatMessage | undefined = byId.get(id);
+    if (!current || seen.has(id)) {
+      if (requireComplete) throw new BadRequestException('Parent message or its branch is not valid in this session.');
+      break;
+    }
+    seen.add(id);
     path.unshift(current);
-    current = current.parentId ? byId.get(current.parentId) : undefined;
+    id = current.parentId;
   }
   return path.filter(
     (message) => message.role === 'user' || message.role === 'assistant',
@@ -293,25 +299,24 @@ export class ChatController {
       spaceId: resolvedSpaceId,
     };
 
+    // Validate before sending stream headers: a stale branch is an ordinary
+    // client error, not a successful stream with silently truncated history.
+    let branch: { parentId: string | null | undefined; messages: StoredChatMessage[] } | undefined;
+    if (runMode && sessionId && dbUserId && lastUserMessage) {
+      const history = await this.sessionService.getMessages(sessionId, dbUserId);
+      const parentId = body.parentId === undefined ? (history.at(-1)?.id ?? null) : body.parentId;
+      branch = { parentId, messages: messagePath(history, parentId, true) };
+    }
+
     const stream = createUIMessageStream({
       execute: async ({ writer }) => {
         if (runMode) {
           let runMessages = messages;
           let historyForRun: StoredChatMessage[] | undefined;
           let userMessageId: string | undefined;
-          if (sessionId && dbUserId && lastUserMessage) {
-            const history = await this.sessionService.getMessages(
-              sessionId,
-              dbUserId,
-            );
-            const parentId = Object.prototype.hasOwnProperty.call(
-              body,
-              'parentId',
-            )
-              ? body.parentId
-              : (history.at(-1)?.id ?? null);
+          if (sessionId && branch && lastUserMessage) {
+            const { parentId, messages: priorMessages } = branch;
             const userContent = messageText(lastUserMessage);
-            const priorMessages = messagePath(history, parentId);
 
             userMessageId = await this.sessionService.addMessage(sessionId, {
               role: 'user',

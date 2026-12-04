@@ -1298,6 +1298,53 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   } finally { worker.stop(); registry.register(echo); rmSync(file, { force: true }); }
  }, 20000);
 
+ it('rejects a stale chat branch before writing a message or Run and keeps deliberate branching', async () => {
+  const session = await db.session.create({ data: { userId, spaceId, channel: 'web', title: 'Branch fixture' } });
+  const root = await db.message.create({ data: { sessionId: session.id, role: 'user', content: 'Branch ROOT' } });
+  const leaf = await db.message.create({ data: { sessionId: session.id, parentId: root.id, role: 'assistant', content: 'Branch SELECTED' } });
+  await db.message.create({ data: { sessionId: session.id, parentId: root.id, role: 'assistant', content: 'Branch SIBLING' } });
+  const send = (parentId: string | null, content: string) =>
+   request(app.getHttpServer()).post('/api/chat').auth(auth(), { type: 'bearer' })
+    .send({ modelId: providerModelId, sessionId: session.id, stream: true, toolNames: [], parentId,
+     messages: [{ role: 'user', content }] }).timeout({ deadline: 10000 });
+  const findRuns = () => db.agentRun.findMany({ where: { userId, metadata: { path: ['sessionId'], equals: session.id } } });
+  const before = providerContract.requests.length;
+  try {
+   worker.start();
+   const stale = await send(randomUUID(), 'Stale selection fixture');
+   const runs = await findRuns();
+   expect({
+    status: stale.status, messages: await db.message.count({ where: { sessionId: session.id } }),
+    runs: runs.length, wireRequests: providerContract.requests.length - before,
+   }).toEqual({ status: 400, messages: 3, runs: 0, wireRequests: 0 });
+   expect(stale.body.message).toMatch(/parent.*session/i);
+
+   // A locally seeded old row whose ancestor is gone must not silently
+   // truncate the new Run either, even though the selected row still exists.
+   const orphan = await db.message.create({ data: { sessionId: session.id, parentId: randomUUID(), role: 'assistant', content: 'Broken historical branch' } });
+   await send(orphan.id, 'Continue broken branch fixture').expect(400);
+   expect(await db.message.count({ where: { sessionId: session.id } })).toBe(4);
+   expect(await findRuns()).toHaveLength(0);
+   expect(providerContract.requests.slice(before)).toHaveLength(0);
+
+   await send(leaf.id, 'Continue selected branch fixture').expect(200);
+   const selected = await db.message.findFirstOrThrow({ where: { sessionId: session.id, content: 'Continue selected branch fixture' } });
+   expect(selected.parentId).toBe(leaf.id);
+   const [continued] = await findRuns();
+   expect(continued.metadata).toMatchObject({ chatHistory: [
+    { id: root.id, text: 'Branch ROOT' }, { id: leaf.id, text: 'Branch SELECTED' },
+   ] });
+
+   await send(null, 'Start independent root fixture').expect(200);
+   const restarted = await db.message.findFirstOrThrow({ where: { sessionId: session.id, content: 'Start independent root fixture' } });
+   expect(restarted.parentId).toBeNull();
+   expect((await findRuns()).find(run => (run.metadata as { chatUserMessageId?: string })?.chatUserMessageId === restarted.id)?.metadata)
+    .toMatchObject({ chatHistory: [] });
+  } finally {
+   worker.stop();
+  }
+ }, 22000);
+
  it('restores a completed two-tool batch on the next chat Run without dispatching it again', async () => {
   const session = await db.session.create({ data: { userId, spaceId, channel: 'web', title: 'Tool history fixture' } });
   const echo = registry.get('echo')!;

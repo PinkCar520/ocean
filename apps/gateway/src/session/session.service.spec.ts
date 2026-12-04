@@ -39,7 +39,7 @@ const persistedWorkspace = {
 function createService() {
   const prisma = {
     message: {
-      findFirst: jest.fn(() => Promise.resolve({ id: 'previous-message' })),
+      findFirst: jest.fn((): Promise<{ id: string } | null> => Promise.resolve({ id: 'previous-message' })),
       create: jest.fn((args: { data: Record<string, unknown> }) => {
         void args;
         return Promise.resolve({ id: 'new-message' });
@@ -68,7 +68,9 @@ function createService() {
     requireAccessibleSpace: jest.fn().mockResolvedValue(undefined),
   };
   return {
-    service: new SessionService(prisma as never, spaceService as never),
+    service: new SessionService(Object.assign(prisma, {
+      $transaction: async (apply: (tx: typeof prisma) => Promise<unknown>) => apply(prisma),
+    }) as never, spaceService as never),
     prisma,
   };
 }
@@ -87,6 +89,19 @@ describe('SessionService.addMessage', () => {
     expect(
       prisma.message.create.mock.calls[0]?.[0].data.parentId,
     ).toBeUndefined();
+  });
+
+  it('rejects a missing explicit parent in the write transaction without updating the session', async () => {
+    const { service, prisma } = createService();
+    prisma.message.findFirst.mockResolvedValueOnce(null);
+    await expect(service.addMessage('session-1', {
+      role: 'user', content: 'continue on an old branch', parentId: 'old-parent',
+    })).rejects.toThrow('Parent message is not in this session.');
+    expect(prisma.message.findFirst).toHaveBeenCalledWith({
+      where: { id: 'old-parent', sessionId: 'session-1' }, select: { id: true },
+    });
+    expect(prisma.message.create).not.toHaveBeenCalled();
+    expect(prisma.session.update).not.toHaveBeenCalled();
   });
 
   it('uses the latest message as parent when no parent is provided', async () => {
