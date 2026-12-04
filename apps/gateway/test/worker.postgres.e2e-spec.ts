@@ -88,6 +88,10 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  const spaceId = `e2e-${randomUUID()}`;
  const jwt = new JwtService({ secret: 'isolated-e2e-secret' });
  const auth = () => jwt.sign({ sub: userId, workId: userId }, { expiresIn: '5m' });
+ const chatConfig = new ConfigService({ CHAT_USE_RUN: 'true' });
+ const legacyChat: Pick<SkillOrchestrator, 'streamResponse'> = {
+  async streamResponse() { throw new Error('Unexpected legacy chat call'); },
+ };
  beforeAll(async () => {
   const url = new URL(process.env.DATABASE_URL!);
   if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Local isolated DB required');
@@ -154,9 +158,12 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   jest.spyOn(catalogConfig, 'get').mockImplementation(key => configuredModels[String(key)]);
   const modelRegistry = new ModelRegistry(catalogConfig);
   const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
-   { provide: ChatService, useValue: new ChatService(new ConfigService({ CHAT_USE_RUN: 'true' }), service) },
+   { provide: ChatService, useValue: new ChatService(chatConfig, service) },
    { provide: SpaceService, useValue: spaces },
-   { provide: SkillOrchestrator, useValue: { getAvailableModels: () => modelRegistry.getAvailableModels() } },
+   { provide: SkillOrchestrator, useValue: {
+    getAvailableModels: () => modelRegistry.getAvailableModels(),
+    streamResponse: (...args: Parameters<SkillOrchestrator['streamResponse']>) => legacyChat.streamResponse(...args),
+   } },
    { provide: SkillLoader, useValue: {} },
    { provide: RpcGateway, useValue: { isUserOnline: () => false } },
    { provide: 'PRISMA_CLIENT', useValue: db },
@@ -460,6 +467,37 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    else process.env.WORKER_CHAT_CONTEXT_TOKENS = previousLimit;
   }
  }, 45000);
+ it('routes legacy Gateway plain chat without creating a Run and rejects Run-only options before dispatch', async () => {
+  const config = jest.spyOn(chatConfig, 'get').mockReturnValue('false');
+  const fallback = jest.spyOn(legacyChat, 'streamResponse').mockImplementation(async (_messages, _ctx, _model, _session, write) => {
+   write?.({ type: 'start' });
+   write?.({ type: 'text-start', id: 'legacy-fixture' });
+   write?.({ type: 'text-delta', id: 'legacy-fixture', delta: 'Plain legacy reply' });
+   write?.({ type: 'text-end', id: 'legacy-fixture' });
+   write?.({ type: 'finish', finishReason: 'stop' });
+  });
+  const post = () => request(app.getHttpServer()).post('/api/chat')
+   .auth(auth(), { type: 'bearer' }).timeout({ deadline: 10000 });
+  const base = { text: 'Plain legacy request', stream: true };
+  try {
+   const runsBefore = await db.agentRun.count({ where: { userId } });
+   for (const options of [{ nonInteractive: true }, { sdkApproval: true },
+    { toolNames: [] }, { systemPrompt: 'Replacement fixture' }, { appendSystemPrompt: 'Addendum fixture' }]) {
+    const response = await post().send({ ...base, ...options }).expect(400);
+    expect(response.body.message).toBe('Non-interactive execution requires Gateway Run mode.');
+   }
+   expect(fallback).not.toHaveBeenCalled();
+   const response = await post().send(base).expect(200);
+   expect(response.headers['content-type']).toContain('text/event-stream');
+   expect(response.text).toContain('Plain legacy reply');
+   expect(fallback).toHaveBeenCalledTimes(1);
+   expect(fallback.mock.calls[0][0]).toEqual([{ role: 'user', content: 'Plain legacy request' }]);
+   expect(await db.agentRun.count({ where: { userId } })).toBe(runsBefore);
+  } finally {
+   config.mockRestore();
+   fallback.mockRestore();
+  }
+ }, 15000);
  it('carries an explicitly selected owned skill into the durable chat model request', async () => {
   const marker = 'OCEAN_SELECTED_SKILL_FIXTURE_GUIDANCE';
   const slug = `owned-probe-${randomUUID()}`;

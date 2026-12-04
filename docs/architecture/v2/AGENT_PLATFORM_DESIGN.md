@@ -382,3 +382,9 @@ Gateway 源码复审确认成功模型步骤、Core 完成和会话回复为同�
 | 旧纯文本对话转回默认 Core | 去掉 legacy 设置，显式用 `--resume <session-id>` 携带新提示；保留 Session ID 和已保存对话，新提示创建新的 Core Run，不是恢复旧执行。 |
 
 这里不覆盖活跃 Core Run 切回旧执行链路、带历史工具效果的会话降级、交互式 legacy 或 Gateway 的 `CHAT_USE_RUN=false`。这些不能据此标记兼容路径可退役；旧 Skill 激活仍遵循 §11.29 的验证规则。
+
+### 11.31 Gateway 旧直驱聊天入口边界
+
+`CHAT_USE_RUN=false` 是 [Gateway 聊天入口](../../../apps/gateway/src/chat/chat.controller.ts)的兼容开关，不是 CLI 开关。默认配置下聊天走 Run；显式关闭时，普通文本聊天转交旧直驱处理器。[隔离 HTTP/数据库回归](../../../apps/gateway/test/worker.postgres.e2e-spec.ts)记录：普通请求流式返回夹具回执且不创建 Run；显式 nonInteractive、SDK 审批、工具列表和系统提示词替换或追加在转交前返回 400。旧处理器的流以本地夹具代替，未调用模型或工具，不能据此宣称旧处理器运行能力或生产回滚已验收。
+
+这个开关不负责迁移或重放已有 Run。参考 CLI 的 print 会话持久化选项见 §11.30，它不对应 Ocean 的 Gateway 路由开关；也不能把停止旧直驱当成安全退役，仍需独立验收已有任务和会话的迁移。
