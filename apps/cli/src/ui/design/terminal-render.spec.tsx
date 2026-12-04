@@ -83,9 +83,23 @@ describe('real Ink terminal design regressions', () => {
     const submit = vi.fn();
     await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
-      await t.key('你好世界'); await vi.waitFor(() => expect(t.read()).toContain('你好世界'));
-      await t.key('\x7f'); await vi.waitFor(() => expect(t.read()).toContain('你好世'));
-      await t.key('\r'); await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('你好世'));
+      t.reset();
+      await t.key('你好世界');
+      await vi.waitFor(() => expect(t.read()).toContain('你好世界'));
+      // The old frame contains the shorter string too. Wait for a new
+      // rendered frame after deletion before sending Enter, so Ink cannot
+      // coalesce the backspace and carriage return into one input batch.
+      t.reset();
+      await t.key('\x7f');
+      await vi.waitFor(() => {
+        expect(t.read()).toContain('你好世');
+        expect(t.read()).not.toContain('你好世界');
+      });
+      t.reset();
+      await t.key('\r');
+      await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('你好世'));
+      expect(submit).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
     });
   });
   it('renders login and supports keyboard selection', async () => {
