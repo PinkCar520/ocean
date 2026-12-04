@@ -592,16 +592,24 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const echo = registry.get('echo')!;
   const file = resolve(policyHome, 'provider-retry-effect');
   const input = 'OCEAN_TRANSPORT_RETRY: continue after the first committed tool';
+  const slug = `retry-skill-${randomUUID()}`;
+  const originalGuidance = 'Original selected retry guidance';
+  const revisedGuidance = 'Revised guidance for a future Run only';
+  await db.skill.create({ data: { slug, name: 'Retry fixture', userId, isPublic: false,
+   content: originalGuidance, manifest: { 'allowed-tools': 'echo' }, tags: [], triggerKws: [] } });
   let executions = 0;
   registry.register({ ...echo, requiresApproval: false, async execute(args) {
    executions++;
    writeFileSync(file, (existsSync(file) ? readFileSync(file, 'utf8') : '') + String(args.text) + '\n');
+   await db.skill.update({ where: { slug }, data: {
+    content: revisedGuidance, manifest: { 'allowed-tools': 'counter.increment' },
+   } });
    return echo.execute(args);
   } });
   try {
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
     .send({ space: { id: spaceId, type: 'work' }, input,
-     metadata: { modelId: providerModelId, nonInteractive: true } }).expect(201);
+     metadata: { modelId: providerModelId, nonInteractive: true, selectedSkillRefs: [slug], toolNames: ['echo', 'counter.increment'] } }).expect(201);
    const runId = response.body.run.id;
    worker.start();
    await waitFor(runId, 'succeeded');
@@ -614,6 +622,13 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    const requests = providerContract.requests.filter(req => req.messages.some(m =>
     m.role === 'user' && m.content?.includes(input)));
    expect(requests).toHaveLength(3);
+   expect((await db.skill.findUniqueOrThrow({ where: { slug } })).content).toBe(revisedGuidance);
+   for (const req of requests) {
+    const messages = JSON.stringify(req.messages);
+    expect(messages).toContain(originalGuidance);
+    expect(messages).not.toContain(revisedGuidance);
+    expect(req.tools?.map(tool => tool.function.name)).toEqual(['echo']);
+   }
    expect(providerContract.droppedContinuations).toEqual([requests[1]]);
    const resultFrom = (req: typeof requests[number]) => req.messages.filter(m => m.role === 'tool');
    expect(resultFrom(requests[0])).toEqual([]);
@@ -642,6 +657,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    worker.stop();
    registry.register(echo);
    rmSync(file, { force: true });
+   await db.skill.delete({ where: { slug } });
   }
  }, 25000);
 
