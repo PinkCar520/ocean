@@ -87,12 +87,31 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
     expect(summaries[0]).toContain('read-0');
     expect(calls[3].filter(m => m.role === 'tool').map(m => m.tool_call_id)).toEqual(['read-1', 'read-2']);
 
+    // Simulate persisted, bounded metadata written by the existing task plan
+    // and worktree helpers. The CLI must load it in the new process.
+    await writeFile(sessionPath, JSON.stringify({
+      ...saved,
+      plan: { revision: 1, mode: 'plan', tasks: [{ id: '1', subject: 'Persisted plan fixture', status: 'todo' }] },
+      worktree: { path: workspace, branch: 'persisted-branch-fixture' },
+      subagent: { parentSessionId: 'fixture-parent', toolCallId: 'fixture-child', agent: 'reader', inputDigest: 'fixture', status: 'unknown' },
+    }), { mode: 0o600 });
     const resumed = await execute('--resume', first.sessionId, 'continue from saved context');
     expect(resumed).toMatchObject({ status: 'succeeded', sessionId: first.sessionId, text: 'DONE' });
     expect(calls).toHaveLength(5);
     expect(summaries).toHaveLength(1);
     expect(calls[4].some(m => m.content?.includes('Retain the closed first step'))).toBe(true);
     expect(calls[4].filter(m => m.role === 'tool').map(m => m.tool_call_id)).toEqual(['read-1', 'read-2']);
+    const state = calls[4].filter(m => m.role !== 'system').map(m => JSON.stringify(m.content)).join(' ');
+    expect(state).toContain('Persisted plan fixture');
+    expect(state).toContain('persisted-branch-fixture');
+    expect(state).toContain('fixture-child');
+    expect(state).toContain('unknown');
+    expect(calls[4].filter(m => m.role === 'system').map(m => JSON.stringify(m.content)).join(' ')).not.toContain('Persisted plan fixture');
+    const savedAgain = JSON.parse(await readFile(sessionPath, 'utf8'));
+    expect(savedAgain.compaction).toEqual(saved.compaction);
+    expect(JSON.stringify(savedAgain.messages)).not.toContain('Persisted plan fixture');
+    expect(savedAgain.subagent.status).toBe('unknown');
+
   } finally {
     server.close();
     server.closeAllConnections();

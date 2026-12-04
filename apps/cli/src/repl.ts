@@ -668,10 +668,10 @@ async function runSingleQuery(
             ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
             : undefined,
         },
-        prepareContext: async request => compactContext([...request], {
+        prepareContext: async (request, _signal, reservation) => compactContext([...request], {
           boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
-          model, systemPrompt, signal,
-          scope: sessionId,
+          model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal,
+          reservedMessages: reservation?.historicalData, scope: sessionId,
           previous: session?.compaction,
           usage: session?.usage,
           persist: async snapshot => {
@@ -951,9 +951,10 @@ async function runReadlineRepl(options: ReplOptions) {
                 ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
                 : undefined,
             },
-            prepareContext: async request => compactContext([...request], {
+            prepareContext: async (request, _signal, reservation) => compactContext([...request], {
               boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
-              model, systemPrompt, scope: activeSession.session.id,
+              model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, scope: activeSession.session.id,
+              reservedMessages: reservation?.historicalData,
               previous: activeSession.session.compaction,
               usage: activeSession.session.usage,
               persist: async snapshot => {

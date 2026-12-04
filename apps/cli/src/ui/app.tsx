@@ -228,10 +228,10 @@ export function InkApp(props: InkAppProps) {
               ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
               : undefined,
           },
-          prepareContext: async request => compactContext([...request], {
+          prepareContext: async (request, _signal, reservation) => compactContext([...request], {
             boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
-            model, systemPrompt, signal: abortController.signal,
-            scope: sessionId, previous: props.activeSession.session.compaction,
+            model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal: abortController.signal,
+            reservedMessages: reservation?.historicalData, scope: sessionId, previous: props.activeSession.session.compaction,
             usage: props.activeSession.session.usage,
             persist: async snapshot => {
               props.activeSession.session = await props.sessionStore.saveCompaction(sessionId, props.workspace, snapshot);

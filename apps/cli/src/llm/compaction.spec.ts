@@ -27,6 +27,18 @@ describe('automatic context compaction', () => {
     expect(generate).not.toHaveBeenCalled();
   });
 
+  it('reserves request-only recovery data without treating it as a transcript boundary', async () => {
+    generate.mockClear();
+    const messages: ModelMessage[] = [{ role: 'user', content: 'A required current request' }];
+    const persist = vi.fn();
+    const options = { model: {}, systemPrompt: '', budget: 600, persist };
+    expect(await compactContext(messages, options)).toEqual(messages);
+    const reservedMessages: ModelMessage[] = [{ role: 'user', content: ' old state'.repeat(1000) }];
+    await expect(compactContext(messages, { ...options, reservedMessages })).rejects.toThrow(/no safe compaction boundary/i);
+    expect(generate).not.toHaveBeenCalled();
+    expect(persist).not.toHaveBeenCalled();
+  });
+
   it('reduces context, preserves tool pairs, persists and restores in a fresh process, then compacts again', async () => {
     generate.mockResolvedValue({ text: JSON.stringify(summary) });
     const root = await mkdtemp(join(tmpdir(), 'ocean-compact-'));
