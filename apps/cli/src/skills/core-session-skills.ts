@@ -1,13 +1,12 @@
 import type { ModelMessage } from 'ai';
+import type { SkillBinding } from '@ocean/core';
 import type { LoadedSkill } from '../types.js';
 import { skillRevision } from './skill-revision.js';
 
-export interface SessionSkillActivation {
-  id: string;
+export interface SessionSkillActivation extends Omit<SkillBinding, 'source' | 'revision'> {
   source: 'plugin' | 'user' | 'project';
-  allowedTools?: readonly string[];
+  /** Live compatibility adapters may still provide unversioned results. */
   revision?: string;
-  requiresApproval?: readonly string[];
 }
 
 /** Skills are discovered by the host. Activation results can only identify a

@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import { countTextTokens, skillScopesAllowTool } from '@ocean/core';
+import { countTextTokens, skillScopesAllowTool, skillRevisionDigest, type SkillBinding } from '@ocean/core';
 import { parseSkillPolicyToolList } from '../skill/policy-tool-list';
 
 const MAX_SKILLS = 8;
@@ -20,7 +20,7 @@ export async function selectedRunSkillMetadata(
 ): Promise<Prisma.InputJsonValue | undefined> {
   if (!metadata) return;
   const { selectedSkillRefs: raw, selectedSkillGuidance: _guidance,
-    selectedSkillApprovalTools: _approval, ...result } = metadata;
+    selectedSkillApprovalTools: _approval, selectedSkillBindings: _bindings, ...result } = metadata;
   if (raw === undefined) return result as Prisma.InputJsonObject;
   if (!Array.isArray(raw) || raw.length > MAX_SKILLS ||
       !raw.every((ref): ref is string => typeof ref === 'string' && ref.length <= 128 && ref.trim() === ref && ref.length > 0 && !/[\u0000-\u001f\u007f]/.test(ref))) {
@@ -61,14 +61,21 @@ export async function selectedRunSkillMetadata(
     : undefined;
   const approval = new Set<string>();
   const guidance: Array<{ skill: string; content: string }> = [];
+  const bindings: RegistrySkillBinding[] = [];
   for (const skill of selected) {
     const tools = toolList(skill.manifest, 'allowed-tools');
     if (tools !== undefined) allowed = allowed ? allowed.filter(name => skillScopesAllowTool(name, [tools])) : tools;
-    for (const name of toolList(skill.manifest, 'requires-approval') ?? []) approval.add(name);
+    const requirements = toolList(skill.manifest, 'requires-approval');
+    for (const name of requirements ?? []) approval.add(name);
     const content = skill.content;
     if (!content?.trim()) throw new BadRequestException('A selected skill is unavailable.');
     if (content.length > 16000) throw new BadRequestException('Selected skill guidance exceeds the Run budget.');
     guidance.push({ skill: skill.slug, content });
+    bindings.push({ id: skill.id, source: 'registry', slug: skill.slug,
+      revision: registryRevision(skill.id, skill.slug, content, tools, requirements),
+      ...(tools === undefined ? {} : { allowedTools: tools }),
+      ...(requirements === undefined ? {} : { requiresApproval: requirements }),
+    });
   }
   const selectedSkillGuidance = JSON.stringify(guidance);
   if (countTextTokens(selectedSkillGuidance) > MAX_GUIDANCE_TOKENS) {
@@ -79,5 +86,61 @@ export async function selectedRunSkillMetadata(
     ...(allowed !== undefined && { toolNames: allowed }),
     selectedSkillGuidance,
     selectedSkillApprovalTools: [...approval],
+    selectedSkillBindings: bindings.map(binding => ({ ...binding })) as unknown as Prisma.InputJsonArray,
   };
+}
+
+interface RegistrySkillBinding extends SkillBinding {
+  source: 'registry';
+  slug: string;
+}
+function registryRevision(id: string, slug: string, content: string, allowed?: readonly string[], approval?: readonly string[]): string {
+  return skillRevisionDigest(['ocean-registry-skill-v1', id, slug, content, allowed ?? null, approval ?? null]);
+}
+
+/** Validate protected persisted selection before use; never reread a mutable
+ * registry entry on recovery. Historical Runs keep their frozen metadata. */
+export function assertSelectedSkillBindings(metadata: unknown): void {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) ||
+      !Object.hasOwn(metadata, 'selectedSkillBindings')) return;
+  const record = metadata as Record<string, unknown>;
+  const fail = (): never => { throw new Error('Invalid persisted Skill binding'); };
+  const raw = record.selectedSkillBindings;
+  if (!Array.isArray(raw) || !raw.length || raw.length > MAX_SKILLS ||
+      typeof record.selectedSkillGuidance !== 'string') fail();
+  const bindings = raw as unknown[];
+  let parsed: unknown;
+  try { parsed = JSON.parse(record.selectedSkillGuidance as string); } catch { fail(); }
+  if (!Array.isArray(parsed) || parsed.length !== bindings.length) fail();
+  const guidance = parsed as unknown[];
+  const seen = new Set<string>();
+  const scopes: (readonly string[] | undefined)[] = [];
+  const approvals = new Set<string>();
+  const names = (value: unknown): string[] | undefined => {
+    if (value === undefined) return undefined;
+    if (!Array.isArray(value)) fail();
+    try { return parseSkillPolicyToolList(value); } catch { return fail(); }
+  };
+  for (let i = 0; i < bindings.length; i++) {
+    const item = bindings[i];
+    const text = guidance[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item) ||
+        !text || typeof text !== 'object' || Array.isArray(text)) fail();
+    const b = item as Record<string, unknown>;
+    const g = text as Record<string, unknown>;
+    if (typeof b.id !== 'string' || !b.id || seen.has(b.id) || b.source !== 'registry' ||
+        typeof b.slug !== 'string' || !b.slug || b.slug !== g.skill || typeof g.content !== 'string') fail();
+    const allowed = names(b.allowedTools);
+    const approval = names(b.requiresApproval);
+    if (b.revision !== registryRevision(b.id as string, b.slug as string, g.content as string, allowed, approval)) fail();
+    seen.add(b.id as string);
+    scopes.push(allowed);
+    for (const name of approval ?? []) approvals.add(name);
+  }
+  const effective = record.toolNames;
+  if (effective !== undefined && (!Array.isArray(effective) || effective.some(name =>
+    typeof name !== 'string' || !skillScopesAllowTool(name, scopes)))) fail();
+  if (effective === undefined && scopes.some(scope => scope !== undefined)) fail();
+  const required = names(record.selectedSkillApprovalTools);
+  if (!required || new Set(required).size !== approvals.size || required.some(name => !approvals.has(name))) fail();
 }

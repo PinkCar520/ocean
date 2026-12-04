@@ -1,3 +1,4 @@
+import { assertSelectedSkillBindings } from '../run/selected-run-skills';
 import { skillRequiresToolApproval } from '@ocean/core';
 import { runUntilCancellation } from './run-cancellation';
 import { RunService } from '../run/run.service';
@@ -180,6 +181,8 @@ export class ToolExecutor {
         };
       }
       if (!['queued', 'running'].includes(runCheck.status)) return { jobId: job.id, runId, status: 'succeeded' };
+      try { assertSelectedSkillBindings(runCheck.metadata); }
+      catch { throw new TerminalToolError('Invalid persisted Skill binding'); }
       if (!permitsSubagentTool(policyForRun(runCheck.parentRunId, runCheck.metadata), toolCall.name)) throw new TerminalToolError('Subagent policy denied tool');
       const tool = this.registry.get(toolCall.name);
       if (!tool) {

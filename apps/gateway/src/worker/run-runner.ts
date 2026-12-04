@@ -1,3 +1,4 @@
+import { assertSelectedSkillBindings } from '../run/selected-run-skills';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
 import { policyForRun, permitsSubagentTool, type SubagentPolicy } from '../run/subagent-policy';
@@ -212,6 +213,7 @@ export class RunRunner {
         const metadata = run.metadata && typeof run.metadata === 'object' && !Array.isArray(run.metadata)
           ? run.metadata
           : undefined;
+        assertSelectedSkillBindings(metadata);
         const settings = run.parentRunId ? undefined : metadata;
         const modelId = typeof settings?.modelId === 'string' ? settings.modelId : policy?.modelId;
         const reasoningEffort = reasoningEffortSchema.safeParse(settings?.reasoningEffort).data;

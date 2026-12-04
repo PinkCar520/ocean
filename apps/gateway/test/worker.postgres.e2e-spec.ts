@@ -673,8 +673,14 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     .send({ space: { id: spaceId, type: 'work' }, input,
      metadata: { modelId: providerModelId, nonInteractive: true, selectedSkillRefs: [slug], toolNames: ['echo', 'counter.increment'] } }).expect(201);
    const runId = response.body.run.id;
+    const originalBinding = (await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).metadata;
+    expect(originalBinding).toMatchObject({ selectedSkillBindings: [{ source: 'registry', slug,
+      revision: expect.stringMatching(/^[a-f0-9]{64}$/), allowedTools: ['echo'] }] });
    worker.start();
    await waitFor(runId, 'succeeded');
+    expect((await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).metadata).toMatchObject({
+      selectedSkillBindings: (originalBinding as { selectedSkillBindings: unknown }).selectedSkillBindings,
+    });
    const tools = await db.runStep.findMany({ where: { runId, kind: 'tool_call' } });
    expect(tools).toMatchObject([{ status: 'succeeded', output: { text: 'provider-round-trip' } }]);
    expect(executions).toBe(1);

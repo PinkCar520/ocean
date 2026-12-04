@@ -258,3 +258,7 @@ Gateway 继续以持久化 succeeded model_call RunStep 计数和现有配置/�
 ### 11.5 Skill 追加审批（首批双 Host 规则接入，待 CI）
 
 Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声明，现有 ToolRuntime 在 allowlist 与 live Host deny 通过之后才将命中的额外声明提升为 ask；不得将 Skill 声明当授权。审批仍绑定原有输入及策略校验，缺少审批 Host 默认拒绝。Gateway 在既有别名与 Run metadata 授权入口复用同一纯判定函数，不改变既有 session grant、hook 或 SDK 流程。Core 同 Run 已绑定版本不允许借相同 revision 替换来源、allowlist 或追加审批；旧无版本事件仍可读。新增 CLI 文件存储实际工具执行与新 Run 恢复测试、Core 版本化策略回归。此切片不证明 Gateway 历史授权缓存与 CLI 的审批体验等价，也不完成 Gateway 来源版本绑定；未修改 manifest。
+
+### 11.6 Gateway 持久化 Skill binding（待 CI 和复审）
+
+复用已有 Run 创建事务中的 registry 可见性、guidance 冻结和权限投影。Core 导出 SkillBinding 与有版本域的摘要计算；CLI 保留原 v1 摘要字节序列。Gateway 在 server 生成的 selectedSkillBindings 记录 id、registry 来源、slug、版本、allowlist 与追加审批。输入中的同名字段不可信，先剥离。Worker 模型与工具入口校验保存的 binding、guidance、有效工具子集及审批并集；重试不读取被修改的 registry。旧 Run 无 binding 时保留原有 frozen metadata，不虚构版本。摘要是内部一致性证据而非签名或对数据库恶意写入的防护。新增 metadata 负例以及已有真实 PostgreSQL provider continuation 重试测试的版本稳定性断言；未宣称 CLI/Gateway 生命周期完全相同或迁移账本能力等价。

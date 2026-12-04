@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 /** Skill metadata is untrusted instructions, never a source of permissions. */
 export interface SkillDescriptor {
   id: string;
@@ -46,4 +48,18 @@ export function skillRequiresToolApproval(
   requirements: readonly (readonly string[] | null | undefined)[],
 ): boolean {
   return requirements.some(scope => scope != null && toolNames.some(name => scope.includes(name)));
+}
+
+/** Host-derived revision; keep null distinct from an empty policy. Not a grant. */
+export function skillRevisionDigest(fields: readonly (string | readonly string[] | null)[]): string {
+  return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
+}
+
+/** Shared identity and policy evidence, independent of discovery and storage. */
+export interface SkillBinding {
+  id: string;
+  source: string;
+  revision: string;
+  allowedTools?: readonly string[];
+  requiresApproval?: readonly string[];
 }
