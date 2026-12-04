@@ -1,14 +1,14 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { countTextTokens, skillScopesAllowTool, skillRevisionDigest, skillActivationAuthorizesCommand, type SkillBinding, type PermissionDecision } from '@ocean/core';
-import { parseSkillPolicyToolList } from '../skill/policy-tool-list';
+import { parseSkillPolicyToolList, parseSkillAllowedToolRules } from '../skill/policy-tool-list';
 
 const MAX_SKILLS = 8;
 const MAX_GUIDANCE_TOKENS = 2048;
 
 function toolList(value: Prisma.JsonValue, field: string): string[] | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.hasOwn(value, field)) return;
-  return parseSkillPolicyToolList(value[field]);
+  return field === 'allowed-tools' ? parseSkillAllowedToolRules(value[field]) : parseSkillPolicyToolList(value[field]);
 }
 
 /** Resolve explicit, registry-backed selections once with the Run owner.
@@ -126,10 +126,10 @@ export function assertSelectedSkillBindings(metadata: unknown): void {
   const seen = new Set<string>();
   const scopes: (readonly string[] | undefined)[] = [];
   const approvals = new Set<string>();
-  const names = (value: unknown): string[] | undefined => {
+  const names = (value: unknown, commandRules = false): string[] | undefined => {
     if (value === undefined) return undefined;
     if (!Array.isArray(value)) fail();
-    try { return parseSkillPolicyToolList(value); } catch { return fail(); }
+    try { return commandRules ? parseSkillAllowedToolRules(value) : parseSkillPolicyToolList(value); } catch { return fail(); }
   };
   for (let i = 0; i < bindings.length; i++) {
     const item = bindings[i];
@@ -140,7 +140,7 @@ export function assertSelectedSkillBindings(metadata: unknown): void {
     const g = text as Record<string, unknown>;
     if (typeof b.id !== 'string' || !b.id || seen.has(b.id) || b.source !== 'registry' ||
         typeof b.slug !== 'string' || !b.slug || b.slug !== g.skill || typeof g.content !== 'string') fail();
-    const allowed = names(b.allowedTools);
+    const allowed = names(b.allowedTools, true);
     const approval = names(b.requiresApproval);
     if (b.revision !== registryRevision(b.id as string, b.slug as string, g.content as string, allowed, approval)) fail();
     seen.add(b.id as string);

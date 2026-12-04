@@ -1,5 +1,6 @@
 import { executeTool } from './base.js';
 import { SecurityEngine } from '../utils/security.js';
+import { parseShellCommand, skillCommandRulesMatch } from '@ocean/core';
 import { GitTool } from './local/git.js';
 import * as path from 'node:path';
 import { createCheckpointTool } from './checkpoint.js';
@@ -91,9 +92,33 @@ export async function toAgentToolSet(
         ...(name === 'activate_skill' ? {
           skillCommandPolicyVersion: (skillId: string) => permissionPolicy.skillCommandPolicyVersion(skillId),
         } : {}),
-        // Local edits only; never extend to shell, MCP or checkpoint.
-        ...(['file_write', 'file_edit', 'file_patch'].includes(name) ? {
-          commandGrantEligible: (input: any) => permissionPolicy.allowsCommandGrant(name, input),
+        // Command permissions are checked against the same resolved execution
+        // context as the tool. Protected configuration stays interactive.
+        ...(['file_write', 'file_edit', 'file_patch', 'notebook_edit', 'bash'].includes(name) ? {
+          commandGrantEligible: async (input: any) => {
+            if (!permissionPolicy.allowsCommandGrant(name, input)) return false;
+            try {
+              const execution = await executionContext();
+              const security = new SecurityEngine(execution.cwd);
+              if (name === 'bash') return typeof input?.command === 'string' &&
+                parseShellCommand(input.command).type === 'command' &&
+                security.auditCommand(input.command).allowed &&
+                !!await security.resolveWorkspacePath(input.cwd || '.');
+              if (typeof input?.path !== 'string') return false;
+              const resolved = await security.resolveWorkspacePath(input.path);
+              const relative = path.relative(execution.cwd, resolved);
+              return !relative.split(path.sep).some(part => ['.git', '.ocean', '.claude', '.agents', '.vscode', '.ssh', '.aws', '.azure', '.gnupg'].includes(part.toLowerCase())) &&
+                !/(^|[\\/])(?:\.env(?:\..*)?|.*\.(?:pem|key|p12|pfx)|(?:credentials|secrets?)\.json)$/i.test(relative);
+            } catch { return false; }
+          },
+          commandRulesMatch: async (input: any, scopes: readonly (readonly string[] | null)[]) => {
+            try {
+              const execution = await executionContext();
+              const origin = { settingsRoot: execution.cwd, workspaceRoot: execution.cwd };
+              const resolved = name === 'bash' ? input : { ...input, path: await new SecurityEngine(execution.cwd).resolveWorkspacePath(input.path) };
+              return skillCommandRulesMatch(name, scopes, resolved, origin);
+            } catch { return false; }
+          },
         } : {}),
         beforeApproval: async (input: any) => {
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
@@ -178,6 +203,9 @@ export async function toAgentToolSet(
       inputSchema: jsonSchema(definition.inputSchema as any),
       // MCP server tools can have arbitrary side effects; require approval by default.
       requiresApproval: (input: any) => permissionPolicy.evaluate(definition.name, input, definition.server) === 'ask',
+      permissionServer: definition.server,
+      commandGrantEligible: (input: any) => permissionPolicy.allowsCommandGrant(definition.name, input, definition.server),
+      commandRulesMatch: (input: any, scopes: readonly (readonly string[] | null)[]) => skillCommandRulesMatch(definition.name, scopes, input, undefined, definition.server),
       beforeApproval: async (input: any) => {
         if (await taskPlan.isPlanMode()) {
           return `Plan mode is active. MCP tool ${definition.name} is blocked until task_plan(action="exit") ends planning.`;

@@ -293,7 +293,7 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
     lsp: ['lsp', 'local_lsp', 'LSP'],
     local_lsp: ['lsp', 'local_lsp', 'LSP'],
   };
-  const names = [...(aliases[toolName] ?? [toolName])];
+  const names = [...(Object.hasOwn(aliases, toolName) ? aliases[toolName] : [toolName])];
   const server = mcpServer ?? /^mcp__(.+?):/.exec(toolName)?.[1]
     ?? /^mcp__(.+?)__/.exec(toolName)?.[1];
   if (server) {
@@ -565,4 +565,28 @@ export function applyPermissionSettingsUpdate(settings: PermissionSettings, upda
     ...(settings.rules && { rules: settings.rules.filter(rule => rule.action !== behavior || keep(rule.pattern)) }),
     ...(settings.permissions && { permissions: { ...settings.permissions, [behavior]: settings.permissions[behavior]?.filter(keep) } }),
   };
+}
+
+
+/** Command-origin grants reuse the permission grammar, but shell auto-allow is
+ * limited to literal, single commands. Never match a compound script by prefix. */
+export function skillCommandRuleMatches(pattern: string, toolName: string, input: unknown, origin?: PermissionRuleOrigin, mcpServer?: string): boolean {
+  const parsed = parseToolPattern(pattern);
+  const name = parsed?.toolName ?? pattern;
+  if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(name)) return false;
+  const args = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  if (['bash', 'local_bash', 'Bash'].includes(toolName)) {
+    if (typeof args.command !== 'string' || parseShellCommand(args.command).type !== 'command') return false;
+  }
+  // Parameterized rules for unknown tool families have no trustworthy input
+  // grammar; fail closed instead of falling back to arbitrary string prefixes.
+  if (parsed?.content !== undefined && ![
+    'Bash', 'bash', 'local_bash', 'PowerShell', 'powershell', 'local_powershell',
+    'Edit', 'Write', 'Read', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit', 'local_notebook_read',
+    'file_edit', 'file_write', 'file_read', 'file_patch', 'local_file_edit', 'local_file_read',
+    'lsp', 'local_lsp', 'LSP', 'Git', 'local_git',
+  ].includes(name)) return false;
+  try {
+    return permissionRuleMatches({ action: 'allow', pattern, regex: wildcardToRegex(pattern), origin }, toolName, args, mcpServer);
+  } catch { return false; }
 }

@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { parseSkillCommandRules } from '@ocean/core';
 
 /** Parse exact tool names, retaining the distinction between absent and empty. */
 export function parseSkillPolicyToolList(
@@ -13,4 +14,10 @@ export function parseSkillPolicyToolList(
     throw new BadRequestException('Invalid selected skill tool policy.');
   }
   return names;
+}
+
+/** allowed-tools accepts permission patterns; requires-approval stays exact. */
+export function parseSkillAllowedToolRules(value: unknown): string[] | undefined {
+  try { return parseSkillCommandRules(value); }
+  catch { throw new BadRequestException('Invalid selected skill tool policy.'); }
 }

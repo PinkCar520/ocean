@@ -1,5 +1,5 @@
 import { AgentRuntime } from './agent-runtime.js';
-import { skillScopesAllowTool, skillRequiresToolApproval, skillPermissionContextDigest } from './skills-runtime.js';
+import { skillScopesAllowTool, skillRequiresToolApproval, skillPermissionContextDigest, skillCommandRulesMatch } from './skills-runtime.js';
 import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor } from './tool-runtime.js';
 import { countInlineModelTurns, hasModelTurnBudget, type RuntimeEventStore, type RuntimeHost, type RuntimeSnapshot, type ToolInvocation } from './runtime-contract.js';
 import { createHash } from 'node:crypto';
@@ -530,8 +530,10 @@ export class AgentExecutionEngine<Message> {
         if (decision === 'deny') return 'deny';
         if (skillRequiresToolApproval([context.toolName], Object.values(snapshot.skillApprovalTools ?? {}))) return 'ask';
         if (decision === 'ask') {
-          if (scopes.command.some(scope => scope?.includes(context.toolName)) &&
-              await baseAuthorization.canReuseCommandGrant?.(context)) return 'allow';
+          if (scopes.command.length && (baseAuthorization.matchesSkillCommand
+            ? await baseAuthorization.matchesSkillCommand(context, scopes.command)
+            : skillCommandRulesMatch(context.toolName, scopes.command, context.input) &&
+              await baseAuthorization.canReuseCommandGrant?.(context))) return 'allow';
           const key = await commandGrantKey(context);
           return key && commandGrants.has(key) ? 'allow' : 'ask';
         }

@@ -92,10 +92,10 @@ export class PermissionPolicy {
   }
 
   /** Command grants may satisfy only a default ask under a live, unmanaged policy. */
-  allowsCommandGrant(toolName: string, args?: Record<string, unknown>): boolean {
+  allowsCommandGrant(toolName: string, args?: Record<string, unknown>, mcpServer?: string): boolean {
     const policy = this.load(true);
     if (policy.invalid || policy.settings.allowManagedPermissionRulesOnly) return false;
-    const decision = evaluatePermissionDecision(toolName, policy.settings, policy.rules, args, undefined, {
+    const decision = evaluatePermissionDecision(toolName, policy.settings, policy.rules, args, mcpServer, {
       policyVersion: policy.policyVersion,
     });
     return decision.action === 'ask' && decision.source === 'default';

@@ -306,6 +306,32 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     }
   });
 
+  it('matches a parameterized command rule against validated input before automatic authorization', async () => {
+    const { skillRevisionDigest } = require('@ocean/core');
+    const rules = ['Bash(git diff:*)'];
+    const metadata = {
+      selectedSkillCommandPolicyVersion: 'host-v1',
+      selectedSkillGuidance: JSON.stringify([{ skill: 'review', content: 'guidance' }]),
+      selectedSkillApprovalTools: [],
+      selectedSkillBindings: [{ id: 'skill_1', source: 'registry', slug: 'review',
+        revision: skillRevisionDigest(['ocean-registry-skill-v1', 'skill_1', 'review', 'guidance', rules, null]),
+        allowedTools: rules }],
+    };
+    for (const command of ['git diff --stat', 'git status', 'git diff; echo unexpected']) {
+      const { executor, registry, toolExecute, tx } = createExecutor({
+        run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata },
+      });
+      registry.register({ name: 'bash', description: 'test shell', execute: toolExecute });
+      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockImplementation((tool: string) => ({
+        action: tool === 'activate_skill' ? 'allow' : 'ask', source: tool === 'activate_skill' ? 'rule' : 'default',
+        reason: 'fixture', policyVersion: 'host-v1',
+      } as any));
+      expect(await executor.execute(toolJob({ name: 'bash', input: { command } }))).toMatchObject({ status: 'succeeded' });
+      expect(toolExecute).toHaveBeenCalledTimes(command === 'git diff --stat' ? 1 : 0);
+      expect(tx.runApproval.create).toHaveBeenCalledTimes(command === 'git diff --stat' ? 0 : 1);
+    }
+  });
+
   it('does not reuse a session grant for an unversioned historical Skill selection', async () => {
     const { executor, toolExecute, tx, prisma } = createExecutor({
       run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: {

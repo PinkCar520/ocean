@@ -240,7 +240,7 @@ export class ToolExecutor {
       let commandAllowed = false;
       try {
         commandAllowed = skillCommandAllows([toolCall.name], commandScopes(), decision,
-          Boolean(tool.requiresApproval || skillRequiresApproval || priorSDKApproval));
+          Boolean(tool.requiresApproval || skillRequiresApproval || priorSDKApproval), toolCall.input, undefined, server);
       } catch (error) { throw new TerminalToolError((error as Error).message); }
       const requiresApproval = tool.requiresApproval || skillRequiresApproval ||
         (decision.action === 'ask' && !commandAllowed) || Boolean(priorSDKApproval);
@@ -439,7 +439,7 @@ export class ToolExecutor {
           authorization: commandAllowed ? `command:${approvalDecision.policyVersion}` : sessionGranted ? `session:${approvalDecision.policyVersion}` : hookGranted ? 'hook:PermissionRequest' : requiresApproval ? 'approval' : `policy:${decision.source}:${decision.policyVersion}`,
         });
         if (hasSkillSelection) {
-          if (commandAllowed && !skillCommandAllows([toolCall.name], commandScopes(), decision, false))
+          if (commandAllowed && !skillCommandAllows([toolCall.name], commandScopes(), decision, false, executionInput, undefined, tool.permissionServer?.(executionInput)))
             throw new TerminalToolError('Skill command authorization changed before execution.');
           const live = this.permissions.evaluateToolDecision(
             tool.permissionName?.(executionInput) ?? toolCall.name, undefined, executionInput,

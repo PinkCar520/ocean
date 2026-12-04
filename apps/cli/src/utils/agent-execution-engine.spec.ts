@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AgentExecutionEngine, MemoryRuntimeEventStore, nextDurableToolCall, planDurableModelDecision, type AgentExecutionPorts } from '@ocean/core';
+import { AgentExecutionEngine, MemoryRuntimeEventStore, nextDurableToolCall, planDurableModelDecision, parseSkillCommandRules, skillCommandRulesMatch, type AgentExecutionPorts } from '@ocean/core';
 
 type Message = { role: string; content: string };
 function fixture(decisions: Array<{ kind: 'complete'; text: string } | { kind: 'tools'; calls: Array<{ id: string; name: string; input: unknown }> }>) {
@@ -33,6 +33,18 @@ function fixture(decisions: Array<{ kind: 'complete'; text: string } | { kind: '
 }
 
 describe('portable Agent execution engine', () => {
+ it('preserves parameterized Skill rules and rejects compound shell bypass', () => {
+  const rules = parseSkillCommandRules('Bash(git diff:*) Read(src/**), mcp__docs__search');
+  expect(rules).toEqual(['Bash(git diff:*)', 'Read(src/**)', 'mcp__docs__search']);
+  expect(skillCommandRulesMatch('bash', [rules], { command: 'git diff --stat' })).toBe(true);
+  expect(skillCommandRulesMatch('bash', [rules], { command: 'git diff; echo unexpected' })).toBe(false);
+  expect(skillCommandRulesMatch('bash', [rules], { command: 'git diff $(echo unexpected)' })).toBe(false);
+  expect(skillCommandRulesMatch('bash', [rules], { command: 'git status' })).toBe(false);
+  expect(skillCommandRulesMatch('mcp__docs__search', [rules], {}, undefined, 'docs')).toBe(true);
+  expect(skillCommandRulesMatch('mcp__other__search', [rules], {}, undefined, 'other')).toBe(false);
+  expect(() => parseSkillCommandRules('Bash(git diff:*')).toThrow('Invalid Skill tool policy');
+  expect(() => parseSkillCommandRules(['*'])).toThrow('Invalid Skill tool policy');
+ });
  it('executes model/tool/model steps through one event-sourced runtime', async () => {
   const { engine, events, transcript, calls } = fixture([
    { kind: 'tools', calls: [{ id: 'call-1', name: 'shell', input: { cmd: 'pwd' } }] },

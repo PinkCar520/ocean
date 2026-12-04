@@ -4,7 +4,9 @@ import type { PermissionPolicy } from '../utils/permission-policy.js';
 export interface CliToolGate {
   requiresApproval?: boolean | ((input: unknown) => boolean);
   beforeApproval?: (input: unknown) => Promise<string | undefined> | string | undefined;
-  commandGrantEligible?: (input: unknown) => boolean;
+  commandGrantEligible?: (input: unknown) => boolean | Promise<boolean>;
+  commandRulesMatch?: (input: unknown, scopes: readonly (readonly string[] | null)[]) => boolean | Promise<boolean>;
+  permissionServer?: string;
   skillCommandPolicyVersion?: (skillId: string) => string | undefined;
 }
 
@@ -38,7 +40,15 @@ export function createCliToolAuthorization(
       const tool = tools[context.toolName];
       // Explicit Ask, managed rules and mandatory tool interaction never
       // inherit a command grant. Both live policy adapters must agree.
-      return !!tool?.commandGrantEligible?.(input) && policy.allowsCommandGrant(context.toolName, input) &&
+      return !!(await tool?.commandGrantEligible?.(input)) && policy.allowsCommandGrant(context.toolName, input, tool?.permissionServer) &&
+        !(tool.beforeApproval && await tool.beforeApproval(input));
+    },
+    matchesSkillCommand: async (context, scopes) => {
+      const input = context.input as Record<string, unknown>;
+      const tool = tools[context.toolName];
+      return !!(await tool?.commandGrantEligible?.(input)) &&
+        policy.allowsCommandGrant(context.toolName, input, tool?.permissionServer) &&
+        !!(await tool?.commandRulesMatch?.(input, scopes)) &&
         !(tool.beforeApproval && await tool.beforeApproval(input));
     },
     skillCommandPolicyVersion: async skillId => {

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import * as yaml from 'js-yaml';
 import { z } from 'zod';
-import { resolveSkills, type SkillDescriptor } from '@ocean/core';
+import { resolveSkills, parseSkillCommandRules, type SkillDescriptor } from '@ocean/core';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pluginContributions } from '../plugins/registry.js';
@@ -41,7 +41,7 @@ function parseFrontmatter(content: string): { manifest: SkillManifest | null; bo
       manifest: {
         name: parsed.data.name,
         description: parsed.data.description,
-        'allowed-tools': normalizeTools(parsed.data['allowed-tools']),
+        'allowed-tools': parseSkillCommandRules(parsed.data['allowed-tools']),
         'requires-approval': normalizeTools(parsed.data['requires-approval']),
         compatibility: parsed.data.compatibility,
         locales: parsed.data.locales,

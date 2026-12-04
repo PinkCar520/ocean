@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { skillCommandRuleMatches, type PermissionRuleOrigin } from './permission-policy.js';
 
 /** Skill metadata is untrusted instructions, never a source of permissions. */
 export interface SkillDescriptor {
@@ -89,8 +90,49 @@ export function skillCommandAllows(
   scopes: readonly (readonly string[] | null | undefined)[],
   decision: import('./permission-policy.js').PermissionDecision,
   mandatoryApproval: boolean,
+  input?: unknown,
+  origin?: PermissionRuleOrigin,
+  mcpServer?: string,
 ): boolean {
   return !mandatoryApproval && !decision.managedRulesOnly &&
     decision.action === 'ask' && decision.source === 'default' &&
-    scopes.some(scope => scope?.some(name => names.includes(name)));
+    names.some(name => skillCommandRulesMatch(name, scopes, input, origin, mcpServer));
+}
+
+
+/** Tokenize at top level only. Whitespace and commas inside balanced rule
+ * parentheses are data, not separators. Reject malformed and oversized rules. */
+export function parseSkillCommandRules(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  const split = (source: string, arrayItem = false): string[] => {
+    if (source.length > 65536 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(source)) throw new Error('Invalid Skill tool policy');
+    const result: string[] = [];
+    let token = '', depth = 0, escaped = false;
+    const flush = () => { if (token.trim()) result.push(token.trim()); token = ''; };
+    for (const char of source.trim()) {
+      if (escaped) { token += char; escaped = false; continue; }
+      if (char === '\\' && depth) { token += char; escaped = true; continue; }
+      if (char === '(') depth++;
+      if (char === ')' && --depth < 0) throw new Error('Invalid Skill tool policy');
+      if (!arrayItem && depth === 0 && /[\s,]/.test(char)) flush();
+      else token += char;
+    }
+    if (depth || escaped) throw new Error('Invalid Skill tool policy');
+    flush();
+    return result;
+  };
+  const raw = typeof value === 'string' ? split(value.trim().replace(/^\[|\]$/g, ''))
+    : Array.isArray(value) && value.length <= 128 && value.every(item => typeof item === 'string')
+      ? value.flatMap(item => split(item, true)) : null;
+  if (!raw || raw.length > 128 || raw.some(rule => rule.length > 512 ||
+      !/^[a-zA-Z0-9_.:-]{1,128}(?:\([\s\S]*\))?$/.test(rule) || /[\r\n]/.test(rule)))
+    throw new Error('Invalid Skill tool policy');
+  return [...new Set(raw)];
+}
+
+export function skillCommandRulesMatch(
+  name: string, scopes: readonly (readonly string[] | null | undefined)[],
+  input: unknown, origin?: PermissionRuleOrigin, mcpServer?: string,
+): boolean {
+  return scopes.some(scope => scope?.some(rule => skillCommandRuleMatches(rule, name, input, origin, mcpServer)));
 }
