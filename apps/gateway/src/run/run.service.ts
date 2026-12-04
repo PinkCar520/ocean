@@ -10,7 +10,8 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
-import { canonicalPermissionInput } from '@ocean/core';
+import { canonicalPermissionInput, replayRuntime } from '@ocean/core';
+import { PrismaRuntimeEventStore } from './runtime-event-store';
 import {
   agentRunSchema,
   runEventSchema,
@@ -675,6 +676,60 @@ export class RunService {
     return { accepted: true, runId: id, toolCallId: toolCall.id };
   }
 
+  async expirePendingRunApproval(runId: string, approvalId: string, userId: string): Promise<boolean> {
+    return this.prisma.$transaction(async tx => {
+      if (!await this.lockWaitingApprovalRun(tx, runId, userId)) return false;
+      return this.expireLockedRunApproval(tx, runId, approvalId, userId, new Date());
+    });
+  }
+
+  private async lockWaitingApprovalRun(tx: Prisma.TransactionClient, runId: string, userId: string): Promise<boolean> {
+    // Acquire the same Run row lock as tool dispatch and cancellation
+    // before a decision or the sweep compares the deadline.
+    const run = await tx.agentRun.updateMany({
+      where: { id: runId, userId, status: 'waiting_for_approval' },
+      data: { status: 'waiting_for_approval' },
+    });
+    return run.count === 1;
+  }
+
+  private async expireLockedRunApproval(
+    tx: Prisma.TransactionClient, runId: string, approvalId: string, userId: string, now: Date,
+  ): Promise<boolean> {
+    const expiry = await tx.runApproval.updateMany({
+      where: { id: approvalId, runId, userId, source: 'run', status: 'pending', expiresAt: { lte: now } },
+      data: { status: 'expired', decidedAt: now },
+    });
+    if (!expiry.count) return false;
+
+    const step = await tx.runStep.findUnique({ where: { id: approvalId } });
+    if (step?.runId === runId && step.kind === 'approval' && step.status === 'started') {
+      await tx.runStep.update({ where: { id: approvalId }, data: {
+        status: 'interrupted', completedAt: now, checkpoint: { approval: 'expired', decidedAt: now.toISOString() },
+      } });
+      await this.appendApprovalEvent(tx, runId, now, {
+        type: 'run.step_completed',
+        step: { id: approvalId, runId, seq: step.seq, kind: 'approval', status: 'interrupted',
+          input: step.input, output: { decision: 'expired' }, startedAt: step.startedAt.toISOString(),
+          completedAt: now.toISOString() },
+      });
+    }
+    const journal = new PrismaRuntimeEventStore(tx);
+    const history = await journal.read(runId);
+    if (history.length) {
+      const snapshot = replayRuntime(runId, history);
+      if (!['completed', 'failed', 'cancelled'].includes(snapshot.state)) {
+        // Retire the Run, not the proposed/unknown tool evidence. In
+        // particular expiry does not prepare, settle, or retry an effect.
+        await journal.append(runId, snapshot.revision, [
+          { type: 'run.transitioned', runId, from: snapshot.state, to: 'cancelled', at: now.toISOString() },
+        ]);
+      }
+    }
+    await this.cancelInTransaction(tx, runId, userId);
+    return true;
+  }
+
   /**
    * 审批决策（Phase 4 第 5 项：审批/交互续跑）。
    * - approved：审批记录置 approved、approval 步骤 completed，Run → queued，
@@ -727,26 +782,16 @@ export class RunService {
       throw new BadRequestException('Session approval requires a session-scoped request');
     }
     if (run.status !== 'waiting_for_approval') return this.get(runId, userId);
-    if (approval.expiresAt && approval.expiresAt.getTime() < Date.now()) {
-      // 审批超时：标记 expired 并取消 Run，避免 pending 审批永久悬挂。
-      await this.prisma.$transaction(async (transaction) => {
-        const transitioned = await transaction.agentRun.updateMany({
-          where: { id: runId, userId, status: 'waiting_for_approval' }, data: { status: 'cancelled' },
-        });
-        if (!transitioned.count) return;
-        const claimed = await transaction.runApproval.updateMany({
-          where: { id: approvalId, runId, userId, status: 'pending' },
-          data: { status: 'expired', decidedAt: new Date() },
-        });
-        if (!claimed.count) throw new Error('Approval changed during decision.');
-        await this.appendApprovalEvent(transaction, runId, new Date(), { type: 'run.status_changed', status: 'cancelled' });
-      });
-      return this.get(runId, userId);
-    }
-
     const resumeTool = decision === 'approved' || continueOnDeny;
     await this.prisma.$transaction(async (transaction) => {
+      if (!await this.lockWaitingApprovalRun(transaction, runId, userId)) return;
+      const current = await transaction.runApproval.findUnique({ where: { id: approvalId } });
+      if (!current || current.runId !== runId || current.status !== 'pending') return;
       const now = new Date();
+      if (current.expiresAt && current.expiresAt <= now) {
+        await this.expireLockedRunApproval(transaction, runId, approvalId, userId, now);
+        return;
+      }
       const transitioned = await transaction.agentRun.updateMany({
         where: { id: runId, userId, status: 'waiting_for_approval' },
         data: { status: resumeTool ? 'queued' : 'cancelled' },

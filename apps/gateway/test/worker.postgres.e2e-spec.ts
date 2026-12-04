@@ -1863,6 +1863,80 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   await create(expired.key).expect(401);
  });
 
+ it('settles unattended expired Run approval and refuses a late decision without dispatch', async () => {
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: true, execute });
+  const start = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 approval expiry fixture', metadata: { toolNames: ['echo'] } }).expect(201);
+  const runId = start.body.run.id;
+  try {
+   worker.start();
+   await waitFor(runId, 'waiting_for_approval');
+   worker.stop();
+   const approval = await db.runApproval.findFirstOrThrow({ where: { runId, status: 'pending' } });
+   await db.runApproval.update({ where: { id: approval.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+   const cursor = await db.runEvent.findFirstOrThrow({ where: { runId }, orderBy: { sequence: 'desc' } });
+   const maintenance = new ApprovalMaintenanceService(db, runService);
+   await maintenance.sweep();
+   expect(await db.runApproval.findUniqueOrThrow({ where: { id: approval.id } })).toMatchObject({ status: 'expired' });
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: approval.id } })).toMatchObject({ status: 'interrupted' });
+   const runtimeEvents = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(runtimeEvents.at(-1)).toMatchObject({ type: 'run.transitioned', to: 'cancelled' });
+   expect(runtimeEvents.some(event => event.type === 'tool.prepared')).toBe(false);
+   const settled = await request(app.getHttpServer()).get(`/api/runs/${runId}/events`).auth(auth(), { type: 'bearer' })
+    .set('Last-Event-ID', String(cursor.sequence)).timeout({ deadline: 6000 }).expect(200);
+   expect(settled.text).toContain('"status":"cancelled"');
+   expect(settled.text).toContain('event: done');
+
+   await Promise.all([maintenance.sweep(),
+    request(app.getHttpServer()).post(`/api/runs/${runId}/approvals/${approval.id}/decide`).auth(auth(), { type: 'bearer' })
+     .send({ decision: 'approved' }).expect(201),
+   ]);
+   expect(await db.runApproval.findUniqueOrThrow({ where: { id: approval.id } })).toMatchObject({ status: 'expired' });
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, status: 'pending' } })).toBe(0);
+   expect(await db.runEvent.count({ where: { runId, sequence: { gt: cursor.sequence }, type: 'run.status_changed' } })).toBe(1);
+   expect(execute).not.toHaveBeenCalled();
+  } finally {
+   worker.stop();
+   registry.register(echo);
+  }
+ }, 22000);
+
+ it('serializes Gateway approval expiry against the first late HTTP decision', async () => {
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: true, execute });
+  const start = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 racing approval expiry fixture', metadata: { toolNames: ['echo'] } }).expect(201);
+  const id = start.body.run.id;
+  try {
+   worker.start();
+   await waitFor(id, 'waiting_for_approval');
+   worker.stop();
+   const record = await db.runApproval.findFirstOrThrow({ where: { runId: id, status: 'pending' } });
+   await db.runApproval.update({ where: { id: record.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+   const cursor = await db.runEvent.findFirstOrThrow({ where: { runId: id }, orderBy: { sequence: 'desc' } });
+   const expiry = new ApprovalMaintenanceService(db, runService);
+   await Promise.all([expiry.sweep(),
+    request(app.getHttpServer()).post(`/api/runs/${id}/approvals/${record.id}/decide`).auth(auth(), { type: 'bearer' })
+     .send({ decision: 'approved' }).expect(201),
+   ]);
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runApproval.findUniqueOrThrow({ where: { id: record.id } })).toMatchObject({ status: 'expired' });
+   expect(await db.outboxEvent.count({ where: { aggregateId: id, status: 'pending' } })).toBe(0);
+   const events = await db.runEvent.findMany({ where: { runId: id, sequence: { gt: cursor.sequence } }, orderBy: { sequence: 'asc' } });
+   expect(events.map(event => event.type)).toEqual(['run.step_completed', 'run.status_changed']);
+   expect(events[0].payload).toMatchObject({ step: { status: 'interrupted', output: { decision: 'expired' } } });
+   expect(events[1].payload).toMatchObject({ status: 'cancelled' });
+   expect(execute).not.toHaveBeenCalled();
+  } finally {
+   worker.stop();
+   registry.register(echo);
+  }
+ }, 22000);
+
  it('binds CLI grants to policyVersion and cleans expired and old superseded approvals', async () => {
   const sessionId = randomUUID(); const args = { path: 'bound.txt' };
   const response = await request(app.getHttpServer()).post('/api/approvals').auth(auth(), { type: 'bearer' })
@@ -1876,7 +1950,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect((await lookup('cli-v2').expect(201)).body).toEqual({ granted: false });
   await db.runApproval.update({ where: { id }, data: { expiresAt: new Date(Date.now() - 1000) } });
   const old = await db.runApproval.create({ data: { userId, toolName: 'file_write', args, source: 'cli', status: 'superseded', updatedAt: new Date(Date.now() - 31 * 86400000) } });
-  await new ApprovalMaintenanceService(db).sweep();
+  await new ApprovalMaintenanceService(db, runService).sweep();
   expect(await db.runApproval.findUnique({ where: { id: old.id } })).toBeNull();
   expect(await db.runApproval.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'expired' });
   expect((await lookup('cli-v1').expect(201)).body).toEqual({ granted: false });
