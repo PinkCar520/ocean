@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ModelMessage } from 'ai';
 import { atomicWriteFile } from './file-system.js';
+import { acquireProcessLock } from './process-lock.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
 
 const SESSION_VERSION = 1;
@@ -146,7 +147,7 @@ export class SessionStore {
     const key = createHash('sha256').update(JSON.stringify([id, toolCallId])).digest('hex');
     const file = path.join(this.rootDir, `journal-${key}.json`);
     const lock = `${file}.reconcile-lock`;
-    await fs.mkdir(lock, { mode: 0o700 });
+    const release = await acquireProcessLock(lock);
     try {
       const info = await fs.lstat(file);
       if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_SESSION_BYTES) throw new Error('Unsafe tool journal');
@@ -160,7 +161,7 @@ export class SessionStore {
       if (!['succeeded', 'failed'].includes(result.state) || !Object.hasOwn(result, 'output')) throw new Error('Invalid reconciliation result');
       await atomicWriteFile(file, JSON.stringify({ ...record, state: result.state, output: result.output, reconciledAt: new Date().toISOString() }), { defaultMode: 0o600 });
       return true;
-    } finally { await fs.rmdir(lock); }
+    } finally { await release(); }
   }
 
   /**
@@ -447,12 +448,11 @@ export class SessionStore {
     await this.ensureDirectory();
     const filePath = this.filePath(id);
     const lock = `${filePath}.lock`;
-    try { await fs.mkdir(lock, { mode: 0o700 }); }
-    catch (error) {
+    const release = await acquireProcessLock(lock).catch(error => {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST')
         throw new Error('Agent transcript revision conflict: writer lock exists');
       throw error;
-    }
+    });
     try {
       const session = this.drafts.get(id) ?? await this.readFile(filePath);
       if (session.workspace !== path.resolve(workspace)) throw new Error('Session belongs to a different workspace.');
@@ -498,7 +498,7 @@ export class SessionStore {
       this.drafts.delete(id);
       return next;
     } finally {
-      await fs.rmdir(lock);
+      await release();
     }
   }
 
@@ -609,11 +609,10 @@ export class SessionStore {
     await this.ensureDirectory();
     const filePath = this.filePath(session.id);
     const lock = `${filePath}.lock`;
-    try { await fs.mkdir(lock, { mode: 0o700 }); }
-    catch (error) {
+    const release = await acquireProcessLock(lock).catch(error => {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`Session conflict: writer lock exists at ${lock}; retry after the writer exits. An interrupted writer lock requires recovery.`);
       throw error;
-    }
+    });
     try {
       let current: StoredSession | undefined;
       try { current = await this.readFile(filePath); }
@@ -626,7 +625,7 @@ export class SessionStore {
       session.revision = next.revision;
       await fs.chmod(filePath, 0o600);
       this.drafts.delete(session.id);
-    } finally { await fs.rmdir(lock); }
+    } finally { await release(); }
   }
 }
 

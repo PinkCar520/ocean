@@ -424,3 +424,7 @@ Gateway 的 [Worker 装配](../../../apps/gateway/src/worker/worker.module.ts)�
 ### 11.36 A01 Stop 反馈回执的异常恢复边界（待 CI）
 
 复用并行提交 `e2202df` 的原子回执实现，不另造 Runtime 或计轮协议。原先旧反馈缺回执的测试允许继续模型，无法区分已保存但未扣减与已扣减的历史反馈；改为对未终态且尾部存在无法绑定的反馈对 fail-closed，不推测历史轮次。恢复核对回执对应的调用模型 revision、已结工具、会话 owner 与前缀摘要；新增恢复补记已写入但返回失败后二次恢复的用例，核实不重复扣减或调用 Stop hook。旧普通会话仍按既有语义处理。参考 query.ts:1267–1301 保留 Stop feedback 上下文，Ocean 的持久预算回执是额外恢复机制。待精确 SHA CI 与独立复审；账本不变。
+
+### 11.37 A04 本地持久化遗留锁的所有权恢复（待 CI）
+
+Session 写入/追加、Runtime event append 与 query-only journal reconciliation 统一使用带版本、随机 token、PID、主机身份的本地锁。先写入并同步候选文件，再通过同目录排他硬链接发布完整所有权；仅在同主机 PID 明确 ESRCH 时，通过原 owner token 的排他回收栅栏及 inode/owner 复核删除遗留锁。保持原 CAS、原子数据写入和工具 journal 的禁止重放约束。没有 owner 的旧目录/空文件、不可核实/活跃/异主机 owner、回收进程在删除前崩溃遗留的栅栏一律不自动清理；此机制限私有本地文件系统，不保证共享卷、PID namespace、掉电耐久或所有文件系统兼容性。新增退出子进程锁夹具、并发竞争、旧锁拒绝、真实 Session/Runtime 路径和工具查询回执回归。待精确 SHA CI 及独立故障验收，能力账本不变。
