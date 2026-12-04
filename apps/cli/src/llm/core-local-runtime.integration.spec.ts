@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { SessionStore } from '../utils/session-store.js';
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
-import { AgentRuntime, replayRuntime } from '@ocean/core';
+import { AgentRuntime, countInlineModelTurns, replayRuntime } from '@ocean/core';
 
 const next = vi.hoisted(() => vi.fn());
 vi.mock('./core-model-adapter.js', () => ({
@@ -55,6 +55,43 @@ describe('CLI shared Agent Core execution and side effects', () => {
 });
 
 describe('CLI Core interrupted-run recovery', () => {
+ it.each([1, 2])('retains a %i-turn budget after a persisted tool receipt and restart', async maxSteps => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-local-turn-budget-')); roots.push(root);
+  const sessions = new SessionStore(join(root, 'sessions'));
+  const session = await sessions.create(root);
+  const runtimeDirectory = join(root, 'events');
+  const execute = vi.fn(async () => ({ text: 'persisted' }));
+  next.mockResolvedValueOnce({ kind: 'tools', calls: [{ id: 'budget-1', name: 'echo', input: {} }] })
+   .mockResolvedValueOnce({ kind: 'complete', text: 'done' });
+  const append = vi.spyOn(sessions, 'appendMessages').mockRejectedValueOnce(new Error('transcript unavailable'));
+  const options = {
+   sessionStore: sessions, sessionId: session.id, prompt: 'run within budget',
+   workspace: root, runtimeDirectory, model: {} as any, systemPrompt: 'test', maxSteps,
+   tools: { echo: { inputSchema: z.object({}), execute } },
+   authorization: { evaluate: async () => 'allow' as const },
+   completion: { verify: async () => ['host validated'] },
+  };
+  await expect(runOceanCoreLocal(options)).rejects.toThrow('transcript unavailable');
+  append.mockRestore();
+  const fresh = new SessionStore(join(root, 'sessions'));
+  const runId = (await fresh.loadPersisted(session.id, root)).coreTurn!.runId;
+  const store = new FileRuntimeEventStore(runtimeDirectory);
+  const history = await store.read(runId);
+  expect(replayRuntime(runId, history)).toMatchObject({ modelTurnLimit: maxSteps, state: 'interrupted' });
+  expect(countInlineModelTurns(history)).toBe(1);
+  const retry = runOceanCoreLocal({ ...options, sessionStore: fresh, prompt: '', maxSteps: 10 });
+  if (maxSteps === 1) {
+   await expect(retry).rejects.toThrow('exceeded maximum steps');
+   expect(next).toHaveBeenCalledTimes(1);
+   expect(replayRuntime(runId, await store.read(runId)).state).toBe('failed');
+  } else {
+   expect((await retry).snapshot).toMatchObject({ runId, modelTurnLimit: 2, state: 'completed' });
+   expect(next).toHaveBeenCalledTimes(2);
+   expect(countInlineModelTurns(await store.read(runId))).toBe(2);
+  }
+  expect(execute).toHaveBeenCalledTimes(1);
+ });
+
  it('recovers a completed side effect after transcript persistence failure without re-executing it', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-local-recovery-')); roots.push(root);
   const sessions = new SessionStore(join(root, 'sessions'));

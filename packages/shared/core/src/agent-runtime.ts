@@ -19,8 +19,10 @@ const digest = (input: unknown) => createHash('sha256').update(JSON.stringify(in
 export class AgentRuntime {
   constructor(private readonly store: RuntimeEventStore, private readonly host: RuntimeHost) {}
 
-  async create(runId: string, sessionId?: string): Promise<RuntimeSnapshot> {
-    await this.store.append(runId, 0, [{ type: 'run.created', runId, sessionId, schemaVersion: 1, at: stamp() }]);
+  async create(runId: string, sessionId?: string, modelTurnLimit?: number): Promise<RuntimeSnapshot> {
+    await this.store.append(runId, 0, [{ type: 'run.created', runId, sessionId, schemaVersion: 1, at: stamp(),
+      ...(modelTurnLimit === undefined ? {} : { modelTurnLimit }),
+    }]);
     return this.snapshot(runId);
   }
 

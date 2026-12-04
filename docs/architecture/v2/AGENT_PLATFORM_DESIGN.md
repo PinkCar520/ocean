@@ -244,3 +244,9 @@ Phase 0 退出：独立核对上述源码范围、明确 ABI/事件兼容与生�
 基于 1ebf332 的现有共享 scope 规则：Engine 每次请求（包括恢复后）读取持久 Runtime 的 skillToolConstraints，通过可选 AgentModelRequestPolicy 传给现有非流式/流式 CLI model ports。两种 AI SDK adapter 保留历史定义，使用 activeTools 计算当前 provider 请求的交集；无约束不改变默认工具集合，显式空集合不暴露任何工具。现有 ToolRuntime 独立实时授权不变，无 activate_skill 特权例外。Gateway 已有 Run toolNames 投影，未重构其执行路径。
 
 测试新增两种 adapter 的交集/空集合断言、Session 恢复后的模型请求策略断言，以及默认 CLI 子进程 provider 实际工具列表与遵守/恶意忽略空 scope 的两种行为验证。CI 尚待运行；此切片不关闭版本绑定、同 Run 预算、追加审批和普通拒绝语义差异，不调整 manifest 状态。
+
+### 11.3 同 Run 轮次预算（首个实现切片，待 CI）
+
+新建 inline Run 在既有 run.created 事件中记录原始 modelTurnLimit；恢复从经验证的事件历史计算已接受模型决策边界（calling_model → validating_tools / persisting_results / completed），不把未取得决策的 provider 尝试或压缩请求算作轮次。收到有效决策并进入工具验证即保守计费，即使后续 proposal 或 transcript 持久化失败。恢复时限额不超过原始上限；若旧记录无上限，则仅以当前/默认限额和已记录轮次约束，不伪造历史配置。旧事件可读；旧版本运行器不会实施新增限制，回滚需单独评估。
+
+Gateway 继续以持久化 succeeded model_call RunStep 计数和现有配置/请求/子任务上限计算，双方共享 hasModelTurnBudget 判定。未改变 Gateway 的 Run 配置持久化、异步工具协议或计数边界，尚未声称同 Run 轮次预算完全等价。新增 Core 事件重放测试与 CLI 文件存储、真实工具 journal、transcript 故障和新 SessionStore 实例恢复的 1/2 轮边界回归；恢复传入更大的上限也不能追加预算。下一步验证 Gateway 实际入口的边界及配置变化、提交决策计费差异与旧版本回滚。能力账本状态不变。

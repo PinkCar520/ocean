@@ -8,7 +8,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { GatewayCoreLifecycle, markInterruptedPreparedTool } from './core-lifecycle';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
-import { AgentExecutionDriver, AgentExecutionEngine, countTextTokens, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from '@ocean/core';
+import { AgentExecutionDriver, AgentExecutionEngine, hasModelTurnBudget, countTextTokens, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from '@ocean/core';
 import {
   reasoningEffortSchema,
   runEventSchema,
@@ -922,7 +922,7 @@ export class RunRunner {
     const requestedLimit = typeof maxRequestedTurns === 'number' && Number.isSafeInteger(maxRequestedTurns) && maxRequestedTurns > 0
       ? maxRequestedTurns : configuredLimit;
     const maxTurns = Math.min(configuredLimit, requestedLimit, policy?.maxTurns ?? configuredLimit);
-    if (modelTurns >= maxTurns) {
+    if (!hasModelTurnBudget(modelTurns, maxTurns)) {
       throw new Error(
         `max_turns_exceeded: run ${runId} used ${modelTurns} model turns (limit ${maxTurns})`,
       );

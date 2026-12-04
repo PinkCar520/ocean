@@ -157,3 +157,29 @@ describe('R01 Core turn orchestration contract', () => {
       modelDecision: decision, claimedIds: new Set(['a']) })).toMatchObject({ kind: 'dispatch', call: calls[1] });
   });
 });
+
+describe('persisted inline model turn budget', () => {
+ it('counts decision boundaries, not interrupted provider attempts or tool steps', async () => {
+  const { AgentRuntime } = await import('./agent-runtime.js');
+  const { MemoryRuntimeEventStore } = await import('./runtime-memory-store.js');
+  const { countInlineModelTurns, hasModelTurnBudget } = await import('./runtime-contract.js');
+  const events = new MemoryRuntimeEventStore();
+  const runtime = new AgentRuntime(events, { execute: async () => null });
+  await expect(runtime.create('invalid', 'session', 0)).rejects.toThrow('Invalid persisted model turn limit');
+  await runtime.create('budget', 'session', 2);
+  await runtime.transition('budget', 'preparing_context');
+  await runtime.transition('budget', 'calling_model');
+  await runtime.markInterrupted('budget');
+  expect(countInlineModelTurns(await events.read('budget'))).toBe(0);
+  await runtime.transition('budget', 'preparing_context');
+  await runtime.transition('budget', 'calling_model');
+  await runtime.transition('budget', 'persisting_results');
+  expect(countInlineModelTurns(await events.read('budget'))).toBe(1);
+  expect(hasModelTurnBudget(1, 2)).toBe(true);
+  expect(hasModelTurnBudget(2, 2)).toBe(false);
+  expect(() => hasModelTurnBudget(-1, 2)).toThrow('Invalid model turn budget');
+  expect((await runtime.snapshot('budget')).modelTurnLimit).toBe(2);
+  await runtime.create('legacy', 'session');
+  expect((await runtime.snapshot('legacy')).modelTurnLimit).toBeUndefined();
+ });
+});

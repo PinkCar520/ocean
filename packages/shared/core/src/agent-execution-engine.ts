@@ -1,7 +1,7 @@
 import { AgentRuntime } from './agent-runtime.js';
 import { skillScopesAllowTool } from './skills-runtime.js';
 import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor } from './tool-runtime.js';
-import type { RuntimeEventStore, RuntimeHost, RuntimeSnapshot, ToolInvocation } from './runtime-contract.js';
+import { countInlineModelTurns, hasModelTurnBudget, type RuntimeEventStore, type RuntimeHost, type RuntimeSnapshot, type ToolInvocation } from './runtime-contract.js';
 import { createHash } from 'node:crypto';
 
 export type AgentModelDecision =
@@ -457,7 +457,7 @@ export class AgentExecutionEngine<Message> {
     } else await runtime.transition(runId, 'failed');
   }
 
-  async resume(sessionId: string, runId: string, maxSteps = 30, signal?: AbortSignal): Promise<AgentExecutionResult> {
+  async resume(sessionId: string, runId: string, maxSteps?: number, signal?: AbortSignal): Promise<AgentExecutionResult> {
     return this.execute(sessionId, runId, maxSteps, signal, true);
   }
 
@@ -465,8 +465,8 @@ export class AgentExecutionEngine<Message> {
     return this.execute(sessionId, runId, maxSteps, signal, false);
   }
 
-  private async execute(sessionId: string, runId: string, maxSteps: number, signal: AbortSignal | undefined, resume: boolean): Promise<AgentExecutionResult> {
-    if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) throw new Error('Invalid agent step limit');
+  private async execute(sessionId: string, runId: string, maxSteps: number | undefined, signal: AbortSignal | undefined, resume: boolean): Promise<AgentExecutionResult> {
+    if (maxSteps !== undefined && (!Number.isSafeInteger(maxSteps) || maxSteps < 1)) throw new Error('Invalid agent step limit');
     const ports = this.executionPorts();
     const driver = new AgentExecutionDriver();
     const runtime = new AgentRuntime(ports.events, ports.host);
@@ -514,7 +514,7 @@ export class AgentExecutionEngine<Message> {
           await runtime.activateSkill(runId, skill.id, skill.source, skill.allowedTools);
       }
     } else {
-      await runtime.create(runId, sessionId);
+      await runtime.create(runId, sessionId, maxSteps ?? 30);
       try {
         for (const skill of await ports.restoreSkills?.(sessionId) ?? [])
           await runtime.activateSkill(runId, skill.id, skill.source, skill.allowedTools);
@@ -524,8 +524,13 @@ export class AgentExecutionEngine<Message> {
         throw error;
       }
     }
+    const history = await ports.events.read(runId);
+    const initial = await runtime.snapshot(runId);
+    // A resume cannot increase the original limit. Old streams have no
+    // recorded limit: use the requested/default bound without inventing one.
+    const limit = Math.min(initial.modelTurnLimit ?? (maxSteps ?? 30), maxSteps ?? initial.modelTurnLimit ?? 30);
     let messages = [...await ports.transcript.load(sessionId)];
-    for (let step = 0; step < maxSteps; step++) {
+    for (let step = countInlineModelTurns(history); hasModelTurnBudget(step, limit); step++) {
       if (signal?.aborted) {
         await runtime.transition(runId, 'cancelled');
         signal.throwIfAborted();
