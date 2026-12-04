@@ -48,8 +48,18 @@ export function MessageInput({
   rowsBelowInput = 0,
   isActive = true,
 }: MessageInputProps) {
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [startIndex, setStartIndex] = useState(0);
+  // Selection is updated synchronously before any subsequent key handler.
+  // React state mirrors this model for rendering; callbacks never read a stale index.
+  const selectionRef = useRef({ index: 0, start: 0 });
+  const [selection, setSelection] = useState(selectionRef.current);
+  const selectedIndex = selection.index;
+  const startIndex = selection.start;
+  const resetSelection = () => {
+    if (selectionRef.current.index === 0 && selectionRef.current.start === 0) return;
+    const next = { index: 0, start: 0 };
+    selectionRef.current = next;
+    setSelection(next);
+  };
   const MAX_VISIBLE = 10;
   const position = useRef<number | undefined>(undefined);
   const draft = useRef('');
@@ -82,23 +92,22 @@ export function MessageInput({
     return COMMANDS.filter(cmd => cmd.name.toLowerCase().startsWith(search));
   };
 
-  const updateScroll = (newIndex: number, totalMatches: number) => {
-    setSelectedIndex(newIndex);
-    
-    // Sliding Window logic
-    if (newIndex < startIndex) {
-      setStartIndex(newIndex);
-    } else if (newIndex >= startIndex + MAX_VISIBLE) {
-      setStartIndex(newIndex - MAX_VISIBLE + 1);
-    }
+  const updateScroll = (newIndex: number) => {
+    const previousStart = selectionRef.current.start;
+    const start = newIndex < previousStart ? newIndex
+      : newIndex >= previousStart + MAX_VISIBLE ? newIndex - MAX_VISIBLE + 1 : previousStart;
+    const next = { index: newIndex, start };
+    selectionRef.current = next;
+    setSelection(next);
   };
 
   // 1. Core State & Logic using our Hook
   const { value, cursorOffset, setValue, setCursorOffset } = useOceanInput({
     isActive,
+    onChange: resetSelection,
     onEnter: (val) => {
       if (!isWaiting) return true;
-      const action = resolveCommandEnter(val, getMatches(val), selectedIndex);
+      const action = resolveCommandEnter(val, getMatches(val), selectionRef.current.index);
       if (action.value.trim()) {
         position.current = undefined;
         draft.current = '';
@@ -108,30 +117,32 @@ export function MessageInput({
     onTab: (val) => {
       const ms = getMatches(val);
       if (ms.length > 0) {
-        const selected = ms[selectedIndex] || ms[0];
+        const selected = ms[selectionRef.current.index] || ms[0];
         return selected.name + ' ';
       }
       return val;
     },
-    onUp: () => {
-      const ms = getMatches(value);
+    onUp: (currentValue) => {
+      const ms = getMatches(currentValue);
       if (ms.length > 0) {
-        const nextIndex = (selectedIndex > 0 ? selectedIndex - 1 : ms.length - 1);
-        updateScroll(nextIndex, ms.length);
+        const index = selectionRef.current.index;
+        const nextIndex = index > 0 ? index - 1 : ms.length - 1;
+        updateScroll(nextIndex);
         return;
       }
       if (!history.length || !isWaiting) return;
-      if (position.current === undefined) draft.current = value;
+      if (position.current === undefined) draft.current = currentValue;
       position.current = Math.max(0, (position.current ?? history.length) - 1);
       const previous = history[position.current];
       setValue(previous);
       setCursorOffset(previous.length);
     },
-    onDown: () => {
-      const ms = getMatches(value);
+    onDown: (currentValue) => {
+      const ms = getMatches(currentValue);
       if (ms.length > 0) {
-        const nextIndex = (selectedIndex < ms.length - 1 ? selectedIndex + 1 : 0);
-        updateScroll(nextIndex, ms.length);
+        const index = selectionRef.current.index;
+        const nextIndex = index < ms.length - 1 ? index + 1 : 0;
+        updateScroll(nextIndex);
         return;
       }
       if (position.current === undefined || !isWaiting) return;
@@ -144,12 +155,6 @@ export function MessageInput({
   });
 
   const activeMatches = useMemo(() => getMatches(value), [value]);
-
-  // Reset selected index & scroll when search text changes
-  useEffect(() => {
-    setSelectedIndex(0);
-    setStartIndex(0);
-  }, [value]);
 
   // 2. Syntax Highlighting & Ghost Text Logic
   const renderedContent = useMemo(() => {
