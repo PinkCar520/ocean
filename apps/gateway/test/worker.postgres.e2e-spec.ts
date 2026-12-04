@@ -809,6 +809,32 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   await expect(store.read(runId)).rejects.toThrow('Unsupported runtime event schema');
 
  });
+ it('round trips a valid prepared invocation when PostgreSQL normalizes object key order', async () => {
+  const row = await db.agentRun.create({ data: { userId, spaceId, spaceType: 'work', input: 'Fixture input order', status: 'paused' } });
+  const runId = row.id;
+  const { AgentRuntime } = await import('@ocean/core');
+  const store = new PrismaRuntimeEventStore(db);
+  const runtime = new AgentRuntime(store, { execute: async () => { throw new Error('No tools in this storage-only fixture'); } });
+  await runtime.create(runId);
+  for (const phase of ['preparing_context', 'calling_model', 'validating_tools', 'executing_tools'] as const)
+   await runtime.transition(runId, phase);
+  const input = { longerField: 'fixture', x: 1, nested: { descriptive: true, z: 2 } };
+  await runtime.prepareTool(runId, { runId, id: 'fixture', toolName: 'echo', host: 'remote', input,
+   inputDigest: (await import('node:crypto')).createHash('sha256').update(JSON.stringify(input)).digest('hex') });
+  const persisted = await runtime.snapshot(runId);
+  expect(persisted.pendingTools).toEqual({ fixture: 'prepared' });
+  const raw = await db.runtimeCoreEvent.findFirstOrThrow({ where: { runId }, orderBy: { sequence: 'desc' } });
+  const encoded = raw.payload as import('@prisma/client').Prisma.InputJsonObject;
+  expect(encoded.preparedInputJson).toBe(JSON.stringify(input));
+  await db.runtimeCoreEvent.update({ where: { id: raw.id }, data: { payload: {
+   ...encoded, preparedInputJson: JSON.stringify({ ...input, x: 42 }),
+  } } });
+  await expect(store.read(runId)).rejects.toThrow('Persisted tool input does not match its JSON encoding');
+  await db.runtimeCoreEvent.update({ where: { id: raw.id }, data: { payload: {
+   ...encoded, preparedInputJson: JSON.stringify({ x: 1, longerField: 'fixture', nested: input.nested }),
+  } } });
+  await expect(store.read(runId)).rejects.toThrow('Tool invocation digest mismatch');
+ });
  it('recovers a persisted stale running Run during Worker startup', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'recover abandoned execution' }).expect(201);
