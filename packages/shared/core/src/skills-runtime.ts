@@ -75,3 +75,22 @@ export function skillApprovalPolicyVersion(hostVersion: string, context: string,
   return (channel === 'worker' ? 'skill-v1:' : 'skill-cli-v1:') +
     createHash('sha256').update(JSON.stringify([hostVersion, context])).digest('hex');
 }
+
+/** A Skill command authorization is explicit Host permission, not read-only mode,
+ * bypass, a generic session cache or a self-declared manifest property. */
+export function skillActivationAuthorizesCommand(decision: import('./permission-policy.js').PermissionDecision): boolean {
+  return decision.action === 'allow' && decision.source === 'rule' && !decision.managedRulesOnly;
+}
+
+/** Command rules are a union of explicitly authorized Skill declarations. They
+ * satisfy only default asks and cannot override mandatory interaction or policy. */
+export function skillCommandAllows(
+  names: readonly string[],
+  scopes: readonly (readonly string[] | null | undefined)[],
+  decision: import('./permission-policy.js').PermissionDecision,
+  mandatoryApproval: boolean,
+): boolean {
+  return !mandatoryApproval && !decision.managedRulesOnly &&
+    decision.action === 'ask' && decision.source === 'default' &&
+    scopes.some(scope => scope?.some(name => names.includes(name)));
+}

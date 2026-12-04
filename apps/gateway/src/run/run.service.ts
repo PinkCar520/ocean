@@ -1,4 +1,5 @@
 import { selectedRunSkillMetadata } from './selected-run-skills';
+import { PermissionService } from '../skill/permission.service';
 import { RUN_INQUIRY_TOOL, runInquiryResponseSchema, runInquirySchema } from './run-inquiry';
 import {
   BadRequestException,
@@ -51,6 +52,7 @@ export class RunService {
     private readonly spaceService: SpaceService,
     private readonly artifactStore: ArtifactStore,
     private readonly metrics: MetricsService,
+    private readonly permissions: PermissionService = new PermissionService(),
   ) {}
 
   async list(userId: string, spaceId?: string, priority?: CreateRunRequest['priority']): Promise<AgentRun[]> {
@@ -112,7 +114,8 @@ export class RunService {
         status: 'queued',
         priority: request.priority ?? 'interactive',
         idempotencyKey: request.idempotencyKey,
-        metadata: await selectedRunSkillMetadata(transaction, userId, request.metadata),
+        metadata: await selectedRunSkillMetadata(transaction, userId, request.metadata,
+          slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug })),
       },
     });
     const event = runEventSchema.parse({

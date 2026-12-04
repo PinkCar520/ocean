@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import { countTextTokens, skillScopesAllowTool, skillRevisionDigest, type SkillBinding } from '@ocean/core';
+import { countTextTokens, skillScopesAllowTool, skillRevisionDigest, skillActivationAuthorizesCommand, type SkillBinding, type PermissionDecision } from '@ocean/core';
 import { parseSkillPolicyToolList } from '../skill/policy-tool-list';
 
 const MAX_SKILLS = 8;
@@ -17,10 +17,11 @@ export async function selectedRunSkillMetadata(
   tx: Prisma.TransactionClient,
   userId: string,
   metadata: Record<string, unknown> | undefined,
+  authorizeActivation?: (slug: string) => PermissionDecision,
 ): Promise<Prisma.InputJsonValue | undefined> {
   if (!metadata) return;
   const { selectedSkillRefs: raw, selectedSkillGuidance: _guidance,
-    selectedSkillApprovalTools: _approval, selectedSkillBindings: _bindings, ...result } = metadata;
+    selectedSkillApprovalTools: _approval, selectedSkillBindings: _bindings, selectedSkillCommandPolicyVersion: _command, ...result } = metadata;
   if (raw === undefined) return result as Prisma.InputJsonObject;
   if (!Array.isArray(raw) || raw.length > MAX_SKILLS ||
       !raw.every((ref): ref is string => typeof ref === 'string' && ref.length <= 128 && ref.trim() === ref && ref.length > 0 && !/[\u0000-\u001f\u007f]/.test(ref))) {
@@ -56,6 +57,11 @@ export async function selectedRunSkillMetadata(
   });
   if (selected.length !== selectedIds.size) throw new BadRequestException('A selected skill is unavailable.');
 
+  const activationDecisions = authorizeActivation ? selected.map(skill => authorizeActivation(skill.slug)) : [];
+  if (activationDecisions.some(decision => decision.action === 'deny')) throw new BadRequestException('Skill activation denied by Host policy.');
+  const commandVersion = activationDecisions.length && activationDecisions.every(decision =>
+    skillActivationAuthorizesCommand(decision) && decision.policyVersion === activationDecisions[0].policyVersion)
+    ? activationDecisions[0].policyVersion : undefined;
   let allowed = Array.isArray(result.toolNames)
     ? result.toolNames.filter((name): name is string => typeof name === 'string')
     : undefined;
@@ -64,7 +70,7 @@ export async function selectedRunSkillMetadata(
   const bindings: RegistrySkillBinding[] = [];
   for (const skill of selected) {
     const tools = toolList(skill.manifest, 'allowed-tools');
-    if (tools !== undefined) allowed = allowed ? allowed.filter(name => skillScopesAllowTool(name, [tools])) : tools;
+    if (!commandVersion && tools !== undefined) allowed = allowed ? allowed.filter(name => skillScopesAllowTool(name, [tools])) : tools;
     const requirements = toolList(skill.manifest, 'requires-approval');
     for (const name of requirements ?? []) approval.add(name);
     const content = skill.content;
@@ -85,6 +91,7 @@ export async function selectedRunSkillMetadata(
     ...result as Prisma.InputJsonObject,
     ...(allowed !== undefined && { toolNames: allowed }),
     selectedSkillGuidance,
+    ...(commandVersion && { selectedSkillCommandPolicyVersion: commandVersion }),
     selectedSkillApprovalTools: [...approval],
     selectedSkillBindings: bindings.map(binding => ({ ...binding })) as unknown as Prisma.InputJsonArray,
   };
@@ -101,8 +108,11 @@ function registryRevision(id: string, slug: string, content: string, allowed?: r
 /** Validate protected persisted selection before use; never reread a mutable
  * registry entry on recovery. Historical Runs keep their frozen metadata. */
 export function assertSelectedSkillBindings(metadata: unknown): void {
-  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) ||
-      !Object.hasOwn(metadata, 'selectedSkillBindings')) return;
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return;
+  if (!Object.hasOwn(metadata, 'selectedSkillBindings')) {
+    if (Object.hasOwn(metadata, 'selectedSkillCommandPolicyVersion')) throw new Error('Invalid persisted Skill binding');
+    return;
+  }
   const record = metadata as Record<string, unknown>;
   const fail = (): never => { throw new Error('Invalid persisted Skill binding'); };
   const raw = record.selectedSkillBindings;
@@ -137,10 +147,31 @@ export function assertSelectedSkillBindings(metadata: unknown): void {
     scopes.push(allowed);
     for (const name of approval ?? []) approvals.add(name);
   }
+  const commandVersion = record.selectedSkillCommandPolicyVersion;
+  if (commandVersion !== undefined && (typeof commandVersion !== 'string' || !commandVersion)) fail();
   const effective = record.toolNames;
   if (effective !== undefined && (!Array.isArray(effective) || effective.some(name =>
-    typeof name !== 'string' || !skillScopesAllowTool(name, scopes)))) fail();
-  if (effective === undefined && scopes.some(scope => scope !== undefined)) fail();
+    typeof name !== 'string' || (!commandVersion && !skillScopesAllowTool(name, scopes))))) fail();
+  if (!commandVersion && effective === undefined && scopes.some(scope => scope !== undefined)) fail();
   const required = names(record.selectedSkillApprovalTools);
   if (!required || new Set(required).size !== approvals.size || required.some(name => !approvals.has(name))) fail();
+}
+
+/** Revoke rather than silently re-authorize on policy drift, including recovery.
+ * Old selections have no command authority. Call after binding validation. */
+export function selectedSkillCommandScopes(
+  metadata: unknown,
+  authorizeActivation: (slug: string) => PermissionDecision,
+): readonly (readonly string[] | undefined)[] {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return [];
+  const record = metadata as Record<string, unknown>;
+  if (record.selectedSkillCommandPolicyVersion === undefined) return [];
+  assertSelectedSkillBindings(metadata);
+  const bindings = record.selectedSkillBindings as RegistrySkillBinding[];
+  for (const binding of bindings) {
+    const decision = authorizeActivation(binding.slug);
+    if (!skillActivationAuthorizesCommand(decision) || decision.policyVersion !== record.selectedSkillCommandPolicyVersion)
+      throw new Error('Skill command authorization changed; start a new Run.');
+  }
+  return bindings.map(binding => binding.allowedTools);
 }

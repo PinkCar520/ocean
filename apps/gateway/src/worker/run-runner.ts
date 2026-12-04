@@ -1,4 +1,5 @@
-import { assertSelectedSkillBindings } from '../run/selected-run-skills';
+import { assertSelectedSkillBindings, selectedSkillCommandScopes } from '../run/selected-run-skills';
+import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
 import { policyForRun, permitsSubagentTool, type SubagentPolicy } from '../run/subagent-policy';
@@ -97,6 +98,7 @@ export class RunRunner {
     private readonly metrics: MetricsService,
     private readonly hooks: GatewayHooks = GatewayHooks.load(),
     @Optional() private readonly core?: GatewayCoreLifecycle,
+    @Optional() private readonly permissions: PermissionService = new PermissionService(),
   ) {}
 
   private readonly executionDriver = new AgentExecutionDriver();
@@ -214,6 +216,7 @@ export class RunRunner {
           ? run.metadata
           : undefined;
         assertSelectedSkillBindings(metadata);
+        selectedSkillCommandScopes(metadata, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }));
         const settings = run.parentRunId ? undefined : metadata;
         const modelId = typeof settings?.modelId === 'string' ? settings.modelId : policy?.modelId;
         const reasoningEffort = reasoningEffortSchema.safeParse(settings?.reasoningEffort).data;

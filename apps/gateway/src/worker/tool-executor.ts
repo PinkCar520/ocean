@@ -1,5 +1,5 @@
-import { assertSelectedSkillBindings } from '../run/selected-run-skills';
-import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalPolicyVersion } from '@ocean/core';
+import { assertSelectedSkillBindings, selectedSkillCommandScopes } from '../run/selected-run-skills';
+import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalPolicyVersion, skillCommandAllows } from '@ocean/core';
 import { runUntilCancellation } from './run-cancellation';
 import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
@@ -235,7 +235,15 @@ export class ToolExecutor {
         : null;
       const skillRequiresApproval = Array.isArray(metadata?.selectedSkillApprovalTools) &&
         skillRequiresToolApproval([toolCall.name, permissionName], [metadata.selectedSkillApprovalTools]);
-      const requiresApproval = tool.requiresApproval || skillRequiresApproval || decision.action === 'ask' || Boolean(priorSDKApproval);
+      const commandScopes = () => selectedSkillCommandScopes(runCheck.metadata,
+        slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }));
+      let commandAllowed = false;
+      try {
+        commandAllowed = skillCommandAllows([toolCall.name], commandScopes(), decision,
+          Boolean(tool.requiresApproval || skillRequiresApproval || priorSDKApproval));
+      } catch (error) { throw new TerminalToolError((error as Error).message); }
+      const requiresApproval = tool.requiresApproval || skillRequiresApproval ||
+        (decision.action === 'ask' && !commandAllowed) || Boolean(priorSDKApproval);
       // Bind approval artifacts to the frozen, server-validated Skill selection.
       // Keep the live host policy version separate for hook and replacement checks.
       const hasSkillSelection = metadata?.selectedSkillBindings !== undefined ||
@@ -249,7 +257,7 @@ export class ToolExecutor {
         ...decision,
         policyVersion: skillApprovalPolicyVersion(decision.policyVersion, skillPermissionContextDigest(runId, [
           bindings, metadata?.selectedSkillGuidance ?? null, metadata?.selectedSkillApprovalTools ?? null,
-          metadata?.toolNames ?? null,
+          metadata?.toolNames ?? null, (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillCommandPolicyVersion ?? null,
         ]), 'worker'),
       } : decision;
       // Like CLI scoped approval, Skill approvals are once-only until a dedicated
@@ -428,9 +436,11 @@ export class ToolExecutor {
           runId,
           toolName: toolCall.name,
           inputJson: executionInput,
-          authorization: sessionGranted ? `session:${approvalDecision.policyVersion}` : hookGranted ? 'hook:PermissionRequest' : requiresApproval ? 'approval' : `policy:${decision.source}:${decision.policyVersion}`,
+          authorization: commandAllowed ? `command:${approvalDecision.policyVersion}` : sessionGranted ? `session:${approvalDecision.policyVersion}` : hookGranted ? 'hook:PermissionRequest' : requiresApproval ? 'approval' : `policy:${decision.source}:${decision.policyVersion}`,
         });
         if (hasSkillSelection) {
+          if (commandAllowed && !skillCommandAllows([toolCall.name], commandScopes(), decision, false))
+            throw new TerminalToolError('Skill command authorization changed before execution.');
           const live = this.permissions.evaluateToolDecision(
             tool.permissionName?.(executionInput) ?? toolCall.name, undefined, executionInput,
             tool.permissionServer?.(executionInput),

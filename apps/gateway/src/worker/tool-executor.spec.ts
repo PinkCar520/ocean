@@ -273,6 +273,39 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     }
   });
 
+  it('automatically reuses an authorized Skill command rule on different inputs and refuses policy drift', async () => {
+    const { skillRevisionDigest } = require('@ocean/core');
+    const metadata = {
+      selectedSkillCommandPolicyVersion: 'host-v1',
+      selectedSkillGuidance: JSON.stringify([{ skill: 'review', content: 'guidance' }]),
+      selectedSkillApprovalTools: [],
+      selectedSkillBindings: [{ id: 'skill_1', source: 'registry', slug: 'review',
+        revision: skillRevisionDigest(['ocean-registry-skill-v1', 'skill_1', 'review', 'guidance', ['command.tool'], null]),
+        allowedTools: ['command.tool'] }],
+    };
+    for (const scenario of ['first', 'different-args', 'explicit-ask', 'mandatory', 'revoked', 'managed', 'undeclared']) {
+      const { executor, toolExecute, registry, tx, audit } = createExecutor({
+        run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata },
+      });
+      const name = scenario === 'undeclared' ? 'other.tool' : 'command.tool';
+      registry.register({ name, description: 'test command tool', requiresApproval: scenario === 'mandatory', execute: toolExecute });
+      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockImplementation((tool: string) => ({
+        action: tool === 'activate_skill' ? (scenario === 'revoked' ? 'deny' : 'allow') : 'ask',
+        reason: 'fixture', policyVersion: 'host-v1',
+        source: tool === 'activate_skill' || scenario === 'explicit-ask' ? 'rule' : 'default',
+        managedRulesOnly: scenario === 'managed',
+      } as any));
+      const approved = scenario === 'first' || scenario === 'different-args';
+      const blocked = scenario === 'revoked' || scenario === 'managed';
+      expect(await executor.execute(toolJob({ name, input: { text: scenario } }))).toMatchObject({ status: blocked ? 'failed' : 'succeeded' });
+      expect(toolExecute).toHaveBeenCalledTimes(approved ? 1 : 0);
+      expect(tx.runApproval.create).toHaveBeenCalledTimes(approved || blocked ? 0 : 1);
+      if (approved) expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+        authorization: expect.stringMatching(/^command:skill-v1:/),
+      }));
+    }
+  });
+
   it('does not reuse a session grant for an unversioned historical Skill selection', async () => {
     const { executor, toolExecute, tx, prisma } = createExecutor({
       run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: {

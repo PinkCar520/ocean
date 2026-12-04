@@ -297,3 +297,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.14 B05/B06：Gateway 与 CLI Skill 审批指纹统一（待 CI）
 
 参考 PermissionContext.ts:139–147 及 SkillTool.ts command 上下文：Core 提供共享 Run 作用域指纹和 Host 命名空间，CLI 与 Gateway Worker 复用；Gateway 以已冻结并验证的 registry binding 及有效工具范围计算指纹，旧审批指纹失效。Skill 审批一律单次，不再从 Session grant 继承权限，执行前复核实时 Host 策略。新增真实 Worker 测试，覆盖版本变化、旧 grant、单次审批恢复和执行前策略漂移。Gateway 持久化 command grant 仍需独立审批协议及恢复验收，未实现参考自动授权，账本不变。
+
+### 11.15 B05/B06：Gateway 自动 command Allow（待 CI）
+
+对照 SkillTool.ts 的 command union 与 permissions.ts 的 deny/ask/safety 顺序：新建 Run 在全部选中 Skill 获得 Host 明确规则授权（不是只读/bypass/session grant）时，服务端冻结授权策略版本与 Skill binding；allowed-tools 进入 command union 而非工具范围交集，调用者 toolNames 仍是硬边界。RunRunner 在模型投影前校验，Worker 对默认 ask 自动授权并审计 command 来源，同一 Run 不同参数可匹配已授权的整工具规则。旧 Run/未获明确 Host allow 的选择仍按原有限制；撤销、托管限制、强制 ask/deny 不得继承。Gateway 目前只接受精确工具名，尚未完成参数规则、交互审批激活授权与 CLI 自动授权的全量迁移，参考许可未确认，账本不变。
