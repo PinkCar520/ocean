@@ -4,7 +4,7 @@ import { tmpdir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { acquireProcessLock } from './process-lock.js';
+import { acquireProcessLock, withProcessFileLock } from './file-system.js';
 import { FileRuntimeEventStore } from './runtime-event-store.js';
 import { SessionStore } from './session-store.js';
 
@@ -41,6 +41,20 @@ it('reclaims an exited owner once without deleting a concurrent successor', asyn
   expect(JSON.parse(await readFile(file, 'utf8')).token).not.toBe(old.token);
   await expect(acquireProcessLock(file)).rejects.toMatchObject({ code: 'EEXIST' });
   await wins[0].value();
+});
+it('shares the same lock protocol with the existing callback API', async () => {
+  const file = join(await root(), 'writer');
+  const lock = file + '.lock';
+  exitedOwner(lock);
+  await expect(withProcessFileLock(file, async () => {
+    // Both entry points use the identical on-disk owner identity.
+    await expect(acquireProcessLock(lock)).rejects.toMatchObject({ code: 'EEXIST' });
+    await expect(withProcessFileLock(file, async () => 'must not enter', { timeoutMs: 30, staleMs: 0 })).rejects.toThrow('conflict');
+    return 'recovered';
+  })).resolves.toBe('recovered');
+  const release = await acquireProcessLock(lock);
+  await expect(withProcessFileLock(file, async () => 'must not enter', { timeoutMs: 0 })).rejects.toThrow('conflict');
+  await release();
 });
 it('preserves legacy, foreign-host, damaged and interrupted reclamation locks', async () => {
   const dir = await root();

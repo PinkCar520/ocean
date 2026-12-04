@@ -5,8 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ModelMessage } from 'ai';
-import { atomicWriteFile } from './file-system.js';
-import { acquireProcessLock } from './process-lock.js';
+import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
 
 const SESSION_VERSION = 1;

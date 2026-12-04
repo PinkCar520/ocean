@@ -428,3 +428,7 @@ Gateway 的 [Worker 装配](../../../apps/gateway/src/worker/worker.module.ts)�
 ### 11.37 A04 本地持久化遗留锁的所有权恢复（待 CI）
 
 Session 写入/追加、Runtime event append 与 query-only journal reconciliation 统一使用带版本、随机 token、PID、主机身份的本地锁。先写入并同步候选文件，再通过同目录排他硬链接发布完整所有权；仅在同主机 PID 明确 ESRCH 时，通过原 owner token 的排他回收栅栏及 inode/owner 复核删除遗留锁。保持原 CAS、原子数据写入和工具 journal 的禁止重放约束。没有 owner 的旧目录/空文件、不可核实/活跃/异主机 owner、回收进程在删除前崩溃遗留的栅栏一律不自动清理；此机制限私有本地文件系统，不保证共享卷、PID namespace、掉电耐久或所有文件系统兼容性。新增退出子进程锁夹具、并发竞争、旧锁拒绝、真实 Session/Runtime 路径和工具查询回执回归。待精确 SHA CI 及独立故障验收，能力账本不变。
+
+### 11.38 A04 重复文件锁收敛（待 CI）
+
+复审发现 §11.37 在 CLI 新增了与已有 Shared Core `filesystem/file-system.ts:withProcessFileLock` 职责重叠的实现；原实现已服务 Checkpoints 和 Permission Settings，且按 PID/age 回收，可能抢占活跃进程。删除 CLI 实现文件，将 §11.37 的所有权协议直接合入现有共享模块，`withProcessFileLock` 只作带超时的 acquireProcessLock 包装；Session/Runtime/Journal 通过原 CLI file-system re-export 复用同一机制。保留每个调用者既有锁路径、即时冲突/有限等待和 CAS，不改变外部副作用恢复。安全兼容决策：旧目录（包括只有 PID 的旧 owner.json）、旧空文件、未知主机、遗留回收栅栏均须人工核验，`staleMs` 仅保留调用兼容、不再授权按年龄抢占。旧进程与新版不得混用锁目录，升级前停止旧进程，核验后处理遗留锁；不宣称支持共享文件系统、所有 Windows 文件系统或掉电耐久。增加同一路径两种 API 互斥、零 staleMs 不抢占活跃 owner、真实已退出 owner 回收和旧目录拒绝回归。此为收敛修复，不新增能力模块、不提升 manifest。

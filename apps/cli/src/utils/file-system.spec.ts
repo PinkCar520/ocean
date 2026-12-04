@@ -16,7 +16,7 @@ it('keeps the existing file and removes the temporary file when the precommit ch
 });
 
 import { withProcessFileLock } from './file-system.js';
-it('serializes cross-process writers and releases the lock directory', async () => {
+it('serializes cross-process writers and releases the ownership lock', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ocean-lock-'));
   try {
     const file = path.join(directory, 'workspace.lock');
@@ -42,14 +42,15 @@ it('serializes cross-process writers and releases the lock directory', async () 
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-it('reclaims a stale lock left by a dead process', async () => {
+it('preserves an ownerless-protocol legacy directory even when its PID is absent', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ocean-lock-stale-'));
   try {
     const file = path.join(directory, 'workspace.lock');
     const lockDir = `${file}.lock`;
     await import('node:fs/promises').then((fs) => fs.mkdir(lockDir));
     await writeFile(path.join(lockDir, 'owner.json'), JSON.stringify({ pid: 99999999, createdAt: new Date(0).toISOString() }));
-    await expect(withProcessFileLock(file, async () => 'ran')).resolves.toBe('ran');
-    expect(await readdir(directory)).toEqual([]);
+    await expect(withProcessFileLock(file, async () => 'must not enter', { timeoutMs: 0, staleMs: 0 })).rejects.toThrow('conflict');
+    expect(await readdir(directory)).toEqual(['workspace.lock.lock']);
+    expect(JSON.parse(await readFile(path.join(lockDir, 'owner.json'), 'utf8')).pid).toBe(99999999);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
