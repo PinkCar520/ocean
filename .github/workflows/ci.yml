@@ -103,6 +103,8 @@ jobs:
     uses: ./.github/workflows/engineering-verification.yml
 
   engineering-browser:
+    needs: product-scope
+    if: needs.product-scope.outputs.browser == 'true'
     uses: ./.github/workflows/engineering-browser.yml
 
   product-scope:
@@ -110,6 +112,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      browser: ${{ steps.scope.outputs.browser }}
       website: ${{ steps.scope.outputs.website }}
       ios: ${{ steps.scope.outputs.ios }}
     steps:
@@ -150,6 +153,7 @@ jobs:
           CODEMOD: ${{ needs.engineering-codemod.result }}
           WORKSPACE: ${{ needs.workspace-verification.result }}
           BROWSER: ${{ needs.engineering-browser.result }}
+          BROWSER_REQUIRED: ${{ needs.product-scope.outputs.browser }}
           SCOPE: ${{ needs.product-scope.result }}
           WEBSITE_REQUIRED: ${{ needs.product-scope.outputs.website }}
           IOS_REQUIRED: ${{ needs.product-scope.outputs.ios }}
@@ -158,14 +162,14 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for check in QUALITY ANALYSIS CODEMOD WORKSPACE BROWSER SCOPE; do
+          for check in QUALITY ANALYSIS CODEMOD WORKSPACE SCOPE; do
             result="${!check:-missing}"
             printf '%s: %s\n' "$check" "$result"
             if [[ "$result" != success ]]; then
               failed=1
             fi
           done
-          for check in WEBSITE IOS; do
+          for check in BROWSER WEBSITE IOS; do
             required_key="${check}_REQUIRED"
             required="${!required_key:-missing}"
             result="${!check:-missing}"
