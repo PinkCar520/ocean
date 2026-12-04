@@ -25,7 +25,8 @@ describe('selectedRunSkillMetadata', () => {
   it('does not take protected skill values from the request', async () => {
     await expect(selectedRunSkillMetadata({} as never, 'owner', {
       selectedSkillGuidance: 'unresolved text', selectedSkillApprovalTools: ['echo'],
-      selectedSkillBindings: [{ id: 'forged' }], selectedSkillCommandPolicyVersion: 'forged', toolNames: [],
+      selectedSkillBindings: [{ id: 'forged' }], selectedSkillCommandPolicyVersion: 'forged',
+      selectedSkillActivationPolicyVersion: 'forged', selectedSkillActivationApprovalId: 'forged', toolNames: [],
     })).resolves.toEqual({ toolNames: [] });
   });
 

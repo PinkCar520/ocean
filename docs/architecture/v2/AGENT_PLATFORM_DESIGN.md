@@ -309,3 +309,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.17 B05/B06：参数化 command 规则（待 CI）
 
 对照 SkillTool.ts:768–806 和 permissions.ts 的工具级校验：Core 统一解析平衡括号内的 allowed-tools 规则，保留空格、逗号和转义；授权后的 command 规则复用共享权限匹配器。CLI 本地编辑按实际 workspace/worktree 解析目标并保留受保护配置审批；Bash 仅允许通过现有安全审计的单一字面命令，MCP 精确工具/服务规则仍受服务级 Ask/Deny 控制。Gateway 冻结参数化规则并按实际输入匹配。历史无授权选择仍仅作为约束；交互激活授权、PowerShell 等工具独立安全门及真实跨 Host 动态验收仍未完成，账本不变。
+
+### 11.18 B05/B06：Gateway 交互式 Skill 激活预审批（待 CI）
+
+对照 SkillTool.ts:443–575 的 deny/allow/safe/ask 与 PermissionContext.ts 的授权提交：Registry 选择需 Ask 或具有非空 allowed-tools 且无明确授权时，在创建 Run 的同一事务冻结 Skill 版本、工具规则和唯一审批身份；复用 RunApproval/RunStep/Outbox，批准前不发布模型任务。批准绑定用户、Run、精确参数、版本、有效期及 once scope，批准后入队 run.requested 而非伪造 tool.requested。Runner 和 Worker 独立验证批准凭据及实时策略，撤销/过期/拒绝不得继续。旧 Run 不自动提升权限。新增 service/selection 回归；CLI 原生交互授权与完整跨 Host 验收仍未结束，账本不变。

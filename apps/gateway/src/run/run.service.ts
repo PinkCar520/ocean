@@ -1,4 +1,4 @@
-import { selectedRunSkillMetadata } from './selected-run-skills';
+import { selectedRunSkillMetadata, selectedSkillActivationRequest, validateSkillActivationPolicy, SKILL_ACTIVATION_APPROVAL } from './selected-run-skills';
 import { PermissionService } from '../skill/permission.service';
 import { RUN_INQUIRY_TOOL, runInquiryResponseSchema, runInquirySchema } from './run-inquiry';
 import {
@@ -105,6 +105,11 @@ export class RunService {
     request: CreateRunRequest,
     spaceRef: { id: string; type: string },
   ): Promise<RunSnapshot> {
+    const selected = await selectedRunSkillMetadata(transaction, userId, request.metadata,
+      slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }));
+    const prepared = selected && typeof selected === 'object' && !Array.isArray(selected) &&
+      (selected as Prisma.InputJsonObject).selectedSkillActivationPolicyVersion !== undefined
+      ? { ...(selected as Prisma.InputJsonObject), selectedSkillActivationApprovalId: crypto.randomUUID() } : selected;
     const run = await transaction.agentRun.create({
       data: {
         userId,
@@ -114,8 +119,7 @@ export class RunService {
         status: 'queued',
         priority: request.priority ?? 'interactive',
         idempotencyKey: request.idempotencyKey,
-        metadata: await selectedRunSkillMetadata(transaction, userId, request.metadata,
-          slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug })),
+        metadata: prepared,
       },
     });
     const event = runEventSchema.parse({
@@ -136,19 +140,43 @@ export class RunService {
         occurredAt: new Date(event.occurredAt),
       },
     });
+    const activation = selectedSkillActivationRequest(prepared, run.id);
+    if (activation) {
+      // Do not publish a model delivery until the user approves the frozen
+      // command list. Existing RunApproval and expiry/cancellation own this gate.
+      const now = run.createdAt;
+      await transaction.runStep.create({ data: {
+        id: activation.approvalId, runId: run.id, seq: 1, kind: 'approval', status: 'started',
+        input: activation.toolCall as Prisma.InputJsonObject,
+      } });
+      await transaction.runApproval.create({ data: {
+        id: activation.approvalId, runId: run.id, userId, toolCallId: activation.toolCall.id,
+        toolName: activation.toolCall.name, args: activation.toolCall.input as Prisma.InputJsonObject,
+        source: 'run', scope: 'once', policyVersion: activation.version, argsHash: activation.argsHash,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      } });
+      const waiting = await transaction.agentRun.update({ where: { id: run.id }, data: { status: 'waiting_for_approval' } });
+      const events = [event,
+        runEventSchema.parse({ id: crypto.randomUUID(), runId: run.id, sequence: 1, occurredAt: now.toISOString(),
+          type: 'run.step_started', step: { id: activation.approvalId, runId: run.id, seq: 1, kind: 'approval', status: 'started', input: activation.toolCall, startedAt: now.toISOString() } }),
+        runEventSchema.parse({ id: crypto.randomUUID(), runId: run.id, sequence: 2, occurredAt: now.toISOString(),
+          type: 'approval.requested', approval: { id: activation.approvalId, runId: run.id, toolCallId: activation.toolCall.id,
+            status: 'pending', scope: 'once', policyVersion: activation.version } }),
+        runEventSchema.parse({ id: crypto.randomUUID(), runId: run.id, sequence: 3, occurredAt: now.toISOString(),
+          type: 'run.status_changed', status: 'waiting_for_approval' }),
+      ];
+      for (const item of events.slice(1)) await transaction.runEvent.create({ data: {
+        id: item.id, runId: run.id, sequence: item.sequence, type: item.type,
+        payload: item as Prisma.InputJsonValue, occurredAt: new Date(item.occurredAt),
+      } });
+      return runSnapshotSchema.parse({ run: this.toContract(waiting), events });
+    }
     await this.outbox.enqueueRunRequested(
       transaction,
-      {
-        version: 1,
-        runId: run.id,
-        userId,
-      },
+      { version: 1, runId: run.id, userId },
       priorityRankOf(run.priority),
     );
-    return runSnapshotSchema.parse({
-      run: this.toContract(run),
-      events: [event],
-    });
+    return runSnapshotSchema.parse({ run: this.toContract(run), events: [event] });
   }
 
   async get(id: string, userId: string): Promise<RunSnapshot> {
@@ -830,6 +858,9 @@ export class RunService {
       return this.get(runId, userId); // 幂等：已决策
     }
     const metadata = run.metadata as Prisma.JsonObject | null;
+    const activation = approval.toolName === SKILL_ACTIVATION_APPROVAL ? selectedSkillActivationRequest(metadata, runId) : undefined;
+    if (approval.toolName === SKILL_ACTIVATION_APPROVAL && (!activation || activation.approvalId !== approvalId || scope !== 'once' || updatedInput !== undefined || continueOnDeny))
+      throw new BadRequestException('Invalid Skill activation approval.');
     const oneTimeSDKDecision = scope === 'once' && metadata?.sdkApproval === true && metadata?.nonInteractive === true;
     if (continueOnDeny && (decision !== 'rejected' || !oneTimeSDKDecision || updatedInput !== undefined)) {
       throw new BadRequestException('Continuing after denial requires a rejected one-time SDK decision.');
@@ -852,6 +883,16 @@ export class RunService {
       if (current.expiresAt && current.expiresAt <= now) {
         await this.expireLockedRunApproval(transaction, runId, approvalId, userId, now);
         return;
+      }
+      if (activation) {
+        if (current.userId !== userId || current.source !== 'run' || current.toolCallId !== activation.toolCall.id ||
+            current.toolName !== activation.toolCall.name || current.policyVersion !== activation.version ||
+            current.argsHash !== activation.argsHash || canonicalPermissionInput(current.args) !== canonicalPermissionInput(activation.toolCall.input))
+          throw new BadRequestException('Skill activation binding changed.');
+        if (decision === 'approved') {
+          try { validateSkillActivationPolicy(metadata, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug })); }
+          catch { throw new BadRequestException('Skill activation policy changed; start a new Run.'); }
+        }
       }
       const transitioned = await transaction.agentRun.updateMany({
         where: { id: runId, userId, status: 'waiting_for_approval' },
@@ -908,16 +949,8 @@ export class RunService {
           );
         }
         await this.appendApprovalEvent(transaction, runId, now, { type: 'run.status_changed', status: 'queued' });
-        await this.outbox.enqueueToolRequested(
-          transaction,
-          {
-            version: 1,
-            runId,
-            userId,
-            toolCall: toolCallSchema.parse(toolCall),
-          },
-          priorityRankOf(run.priority),
-        );
+        if (activation) await this.outbox.enqueueRunRequested(transaction, { version: 1, runId, userId }, priorityRankOf(run.priority));
+        else await this.outbox.enqueueToolRequested(transaction, { version: 1, runId, userId, toolCall: toolCallSchema.parse(toolCall) }, priorityRankOf(run.priority));
       } else {
         await this.appendApprovalEvent(transaction, runId, now, { type: 'run.status_changed', status: 'cancelled' });
       }

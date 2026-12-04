@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import { countTextTokens, skillScopesAllowTool, skillRevisionDigest, skillActivationAuthorizesCommand, type SkillBinding, type PermissionDecision } from '@ocean/core';
+import { createHash } from 'node:crypto';
+import { countTextTokens, skillScopesAllowTool, skillRevisionDigest, skillActivationAuthorizesCommand, skillPermissionContextDigest, skillApprovalPolicyVersion, canonicalPermissionInput, type SkillBinding, type PermissionDecision } from '@ocean/core';
 import { parseSkillPolicyToolList, parseSkillAllowedToolRules } from '../skill/policy-tool-list';
 
 const MAX_SKILLS = 8;
@@ -21,7 +22,8 @@ export async function selectedRunSkillMetadata(
 ): Promise<Prisma.InputJsonValue | undefined> {
   if (!metadata) return;
   const { selectedSkillRefs: raw, selectedSkillGuidance: _guidance,
-    selectedSkillApprovalTools: _approval, selectedSkillBindings: _bindings, selectedSkillCommandPolicyVersion: _command, ...result } = metadata;
+    selectedSkillApprovalTools: _approval, selectedSkillBindings: _bindings, selectedSkillCommandPolicyVersion: _command, selectedSkillActivationPolicyVersion: _activation,
+    selectedSkillActivationApprovalId: _activationApproval, ...result } = metadata;
   if (raw === undefined) return result as Prisma.InputJsonObject;
   if (!Array.isArray(raw) || raw.length > MAX_SKILLS ||
       !raw.every((ref): ref is string => typeof ref === 'string' && ref.length <= 128 && ref.trim() === ref && ref.length > 0 && !/[\u0000-\u001f\u007f]/.test(ref))) {
@@ -70,7 +72,7 @@ export async function selectedRunSkillMetadata(
   const bindings: RegistrySkillBinding[] = [];
   for (const skill of selected) {
     const tools = toolList(skill.manifest, 'allowed-tools');
-    if (!commandVersion && tools !== undefined) allowed = allowed ? allowed.filter(name => skillScopesAllowTool(name, [tools])) : tools;
+    // Legacy restrictions are applied below only when there is no command or preflight authorization.
     const requirements = toolList(skill.manifest, 'requires-approval');
     for (const name of requirements ?? []) approval.add(name);
     const content = skill.content;
@@ -83,6 +85,17 @@ export async function selectedRunSkillMetadata(
       ...(requirements === undefined ? {} : { requiresApproval: requirements }),
     });
   }
+  const needsActivationApproval = activationDecisions.length > 0 && !commandVersion &&
+    (activationDecisions.some(decision => decision.action === 'ask') ||
+      (bindings.some(binding => !!binding.allowedTools?.length) &&
+        !activationDecisions.every(decision => decision.action === 'allow' && decision.source === 'rule')));
+  if (needsActivationApproval && activationDecisions.some(decision => decision.policyVersion !== activationDecisions[0].policyVersion))
+    throw new BadRequestException('Skill policy changed during selection.');
+  const activationVersion = needsActivationApproval ? activationDecisions[0].policyVersion : undefined;
+  if (!commandVersion && !activationVersion) {
+    for (const binding of bindings) if (binding.allowedTools !== undefined)
+      allowed = allowed ? allowed.filter(name => skillScopesAllowTool(name, [binding.allowedTools])) : [...binding.allowedTools];
+  }
   const selectedSkillGuidance = JSON.stringify(guidance);
   if (countTextTokens(selectedSkillGuidance) > MAX_GUIDANCE_TOKENS) {
     throw new BadRequestException('Selected skill guidance exceeds the Run budget.');
@@ -92,6 +105,7 @@ export async function selectedRunSkillMetadata(
     ...(allowed !== undefined && { toolNames: allowed }),
     selectedSkillGuidance,
     ...(commandVersion && { selectedSkillCommandPolicyVersion: commandVersion }),
+    ...(activationVersion && { selectedSkillActivationPolicyVersion: activationVersion }),
     selectedSkillApprovalTools: [...approval],
     selectedSkillBindings: bindings.map(binding => ({ ...binding })) as unknown as Prisma.InputJsonArray,
   };
@@ -110,7 +124,7 @@ function registryRevision(id: string, slug: string, content: string, allowed?: r
 export function assertSelectedSkillBindings(metadata: unknown): void {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return;
   if (!Object.hasOwn(metadata, 'selectedSkillBindings')) {
-    if (Object.hasOwn(metadata, 'selectedSkillCommandPolicyVersion')) throw new Error('Invalid persisted Skill binding');
+    if (['selectedSkillCommandPolicyVersion', 'selectedSkillActivationPolicyVersion', 'selectedSkillActivationApprovalId'].some(key => Object.hasOwn(metadata, key))) throw new Error('Invalid persisted Skill binding');
     return;
   }
   const record = metadata as Record<string, unknown>;
@@ -149,10 +163,14 @@ export function assertSelectedSkillBindings(metadata: unknown): void {
   }
   const commandVersion = record.selectedSkillCommandPolicyVersion;
   if (commandVersion !== undefined && (typeof commandVersion !== 'string' || !commandVersion)) fail();
+  const activationVersion = record.selectedSkillActivationPolicyVersion;
+  const activationId = record.selectedSkillActivationApprovalId;
+  if (activationVersion !== undefined && (typeof activationVersion !== 'string' || !activationVersion || commandVersion !== undefined)) fail();
+  if (activationId !== undefined && (typeof activationId !== 'string' || !activationId || activationVersion === undefined)) fail();
   const effective = record.toolNames;
   if (effective !== undefined && (!Array.isArray(effective) || effective.some(name =>
-    typeof name !== 'string' || (!commandVersion && !skillScopesAllowTool(name, scopes))))) fail();
-  if (!commandVersion && effective === undefined && scopes.some(scope => scope !== undefined)) fail();
+    typeof name !== 'string' || (!commandVersion && !activationVersion && !skillScopesAllowTool(name, scopes))))) fail();
+  if (!commandVersion && !activationVersion && effective === undefined && scopes.some(scope => scope !== undefined)) fail();
   const required = names(record.selectedSkillApprovalTools);
   if (!required || new Set(required).size !== approvals.size || required.some(name => !approvals.has(name))) fail();
 }
@@ -162,9 +180,14 @@ export function assertSelectedSkillBindings(metadata: unknown): void {
 export function selectedSkillCommandScopes(
   metadata: unknown,
   authorizeActivation: (slug: string) => PermissionDecision,
+  activationVerified = false,
 ): readonly (readonly string[] | undefined)[] {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return [];
   const record = metadata as Record<string, unknown>;
+  if (record.selectedSkillActivationPolicyVersion !== undefined) {
+    if (!activationVerified) throw new Error('Selected Skill activation is not approved.');
+    return validateSkillActivationPolicy(metadata, authorizeActivation);
+  }
   if (record.selectedSkillCommandPolicyVersion === undefined) return [];
   assertSelectedSkillBindings(metadata);
   const bindings = record.selectedSkillBindings as RegistrySkillBinding[];
@@ -174,4 +197,51 @@ export function selectedSkillCommandScopes(
       throw new Error('Skill command authorization changed; start a new Run.');
   }
   return bindings.map(binding => binding.allowedTools);
+}
+
+/** Internal pre-model approval; never registered as a model-executable tool. */
+export const SKILL_ACTIVATION_APPROVAL = 'skill.activate_selection';
+export function selectedSkillActivationRequest(metadata: unknown, runId: string) {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return undefined;
+  const record = metadata as Record<string, unknown>;
+  if (record.selectedSkillActivationPolicyVersion === undefined) return undefined;
+  assertSelectedSkillBindings(metadata);
+  if (typeof record.selectedSkillActivationApprovalId !== 'string') throw new Error('Missing Skill activation approval identity.');
+  const skills = (record.selectedSkillBindings as RegistrySkillBinding[]).map(binding => ({
+    id: binding.id, skill: binding.slug, revision: binding.revision,
+    allowedTools: binding.allowedTools ?? [], requiresApproval: binding.requiresApproval ?? [],
+  }));
+  const input = { skills, scope: 'run' };
+  const version = skillApprovalPolicyVersion(record.selectedSkillActivationPolicyVersion as string,
+    skillPermissionContextDigest(runId, [skills, record.toolNames ?? null]), 'worker');
+  return {
+    approvalId: record.selectedSkillActivationApprovalId,
+    toolCall: { id: 'skill-activation:' + record.selectedSkillActivationApprovalId, name: SKILL_ACTIVATION_APPROVAL, input },
+    version, argsHash: createHash('sha256').update(canonicalPermissionInput(input)).digest('hex'),
+  };
+}
+export function validateSkillActivationPolicy(metadata: unknown, authorizeActivation: (slug: string) => PermissionDecision): readonly (readonly string[] | undefined)[] {
+  assertSelectedSkillBindings(metadata);
+  const record = metadata as Record<string, unknown>;
+  const bindings = record.selectedSkillBindings as RegistrySkillBinding[];
+  const decisions = bindings.map(binding => authorizeActivation(binding.slug));
+  if (decisions.some(decision => decision.action === 'deny' || decision.policyVersion !== record.selectedSkillActivationPolicyVersion))
+    throw new Error('Skill activation policy changed; start a new Run.');
+  // Managed policy and plan mode cannot be expanded even after approval.
+  if (decisions.some(decision => decision.managedRulesOnly || decision.ruleId === 'mode:plan')) return [];
+  return bindings.map(binding => binding.allowedTools);
+}
+export async function assertSelectedSkillActivationApproved(
+  db: Pick<Prisma.TransactionClient, 'runApproval'>, metadata: unknown, runId: string, userId: string,
+): Promise<boolean> {
+  const request = selectedSkillActivationRequest(metadata, runId);
+  if (!request) return false;
+  const approval = await db.runApproval.findFirst({ where: {
+    id: request.approvalId, runId, userId, source: 'run', toolCallId: request.toolCall.id,
+    toolName: request.toolCall.name, status: 'approved', scope: 'once', decidedBy: userId,
+    policyVersion: request.version, argsHash: request.argsHash, expiresAt: { gt: new Date() },
+  }, select: { args: true } });
+  if (!approval || canonicalPermissionInput(approval.args) !== canonicalPermissionInput(request.toolCall.input))
+    throw new Error('Selected Skill activation is not approved; start a new Run.');
+  return true;
 }

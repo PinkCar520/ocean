@@ -1,4 +1,4 @@
-import { assertSelectedSkillBindings, selectedSkillCommandScopes } from '../run/selected-run-skills';
+import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
@@ -216,7 +216,8 @@ export class RunRunner {
           ? run.metadata
           : undefined;
         assertSelectedSkillBindings(metadata);
-        selectedSkillCommandScopes(metadata, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }));
+        const activationVerified = await assertSelectedSkillActivationApproved(tx, metadata, runId, userId);
+        selectedSkillCommandScopes(metadata, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }), activationVerified);
         const settings = run.parentRunId ? undefined : metadata;
         const modelId = typeof settings?.modelId === 'string' ? settings.modelId : policy?.modelId;
         const reasoningEffort = reasoningEffortSchema.safeParse(settings?.reasoningEffort).data;
