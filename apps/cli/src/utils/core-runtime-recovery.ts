@@ -71,7 +71,10 @@ export function createCliRuntimeRecovery(
           throw new Error('Tool journal identity does not match the Core invocation');
         const snapshot = await runtime.snapshot(runId);
         const state = snapshot.pendingTools[event.invocation.id];
-        if (journal.state !== 'succeeded' && journal.state !== 'failed') continue;
+        if (journal.state !== 'succeeded' && journal.state !== 'failed') {
+          if (state === 'prepared') await runtime.settlePreparedTool(runId, event.invocation.id, 'unknown');
+          continue;
+        }
         if (state === 'prepared') {
           await runtime.settlePreparedTool(runId, event.invocation.id, journal.state, journal.output);
         } else if (state === 'unknown') {
