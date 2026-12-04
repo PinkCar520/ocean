@@ -129,7 +129,7 @@ async function printSingleQuery(
         turn?.onSession(event.sessionId);
       }
       if (format === 'stream-json') writeEvent(event);
-    });
+    }, reason => controller.abort(reason));
     controller.signal.throwIfAborted();
     if (format === 'text') process.stdout.write('\n');
     else {
@@ -419,6 +419,7 @@ async function runSingleQuery(
   onText: (text: string) => void,
   signal?: AbortSignal,
   onEvent?: (event: OceanPromptEvent) => void,
+  interruptTurn?: (reason: Error) => void,
 ) {
   signal?.throwIfAborted();
   const query = options.singleQuery;
@@ -632,6 +633,14 @@ async function runSingleQuery(
             policyVersion: approvalPolicy.getPolicyVersion(),
             signal,
           });
+          if (decision.kind === 'rejected' && decision.interrupt) {
+            const error = new TurnInterruptedError(decision.reason || 'Permission request interrupted the turn.');
+            interruptTurn?.(error);
+            throw error;
+          }
+          if (decision.kind === 'rejected' && decision.explicitDenial) {
+            return { kind: 'explicit_denial' as const };
+          }
           if (decision.persistUpdates) await decision.persistUpdates();
           // Updated inputs require validation and a new approval; never reuse
           // a verdict for mutated parameters or an interrupted turn.
@@ -643,6 +652,7 @@ async function runSingleQuery(
       await runOceanCoreLocal({
         sessionStore, sessionId, prompt: query, workspace: options.workspace,
         model, tools, skills, systemPrompt, authorization, streaming: true, signal,
+        ...(!options.toolNames || options.toolNames.has('delegate_task') ? { delegation: { approvalHandler } } : {}),
         maxSteps: options.maxTurns,
         completion: {
           verify: async (_, text) => {
@@ -658,9 +668,10 @@ async function runSingleQuery(
             ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
             : undefined,
         },
-        prepareContext: async request => compactContext([...request], {
-          model, systemPrompt, signal,
-          scope: sessionId,
+        prepareContext: async (request, _signal, reservation) => compactContext([...request], {
+          boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
+          model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal,
+          reservedMessages: reservation?.historicalData, scope: sessionId,
           previous: session?.compaction,
           usage: session?.usage,
           persist: async snapshot => {
@@ -925,6 +936,7 @@ async function runReadlineRepl(options: ReplOptions) {
             prompt: trimmed,
             workspace: options.workspace,
             model, tools, skills, systemPrompt, authorization, streaming: true,
+            delegation: { approvalHandler },
             completion: {
               verify: async (_, text) => {
                 if (!text.trim()) return [];
@@ -939,8 +951,10 @@ async function runReadlineRepl(options: ReplOptions) {
                 ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
                 : undefined,
             },
-            prepareContext: async request => compactContext([...request], {
-              model, systemPrompt, scope: activeSession.session.id,
+            prepareContext: async (request, _signal, reservation) => compactContext([...request], {
+              boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
+              model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, scope: activeSession.session.id,
+              reservedMessages: reservation?.historicalData,
               previous: activeSession.session.compaction,
               usage: activeSession.session.usage,
               persist: async snapshot => {

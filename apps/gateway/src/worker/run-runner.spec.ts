@@ -1,7 +1,9 @@
+import { countTextTokens } from '@ocean/core';
 import { RetryableError, RunRunner } from './run-runner';
 import type { LeasedRunJob } from '@ocean/contracts';
 import {
   MODEL_GATEWAY,
+  ModelRequestRejectedError,
   type ModelGateway,
   type ModelToolCall,
 } from '../ai/model-gateway';
@@ -19,6 +21,7 @@ function createTxMock(
   startedStep: { id: string; seq: number; status: string } | null = null,
 ) {
   const tx = {
+    $executeRaw: jest.fn().mockResolvedValue(1),
     $queryRaw: jest.fn().mockResolvedValue([{ id: "run_1" }]),
     agentRun: {
       findUnique: jest.fn().mockResolvedValue(run),
@@ -34,6 +37,7 @@ function createTxMock(
         Promise.resolve(where?.kind === 'tool_call' ? null : startedStep)),
       findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       update: jest.fn().mockResolvedValue({}),
     },
     message: { findFirst: jest.fn().mockResolvedValue({ id: 'parent_1' }), findMany: jest.fn().mockResolvedValue([]), create: jest.fn() },
@@ -73,7 +77,7 @@ function createRunner(
       cb(tx),
     ),
     agentRun: { findFirst: jest.fn() },
-    runStep: { findMany: jest.fn().mockResolvedValue(historySteps) },
+    runStep: { findMany: jest.fn().mockResolvedValue(historySteps), findFirst: jest.fn().mockResolvedValue(null) },
   };
   const gateway: ModelGateway & { generate: jest.Mock } = {
     generate: jest.fn(
@@ -124,6 +128,22 @@ describe('RunRunner', () => {
     jest.restoreAllMocks();
   });
 
+  it('settles a terminal model delivery under the current Run transaction', async () => {
+    const { runner, gateway, tx } = createRunner({ id: 'run_1', userId: 'user_1', status: 'cancelled' });
+    tx.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'run_1' }]);
+    await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(gateway.generate).not.toHaveBeenCalled();
+  });
+
+  it('does not acknowledge a claim miss if the Run is still runnable', async () => {
+    const { runner, gateway, tx } = createRunner({ id: 'run_1', userId: 'user_1', status: 'running' });
+    tx.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    await expect(runner.execute(job)).resolves.toMatchObject({ status: 'failed', retryable: true });
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+    expect(gateway.generate).not.toHaveBeenCalled();
+  });
+
   it('does not dispatch another batch sibling while a prior tool step is unfinished', async () => {
     const { runner, tx, outbox } = createRunner({ id: 'run_1', userId: 'user_1', status: 'running' });
     tx.runStep.findFirst.mockImplementation(async ({ where }: any) => {
@@ -143,6 +163,44 @@ describe('RunRunner', () => {
     expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'run_1' }, data: { status: 'queued' },
     }));
+  });
+
+  it('only compacts complete older model/tool pairs and retains the current user and newest receipt', async () => {
+    const previousBudget = process.env.WORKER_CHAT_CONTEXT_TOKENS;
+    process.env.WORKER_CHAT_CONTEXT_TOKENS = '8192';
+    const oversizedText = 'Large result for the compaction diagnostic. '.repeat(420);
+    const historySteps = Array.from({ length: 3 }, (_, index) => {
+      const id = `fixture-${index}`;
+      const toolCall = { id, name: 'echo', input: {} };
+      return [
+        { kind: 'model_call', status: 'succeeded', output: { toolCalls: [toolCall] } },
+        { kind: 'tool_call', status: 'succeeded', input: toolCall, output: { text: oversizedText } },
+      ];
+    }).flat();
+    const run = { id: 'run_1', userId: 'user_1', status: 'running',
+      input: 'Analyze the completed fixture results.' };
+
+    try {
+      const { runner, gateway, tx } = createRunner(run, { historySteps });
+      expect(await runner.execute(job)).toMatchObject({ status: 'succeeded' });
+      expect(gateway.generate).toHaveBeenCalledTimes(2);
+      const { messages } = gateway.generate.mock.calls[1][0];
+      expect(messages[0]).toEqual({ role: 'user', text: run.input });
+      const pairs = messages.filter((m: { role: string }) => m.role === 'tool');
+      expect(pairs).toContainEqual(expect.objectContaining({ toolCallId: 'fixture-2', result: { text: oversizedText } }));
+      expect(pairs.length).toBeLessThan(3);
+      expect(countTextTokens(JSON.stringify(messages))).toBeLessThan(8192);
+      expect(tx.runStep.updateMany).toHaveBeenCalledTimes(1);
+
+      const brokenSteps = historySteps.map(step => step.kind === 'tool_call' && step.input?.id === 'fixture-0'
+        ? { ...step, input: { ...step.input, id: 'wrong-id' } } : step);
+      const broken = createRunner(run, { historySteps: brokenSteps });
+      expect(await broken.runner.execute(job)).toMatchObject({ status: 'failed', retryable: false });
+      expect(broken.gateway.generate).not.toHaveBeenCalled();
+    } finally {
+      if (previousBudget === undefined) delete process.env.WORKER_CHAT_CONTEXT_TOKENS;
+      else process.env.WORKER_CHAT_CONTEXT_TOKENS = previousBudget;
+    }
   });
 
   it('waits for a pending outbox tool without invoking the model or duplicating dispatch', async () => {
@@ -292,7 +350,7 @@ describe('RunRunner', () => {
     expect(eventTypes(tx)).toContain('run.failed');
     expect(hooks.run).toHaveBeenCalledWith('UserPromptSubmit', expect.objectContaining({
       prompt: 'hello', run_id: 'run_1', user_id: 'user_1', space_id: 'work',
-    }), { spaceId: 'work' });
+    }), { spaceId: 'work', signal: expect.any(AbortSignal) });
   });
 
   it('does not restart a cancelled Run or call the model', async () => {
@@ -330,7 +388,7 @@ describe('RunRunner', () => {
     const hooks = { run: jest.fn(async (event) => ({ blocked: event === 'Stop', reason: 'verify the result' })) };
     const { runner, tx, outbox } = createRunner({ id: 'run_1', userId: 'user_1', status: 'queued', input: 'hello', spaceId: 'work' }, { hooks });
     expect(await runner.execute(job)).toMatchObject({ status: 'succeeded' });
-    expect(hooks.run).toHaveBeenCalledWith('Stop', expect.objectContaining({ run_id: 'run_1' }), { spaceId: 'work' });
+    expect(hooks.run).toHaveBeenCalledWith('Stop', expect.objectContaining({ run_id: 'run_1' }), { spaceId: 'work', signal: expect.any(AbortSignal) });
     expect(tx.runStep.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ output: expect.objectContaining({ hookFeedback: 'verify the result' }) }) }));
     expect(outbox.enqueueRunRequested).toHaveBeenCalled();
     expect(tx.agentRun.update).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'succeeded' } }));
@@ -714,6 +772,39 @@ describe('RunRunner', () => {
     ]);
   });
 
+  it('restores only complete ordered multi-tool history that fits the budget', async () => {
+    const { runner, prisma } = createRunner(null);
+    const a = { id: 'a', name: 'echo', input: { text: 'one' } };
+    const b = { id: 'b', name: 'echo', input: { text: 'two' } };
+    const results = [
+      { kind: 'tool_call', input: { toolCall: a }, output: { text: 'one' } },
+      { kind: 'tool_call', input: b, output: { text: 'two' } },
+    ];
+    const final = { kind: 'model_call', output: { text: 'answer', toolCalls: [] } };
+    const prior = (calls: unknown[] = [a, b], steps: unknown[] = results, modelId = 'deepseek-flash') => ({
+      metadata: { modelId, chatUserMessageId: 'question' },
+      steps: [{ kind: 'model_call', output: { text: '', toolCalls: calls } }, ...steps, final],
+    });
+    const rows = [{ id: 'question', role: 'user', text: 'read both' },
+      { parentId: 'question', role: 'assistant', text: 'answer', runId: 'previous' }];
+    const read = (budget?: number) => runner['restoreChatHistory'](rows, 'session', 'owner', 'deepseek-flash', budget);
+    const fallback = [{ role: 'user', text: 'read both' }, { role: 'assistant', text: 'answer' }];
+    prisma.agentRun.findFirst.mockResolvedValue(prior());
+    expect(await read()).toMatchObject([
+      fallback[0], { role: 'assistant', toolCalls: [a, b] },
+      { role: 'tool', toolCallId: 'a' }, { role: 'tool', toolCallId: 'b' }, fallback[1],
+    ]);
+    expect(await read(8)).toEqual(fallback);
+    for (const malformed of [
+      prior([a, a]), prior([a, b], [results[0]]), prior([a, b], results.slice().reverse()),
+      prior([a, b], [...results, results[0]]), prior([a, b], [results[0], { ...results[1], input: { ...b, name: 'other' } }]),
+      prior([a, b], results, 'different-model'),
+    ]) {
+      prisma.agentRun.findFirst.mockResolvedValue(malformed);
+      expect(await read()).toEqual(fallback);
+    }
+  });
+
   it('rebuilds conversation context from succeeded steps when continuing the loop', async () => {
     const { runner, gateway } = createRunner(
       { id: 'run_1', userId: 'user_1', status: 'queued', input: '继续' },
@@ -836,6 +927,23 @@ describe('RunRunner', () => {
     );
     expect(tx.agentRun.update).not.toHaveBeenCalled();
     expect(tx.runEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('ends a Run on an explicitly rejected model request without scheduling retry', async () => {
+    const { runner, tx, outbox } = createRunner(
+      { id: 'run_1', userId: 'user_1', status: 'queued', input: 'hi' },
+      {
+        startedStep: { id: 'step_1', seq: 1, status: 'started' },
+        generateError: new ModelRequestRejectedError(new Error('provider response details')),
+      },
+    );
+
+    expect(await runner.execute(job)).toMatchObject({
+      status: 'failed', retryable: false, error: 'Model provider rejected the request (HTTP 400).',
+    });
+    expect(tx.agentRun.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: { status: 'failed' } }));
+    expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
+    expect(eventTypes(tx)).toContain('run.failed');
   });
 
   it('returns the run to queued and marks the step failed on retryable model failure', async () => {

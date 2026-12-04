@@ -1,3 +1,4 @@
+import { runUntilCancellation } from './run-cancellation';
 import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
 import { SubagentRunsService } from '../run/subagent-runs.service';
@@ -63,6 +64,13 @@ export class ToolExecutor {
 
   private readonly ownership = new AsyncLocalStorage<{ job: LeasedRunJob; token: string; leaseMs: number }>();
 
+  private runBeforeToolHook(event: 'PreToolUse' | 'PermissionRequest', runId: string, spaceId: string, input: Record<string, unknown>) {
+    return runUntilCancellation(
+      async () => (await this.prisma.agentRun.findUnique({ where: { id: runId }, select: { status: true } }))?.status,
+      signal => this.hooks.run(event, input, { spaceId, signal }),
+    );
+  }
+
   private fencedTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
     const owner = this.ownership.getStore();
     if (!owner) throw new LostRunOwnership('Missing tool execution ownership');
@@ -83,11 +91,16 @@ export class ToolExecutor {
     if (!claimed) {
       const run = await this.prisma.agentRun.findUnique({
         where: { id: job.payload.runId },
-        select: { id: true, userId: true },
+        select: { id: true, userId: true, status: true },
       });
       if (!run) return { jobId: job.id, runId: job.payload.runId, status: 'failed', retryable: false, error: `Run ${job.payload.runId} not found` };
       if (run.userId !== job.payload.userId) {
         return { jobId: job.id, runId: job.payload.runId, status: 'failed', retryable: false, error: `Run ${job.payload.runId} does not belong to user ${job.payload.userId}` };
+      }
+      if (run.status === 'queued' || run.status === 'running') {
+        // Still runnable: another owner or an expired attempt is a retryable
+        // claim miss. Acknowledging here would silently lose this delivery.
+        return { jobId: job.id, runId: job.payload.runId, status: 'failed', retryable: true, error: 'Run ownership unavailable' };
       }
       return { jobId: job.id, runId: job.payload.runId, status: 'succeeded' };
     }
@@ -188,7 +201,7 @@ export class ToolExecutor {
       const decision = server === undefined
         ? this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input)
         : this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input, server);
-      const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown } | null;
+      const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown; selectedSkillApprovalTools?: unknown } | null;
       const nonInteractive = metadata?.nonInteractive === true;
       let permissionDenial: string | undefined;
       if (Array.isArray(metadata?.toolNames) && !metadata.toolNames.includes(toolCall.name)) {
@@ -207,7 +220,8 @@ export class ToolExecutor {
         space_id: runCheck.spaceId,
       };
       if (!permissionDenial) {
-        const preHook = await this.hooks.run('PreToolUse', hookInput, { spaceId: runCheck.spaceId });
+        const preHook = await this.runBeforeToolHook('PreToolUse', runId, runCheck.spaceId, hookInput);
+        if (!preHook) return { jobId: job.id, runId, status: 'succeeded' };
         if (preHook.blocked) throw new TerminalToolError(`Hook blocked tool ${toolCall.name}: ${preHook.reason}`);
       }
 
@@ -215,7 +229,9 @@ export class ToolExecutor {
       const priorSDKApproval = sdkApproval && !permissionDenial
         ? await this.prisma.runApproval.findFirst({ where: { runId, toolCallId: toolCall.id }, select: { id: true } })
         : null;
-      const requiresApproval = tool.requiresApproval || decision.action === 'ask' || Boolean(priorSDKApproval);
+      const skillRequiresApproval = Array.isArray(metadata?.selectedSkillApprovalTools) &&
+        (metadata.selectedSkillApprovalTools.includes(toolCall.name) || metadata.selectedSkillApprovalTools.includes(permissionName));
+      const requiresApproval = tool.requiresApproval || skillRequiresApproval || decision.action === 'ask' || Boolean(priorSDKApproval);
       const sessionId = !decision.managedRulesOnly && typeof metadata?.sessionId === 'string'
         ? metadata.sessionId || undefined
         : undefined;
@@ -227,9 +243,10 @@ export class ToolExecutor {
         sessionGranted = Boolean(!priorSDKApproval && sessionId && decision.source !== 'rule'
           && await this.hasSessionGrant(userId, sessionId, toolCall, argsHash, decision.policyVersion));
         if (!sessionGranted && nonInteractive) {
-          const verdict: HookRunResult = priorSDKApproval ? { blocked: false, reason: '' }
-            : await this.hooks.run('PermissionRequest', hookInput, { spaceId: runCheck.spaceId })
+          const verdict: HookRunResult | null = priorSDKApproval ? { blocked: false, reason: '' }
+            : await this.runBeforeToolHook('PermissionRequest', runId, runCheck.spaceId, hookInput)
             .catch((error): HookRunResult => ({ blocked: true, reason: error instanceof Error ? error.message : String(error) }));
+          if (!verdict) return { jobId: job.id, runId, status: 'succeeded' };
           if (verdict.interrupt) {
             const runs = this.runs;
             if (!runs) throw new TerminalToolError(verdict.reason);
@@ -289,7 +306,8 @@ export class ToolExecutor {
             permissionDenial = 'Permission policy denied the replacement tool input.';
           } else {
             executionInput = replacement;
-            const updatedPreHook = await this.hooks.run('PreToolUse', { ...hookInput, tool_input: executionInput }, { spaceId: runCheck.spaceId });
+            const updatedPreHook = await this.runBeforeToolHook('PreToolUse', runId, runCheck.spaceId, { ...hookInput, tool_input: executionInput });
+            if (!updatedPreHook) return { jobId: job.id, runId, status: 'succeeded' };
             if (updatedPreHook.blocked) permissionDenial = updatedPreHook.reason || 'Hook blocked the replacement tool input.';
             if (this.permissions.getPolicyVersion() !== decision.policyVersion) {
               permissionDenial = 'Permission settings changed before the replacement could execute.';
@@ -496,48 +514,44 @@ export class ToolExecutor {
     idempotencyKey: string,
     toolCall: ToolCall,
   ): Promise<{ id: string } | null> {
-    // The unique column is the authoritative identity. Fall back to the legacy
-    // JSON scan only for rows created before the column existed.
-    const columnHit = await this.prisma.runStep.findFirst({
-      where: { runId, kind: 'tool_call', idempotencyKey },
-      orderBy: { seq: 'desc' },
+    // Compare indexed and historical identities in one snapshot. Two
+    // candidates already prove ambiguity; never pick the newest receipt.
+    const hits = await this.prisma.runStep.findMany({
+      where: { runId, kind: 'tool_call', OR: [
+        { idempotencyKey },
+        { input: { path: ['idempotencyKey'], equals: idempotencyKey } },
+        { input: { path: ['toolCall', 'idempotencyKey'], equals: idempotencyKey } },
+      ] },
+      select: { id: true, status: true, input: true, idempotencyKey: true },
+      take: 2,
     });
-    let hit = columnHit;
-    if (!hit) {
-      const steps = await this.prisma.runStep.findMany({
-        where: { runId, kind: 'tool_call' },
-        orderBy: { seq: 'desc' },
-      });
-      hit = steps.find((step) => this.inputKey(step.input) === idempotencyKey) ?? null;
+    if (hits.length > 1) throw new UnknownToolResult('Ambiguous tool journal; automatic replay prohibited.');
+    const hit = hits[0];
+    if (!hit) return null;
+
+    const entry = hit.input as Prisma.JsonObject | null;
+    const storedCall = entry?.toolCall;
+    const nested = storedCall && typeof storedCall === 'object' && !Array.isArray(storedCall)
+      ? storedCall as Prisma.JsonObject : undefined;
+    const prior = nested ?? entry;
+    const recordedKeys = [hit.idempotencyKey ?? undefined, entry?.idempotencyKey, nested?.idempotencyKey]
+      .filter(key => key !== undefined);
+    if (!prior || !recordedKeys.length || recordedKeys.some(key => key !== idempotencyKey) ||
+        (entry && Object.hasOwn(entry, 'toolCall') &&
+          (!nested || Object.hasOwn(entry, 'name') || Object.hasOwn(entry, 'input'))) ||
+        prior.name !== toolCall.name || !isDeepStrictEqual(prior.input, toolCall.input)) {
+      throw new TerminalToolError('Idempotency key conflicts with tool or arguments.');
     }
-    if (hit) {
-      const prior = hit.input as unknown as ToolCall;
-      if (prior.name !== toolCall.name || !isDeepStrictEqual(prior.input, toolCall.input)) {
-        throw new TerminalToolError('Idempotency key conflicts with tool or arguments.');
-      }
+    if (hit.status === 'succeeded') return { id: hit.id };
+    // Legacy entries cannot be reclaimed through the unique-column execution
+    // fence. Keep the existing bounded retry behavior for indexed read-only calls.
+    if (!hit.idempotencyKey || entry?.hookUpdatedInput === true || nested?.hookUpdatedInput === true ||
+        !isReadOnlyTool(toolCall.name, toolCall.input)) {
+      throw new UnknownToolResult('Prior tool result unknown; automatic replay prohibited.');
     }
-    if (hit && hit.status !== 'succeeded' && ((hit.input as Prisma.JsonObject | null)?.hookUpdatedInput === true || !isReadOnlyTool(toolCall.name, toolCall.input))) throw new UnknownToolResult('Prior tool result unknown; automatic replay prohibited.');
-    return hit?.status === 'succeeded' ? { id: hit.id } : null;
+    return null;
   }
 
-  private inputKey(input: Prisma.JsonValue | null): string | undefined {
-    if (
-      input &&
-      typeof input === 'object' &&
-      !Array.isArray(input) &&
-      'idempotencyKey' in input &&
-      typeof (input as Record<string, unknown>).idempotencyKey === 'string'
-    ) {
-      return (input as { idempotencyKey: string }).idempotencyKey;
-    }
-    return undefined;
-  }
-
-  /**
-   * 审批门（Phase 4.5）：需要审批的工具首次到达时创建审批步骤 + RunApproval(pending)，
-   * Run → waiting_for_approval；已有审批记录则按状态决定是否可执行（approved 续跑）。
-   * 崩溃续跑（消息回队列重试）时已有 pending 记录 → 不再重复创建。
-   */
   private validateApproval(
     approval: { runId: string | null; userId: string | null; toolCallId: string | null; expiresAt: Date | null },
     runId: string, userId: string, toolCall: ToolCall,

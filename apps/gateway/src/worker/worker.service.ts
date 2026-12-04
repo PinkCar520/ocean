@@ -1,3 +1,5 @@
+import { markInterruptedPreparedTool } from './core-lifecycle';
+import { lockStaleRunForRecovery } from './run-ownership';
 import { SubagentRunsService } from '../run/subagent-runs.service';
 import {
   Inject,
@@ -131,9 +133,9 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
     const heartbeat = setInterval(
       () =>
         void this.outbox
-          .renewLease(job.id, this.workerId, leaseMs)
+          .renewLease(job.id, this.workerId, leaseMs, job.attempts)
           .catch(() => undefined),
-      Math.max(1_000, Math.floor(leaseMs / 3)),
+      Math.max(100, Math.floor(leaseMs / 3)),
     );
 
     try {
@@ -202,6 +204,8 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   private async recoverStaleRuns(): Promise<void> {
     const staleMs = this.intEnv('WORKER_STALE_MS', 300_000);
     const cutoff = new Date(Date.now() - staleMs);
+    const leaseMs = Number(process.env.WORKER_LEASE_MS ?? 30_000);
+    if (!Number.isSafeInteger(leaseMs) || leaseMs < 1000) throw new Error('Invalid WORKER_LEASE_MS');
 
     const staleRuns = await this.prisma.agentRun.findMany({
       where: { status: 'running', updatedAt: { lt: cutoff } },
@@ -214,7 +218,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
     );
     for (const run of staleRuns) {
       try {
-        await this.recoverRun(run);
+        await this.recoverRun(run, cutoff, leaseMs);
       } catch (error) {
         this.logger.error(
           `Failed to recover run ${run.id}: ${this.describe(error)}`,
@@ -223,13 +227,9 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async recoverRun(run: { id: string; userId: string }): Promise<void> {
+  private async recoverRun(run: { id: string; userId: string }, cutoff: Date, leaseMs: number): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
-      const current = await tx.agentRun.findUnique({
-        where: { id: run.id },
-        select: { status: true },
-      });
-      if (!current || current.status !== 'running') return; // 已被其他进程处理
+      if (!await lockStaleRunForRecovery(tx, run, cutoff, leaseMs)) return;
 
       // A crashed worker may have committed an external side effect without
       // persisting its result. Re-running the model here would incorrectly
@@ -240,6 +240,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
       });
       if (unresolvedTool) {
         const message = 'Tool result unknown after worker interruption; automatic replay prohibited.';
+        await markInterruptedPreparedTool(tx, run.id, unresolvedTool.input);
         await tx.runStep.update({
           where: { id: unresolvedTool.id },
           data: { status: 'unknown', error: message, completedAt: new Date() },

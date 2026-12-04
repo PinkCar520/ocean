@@ -92,7 +92,10 @@ function createExecutor(
     },
     runStep: {
       findFirst: jest.fn().mockResolvedValue(options.idempotentStep ?? null),
-      findMany: jest.fn().mockResolvedValue(options.succeededSteps ?? []),
+      findMany: jest.fn(async ({ where }: any) => [
+        ...(where?.OR && options.idempotentStep ? [options.idempotentStep] : []),
+        ...(options.succeededSteps ?? []),
+      ]),
     },
     runApproval: {
       findFirst: jest.fn(async ({ where }: any) => {
@@ -141,7 +144,16 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
   it('does not execute when another worker owns the Run execution token', async () => {
     const { executor, toolExecute, tx } = createExecutor();
     tx.$queryRaw.mockResolvedValueOnce([]);
-    expect(await executor.execute(toolJob({ name: 'approval.tool' }))).toMatchObject({ status: 'succeeded' });
+    expect(await executor.execute(toolJob({ name: 'approval.tool' }))).toMatchObject({ status: 'failed', retryable: true });
+    expect(toolExecute).not.toHaveBeenCalled();
+  });
+
+  it('acknowledges a stale tool message for an already terminal Run', async () => {
+    const { executor, toolExecute, tx } = createExecutor({
+      run: { id: 'run_1', userId: 'user_1', status: 'cancelled' },
+    });
+    tx.$queryRaw.mockResolvedValueOnce([]);
+    expect(await executor.execute(toolJob())).toMatchObject({ status: 'succeeded' });
     expect(toolExecute).not.toHaveBeenCalled();
   });
 
@@ -267,7 +279,7 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
       tool_use_id: 'tc_1',
       run_id: 'run_1',
       user_id: 'user_1',
-    }), { spaceId: undefined });
+    }), { spaceId: undefined, signal: expect.any(AbortSignal) });
   });
 
   it('runs PostToolUse after execution and fails closed when it blocks', async () => {

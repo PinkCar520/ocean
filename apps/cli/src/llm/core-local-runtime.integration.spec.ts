@@ -94,6 +94,69 @@ describe('CLI Core interrupted-run recovery', () => {
   expect((await runOceanCoreLocal({ ...options, prompt: 'a new question' })).snapshot.runId).not.toBe(runId);
  });
 
+ it.each([
+  { bytes: 64 * 1024, retainInput: true },
+  { bytes: 64 * 1024 + 1, retainInput: false },
+ ])('recovers a $bytes byte UTF-8 tool receipt through a fresh CLI runtime without dispatch', async ({ bytes, retainInput }) => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-utf8-recovery-')); roots.push(root);
+  const sessionDirectory = join(root, 'sessions');
+  const runtimeDirectory = join(root, 'events');
+  const sessions = new SessionStore(sessionDirectory);
+  const session = await sessions.create(root);
+  const toolCallId = 'large-receipt';
+  const overhead = Buffer.byteLength(JSON.stringify({ message: '' }));
+  const available = bytes - overhead;
+  const input = { message: '界'.repeat(Math.floor(available / 3)) + 'a'.repeat(available % 3) };
+  expect(Buffer.byteLength(JSON.stringify(input))).toBe(bytes);
+  const output = { saved: bytes };
+  next.mockResolvedValueOnce({
+   kind: 'tools', calls: [{ id: toolCallId, name: 'echo', input }],
+  }).mockResolvedValueOnce({ kind: 'complete', text: 'recovered' });
+  const execute = vi.fn(async () => output);
+  const append = vi.spyOn(sessions, 'appendMessages').mockRejectedValueOnce(new Error('transcript unavailable'));
+  const options = {
+   sessionStore: sessions, sessionId: session.id, prompt: 'save exactly once',
+   workspace: root, runtimeDirectory, model: {} as any, systemPrompt: 'test',
+   tools: { echo: { inputSchema: z.object({ message: z.string() }), execute } },
+   authorization: { evaluate: async () => 'allow' as const },
+   completion: { verify: async () => ['host validated'] },
+  };
+  await expect(runOceanCoreLocal(options)).rejects.toThrow('transcript unavailable');
+  append.mockRestore();
+  expect(execute).toHaveBeenCalledOnce();
+  const freshSessions = new SessionStore(sessionDirectory);
+  const saved = await freshSessions.loadPersisted(session.id, root);
+  const runId = saved.coreTurn!.runId;
+  expect(saved.messages.map(message => message.role)).toEqual(['user']);
+  const journalNames = (await readdir(sessionDirectory)).filter(name => name.startsWith('journal-'));
+  expect(journalNames).toHaveLength(1);
+  const journal = JSON.parse(await readFile(join(sessionDirectory, journalNames[0]), 'utf8'));
+  expect(journal.state).toBe('succeeded');
+  if (retainInput) expect(journal.input).toEqual(input);
+  else expect(journal).not.toHaveProperty('input');
+
+  const duplicate = vi.fn(async () => ({ unexpected: true }));
+  const repeat = freshSessions.executeToolCall(session.id, root, toolCallId, 'echo', input, duplicate);
+  if (retainInput) await expect(repeat).resolves.toEqual(output);
+  else await expect(repeat).rejects.toThrow('automatic replay is prohibited');
+  expect(duplicate).not.toHaveBeenCalled();
+
+  const snapshot = (await runOceanCoreLocal({
+   ...options, sessionStore: freshSessions, prompt: '',
+  })).snapshot;
+  expect(snapshot).toMatchObject({ state: 'completed', runId });
+  expect(execute).toHaveBeenCalledOnce();
+  expect(next).toHaveBeenCalledTimes(2);
+  const persisted = await freshSessions.loadPersisted(session.id, root);
+  expect(persisted.messages.map(message => message.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
+  expect(persisted.messages[1].content).toEqual([
+   { type: 'tool-call', toolCallId, toolName: 'echo', input },
+  ]);
+  expect(persisted.messages[2].content).toEqual([
+   { type: 'tool-result', toolCallId, toolName: 'echo', output: { type: 'json', value: output } },
+  ]);
+ });
+
  it('admits only one live process owner for a session turn', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-local-turn-owner-')); roots.push(root);
   const sessions = new SessionStore(root);

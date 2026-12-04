@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 
 import { RunService } from './run.service';
 
@@ -183,6 +183,7 @@ describe('RunService', () => {
       .fn()
       .mockResolvedValue({ id: 'work', type: 'work' }),
   };
+  const metrics = { inc: jest.fn() };
   const service = new RunService(
     prisma as never,
     outbox as never,
@@ -193,7 +194,7 @@ describe('RunService', () => {
         .mockResolvedValue({ id: 'art_1', runId: 'run_1', name: 'out.txt' }),
       load: jest.fn(),
     } as never,
-    { inc: jest.fn() } as never,
+    metrics as never,
   );
 
   beforeEach(() => {
@@ -247,6 +248,18 @@ describe('RunService', () => {
       data: expect.objectContaining({ status: 'succeeded', output: response }),
     }));
     expect(outbox.enqueueRunRequested).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts a committed Run once, never its idempotent reread or rolled-back enqueue', async () => {
+    metrics.inc.mockClear();
+    const payload = { space: { id: 'space_1', type: 'work' as const }, input: 'Metric fixture', idempotencyKey: 'run-count-fixture' };
+    const first = await service.create('user_1', payload);
+    const duplicate = await service.create('user_1', payload);
+    expect(duplicate.run.id).toBe(first.run.id);
+    expect(metrics.inc.mock.calls).toEqual([['run.created', { spaceId: 'work' }]]);
+    outbox.enqueueRunRequested.mockRejectedValueOnce(new Error('outbox transaction failed'));
+    await expect(service.create('user_1', { ...payload, idempotencyKey: 'run-count-abort' })).rejects.toThrow('outbox transaction failed');
+    expect(metrics.inc).toHaveBeenCalledTimes(1);
   });
 
   it('persists a queued run and its first validated event', async () => {
@@ -666,6 +679,7 @@ describe('RunService retry/resume (Phase 3 尾项：resume/retry 产品 API)', (
     outboxEvent: { findFirst: jest.fn().mockResolvedValue(null) },
     runApproval: { findUnique: jest.fn(), update: jest.fn() },
     runStep: { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn(), update: jest.fn() },
+    runtimeCoreEvent: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(async (operation: (t: any) => unknown) =>
       operation(prisma),
     ),
@@ -710,6 +724,7 @@ describe('RunService retry/resume (Phase 3 尾项：resume/retry 产品 API)', (
     });
     events.set(id, [
       {
+        sequence: 0,
         payload: {
           id: `ev_${id}`,
           runId: id,
@@ -740,6 +755,17 @@ describe('RunService retry/resume (Phase 3 尾项：resume/retry 产品 API)', (
     const lastEvent = events.get(id)!.at(-1)!;
     expect(lastEvent.type).toBe('run.status_changed');
     expect(lastEvent.payload.status).toBe('queued');
+  });
+
+  it('rejects retry before delivery when a tool outcome is unknown', async () => {
+    const id = seedRun('cancelled');
+    prisma.runStep.findFirst.mockResolvedValueOnce({ id: 'unresolved-step' });
+    await expect(service.retry(id, 'user_1')).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.runStep.findFirst).toHaveBeenCalledWith({
+      where: { runId: id, kind: 'tool_call', status: 'unknown' }, select: { id: true },
+    });
+    expect(runEvent.create).not.toHaveBeenCalled();
+    expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
   });
 
   it('retry 幂等：存在 pending run.requested 时不重复投递', async () => {

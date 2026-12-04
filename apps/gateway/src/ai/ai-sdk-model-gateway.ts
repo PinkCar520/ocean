@@ -1,12 +1,13 @@
 import { createToolAliases } from './tool-aliases';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { asSchema, streamText, type FlexibleSchema } from 'ai';
+import { APICallError, asSchema, streamText, type FlexibleSchema } from 'ai';
 import { countTextTokens } from '@ocean/core';
 import {
   createChatModel,
   createChatProviderOptions,
 } from './model.factory';
+import { ModelRequestRejectedError } from './model-gateway';
 import type {
   ModelGateway,
   ModelGenerateRequest,
@@ -87,7 +88,17 @@ export class AiSdkModelGateway implements ModelGateway {
     });
 
     const sdkMessages = mappedMessages.map(toUiMessage);
+    let rejection: ModelRequestRejectedError | undefined;
     const options: Record<string, unknown> = {
+      onError: ({ error }: { error: unknown }) => {
+        // The SDK reports the typed HTTP response here; its text stream may
+        // only throw a generic NoOutputGeneratedError to the caller.
+        if (APICallError.isInstance(error) && error.statusCode === 400 && error.isRetryable === false) {
+          rejection ??= new ModelRequestRejectedError(error);
+        } else {
+          console.error(error);
+        }
+      },
       model: createChatModel(this.config, modelId),
       abortSignal: req.signal,
       maxOutputTokens: req.maxOutputTokens,
@@ -118,6 +129,7 @@ export class AiSdkModelGateway implements ModelGateway {
         if (onDelta) await onDelta(delta);
       }
     } catch (error) {
+      if (rejection) throw rejection;
       if (providerOptions?.deepseek) throw error;
       let reasoning = '';
       try {
@@ -132,6 +144,8 @@ export class AiSdkModelGateway implements ModelGateway {
         throw error;
       }
     }
+
+    if (rejection) throw rejection;
 
     let toolCalls: ModelToolCall[] = [];
     try {

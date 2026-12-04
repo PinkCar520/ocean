@@ -1,0 +1,120 @@
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { expect, it } from 'vitest';
+
+const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
+const tsx = createRequire(import.meta.url).resolve('tsx');
+const run = promisify(execFile);
+const summary = { goal: 'Retain the closed first step', constraints: [], fileChanges: [],
+  failedTests: [], completedTools: ['read-0'], pendingWork: [] };
+
+it('compacts closed steps in a single default Core turn and reuses the saved summary in a fresh process', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-core-compaction-'));
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  const calls: Array<{ role: string; content: string; tool_call_id?: string }[]> = [];
+  const summaries: string[] = [];
+  let modelSteps = 0;
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
+        res.writeHead(404).end();
+        return;
+      }
+      let body = '';
+      for await (const part of req) body += part;
+      const { messages, model, stream } = JSON.parse(body);
+      const base = { id: 'compaction-fixture', model, created: 1 };
+      if (messages[0]?.content?.startsWith('Summarize conversation data')) {
+        summaries.push(messages[1].content);
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+          ...base, object: 'chat.completion',
+          choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(summary) } }],
+        }));
+        return;
+      }
+      calls.push(messages);
+      const step = modelSteps++;
+      const tool = step < 3;
+      const delta = tool ? {
+        role: 'assistant', content: `transcript step ${step}: ` + ' detail'.repeat(8100),
+        tool_calls: [{ index: 0, id: `read-${step}`, type: 'function',
+          function: { name: 'file_read', arguments: JSON.stringify({ path: 'fixture.txt' }) } }],
+      } : { role: 'assistant', content: 'DONE' };
+      if (!stream) throw new Error('Default CLI should use a streaming model request');
+      const chunk = (delta: object, finish_reason: string | null) =>
+        `data: ${JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+        .end(chunk(delta, null) + chunk({}, tool ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
+    } catch {
+      res.destroy();
+    }
+  });
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected local fixture');
+    await mkdir(workspace);
+    await mkdir(home);
+    await writeFile(join(workspace, 'fixture.txt'), 'fixture');
+    const args = ['--import', tsx, cli, '-p', '--output-format', 'json', '--workspace', workspace,
+      '--user', 'compaction-test', '--model', 'compaction-fixture', '--tools', 'file_read', '--setting-sources', ''];
+    const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
+      OCEAN_API_KEY: 'fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
+      DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture',
+      LOCAL_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LOCAL_MODEL: 'compaction-fixture' };
+    const execute = async (...extra: string[]) => {
+      const processResult = run(process.execPath, [...args, ...extra], { cwd: workspace, env, timeout: 14000 });
+      processResult.child.stdin?.end();
+      return JSON.parse((await processResult).stdout);
+    };
+    const first = await execute('read the fixture in three stages');
+    expect(first).toMatchObject({ status: 'succeeded', sessionId: expect.any(String) });
+    const sessionPath = join(home, '.ocean', 'sessions', `${first.sessionId}.json`);
+    const saved = JSON.parse(await readFile(sessionPath, 'utf8'));
+    expect(saved.compaction).toMatchObject({ covered: 3, summary: JSON.stringify(summary) });
+    expect(saved.messages.map((m: { role: string }) => m.role))
+      .toEqual(['user', 'assistant', 'tool', 'assistant', 'tool', 'assistant', 'tool', 'assistant']);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toContain('read-0');
+    expect(calls[3].filter(m => m.role === 'tool').map(m => m.tool_call_id)).toEqual(['read-1', 'read-2']);
+
+    // Simulate persisted, bounded metadata written by the existing task plan
+    // and worktree helpers. The CLI must load it in the new process.
+    await writeFile(sessionPath, JSON.stringify({
+      ...saved,
+      plan: { revision: 1, mode: 'plan', tasks: [{ id: '1', subject: 'Persisted plan fixture', status: 'todo' }] },
+      worktree: { path: workspace, branch: 'persisted-branch-fixture' },
+      subagent: { parentSessionId: 'fixture-parent', toolCallId: 'fixture-child', agent: 'reader', inputDigest: 'fixture', status: 'unknown' },
+    }), { mode: 0o600 });
+    const resumed = await execute('--resume', first.sessionId, 'continue from saved context');
+    expect(resumed).toMatchObject({ status: 'succeeded', sessionId: first.sessionId, text: 'DONE' });
+    expect(calls).toHaveLength(5);
+    expect(summaries).toHaveLength(1);
+    expect(calls[4].some(m => m.content?.includes('Retain the closed first step'))).toBe(true);
+    expect(calls[4].filter(m => m.role === 'tool').map(m => m.tool_call_id)).toEqual(['read-1', 'read-2']);
+    const state = calls[4].filter(m => m.role !== 'system').map(m => JSON.stringify(m.content)).join(' ');
+    expect(state).toContain('Persisted plan fixture');
+    expect(state).toContain('persisted-branch-fixture');
+    expect(state).toContain('fixture-child');
+    expect(state).toContain('unknown');
+    expect(calls[4].filter(m => m.role === 'system').map(m => JSON.stringify(m.content)).join(' ')).not.toContain('Persisted plan fixture');
+    const savedAgain = JSON.parse(await readFile(sessionPath, 'utf8'));
+    expect(savedAgain.compaction).toEqual(saved.compaction);
+    expect(JSON.stringify(savedAgain.messages)).not.toContain('Persisted plan fixture');
+    expect(savedAgain.subagent.status).toBe('unknown');
+
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 35000);

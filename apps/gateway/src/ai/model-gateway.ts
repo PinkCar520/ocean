@@ -1,4 +1,12 @@
 import type { ReasoningEffort } from '@ocean/contracts';
+
+/** The provider rejected this request; retrying the same payload cannot help. */
+export class ModelRequestRejectedError extends Error {
+  constructor(cause?: unknown) {
+    super('Model provider rejected the request (HTTP 400).', { cause });
+    this.name = 'ModelRequestRejectedError';
+  }
+}
 /**
  * ModelGateway 抽象与注入 token（与实现分离，避免测试链路引入 ai-sdk ESM 依赖）。
  *

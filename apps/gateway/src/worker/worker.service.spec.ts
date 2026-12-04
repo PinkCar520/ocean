@@ -46,6 +46,7 @@ function createWorker(
   };
 
   const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([{ executionToken: null, executionJobId: null, executionAttempt: null }]),
     agentRun: {
       findUnique: jest.fn().mockResolvedValue({
         id: 'run_1',
@@ -126,6 +127,28 @@ describe('WorkerService', () => {
     worker.stop();
     expect(reconciler.reconcile).toHaveBeenCalledWith('lost-result');
     expect(runner.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('renews the exact attempt before even the shortest supported lease expires', async () => {
+    const old = process.env.WORKER_LEASE_MS;
+    process.env.WORKER_LEASE_MS = '1000';
+    jest.useFakeTimers();
+    let done!: (value: unknown) => void;
+    const held = new Promise<unknown>(resolve => { done = resolve; });
+    const { worker, outbox } = createWorker({ executeResult: held });
+    try {
+      worker.start();
+      await jest.advanceTimersByTimeAsync(500);
+      expect(outbox.renewLease).toHaveBeenCalledTimes(1);
+      expect(outbox.renewLease).toHaveBeenCalledWith(job.id, expect.any(String), 1000, job.attempts);
+    } finally {
+      worker.stop();
+      done({ jobId: job.id, runId: job.payload.runId, status: 'succeeded' });
+      await jest.advanceTimersByTimeAsync(0);
+      jest.useRealTimers();
+      if (old === undefined) delete process.env.WORKER_LEASE_MS;
+      else process.env.WORKER_LEASE_MS = old;
+    }
   });
 
   it('claims, executes and acknowledges a run job', async () => {
@@ -273,15 +296,40 @@ describe('WorkerService', () => {
     expect(prisma.agentRun.findMany).toHaveBeenCalled();
   });
 
+  it('does not mutate a stale candidate with a live execution lease', async () => {
+    const { worker, tx } = createWorker({ staleRuns: [{ id: 'run_1', userId: 'user_1' }] });
+    tx.$queryRaw
+      .mockResolvedValueOnce([{ executionToken: 'active-owner', executionJobId: 'delivery', executionAttempt: 1 }])
+      .mockResolvedValueOnce([{ id: 'delivery' }])
+      .mockResolvedValueOnce([{ id: 'delivery' }]);
+
+    await (worker as never as { recoverStaleRuns(): Promise<void> }).recoverStaleRuns();
+
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(tx.runStep.findFirst).not.toHaveBeenCalled();
+    expect(tx.agentRun.update).not.toHaveBeenCalled();
+    expect(tx.outboxEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('does not recover with a lease setting rejected by the execution owner', async () => {
+    const old = process.env.WORKER_LEASE_MS;
+    process.env.WORKER_LEASE_MS = '250';
+    try {
+      const { worker, prisma } = createWorker({ staleRuns: [{ id: 'run_1', userId: 'user_1' }] });
+      await expect((worker as never as { recoverStaleRuns(): Promise<void> }).recoverStaleRuns())
+        .rejects.toThrow('Invalid WORKER_LEASE_MS');
+      expect(prisma.agentRun.findMany).not.toHaveBeenCalled();
+    } finally {
+      if (old === undefined) delete process.env.WORKER_LEASE_MS;
+      else process.env.WORKER_LEASE_MS = old;
+    }
+  });
+
   it('does not touch runs that are no longer in running state', async () => {
     const { worker, tx } = createWorker({
       staleRuns: [{ id: 'run_1', userId: 'user_1' }],
     });
-    tx.agentRun.findUnique.mockResolvedValue({
-      id: 'run_1',
-      userId: 'user_1',
-      status: 'succeeded',
-    });
+    tx.$queryRaw.mockResolvedValue([]);
 
     await (
       worker as never as { recoverStaleRuns(): Promise<void> }

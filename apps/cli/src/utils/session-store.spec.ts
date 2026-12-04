@@ -229,6 +229,34 @@ it('recovers a persisted failed terminal tool result without replaying its side 
 });
 
 
+it('does not let a corrupt terminal receipt authorize Core recovery', async () => {
+ const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-terminal-receipt-'));
+ try {
+  const store = new SessionStore(root); const session = await store.create(root);
+  await store.save(session.id, root, [{ role: 'user', content: 'run tool' }] as any);
+  await store.executeToolCall(session.id, root, 'integrity', 'fixture', { text: 'valid' }, async () => ({ ok: true }));
+  const file = path.join(root, (await readdir(root)).find(name => name.startsWith('journal-'))!);
+  const receipt = JSON.parse(await readFile(file, 'utf8'));
+  expect(await store.readToolCallJournal(session.id, root, 'integrity')).toMatchObject({ state: 'succeeded', output: { ok: true } });
+  const { output, ...missingOutput } = receipt;
+  await writeFile(file, JSON.stringify(missingOutput));
+  await expect(store.readToolCallJournal(session.id, root, 'integrity')).rejects.toThrow('Invalid terminal tool journal');
+  await writeFile(file, JSON.stringify({ ...receipt, input: { text: 'changed' } }));
+  await expect(store.readToolCallJournal(session.id, root, 'integrity')).rejects.toThrow('Invalid terminal tool journal');
+  await writeFile(file, JSON.stringify({ ...receipt, state: 'unknown', output: undefined }));
+  await expect(store.readToolCallJournal(session.id, root, 'integrity')).resolves.toMatchObject({ state: 'unknown' });
+
+  const large = { text: '界'.repeat(23000) }; // above 64 KiB in UTF-8
+  await store.executeToolCall(session.id, root, 'digest-only', 'fixture', large, async () => ({ ok: 'large' }));
+  const secondFile = (await readdir(root)).find(name => name.startsWith('journal-') && path.join(root, name) !== file)!;
+  const digestOnly = JSON.parse(await readFile(path.join(root, secondFile), 'utf8'));
+  expect(digestOnly).not.toHaveProperty('input');
+  expect(await store.readToolCallJournal(session.id, root, 'digest-only')).toMatchObject({
+   inputDigest: digestOnly.inputDigest, state: 'succeeded', output: { ok: 'large' },
+  });
+ } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 it('reconstructs a reconciled failed journal after a lost tool result', async () => {
  const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-reconciled-failed-'));
  try {

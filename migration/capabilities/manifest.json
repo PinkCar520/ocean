@@ -23,7 +23,7 @@
     "unverified"
   ],
   "nextCapabilityId": "CAP-GATEWAY-E2E",
-  "updatedAt": "2026-12-02T10:30:00+08:00",
+  "updatedAt": "2026-12-04T16:15:27+08:00",
   "capabilities": [
     {
       "id": "CAP-PERMISSION-DECISION",
@@ -195,7 +195,7 @@
         "apps/gateway/src/worker/core-lifecycle.spec.ts",
         "apps/cli/src/utils/runtime-contract.pending-tools.spec.ts"
       ],
-      "testResult": "2026-11-16: isolated pgvector PG16 full acceptance passed: all 21 migrations applied; Gateway 44 suites / 289 tests, E2E 2 suites / 18 tests, CLI 28 files / 170 tests; zero skipped. CLI/Gateway typechecks, Prisma validate and diff check passed. Two independent Worker processes compete for the same non-idempotent tool; after the owner is SIGKILLed following a filesystem side effect, the survivor acquires the expired lease and marks the original step unknown without replaying the effect. 2026-11-21: Isolated PostgreSQL 14 with pgvector 0.8.2 applied all 32 migrations, including approval binding and tool idempotency. The three explicitly enabled PostgreSQL suites (ownership, tool idempotency, device RPC) passed all 7 tests. 2026-11-22: Ocean Core v2 PR #17 quality workflow 44938703238 passed (typecheck, unit, HTTP E2E, fault recovery, isolated PostgreSQL). Shared runtime adapters are additive; existing CLI/Gateway primary Agent Loops are not yet unified, so status remains partial. 2026-11-22 Core v2 PR #18 workflow 44943557057 passed TypeScript, CLI/Gateway unit, HTTP E2E, permission/fault regressions, real PostgreSQL Worker/provider acceptance, including shared Core events asserted in actual Worker. Overall remains partial: CLI Ink and complex Gateway parity, crash recovery reconciliation, skills/context still not fully verified. 2026-11-22 PR #18 workflow 44966651332 passed TypeScript, CLI/Gateway unit, HTTP E2E, permission/fault tests and isolated PostgreSQL Worker/provider acceptance. New migration backfills unambiguous historical idempotency keys, preserves ambiguous legacy collisions for fail-closed fallback, and Core replay rejects unproposed shadow claims. Still partial: provider-wide outcome reconciliation and end-to-end cross-host recovery parity are not proven.",
+      "testResult": "2026-11-16: isolated pgvector PG16 full acceptance passed: all 21 migrations applied; Gateway 44 suites / 289 tests, E2E 2 suites / 18 tests, CLI 28 files / 170 tests; zero skipped. CLI/Gateway typechecks, Prisma validate and diff check passed. Two independent Worker processes compete for the same non-idempotent tool; after the owner is SIGKILLed following a filesystem side effect, the survivor acquires the expired lease and marks the original step unknown without replaying the effect. 2026-11-21: Isolated PostgreSQL 14 with pgvector 0.8.2 applied all 32 migrations, including approval binding and tool idempotency. The three explicitly enabled PostgreSQL suites (ownership, tool idempotency, device RPC) passed all 7 tests. 2026-11-22: Ocean Core v2 PR #17 quality workflow 44938703238 passed (typecheck, unit, HTTP E2E, fault recovery, isolated PostgreSQL). Shared runtime adapters are additive; existing CLI/Gateway primary Agent Loops are not yet unified, so status remains partial. 2026-11-22 Core v2 PR #18 workflow 44943557057 passed TypeScript, CLI/Gateway unit, HTTP E2E, permission/fault regressions, real PostgreSQL Worker/provider acceptance, including shared Core events asserted in actual Worker. Overall remains partial: CLI Ink and complex Gateway parity, crash recovery reconciliation, skills/context still not fully verified. 2026-11-22 PR #18 workflow 44966651332 passed TypeScript, CLI/Gateway unit, HTTP E2E, permission/fault tests and isolated PostgreSQL Worker/provider acceptance. New migration backfills unambiguous historical idempotency keys, preserves ambiguous legacy collisions for fail-closed fallback, and Core replay rejects unproposed shadow claims. Still partial: provider-wide outcome reconciliation and end-to-end cross-host recovery parity are not proven. 2026-12-04: Core v2 PR #149 quality run 47294935306 (head ddf94f8; isolated PostgreSQL Worker/provider gate passed). An isolated PostgreSQL fixture runs the historical key backfill before normal Worker delivery. Unique flat and nested receipts reach the loopback model without redispatch. Competing or unresolved legacy receipts settle fail-closed without another tool execution or model request. This is not a full upgrade from a previous production image or live external-provider verification.",
       "gaps": [
         "Historical unambiguous RunStep idempotency keys are backfilled; colliding legacy keys remain NULL and require conservative JSON fallback.",
         "Shared Core v2 mainline cross-host acceptance is not yet comprehensive",
@@ -226,16 +226,18 @@
         "apps/cli/src/llm/core-local-runtime.ts",
         "apps/cli/src/llm/core-local-runtime.integration.spec.ts",
         "apps/cli/src/utils/core-runtime-recovery.ts",
-        "apps/cli/src/utils/runtime-event-store.ts"
+        "apps/cli/src/utils/runtime-event-store.ts",
+        "apps/gateway/test/worker.postgres.e2e-spec.ts"
       ],
       "contractTests": [
         "apps/cli/src/utils/tool-journal.spec.ts",
         "apps/cli/src/utils/session-store.spec.ts",
         "apps/cli/src/llm/core-local-runtime.integration.spec.ts",
         "apps/cli/src/utils/agent-execution-engine.spec.ts",
-        "apps/cli/src/utils/runtime-event-store.spec.ts"
+        "apps/cli/src/utils/runtime-event-store.spec.ts",
+        "apps/gateway/test/worker.postgres.e2e-spec.ts"
       ],
-      "testResult": "2026-11-16: CLI 28 files / 174 tests passed. New actual SIGKILL after fsynced effect refuses replay after restart. Journal retention is configurable with validated OCEAN_TOOL_JOURNAL_RETENTION_MS. Query-only reconciliation validates exact provider-result identity, preserves unknown responses and stores proven terminal results without executing a tool. Final targeted CLI binding/journal regression 17 tests passed. 2026-11-22: Ocean Core v2 PR #17 quality workflow 44938703238 passed (typecheck, unit, HTTP E2E, fault recovery, isolated PostgreSQL). Shared runtime adapters are additive; existing CLI/Gateway primary Agent Loops are not yet unified, so status remains partial. 2026-11-22 Core v2 PR #18 workflow 44943557057 passed TypeScript, CLI/Gateway unit, HTTP E2E, permission/fault regressions, real PostgreSQL Worker/provider acceptance, including shared Core events asserted in actual Worker. Overall remains partial: CLI Ink and complex Gateway parity, crash recovery reconciliation, skills/context still not fully verified. 2026-11-22 PR #18 workflow 44966651332 passed after CLI durable event-store no-follow descriptor reads and fault injection for crash after the first of two proposed tool effects. Rejected replay of unclaimed siblings prevents blind retries; no VM power-loss or external-provider reconciliation certification claimed. 2026-12-02: actual CLI SIGKILL and restart preserved Run identity; approved unknown tool outcome remained unknown after two recoveries with no repeat effect. A persisted receipt restored the tool transcript and resumed the same Run. Legacy discovery and concurrent ownership were tested.",
+      "testResult": "2026-11-16: CLI 28 files / 174 tests passed. New actual SIGKILL after fsynced effect refuses replay after restart. Journal retention is configurable with validated OCEAN_TOOL_JOURNAL_RETENTION_MS. Query-only reconciliation validates exact provider-result identity, preserves unknown responses and stores proven terminal results without executing a tool. Final targeted CLI binding/journal regression 17 tests passed. 2026-11-22: Ocean Core v2 PR #17 quality workflow 44938703238 passed (typecheck, unit, HTTP E2E, fault recovery, isolated PostgreSQL). Shared runtime adapters are additive; existing CLI/Gateway primary Agent Loops are not yet unified, so status remains partial. 2026-11-22 Core v2 PR #18 workflow 44943557057 passed TypeScript, CLI/Gateway unit, HTTP E2E, permission/fault regressions, real PostgreSQL Worker/provider acceptance, including shared Core events asserted in actual Worker. Overall remains partial: CLI Ink and complex Gateway parity, crash recovery reconciliation, skills/context still not fully verified. 2026-11-22 PR #18 workflow 44966651332 passed after CLI durable event-store no-follow descriptor reads and fault injection for crash after the first of two proposed tool effects. Rejected replay of unclaimed siblings prevents blind retries; no VM power-loss or external-provider reconciliation certification claimed. 2026-12-02: actual CLI SIGKILL and restart preserved Run identity; approved unknown tool outcome remained unknown after two recoveries with no repeat effect. A persisted receipt restored the tool transcript and resumed the same Run. Legacy discovery and concurrent ownership were tested. 2026-12-04: Core v2 PR #149 quality run 47294935306 (head ddf94f8; isolated PostgreSQL Worker/provider gate passed). Real Worker SIGKILL after a synthetic filesystem effect aligns the Host and Core records to unknown on restart, without replay. Query-only reconciliation of an injected receipt updates both records without a new effect or continuation. The same-Run retry endpoint rejects an explicit retry of a finalized failed Core stream without enqueueing new work. This is process-crash evidence only; no live external receipt or physical power-loss durability is proven.",
       "gaps": [
         "No builtin external-provider reconciliation adapter is supplied; callers must implement a trusted query-only adapter.",
         "Prepared/executing crash journals still require active-owner reconciliation; automatic reconciliation is limited to unknown records.",
@@ -324,14 +326,16 @@
         "apps/cli/src/llm/compaction.ts",
         "apps/cli/src/llm/compaction.spec.ts",
         "apps/cli/src/llm/chat.loop.spec.ts",
-        "apps/cli/src/llm/runtime.e2e.spec.ts"
+        "apps/cli/src/llm/runtime.e2e.spec.ts",
+        "apps/gateway/test/worker.postgres.e2e-spec.ts"
       ],
       "contractTests": [
         "apps/cli/src/llm/compaction.spec.ts",
         "apps/cli/src/llm/chat.loop.spec.ts",
-        "apps/cli/src/llm/runtime.e2e.spec.ts"
+        "apps/cli/src/llm/runtime.e2e.spec.ts",
+        "apps/gateway/test/worker.postgres.e2e-spec.ts"
       ],
-      "testResult": "2026-11-16: apps/cli vitest 28 files / 160 tests passed; tsc --noEmit passed. Mid-turn trigger, balanced tool-step boundary, durable snapshot, usage accounting and failure/cancellation paths are covered.",
+      "testResult": "2026-11-16: apps/cli vitest 28 files / 160 tests passed; tsc --noEmit passed. Mid-turn trigger, balanced tool-step boundary, durable snapshot, usage accounting and failure/cancellation paths are covered. 2026-12-04: Core v2 PR #149 quality run 47294935306 (head ddf94f8; isolated PostgreSQL Worker/provider gate passed). In a real Gateway Worker with isolated PostgreSQL and a loopback provider, three large same-turn tool results trigger compaction at a completed tool-round boundary. The terminal model request stays within the configured 8192-token estimate, keeps the current user input and latest tool result, and reuses one persisted summary after a transport drop. Raw tool receipts and the outbox deliveries remain intact.",
       "gaps": [],
       "scope": "Before each model step after the first, Ocean re-checks the context budget and compacts at a closed tool-call/tool-result boundary. The durable snapshot is computed over the reconstructed full transcript, so the next turn reuses it. Token estimation precision is tracked separately under CAP-CONTEXT-TOKEN-ACCOUNTING; no compaction boundary UI event is emitted."
     },

@@ -214,6 +214,7 @@ export function InkApp(props: InkAppProps) {
           sessionId, prompt: trimmed, workspace: props.workspace,
           model, tools: props.tools, skills: props.skills, systemPrompt,
           authorization, streaming: true, signal: abortController.signal,
+          delegation: { approvalHandler: props.approvalHandler },
           completion: {
             verify: async (_, text) => {
               if (!text.trim()) return [];
@@ -228,9 +229,10 @@ export function InkApp(props: InkAppProps) {
               ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
               : undefined,
           },
-          prepareContext: async request => compactContext([...request], {
-            model, systemPrompt, signal: abortController.signal,
-            scope: sessionId, previous: props.activeSession.session.compaction,
+          prepareContext: async (request, _signal, reservation) => compactContext([...request], {
+            boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
+            model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal: abortController.signal,
+            reservedMessages: reservation?.historicalData, scope: sessionId, previous: props.activeSession.session.compaction,
             usage: props.activeSession.session.usage,
             persist: async snapshot => {
               props.activeSession.session = await props.sessionStore.saveCompaction(sessionId, props.workspace, snapshot);

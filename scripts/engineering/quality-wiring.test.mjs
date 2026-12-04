@@ -82,7 +82,7 @@ test('product validation uses one reusable execution per relevant PR',()=>{
   assert.ok(block.includes('uses: ./.github/workflows/'+file+'.yml'));
  }
  assert.match(ci,/fetch-depth: 2/);
- assert.match(ci,/PR_BASE_SHA: \$\{\{ github.event.pull_request.base.sha \}\}/);
+ assert.match(ci,/PR_HEAD_SHA: \$\{\{ github.event.pull_request.head.sha \}\}/);
 });
 test('scope includes shared contracts, lockfiles, deleted or renamed paths and OLO',()=>{
  assert.deepEqual(affectedProducts(['docs/README.md']),{website:false,ios:false,browser:true});

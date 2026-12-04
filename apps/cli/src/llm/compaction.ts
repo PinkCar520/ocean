@@ -129,6 +129,8 @@ export async function compactContext(messages: ModelMessage[], options: {
   toolReserve?: number;
   scope?: string;
   onMetrics?: (metrics: CompactionMetrics) => void;
+  /** Request-only metadata; budget it without changing stored transcript boundaries. */
+  reservedMessages?: readonly ModelMessage[];
   previous?: Compaction;
   /** Provider usage for a prefix of `messages`, when no compacted snapshot is active. */
   usage?: TokenUsageSnapshot;
@@ -145,7 +147,7 @@ export async function compactContext(messages: ModelMessage[], options: {
   const valid = previous && Number.isSafeInteger(previous.covered) && previous.covered > 0 && typeof previous.summary === 'string' && previous.covered <= messages.length && previous.digest === historyDigest(messages.slice(0, previous.covered));
   const effective = valid ? [summaryMessage(previous.summary), ...messages.slice(previous.covered)] : messages;
   const budget = contextBudget(options);
-  const systemTokens = contextTokens([{ role: 'system', content: options.systemPrompt }]);
+  const systemTokens = contextTokens([{ role: 'system', content: options.systemPrompt }, ...(options.reservedMessages ?? [])]);
   // A persisted snapshot means the effective context no longer maps to the
   // provider usage prefix, so only trust usage for an uncompacted transcript.
   const currentTokens = options.usage

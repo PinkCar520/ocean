@@ -14,7 +14,6 @@ function buildRunPrompt(
   messages: any[],
   ctx: {
     userMessage?: string;
-    skillIds?: string[];
     search?: boolean;
     knowledge?: boolean;
   },
@@ -42,7 +41,6 @@ function buildRunPrompt(
     parts.push(`user: ${ctx.userMessage}`);
   }
   const flags: string[] = [];
-  if (ctx.skillIds?.length) flags.push(`skills: ${ctx.skillIds.join(',')}`);
   if (ctx.search) flags.push('search: on');
   if (ctx.knowledge) flags.push('knowledge: on');
   if (modelId) flags.push(`model: ${modelId}`);
@@ -101,6 +99,7 @@ export class ChatService {
   ): Promise<string> {
     signal?.throwIfAborted();
     const input = buildRunPrompt(messages, ctx, modelId);
+    const selectedSkillRefs = ctx.skillIds?.filter(ref => ref !== 'clear' && ref !== 'prompt');
     // Phase 6 6b：Run 归属当前 Space（由 controller 按会话归属/body 解析，默认 work）。
     // Run 链路以 DB 用户标识（dbId）为归属：membership/space 校验存的是 dbId，
     // 不能使用工号 workId（否则 User W1 has no access）。
@@ -110,7 +109,7 @@ export class ChatService {
       space: { id: spaceId, type: 'work' },
       input,
       priority: 'interactive',
-      metadata: { sessionId, modelId, ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
+      metadata: { sessionId, modelId, ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
     });
     const runId = snapshot.run.id;
     let after = snapshot.events.at(-1)?.sequence ?? -1;
@@ -279,60 +278,5 @@ export class ChatService {
       if (events.length === 0) await sleep(RUN_POLL_MS);
     }
     return output || 'Run timeout: check /api/runs for details';
-  }
-
-  /**
-   * 获取当前网关配置的模型列表 (供前端动态展示)
-   * ⚠️ 注意：前端应优先迁移到使用 SkillOrchestrator.getAvailableModels()
-   */
-  getAvailableModels() {
-    const models = [
-      {
-        id: this.configService.get('DEEPSEEK_MODEL'),
-        provider: 'deepseek',
-        icon: 'Sparkles',
-        color: 'text-blue-500',
-      },
-      {
-        id: this.configService.get('ANTHROPIC_MODEL'),
-        provider: 'anthropic',
-        icon: 'Brain',
-        color: 'text-purple-500',
-      },
-      {
-        id: this.configService.get('GEMINI_MODEL'),
-        provider: 'gemini',
-        icon: 'Globe',
-        color: 'text-orange-500',
-      },
-      {
-        id: this.configService.get('DASHSCOPE_MODEL'),
-        provider: 'dashscope',
-        icon: 'Cloud',
-        color: 'text-indigo-500',
-      },
-      {
-        id: this.configService.get('OPENAI_MODEL'),
-        provider: 'openai',
-        icon: 'Zap',
-        color: 'text-green-500',
-      },
-      {
-        id: this.configService.get('LOCAL_MODEL'),
-        provider: 'local',
-        icon: 'Terminal',
-        color: 'text-gray-500',
-      },
-    ];
-
-    return models
-      .filter((m) => m.id)
-      .map((m) => ({
-        id: m.id,
-        name: m.id,
-        provider: m.provider,
-        icon: m.icon,
-        color: m.color,
-      }));
   }
 }

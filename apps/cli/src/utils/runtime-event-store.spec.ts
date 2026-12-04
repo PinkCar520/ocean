@@ -37,6 +37,37 @@ describe('local host runtime event persistence', () => {
   }])).rejects.toThrow('Invalid runtime transition');
   expect(await store.read('run')).toEqual([created]);
  });
+ it('rejects an unrecognized persisted tool outcome through the real file reader', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-runtime-')); roots.push(root);
+  const store = new FileRuntimeEventStore(root);
+  const at = '2026-01-01T00:00:00.000Z';
+  const runId = 'validation';
+  const step = (from: string, to: string) => ({ type: 'run.transitioned', runId, at, from, to });
+  const { writeFile } = await import('node:fs/promises');
+  const { createHash } = await import('node:crypto');
+  const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+  const input = {};
+  const prefix = [{ type: 'run.created', runId, at }, step('created', 'preparing_context'),
+   step('preparing_context', 'calling_model'), step('calling_model', 'validating_tools'),
+   step('validating_tools', 'executing_tools'), { type: 'tool.prepared', runId, at,
+    invocation: { id: 'fixture', runId, toolName: 'echo', input, inputDigest: digest('{}'), host: 'local' } }];
+  const journal = join(root, `runtime-${digest(runId)}.json`);
+  const write = (outcome: string) => writeFile(journal, JSON.stringify([...prefix,
+   { type: 'tool.settled', runId, at, invocationId: 'fixture', outcome },
+  ]));
+  await write('unrecognized');
+  await expect(store.read(runId)).rejects.toThrow('Invalid tool settlement outcome');
+  await write('unknown');
+  await expect(store.read(runId)).resolves.toHaveLength(prefix.length + 1);
+  const knownUnknown = await store.read(runId);
+  await writeFile(journal, JSON.stringify([...knownUnknown,
+   { type: 'tool.unrecognized', runId, at, invocationId: 'fixture', outcome: 'succeeded' },
+  ]));
+  await expect(store.read(runId)).rejects.toThrow('Unknown runtime event type');
+  await writeFile(journal, JSON.stringify(knownUnknown.map((event, i) => i === 0 ? { ...event, schemaVersion: 2 } : event)));
+  await expect(store.read(runId)).rejects.toThrow('Unsupported runtime event schema');
+
+ });
  it('rejects a concurrent claim instead of racing the journal', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-runtime-')); roots.push(root);
   const store = new FileRuntimeEventStore(root);

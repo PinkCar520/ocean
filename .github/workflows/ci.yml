@@ -32,7 +32,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Validate engineering ledger and governance
         run: |
-          node --test scripts/engineering/governance.test.mjs scripts/engineering/quality-wiring.test.mjs
+          node --test scripts/engineering/governance.test.mjs scripts/engineering/quality-wiring.test.mjs scripts/engineering/pr-product-scope.test.mjs
           pnpm run audit:governance
       - name: Test engineering source intelligence
         run: pnpm run audit:test
@@ -109,8 +109,8 @@ jobs:
       - name: Detect affected products from the checked-out merge
         id: scope
         env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/engineering/product-scope.mjs
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/engineering/pr-product-scope.mjs
 
   website:
     needs: product-scope

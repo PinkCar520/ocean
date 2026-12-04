@@ -1,3 +1,5 @@
+import { claimRun, verifyRun } from '../src/worker/run-ownership';
+import { countTextTokens } from '@ocean/core';
 import { SkillController as RegistrySkillController } from '../src/skill-registry/skill.controller';
 import { SkillService } from '../src/skill-registry/skill.service';
 import { SkillImportService } from '../src/skill-registry/skill-import.service';
@@ -60,6 +62,7 @@ import { ToolExecutor } from '../src/worker/tool-executor';
 import { WorkerService } from '../src/worker/worker.service';
 import { ToolOutcomeReconciler, type ToolOutcomeQueryAdapter } from '../src/worker/tool-outcome-reconciler';
 import { ConfigService } from '@nestjs/config';
+import { ModelRegistry } from '../src/runtime/model.registry';
 import { AiSdkModelGateway } from '../src/ai/ai-sdk-model-gateway';
 import { startProviderContract } from './fixtures/provider-contract';
 import { SimModelGateway } from '../src/ai/sim-model-gateway';
@@ -73,7 +76,10 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  let pool: Pool;
  let db: PrismaClient;
  let worker: WorkerService;
+ let runRunner: RunRunner;
+ let runService: RunService;
  let schedules: RunScheduleService;
+ let metrics: MetricsService;
  let providerContract: Awaited<ReturnType<typeof startProviderContract>>;
  const providerModelId = 'ocean-provider-contract';
  let registry: ToolRegistry;
@@ -99,16 +105,15 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   oauth = new MCPOAuthService({ root: resolve(policyHome, 'oauth'), key: randomBytes(32).toString('base64'), servers: {
    fixture: { serverUrl: oauthBase + '/mcp', authorizationUrl: oauthBase + '/authorize', tokenUrl: oauthBase + '/token', clientId: 'ocean', redirectUri: 'http://127.0.0.1:4321/api/mcp-oauth/callback' },
   } });
-  const metrics = new MetricsService();
+  metrics = new MetricsService();
   const outbox = new OutboxService(db);
   mkdirSync(resolve(policyHome, 'workspace'), { recursive: true });
   registry = new ToolRegistry(undefined, undefined, undefined, new GatewayCheckpointService(db, { [spaceId]: resolve(policyHome, 'workspace') }));
   const artifacts = new ArtifactStore(db);
   const hookFile = resolve(policyHome, 'hooks.json');
   writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {} }), { mode: 0o600 });
-  const hooks = GatewayHooks.load(hookFile);
   const spaces = new SpaceService(db);
-  const service = new RunService(db, outbox, spaces, artifacts, metrics);
+  const service = runService = new RunService(db, outbox, spaces, artifacts, metrics);
   schedules = new RunScheduleService(db, spaces, service);
   const subagents = new SubagentRunsService(db, outbox);
   providerContract = await startProviderContract();
@@ -118,9 +123,10 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    LOCAL_BASE_URL: providerContract.baseURL,
    LOCAL_API_KEY: 'fixture',
   }));
+  const hooks = GatewayHooks.load(hookFile, provider);
   const sim = new SimModelGateway(0);
   const core = new GatewayCoreLifecycle();
-  worker = new WorkerService(new RunRunner(db, {
+  runRunner = new RunRunner(db, {
    generate: req => {
     if (req.modelId === providerModelId) return provider.generate(req);
     if (req.messages.some(message => message.role === 'user' && message.text === 'Gateway delegation fixture')) {
@@ -140,12 +146,17 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     }
     return sim.generate(req);
    },
-  }, outbox, registry, metrics, hooks, core),
+  }, outbox, registry, metrics, hooks, core);
+  worker = new WorkerService(runRunner,
    new ToolExecutor(db, registry, outbox, metrics, new AuditService(db), new PermissionService(policyHome), hooks, subagents, service, core), outbox, db, subagents);
+  const catalogConfig = new ConfigService();
+  const configuredModels: Record<string, string> = { LOCAL_MODEL: providerModelId, OPENAI_MODEL: 'catalog-fixture-model' };
+  jest.spyOn(catalogConfig, 'get').mockImplementation(key => configuredModels[String(key)]);
+  const modelRegistry = new ModelRegistry(catalogConfig);
   const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
    { provide: ChatService, useValue: new ChatService(new ConfigService({ CHAT_USE_RUN: 'true' }), service) },
    { provide: SpaceService, useValue: spaces },
-   { provide: SkillOrchestrator, useValue: {} },
+   { provide: SkillOrchestrator, useValue: { getAvailableModels: () => modelRegistry.getAvailableModels() } },
    { provide: SkillLoader, useValue: {} },
    { provide: RpcGateway, useValue: { isUserOnline: () => false } },
    { provide: 'PRISMA_CLIENT', useValue: db },
@@ -226,6 +237,14 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 15000);
 
+ it('returns the configured model catalog from the HTTP models route', async () => {
+  const response = await request(app.getHttpServer()).get('/api/chat/models').expect(200);
+  expect(response.body.models).toEqual([
+   { id: 'catalog-fixture-model', name: 'catalog-fixture-model', provider: 'openai', icon: 'Zap', color: 'text-green-500' },
+   { id: providerModelId, name: providerModelId, provider: 'local', icon: 'Terminal', color: 'text-gray-500' },
+  ]);
+ });
+
  it('rejects unauthenticated creation without persisting a Run', async () => {
   await request(app.getHttpServer()).post('/api/runs').send({ space: { id: spaceId, type: 'work' }, input: 'hello' }).expect(401);
   expect(await db.agentRun.count({ where: { userId } })).toBe(0);
@@ -258,7 +277,10 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const response = await request(app.getHttpServer()).post('/api/run-schedules').auth(auth(), { type: 'bearer' })
    .send({ spaceId, cron: '* * * * *', recurring: false, prompt: 'scheduled worker fixture' }).expect(201);
   const due = new Date(response.body.nextRunAt);
+  const createdCount = () => metrics.snapshot().find(p => p.key === 'run.created' && p.labels.spaceId === spaceId)?.value ?? 0;
+  const before = createdCount();
   await Promise.all([schedules.dispatchDue(due), schedules.dispatchDue(due)]);
+  expect(createdCount() - before).toBe(1);
   const schedule = await db.runSchedule.findUniqueOrThrow({ where: { id: response.body.id } });
   expect(schedule).toMatchObject({ active: false, nextRunAt: null });
   expect(typeof schedule.lastRunId).toBe('string');
@@ -305,6 +327,69 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(runtimeEvents.filter(event => event.type === 'run.transitioned').at(-1))
    .toMatchObject({ type: 'run.transitioned', to: 'completed' });
  }, 15000);
+ it('acknowledges a duplicate run delivery while one persisted tool is still pending', async () => {
+  const initialRequests = providerContract.requests.length;
+  const echo = registry.get('echo')!;
+  let executions = 0;
+  registry.register({ ...echo, requiresApproval: false, async execute(input) {
+   executions++;
+   return echo.execute(input);
+  } });
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Single pending tool redelivery fixture',
+     metadata: { modelId: providerModelId, nonInteractive: true } }).expect(201);
+   const runId = response.body.run.id;
+   const first = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, topic: 'run.requested' } });
+   // Drive the first leased production RunRunner directly so the Worker cannot
+   // consume the newly persisted tool delivery before its availability is held.
+   const lease = 'single-tool-fixture';
+   const outbox = new OutboxService(db);
+   const claimed = await outbox.claimRunRequests(lease, 100);
+   const firstJob = claimed.find(job => job.id === first.id);
+   await db.outboxEvent.updateMany({
+    where: { lockedBy: lease, id: { not: first.id } }, data: { lockedAt: null, lockedBy: null, attempts: { decrement: 1 } },
+   });
+   if (!firstJob) throw new Error('Fixture run delivery not claimed');
+   const started = await runRunner.execute(firstJob);
+   if (started.status !== 'succeeded') throw new Error('First model turn failed: ' + JSON.stringify(started));
+   expect(await outbox.markProcessed(first.id, lease)).toBe(true);
+   const tool = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, topic: 'tool.requested' } });
+   await db.outboxEvent.update({ where: { id: tool.id }, data: { availableAt: new Date('2099-01-01T00:00:00Z') } });
+   const duplicate = await db.outboxEvent.create({ data: {
+    topic: first.topic, aggregateType: first.aggregateType, aggregateId: runId,
+    payload: { version: 1, runId, userId }, priorityRank: first.priorityRank,
+   } });
+   worker.start();
+   const deadline = Date.now() + 6000;
+   while ((await db.outboxEvent.findUniqueOrThrow({ where: { id: duplicate.id } })).status !== 'processed') {
+    if (Date.now() > deadline) throw new Error('Duplicate run delivery not acknowledged');
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+   const state = await db.agentRun.findUniqueOrThrow({ where: { id: runId } });
+   const stages = await db.runStep.findMany({ where: { runId }, select: { kind: true, status: true, error: true } });
+   if (state.status !== 'queued') throw new Error(JSON.stringify({
+    status: state.status, stages, executions, modelRequests: providerContract.requests.length - initialRequests,
+    tool: await db.outboxEvent.findUniqueOrThrow({ where: { id: tool.id }, select: { status: true, attempts: true } }),
+   }));
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call' } })).toBe(1);
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
+   expect(providerContract.requests.slice(initialRequests)).toHaveLength(1);
+   expect(executions).toBe(0);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'tool.requested', status: 'pending' } })).toBe(1);
+   await db.outboxEvent.update({ where: { id: tool.id }, data: { availableAt: new Date(0) } });
+   await waitFor(runId, 'succeeded');
+   expect(executions).toBe(1);
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(1);
+   expect(await db.auditLog.count({ where: { runId, action: 'tool.execute' } })).toBe(1);
+   expect(providerContract.requests.slice(initialRequests).map(req => req.messages.filter(m => m.role === 'tool').length))
+    .toEqual([0, 1]);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   providerContract.requests.splice(initialRequests);
+  }
+ }, 20000);
  it('completes three provider tool rounds through HTTP, persisted Worker and final model response', async () => {
   const initialRequests = providerContract.requests.length;
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
@@ -322,6 +407,159 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(requests.map(req => req.messages.filter(msg => msg.role === 'tool').length)).toEqual([0, 1, 2, 3]);
   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'tool.requested', status: 'processed' } })).toBe(3);
  }, 20000);
+ it('keeps a long current turn within the Worker budget without changing durable tool receipts', async () => {
+  const initialRequests = providerContract.requests.length;
+  const echo = registry.get('echo')!;
+  const limit = 8192;
+  const previousLimit = process.env.WORKER_CHAT_CONTEXT_TOKENS;
+  const output = { text: 'Large result for the compaction diagnostic. '.repeat(420) };
+  expect(countTextTokens(JSON.stringify(output))).toBeLessThan(limit / 2);
+  let calls = 0;
+  registry.register({ ...echo, requiresApproval: false, async execute() {
+   calls += 1;
+   return output;
+  } });
+  process.env.WORKER_CHAT_CONTEXT_TOKENS = String(limit);
+  try {
+   const session = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Current context fixture' } });
+   const input = 'OCEAN_COMPACT_TASK: summarize three oversized synthetic echo results';
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input,
+     metadata: { modelId: providerModelId, nonInteractive: true, sessionId: session.id, chatHistory: [] } }).expect(201);
+   const runId = response.body.run.id;
+   expect((await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).metadata)
+    .toMatchObject({ sessionId: session.id, chatHistory: [] });
+   worker.start();
+   await waitFor(runId, 'succeeded');
+   const steps = await db.runStep.findMany({ where: { runId, kind: 'tool_call' }, orderBy: { seq: 'asc' } });
+   expect(calls).toBe(3);
+   expect(steps.map(step => step.output)).toEqual([output, output, output]);
+   const providerRequests = providerContract.requests.slice(initialRequests);
+   const last = providerRequests.at(-1)!;
+   expect(countTextTokens(JSON.stringify(last.messages))).toBeLessThanOrEqual(limit);
+   const summaries = providerRequests.filter(req => req.messages.some(message =>
+    message.role === 'user' && message.content?.startsWith('Summarize the completed tool rounds')));
+   expect(summaries).toHaveLength(1);
+   expect(countTextTokens(JSON.stringify(summaries[0].messages))).toBeLessThan(limit / 2 + 32);
+   const retried = providerContract.droppedCompactions.at(-1);
+   expect(retried?.messages).toEqual(last.messages);
+   expect(last.messages.some(message => message.role === 'user' && message.content?.includes(input))).toBe(true);
+   const toolResults = last.messages.filter(message => message.role === 'tool');
+   expect(toolResults.map(message => message.tool_call_id)).toContain('provider-echo-3');
+   expect(toolResults.length).toBeLessThan(3);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'tool.requested', status: 'processed' } })).toBe(3);
+   const { totals } = await runService.getSessionTokenUsage(session.id, userId, providerModelId, []);
+   expect(totals).toMatchObject({ inputTokens: 60, outputTokens: 25, measuredCalls: 5 });
+   const publicSteps = await request(app.getHttpServer()).get(`/api/runs/${runId}/steps`)
+    .auth(auth(), { type: 'bearer' }).expect(200);
+   expect(JSON.stringify(publicSteps.body)).not.toContain('toolContextCompaction');
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   if (previousLimit === undefined) delete process.env.WORKER_CHAT_CONTEXT_TOKENS;
+   else process.env.WORKER_CHAT_CONTEXT_TOKENS = previousLimit;
+  }
+ }, 45000);
+ it('carries an explicitly selected owned skill into the durable chat model request', async () => {
+  const marker = 'OCEAN_SELECTED_SKILL_FIXTURE_GUIDANCE';
+  const slug = `owned-probe-${randomUUID()}`;
+  const session = await db.session.create({ data: { userId, spaceId, channel: 'web', title: 'Skill fixture' } });
+  await db.skill.create({ data: { slug, name: '私有技能示例', userId, isPublic: false, content: marker, tags: [], triggerKws: [] } });
+  const before = providerContract.requests.length;
+  try {
+   worker.start();
+   await request(app.getHttpServer()).post('/api/chat').auth(auth(), { type: 'bearer' })
+    .send({ modelId: providerModelId, sessionId: session.id, messages: [
+     { role: 'user', parts: [{ type: 'skill', name: 'historical-unavailable-skill', provider: 'ocean' }, { type: 'text', text: 'Previous task' }] },
+     { role: 'user', parts: [{ type: 'skill', name: '私有技能示例', provider: 'ocean' }, { type: 'text', text: 'Summarize the selected fixture.' }] },
+    ], toolNames: [], stream: true }).timeout({ deadline: 10000 }).expect(200);
+   const providerRequests = providerContract.requests.slice(before);
+   expect(providerRequests).toHaveLength(1);
+   expect(JSON.stringify(providerRequests[0].messages)).toContain(marker);
+   expect((await db.session.findUniqueOrThrow({ where: { id: session.id } })).activeSkillId).toBe('私有技能示例');
+
+   await request(app.getHttpServer()).post('/api/chat').auth(auth(), { type: 'bearer' })
+    .send({ modelId: providerModelId, sessionId: session.id, skillIds: ['unavailable-current-selection'],
+     messages: [{ role: 'user', content: 'A distinct request' }], toolNames: [] })
+    .timeout({ deadline: 10000 }).expect(200);
+   expect(providerContract.requests.slice(before)).toHaveLength(1);
+   expect((await db.session.findUniqueOrThrow({ where: { id: session.id } })).activeSkillId).toBe('私有技能示例');
+  } finally {
+   worker.stop();
+   await db.skill.delete({ where: { slug } });
+  }
+ }, 15000);
+ it('enforces the selected skill policy in the Worker without granting approval', async () => {
+  const slug = `approval-skill-${randomUUID()}`;
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  await db.skill.create({ data: { slug, name: 'Approval fixture', userId, isPublic: false,
+   content: 'Additional review guidance', manifest: { 'allowed-tools': 'echo', 'requires-approval': 'echo' }, tags: [], triggerKws: [] } });
+  registry.register({ ...echo, requiresApproval: false, execute });
+  const before = providerContract.requests.length;
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Selected skill approval fixture',
+     metadata: { modelId: providerModelId, nonInteractive: true, selectedSkillRefs: [slug], toolNames: ['echo', 'counter.increment'] } }).expect(201);
+   const runId = response.body.run.id;
+   await db.skill.update({ where: { slug }, data: { content: 'Revised guidance not selected at Run creation' } });
+   worker.start();
+   await waitFor(runId, 'succeeded');
+   expect(execute).not.toHaveBeenCalled();
+   const requests = providerContract.requests.slice(before);
+   expect(requests[0].tools?.map(tool => tool.function.name)).toEqual(['echo']);
+   expect(requests.every(req => JSON.stringify(req.messages).includes('Additional review guidance'))).toBe(true);
+   expect(requests.every(req => !JSON.stringify(req.messages).includes('Revised guidance'))).toBe(true);
+   expect(requests.at(-1)?.messages.find(message => message.role === 'tool')?.content).toContain('requires approval');
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   await db.skill.delete({ where: { slug } });
+  }
+ }, 15000);
+ it('closes a pending session-history summary when its Run is cancelled', async () => {
+  const marker = 'Hold provider until interrupted: prior session summary';
+  const priorLimit = process.env.WORKER_CHAT_CONTEXT_TOKENS;
+  process.env.WORKER_CHAT_CONTEXT_TOKENS = '8192';
+  const before = providerContract.requests.length;
+  const matching = (req: typeof providerContract.requests[number]) =>
+   req.messages.some(message => message.role === 'user' && message.content?.includes(marker));
+  const until = async (condition: () => boolean, explanation: string, millis = 2500) => {
+   const deadline = Date.now() + millis;
+   while (!condition()) {
+    if (Date.now() >= deadline) throw new Error(explanation);
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+  };
+  try {
+   const session = await db.session.create({ data: { spaceId, userId, channel: 'web', title: 'History compaction fixture' } });
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Continue from the recent turn.',
+     metadata: { modelId: providerModelId, nonInteractive: true, toolNames: [], sessionId: session.id, chatHistory: [
+      { id: 'old-user', parentId: null, role: 'user', text: `${marker} ${'archived content '.repeat(3000)}` },
+      { id: 'old-reply', parentId: 'old-user', role: 'assistant', text: 'archived answer '.repeat(3000) },
+      { id: 'recent-user', parentId: 'old-reply', role: 'user', text: 'Recent topic' },
+      { id: 'recent-reply', parentId: 'recent-user', role: 'assistant', text: 'Recent answer' },
+     ] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await until(() => providerContract.requests.some(matching), 'The session summary request never opened');
+   expect(providerContract.requests.find(matching)?.messages[0].content).toMatch(/^Summarize the historical conversation/);
+   const step = await db.runStep.findFirstOrThrow({ where: { runId, kind: 'model_call', status: 'started' } });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await until(() => providerContract.interruptedRequests.some(matching), 'Cancelled session summary kept the provider stream open');
+   const run = await db.agentRun.findUniqueOrThrow({ where: { id: runId } });
+   expect(run.status).toBe('cancelled');
+   expect(run.metadata).not.toHaveProperty('chatCompaction');
+   expect(await db.runStep.findUnique({ where: { id: step.id } })).toMatchObject({ status: 'interrupted', output: null });
+   expect(providerContract.requests.slice(before)).toHaveLength(1);
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
+  } finally {
+   worker.stop();
+   if (priorLimit === undefined) delete process.env.WORKER_CHAT_CONTEXT_TOKENS;
+   else process.env.WORKER_CHAT_CONTEXT_TOKENS = priorLimit;
+  }
+ }, 22000);
  it('withholds the provider while a persisted tool delivery is still outstanding', async () => {
   const initialRequests = providerContract.requests.length;
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
@@ -363,6 +601,79 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await new Promise(resolve => setTimeout(resolve, 100));
   }
  }
+ it('durably retries a dropped provider continuation without re-executing its committed tool', async () => {
+  const echo = registry.get('echo')!;
+  const file = resolve(policyHome, 'provider-retry-effect');
+  const input = 'OCEAN_TRANSPORT_RETRY: continue after the first committed tool';
+  const slug = `retry-skill-${randomUUID()}`;
+  const originalGuidance = 'Original selected retry guidance';
+  const revisedGuidance = 'Revised guidance for a future Run only';
+  await db.skill.create({ data: { slug, name: 'Retry fixture', userId, isPublic: false,
+   content: originalGuidance, manifest: { 'allowed-tools': 'echo' }, tags: [], triggerKws: [] } });
+  let executions = 0;
+  registry.register({ ...echo, requiresApproval: false, async execute(args) {
+   executions++;
+   writeFileSync(file, (existsSync(file) ? readFileSync(file, 'utf8') : '') + String(args.text) + '\n');
+   await db.skill.update({ where: { slug }, data: {
+    content: revisedGuidance, manifest: { 'allowed-tools': 'counter.increment' },
+   } });
+   return echo.execute(args);
+  } });
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input,
+     metadata: { modelId: providerModelId, nonInteractive: true, selectedSkillRefs: [slug], toolNames: ['echo', 'counter.increment'] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await waitFor(runId, 'succeeded');
+   const tools = await db.runStep.findMany({ where: { runId, kind: 'tool_call' } });
+   expect(tools).toMatchObject([{ status: 'succeeded', output: { text: 'provider-round-trip' } }]);
+   expect(executions).toBe(1);
+   expect(readFileSync(file, 'utf8')).toBe('provider-round-trip\n');
+   expect(await db.auditLog.count({ where: { runId, action: 'tool.execute' } })).toBe(1);
+
+   const requests = providerContract.requests.filter(req => req.messages.some(m =>
+    m.role === 'user' && m.content?.includes(input)));
+   expect(requests).toHaveLength(3);
+   expect((await db.skill.findUniqueOrThrow({ where: { slug } })).content).toBe(revisedGuidance);
+   for (const req of requests) {
+    const messages = JSON.stringify(req.messages);
+    expect(messages).toContain(originalGuidance);
+    expect(messages).not.toContain(revisedGuidance);
+    expect(req.tools?.map(tool => tool.function.name)).toEqual(['echo']);
+   }
+   expect(providerContract.droppedContinuations).toEqual([requests[1]]);
+   const resultFrom = (req: typeof requests[number]) => req.messages.filter(m => m.role === 'tool');
+   expect(resultFrom(requests[0])).toEqual([]);
+   expect(resultFrom(requests[1])).toHaveLength(1);
+   expect(resultFrom(requests[2])).toEqual(resultFrom(requests[1]));
+
+   const models = await db.runStep.findMany({ where: { runId, kind: 'model_call' }, orderBy: { seq: 'asc' } });
+   expect(models.map(step => step.status)).toEqual(['succeeded', 'failed', 'succeeded']);
+   expect(models[1].error).toMatch(/model call failed:/);
+   expect(models[2].output).toMatchObject({ text: 'OCEAN_PROVIDER_OK' });
+   const retry = await db.outboxEvent.findFirstOrThrow({
+    where: { aggregateId: runId, topic: 'run.requested', attempts: 2 },
+   });
+   expect(retry.lastError).toMatch(/model call failed:/);
+   const deadline = Date.now() + 5000;
+   while ((await db.outboxEvent.findUniqueOrThrow({ where: { id: retry.id } })).status !== 'processed') {
+    if (Date.now() > deadline) throw new Error('Retried continuation was not acknowledged');
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+   const events = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(events.filter(event => event.type === 'tool.prepared').map(event => event.invocation.id))
+    .toEqual(['provider-echo']);
+   expect(events.filter(event => event.type === 'tool.settled').map(event => event.invocationId))
+    .toEqual(['provider-echo']);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   rmSync(file, { force: true });
+   await db.skill.delete({ where: { slug } });
+  }
+ }, 25000);
+
  it('requires a persisted session approval before tool execution and resumes via HTTP', async () => {
   const echo = registry.get('echo')!;
   registry.register({ ...echo, requiresApproval: true });
@@ -498,6 +809,61 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   await expect(store.append(runId, 1, [{ type: 'run.transitioned', runId, at, from: 'created', to: 'preparing_context' }])).rejects.toThrow('revision conflict');
  }, 15000);
 
+ it('rejects an unrecognized persisted tool outcome through the real PostgreSQL reader', async () => {
+  const at = '2026-01-01T00:00:00.000Z';
+  const row = await db.agentRun.create({ data: { userId, spaceId, spaceType: 'work', input: 'Journal validation', status: 'paused' } });
+  const runId = row.id;
+  const transition = (from: string, to: string) => ({ type: 'run.transitioned', runId, at, from, to });
+  const prefix = [{ type: 'run.created', runId, at }, transition('created', 'preparing_context'),
+   transition('preparing_context', 'calling_model'), transition('calling_model', 'validating_tools'),
+   transition('validating_tools', 'executing_tools'), { type: 'tool.prepared', runId, at,
+    invocation: { id: 'fixture', runId, toolName: 'echo', input: {},
+     inputDigest: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a', host: 'remote' } }];
+  const settlement = { type: 'tool.settled', runId, at, invocationId: 'fixture', outcome: 'unrecognized' };
+  await db.runtimeCoreEvent.createMany({ data: [...prefix, settlement].map((payload, index) => ({
+   runId, sequence: index + 1, payload,
+  })) });
+  const store = new PrismaRuntimeEventStore(db);
+  await expect(store.read(runId)).rejects.toThrow('Invalid tool settlement outcome');
+  await db.runtimeCoreEvent.updateMany({ where: { runId, sequence: prefix.length + 1 },
+   data: { payload: { ...settlement, outcome: 'unknown' } } });
+  await expect(store.read(runId)).resolves.toHaveLength(prefix.length + 1);
+  await db.runtimeCoreEvent.create({ data: { runId, sequence: prefix.length + 2, payload: {
+   type: 'tool.unrecognized', runId, at, invocationId: 'fixture', outcome: 'succeeded',
+  } } });
+  await expect(store.read(runId)).rejects.toThrow('Unknown runtime event type');
+  await db.runtimeCoreEvent.deleteMany({ where: { runId, sequence: prefix.length + 2 } });
+  await db.runtimeCoreEvent.updateMany({ where: { runId, sequence: 1 },
+   data: { payload: { ...prefix[0], schemaVersion: 2 } } });
+  await expect(store.read(runId)).rejects.toThrow('Unsupported runtime event schema');
+
+ });
+ it('round trips a valid prepared invocation when PostgreSQL normalizes object key order', async () => {
+  const row = await db.agentRun.create({ data: { userId, spaceId, spaceType: 'work', input: 'Fixture input order', status: 'paused' } });
+  const runId = row.id;
+  const { AgentRuntime } = await import('@ocean/core');
+  const store = new PrismaRuntimeEventStore(db);
+  const runtime = new AgentRuntime(store, { execute: async () => { throw new Error('No tools in this storage-only fixture'); } });
+  await runtime.create(runId);
+  for (const phase of ['preparing_context', 'calling_model', 'validating_tools', 'executing_tools'] as const)
+   await runtime.transition(runId, phase);
+  const input = { longerField: 'fixture', x: 1, nested: { descriptive: true, z: 2 } };
+  await runtime.prepareTool(runId, { runId, id: 'fixture', toolName: 'echo', host: 'remote', input,
+   inputDigest: (await import('node:crypto')).createHash('sha256').update(JSON.stringify(input)).digest('hex') });
+  const persisted = await runtime.snapshot(runId);
+  expect(persisted.pendingTools).toEqual({ fixture: 'prepared' });
+  const raw = await db.runtimeCoreEvent.findFirstOrThrow({ where: { runId }, orderBy: { sequence: 'desc' } });
+  const encoded = raw.payload as import('@prisma/client').Prisma.InputJsonObject;
+  expect(encoded.preparedInputJson).toBe(JSON.stringify(input));
+  await db.runtimeCoreEvent.update({ where: { id: raw.id }, data: { payload: {
+   ...encoded, preparedInputJson: JSON.stringify({ ...input, x: 42 }),
+  } } });
+  await expect(store.read(runId)).rejects.toThrow('Persisted tool input does not match its JSON encoding');
+  await db.runtimeCoreEvent.update({ where: { id: raw.id }, data: { payload: {
+   ...encoded, preparedInputJson: JSON.stringify({ x: 1, longerField: 'fixture', nested: input.nested }),
+  } } });
+  await expect(store.read(runId)).rejects.toThrow('Tool invocation digest mismatch');
+ });
  it('recovers a persisted stale running Run during Worker startup', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'recover abandoned execution' }).expect(201);
@@ -521,6 +887,388 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(await db.outboxEvent.count({ where: { aggregateId: runId, status: 'processed' } })).toBe(1);
   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(1);
  }, 15000);
+
+ it('keeps a stale-looking active Run until its actual Worker lease expires', async () => {
+  const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Recovery lease fixture', metadata: { toolNames: [] } }).expect(201);
+  const runId = response.body.run.id;
+  const started = await db.runStep.create({ data: { runId, seq: 1, kind: 'tool_call', status: 'started',
+   input: { id: 'lease-fixture', name: 'echo', input: {}, idempotencyKey: 'lease-fixture' } } });
+  const token = `owner-${randomUUID()}`;
+  const before = providerContract.requests.length;
+  try {
+   const outbox = new OutboxService(db);
+   const leased = (await outbox.claimRunRequests('local-active-owner', 100, 30_000))
+    .find(job => job.payload.runId === runId);
+   if (!leased) throw new Error('Fixture failed to claim the Run delivery');
+   expect(await db.$transaction(tx => claimRun(tx, leased, token, 30_000))).toBe(true);
+   await db.agentRun.update({ where: { id: runId }, data: { status: 'running', updatedAt: new Date(Date.now() - 600_000) } });
+   const priorEvents = await db.runEvent.count({ where: { runId } });
+   await worker['recoverStaleRuns']();
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'running', executionToken: token });
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: started.id } })).toMatchObject({ status: 'started' });
+   expect(await db.runEvent.count({ where: { runId } })).toBe(priorEvents);
+   await db.$transaction(tx => verifyRun(tx, leased, token, 30_000));
+
+   await db.$executeRaw`UPDATE outbox_events SET "lockedAt" = NOW() - INTERVAL '1 minute' WHERE id = ${leased.id}`;
+   await worker['recoverStaleRuns']();
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'failed', executionToken: null });
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: started.id } })).toMatchObject({ status: 'unknown' });
+   expect(await db.runEvent.count({ where: { runId } })).toBe(priorEvents + 1);
+   expect(providerContract.requests.slice(before)).toHaveLength(0);
+  } finally {
+   await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
+   await db.runStep.deleteMany({ where: { runId } });
+   await db.agentRun.delete({ where: { id: runId } });
+  }
+ }, 12000);
+
+ it('renews Worker delivery ownership for one lease interval using the database clock', async () => {
+  const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Renewal lease fixture', metadata: { toolNames: [] } }).expect(201);
+  const runId = response.body.run.id;
+  const outbox = new OutboxService(db);
+  const duration = 30_000;
+  try {
+   const first = (await outbox.claimRunRequests('heartbeat-original', 100, duration))
+    .find(job => job.payload.runId === runId);
+   if (!first) throw new Error('Missing fixture lease');
+   expect(await outbox.renewLease(first.id, 'heartbeat-original', duration, first.attempts)).toBe(true);
+   const [age] = await db.$queryRaw<Array<{ ms: number }>>`
+    SELECT (extract(epoch FROM (clock_timestamp() - "lockedAt")) * 1000)::float8 AS ms
+    FROM outbox_events WHERE id = ${first.id}
+   `;
+   expect(age.ms).toBeGreaterThanOrEqual(-250);
+   expect(age.ms).toBeLessThan(3000);
+   await db.$executeRaw`UPDATE outbox_events SET "lockedAt" = NOW() - INTERVAL '31 seconds' WHERE id = ${first.id}`;
+   expect(await outbox.renewLease(first.id, 'heartbeat-original', duration, first.attempts)).toBe(false);
+   const second = (await outbox.claimRunRequests('heartbeat-contender', 100, duration))
+    .find(job => job.id === first.id);
+   expect(second?.attempts).toBe(first.attempts + 1);
+   expect(await outbox.renewLease(first.id, 'heartbeat-contender', duration, first.attempts)).toBe(false);
+   expect(await outbox.renewLease(first.id, 'heartbeat-contender', duration, first.attempts + 1)).toBe(true);
+   expect(await outbox.renewLease(first.id, 'heartbeat-original', duration, first.attempts)).toBe(false);
+  } finally {
+   await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
+   await db.agentRun.delete({ where: { id: runId } });
+  }
+ }, 12000);
+
+ it('delivers the committed end of the Run SSE stream even when cancellation lands between polls', async () => {
+  const start = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'SSE terminal race fixture', metadata: { toolNames: [] } }).expect(201);
+  const id = start.body.run.id;
+  let reads = 0;
+  const listEvents = runService.listEvents.bind(runService);
+  const spy = jest.spyOn(runService, 'listEvents').mockImplementation(async (runId, owner, after) => {
+   const events = await listEvents(runId, owner, after);
+   if (runId === id && ++reads === 2) {
+    expect(events).toHaveLength(0);
+    await request(app.getHttpServer()).post(`/api/runs/${id}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   }
+   return events;
+  });
+  try {
+   const sse = await request(app.getHttpServer()).get(`/api/runs/${id}/events`)
+    .auth(auth(), { type: 'bearer' }).timeout({ deadline: 8000 }).expect(200);
+   const events = await db.runEvent.findMany({ where: { runId: id }, orderBy: { sequence: 'asc' } });
+   expect(events).toHaveLength(2);
+   const last = events.at(-1)!;
+   expect(last.payload).toMatchObject({ status: 'cancelled' });
+   expect(sse.text).toContain(`id: ${last.sequence}\nevent: run`);
+   expect(sse.text.indexOf('event: done')).toBeGreaterThan(sse.text.indexOf('"status":"cancelled"'));
+   const reconnected = await request(app.getHttpServer()).get(`/api/runs/${id}/events`)
+    .auth(auth(), { type: 'bearer' }).set('Last-Event-ID', String(last.sequence))
+    .timeout({ deadline: 6000 }).expect(200);
+   expect(reconnected.text).toContain('event: done');
+   expect(reconnected.text).not.toContain('event: run');
+  } finally {
+   spy.mockRestore();
+  }
+ }, 18000);
+
+ it('uses the stored event sequence to resume historic SSE rows with a stale payload sequence', async () => {
+  const start = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Historic SSE cursor fixture', metadata: { toolNames: [] } }).expect(201);
+  const id = start.body.run.id;
+  await request(app.getHttpServer()).post(`/api/runs/${id}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+  const events = await db.runEvent.findMany({ where: { runId: id }, orderBy: { sequence: 'asc' } });
+  expect(events).toHaveLength(2);
+  const terminal = events.at(-1)!;
+  await db.runEvent.update({ where: { id: terminal.id }, data: { payload: { ...(terminal.payload as Record<string, unknown>), sequence: 0 } as any } });
+  const sse = await request(app.getHttpServer()).get(`/api/runs/${id}/events`).auth(auth(), { type: 'bearer' })
+   .set('Last-Event-ID', String(events[0].sequence)).timeout({ deadline: 7000 }).expect(200);
+  const ids = [...sse.text.matchAll(/^id: (\d+)$/gm)].map(match => Number(match[1]));
+  expect(ids).toEqual([terminal.sequence]);
+  expect(sse.text).toContain(`"sequence":${terminal.sequence}`);
+  expect(sse.text).toContain('event: done');
+ }, 13000);
+
+ it('keeps newly written approval event IDs and sequences consistent with their database rows', async () => {
+  const echo = registry.get('echo')!;
+  registry.register({ ...echo, requiresApproval: true });
+  try {
+   const start = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 stream approval fixture', metadata: { toolNames: ['echo'] } }).expect(201);
+   const id = start.body.run.id;
+   worker.start();
+   await waitFor(id, 'waiting_for_approval');
+   worker.stop();
+   const approval = await db.runApproval.findFirstOrThrow({ where: { runId: id, status: 'pending' } });
+   const old = await db.runEvent.findFirstOrThrow({ where: { runId: id }, orderBy: { sequence: 'desc' } });
+   await request(app.getHttpServer()).post(`/api/runs/${id}/approvals/${approval.id}/decide`)
+    .auth(auth(), { type: 'bearer' }).send({ decision: 'rejected' }).expect(201);
+   const rows = await db.runEvent.findMany({
+    where: { runId: id, sequence: { gt: old.sequence } }, orderBy: { sequence: 'asc' },
+   });
+   expect(rows).toHaveLength(2);
+   for (const row of rows) expect(row.payload).toMatchObject({ id: row.id, sequence: row.sequence });
+   const sse = await request(app.getHttpServer()).get(`/api/runs/${id}/events`).auth(auth(), { type: 'bearer' })
+    .set('Last-Event-ID', String(old.sequence)).timeout({ deadline: 7000 }).expect(200);
+   expect([...sse.text.matchAll(/^id: (\d+)$/gm)].map(match => Number(match[1]))).toEqual(rows.map(row => row.sequence));
+   expect(sse.text).toContain('event: done');
+  } finally {
+   worker.stop();
+   registry.register(echo);
+  }
+ }, 13000);
+
+ it('acknowledges a stale model delivery on a terminal Run without repeated backoff', async () => {
+  const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Terminal delivery fixture', metadata: { toolNames: [] } }).expect(201);
+  const runId = response.body.run.id;
+  const outbox = new OutboxService(db);
+  const before = providerContract.requests.length;
+  const priorDelay = process.env.WORKER_RETRY_DELAY_MS;
+  process.env.WORKER_RETRY_DELAY_MS = '10000';
+  try {
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await db.$transaction(tx => outbox.enqueueRunRequested(tx, { version: 1, runId, userId }));
+   const delivery = await db.outboxEvent.findFirstOrThrow({ where: { topic: 'run.requested', aggregateId: runId, status: 'pending' } });
+   worker.start();
+   const deadline = Date.now() + 6000;
+   let settled = await db.outboxEvent.findUniqueOrThrow({ where: { id: delivery.id } });
+   while (settled.attempts < 1 || settled.lockedBy) {
+    if (Date.now() > deadline) throw new Error('The Worker did not settle its stale claim');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    settled = await db.outboxEvent.findUniqueOrThrow({ where: { id: delivery.id } });
+   }
+   expect(settled.status).toBe('processed');
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runStep.count({ where: { runId } })).toBe(0);
+   expect(providerContract.requests.slice(before)).toHaveLength(0);
+  } finally {
+   worker.stop();
+   if (priorDelay === undefined) delete process.env.WORKER_RETRY_DELAY_MS;
+   else process.env.WORKER_RETRY_DELAY_MS = priorDelay;
+   await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
+   await db.agentRun.delete({ where: { id: runId } });
+  }
+ }, 13000);
+
+ it('serializes HTTP retry behind an in-flight terminal model acknowledgment', async () => {
+  const created = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Terminal ack and retry fixture', metadata: { toolNames: [] } }).expect(201);
+  const runId = created.body.run.id;
+  await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+  const outbox = new OutboxService(db);
+  await db.$transaction(tx => outbox.enqueueRunRequested(tx, { version: 1, runId, userId }));
+  const stale = (await outbox.claimRunRequests('terminal-ack-race', 100, 30_000)).find(job => job.payload.runId === runId);
+  if (!stale) throw new Error('Expected a leased stale model delivery');
+
+  const gate = await pool.connect();
+  let ack: ReturnType<RunRunner['execute']> | undefined;
+  let retry: Promise<request.Response> | undefined;
+  let holding = false;
+  const waitForBlocked = async (blocker: number, query: string) => {
+   const deadline = Date.now() + 2500;
+   do {
+    const { rows } = await pool.query<{ pid: number }>(`
+     SELECT pid FROM pg_stat_activity
+     WHERE $1 = ANY(pg_blocking_pids(pid)) AND query ILIKE $2
+    `, [blocker, query]);
+    if (rows[0]) return rows[0].pid;
+    await new Promise(resolve => setTimeout(resolve, 25));
+   } while (Date.now() < deadline);
+   throw new Error(`Did not observe real lock contention for ${query}`);
+  };
+  try {
+   // Keep the real acknowledgement transaction between its Run lock and
+   // its Outbox update. Verify both waits rather than relying on sleeps
+   // to place the HTTP retry on the other side of the Run lock.
+   await gate.query('BEGIN');
+   holding = true;
+   const { rows: [{ pid }] } = await gate.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+   await gate.query('SELECT id FROM outbox_events WHERE id = $1 FOR UPDATE', [stale.id]);
+   ack = runRunner.execute(stale);
+   void ack.catch(() => {});
+   const ackPid = await waitForBlocked(pid, '%UPDATE outbox_events SET status%');
+   retry = request(app.getHttpServer()).post(`/api/runs/${runId}/retry`)
+    .auth(auth(), { type: 'bearer' }).send({}).timeout({ deadline: 8000 }).then(response => response);
+   void retry.catch(() => {});
+   await waitForBlocked(ackPid, '%UPDATE%agent_runs%');
+   expect(await db.runStep.count({ where: { runId } })).toBe(0);
+   await gate.query('COMMIT');
+   holding = false;
+
+   expect(await ack).toMatchObject({ status: 'succeeded' });
+   expect((await retry).status).toBe(201);
+   const pending = await db.outboxEvent.findMany({ where: { aggregateId: runId, topic: 'run.requested', status: 'pending' } });
+   expect(pending).toHaveLength(1);
+   expect(pending[0]).toMatchObject({ attempts: 0, lockedAt: null, lockedBy: null });
+   expect(pending[0].id).not.toBe(stale.id);
+   expect(await db.outboxEvent.findUniqueOrThrow({ where: { id: stale.id } }))
+    .toMatchObject({ status: 'processed', attempts: stale.attempts, lockedAt: null, lockedBy: null });
+
+   worker.start();
+   await waitFor(runId, 'succeeded');
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call' } })).toBe(1);
+  } finally {
+   if (holding) await gate.query('ROLLBACK');
+   gate.release();
+   await Promise.allSettled([ack, retry]);
+   worker.stop();
+  }
+ }, 20000);
+
+ it('retains a ToolExecutor delivery when a different Worker still owns the Run', async () => {
+  const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Contended delivery fixture', metadata: { toolNames: ['echo'] } }).expect(201);
+  const runId = response.body.run.id;
+  const outbox = new OutboxService(db);
+  const token = `owner-${randomUUID()}`;
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: false, execute });
+  const oldDelay = process.env.WORKER_RETRY_DELAY_MS;
+  process.env.WORKER_RETRY_DELAY_MS = '10000';
+  try {
+   const active = (await outbox.claimRunRequests('contended-model-owner', 100, 30_000)).find(job => job.payload.runId === runId);
+   if (!active) throw new Error('Expected fixture owner delivery');
+   expect(await db.$transaction(tx => claimRun(tx, active, token, 30_000))).toBe(true);
+   await db.agentRun.update({ where: { id: runId }, data: { status: 'running' } });
+   await db.$transaction(tx => outbox.enqueueToolRequested(tx, { version: 1, runId, userId,
+    toolCall: { id: 'contended-echo', name: 'echo', input: { text: 'delivered once' }, idempotencyKey: 'contended-echo' } }));
+   const tool = await db.outboxEvent.findFirstOrThrow({ where: { topic: 'tool.requested', aggregateId: runId } });
+   worker.start();
+   const deadline = Date.now() + 6000;
+   let settled = await db.outboxEvent.findUniqueOrThrow({ where: { id: tool.id } });
+   while (settled.attempts < 1 || settled.lockedBy) {
+    if (Date.now() > deadline) throw new Error('The contender did not settle its claim');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    settled = await db.outboxEvent.findUniqueOrThrow({ where: { id: tool.id } });
+   }
+   expect(settled.status).toBe('pending');
+   expect(execute).not.toHaveBeenCalled();
+   await db.$transaction(tx => verifyRun(tx, active, token, 30_000));
+
+   await db.$transaction(async tx => {
+    await tx.agentRun.update({ where: { id: runId }, data: { executionToken: null, executionJobId: null, executionAttempt: null } });
+    await tx.outboxEvent.update({ where: { id: active.id }, data: { status: 'processed', lockedAt: null, lockedBy: null } });
+    await tx.outboxEvent.update({ where: { id: tool.id }, data: { availableAt: new Date(0) } });
+   });
+   await waitFor(runId, 'succeeded');
+   expect(execute).toHaveBeenCalledTimes(1);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   if (oldDelay === undefined) delete process.env.WORKER_RETRY_DELAY_MS;
+   else process.env.WORKER_RETRY_DELAY_MS = oldDelay;
+   await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
+   await db.agentRun.delete({ where: { id: runId } });
+  }
+ }, 18000);
+
+ it('checks legacy receipt identities without executing tools', async () => {
+  const row = await db.agentRun.create({ data: { userId, spaceId, spaceType: 'work', input: 'Receipt verification', status: 'paused' } });
+  const runId = row.id;
+  const executor = new ToolExecutor(db, registry, new OutboxService(db), metrics, new AuditService(db));
+  const lookup = (key: string) => (executor as unknown as {
+   findSucceededByIdempotencyKey(id: string, key: string, tool: { id: string; name: string; input: object; idempotencyKey: string }): Promise<{ id: string } | null>;
+  }).findSucceededByIdempotencyKey(runId, key, { id: 'fixture', name: 'echo', input: { text: 'receipt' }, idempotencyKey: key });
+  const add = (seq: number, key: string, status: string, { nested = false, column, text = 'receipt' }: {
+   nested?: boolean; column?: string; text?: string;
+  } = {}) => {
+   const call = { id: 'fixture', name: 'echo', input: { text }, idempotencyKey: key };
+   return db.runStep.create({ data: { runId, seq, kind: 'tool_call', status, idempotencyKey: column,
+    input: nested ? { toolCall: call } : call } });
+  };
+  const nested = await add(1, 'old-nested', 'succeeded', { nested: true });
+  await add(2, 'ambiguous', 'unknown', { nested: true });
+  await add(3, 'ambiguous', 'succeeded', { column: 'ambiguous' });
+  await add(4, 'conflicting', 'succeeded', { text: 'unrelated' });
+  await add(5, 'conflicting', 'succeeded');
+  await add(6, 'nested-unknown', 'unknown', { nested: true });
+  await add(7, 'json-key', 'succeeded', { column: 'column-key' });
+  await expect(lookup('nested-unknown')).rejects.toThrow('Prior tool result unknown');
+  await expect(lookup('ambiguous')).rejects.toThrow('Ambiguous tool journal');
+  await expect(lookup('conflicting')).rejects.toThrow('Ambiguous tool journal');
+  await expect(lookup('column-key')).rejects.toThrow('Idempotency key conflicts');
+  await expect(lookup('json-key')).rejects.toThrow('Idempotency key conflicts');
+  await expect(lookup('old-nested')).resolves.toEqual({ id: nested.id });
+  await expect(lookup('unused')).resolves.toBeNull();
+ });
+ it.each(['flat', 'nested', 'ambiguous', 'unresolved'] as const)(
+  'settles a normal Worker delivery after backfilling historical receipts (%s)', async kind => {
+   const prompt = 'Historical receipt Worker fixture ' + kind;
+   const created = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: prompt,
+     metadata: { modelId: providerModelId, nonInteractive: true, toolNames: ['echo'] } }).expect(201);
+   const runId = created.body.run.id;
+   const key = 'journal-' + kind;
+   const call = { id: key, name: 'echo', input: { text: 'local fixture' }, idempotencyKey: key };
+   const echo = registry.get('echo')!;
+   const execute = jest.fn(echo.execute);
+   registry.register({ ...echo, requiresApproval: false, execute });
+   try {
+    await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
+    await db.runStep.create({ data: { runId, seq: 1, kind: 'model_call', status: 'succeeded',
+     output: { text: '', toolCalls: [call] } } });
+    const first = await db.runStep.create({ data: { runId, seq: 2, kind: 'tool_call',
+     status: kind === 'unresolved' ? 'unknown' : 'succeeded',
+     input: kind === 'nested' || kind === 'unresolved' ? { toolCall: call } : call,
+     output: kind === 'unresolved' ? undefined : { receipt: 'old-' + kind } } });
+    if (kind === 'ambiguous') await db.runStep.create({ data: {
+     runId, seq: 3, kind: 'tool_call', status: 'unknown', input: { toolCall: call },
+    } });
+    // Exact static backfill SQL, only on this suite's isolated native database.
+    // This projects old data in a new schema, not a complete old-image upgrade.
+    await db.$transaction(async tx => {
+     await tx.$executeRawUnsafe('CREATE TEMP TABLE run_steps (LIKE public.run_steps INCLUDING DEFAULTS) ON COMMIT DROP');
+     await tx.$executeRaw`INSERT INTO pg_temp.run_steps SELECT * FROM public.run_steps WHERE "runId" = ${runId}`;
+     await tx.$executeRawUnsafe(readFileSync(resolve(process.cwd(),
+      'prisma/migrations/20261122010000_tool_idempotency_backfill/migration.sql'), 'utf8'));
+     await tx.$executeRaw`UPDATE public.run_steps original SET "idempotencyKey" = migrated."idempotencyKey"
+      FROM pg_temp.run_steps migrated WHERE original.id = migrated.id AND original."runId" = ${runId}`;
+    });
+    expect((await db.runStep.findUniqueOrThrow({ where: { id: first.id } })).idempotencyKey)
+     .toBe(kind === 'flat' || kind === 'ambiguous' ? key : null);
+    const outbox = new OutboxService(db);
+    await db.$transaction(tx => outbox.enqueueToolRequested(tx, { version: 1, runId, userId, toolCall: call }));
+    const toolDelivery = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, topic: 'tool.requested' } });
+    worker.start();
+    const matched = kind === 'flat' || kind === 'nested';
+    await waitFor(runId, matched ? 'succeeded' : 'failed');
+    const deadline = Date.now() + 5000;
+    while ((await db.outboxEvent.findUniqueOrThrow({ where: { id: toolDelivery.id } })).status !== 'processed') {
+     if (Date.now() > deadline) throw new Error('Historical receipt delivery did not settle');
+     await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    expect(execute).not.toHaveBeenCalled();
+    expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(kind === 'ambiguous' ? 2 : 1);
+    const wire = providerContract.requests.filter(req => req.messages.some(m => m.role === 'user' && m.content?.includes(prompt)));
+    if (matched) {
+     expect(wire).toHaveLength(1);
+     const receipts = wire[0].messages.filter(message => message.role === 'tool');
+     expect(receipts[0]).toMatchObject({ tool_call_id: key });
+     expect(receipts[0].content).toContain('old-' + kind);
+    } else {
+     expect(wire).toHaveLength(0);
+     expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'unknown' } })).toBe(1);
+    }
+   } finally { worker.stop(); registry.register(echo); }
+  }, 20000,
+ );
 
  it('does not repeat a tool side effect when its persisted delivery is duplicated', async () => {
   const echo = registry.get('echo')!;
@@ -555,6 +1303,57 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(executions).toBe(1);
    expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(1);
   } finally { release(); worker.stop(); registry.register(echo); }
+ }, 20000);
+
+ it('does not automatically requeue a permanent provider 400 after a committed tool', async () => {
+  const input = 'OCEAN_PROVIDER_BAD_REQUEST: reject the continuation';
+  const echo = registry.get('echo')!;
+  let executions = 0;
+  registry.register({ ...echo, requiresApproval: false, async execute(args) {
+   executions++;
+   return echo.execute(args);
+  } });
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input,
+     metadata: { modelId: providerModelId, nonInteractive: true } }).expect(201);
+   const runId = response.body.run.id;
+   const initial = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, topic: 'run.requested' } });
+   worker.start();
+   const deadline = Date.now() + 10000;
+   while (true) {
+    const run = await db.agentRun.findUniqueOrThrow({ where: { id: runId } });
+    const continuation = await db.outboxEvent.findFirst({
+     where: { aggregateId: runId, topic: 'run.requested', id: { not: initial.id } },
+    });
+    if (run.status === 'failed' && continuation?.status === 'processed') {
+     expect(continuation).toMatchObject({ attempts: 1, lastError: null });
+     break;
+    }
+    if (continuation?.lastError || Date.now() > deadline)
+     throw new Error(`Expected terminal failure, got Run=${run.status}, delivery=${continuation?.status}, attempts=${continuation?.attempts}, error=${continuation?.lastError}`);
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+   const models = await db.runStep.findMany({ where: { runId, kind: 'model_call' }, orderBy: { seq: 'asc' } });
+   expect(models.map(step => step.status)).toEqual(['succeeded', 'failed']);
+   expect(models[1].error).toBe('Model provider rejected the request (HTTP 400).');
+   const requests = providerContract.requests.filter(req => req.messages.some(m => m.role === 'user' && m.content?.includes(input)));
+   expect(requests.map(req => req.messages.filter(m => m.role === 'tool').length)).toEqual([0, 1]);
+   expect(executions).toBe(1);
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(1);
+   expect(await db.auditLog.count({ where: { runId, action: 'tool.execute' } })).toBe(1);
+
+   worker.stop();
+   const queuedBefore = await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested' } });
+   const retry = await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`)
+    .auth(auth(), { type: 'bearer' }).send({}).expect(409);
+   expect(retry.body.message).toContain('Start a new Run');
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested' } })).toBe(queuedBefore);
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'failed' });
+  } finally {
+   worker.stop();
+   registry.register(echo);
+  }
  }, 20000);
 
  it('supersedes a persisted approval from an obsolete policy before executing the tool', async () => {
@@ -640,7 +1439,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   let logs = '';
   const launch = () => {
    const process = spawn(global.process.execPath, [resolve(__dirname, 'fixtures/crash-worker.cjs')], {
-    cwd: global.process.cwd(), env: { ...global.process.env, CRASH_EFFECT_FILE: effectFile,
+    cwd: global.process.cwd(), env: { ...global.process.env, CRASH_EFFECT_FILE: effectFile, CRASH_DURABLE_CORE: '1',
      WORKER_POLL_MS: '50', WORKER_LEASE_MS: '1000', WORKER_STALE_MS: '1000' }, stdio: ['ignore', 'pipe', 'pipe'],
    });
    process.stdout?.on('data', chunk => { logs += chunk; });
@@ -665,6 +1464,8 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     await new Promise(resolve => setTimeout(resolve, 50));
    }
    const started = await db.runStep.findFirstOrThrow({ where: { runId, kind: 'tool_call', status: 'started' } });
+   const stream = new PrismaRuntimeEventStore(db);
+   expect((await stream.read(runId)).at(-1)).toMatchObject({ type: 'tool.prepared', invocation: { id: 'crash-call' } });
    contender = launch();
    await new Promise(resolve => setTimeout(resolve, 1500));
    expect(readFileSync(effectFile, 'utf8')).toBe('effect\n');
@@ -687,7 +1488,20 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    }
    expect(readFileSync(effectFile, 'utf8')).toBe('effect\n');
    expect(await db.runStep.findUniqueOrThrow({ where: { id: started.id } })).toMatchObject({ status: 'unknown', output: null });
+   const recovered = await stream.read(runId);
+   expect(recovered).toContainEqual(expect.objectContaining({ type: 'tool.settled', invocationId: 'crash-call', outcome: 'unknown' }));
+   expect(recovered.at(-1)).toMatchObject({ type: 'run.transitioned', to: 'failed' });
    expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(1);
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`).auth(auth(), { type: 'bearer' }).send({}).expect(409);
+   const receiptQuery = jest.fn().mockResolvedValue({ status: 'succeeded', idempotencyKey: 'crash-key', output: { receipt: 'verified-fixture' } });
+   const reconciler = new ToolOutcomeReconciler(db, new Map([['counter.increment', { query: receiptQuery }]]));
+   await expect(reconciler.reconcile(started.id)).resolves.toBe('succeeded');
+   expect(receiptQuery).toHaveBeenCalledTimes(1);
+   expect((await stream.read(runId)).at(-1)).toMatchObject({ type: 'tool.reconciled', invocationId: 'crash-call', outcome: 'succeeded' });
+   const deliveryCount = await db.outboxEvent.count({ where: { aggregateId: runId } });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`).auth(auth(), { type: 'bearer' }).send({}).expect(409);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId } })).toBe(deliveryCount);
+   expect(readFileSync(effectFile, 'utf8')).toBe('effect\n');
   } finally {
    if (child && child.exitCode === null && child.signalCode === null) {
     const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited;
@@ -698,6 +1512,34 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    rmSync(directory, { recursive: true, force: true });
   }
  }, 35000);
+
+ it('retires both journals when ordinary Worker takeover finds an interrupted claim', async () => {
+  const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Worker takeover fixture',
+    metadata: { modelId: providerModelId } }).expect(201);
+  const runId = response.body.run.id;
+  const core = new GatewayCoreLifecycle();
+  const call = { id: 'old-invocation', name: 'echo', input: { text: 'fixture' } };
+  const step = await db.$transaction(async tx => {
+   await core.prepareToolExecution(tx, runId, call);
+   return tx.runStep.create({ data: { runId, seq: 1, kind: 'tool_call', status: 'started', input: call } });
+  });
+  const before = providerContract.requests.length;
+  try {
+   // start() is ordinary polling, not onModuleInit startup recovery.
+   worker.start();
+   await waitFor(runId, 'failed');
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: step.id } })).toMatchObject({ status: 'unknown', output: null });
+   const stream = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(stream.slice(-2)).toEqual([
+    expect.objectContaining({ type: 'tool.settled', invocationId: call.id, outcome: 'unknown' }),
+    expect.objectContaining({ type: 'run.transitioned', to: 'failed' }),
+   ]);
+   expect(providerContract.requests).toHaveLength(before);
+  } finally {
+   worker.stop();
+  }
+ }, 14000);
 
  it('does not reuse a session grant issued under an obsolete policy', async () => {
   const echo = registry.get('echo')!;
@@ -751,6 +1593,103 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   } finally { worker.stop(); registry.register(echo); rmSync(file, { force: true }); }
  }, 20000);
 
+ it('rejects a stale chat branch before writing a message or Run and keeps deliberate branching', async () => {
+  const session = await db.session.create({ data: { userId, spaceId, channel: 'web', title: 'Branch fixture' } });
+  const root = await db.message.create({ data: { sessionId: session.id, role: 'user', content: 'Branch ROOT' } });
+  const leaf = await db.message.create({ data: { sessionId: session.id, parentId: root.id, role: 'assistant', content: 'Branch SELECTED' } });
+  await db.message.create({ data: { sessionId: session.id, parentId: root.id, role: 'assistant', content: 'Branch SIBLING' } });
+  const send = (parentId: string | null, content: string) =>
+   request(app.getHttpServer()).post('/api/chat').auth(auth(), { type: 'bearer' })
+    .send({ modelId: providerModelId, sessionId: session.id, stream: true, toolNames: [], parentId,
+     messages: [{ role: 'user', content }] }).timeout({ deadline: 10000 });
+  const findRuns = () => db.agentRun.findMany({ where: { userId, metadata: { path: ['sessionId'], equals: session.id } } });
+  const before = providerContract.requests.length;
+  try {
+   worker.start();
+   const stale = await send(randomUUID(), 'Stale selection fixture');
+   const runs = await findRuns();
+   expect({
+    status: stale.status, messages: await db.message.count({ where: { sessionId: session.id } }),
+    runs: runs.length, wireRequests: providerContract.requests.length - before,
+   }).toEqual({ status: 400, messages: 3, runs: 0, wireRequests: 0 });
+   expect(stale.body.message).toMatch(/parent.*session/i);
+
+   // A locally seeded old row whose ancestor is gone must not silently
+   // truncate the new Run either, even though the selected row still exists.
+   const orphan = await db.message.create({ data: { sessionId: session.id, parentId: randomUUID(), role: 'assistant', content: 'Broken historical branch' } });
+   await send(orphan.id, 'Continue broken branch fixture').expect(400);
+   expect(await db.message.count({ where: { sessionId: session.id } })).toBe(4);
+   expect(await findRuns()).toHaveLength(0);
+   expect(providerContract.requests.slice(before)).toHaveLength(0);
+
+   await send(leaf.id, 'Continue selected branch fixture').expect(200);
+   const selected = await db.message.findFirstOrThrow({ where: { sessionId: session.id, content: 'Continue selected branch fixture' } });
+   expect(selected.parentId).toBe(leaf.id);
+   const [continued] = await findRuns();
+   expect(continued.metadata).toMatchObject({ chatHistory: [
+    { id: root.id, text: 'Branch ROOT' }, { id: leaf.id, text: 'Branch SELECTED' },
+   ] });
+
+   await send(null, 'Start independent root fixture').expect(200);
+   const restarted = await db.message.findFirstOrThrow({ where: { sessionId: session.id, content: 'Start independent root fixture' } });
+   expect(restarted.parentId).toBeNull();
+   expect((await findRuns()).find(run => (run.metadata as { chatUserMessageId?: string })?.chatUserMessageId === restarted.id)?.metadata)
+    .toMatchObject({ chatHistory: [] });
+  } finally {
+   worker.stop();
+  }
+ }, 22000);
+
+ it('restores a completed two-tool batch on the next chat Run without dispatching it again', async () => {
+  const session = await db.session.create({ data: { userId, spaceId, channel: 'web', title: 'Tool history fixture' } });
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: false, execute });
+  const send = (input: string, toolNames: string[], branch: { parentId?: string | null } = {}) =>
+   request(app.getHttpServer()).post('/api/chat').auth(auth(), { type: 'bearer' })
+    .send({ modelId: providerModelId, sessionId: session.id, stream: true, toolNames,
+     messages: [{ role: 'user', content: input }], ...branch })
+    .timeout({ deadline: 10000 }).expect(200);
+  const wire = (before: number, input: string) => {
+   const delivered = providerContract.requests.slice(before);
+   expect(delivered).toHaveLength(1);
+   expect(JSON.stringify(delivered[0].messages)).toContain(input);
+   return delivered[0].messages;
+  };
+  try {
+   worker.start();
+   const initial = await send('OCEAN_HISTORY_BATCH_START', ['echo']);
+   expect(initial.text).toContain('OCEAN_PROVIDER_');
+   expect(execute).toHaveBeenCalledTimes(2);
+   const firstRun = await db.agentRun.findFirstOrThrow({ where: { userId, metadata: { path: ['sessionId'], equals: session.id } } });
+   expect(firstRun.status).toBe('succeeded');
+   expect(await db.runStep.count({ where: { runId: firstRun.id, kind: 'tool_call', status: 'succeeded' } })).toBe(2);
+
+   const beforeNext = providerContract.requests.length;
+   const next = await send('OCEAN_HISTORY_BATCH_FOLLOWUP', []);
+   expect(next.text).toContain('OCEAN_PROVIDER_');
+   const messages = wire(beforeNext, 'OCEAN_HISTORY_BATCH_FOLLOWUP');
+   const batch = messages.findIndex(message => message.role === 'assistant' && message.tool_calls?.length === 2);
+   expect(batch).toBeGreaterThanOrEqual(0);
+   expect(messages[batch].tool_calls?.map(call => call.id)).toEqual(['history-echo-one', 'history-echo-two']);
+   expect(messages.slice(batch + 1, batch + 3).map(message => ({
+    role: message.role, id: message.tool_call_id, output: JSON.parse(message.content!),
+   }))).toEqual([
+    { role: 'tool', id: 'history-echo-one', output: { text: 'one' } },
+    { role: 'tool', id: 'history-echo-two', output: { text: 'two' } },
+   ]);
+
+   const beforeFork = providerContract.requests.length;
+   const fork = await send('OCEAN_HISTORY_BATCH_ROOT', [], { parentId: null });
+   expect(fork.text).toContain('OCEAN_PROVIDER_');
+   expect(wire(beforeFork, 'OCEAN_HISTORY_BATCH_ROOT').some(message => message.role === 'tool')).toBe(false);
+   expect(execute).toHaveBeenCalledTimes(2);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+  }
+ }, 25000);
+
  it('persists and executes the full two-tool model batch before model continuation', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs')
    .auth(auth(), { type: 'bearer' })
@@ -778,6 +1717,263 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   } finally { worker.stop(); }
  }, 20000);
 
+ it('preserves completed work when a tool batch is cancelled and explicitly retried', async () => {
+  const session = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Cancelled tool batch' } });
+  const file = resolve(policyHome, 'cancelled-batch-first-effect');
+  const echo = registry.get('echo')!;
+  const effects: string[] = [];
+  registry.register({ ...echo, requiresApproval: false, async execute(input) {
+   const text = String(input.text);
+   effects.push(text);
+   if (text === 'one') {
+    writeFileSync(file, text);
+    // Finish this claimed tool normally, but do not poll its continuation
+    // until the test has cancelled the Run through the real HTTP endpoint.
+    worker.stop();
+   }
+   return echo.execute(input);
+  } });
+  try {
+   const start = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Gateway two-tool batch fixture',
+     metadata: { sessionId: session.id, nonInteractive: true } }).expect(201);
+   const runId = start.body.run.id;
+   worker.start();
+   const deadline = Date.now() + 10000;
+   while (await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'tool.requested', status: 'processed' } }) === 0) {
+    if (Date.now() > deadline) throw new Error('First tool did not finish or acknowledge its delivery');
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+   expect(effects).toEqual(['one']);
+   const first = await db.runStep.findFirstOrThrow({ where: { runId, kind: 'tool_call' } });
+   expect(first).toMatchObject({ status: 'succeeded', output: { text: 'one' } });
+   const parked = await db.outboxEvent.findFirstOrThrow({
+    where: { aggregateId: runId, topic: 'run.requested', status: 'pending' },
+   });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`)
+    .auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.outboxEvent.findUniqueOrThrow({ where: { id: parked.id } })).toMatchObject({
+    status: 'processed', lastError: 'Run tree cancelled', attempts: parked.attempts,
+   });
+
+   // A new prompt in the same session is not a retry of the cancelled Run.
+   const resumed = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Continue without tools',
+     metadata: { sessionId: session.id, nonInteractive: true } }).expect(201);
+   worker.start();
+   await waitFor(resumed.body.run.id, 'succeeded');
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: first.id } })).toMatchObject({
+    status: 'succeeded', output: { text: 'one' },
+   });
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call' } })).toBe(1);
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(1);
+   const events = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(events.filter(event => event.type === 'tool.proposed').map(event => event.invocationId))
+    .toEqual(['batch-echo-first', 'batch-echo-second']);
+   expect(events.filter(event => event.type === 'tool.prepared').map(event => event.invocation.id))
+    .toEqual(['batch-echo-first']);
+   expect(events.filter(event => event.type === 'tool.settled').map(event => event.invocationId))
+    .toEqual(['batch-echo-first']);
+   expect(await db.auditLog.count({ where: { runId, action: 'tool.execute' } })).toBe(1);
+   expect(effects).toEqual(['one']);
+   expect(readFileSync(file, 'utf8')).toBe('one');
+
+   // Only an explicit retry may continue the abandoned batch. It should
+   // dispatch the untouched sibling without replaying the committed tool.
+   writeFileSync(file, 'changed after cancellation');
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`)
+    .auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await waitFor(runId, 'succeeded');
+   expect(effects).toEqual(['one', 'two']);
+   expect(readFileSync(file, 'utf8')).toBe('changed after cancellation');
+   const steps = await db.runStep.findMany({ where: { runId, kind: 'tool_call' }, orderBy: { seq: 'asc' } });
+   expect(steps).toMatchObject([{ id: first.id, status: 'succeeded', output: { text: 'one' } },
+    { status: 'succeeded', output: { text: 'two' } }]);
+   expect(await db.auditLog.count({ where: { runId, action: 'tool.execute' } })).toBe(2);
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(2);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   rmSync(file, { force: true });
+  }
+ }, 35000);
+
+ it('honors a prompt hook verdict through the durable Worker and actual SDK wire contract', async () => {
+  const hookFile = resolve(policyHome, 'hooks.json');
+  const previous = readFileSync(hookFile, 'utf8');
+  writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {
+   UserPromptSubmit: [{ hooks: [{ type: 'prompt', prompt: 'OCEAN_PROMPT_HOOK_FIXTURE: $ARGUMENTS' }] }],
+  } }));
+  try {
+   worker.start();
+   for (const marker of ['OCEAN_HOOK_BLOCK', 'OCEAN_HOOK_MALFORMED', 'OCEAN_HOOK_ALLOW']) {
+    const allowed = marker === 'OCEAN_HOOK_ALLOW';
+    const before = providerContract.requests.length;
+    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+     .send({ space: { id: spaceId, type: 'work' }, input: marker,
+      metadata: { modelId: providerModelId, nonInteractive: true, toolNames: [] } }).expect(201);
+    const runId = response.body.run.id;
+    await waitFor(runId, allowed ? 'succeeded' : 'failed');
+    const requests = providerContract.requests.slice(before);
+    expect(requests).toHaveLength(allowed ? 2 : 1);
+    expect(requests[0].messages[0].content).toContain('OCEAN_PROMPT_HOOK_FIXTURE');
+    expect(await db.runStep.count({ where: { runId, kind: 'model_call' } })).toBe(allowed ? 1 : 0);
+    expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
+   }
+  } finally {
+   worker.stop();
+   writeFileSync(hookFile, previous);
+  }
+ }, 20000);
+ it('closes a pending prompt hook provider stream when its Run is cancelled', async () => {
+  const marker = 'Hold provider until interrupted: selected prompt hook';
+  const hookFile = resolve(policyHome, 'hooks.json');
+  const previous = readFileSync(hookFile, 'utf8');
+  writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {
+   UserPromptSubmit: [{ hooks: [{ type: 'prompt', timeout: 5, prompt: 'OCEAN_PROMPT_HOOK_FIXTURE: $ARGUMENTS' }] }],
+  } }));
+  const matching = (req: typeof providerContract.requests[number]) =>
+   req.messages.some(message => message.role === 'user' && message.content?.includes(marker));
+  const until = async (predicate: () => boolean, message: string) => {
+   const deadline = Date.now() + 2000;
+   while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error(message);
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+  };
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: marker, metadata: { modelId: providerModelId, toolNames: [] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await until(() => providerContract.requests.some(matching), 'Prompt hook did not start');
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await until(() => providerContract.interruptedRequests.some(matching), 'Cancelled prompt hook kept the provider stream open');
+   expect(await db.agentRun.findUnique({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runStep.count({ where: { runId } })).toBe(0);
+   expect(providerContract.requests.filter(matching)).toHaveLength(1);
+  } finally {
+   worker.stop();
+   writeFileSync(hookFile, previous);
+  }
+ }, 12000);
+ it('closes a pending Stop hook provider stream when its Run is cancelled', async () => {
+  const hookMarker = 'Hold provider until interrupted: selected Stop hook';
+  const hookFile = resolve(policyHome, 'hooks.json');
+  const previous = readFileSync(hookFile, 'utf8');
+  writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {
+   Stop: [{ hooks: [{ type: 'prompt', timeout: 5, prompt: `OCEAN_PROMPT_HOOK_FIXTURE: ${hookMarker} $ARGUMENTS` }] }],
+  } }));
+  const matching = (req: typeof providerContract.requests[number]) =>
+   req.messages.some(message => message.role === 'user' && message.content?.includes(hookMarker));
+  const until = async (predicate: () => boolean, message: string) => {
+   const deadline = Date.now() + 2000;
+   while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error(message);
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+  };
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Cancel during terminal review',
+     metadata: { modelId: providerModelId, toolNames: [] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await until(() => providerContract.requests.some(matching), 'Stop hook did not start');
+   const step = await db.runStep.findFirstOrThrow({ where: { runId, kind: 'model_call', status: 'started' } });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await until(() => providerContract.interruptedRequests.some(matching), 'Cancelled Stop hook kept the provider stream open');
+   expect(await db.agentRun.findUnique({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runStep.findUnique({ where: { id: step.id } })).toMatchObject({ status: 'interrupted' });
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
+  } finally {
+   worker.stop();
+   writeFileSync(hookFile, previous);
+  }
+ }, 12000);
+ it('closes a pending PreToolUse hook when cancelled before execution', async () => {
+  const hookMarker = 'Hold provider until interrupted: pending synthetic PreToolUse hook';
+  const hookFile = resolve(policyHome, 'hooks.json');
+  const previous = readFileSync(hookFile, 'utf8');
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: false, execute });
+  writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {
+   PreToolUse: [{ matcher: '^echo$', hooks: [{ type: 'prompt', timeout: 5,
+    prompt: `OCEAN_PROMPT_HOOK_FIXTURE: ${hookMarker} $ARGUMENTS` }] }],
+  } }));
+  const matching = (req: typeof providerContract.requests[number]) =>
+   req.messages.some(message => message.role === 'user' && message.content?.includes(hookMarker));
+  const until = async (condition: () => boolean, explanation: string) => {
+   const deadline = Date.now() + 2500;
+   while (!condition()) {
+    if (Date.now() >= deadline) throw new Error(explanation);
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+  };
+  const before = providerContract.requests.length;
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Use local fixture echo',
+     metadata: { modelId: providerModelId, nonInteractive: true, toolNames: ['echo'] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await until(() => providerContract.requests.some(matching), 'PreToolUse did not start');
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await until(() => providerContract.interruptedRequests.some(matching), 'Cancelled PreToolUse hook kept the provider stream open');
+   expect(await db.agentRun.findUnique({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
+   expect(execute).not.toHaveBeenCalled();
+   expect(providerContract.requests.slice(before)).toHaveLength(2);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   writeFileSync(hookFile, previous);
+  }
+ }, 12000);
+ it('closes a pending PermissionRequest hook when cancelled before execution', async () => {
+  const hookMarker = 'Hold provider until interrupted: pending synthetic PermissionRequest hook';
+  const hookFile = resolve(policyHome, 'hooks.json');
+  const previous = readFileSync(hookFile, 'utf8');
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: true, execute });
+  writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {
+   PermissionRequest: [{ matcher: '^echo$', hooks: [{ type: 'prompt', timeout: 5,
+    prompt: `OCEAN_PROMPT_HOOK_FIXTURE: ${hookMarker} $ARGUMENTS` }] }],
+  } }));
+  const matching = (req: typeof providerContract.requests[number]) =>
+   req.messages.some(message => message.role === 'user' && message.content?.includes(hookMarker));
+  const until = async (condition: () => boolean, explanation: string) => {
+   const deadline = Date.now() + 2500;
+   while (!condition()) {
+    if (Date.now() >= deadline) throw new Error(explanation);
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+  };
+  const before = providerContract.requests.length;
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Request approval for local fixture echo',
+     metadata: { modelId: providerModelId, nonInteractive: true, toolNames: ['echo'] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await until(() => providerContract.requests.some(matching), 'PermissionRequest did not start');
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await until(() => providerContract.interruptedRequests.some(matching), 'Cancelled PermissionRequest hook kept the provider stream open');
+   expect(await db.agentRun.findUnique({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
+   expect(await db.runApproval.count({ where: { runId } })).toBe(0);
+   expect(execute).not.toHaveBeenCalled();
+   expect(providerContract.requests.slice(before)).toHaveLength(2);
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   writeFileSync(hookFile, previous);
+  }
+ }, 12000);
  it('persists Stop hook feedback and completes a second model turn through the real queue', async () => {
   const hookFile = resolve(policyHome, 'hooks.json');
   const marker = resolve(policyHome, 'stop-once');
@@ -805,6 +2001,153 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   } finally { worker.stop(); writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {} })); }
  }, 20000);
 
+ it('allows only one retry transition when concurrent requests see the same cancelled Run', async () => {
+  const create = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Concurrent retry fixture', metadata: { toolNames: [] } }).expect(201);
+  const runId = create.body.run.id;
+  await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+  const beforeDeliveries = await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested' } });
+  const beforeEvents = await db.runEvent.count({ where: { runId } });
+  const get = runService.get.bind(runService);
+  let readers = 0;
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  const timer = setTimeout(release, 2500);
+  // Force the real HTTP requests to share their pre-transaction snapshot;
+  // keep the Run transitions, event journal and outbox in real PostgreSQL.
+  const getSpy = jest.spyOn(runService, 'get').mockImplementation(async (id, caller) => {
+   const snapshot = await get(id, caller);
+   if (id === runId && readers < 2) {
+    readers++;
+    if (readers === 2) release();
+    await ready;
+   }
+   return snapshot;
+  });
+  try {
+   const resend = () => request(app.getHttpServer()).post(`/api/runs/${runId}/retry`)
+    .auth(auth(), { type: 'bearer' }).send({}).timeout({ deadline: 8000 });
+   const responses = await Promise.all([resend(), resend()]);
+   expect(readers).toBe(2);
+   expect(responses.map(resp => resp.status).sort()).toEqual([201, 409]);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested' } })).toBe(beforeDeliveries + 1);
+   expect(await db.runEvent.count({ where: { runId } })).toBe(beforeEvents + 1);
+  } finally {
+   clearTimeout(timer);
+   getSpy.mockRestore();
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+  }
+ }, 14000);
+ it.each([false, true])('reconciles a cancelled tool and continues on explicit retry (batch=%s)', async batch => {
+  const hookMarker = `Hold provider until interrupted: post-effect recovery probe batch=${batch}`;
+  const path = resolve(policyHome, 'hooks.json');
+  const effectPath = resolve(policyHome, `synthetic-effect-${randomUUID()}`);
+  const previous = readFileSync(path, 'utf8');
+  const echo = registry.get('echo')!;
+  let invocations = 0;
+  const dispatched: string[] = [];
+  registry.register({ ...echo, requiresApproval: false,
+   async execute(input, context) {
+    invocations++;
+    dispatched.push(String(input.text));
+    writeFileSync(effectPath, String(invocations));
+    return echo.execute(input, context);
+   },
+  });
+  writeFileSync(path, JSON.stringify({ trustedSpaces: [spaceId], hooks: {
+   PostToolUse: [{ matcher: '^echo$', hooks: [{ type: 'prompt', timeout: 3,
+    prompt: `OCEAN_PROMPT_HOOK_FIXTURE: ${hookMarker} $ARGUMENTS` }] }],
+  } }));
+  const matching = (req: typeof providerContract.requests[number]) =>
+   req.messages.some(message => message.role === 'user' && message.content?.includes(hookMarker));
+  const until = async (condition: () => boolean | Promise<boolean>, explanation: string) => {
+   const deadline = Date.now() + 8000;
+   while (!await condition()) {
+    if (Date.now() >= deadline) throw new Error(explanation);
+    await new Promise(resolve => setTimeout(resolve, 30));
+   }
+  };
+  const before = providerContract.requests.length;
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: batch ? 'OCEAN_HISTORY_BATCH_START: cancelled first effect' : 'Produce one synthetic fixture effect',
+     metadata: { modelId: providerModelId, nonInteractive: true, toolNames: ['echo'] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await until(() => providerContract.requests.some(matching), 'PostToolUse did not start');
+   expect(readFileSync(effectPath, 'utf8')).toBe('1');
+   const started = await db.runStep.findFirstOrThrow({ where: { runId, kind: 'tool_call', status: 'started' } });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   expect(await db.runStep.findUnique({ where: { id: started.id } })).toMatchObject({ status: 'unknown', output: null });
+   await until(() => providerContract.interruptedRequests.some(matching), 'PostToolUse did not settle');
+   const deliveries = await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested' } });
+   const events = await db.runEvent.count({ where: { runId } });
+   const blocked = await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`)
+    .auth(auth(), { type: 'bearer' }).send({}).expect(409);
+   expect(blocked.body.message).toContain('tool outcome is unknown');
+   expect(await db.agentRun.findUnique({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested' } })).toBe(deliveries);
+   expect(await db.runEvent.count({ where: { runId } })).toBe(events);
+   expect(invocations).toBe(1);
+   expect(readFileSync(effectPath, 'utf8')).toBe('1');
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(1);
+   expect(await db.runStep.findUnique({ where: { id: started.id } })).toMatchObject({ status: 'unknown', output: null });
+   expect(providerContract.requests.slice(before)).toHaveLength(2);
+   const stream = await new PrismaRuntimeEventStore(db).read(runId);
+   const invocation = (started.input as { id: string }).id;
+   expect(stream).toContainEqual(expect.objectContaining({
+    type: 'tool.settled', invocationId: invocation, outcome: 'unknown',
+   }));
+   expect(stream.at(-1)).toMatchObject({ type: 'run.transitioned', to: 'cancelled' });
+
+   // The isolated provider reports its own receipt; no executor is called.
+   // The wrong key cannot advance either journal.
+   const key = started.idempotencyKey;
+   if (!key) throw new Error('Expected a durable provider idempotency key');
+   const query = jest.fn()
+    .mockResolvedValueOnce({ status: 'succeeded', idempotencyKey: key + '-wrong', output: { receipt: 'wrong' } })
+    .mockResolvedValueOnce({ status: 'succeeded', idempotencyKey: key, output: { receipt: 'fixture-cancel-proof' } });
+   const reconciler = new ToolOutcomeReconciler(db, new Map([['echo', { query }]]));
+   await expect(reconciler.reconcile(started.id)).rejects.toThrow('idempotency');
+   expect(await new PrismaRuntimeEventStore(db).read(runId)).toEqual(stream);
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: started.id } })).toMatchObject({ status: 'unknown' });
+   await expect(reconciler.reconcile(started.id)).resolves.toBe('succeeded');
+   expect(await new PrismaRuntimeEventStore(db).read(runId)).toEqual([
+    ...stream, expect.objectContaining({ type: 'tool.reconciled', invocationId: invocation, outcome: 'succeeded',
+     result: { receipt: 'fixture-cancel-proof' } }),
+   ]);
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: started.id } }))
+    .toMatchObject({ status: 'succeeded', output: { receipt: 'fixture-cancel-proof' } });
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, status: 'pending' } })).toBe(0);
+   expect(providerContract.requests.slice(before)).toHaveLength(2);
+   expect(invocations).toBe(1);
+
+   writeFileSync(path, previous);
+   const explicitRetry = await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`)
+    .auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   expect(explicitRetry.body.run.status).toBe('queued');
+   await waitFor(runId, 'succeeded');
+   const expectedCount = batch ? 2 : 1;
+   expect(dispatched).toEqual(batch ? ['one', 'two'] : ['provider-round-trip']);
+   expect(invocations).toBe(expectedCount);
+   expect(readFileSync(effectPath, 'utf8')).toBe(String(expectedCount));
+   const resumed = providerContract.requests.slice(before + 2);
+   expect(resumed).toHaveLength(1);
+   const receipts = resumed[0].messages.filter(message => message.role === 'tool');
+   expect(receipts.map(message => message.tool_call_id))
+    .toEqual(batch ? ['history-echo-one', 'history-echo-two'] : ['provider-echo']);
+   expect(receipts[0].content).toContain('fixture-cancel-proof');
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(expectedCount);
+   expect((await new PrismaRuntimeEventStore(db).read(runId)).filter(event => event.type === 'run.retry_after_reconciliation')).toHaveLength(1);
+
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   writeFileSync(path, previous);
+   rmSync(effectPath, { force: true });
+  }
+ }, 24000);
  it('feeds PostToolUse feedback to the next model turn without losing the known tool result', async () => {
   const file = resolve(policyHome, 'hooks.json');
   try {
@@ -865,6 +2208,81 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   await create(expired.key).expect(401);
  });
 
+ it('settles unattended expired Run approval and refuses a late decision without dispatch', async () => {
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: true, execute });
+  const start = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 approval expiry fixture', metadata: { toolNames: ['echo'] } }).expect(201);
+  const runId = start.body.run.id;
+  try {
+   worker.start();
+   await waitFor(runId, 'waiting_for_approval');
+   worker.stop();
+   const approval = await db.runApproval.findFirstOrThrow({ where: { runId, status: 'pending' } });
+   await db.runApproval.update({ where: { id: approval.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+   const cursor = await db.runEvent.findFirstOrThrow({ where: { runId }, orderBy: { sequence: 'desc' } });
+   const maintenance = new ApprovalMaintenanceService(db, runService);
+   await maintenance.sweep();
+   expect(await db.runApproval.findUniqueOrThrow({ where: { id: approval.id } })).toMatchObject({ status: 'expired' });
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: approval.id } })).toMatchObject({ status: 'interrupted' });
+   const runtimeEvents = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(runtimeEvents.at(-1)).toMatchObject({ type: 'run.transitioned', to: 'cancelled' });
+   expect(runtimeEvents.some(event => event.type === 'tool.prepared')).toBe(false);
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`).auth(auth(), { type: 'bearer' }).send({}).expect(409);
+   const settled = await request(app.getHttpServer()).get(`/api/runs/${runId}/events`).auth(auth(), { type: 'bearer' })
+    .set('Last-Event-ID', String(cursor.sequence)).timeout({ deadline: 6000 }).expect(200);
+   expect(settled.text).toContain('"status":"cancelled"');
+   expect(settled.text).toContain('event: done');
+
+   await Promise.all([maintenance.sweep(),
+    request(app.getHttpServer()).post(`/api/runs/${runId}/approvals/${approval.id}/decide`).auth(auth(), { type: 'bearer' })
+     .send({ decision: 'approved' }).expect(201),
+   ]);
+   expect(await db.runApproval.findUniqueOrThrow({ where: { id: approval.id } })).toMatchObject({ status: 'expired' });
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, status: 'pending' } })).toBe(0);
+   expect(await db.runEvent.count({ where: { runId, sequence: { gt: cursor.sequence }, type: 'run.status_changed' } })).toBe(1);
+   expect(execute).not.toHaveBeenCalled();
+  } finally {
+   worker.stop();
+   registry.register(echo);
+  }
+ }, 22000);
+
+ it('serializes Gateway approval expiry against the first late HTTP decision', async () => {
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: true, execute });
+  const start = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 racing approval expiry fixture', metadata: { toolNames: ['echo'] } }).expect(201);
+  const id = start.body.run.id;
+  try {
+   worker.start();
+   await waitFor(id, 'waiting_for_approval');
+   worker.stop();
+   const record = await db.runApproval.findFirstOrThrow({ where: { runId: id, status: 'pending' } });
+   await db.runApproval.update({ where: { id: record.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+   const cursor = await db.runEvent.findFirstOrThrow({ where: { runId: id }, orderBy: { sequence: 'desc' } });
+   const expiry = new ApprovalMaintenanceService(db, runService);
+   await Promise.all([expiry.sweep(),
+    request(app.getHttpServer()).post(`/api/runs/${id}/approvals/${record.id}/decide`).auth(auth(), { type: 'bearer' })
+     .send({ decision: 'approved' }).expect(201),
+   ]);
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runApproval.findUniqueOrThrow({ where: { id: record.id } })).toMatchObject({ status: 'expired' });
+   expect(await db.outboxEvent.count({ where: { aggregateId: id, status: 'pending' } })).toBe(0);
+   const events = await db.runEvent.findMany({ where: { runId: id, sequence: { gt: cursor.sequence } }, orderBy: { sequence: 'asc' } });
+   expect(events.map(event => event.type)).toEqual(['run.step_completed', 'run.status_changed']);
+   expect(events[0].payload).toMatchObject({ step: { status: 'interrupted', output: { decision: 'expired' } } });
+   expect(events[1].payload).toMatchObject({ status: 'cancelled' });
+   expect(execute).not.toHaveBeenCalled();
+  } finally {
+   worker.stop();
+   registry.register(echo);
+  }
+ }, 22000);
+
  it('binds CLI grants to policyVersion and cleans expired and old superseded approvals', async () => {
   const sessionId = randomUUID(); const args = { path: 'bound.txt' };
   const response = await request(app.getHttpServer()).post('/api/approvals').auth(auth(), { type: 'bearer' })
@@ -878,7 +2296,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect((await lookup('cli-v2').expect(201)).body).toEqual({ granted: false });
   await db.runApproval.update({ where: { id }, data: { expiresAt: new Date(Date.now() - 1000) } });
   const old = await db.runApproval.create({ data: { userId, toolName: 'file_write', args, source: 'cli', status: 'superseded', updatedAt: new Date(Date.now() - 31 * 86400000) } });
-  await new ApprovalMaintenanceService(db).sweep();
+  await new ApprovalMaintenanceService(db, runService).sweep();
   expect(await db.runApproval.findUnique({ where: { id: old.id } })).toBeNull();
   expect(await db.runApproval.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'expired' });
   expect((await lookup('cli-v1').expect(201)).body).toEqual({ granted: false });
@@ -924,6 +2342,57 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(await db.runStep.findFirstOrThrow({ where: { runId: grandchild.body.id, kind: 'tool_call' } })).toMatchObject({ status: 'unknown', output: null });
   expect((await db.runStep.findMany({ where: { runId: { in: ids }, kind: 'subagent' } })).every(step => step.status === 'failed')).toBe(true);
  });
+
+ it('closes the active child provider stream when its parent is cancelled', async () => {
+  const previous = process.env.OCEAN_SUBAGENT_POLICIES;
+  let parentId: string | undefined;
+  const marker = 'Hold provider until interrupted: active Gateway child';
+  const selectChild = (req: typeof providerContract.requests[number]) =>
+   req.messages.some(message => message.role === 'user' && message.content?.includes(marker));
+  process.env.OCEAN_SUBAGENT_POLICIES = JSON.stringify({ 'held-reader': { modelId: providerModelId, allowedTools: [] } });
+  const until = async (predicate: () => boolean) => {
+   const deadline = Date.now() + 8000;
+   while (!predicate()) {
+    if (Date.now() > deadline) throw new Error('Child provider never opened or closed');
+    await new Promise(resolve => setTimeout(resolve, 25));
+   }
+  };
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'cancel an active child' }).expect(201);
+   parentId = response.body.run.id;
+   if (!parentId) throw new Error('Missing parent Run identity');
+   const child = await request(app.getHttpServer()).post(`/api/runs/${parentId}/subagents`)
+    .auth(auth(), { type: 'bearer' }).send({ toolCallId: 'held-child', agent: 'held-reader', prompt: marker }).expect(201);
+   const ids = [parentId, child.body.id];
+   worker.start();
+   await until(() => providerContract.requests.some(selectChild));
+   const before = await db.runStep.findFirstOrThrow({ where: { runId: child.body.id, kind: 'model_call', status: 'started' } });
+   expect(providerContract.interruptedRequests.filter(selectChild)).toHaveLength(0);
+
+   await request(app.getHttpServer()).post(`/api/runs/${parentId}/cancel`)
+    .auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await until(() => providerContract.interruptedRequests.some(selectChild));
+   const runs = await db.agentRun.findMany({ where: { id: { in: ids } } });
+   expect(runs).toHaveLength(2);
+   expect(runs.every(run => run.status === 'cancelled' && run.executionToken === null)).toBe(true);
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: before.id } })).toMatchObject({ status: 'interrupted', output: null });
+   expect(await db.outboxEvent.count({ where: { aggregateId: { in: ids }, status: 'pending' } })).toBe(0);
+   expect(await db.auditLog.count({ where: { runId: { in: ids }, action: 'tool.execute' } })).toBe(0);
+   expect(providerContract.requests.filter(selectChild)).toHaveLength(1);
+   expect(providerContract.interruptedRequests.filter(selectChild)).toHaveLength(1);
+  } finally {
+   // If an assertion fails while the loopback stream is held, still cancel
+   // the fixture parent so teardown does not leave an open connection.
+   if (parentId && !providerContract.interruptedRequests.some(selectChild)) {
+    await request(app.getHttpServer()).post(`/api/runs/${parentId}/cancel`)
+     .auth(auth(), { type: 'bearer' }).send({}).timeout(3000).catch(() => {});
+   }
+   worker.stop();
+   if (previous === undefined) delete process.env.OCEAN_SUBAGENT_POLICIES;
+   else process.env.OCEAN_SUBAGENT_POLICIES = previous;
+  }
+ }, 20000);
 
  it('prevents child agents from bypassing their tool policy through HTTP tool requests', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
@@ -1214,6 +2683,151 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    worker.stop();
   }
  }, 30000);
+
+ (cli ? it : it.skip).each(['allow', 'deny'] as const)('handles an explicit %s decision and resumes the same session in local CLI and Gateway', async behavior => {
+  const interrupt = behavior === 'allow';
+  const initialPrompt = interrupt ? 'OCEAN_PARITY_START' : 'OCEAN_PARITY_DENY';
+  const echo = registry.get('echo')!;
+  const initialRequests = providerContract.requests.length;
+  const initialInterrupts = providerContract.interruptedRequests.length;
+  const root = mkdtempSync(resolve(policyHome, 'host-parity-'));
+  const providerModel = providerModelId;
+  const endpoint = await app.getUrl();
+  try {
+   worker.start();
+   for (const host of ['local', 'gateway'] as const) {
+    const workspace = resolve(root, host);
+    mkdirSync(workspace);
+    const file = resolve(workspace, 'parity.txt');
+    const before = providerContract.requests.length;
+    const interruptedBefore = providerContract.interruptedRequests.length;
+    let gatewayWrites = 0;
+    registry.register({ ...echo, requiresApproval: true, effect: 'non-idempotent-write', async execute(input) {
+     gatewayWrites++;
+     writeFileSync(file, String(input.text));
+     return echo.execute(input);
+    } });
+    const hostedSession = host === 'gateway'
+     ? await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Host parity' } })
+     : undefined;
+    const toolName = host === 'local' ? 'file_write' : 'echo';
+    const env = {
+     ...process.env, HOME: workspace, USERPROFILE: workspace,
+     OCEAN_GATEWAY_URL: endpoint, OCEAN_API_KEY: auth(),
+     OCEAN_AGENT_CORE: '', DEFAULT_AI_PROVIDER: 'local',
+     LOCAL_API_KEY: 'fixture', LOCAL_BASE_URL: providerContract.baseURL, LOCAL_MODEL: providerModel,
+    };
+    const invoke = async (prompt: string, resume: string | undefined, requestApproval: boolean) => {
+     const child = spawn(process.execPath, [
+      cli!, '-p', '--workspace', workspace, '--user', userId, '--model', providerModel,
+      ...(host === 'gateway' ? ['--gateway'] : ['--permission-mode', 'default', '--setting-sources', '']),
+      '--tools', toolName, ...(resume ? ['--resume', resume] : []),
+      '--input-format', 'stream-json', '--output-format', 'stream-json', '--permission-prompt-tool', 'stdio',
+     ], { cwd: workspace, env, stdio: ['pipe', 'pipe', 'pipe'] });
+     const exited = once(child, 'exit');
+     const lines = createInterface({ input: child.stdout });
+     let stderr = '';
+     const events: any[] = [];
+     let exitCode: number | null | undefined;
+     child.stderr.on('data', chunk => { stderr += String(chunk); });
+     child.stdin.on('error', () => { /* Child exit is checked below. */ });
+     lines.on('line', line => { try { events.push(JSON.parse(line)); } catch { /* Protocol assertions below. */ } });
+     const send = (event: object) => child.stdin.write(JSON.stringify(event) + String.fromCharCode(10));
+     const waitUntil = async (check: () => boolean) => {
+      const deadline = Date.now() + 10000;
+      while (!check()) {
+       if (Date.now() >= deadline || child.exitCode !== null) {
+        throw new Error(host + ' parity timeout: ' + stderr + ' ' + JSON.stringify(events));
+       }
+       await new Promise(resolve => setTimeout(resolve, 25));
+      }
+     };
+     try {
+      send({ type: 'user', id: prompt, text: prompt });
+      if (requestApproval) {
+       await waitUntil(() => events.some(event => event.type === 'control_request'));
+       const approval = events.find(event => event.type === 'control_request');
+       expect(approval.request).toMatchObject({ subtype: 'can_use_tool', tool_name: toolName, tool_use_id: 'parity-write' });
+       expect(existsSync(file)).toBe(false);
+       send({ type: 'control_response', response: {
+        subtype: 'success', request_id: approval.request_id, response: { behavior, toolUseID: 'parity-write' },
+       } });
+      }
+      if (requestApproval && interrupt) {
+       // Interrupt only after the result has made it back to the provider.
+       await waitUntil(() => providerContract.requests.slice(before).some(req =>
+        req.messages.some(message => message.role === 'tool' && message.tool_call_id === 'parity-write')));
+       expect(readFileSync(file, 'utf8')).toBe('approved');
+       send({ type: 'control_request', request_id: 'interrupt', request: { subtype: 'interrupt' } });
+      }
+      await waitUntil(() => events.some(event => event.type === 'result'));
+      child.stdin.end();
+      // Exit must be bounded even if a renderer or protocol regression keeps handles open.
+      const timer = setTimeout(() => child.kill('SIGKILL'), 2000);
+      try { [exitCode] = await exited as [number | null, string | null]; } finally { clearTimeout(timer); }
+      if (exitCode !== 0) throw new Error(host + ' parity exit ' + exitCode + ': ' + stderr + ' ' + JSON.stringify(events));
+      expect(events.filter(event => event.type === 'control_request')).toHaveLength(requestApproval ? 1 : 0);
+      if (requestApproval && interrupt) {
+       expect(events.find(event => event.type === 'control_response' && event.response?.request_id === 'interrupt')?.response)
+        .toMatchObject({ subtype: 'success' });
+      } else {
+       expect(events.filter(event => event.type === 'text_delta').map(event => event.delta).join('')).toContain('OCEAN_PROVIDER_OK');
+      }
+      return events.find(event => event.type === 'result');
+     } finally {
+      lines.close();
+      if (exitCode === undefined && child.exitCode === null) child.kill('SIGKILL');
+      await exited;
+     }
+    };
+    const first = await invoke(initialPrompt, hostedSession?.id, true);
+    expect(first).toMatchObject({ status: interrupt ? 'interrupted' : 'succeeded', sessionId: expect.any(String) });
+    if (interrupt) {
+     const interruptDeadline = Date.now() + 5000;
+     while (providerContract.interruptedRequests.length === interruptedBefore && Date.now() < interruptDeadline) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+     }
+    } else {
+     expect(existsSync(file)).toBe(false);
+     const result = providerContract.requests.slice(before).flatMap(req => req.messages)
+      .find(message => message.role === 'tool' && message.tool_call_id === 'parity-write');
+     expect(result?.content).toMatch(/denied/i);
+    }
+    expect(providerContract.interruptedRequests.slice(interruptedBefore)).toHaveLength(interrupt ? 1 : 0);
+    if (hostedSession) {
+     const run = await db.agentRun.findFirstOrThrow({ where: { userId, metadata: { path: ['sessionId'], equals: hostedSession.id } } });
+     expect(run.status).toBe(interrupt ? 'cancelled' : 'succeeded');
+     expect(await db.runApproval.findFirst({ where: { runId: run.id } })).toMatchObject({
+      status: interrupt ? 'approved' : 'rejected',
+     });
+    }
+    // Detect a real replay even if writing the same bytes would be invisible.
+    if (interrupt) writeFileSync(file, 'changed after interruption');
+    const second = await invoke('OCEAN_PARITY_RESUME', first.sessionId, false);
+    expect(second).toMatchObject({ status: 'succeeded', sessionId: first.sessionId });
+    if (interrupt) expect(readFileSync(file, 'utf8')).toBe('changed after interruption');
+    else expect(existsSync(file)).toBe(false);
+    expect(gatewayWrites).toBe(host === 'gateway' && interrupt ? 1 : 0);
+    if (hostedSession) {
+     const runs = await db.agentRun.findMany({
+      where: { userId, metadata: { path: ['sessionId'], equals: hostedSession.id } },
+     });
+     expect(runs).toHaveLength(2);
+     expect(await db.auditLog.count({ where: { runId: { in: runs.map(run => run.id) }, action: 'tool.execute' } }))
+      .toBe(interrupt ? 1 : 0);
+    }
+    const requests = providerContract.requests.slice(before);
+    expect(requests).toHaveLength(3);
+    expect(requests.at(-1)?.messages).toContainEqual(expect.objectContaining({ role: 'user', content: expect.stringContaining(initialPrompt) }));
+   }
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   providerContract.requests.splice(initialRequests);
+   providerContract.interruptedRequests.splice(initialInterrupts);
+   rmSync(root, { recursive: true, force: true });
+  }
+ }, 45000);
 
  (cli ? it : it.skip)('interrupts an active provider stream from CLI stdin and continues the session', async () => {
   const session = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Control protocol' } });

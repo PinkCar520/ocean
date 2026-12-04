@@ -1,6 +1,8 @@
+import { selectedRunSkillMetadata } from './selected-run-skills';
 import { RUN_INQUIRY_TOOL, runInquiryResponseSchema, runInquirySchema } from './run-inquiry';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -8,7 +10,8 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
-import { canonicalPermissionInput } from '@ocean/core';
+import { canonicalPermissionInput, replayRuntime } from '@ocean/core';
+import { PrismaRuntimeEventStore } from './runtime-event-store';
 import {
   agentRunSchema,
   runEventSchema,
@@ -83,10 +86,17 @@ export class RunService {
       request.space.id,
     );
 
-    return this.prisma.$transaction(tx => this.createInTransaction(tx, userId, request, spaceRef));
+    const snapshot = await this.prisma.$transaction(tx => this.createInTransaction(tx, userId, request, spaceRef));
+    this.recordCommittedRun(snapshot);
+    return snapshot;
   }
 
-  /** The caller has resolved Space access and owns the enclosing transaction. */
+  /** Count only newly created Runs, after storage and its Outbox commit. */
+  recordCommittedRun(snapshot: RunSnapshot): void {
+    this.metrics.inc('run.created', { spaceId: snapshot.run.space.id });
+  }
+
+  /** Caller owns the transaction and records the metric only after commit. */
   async createInTransaction(
     transaction: Prisma.TransactionClient,
     userId: string,
@@ -102,7 +112,7 @@ export class RunService {
         status: 'queued',
         priority: request.priority ?? 'interactive',
         idempotencyKey: request.idempotencyKey,
-        metadata: request.metadata as Prisma.InputJsonValue | undefined,
+        metadata: await selectedRunSkillMetadata(transaction, userId, request.metadata),
       },
     });
     const event = runEventSchema.parse({
@@ -123,8 +133,6 @@ export class RunService {
         occurredAt: new Date(event.occurredAt),
       },
     });
-    this.metrics.inc('run.created', { spaceId: run.spaceId });
-    this.metrics.inc('run.created', { spaceId: run.spaceId });
     await this.outbox.enqueueRunRequested(
       transaction,
       {
@@ -151,7 +159,7 @@ export class RunService {
 
     return runSnapshotSchema.parse({
       run: this.toContract(run),
-      events: run.events.map((event) => runEventSchema.parse(event.payload)),
+      events: run.events.map(event => this.decodeRunEvent(event)),
     });
   }
 
@@ -274,15 +282,55 @@ export class RunService {
         });
         if (inquiry) throw new BadRequestException('Answer or dismiss the pending inquiry before resuming.');
       }
+      // Compare-and-set the state that was authorized by the initial read.
+      // Another retry/cancellation must not enqueue from a stale snapshot.
       const run = await transaction.agentRun.update({
-        where: { id },
+        where: { id, userId, status: snapshot.run.status, updatedAt: snapshot.run.updatedAt },
         data: { status: 'queued' },
+      }).catch((error: unknown) => {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+          throw new ConflictException(`Cannot ${action} run because its state changed. Check the latest status.`);
+        }
+        throw error;
       });
-      const sequence = snapshot.events.at(-1)?.sequence ?? -1;
+      // The status update above locks the Run. Reject before the event or
+      // delivery is written, rolling back the enqueue transition as well.
+      // Query-only reconciliation happens independently of retry/resume.
+      const unresolved = await transaction.runStep.findFirst({
+        where: { runId: id, kind: 'tool_call', status: 'unknown' },
+        select: { id: true },
+      });
+      if (unresolved) {
+        throw new ConflictException(`Cannot ${action} run while a tool outcome is unknown. Resolve the tool outcome first.`);
+      }
+      if (action === 'retry' && (snapshot.run.status === 'cancelled' || snapshot.run.status === 'failed')) {
+        const journal = new PrismaRuntimeEventStore(transaction);
+        const history = await journal.read(id);
+        if (history.length) {
+          const runtime = replayRuntime(id, history);
+          if (Object.values(runtime.pendingTools).some(value => value === 'prepared' || value === 'unknown')) {
+            throw new ConflictException('Cannot retry while a Core tool outcome is unknown. Resolve the tool outcome first.');
+          }
+          if (runtime.state === 'failed' || runtime.state === 'completed') {
+            // This Core stream is finalized and cannot execute another turn.
+            // Returning 201 here would reserve a delivery the Worker cannot use.
+            throw new ConflictException('Cannot retry a finalized Run. Start a new Run instead.');
+          }
+          if (runtime.state === 'cancelled') {
+            if (snapshot.run.status !== 'cancelled' || !runtime.retryableAfterReconciliation) {
+              throw new ConflictException('Cannot retry a finalized Run without verified successful tool receipts. Start a new Run instead.');
+            }
+            await journal.append(id, runtime.revision, [{
+              type: 'run.retry_after_reconciliation', runId: id, at: run.updatedAt.toISOString(),
+            }]);
+          }
+        }
+      }
+      const sequence = await this.nextRunSequence(transaction, id);
       const event = runEventSchema.parse({
         id: crypto.randomUUID(),
         runId: run.id,
-        sequence: sequence + 1,
+        sequence,
         occurredAt: run.updatedAt.toISOString(),
         type: 'run.status_changed',
         status: 'queued',
@@ -394,11 +442,22 @@ export class RunService {
     await tx.outboxEvent.updateMany({ where: { aggregateId: { in: ids }, topic: 'device.rpc', status: 'pending' },
       data: { status: 'cancelled', lockedAt: null, lockedBy: null, lastError: 'Run tree cancelled before dispatch' } });
     const steps = await tx.runStep.findMany({ where: { runId: { in: ids }, status: 'started' }, orderBy: { seq: 'asc' } });
+    const interruptedCalls = new Map<string, Set<string>>();
     for (const step of steps) {
       const status = step.kind === 'model_call' ? 'interrupted' : step.kind === 'subagent' || step.kind === 'approval' ? 'failed' : 'unknown';
       const completed = await tx.runStep.update({ where: { id: step.id }, data: {
         status, completedAt: new Date(), error: status === 'unknown' ? 'Run cancelled; external outcome requires reconciliation' : 'Run cancelled',
       } });
+      if (status === 'unknown' && step.kind === 'tool_call') {
+        // RunStep includes execution-only fields beyond the wire ToolCall.
+        const input = step.input as { id?: unknown } | null;
+        const invocationId = toolCallSchema.shape.id.safeParse(input?.id);
+        if (invocationId.success) {
+          const calls = interruptedCalls.get(step.runId) ?? new Set<string>();
+          calls.add(invocationId.data);
+          interruptedCalls.set(step.runId, calls);
+        }
+      }
       const event = runEventSchema.parse({ id: crypto.randomUUID(), runId: step.runId,
         sequence: await this.nextRunSequence(tx, step.runId), occurredAt: new Date().toISOString(), type: 'run.step_completed',
         step: { id: completed.id, runId: step.runId, seq: completed.seq, kind: completed.kind, status: completed.status,
@@ -407,6 +466,25 @@ export class RunService {
           startedAt: completed.startedAt.toISOString(), completedAt: completed.completedAt!.toISOString() },
       });
       await tx.runEvent.create({ data: { id: event.id, runId: event.runId, sequence: event.sequence, type: event.type, payload: event as any } });
+    }
+    for (const [runId, calls] of interruptedCalls) {
+      const journal = new PrismaRuntimeEventStore(tx);
+      const history = await journal.read(runId);
+      if (!history.length) continue;
+      const runtime = replayRuntime(runId, history);
+      const prepared = [...calls].filter(id => Object.hasOwn(runtime.pendingTools, id) && runtime.pendingTools[id] === 'prepared');
+      if (!prepared.length || runtime.state !== 'executing_tools') continue;
+      // The Run and its closing deliveries remain locked in this transaction.
+      // Record uncertainty rather than promoting a late response to a receipt.
+      // Runs cancelled before dispatch have no prepared call and keep their
+      // existing explicit retry path.
+      const at = new Date().toISOString();
+      await journal.append(runId, runtime.revision, [
+        ...prepared.map(invocationId => ({
+          type: 'tool.settled' as const, runId, invocationId, outcome: 'unknown' as const, at,
+        })),
+        { type: 'run.transitioned', runId, from: runtime.state, to: 'cancelled', at },
+      ]);
     }
     for (const row of affected) {
       if ((row.metadata as any)?.subagentsPending) await tx.agentRun.update({ where: { id: row.id }, data: {
@@ -487,7 +565,13 @@ export class RunService {
       },
       orderBy: { sequence: 'asc' },
     });
-    return events.map((event) => runEventSchema.parse(event.payload));
+    return events.map(event => this.decodeRunEvent(event));
+  }
+
+  private decodeRunEvent(event: { sequence: number; payload: Prisma.JsonValue }): RunEvent {
+    // Historic approval payloads sometimes used zero regardless of their
+    // stored sequence. Use the same cursor in SQL and on the wire.
+    return runEventSchema.parse({ ...(event.payload as Prisma.JsonObject), sequence: event.sequence });
   }
 
   async getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[]) {
@@ -506,6 +590,11 @@ export class RunService {
         SELECT metadata->>'modelId', metadata->>'chatUserMessageId', true,
           metadata->'chatCompaction'->'usage', NULL::jsonb, "createdAt", id
         FROM runs WHERE metadata->'chatCompaction' ? 'usage'
+        UNION ALL
+        SELECT r.metadata->>'modelId', r.metadata->>'chatUserMessageId', true,
+          s.checkpoint->'toolContextCompaction'->'usage', NULL::jsonb, s."startedAt", s.id
+        FROM runs r JOIN run_steps s ON s."runId" = r.id
+        WHERE s.kind = 'model_call' AND s.checkpoint->'toolContextCompaction' ? 'usage'
       )
       SELECT "modelId", "userMessageId", summary, usage, breakdown FROM calls ORDER BY at DESC, id DESC
     `;
@@ -559,8 +648,14 @@ export class RunService {
       orderBy: { seq: 'asc' },
     });
     return steps.map((step) => {
-      const output = step.output;
-      if (step.kind !== 'model_call' || !output || typeof output !== 'object' || Array.isArray(output)) return step;
+      if (step.kind !== 'model_call') return step;
+      const { checkpoint, output } = step;
+      if (checkpoint && typeof checkpoint === 'object' && !Array.isArray(checkpoint) &&
+          Object.hasOwn(checkpoint, 'toolContextCompaction')) {
+        const { toolContextCompaction: _internal, ...publicCheckpoint } = checkpoint;
+        step = { ...step, checkpoint: Object.keys(publicCheckpoint).length ? publicCheckpoint : null };
+      }
+      if (!output || typeof output !== 'object' || Array.isArray(output)) return step;
       const { reasoning: _reasoning, ...publicOutput } = output;
       return { ...step, output: publicOutput };
     });
@@ -576,6 +671,21 @@ export class RunService {
     if (run.userId !== userId)
       throw new ForbiddenException(`Run ${id} does not belong to current user`);
     return run.status;
+  }
+
+  private async appendApprovalEvent(
+    tx: Prisma.TransactionClient, runId: string, now: Date,
+    details: Pick<Extract<RunEvent, { type: 'run.status_changed' }>, 'type' | 'status'> |
+      Pick<Extract<RunEvent, { type: 'run.step_completed' }>, 'type' | 'step'>,
+  ): Promise<void> {
+    const event = runEventSchema.parse({
+      ...details, runId, id: crypto.randomUUID(),
+      sequence: await this.nextRunSequence(tx, runId), occurredAt: now.toISOString(),
+    });
+    await tx.runEvent.create({ data: {
+      id: event.id, runId, sequence: event.sequence, type: event.type,
+      payload: event as Prisma.InputJsonValue, occurredAt: now,
+    } });
   }
 
   /** 事件序列：取当前最大 sequence + 1（事务内调用，保证单调且不冲突）。 */
@@ -622,6 +732,60 @@ export class RunService {
     });
 
     return { accepted: true, runId: id, toolCallId: toolCall.id };
+  }
+
+  async expirePendingRunApproval(runId: string, approvalId: string, userId: string): Promise<boolean> {
+    return this.prisma.$transaction(async tx => {
+      if (!await this.lockWaitingApprovalRun(tx, runId, userId)) return false;
+      return this.expireLockedRunApproval(tx, runId, approvalId, userId, new Date());
+    });
+  }
+
+  private async lockWaitingApprovalRun(tx: Prisma.TransactionClient, runId: string, userId: string): Promise<boolean> {
+    // Acquire the same Run row lock as tool dispatch and cancellation
+    // before a decision or the sweep compares the deadline.
+    const run = await tx.agentRun.updateMany({
+      where: { id: runId, userId, status: 'waiting_for_approval' },
+      data: { status: 'waiting_for_approval' },
+    });
+    return run.count === 1;
+  }
+
+  private async expireLockedRunApproval(
+    tx: Prisma.TransactionClient, runId: string, approvalId: string, userId: string, now: Date,
+  ): Promise<boolean> {
+    const expiry = await tx.runApproval.updateMany({
+      where: { id: approvalId, runId, userId, source: 'run', status: 'pending', expiresAt: { lte: now } },
+      data: { status: 'expired', decidedAt: now },
+    });
+    if (!expiry.count) return false;
+
+    const step = await tx.runStep.findUnique({ where: { id: approvalId } });
+    if (step?.runId === runId && step.kind === 'approval' && step.status === 'started') {
+      await tx.runStep.update({ where: { id: approvalId }, data: {
+        status: 'interrupted', completedAt: now, checkpoint: { approval: 'expired', decidedAt: now.toISOString() },
+      } });
+      await this.appendApprovalEvent(tx, runId, now, {
+        type: 'run.step_completed',
+        step: { id: approvalId, runId, seq: step.seq, kind: 'approval', status: 'interrupted',
+          input: step.input, output: { decision: 'expired' }, startedAt: step.startedAt.toISOString(),
+          completedAt: now.toISOString() },
+      });
+    }
+    const journal = new PrismaRuntimeEventStore(tx);
+    const history = await journal.read(runId);
+    if (history.length) {
+      const snapshot = replayRuntime(runId, history);
+      if (!['completed', 'failed', 'cancelled'].includes(snapshot.state)) {
+        // Retire the Run, not the proposed/unknown tool evidence. In
+        // particular expiry does not prepare, settle, or retry an effect.
+        await journal.append(runId, snapshot.revision, [
+          { type: 'run.transitioned', runId, from: snapshot.state, to: 'cancelled', at: now.toISOString() },
+        ]);
+      }
+    }
+    await this.cancelInTransaction(tx, runId, userId);
+    return true;
   }
 
   /**
@@ -676,43 +840,16 @@ export class RunService {
       throw new BadRequestException('Session approval requires a session-scoped request');
     }
     if (run.status !== 'waiting_for_approval') return this.get(runId, userId);
-    if (approval.expiresAt && approval.expiresAt.getTime() < Date.now()) {
-      // 审批超时：标记 expired 并取消 Run，避免 pending 审批永久悬挂。
-      await this.prisma.$transaction(async (transaction) => {
-        const transitioned = await transaction.agentRun.updateMany({
-          where: { id: runId, userId, status: 'waiting_for_approval' }, data: { status: 'cancelled' },
-        });
-        if (!transitioned.count) return;
-        const claimed = await transaction.runApproval.updateMany({
-          where: { id: approvalId, runId, userId, status: 'pending' },
-          data: { status: 'expired', decidedAt: new Date() },
-        });
-        if (!claimed.count) throw new Error('Approval changed during decision.');
-        const now = new Date();
-        await transaction.runEvent.create({
-          data: {
-            id: crypto.randomUUID(),
-            runId,
-            sequence: await this.nextRunSequence(transaction, runId),
-            type: 'run.status_changed',
-            payload: {
-              id: crypto.randomUUID(),
-              runId,
-              sequence: 0,
-              occurredAt: now.toISOString(),
-              type: 'run.status_changed',
-              status: 'cancelled',
-            } as Prisma.InputJsonValue,
-            occurredAt: now,
-          },
-        });
-      });
-      return this.get(runId, userId);
-    }
-
     const resumeTool = decision === 'approved' || continueOnDeny;
     await this.prisma.$transaction(async (transaction) => {
+      if (!await this.lockWaitingApprovalRun(transaction, runId, userId)) return;
+      const current = await transaction.runApproval.findUnique({ where: { id: approvalId } });
+      if (!current || current.runId !== runId || current.status !== 'pending') return;
       const now = new Date();
+      if (current.expiresAt && current.expiresAt <= now) {
+        await this.expireLockedRunApproval(transaction, runId, approvalId, userId, now);
+        return;
+      }
       const transitioned = await transaction.agentRun.updateMany({
         where: { id: runId, userId, status: 'waiting_for_approval' },
         data: { status: resumeTool ? 'queued' : 'cancelled' },
@@ -750,31 +887,12 @@ export class RunService {
           },
         },
       });
-      await transaction.runEvent.create({
-        data: {
-          id: crypto.randomUUID(),
-          runId,
-          sequence: await this.nextRunSequence(transaction, runId),
-          type: 'run.step_completed',
-          payload: {
-            id: crypto.randomUUID(),
-            runId,
-            sequence: 0,
-            occurredAt: now.toISOString(),
-            type: 'run.step_completed',
-            step: {
-              id: approvalId,
-              runId,
-              seq: stepRow.seq,
-              kind: 'approval',
-              status: stepStatus,
-              input: stepRow.input,
-              output: { decision },
-              startedAt: stepRow.startedAt.toISOString(),
-              completedAt: now.toISOString(),
-            },
-          },
-          occurredAt: now,
+      await this.appendApprovalEvent(transaction, runId, now, {
+        type: 'run.step_completed',
+        step: {
+          id: approvalId, runId, seq: stepRow.seq, kind: 'approval', status: stepStatus,
+          input: stepRow.input, output: { decision },
+          startedAt: stepRow.startedAt.toISOString(), completedAt: now.toISOString(),
         },
       });
 
@@ -786,23 +904,7 @@ export class RunService {
             `Approval ${approvalId} has no toolCall input to resume`,
           );
         }
-        await transaction.runEvent.create({
-          data: {
-            id: crypto.randomUUID(),
-            runId,
-            sequence: await this.nextRunSequence(transaction, runId),
-            type: 'run.status_changed',
-            payload: {
-              id: crypto.randomUUID(),
-              runId,
-              sequence: 0,
-              occurredAt: new Date().toISOString(),
-              type: 'run.status_changed',
-              status: 'queued',
-            },
-            occurredAt: new Date(),
-          },
-        });
+        await this.appendApprovalEvent(transaction, runId, now, { type: 'run.status_changed', status: 'queued' });
         await this.outbox.enqueueToolRequested(
           transaction,
           {
@@ -814,23 +916,7 @@ export class RunService {
           priorityRankOf(run.priority),
         );
       } else {
-        await transaction.runEvent.create({
-          data: {
-            id: crypto.randomUUID(),
-            runId,
-            sequence: await this.nextRunSequence(transaction, runId),
-            type: 'run.status_changed',
-            payload: {
-              id: crypto.randomUUID(),
-              runId,
-              sequence: 0,
-              occurredAt: new Date().toISOString(),
-              type: 'run.status_changed',
-              status: 'cancelled',
-            },
-            occurredAt: new Date(),
-          },
-        });
+        await this.appendApprovalEvent(transaction, runId, now, { type: 'run.status_changed', status: 'cancelled' });
       }
     });
 

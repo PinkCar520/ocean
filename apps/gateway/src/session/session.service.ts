@@ -278,36 +278,40 @@ export class SessionService {
    * @returns 创建的消息 ID（用于关联 CapsuleSnapshot）
    */
   async addMessage(sessionId: string, dto: CreateMessageDto): Promise<string> {
-    // 如果没有显式提供 parentId，尝试找到该会话的最后一条消息作为父节点
-    let parentId = dto.parentId;
-    if (parentId === undefined) {
-      const lastMsg = await this.prisma.message.findFirst({
-        where: { sessionId },
-        orderBy: { createdAt: 'desc' },
-        select: { id: true },
+    return this.prisma.$transaction(async tx => {
+      let parentId = dto.parentId;
+      if (parentId === undefined) {
+        const lastMsg = await tx.message.findFirst({
+          where: { sessionId },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true },
+        });
+        parentId = lastMsg?.id;
+      } else if (parentId !== null) {
+        const parent = await tx.message.findFirst({
+          where: { id: parentId, sessionId },
+          select: { id: true },
+        });
+        if (!parent) throw new BadRequestException('Parent message is not in this session.');
+      }
+
+      const created = await tx.message.create({
+        data: {
+          sessionId,
+          parentId: parentId ?? undefined,
+          role: dto.role,
+          content: dto.content,
+          parts: dto.parts ?? undefined,
+          attachments: dto.attachments ?? undefined,
+          usage: dto.usage ?? undefined,
+        },
       });
-      parentId = lastMsg?.id;
-    }
-
-    const created = await this.prisma.message.create({
-      data: {
-        sessionId,
-        parentId: parentId ?? undefined,
-        role: dto.role,
-        content: dto.content,
-        parts: dto.parts ?? undefined,
-        attachments: dto.attachments ?? undefined,
-        usage: dto.usage ?? undefined,
-      },
+      await tx.session.update({
+        where: { id: sessionId },
+        data: { updatedAt: new Date() },
+      });
+      return created.id;
     });
-
-    // 更新会话的 updatedAt，让列表排序正确
-    await this.prisma.session.update({
-      where: { id: sessionId },
-      data: { updatedAt: new Date() },
-    });
-
-    return created.id;
   }
 
   /**

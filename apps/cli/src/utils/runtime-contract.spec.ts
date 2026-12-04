@@ -15,6 +15,52 @@ describe('portable runtime contract', () => {
   expect(canTransition('completed', 'calling_model')).toBe(false);
   expect(() => replayRuntime(runId, [created, transition('created', 'completed')])).toThrow('Invalid runtime transition');
  });
+ it('settles only the matching unprepared proposal on a recorded explicit denial', () => {
+  const proposed: RuntimeEvent = {
+   type: 'tool.proposed', runId, at: created.at, invocationId: 'tool-1', toolName: 'file_write',
+   inputDigest: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a',
+  };
+  const events = [created, transition('created', 'preparing_context'), transition('preparing_context', 'calling_model'),
+   transition('calling_model', 'validating_tools'), proposed, transition('validating_tools', 'executing_tools')];
+  const denied = {
+   type: 'tool.rejected', runId, at: created.at, invocationId: 'tool-1', toolName: 'file_write', reason: 'approval',
+  } as const;
+  const recorded = { ...denied, transcriptRecorded: true } as const;
+  expect(replayRuntime(runId, [...events, denied]).pendingTools).toEqual({});
+  expect(replayRuntime(runId, [...events, recorded]).pendingTools).toEqual({ 'tool-1': 'failed' });
+  expect(() => replayRuntime(runId, [...events, { ...recorded, toolName: 'wrong' }])).toThrow('Invalid recorded tool denial');
+  expect(() => replayRuntime(runId, [...events, recorded, recorded])).toThrow('Invalid recorded tool denial');
+ });
+ it('requires a later verified settlement and an explicit retry event after cancellation', () => {
+  const digest = '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a';
+  const invocation = { id: 'first', runId, toolName: 'echo', input: {}, inputDigest: digest, host: 'remote' as const };
+  const events: RuntimeEvent[] = [
+   created, transition('created', 'preparing_context'), transition('preparing_context', 'calling_model'),
+   transition('calling_model', 'validating_tools'),
+   { type: 'tool.proposed', runId, at: created.at, invocationId: 'first', toolName: 'echo', inputDigest: digest },
+   { type: 'tool.proposed', runId, at: created.at, invocationId: 'sibling', toolName: 'echo', inputDigest: digest },
+   transition('validating_tools', 'executing_tools'),
+   { type: 'tool.prepared', runId, at: created.at, invocation },
+   { type: 'tool.settled', runId, at: created.at, invocationId: 'first', outcome: 'unknown' },
+   transition('executing_tools', 'cancelled'),
+  ];
+  const retry: RuntimeEvent = { type: 'run.retry_after_reconciliation', runId, at: created.at };
+  expect(() => replayRuntime(runId, [...events, retry])).toThrow('requires a reconciled cancelled run');
+  const proved: RuntimeEvent[] = [...events,
+   { type: 'tool.reconciled', runId, at: created.at, invocationId: 'first', outcome: 'succeeded', result: { receipt: 1 } },
+  ];
+  expect(replayRuntime(runId, proved)).toMatchObject({ state: 'cancelled', retryableAfterReconciliation: true });
+  expect(() => replayRuntime(runId, [...events,
+   { type: 'tool.reconciled', runId, at: created.at, invocationId: 'first', outcome: 'failed' }, retry,
+  ])).toThrow('requires a reconciled cancelled run');
+
+  expect(() => replayRuntime(runId, [...proved, transition('cancelled', 'executing_tools')])).toThrow('Invalid runtime transition');
+  const resumed = replayRuntime(runId, [...proved, retry]);
+  expect(resumed.state).toBe('executing_tools');
+  expect(resumed.pendingTools).toEqual({ first: 'succeeded' });
+  expect(resumed.queuedTools).toHaveProperty('sibling');
+  expect(() => replayRuntime(runId, [...proved, retry, retry])).toThrow('requires a reconciled cancelled run');
+ });
  it('blocks completion while a tool result is unknown', () => {
   const invocation = { id: 'tool-1', runId, toolName: 'shell', input: {}, inputDigest: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a', host: 'local' as const };
   const events: RuntimeEvent[] = [

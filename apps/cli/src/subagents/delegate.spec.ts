@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { describe, it, expect, vi } from 'vitest';
 import { createDelegationTool } from './delegate.js';
 describe('subagent delegation', () => {
@@ -40,7 +41,7 @@ it('reuses persisted parent tool results without running the child again', async
   expect(run).not.toHaveBeenCalled();
 });
 
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadSubagents } from './delegate.js';
@@ -89,3 +90,53 @@ it('persists child identity and returns completed results after recreating the d
   expect(children[0].subagent).toMatchObject({ parentSessionId: session.id, status: 'succeeded', toolCallId: 'child' });
  } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+it.skipIf(process.platform === 'win32')('does not restart a persisted child after its process is killed', async () => {
+ const root = await mkdtemp(join(tmpdir(), 'ocean-delegate-crash-'));
+ try {
+  const store = new SessionStore(root);
+  const parent = await store.create(root);
+  await store.save(parent.id, root, [{ role: 'user', content: 'inspect the fixture' }]);
+  const child = `
+    import { createDelegationTool } from './src/subagents/delegate.ts';
+    import { SessionStore } from './src/utils/session-store.ts';
+    import { appendFileSync, closeSync, fsyncSync, openSync } from 'node:fs';
+    import { join } from 'node:path';
+    const [root, sessionId, mode] = process.argv.slice(1);
+    const tool = createDelegationTool([
+      { name: 'review', description: 'Review', prompt: '', tools: ['file_read'], maxSteps: 1 },
+    ], {
+      model: {}, tools: { file_read: {} }, systemPrompt: '',
+      persistence: { store: new SessionStore(root), sessionId, workspace: root },
+      run: async () => {
+        const fd = openSync(join(root, 'child-starts'), 'a');
+        try { appendFileSync(fd, 'started\\n'); fsyncSync(fd); } finally { closeSync(fd); }
+        if (mode === 'crash') process.kill(process.pid, 'SIGKILL');
+        return { text: 'unexpected restart' };
+      },
+    });
+    try {
+      await tool.execute({ agent: 'review', task: 'inspect the fixture' }, { toolCallId: 'child-crash' });
+      throw new Error('Child unexpectedly completed');
+    } catch (error) {
+      if (mode === 'crash' || !String(error).includes('automatic replay prohibited')) throw error;
+      process.stdout.write('refused replay');
+    }
+  `;
+  const run = (mode: string) => execFileSync(process.execPath, [
+   '--import', 'tsx', '--input-type=module', '-e', child, root, parent.id, mode,
+  ], { encoding: 'utf8', stdio: 'pipe', timeout: 8000 });
+  expect(() => run('crash')).toThrow(expect.objectContaining({ signal: 'SIGKILL' }));
+  const children = (await store.list(root)).filter(session => session.subagent);
+  expect(children).toHaveLength(1);
+  expect(children[0].subagent).toMatchObject({
+   parentSessionId: parent.id, toolCallId: 'child-crash', agent: 'review',
+  });
+  const reopened = new SessionStore(root);
+  expect((await reopened.load(children[0].id, root)).subagent?.status).toBe('unknown');
+  expect(run('resume')).toBe('refused replay');
+  expect(await readFile(join(root, 'child-starts'), 'utf8')).toBe('started\n');
+  expect((await reopened.loadPersisted(parent.id, root)).messages).toEqual([{ role: 'user', content: 'inspect the fixture' }]);
+ } finally { await rm(root, { recursive: true, force: true }); }
+}, 20000);
