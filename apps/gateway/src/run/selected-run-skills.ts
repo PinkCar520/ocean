@@ -1,19 +1,14 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { countTextTokens } from '@ocean/core';
+import { parseSkillPolicyToolList } from '../skill/policy-tool-list';
 
 const MAX_SKILLS = 8;
 const MAX_GUIDANCE_TOKENS = 2048;
 
 function toolList(value: Prisma.JsonValue, field: string): string[] | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.hasOwn(value, field)) return;
-  const raw = value[field];
-  const names = typeof raw === 'string' ? raw.trim().split(/\s+/).filter(Boolean) : raw;
-  if (!Array.isArray(names) || names.length > 128 ||
-      !names.every((name): name is string => typeof name === 'string' && /^[a-zA-Z0-9_.:-]{1,128}$/.test(name))) {
-    throw new BadRequestException('Invalid selected skill tool policy.');
-  }
-  return names;
+  return parseSkillPolicyToolList(value[field]);
 }
 
 /** Resolve explicit, registry-backed selections once with the Run owner.

@@ -517,6 +517,42 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await db.skill.delete({ where: { slug } });
   }
  }, 15000);
+ it('preserves a local YAML import tool policy when the selected Skill reaches Worker', async () => {
+  const slug = `yaml-policy-${randomUUID()}`;
+  const guidance = 'Imported YAML policy fixture guidance';
+  const fileContent = [
+   '---', `name: ${slug}`, 'description: Offline fixture',
+   'allowed-tools: [echo, file_read]', 'requires-approval: [echo]', '---', guidance,
+  ].join('\n');
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  const requestStart = providerContract.requests.length;
+  registry.register({ ...echo, requiresApproval: false, execute });
+  try {
+   const imported = await request(app.getHttpServer()).post('/api/skills/import')
+    .auth(auth(), { type: 'bearer' }).send({ source: 'local', fileContent }).expect(201);
+   expect(imported.body.success).toBe(true);
+   expect((await db.skill.findUniqueOrThrow({ where: { slug } })).manifest).toMatchObject({
+    'allowed-tools': ['echo', 'file_read'], 'requires-approval': ['echo'],
+   });
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Imported YAML selected skill fixture',
+     metadata: { modelId: providerModelId, nonInteractive: true, selectedSkillRefs: [slug],
+      toolNames: ['echo', 'counter.increment'] } }).expect(201);
+   worker.start();
+   await waitFor(response.body.run.id, 'succeeded');
+   const requests = providerContract.requests.slice(requestStart);
+   expect(requests).toHaveLength(2);
+   expect(requests[0].tools?.map(tool => tool.function.name)).toEqual(['echo']);
+   expect(requests.every(req => JSON.stringify(req.messages).includes(guidance))).toBe(true);
+   expect(requests.at(-1)?.messages.find(message => message.role === 'tool')?.content).toContain('requires approval');
+   expect(execute).not.toHaveBeenCalled();
+  } finally {
+   worker.stop();
+   registry.register(echo);
+   await db.skill.deleteMany({ where: { slug } });
+  }
+ }, 15000);
  it('closes a pending session-history summary when its Run is cancelled', async () => {
   const marker = 'Hold provider until interrupted: prior session summary';
   const priorLimit = process.env.WORKER_CHAT_CONTEXT_TOKENS;
