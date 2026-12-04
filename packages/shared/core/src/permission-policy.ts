@@ -289,6 +289,7 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
     local_notebook_edit: ['local_notebook_edit', 'notebook_edit', 'NotebookEdit', 'Edit'],
     local_notebook_read: ['local_notebook_read', 'file_read', 'Read'],
     local_git: ['local_git', 'Git'],
+    activate_skill: ['activate_skill', 'Skill'],
     lsp: ['lsp', 'local_lsp', 'LSP'],
     local_lsp: ['lsp', 'local_lsp', 'LSP'],
   };
@@ -306,6 +307,19 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
   if (parsed.content === undefined) return true;
 
   const content = parsed.content;
+  // Skill rules match the catalog identity, not arbitrary tool argument paths.
+  // Reference behavior: exact name or explicit :* prefix; slash on rule is optional.
+  if (toolName === 'activate_skill') {
+    if (typeof args?.skill_name !== 'string' || !args.skill_name) return false;
+    const name = args.skill_name;
+    const pattern = content.replace(/^\//, '');
+    if (!pattern) return false;
+    if (pattern.endsWith(':*')) {
+      const prefix = pattern.slice(0, -2);
+      return prefix.length > 0 && name.startsWith(prefix);
+    }
+    return name === pattern;
+  }
   const candidates = Array.isArray(args?.paths) ? args.paths.filter((value: unknown): value is string => typeof value === 'string') : [];
   if (['Bash', 'bash', 'local_bash', 'PowerShell', 'powershell', 'local_powershell'].includes(parsed.toolName)) {
     const caseInsensitive = ['PowerShell', 'powershell', 'local_powershell'].includes(parsed.toolName);

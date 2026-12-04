@@ -79,6 +79,34 @@ describe('CLI Agent tool adapter', () => {
     await expect(tools.activate_skill.execute({ skill_name: 'missing' }, {})).resolves.toHaveProperty('error');
   });
 
+  it('enforces named Skill rules at the real CLI activation boundary before reading guidance', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-skill-permissions-'));
+    await mkdir(path.join(tempRoot, '.ocean'));
+    await writeFile(path.join(tempRoot, '.ocean', 'settings.json'), JSON.stringify({
+      mode: 'bypassPermissions',
+      allow: ['Skill'],
+      deny: ['Skill(/blocked)', 'Skill(private-:*)'],
+      ask: ['Skill(review)'],
+    }));
+    const read = vi.fn(() => 'private guidance');
+    const skills = ['blocked', 'private-review', 'review', 'review-extra'].map(name => ({
+      manifest: { name, description: name },
+      sourcePath: path.join(tempRoot, name),
+      get content() { return read(); },
+    }));
+    const tools = await toAgentToolSet({ cwd: tempRoot, userId: 'tester', sessionId: 'skill-policy' }, undefined, skills);
+    for (const name of ['blocked', 'private-review']) {
+      const input = { skill_name: name };
+      expect(await tools.activate_skill.beforeApproval(input)).toContain('Permission policy denied');
+      await expect(tools.activate_skill.execute(input, {})).resolves.toHaveProperty('error');
+    }
+    expect(read).not.toHaveBeenCalled();
+    expect(tools.activate_skill.requiresApproval({ skill_name: 'review' })).toBe(true);
+    expect(tools.activate_skill.requiresApproval({ skill_name: 'review-extra' })).toBe(false);
+    await expect(tools.activate_skill.execute({ skill_name: 'review-extra' }, {})).resolves.toMatchObject({ skill: 'review-extra' });
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it('applies shared permission modes and global deny rules before local execution', async () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-cli-permissions-'));
     const workspace = path.join(tempRoot, 'workspace');

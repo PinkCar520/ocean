@@ -273,3 +273,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.8 R01：Runtime 身份字典加固（待 CI 与独立验收）
 
 基于 af9709e 的独立验收：参考 restored-src/src/skills/loadSkillsDir.ts 使用 Map/Set 管理发现、去重与动态 Skill 身份。Ocean 保留现有 RuntimeSnapshot Record 契约，以无原型字典承载 pendingTools、queuedTools、skillToolConstraints 与追加审批，避免普通对象继承属性导致身份冲突或约束丢失。新增 Core 重放/工具 claim/settle 特殊身份回归及默认 CLI 子进程真实 Skill 激活、模型投影、恶意回传隐藏工具的零效果断言。不改变事件格式或 Skill 名称语义。参考目录根 LICENSE/package.json 在当前源码基线无法取得，未直接复制参考源码，仅借鉴其身份索引设计。此切片不关闭 R02 审批缓存、R03 轮次提交边界或 Phase 0，不提升能力账本。
+
+### 11.9 B06/B05：Skill 激活权限规则迁移（待 CI）
+
+直接核对参考 `restored-src/src/tools/SkillTool/SkillTool.ts:443–575` 和 `restored-src/src/utils/permissions/permissions.ts:1157–1315`：Skill 名称精确匹配、显式 `:*` 前缀及规则前导斜杠规范化；拒绝和明确询问优先于允许。迁入共享 permission-policy 的 activate_skill 参数匹配，实际 CLI 工具适配器复用已有 deny/ask 门，并增加拒绝时不读取正文的回归及两端策略适配器对照。参考源码未直接复制（授权许可未确认）。本切片不将 Skill allowed-tools 自动转为授权规则，也不声称 Gateway registry 选择已经接入同等激活审批；持久化、版本授权及 command 来源权限仍须独立设计和验收。账本不变。
