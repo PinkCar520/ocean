@@ -82,7 +82,7 @@ test('product validation uses one reusable execution per relevant PR',()=>{
   assert.ok(block.includes('uses: ./.github/workflows/'+file+'.yml'));
  }
  assert.match(ci,/fetch-depth: 2/);
- assert.match(ci,/PR_BASE_SHA: \$\{\{ github.event.pull_request.base.sha \}\}/);
+ assert.match(ci,/PR_HEAD_SHA: \$\{\{ github.event.pull_request.head.sha \}\}/);
 });
 test('scope includes shared contracts, lockfiles, deleted or renamed paths and OLO',()=>{
  assert.deepEqual(affectedProducts(['docs/README.md']),{website:false,ios:false});
@@ -94,17 +94,25 @@ test('scope includes shared contracts, lockfiles, deleted or renamed paths and O
  }
  assert.deepEqual(affectedProducts(['apps/web/a','products/olo/a']),{website:true,ios:true});
 });
-test('PR scope fails closed on missing or stale checkout and uses an untruncated NUL diff',()=>{
- const sha='a'.repeat(40),base='b'.repeat(40);
+test('PR scope authenticates the checked-out merge and head and diffs its actual base without truncation',()=>{
+ const sha='a'.repeat(40),newBase='b'.repeat(40),head='c'.repeat(40);
  const git=(command,args)=>{
   assert.equal(command,'git');
-  if(args[1]==='HEAD')return sha+'\n';
-  if(args[1]==='HEAD^1')return base+'\n';
-  assert.deepEqual(args,['diff','--name-only','--no-renames','-z',base,sha,'--']);
+  if(args[0]==='rev-parse') {
+   assert.deepEqual(args,['rev-parse','HEAD']);
+   return sha+'\n';
+  }
+  if(args[0]==='show') {
+   assert.deepEqual(args,['show','-s','--format=%P',sha]);
+   return newBase+' '+head+'\n';
+  }
+  assert.deepEqual(args,['diff','--name-only','--no-renames','-z',newBase,sha,'--']);
   return Array.from({length:350},(_,i)=>'docs/'+i).concat(['products/olo/a','packages/contracts/line\nbreak']).join('\0')+'\0';
  };
- assert.deepEqual(determineScope('pull_request',sha,base,git),{website:true,ios:true});
- assert.throws(()=>determineScope('pull_request',sha,'c'.repeat(40),git),/does not match/);
+ assert.deepEqual(determineScope('pull_request',sha,head,git),{website:true,ios:true});
+ assert.throws(()=>determineScope('pull_request',sha,'d'.repeat(40),git),/does not match event head/);
+ assert.throws(()=>determineScope('pull_request','d'.repeat(40),head,git),/does not match event merge commit/);
+ assert.throws(()=>determineScope('pull_request',sha,head,(cmd,args)=>args[0]==='show'?head+'\n':git(cmd,args)),/two-parent merge/);
  assert.throws(()=>determineScope('pull_request',sha,'',git),/Missing/);
  assert.deepEqual(determineScope('push',sha,null,()=>{throw Error('unexpected git')}),{website:false,ios:false});
 });

@@ -120,7 +120,7 @@ jobs:
       - name: Detect affected products from the checked-out merge
         id: scope
         env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/engineering/product-scope.mjs
 
   website:
