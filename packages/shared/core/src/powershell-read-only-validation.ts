@@ -31,7 +31,7 @@ export type ParsedPowerShellCommand = {
 };
 type ParsedVariable = { path: string; isSplatted: boolean };
 const getPlatform = () => process.platform === 'win32' ? 'windows' : process.platform;
-const PS_TOKENIZER_DASH_CHARS = new Set(['-', '\u2013', '\u2014', '\u2015']);
+export const PS_TOKENIZER_DASH_CHARS = new Set(['-', '\u2013', '\u2014', '\u2015']);
 function isPowerShellParameter(arg: string, elementType?: string): boolean {
   if (elementType !== undefined) return elementType === 'Parameter';
   return arg.length > 0 && PS_TOKENIZER_DASH_CHARS.has(arg[0]!);
@@ -40,7 +40,7 @@ function isNullRedirectionTarget(target: string): boolean {
   const t = target.trim().toLowerCase();
   return t === '$null' || t === '${null}';
 }
-function getPipelineSegments(parsed: ParsedPowerShellCommand): ParsedStatement[] { return parsed.statements; }
+export function getPipelineSegments(parsed: ParsedPowerShellCommand): ParsedStatement[] { return parsed.statements; }
 export function deriveSecurityFlags(parsed: ParsedPowerShellCommand) {
   const nodes = parsed.evidence.nodes;
   return {
@@ -89,28 +89,34 @@ function adaptSecurityCommand(cmd: PowerShellAstEvidence['commands'][number]): P
 /** Existing Ocean flat AST proof remains mandatory. Reconstruct pipeline
  * boundaries from validated source offsets, without guessing nested commands.
  */
-export function referencePowerShellReadOnly(evidence: PowerShellAstEvidence | undefined): boolean {
+export function adaptFlatPowerShellEvidence(evidence: PowerShellAstEvidence | undefined): ParsedPowerShellCommand | undefined {
   if (!evidence?.valid || !evidence.flat || evidence.errors.length || !evidence.commands.length ||
-      hasSyncSecurityConcerns(evidence.source)) return false;
+      hasSyncSecurityConcerns(evidence.source)) return undefined;
   const statements: ParsedStatement[] = [];
   let lastEnd = 0;
   for (const cmd of evidence.commands) {
     if (cmd.start === undefined || cmd.end === undefined || cmd.start < lastEnd ||
-        evidence.source.slice(cmd.start, cmd.end) !== cmd.text || cmd.redirections.length) return false;
+        evidence.source.slice(cmd.start, cmd.end) !== cmd.text || cmd.redirections.length) return undefined;
     const separator = evidence.source.slice(lastEnd, cmd.start);
-    if (!/^[\s;|]*$/.test(separator)) return false;
+    if (!/^[\s;|]*$/.test(separator)) return undefined;
     const adapted = adaptCommand(cmd);
-    if (!adapted) return false;
+    if (!adapted) return undefined;
     if (separator.includes('|')) {
-      if (!statements.length || separator.includes(';')) return false;
+      if (!statements.length || separator.includes(';')) return undefined;
       statements.at(-1)!.commands.push(adapted);
     } else statements.push({ statementType: 'PipelineAst', commands: [adapted], redirections: [] });
     lastEnd = cmd.end;
   }
-  if (!/^[\s;]*$/.test(evidence.source.slice(lastEnd)) || evidence.fileRedirections?.length) return false;
-  return isReadOnlyCommand(evidence.source, { valid: true, statements, evidence, variables: evidence.variables ?? [], typeLiterals: evidence.typeLiterals });
+  if (!/^[\s;]*$/.test(evidence.source.slice(lastEnd)) || evidence.fileRedirections?.length) return undefined;
+  return { valid: true, statements, evidence, variables: evidence.variables ?? [], typeLiterals: evidence.typeLiterals };
 }
 
+
+/** Apply the original read-only decision to the same trusted AST adapter. */
+export function referencePowerShellReadOnly(evidence: PowerShellAstEvidence | undefined): boolean {
+  const parsed = adaptFlatPowerShellEvidence(evidence);
+  return !!parsed && isReadOnlyCommand(parsed.evidence.source, parsed);
+}
 
 /** Security scans all CommandAst nodes, including nested and dynamic names.
  * Flat evidence is not required for restrictive checks. Grouping into one

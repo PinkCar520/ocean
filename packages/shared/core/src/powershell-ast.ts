@@ -3,7 +3,8 @@ import { promisify } from 'node:util';
 import { homedir } from 'node:os';
 import { dirname } from 'node:path';
 import { powerShellPathConfig, powerShellPathParameterKind } from './powershell-path-config.js';
-import { referencePowerShellReadOnly } from './powershell-read-only-validation.js';
+import { referencePowerShellReadOnly, adaptPowerShellSecurityEvidence } from './powershell-read-only-validation.js';
+import { isSymlinkCreatingCommand } from './powershell-mode-validation.js';
 
 const execute = promisify(execFile);
 const MAX_INPUT_BYTES = 4500;
@@ -265,7 +266,11 @@ export interface PowerShellPathAnalysis { accesses: PowerShellPathAccess[]; ambi
  * that a script is safe. */
 export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerShellPathAnalysis {
   const accesses: PowerShellPathAccess[] = [];
-  let ambiguous = false;
+  // Reference modeValidation compound link guard: a newly created link
+  // changes the path namespace for subsequent commands. Never use guessed
+  // paths through it as positive evidence; still retain explicit deny checks.
+  const commands = adaptPowerShellSecurityEvidence(evidence).statements.flatMap(statement => statement.commands);
+  let ambiguous = commands.length > 1 && commands.some(isSymlinkCreatingCommand);
   const values = (value: PowerShellLiteralEvidence | null | undefined): string[] => {
     const items = value?.kind === 'ArrayLiteralAst' ? value.items ?? [] : value ? [value] : [];
     if (!items.length) ambiguous = true;

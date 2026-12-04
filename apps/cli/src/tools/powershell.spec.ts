@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from './powershell.js';
-import { decodePowerShellAst, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
+import { decodePowerShellAst, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
 import { execFileSync } from 'node:child_process';
 import { SecurityEngine } from '../utils/security.js';
 import { toAgentToolSet } from './index.js';
@@ -43,6 +43,30 @@ describe('CLI PowerShell tool', () => {
       changed.commands[0].elements[2].text = "'" + target + "'";
       expect(nativePowerShellReadOnlyPaths(changed), target).toBeUndefined();
     }
+  });
+
+  it('ports reference acceptEdits candidate semantics without overriding the Host grant boundary', () => {
+    const name = 'Set-Content';
+    const literal = (text: string) => ({ kind: 'StringConstantExpressionAst', text, value: text, parameter: null, hasArgument: false });
+    const source = name + ' notes.txt hello';
+    const evidence: PowerShellAstEvidence = {
+      schema: 1, source, valid: true, simple: true, flat: true, errors: [], nodes: ['CommandAst', 'StringConstantExpressionAst'], tokens: [],
+      commands: [{ name, text: source, start: 0, end: source.length, invocationOperator: 'Unknown', redirections: [],
+        elements: [literal(name), literal('notes.txt'), literal('hello')] }],
+    };
+    expect(referencePowerShellMode(evidence, 'acceptEdits').behavior).toBe('allow');
+    for (const mode of ['default', 'plan', 'dontAsk', 'bypassPermissions'] as const) {
+      expect(referencePowerShellMode(evidence, mode).behavior).toBe('passthrough');
+    }
+    expect(referencePowerShellMode({ ...evidence, flat: false }, 'acceptEdits').behavior).toBe('passthrough');
+    expect(referencePowerShellMode({ ...evidence, nodes: [...evidence.nodes, 'ScriptBlockExpressionAst'] }, 'acceptEdits').behavior).toBe('passthrough');
+    expect(nativePowerShellReadOnlySegments(evidence)).toBeUndefined();
+    expect(isSymlinkCreatingCommand({ name: 'ni', args: ['-it:Junction'] })).toBe(true);
+    expect(isSymlinkCreatingCommand({ name: 'New-Item', args: ['-ItemType', 'File'] })).toBe(false);
+    const link = { name: 'New-Item', invocationOperator: 'Unknown', redirections: [],
+      elements: [literal('New-Item'), { ...literal('-it:Junction'), kind: 'CommandParameterAst', parameter: 'it', hasArgument: true,
+        argument: { kind: 'StringConstantExpressionAst', text: 'Junction', value: 'Junction' } }] };
+    expect(analyzePowerShellPaths({ ...evidence, commands: [link, ...evidence.commands] }).ambiguous).toBe(true);
   });
 
   it('uses the copied security validators on native AST evidence, without treating passthrough as allow', () => {

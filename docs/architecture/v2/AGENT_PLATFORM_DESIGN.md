@@ -448,3 +448,7 @@ Session 写入/追加、Runtime event append 与 query-only journal reconciliati
 ### R02 PowerShell security validators 源码复制（待 CI）
 
 直接复制参考 powershellSecurity.ts 全部 24 个聚合 validator 及原顺序，clmTypes.ts、dangerousCmdlets.ts、dangerousPatterns.ts 和 parser.ts 所需的五个查询 helper；复用已移植的 AST adapter/Common Aliases。原生 AST 新增变量路径/splat/type literal 证据及解码校验。CLI command grant 与 subcommand policy（含 daemon 调用）接入 referencePowerShellSecurity；Ask 仍继续扫描 Deny，passthrough 不意味着 Allow。保留既有 Ocean 硬拒绝、路径限制和窄正向授权；未迁移整个 parser 或权限模式，未接入 NEVER_SUGGEST UI，未宣称等价。新增纯 AST 回归，账本不变。
+
+### R02 PowerShell modeValidation 源码复制（待 CI）
+
+参考文件实际名为 `PowerShellTool/modeValidation.ts`，直接复制 `ACCEPT_EDITS_ALLOWED_CMDLETS`、`isAcceptEditsAllowedCmdlet`、`isItemTypeParamAbbrev`、`isSymlinkCreatingCommand` 和完整 `checkPermissionMode` 判断体；仅适配 types/import。复用已有 flat AST adapter（提取同一函数，不重写 parser），referencePowerShellMode 输出候选 allow/passthrough。链接创建与复合路径 namespace 变化接入 Core analyzePowerShellPaths，保留 deny 检查。当前 mode allow 不直接赋予写权限；参考 pathValidation/permissions 全局排序及实际权限模式调度仍待接入验收。保持 Ocean 硬拒绝、CLI/Gateway 现有授权边界，新增结构化回归测试，不提升账本。
