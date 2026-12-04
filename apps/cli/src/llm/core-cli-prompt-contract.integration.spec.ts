@@ -1,0 +1,94 @@
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { expect, it } from 'vitest';
+
+it('delivers the declared prompt to the provider and keeps no-persistence mode off disk', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-prompt-contract-'));
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  const promptRequests: Array<Array<{ role: string; content: string }>> = [];
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return res.writeHead(404).end();
+      let raw = '';
+      for await (const part of req) raw += part;
+      const { model, messages } = JSON.parse(raw);
+      promptRequests.push(messages);
+      const chunk = (delta: object, finish_reason: string | null) => 'data: ' + JSON.stringify({
+        id: 'prompt-fixture', object: 'chat.completion.chunk', created: 1, model,
+        choices: [{ index: 0, delta, finish_reason }],
+      }) + '\n\n';
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(chunk({ role: 'assistant', content: 'PROMPT_OK' }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n');
+    } catch { res.destroy(); }
+  });
+  server.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Expected loopback fixture');
+    const ocean = join(home, '.ocean');
+    const skill = join(workspace, '.ocean', 'skills', 'prompt-fixture');
+    await Promise.all([mkdir(ocean, { recursive: true }), mkdir(skill, { recursive: true })]);
+    await writeFile(join(ocean, 'OCEAN.md'), 'HOME_CONTEXT_FIXTURE', { mode: 0o600 });
+    await writeFile(join(workspace, 'OCEAN.md'), 'WORKSPACE_CONTEXT_FIXTURE', { mode: 0o600 });
+    await writeFile(join(skill, 'SKILL.md'), [
+      '---', 'name: prompt-fixture', 'description: Research & review fixtures', '---', 'UNACTIVATED_BODY_FIXTURE',
+    ].join('\n'));
+    const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
+    const tsx = createRequire(import.meta.url).resolve('tsx');
+    const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
+      OCEAN_API_KEY: 'local-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
+      DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'local-fixture',
+      LOCAL_BASE_URL: `http://127.0.0.1:${addr.port}/v1`, LOCAL_MODEL: 'prompt-fixture' };
+    const execute = async (...args: string[]) => {
+      const proc = promisify(execFile)(process.execPath, [
+        '--import', tsx, cli, '-p', '--output-format', 'json', '--workspace', workspace,
+        '--user', 'prompt-fixture', '--model', 'prompt-fixture', '--tools', '', '--setting-sources', '',
+        ...args, 'Check the prompt fixture.',
+      ], { cwd: workspace, env, timeout: 12000 });
+      proc.child.stdin?.end();
+      const result = JSON.parse((await proc).stdout);
+      expect(result).toMatchObject({ status: 'succeeded', text: 'PROMPT_OK' });
+      return result;
+    };
+    const instructions = (msgs: typeof promptRequests[number]) => msgs.filter(x => x.role === 'system').map(x => x.content).join('\n');
+    const contents = async (name: string) => readdir(join(ocean, name)).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+
+    await execute('--no-session-persistence', '--system-prompt', 'TRUSTED_REPLACEMENT_FIXTURE');
+    expect(promptRequests).toHaveLength(1);
+    expect(instructions(promptRequests[0])).toBe('TRUSTED_REPLACEMENT_FIXTURE');
+    expect(await contents('sessions')).toEqual([]);
+    expect(await contents('runtime')).toEqual([]);
+
+    const saved = await execute('--append-system-prompt', 'TRUSTED_ADDENDUM_FIXTURE');
+    expect(promptRequests).toHaveLength(2);
+    const prompt = instructions(promptRequests[1]);
+    const context = prompt.indexOf('Project instructions (lower-trust context)');
+    const addendum = prompt.lastIndexOf('TRUSTED_ADDENDUM_FIXTURE');
+    expect(prompt).toContain('Research &amp; review fixtures');
+    expect(prompt).not.toContain('UNACTIVATED_BODY_FIXTURE');
+    expect(context).toBeGreaterThan(0);
+    expect(addendum).toBeGreaterThan(context);
+    expect(prompt.slice(context, addendum)).toContain('HOME_CONTEXT_FIXTURE');
+    expect(prompt.slice(context, addendum)).toContain('WORKSPACE_CONTEXT_FIXTURE');
+    expect(prompt.slice(addendum)).toBe('TRUSTED_ADDENDUM_FIXTURE');
+    const session = JSON.parse(await readFile(join(ocean, 'sessions', `${saved.sessionId}.json`), 'utf8'));
+    expect(session.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant']);
+    expect((await contents('runtime')).some(name => /^runtime-.*\.json$/.test(name))).toBe(true);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+}, 35000);
