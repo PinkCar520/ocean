@@ -440,3 +440,7 @@ Session 写入/追加、Runtime event append 与 query-only journal reconciliati
 ### R02 PowerShell 路径检查源码迁移续接（待 CI）
 
 直接迁入参考 pathValidation.ts 的 hasComplexColonValue、expandTilde、getGlobBaseDirectory、isDangerousRemovalRawPath 与 permissions/pathValidation.ts 的系统目录删除保护函数；Ocean AST 增加 expression pipeline source 证据，按 checkPathConstraintsForStatement 对表达式管道强制 ask 并保留字面量 deny 检查。validatePath 的反引号、provider、UNC、变量、glob 基目录及 tilde 分支接入现有 classifyPowerShellPath，猜测仅用于 deny，不探测 provider/network，不扩大自动授权；remove-item 原始和已解析系统路径硬拒绝。保留 Ocean 已有数组与 source/destination 绑定，不复制第二套提取器。尚非完整移植：参考 sandbox/internal path allow、动态参数/管道、权限建议与全部 read-only 验收仍待迁移，账本不变。
+
+### R02 PowerShell readOnlyValidation 源码复制（待 CI）
+
+直接复制参考 PowerShellTool/readOnlyValidation.ts 的命令表、argLeaksValue、pipeline 判定、命令/flag 校验及 Git/GH/Docker/Dotnet 验证函数（保留原判断体），同时复制 utils/shell/readOnlyCommandValidation.ts 到共享 Core，避免另造 PowerShell 专属外部命令表。仅将平台、共同参数、别名与 AST 类型/证据适配到现有模块；GH 的参考内部用户 gating 保留，不新增权限。referencePowerShellReadOnly 仅消费 Ocean 的完整 flat AST，挂入现有 nativePowerShellReadOnlySegments 正向证明之前作为额外限制。现有窄范围路径/执行授权边界不扩大，未宣称完整原生 parser、sandbox、外部命令自动授权等价。新增静态正反例测试，账本不变。

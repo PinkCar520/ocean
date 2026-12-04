@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from './powershell.js';
-import { decodePowerShellAst, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
+import { decodePowerShellAst, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
 import { execFileSync } from 'node:child_process';
 import { SecurityEngine } from '../utils/security.js';
 import { toAgentToolSet } from './index.js';
@@ -43,6 +43,28 @@ describe('CLI PowerShell tool', () => {
       changed.commands[0].elements[2].text = "'" + target + "'";
       expect(nativePowerShellReadOnlyPaths(changed), target).toBeUndefined();
     }
+  });
+
+  it('applies the transferred reference read-only command and external flag validators', () => {
+    const build = (name: string, args: { text: string; kind?: string; argument?: { kind: string; text: string; value: string | null } }[] = []): PowerShellAstEvidence => {
+      const source = [name, ...args.map(a => a.text)].join(' ');
+      return { schema: 1, source, valid: true, simple: true, flat: true, errors: [], nodes: [], tokens: [],
+        commands: [{ name, text: source, start: 0, end: source.length, invocationOperator: 'Unknown', redirections: [],
+          elements: [{ kind: 'StringConstantExpressionAst', text: name, value: name, parameter: null, hasArgument: false },
+            ...args.map(a => ({ kind: a.kind ?? 'StringConstantExpressionAst', text: a.text,
+              value: a.kind === 'CommandParameterAst' ? null : a.text, parameter: a.kind === 'CommandParameterAst' ? a.text.slice(1).split(':')[0] : null,
+              hasArgument: !!a.argument, argument: a.argument }))] }] };
+    };
+    expect(referencePowerShellReadOnly(build('Get-Process'))).toBe(true);
+    expect(referencePowerShellReadOnly(build('Get-Process', [{ text: '-ComputerName', kind: 'CommandParameterAst' }, { text: 'server' }]))).toBe(false);
+    expect(referencePowerShellReadOnly(build('git', [{ text: 'status' }]))).toBe(true);
+    expect(referencePowerShellReadOnly(build('git', [{ text: 'push' }]))).toBe(false);
+    expect(referencePowerShellReadOnly(build('dotnet', [{ text: '--version' }]))).toBe(true);
+    expect(referencePowerShellReadOnly(build('Write-Output', [{ text: '-InputObject:$env:SECRET', kind: 'CommandParameterAst',
+      argument: { kind: 'VariableExpressionAst', text: '$env:SECRET', value: null } }]))).toBe(false);
+    expect(referencePowerShellReadOnly(build('scripts/Get-Process'))).toBe(false);
+    // Importing the classifier does not broaden Ocean's current grant proof.
+    expect(nativePowerShellReadOnlySegments(build('Get-Process'))).toBeUndefined();
   });
 
   it('requires complete AST coverage and safe pipeline consumers', () => {

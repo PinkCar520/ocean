@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { homedir } from 'node:os';
 import { dirname } from 'node:path';
 import { powerShellPathConfig, powerShellPathParameterKind } from './powershell-path-config.js';
+import { referencePowerShellReadOnly } from './powershell-read-only-validation.js';
 
 const execute = promisify(execFile);
 const MAX_INPUT_BYTES = 4500;
@@ -201,7 +202,7 @@ export interface PowerShellReadOnlySegment {
 /** Every direct pipeline element must independently pass the positive proof.
  * Nested expressions, control flow and redirections cannot inherit a prefix. */
 export function nativePowerShellReadOnlySegments(evidence: PowerShellAstEvidence | undefined): readonly PowerShellReadOnlySegment[] | undefined {
-  if (!evidence?.valid || evidence.errors.length || !evidence.flat || !evidence.commands.length) return undefined;
+  if (!evidence?.valid || evidence.errors.length || !evidence.flat || !evidence.commands.length || !referencePowerShellReadOnly(evidence)) return undefined;
   const allowedNodes = new Set(['ScriptBlockAst', 'NamedBlockAst', 'PipelineAst', 'CommandAst',
     'StringConstantExpressionAst', 'CommandParameterAst']);
   if (!evidence.nodes.length || evidence.nodes.some(node => !allowedNodes.has(node)) ||

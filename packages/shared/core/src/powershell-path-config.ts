@@ -4,9 +4,9 @@
  */
 type FileOperationType = 'read' | 'write' | 'create';
 
-const COMMON_SWITCHES = ['-verbose', '-debug']
+export const COMMON_SWITCHES = ['-verbose', '-debug']
 
-const COMMON_VALUE_PARAMS = [
+export const COMMON_VALUE_PARAMS = [
   '-erroraction',
   '-warningaction',
   '-informationaction',
@@ -710,7 +710,7 @@ function matchesParam(paramLower: string, paramList: string[]): boolean {
   return false
 }
 
-const COMMON_ALIASES: Record<string, string> = Object.assign(
+export const COMMON_ALIASES: Record<string, string> = Object.assign(
   Object.create(null) as Record<string, string>,
   {
     // Directory listing
@@ -855,3 +855,5 @@ export function powerShellPathParameterKind(config: CmdletPathConfig, parameter:
   if (matchesParam(name, [...config.knownValueParams, ...COMMON_VALUE_PARAMS])) return 'value';
   return 'unknown';
 }
+
+export const COMMON_PARAMETERS: ReadonlySet<string> = new Set([...COMMON_SWITCHES, ...COMMON_VALUE_PARAMS]);
