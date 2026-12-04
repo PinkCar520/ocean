@@ -378,13 +378,15 @@ describe('CLI model decision fidelity', () => {
 });
 
 describe('CLI Skill activation and Session restoration', () => {
- it('applies activated Skill tool restrictions immediately and after a new Run restores the Session', async () => {
+ it.each([['nonempty', ['file_read']], ['empty', []]] as const)(
+  'applies a %s activated Skill scope immediately and after a new Run restores the Session',
+  async (_label, allowedTools) => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-skill-recovery-')); roots.push(root);
   const sessions = new SessionStore(join(root, 'sessions'));
   const session = await sessions.create(root);
   await sessions.save(session.id, root, [{ role: 'user', content: 'use review skill' }]);
   const skill = {
-   manifest: { name: 'review', description: 'Review code', 'allowed-tools': ['file_read'] },
+   manifest: { name: 'review', description: 'Review code', 'allowed-tools': [...allowedTools] },
    sourcePath: join(root, '.ocean', 'skills', 'review'),
    source: 'project' as const,
    content: 'Review instructions',
@@ -411,7 +413,7 @@ describe('CLI Skill activation and Session restoration', () => {
   expect(executeRead).not.toHaveBeenCalled();
   const runtime = new FileRuntimeEventStore(join(root, 'events'));
   const state = replayRuntime('activate-run', await runtime.read('activate-run'));
-  expect(state.skillToolConstraints.review).toEqual(['file_read']);
+  expect(state.skillToolConstraints.review).toEqual(allowedTools);
   const transcript = await sessions.loadPersisted(session.id, root);
   expect(transcript.messages.map(m => m.role)).toEqual(['user', 'assistant', 'tool']);
   next.mockResolvedValueOnce({
@@ -422,6 +424,6 @@ describe('CLI Skill activation and Session restoration', () => {
   expect(executeRead).not.toHaveBeenCalled();
   const restored = replayRuntime('restored-run', await runtime.read('restored-run'));
   expect(restored.activeSkills).toEqual(['review']);
-  expect(restored.skillToolConstraints.review).toEqual(['file_read']);
+  expect(restored.skillToolConstraints.review).toEqual(allowedTools);
  });
 });

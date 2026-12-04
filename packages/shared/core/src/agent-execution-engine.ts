@@ -1,4 +1,5 @@
 import { AgentRuntime } from './agent-runtime.js';
+import { skillScopesAllowTool } from './skills-runtime.js';
 import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor } from './tool-runtime.js';
 import type { RuntimeEventStore, RuntimeHost, RuntimeSnapshot, ToolInvocation } from './runtime-contract.js';
 import { createHash } from 'node:crypto';
@@ -469,8 +470,7 @@ export class AgentExecutionEngine<Message> {
     const tools = new ToolRuntime(ports.events, ports.host, {
       evaluate: async context => {
         const snapshot = await runtime.snapshot(runId);
-        if (Object.values(snapshot.skillToolConstraints).some(allowed =>
-          allowed !== null && !allowed.includes(context.toolName))) return 'deny';
+        if (!skillScopesAllowTool(context.toolName, Object.values(snapshot.skillToolConstraints))) return 'deny';
         return baseAuthorization.evaluate(context);
       },
       approve: baseAuthorization.approve

@@ -1,0 +1,89 @@
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { expect, it } from 'vitest';
+
+it('distinguishes absent and empty Skill allowlists in the default CLI execution path', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-cli-skill-scope-'));
+  const home = join(root, 'home');
+  const requests: unknown[][] = [];
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return res.writeHead(404).end();
+      let body = '';
+      for await (const part of req) body += part;
+      const { model, messages } = JSON.parse(body);
+      requests.push(messages);
+      const results = messages.filter((message: { role: string }) => message.role === 'tool').length;
+      const name = ['activate_skill', 'file_read'][results];
+      const delta = name ? { role: 'assistant', tool_calls: [{
+        index: 0, id: `skill-scope-${results}`, type: 'function', function: {
+          name, arguments: JSON.stringify(results === 0 ? { skill_name: 'scope-fixture' } : { path: 'note.txt' }),
+        },
+      }] } : { role: 'assistant', content: 'SCOPE_OK' };
+      const chunk = (delta: object, finish_reason: string | null) => 'data: ' + JSON.stringify({
+        id: 'skill-scope-fixture', object: 'chat.completion.chunk', created: 1, model,
+        choices: [{ index: 0, delta, finish_reason }],
+      }) + '\n\n';
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(chunk(delta, null) + chunk({}, name ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
+    } catch { res.destroy(); }
+  });
+  server.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Expected loopback provider');
+    const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
+    const tsx = createRequire(import.meta.url).resolve('tsx');
+    const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
+      OCEAN_API_KEY: 'fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
+      DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture',
+      LOCAL_BASE_URL: `http://127.0.0.1:${addr.port}/v1`, LOCAL_MODEL: 'scope-fixture' };
+    await mkdir(home);
+    for (const empty of [false, true]) {
+      const workspace = join(root, empty ? 'scope-empty' : 'scope-absent');
+      const skill = join(workspace, '.ocean', 'skills', 'scope-fixture');
+      await mkdir(skill, { recursive: true });
+      await writeFile(join(workspace, 'note.txt'), 'SCOPE_FILE_CONTENT');
+      await writeFile(join(skill, 'SKILL.md'), [
+        '---', 'name: scope-fixture', 'description: Scope fixture',
+        ...(empty ? ['allowed-tools: []'] : []), '---', 'SCOPE_ACTIVATION_GUIDANCE',
+      ].join('\n'));
+      const start = requests.length;
+      const proc = promisify(execFile)(process.execPath, [
+        '--import', tsx, cli, '-p', '--output-format', 'json', '--workspace', workspace,
+        '--user', 'scope-fixture', '--model', 'scope-fixture',
+        '--tools', 'activate_skill,file_read', '--setting-sources', '', 'Check the scope fixture.',
+      ], { cwd: workspace, env, timeout: 12000 });
+      proc.child.stdin?.end();
+      const outcome = await proc.then(result => ({ ok: true, stdout: result.stdout }),
+        error => ({ ok: false, stdout: String(error.stdout ?? '') }));
+      const result = JSON.parse(outcome.stdout);
+      const calls = requests.slice(start);
+      expect(calls.length, JSON.stringify(result)).toBeGreaterThanOrEqual(2);
+      expect(JSON.stringify(calls[0])).not.toContain('SCOPE_ACTIVATION_GUIDANCE');
+      expect(JSON.stringify(calls[1])).toContain('SCOPE_ACTIVATION_GUIDANCE');
+      expect(outcome.ok).toBe(!empty);
+      if (empty) {
+        expect(calls).toHaveLength(2);
+        expect(result).toMatchObject({ status: 'failed', error: expect.stringContaining('denied by policy') });
+        expect(JSON.stringify(calls)).not.toContain('SCOPE_FILE_CONTENT');
+      } else {
+        expect(calls).toHaveLength(3);
+        expect(result).toMatchObject({ status: 'succeeded', text: 'SCOPE_OK' });
+        expect(JSON.stringify(calls[2])).toContain('SCOPE_FILE_CONTENT');
+      }
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+}, 35000);

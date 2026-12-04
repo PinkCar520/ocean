@@ -489,32 +489,45 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await db.skill.delete({ where: { slug } });
   }
  }, 15000);
- it('enforces the selected skill policy in the Worker without granting approval', async () => {
+ it.each([
+  ['absent', {}, ['echo']],
+  ['intersecting', { 'allowed-tools': ['echo', 'file_read'] }, ['echo']],
+  ['empty', { 'allowed-tools': [] }, []],
+  ['disjoint', { 'allowed-tools': ['counter.increment'] }, []],
+ ])('enforces the selected skill policy with a %s second scope in Worker', async (_label, manifest, expectedTools) => {
   const slug = `approval-skill-${randomUUID()}`;
+  const additionalSlug = `scope-skill-${randomUUID()}`;
   const echo = registry.get('echo')!;
   const execute = jest.fn(echo.execute);
   await db.skill.create({ data: { slug, name: 'Approval fixture', userId, isPublic: false,
    content: 'Additional review guidance', manifest: { 'allowed-tools': 'echo', 'requires-approval': 'echo' }, tags: [], triggerKws: [] } });
+  await db.skill.create({ data: { slug: additionalSlug, name: 'Additional scope fixture', userId,
+   isPublic: false, content: 'Additional scope fixture guidance', manifest, tags: [], triggerKws: [] } });
   registry.register({ ...echo, requiresApproval: false, execute });
   const before = providerContract.requests.length;
   try {
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
     .send({ space: { id: spaceId, type: 'work' }, input: 'Selected skill approval fixture',
-     metadata: { modelId: providerModelId, nonInteractive: true, selectedSkillRefs: [slug], toolNames: ['echo', 'counter.increment'] } }).expect(201);
+     metadata: { modelId: providerModelId, nonInteractive: true, selectedSkillRefs: [slug, additionalSlug], toolNames: ['echo', 'counter.increment'] } }).expect(201);
    const runId = response.body.run.id;
    await db.skill.update({ where: { slug }, data: { content: 'Revised guidance not selected at Run creation' } });
    worker.start();
    await waitFor(runId, 'succeeded');
    expect(execute).not.toHaveBeenCalled();
    const requests = providerContract.requests.slice(before);
-   expect(requests[0].tools?.map(tool => tool.function.name)).toEqual(['echo']);
+   expect(requests[0].tools?.map(tool => tool.function.name) ?? []).toEqual(expectedTools);
    expect(requests.every(req => JSON.stringify(req.messages).includes('Additional review guidance'))).toBe(true);
    expect(requests.every(req => !JSON.stringify(req.messages).includes('Revised guidance'))).toBe(true);
-   expect(requests.at(-1)?.messages.find(message => message.role === 'tool')?.content).toContain('requires approval');
+   if (expectedTools.length) {
+    expect(requests.at(-1)?.messages.find(message => message.role === 'tool')?.content).toContain('requires approval');
+   } else {
+    expect(requests).toHaveLength(1);
+    expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'tool.requested' } })).toBe(0);
+   }
   } finally {
    worker.stop();
    registry.register(echo);
-   await db.skill.delete({ where: { slug } });
+   await db.skill.deleteMany({ where: { slug: { in: [slug, additionalSlug] } } });
   }
  }, 15000);
  it('preserves a local YAML import tool policy when the selected Skill reaches Worker', async () => {

@@ -220,3 +220,21 @@ revision 必须由 Host 在读取经过授权的原始内容与规则后生成�
 | host 支持缺失/初始化失败 | 必需 capability 不可用时明确拒绝；可选降级有记录且不削弱安全 |
 
 Phase 0 退出：独立核对上述源码范围、明确 ABI/事件兼容与生产调用链，批准设计后执行第一批 P0 和 B06 切片。此追加章节完成的是详细设计与待验证矩阵，不声称任何新运行行为、动态测试或独立验收已完成。
+
+## 11. 独立架构评审记录
+
+审查提交：`7fc9eeb529199f04330be6a901d3b87d017975be`（#167）。评审独立于此后的实现，范围为设计及实际调用入口的静态核对，不是 GitHub 人工批准或动态验收。**结论：要求修改，Phase 0 不退出。** 可继续现有 P0 核查和不改变权限边界的最小 Skills 装配。
+
+| 严重性 | 发现 | 关闭条件 |
+| --- | --- | --- |
+| 高 | CLI [Engine](../../../packages/shared/core/src/agent-execution-engine.ts) 在恢复时以调用参数重新开始计步；Gateway [RunRunner](../../../apps/gateway/src/worker/run-runner.ts) 按已持久化的成功模型步骤计数。现有设计没有定义同 Run 的预算权威。 | 用真实双 Host 测量首次执行、最后允许轮次、持久回执后恢复；区分失败的 provider 尝试与成功模型轮次。明确恢复时参数的作用及预算耗尽后原 Run 的行为，再提出统一契约。先不改变运行语义。 |
+| 高 | CLI 把完整工具表交给模型，再在执行时检查 Skill 约束；Gateway 在模型请求前过滤并在执行时复验。CLI 历史激活按当前目录解析，来源版本未持久化。 | 将模型可见性和派发分别验收，明确激活等控制面操作的例外及多次激活顺序。对编辑后的同 Run 和历史无版本记录分别验证；无法证明旧内容和策略时不自动换成更宽规则。共享交集函数不关闭这项发现。 |
+| 中 | Desktop [WorkspaceHost](../../../apps/desktop/src/main/workspace-host.ts) 注册 Gateway 并装配 utility process，不是第二个 Core。[OLO Swift 根视图](../../../products/olo/OLO/App/RootShell.swift) 装配本地运行时和可选同步；[OLO Python repository](../../../products/olo/services/api/src/olo_api/repository.py) 默认 PostgreSQL 持久化捕获意图，显式 memory 模式另有本地运行时。 | 保留两种 OLO 路径，各自标注决策、持久化和效果执行责任；不可将任一视作共享 Core 接入证据。兼容矩阵分别验收 CLI 临时模式、`OCEAN_AGENT_CORE=legacy` 和 Gateway `CHAT_USE_RUN=false`，包括回滚和用户迁移，再考虑退役。 |
+
+评审确认 Gateway 的持久化前置门禁在摘要和主模型请求之前，且生产回执查询适配器仍未注册。不得把这一观察、合成回执或 CI 自动通过解释为完整架构验收。
+
+### 11.1 最小装配实现的范围
+
+本切片只复用现有 Core 包的 Skill 规则，不新增通用注册器。CLI Engine 在真实派发前调用共享 `skillScopesAllowTool`；Gateway 从 registry 解析选中 Skill 后，用同一规则收窄 Run 的工具候选集，Worker 仍走既有授权与派发校验。保留未声明、显式空列表、交集和已有审批行为；不改变前端语法、历史记录、审批策略或生命周期。CLI 仍未按 Skill scope 收窄 provider schema，本切片不宣称等同于 Gateway 工具投影或已完成版本化 binding。
+
+复现入口：[默认 CLI 子进程](../../../apps/cli/src/llm/core-cli-skill-scope.integration.spec.ts) 使用隔离目录和 loopback 模型运行发现 → 激活 → 读文件，校验正文只在激活后进入请求、空 scope 拒绝读取；[CLI 恢复测试](../../../apps/cli/src/llm/core-local-runtime.integration.spec.ts) 覆盖限制在下一 Run 的恢复；[Gateway PostgreSQL Worker](../../../apps/gateway/test/worker.postgres.e2e-spec.ts) 覆盖 absent／空／有交集／无交集、模型可见工具和未批准零效果。账本不变，切片和架构关闭仍需对新提交复审。

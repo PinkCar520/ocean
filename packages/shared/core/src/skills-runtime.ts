@@ -24,6 +24,14 @@ export function resolveSkills(skills: readonly SkillDescriptor[]): SkillDescript
   }
   return [...selected.values()];
 }
+/** Skill scopes can only restrict an already eligible tool. Absent (including
+ * replay's null) adds no restriction; an explicit empty scope denies all. */
+export function skillScopesAllowTool(
+  tool: string,
+  scopes: readonly (readonly string[] | null | undefined)[],
+): boolean {
+  return scopes.every(scope => scope == null || scope.includes(tool));
+}
 /** Intersection only: a Skill cannot grant tools forbidden by the host. */
 export function skillAllowedTools(skill: SkillDescriptor, hostAllowed: readonly string[]): string[] {
   const permitted = new Set(hostAllowed);

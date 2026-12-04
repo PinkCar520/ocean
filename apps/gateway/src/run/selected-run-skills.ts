@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import { countTextTokens } from '@ocean/core';
+import { countTextTokens, skillScopesAllowTool } from '@ocean/core';
 import { parseSkillPolicyToolList } from '../skill/policy-tool-list';
 
 const MAX_SKILLS = 8;
@@ -63,7 +63,7 @@ export async function selectedRunSkillMetadata(
   const guidance: Array<{ skill: string; content: string }> = [];
   for (const skill of selected) {
     const tools = toolList(skill.manifest, 'allowed-tools');
-    if (tools !== undefined) allowed = allowed ? allowed.filter(name => tools.includes(name)) : tools;
+    if (tools !== undefined) allowed = allowed ? allowed.filter(name => skillScopesAllowTool(name, [tools])) : tools;
     for (const name of toolList(skill.manifest, 'requires-approval') ?? []) approval.add(name);
     const content = skill.content;
     if (!content?.trim()) throw new BadRequestException('A selected skill is unavailable.');
