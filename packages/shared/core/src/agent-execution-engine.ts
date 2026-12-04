@@ -1,5 +1,5 @@
 import { AgentRuntime } from './agent-runtime.js';
-import { skillScopesAllowTool } from './skills-runtime.js';
+import { skillScopesAllowTool, skillRequiresToolApproval } from './skills-runtime.js';
 import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor } from './tool-runtime.js';
 import { countInlineModelTurns, hasModelTurnBudget, type RuntimeEventStore, type RuntimeHost, type RuntimeSnapshot, type ToolInvocation } from './runtime-contract.js';
 import { createHash } from 'node:crypto';
@@ -47,9 +47,9 @@ export interface AgentExecutionPorts<Message> {
   /** Host restores previously activated skills from durable Session evidence.
    * Skill scopes only constrain tools; they never grant host permissions.
    */
-  restoreSkills?(sessionId: string): Promise<readonly { id: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; revision?: string }[]>;
+  restoreSkills?(sessionId: string): Promise<readonly { id: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; revision?: string; requiresApproval?: readonly string[] }[]>;
   /** Skill host identifies a successful activation without granting permissions. */
-  activatedSkill?(toolName: string, result: unknown): { id: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; revision?: string } | undefined;
+  activatedSkill?(toolName: string, result: unknown): { id: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; revision?: string; requiresApproval?: readonly string[] } | undefined;
   completion: AgentCompletionPort<Message>;
 }
 export interface AgentExecutionResult {
@@ -475,14 +475,18 @@ export class AgentExecutionEngine<Message> {
       evaluate: async context => {
         const snapshot = await runtime.snapshot(runId);
         if (!skillScopesAllowTool(context.toolName, Object.values(snapshot.skillToolConstraints))) return 'deny';
-        return baseAuthorization.evaluate(context);
+        const decision = await baseAuthorization.evaluate(context);
+        if (decision === 'deny') return 'deny';
+        return decision === 'ask' || skillRequiresToolApproval([context.toolName], Object.values(snapshot.skillApprovalTools ?? {}))
+          ? 'ask' : 'allow';
       },
       approve: baseAuthorization.approve
         ? context => baseAuthorization.approve!(context) : undefined,
-      policyVersion: async () => JSON.stringify({
-        host: await baseAuthorization.policyVersion?.(),
-        skills: (await runtime.snapshot(runId)).skillToolConstraints,
-      }),
+      policyVersion: async () => {
+        const host = await baseAuthorization.policyVersion?.();
+        const snapshot = await runtime.snapshot(runId);
+        return JSON.stringify({ host, skills: snapshot.skillToolConstraints, skillApprovals: snapshot.skillApprovalTools ?? {} });
+      },
     });
     if (resume) {
       const events = await ports.events.read(runId);
@@ -511,13 +515,13 @@ export class AgentExecutionEngine<Message> {
       // constraints already recorded for this run.
       for (const skill of await ports.restoreSkills?.(sessionId) ?? []) {
         if (!snapshot.activeSkills.includes(skill.id))
-          await runtime.activateSkill(runId, skill.id, skill.source, skill.allowedTools, skill.revision);
+          await runtime.activateSkill(runId, skill.id, skill.source, skill.allowedTools, skill.revision, skill.requiresApproval);
       }
     } else {
       await runtime.create(runId, sessionId, maxSteps ?? 30);
       try {
         for (const skill of await ports.restoreSkills?.(sessionId) ?? [])
-          await runtime.activateSkill(runId, skill.id, skill.source, skill.allowedTools, skill.revision);
+          await runtime.activateSkill(runId, skill.id, skill.source, skill.allowedTools, skill.revision, skill.requiresApproval);
       } catch (error) {
         await runtime.markInterrupted(runId);
         await runtime.transition(runId, 'failed');
@@ -653,7 +657,7 @@ export class AgentExecutionEngine<Message> {
           claimed.add(call.id);
           // An activated skill must only enter durable Runtime state after its
           // invocation/result pair is committed to the Session transcript.
-          if (activated) await runtime.activateSkill(runId, activated.id, activated.source, activated.allowedTools, activated.revision);
+          if (activated) await runtime.activateSkill(runId, activated.id, activated.source, activated.allowedTools, activated.revision, activated.requiresApproval);
         }
       } catch (error) {
         await runtime.transition(runId, signal?.aborted ? 'cancelled' : 'interrupted');

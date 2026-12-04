@@ -474,3 +474,52 @@ describe('CLI Skill activation and Session restoration', () => {
   expect(executeRead).not.toHaveBeenCalled();
  });
 });
+
+describe('CLI Skill additional approval enforcement', () => {
+ it.each(['approved', 'unavailable', 'denied'] as const)('enforces Skill approval with host outcome %s', async outcome => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-skill-approval-')); roots.push(root);
+  const sessions = new SessionStore(join(root, 'sessions'));
+  const session = await sessions.create(root);
+  await sessions.save(session.id, root, [{ role: 'user', content: 'use review skill' }]);
+  const skill = {
+   manifest: { name: 'review', description: 'Review code', 'allowed-tools': ['file_read'], 'requires-approval': ['file_read'] },
+   sourcePath: join(root, '.ocean', 'skills', 'review'), source: 'project' as const, content: 'Review instructions',
+  };
+  const execute = vi.fn(async () => ({ file: 'reviewed' }));
+  const approve = vi.fn(async () => true);
+  const options = {
+   sessionStore: sessions, sessionId: session.id, runId: 'approval-run', workspace: root,
+   runtimeDirectory: join(root, 'events'), model: {} as any, systemPrompt: 'test', skills: [skill],
+   tools: { activate_skill: createSkillActivationTool([skill]), file_read: { inputSchema: z.object({}), execute } },
+   authorization: {
+    evaluate: async (context: { toolName: string }) => outcome === 'denied' && context.toolName === 'file_read' ? 'deny' as const : 'allow' as const,
+    ...(outcome === 'unavailable' ? {} : { approve }),
+   },
+   completion: { verify: async () => ['verified'] },
+  };
+  next.mockResolvedValueOnce({ kind: 'tools', calls: [{ id: 'activate', name: 'activate_skill', input: { skill_name: 'review' } }] })
+   .mockResolvedValueOnce({ kind: 'tools', calls: [{ id: 'read', name: 'file_read', input: {} }] })
+   .mockResolvedValueOnce({ kind: 'complete', text: 'done' });
+  const result = runOceanCoreLocal(options);
+  if (outcome === 'approved') {
+   expect((await result).snapshot.state).toBe('completed');
+   expect(approve).toHaveBeenCalledTimes(1);
+   expect(approve).toHaveBeenCalledWith(expect.objectContaining({ invocationId: 'read', toolName: 'file_read' }));
+   expect(execute).toHaveBeenCalledTimes(1);
+  } else {
+   await expect(result).rejects.toThrow(outcome === 'denied' ? 'denied by policy' : 'approval required');
+   expect(execute).not.toHaveBeenCalled();
+   expect(approve).not.toHaveBeenCalled();
+  }
+  const store = new FileRuntimeEventStore(join(root, 'events'));
+  expect(replayRuntime('approval-run', await store.read('approval-run')).skillApprovalTools).toEqual({ review: ['file_read'] });
+  // Fresh Run in the same Session must reapply the persisted activation's approval requirement.
+  if (outcome === 'approved') {
+   next.mockResolvedValueOnce({ kind: 'tools', calls: [{ id: 'read-again', name: 'file_read', input: {} }] })
+    .mockResolvedValueOnce({ kind: 'complete', text: 'done again' });
+   expect((await runOceanCoreLocal({ ...options, runId: 'restored-approval-run' })).snapshot.state).toBe('completed');
+   expect(approve).toHaveBeenCalledTimes(2);
+   expect(execute).toHaveBeenCalledTimes(2);
+  }
+ });
+});

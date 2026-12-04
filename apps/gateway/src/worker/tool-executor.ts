@@ -1,3 +1,4 @@
+import { skillRequiresToolApproval } from '@ocean/core';
 import { runUntilCancellation } from './run-cancellation';
 import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
@@ -230,7 +231,7 @@ export class ToolExecutor {
         ? await this.prisma.runApproval.findFirst({ where: { runId, toolCallId: toolCall.id }, select: { id: true } })
         : null;
       const skillRequiresApproval = Array.isArray(metadata?.selectedSkillApprovalTools) &&
-        (metadata.selectedSkillApprovalTools.includes(toolCall.name) || metadata.selectedSkillApprovalTools.includes(permissionName));
+        skillRequiresToolApproval([toolCall.name, permissionName], [metadata.selectedSkillApprovalTools]);
       const requiresApproval = tool.requiresApproval || skillRequiresApproval || decision.action === 'ask' || Boolean(priorSDKApproval);
       const sessionId = !decision.managedRulesOnly && typeof metadata?.sessionId === 'string'
         ? metadata.sessionId || undefined

@@ -7,6 +7,7 @@ export interface SessionSkillActivation {
   source: 'plugin' | 'user' | 'project';
   allowedTools?: readonly string[];
   revision?: string;
+  requiresApproval?: readonly string[];
 }
 
 /** Skills are discovered by the host. Activation results can only identify a
@@ -18,11 +19,13 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
     const skill = catalog.get(name);
     if (!skill) return undefined;
     const allowed = skill.manifest['allowed-tools'];
+    const approval = skill.manifest['requires-approval'];
     return {
       id: skill.manifest.name,
       source: skill.source ?? 'project',
       ...(revision === undefined ? {} : { revision }),
       ...(allowed === undefined ? {} : { allowedTools: [...allowed] }),
+      ...(approval === undefined ? {} : { requiresApproval: [...approval] }),
     };
   };
   const activatedSkill = (toolName: string, output: unknown, restoring = false): SessionSkillActivation | undefined => {

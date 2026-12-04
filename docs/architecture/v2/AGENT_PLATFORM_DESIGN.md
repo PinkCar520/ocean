@@ -254,3 +254,7 @@ Gateway 继续以持久化 succeeded model_call RunStep 计数和现有配置/�
 ### 11.4 CLI Skill 来源版本切片（待 CI）
 
 保持正文按需加载：正文单独修改可重新读取，但元数据变化必须重新发现，不把新正文与过期工具/审批声明组合。生产 activate_skill 读取一次正文，生成 host-derived SHA-256（版本域、发现身份/来源/路径、描述、allowlist、追加审批声明、兼容字段、正文），随真实工具回执持久化；恢复核对正确配对的调用、回执及当前已授权目录版本。无法证明版本、来源消失或内容/策略变化时拒绝该会话自动恢复，提示开启新会话；旧无版本回执没有安全回填依据，因此不猜测旧权限。Core skill.activated 兼容新增可选 skillRevision，拒绝同 Run 已绑定版本变化/降级。现有实时授权不变，未授权模型输出不能提供规则。该严格旧会话恢复行为需要独立评审与升级说明；尚未统一 Gateway 版本化 binding、完整 CLI 追加审批或运行全量参考验收。不更新 manifest 状态。
+
+### 11.5 Skill 追加审批（首批双 Host 规则接入，待 CI）
+
+Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声明，现有 ToolRuntime 在 allowlist 与 live Host deny 通过之后才将命中的额外声明提升为 ask；不得将 Skill 声明当授权。审批仍绑定原有输入及策略校验，缺少审批 Host 默认拒绝。Gateway 在既有别名与 Run metadata 授权入口复用同一纯判定函数，不改变既有 session grant、hook 或 SDK 流程。Core 同 Run 已绑定版本不允许借相同 revision 替换来源、allowlist 或追加审批；旧无版本事件仍可读。新增 CLI 文件存储实际工具执行与新 Run 恢复测试、Core 版本化策略回归。此切片不证明 Gateway 历史授权缓存与 CLI 的审批体验等价，也不完成 Gateway 来源版本绑定；未修改 manifest。

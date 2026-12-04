@@ -39,3 +39,11 @@ export function skillAllowedTools(skill: SkillDescriptor, hostAllowed: readonly 
     ? [...permitted]
     : [...new Set(skill.allowedTools)].filter(tool => permitted.has(tool));
 }
+
+/** Additional Skill approval requirements can only tighten Host policy. */
+export function skillRequiresToolApproval(
+  toolNames: readonly string[],
+  requirements: readonly (readonly string[] | null | undefined)[],
+): boolean {
+  return requirements.some(scope => scope != null && toolNames.some(name => scope.includes(name)));
+}

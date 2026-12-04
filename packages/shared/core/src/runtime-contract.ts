@@ -22,7 +22,7 @@ export type RuntimeEvent = (
   | { type: 'tool.settled'; runId: string; at: string; invocationId: string; outcome: 'succeeded' | 'failed' | 'unknown'; result?: unknown }
   | { type: 'tool.reconciled'; runId: string; at: string; invocationId: string; outcome: 'succeeded' | 'failed'; result?: unknown }
   | { type: 'run.completion_verified'; runId: string; at: string; checks: readonly string[] }
-  | { type: 'skill.activated'; runId: string; at: string; skillId: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; skillRevision?: string }
+  | { type: 'skill.activated'; runId: string; at: string; skillId: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; skillRevision?: string; requiresApproval?: readonly string[] }
   | { type: 'tool.rejected'; runId: string; at: string; invocationId: string; toolName: string; reason: 'policy' | 'approval' | 'input'; transcriptRecorded?: true }
 ) & { schemaVersion?: 1 };
 export interface ToolInvocation {
@@ -54,6 +54,8 @@ export interface RuntimeSnapshot {
   activeSkills: readonly string[];
   /** Null means the skill imposes no additional tool constraints. */
   skillToolConstraints: Readonly<Record<string, readonly string[] | null>>;
+  /** Additional approval scopes; absence preserves historical event compatibility. */
+  skillApprovalTools?: Readonly<Record<string, readonly string[]>>;
 }
 export interface RuntimeEventStore {
   append(runId: string, expectedRevision: number, events: readonly RuntimeEvent[]): Promise<number>;
@@ -94,6 +96,8 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
   const activeSkills = new Set<string>();
   const skillToolConstraints: Record<string, readonly string[] | null> = {};
   const skillRevisions = new Map<string, string>();
+  const skillSources = new Map<string, string>();
+  const skillApprovalTools: Record<string, readonly string[]> = Object.create(null);
   for (const event of events) {
     if (event.runId !== runId) throw new Error('Runtime event belongs to another run');
     if (event.schemaVersion !== undefined && event.schemaVersion !== 1) throw new Error('Unsupported runtime event schema');
@@ -166,15 +170,28 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
           (!Array.isArray(event.allowedTools) ||
            event.allowedTools.some(tool => typeof tool !== 'string' || !tool.trim())))
         throw new Error('Invalid skill tool constraints');
+      if (event.requiresApproval !== undefined &&
+          (!Array.isArray(event.requiresApproval) || event.requiresApproval.some(tool => typeof tool !== 'string' || !tool.trim())))
+        throw new Error('Invalid Skill approval constraints');
+      const allowed = event.allowedTools === undefined ? null : [...new Set(event.allowedTools)];
+      const approval = event.requiresApproval === undefined ? undefined : [...new Set(event.requiresApproval)];
       const priorRevision = skillRevisions.get(event.skillId);
       if (event.skillRevision !== undefined && !/^[a-f0-9]{64}$/.test(event.skillRevision))
         throw new Error('Invalid Skill revision');
       if (priorRevision !== undefined && event.skillRevision !== priorRevision)
         throw new Error('Skill revision cannot change within a Run');
+      // A repeated revision is not authority to replace its bound policy.
+      if (priorRevision !== undefined &&
+          (skillSources.get(event.skillId) !== event.source ||
+           JSON.stringify(skillToolConstraints[event.skillId]) !== JSON.stringify(allowed) ||
+           JSON.stringify(skillApprovalTools[event.skillId]) !== JSON.stringify(approval)))
+        throw new Error('Skill revision cannot change its bound policy within a Run');
       if (event.skillRevision !== undefined) skillRevisions.set(event.skillId, event.skillRevision);
+      skillSources.set(event.skillId, event.source);
       activeSkills.add(event.skillId);
-      skillToolConstraints[event.skillId] = event.allowedTools === undefined
-        ? null : [...new Set(event.allowedTools)];
+      skillToolConstraints[event.skillId] = allowed;
+      if (approval !== undefined) skillApprovalTools[event.skillId] = approval;
+      else delete skillApprovalTools[event.skillId];
     } else if (event.type === 'run.completion_verified') {
       if ((state !== 'calling_model' && state !== 'persisting_results') ||
           completionVerified || !event.checks.length || event.checks.some(check => !check.trim()) ||
@@ -200,7 +217,8 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
   return { runId, sessionId, state, revision, pendingTools, queuedTools, completionVerified,
     ...(modelTurnLimit === undefined ? {} : { modelTurnLimit }),
     ...(canRetryCancellation() ? { retryableAfterReconciliation: true as const } : {}),
-    activeSkills: [...activeSkills], skillToolConstraints };
+    activeSkills: [...activeSkills], skillToolConstraints,
+    ...(Object.keys(skillApprovalTools).length ? { skillApprovalTools: { ...skillApprovalTools } } : {}) };
 }
 
 /** Count accepted inline model decisions from validated Runtime history. A

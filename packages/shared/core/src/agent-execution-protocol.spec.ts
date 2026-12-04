@@ -199,3 +199,23 @@ describe('versioned Skill activation', () => {
   expect((await runtime.snapshot('skill-version')).skillToolConstraints.review).toEqual([]);
  });
 });
+
+describe('Skill approval requirements', () => {
+ it('combines additional approval declarations without granting tools', async () => {
+  const { skillRequiresToolApproval } = await import('./skills-runtime.js');
+  expect(skillRequiresToolApproval(['read'], [undefined, [], ['write']])).toBe(false);
+  expect(skillRequiresToolApproval(['read', 'alias'], [[], ['alias']])).toBe(true);
+  const { AgentRuntime } = await import('./agent-runtime.js');
+  const { MemoryRuntimeEventStore } = await import('./runtime-memory-store.js');
+  const store = new MemoryRuntimeEventStore();
+  const runtime = new AgentRuntime(store, { execute: async () => null });
+  await runtime.create('approval-binding', 'session');
+  const revision = 'c'.repeat(64);
+  await runtime.activateSkill('approval-binding', 'review', 'project', ['read'], revision, ['read']);
+  await expect(runtime.activateSkill('approval-binding', 'review', 'project', ['read'], revision, []))
+   .rejects.toThrow('bound policy');
+  await expect(runtime.activateSkill('approval-binding', 'review', 'project', ['read', 'write'], revision, ['read']))
+   .rejects.toThrow('bound policy');
+  expect((await runtime.snapshot('approval-binding')).skillApprovalTools).toEqual({ review: ['read'] });
+ });
+});
