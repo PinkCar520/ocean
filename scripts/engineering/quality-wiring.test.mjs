@@ -131,7 +131,7 @@ test('browser cache stays on Node 24 action and locked platform key',()=>{
  assert.match(wf,/pnpm exec playwright install --with-deps chromium/);
 });
 
-test('source intelligence is validated locally; evidence publication is nonblocking and no same-job download is required',()=>{
+test('source intelligence is validated locally without artifact transport or quality bypass',()=>{
  const ci=read('.github/workflows/ci.yml');
  const quality=ci.split('\n  quality:\n')[1].split('\n  engineering-analysis:')[0];
  assert.match(quality,/name: Generate tracked source intelligence/);
@@ -140,9 +140,8 @@ test('source intelligence is validated locally; evidence publication is nonblock
  assert.ok(quality.includes('JSON.parse'));
  assert.ok(quality.includes('$RUNNER_TEMP/source-intelligence.json'));
  assert.ok(quality.includes('$RUNNER_TEMP/ui-primitive-audit.json'));
- assert.match(quality,/name: Publish source intelligence evidence\n        continue-on-error: true\n        uses: actions\/upload-artifact@v6/);
- assert.doesNotMatch(quality,/download-artifact|artifact-roundtrip|ARTIFACT_ID|actions: read/);
- assert.equal((quality.match(/continue-on-error:/g)||[]).length,1);
+ assert.doesNotMatch(quality,/upload-artifact|download-artifact|artifact-roundtrip|ARTIFACT_ID|actions: read/);
+ assert.doesNotMatch(ci,/continue-on-error|passWithNoTests|\|\| true/);
  assert.match(quality,/pnpm run ci:typecheck/);
  assert.match(quality,/pnpm run ci:unit/);
  assert.match(quality,/pnpm run ci:e2e/);

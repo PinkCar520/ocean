@@ -43,15 +43,6 @@ jobs:
       - name: Validate local source intelligence evidence
         run: |
           node -e 'for (const p of process.argv.slice(1)) { const data = JSON.parse(require("node:fs").readFileSync(p,"utf8")); if (!data || typeof data !== "object") throw Error("Invalid evidence: " + p); }' "$RUNNER_TEMP/source-intelligence.json" "$RUNNER_TEMP/ui-primitive-audit.json"
-      - name: Publish source intelligence evidence
-        continue-on-error: true
-        uses: actions/upload-artifact@v6
-        with:
-          name: source-intelligence
-          path: |
-            ${{ runner.temp }}/source-intelligence.json
-            ${{ runner.temp }}/ui-primitive-audit.json
-          if-no-files-found: error
       - name: Generate Prisma client
         run: pnpm --filter gateway exec prisma generate
       - name: Install Nginx for disposable ingress verification
