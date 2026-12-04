@@ -232,3 +232,25 @@ CV2-049 还有独立的运维触发面。MCPHealthScheduler（apps/gateway/src/m
 ### CV2-054 · P1 · IM Webhook 缺少对发送方身份的应用层验证
 
 R06 的 Host 身份边界要求先验证外部消息，再按认证主体提交 Run。ChatController.handleImWebhook（apps/gateway/src/chat/chat.controller.ts:400–435）显式标记公开。签名头只被记录，随后以 UpChatHandler.parseWebhook 得到的身份同步用户并创建 Run。agents/mcp/mcp-im/src/index.ts 的 verifySignature 仍为占位，且未接入该生产入口。d4a8d756 引入适配器调用，2ada586a 将其后续执行接入 Run API。静态证据确认应用入口没有验证签名；实际网络入口和部署侧验证未知。应在身份同步前接入可信认证，并验证拒绝未认证消息时不创建用户、成员关系或 Run。保留已接入的 Run API。
+
+### CV2-056 · P1 · MCP 明确失败可被持久化为工具成功
+
+R04 要求工具结果与恢复证明一致。WorkerAgentTools.onModuleInit（apps/gateway/src/worker/worker-agent-tools.ts:25–27）注册 mcp_call_tool。MCPClientManager.callServerTool（apps/gateway/src/mcp/mcp-client.manager.ts:392–408）校验输入后返回 SDK 的结果对象，mcp-resource.tools.ts:37–51 保留小结果，超限则改为 preview。此处未解释协议的 isError。ToolExecutor.execute（apps/gateway/src/worker/tool-executor.ts:382–439,443–456）在 Promise 正常返回后写 succeeded 步骤，并只通过顶层 error 字段决定 Core 的工具失败状态。基线禅道 MCP 的已知业务失败确实返回 isError（agents/mcp/mcp-zentao/src/server.ts:317–333）。因此协议失败可以进入成功步骤、成功幂等查找及后续模型轮次。大结果截断还会丢掉结构化标记。其 Gateway Worker MCP 入口由 027864da 引入，顶层 error 判定由 596b6ed4 引入。
+
+MCP 传输抛错是不同场景。ToolExecutor:486–489 对已开始的非只读操作将异常归入 unknown，阻止自动重放。CLI 动态工具则返回 isError 对象或截断预览（apps/cli/src/tools/index.ts:182–203），区别于 Gateway Worker 的异常类别。应共享明确的协议结果映射，在裁剪前保留判定，并区分远端明确失败、成功和传输结果未知。验收在隔离 CLI 与 Gateway Worker 上使用同一 MCP fixture，核对 journal、Core、RunStep 和模型输入，禁止将明确失败放入成功幂等缓存。源码已确认，带数据库的端到端复现仍待验收。
+
+### CV2-058 · P2 · Jenkins stdio 服务的工具日志污染协议流
+
+agents/mcp/mcp-jenkins/src/server.ts:284–286 将服务绑定到 StdioServerTransport。其调用的 JenkinsTool.triggerBuild 在 packages/tools/jenkins/src/index.ts:158,176 通过 console.log 向 stdout 写入文本，客户端期望该通道承载 JSON-RPC。相关实现来自 d4daa274。真实 stdio 探针收到两个 SyntaxError，同时该次响应仍到达。此缺陷影响工具调用期的传输完整性，是否导致其他客户端断开待验证。禅道共享客户端也使用同样的日志 API，需用实际工具场景补证。保留工具与传输，将诊断导向 stderr 或注入日志器，并对真实 stdio 调用断言无协议解析错误。
+
+CV2-058 的同类问题已在禅道得到动态验证。ZentaoTool.getBugInfo（packages/tools/zentao/src/index.ts:50–55）把日志写到 stdout，真实禅道 stdio 客户端在两个只读调用中各收到一个 SyntaxError，两个返回仍到达。请在同一协议验收中覆盖 Jenkins 与禅道。
+
+### CV2-059 · P2 · OLO 动作结果已写入但未收到响应时，重投会卡住本地同步队列
+
+R04 需要覆盖结果落库后、客户端确认前的故障窗口。基线 Swift 的 OLOAgentControlPlaneSync.sendRemoteUpdate（products/olo/OLO/App/OLOAgentControlPlaneSync.swift:257–267）入队动作结果。OLOControlPlaneClient.flush（products/olo/OLO/Services/OLOControlPlaneClient.swift:120–142）只有收到 2xx 才移除队首。控制平面的 main.py:125–132 交给 PostgreSQL transition_action（repository.py:499–541），该转换只允许推进到其他状态，相同状态重投返回 409。若远端已经提交但响应未送达，原消息随后仍在队首，重试同一状态会收到 409，后续排队同步不能推进。内存适配也拒绝相同状态。d5555aaa 引入这组 Swift 和 Python 接线。本轮以代码确认故障窗口，尚未经 Swift 和 PostgreSQL 联合故障注入。保留本地持久队列和服务端已存在的状态校验，为动作结果定义同请求幂等匹配，并使无法重试的冲突可诊断、可隔离。验收覆盖远端提交后丢响应、重启重传、内容冲突和后续队列顺序。
+
+### CV2-060 · P2 · OLO 启动只创建新的任务运行时，未接入待确认任务恢复
+
+R02 的持久会话要求历史能恢复到实际执行状态。OLO RootShell.swift:47 为归档任务创建只写 AgentTaskRepository 注入，ControlledAgentRuntime.swift:55–57 的 canResume 仅比较内存任务。SwiftData 的 AgentTaskRecord.swift:48–66 可解码计划及澄清，仓内生产使用者为 ActionsView 和 AgentActivityView 的历史展示。RootShell 在本地 7d963c45 仍使用同样的运行时构造。d5555aaa 引入这一接线。macOS Swift 探针中，同一确认流程的任务已保存为 waitingForPermission，重建运行时后当前任务为空。原实例重复确认时只调用一次替身写入。这里确认的是控制流，未使用 EventKit 或真实 SwiftData。
+
+ReminderTool 和 ReminderExecutor 已有在系统授权、写入与读回之间分离的接口。继续复用它们以及既有本地回执，补齐进程重开时的待确认任务装载和已开始写入的核对。验收需要在设备或模拟器覆盖待确认任务重开、写入后丢失运行时及写入回执已存在三种场景，避免恢复时重复创建提醒。

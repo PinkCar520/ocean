@@ -17,7 +17,32 @@ export class FileRuntimeEventStore implements RuntimeEventStore {
   }
 
   async read(runId: string): Promise<readonly RuntimeEvent[]> {
-    const file = this.file(runId);
+    const events = await this.readFile(this.file(runId));
+    if (events.length) replayRuntime(runId, events);
+    return events;
+  }
+
+  /** Locate pre-reservation runs using the identity persisted by Core. */
+  async findSessionRuns(sessionId: string): Promise<readonly string[]> {
+    const names = await fs.readdir(this.rootDir).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    const runs: string[] = [];
+    for (const name of names) {
+      if (!/^runtime-[a-f0-9]{64}\.json$/.test(name)) continue;
+      const file = path.join(this.rootDir, name);
+      const events = await this.readFile(file);
+      const first = events[0];
+      if (first?.type !== 'run.created' || first.sessionId !== sessionId) continue;
+      if (this.file(first.runId) !== file) throw new Error('Invalid session runtime file identity');
+      replayRuntime(first.runId, events);
+      runs.push(first.runId);
+    }
+    return runs;
+  }
+
+  private async readFile(file: string): Promise<readonly RuntimeEvent[]> {
     // Open once with O_NOFOLLOW and read through the same descriptor. A
     // lstat(path) followed by readFile(path) can be redirected to a symlink
     // between those two operations by another process.
@@ -35,8 +60,7 @@ export class FileRuntimeEventStore implements RuntimeEventStore {
       if (!stat.isFile() || stat.size > MAX_EVENTS_BYTES)
         throw new Error('Unsafe runtime event file');
       const parsed: unknown = JSON.parse(await handle.readFile('utf8'));
-      if (!Array.isArray(parsed)) throw new Error('Malformed runtime event stream');
-      replayRuntime(runId, parsed as RuntimeEvent[]);
+      if (!Array.isArray(parsed) || !parsed.length) throw new Error('Malformed runtime event stream');
       return parsed as RuntimeEvent[];
     } finally {
       await handle.close();

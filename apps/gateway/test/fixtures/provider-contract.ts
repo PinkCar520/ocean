@@ -21,8 +21,11 @@ export async function startProviderContract() {
       let body = '';
       for await (const part of req) body += part;
       const request = JSON.parse(body) as ChatRequest;
+      const user = [...request.messages].reverse().find(message => message.role === 'user')?.content;
+      const holdFirst = user?.includes('OCEAN_RESUME_FIRST_REQUEST') &&
+        !requests.some(previous => previous.messages.some(message => message.role === 'user' && message.content === user));
       requests.push(request);
-      if ([...request.messages].reverse().find(message => message.role === 'user')?.content?.includes('Hold provider until interrupted')) {
+      if (holdFirst || user?.includes('Hold provider until interrupted')) {
         res.once('close', () => interruptedRequests.push(request));
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.flushHeaders();

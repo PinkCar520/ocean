@@ -322,6 +322,35 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(requests.map(req => req.messages.filter(msg => msg.role === 'tool').length)).toEqual([0, 1, 2, 3]);
   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'tool.requested', status: 'processed' } })).toBe(3);
  }, 20000);
+ it('withholds the provider while a persisted tool delivery is still outstanding', async () => {
+  const initialRequests = providerContract.requests.length;
+  const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Outstanding tool delivery fixture',
+    metadata: { modelId: providerModelId, nonInteractive: true } }).expect(201);
+  const runId = response.body.run?.id ?? response.body.id;
+  const outbox = new OutboxService(db);
+  await db.$transaction(async tx => {
+   await outbox.enqueueToolRequested(tx, { version: 1, runId, userId,
+    toolCall: { id: 'pending-echo', name: 'echo', input: { text: 'pending' }, idempotencyKey: 'pending-echo' } });
+   await tx.outboxEvent.updateMany({ where: { aggregateId: runId, topic: 'tool.requested' },
+    data: { availableAt: new Date(Date.now() + 60_000) } });
+  });
+  worker.start();
+  try {
+   const deadline = Date.now() + 8000;
+   while (!await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested', status: 'processed' } })) {
+    if (Date.now() > deadline) throw new Error('Worker did not evaluate the pending delivery');
+    await new Promise(resolve => setTimeout(resolve, 50));
+   }
+   expect(providerContract.requests).toHaveLength(initialRequests);
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call' } })).toBe(0);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'tool.requested', status: 'pending' } })).toBe(1);
+  } finally {
+   worker.stop();
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await db.outboxEvent.deleteMany({ where: { aggregateId: runId, topic: 'tool.requested' } });
+  }
+ }, 12000);
  async function waitFor(runId: string, status: string) {
   const deadline = Date.now() + 12000;
   while ((await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).status !== status) {
@@ -1010,6 +1039,64 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  }, 30000);
 
  const cli = process.env.OCEAN_E2E_CLI_ENTRY;
+ (cli ? it : it.skip)('replays the same model input after CLI SIGKILL and through the Gateway Worker', async () => {
+  const home = mkdtempSync(resolve(tmpdir(), 'ocean-cli-resume-'));
+  const prompt = 'OCEAN_RESUME_FIRST_REQUEST';
+  const first = providerContract.requests.length;
+  const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_API_KEY: auth(),
+   DEFAULT_AI_PROVIDER: 'local', LOCAL_MODEL: providerModelId, LOCAL_BASE_URL: providerContract.baseURL,
+   LOCAL_API_KEY: 'fixture', OCEAN_AGENT_CORE: '' };
+  const args = [cli!, '-p', '--model', providerModelId, '--tools', '', '--system-prompt', 'Resume fixture'];
+  const child = spawn(process.execPath, [...args, '--output-format', 'stream-json', prompt], {
+   cwd: policyHome, env, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const exited = once(child, 'exit');
+  let output = '', errors = '';
+  child.stdout?.on('data', chunk => { output += chunk; });
+  child.stderr?.on('data', chunk => { errors += chunk; });
+  try {
+   const deadline = Date.now() + 10000;
+   while (providerContract.requests.length === first) {
+    if (child.exitCode !== null || Date.now() > deadline) throw new Error(`CLI never called provider: ${errors}`);
+    await new Promise(resolve => setTimeout(resolve, 30));
+   }
+   child.kill('SIGKILL');
+   expect((await exited)[1]).toBe('SIGKILL');
+   const session = output.trim().split('\n').map(line => JSON.parse(line)).find(event => event.type === 'session');
+   expect(session?.sessionId).toBeTruthy();
+   const sessionFile = resolve(home, '.ocean', 'sessions', `${session.sessionId}.json`);
+   const runId = JSON.parse(readFileSync(sessionFile, 'utf8')).coreTurn.runId;
+   const resume = promisify(execFile)(process.execPath, [...args, '--output-format', 'json', '--resume', session.sessionId], {
+    cwd: policyHome, env, timeout: 10000,
+   });
+   resume.child.stdin?.end();
+   const resumed = await resume;
+   expect(JSON.parse(resumed.stdout.trim())).toMatchObject({ status: 'succeeded', text: 'OCEAN_PROVIDER_OK', sessionId: session.sessionId });
+   const saved = JSON.parse(readFileSync(sessionFile, 'utf8'));
+   expect(saved.coreTurn.runId).toBe(runId);
+   expect(saved.messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant']);
+
+   worker.start();
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: prompt,
+     metadata: { modelId: providerModelId, nonInteractive: true, toolNames: [], systemPrompt: 'Resume fixture' } }).expect(201);
+   await waitFor(response.body.run?.id ?? response.body.id, 'succeeded');
+   const calls = providerContract.requests.slice(first);
+   expect(calls).toHaveLength(3);
+   const checkpoint = (call: typeof calls[number]) => ({
+    model: call.model, stream: call.stream, messages: call.messages.map(({ role, content }) => ({ role, content })),
+    tools: call.tools ?? [],
+   });
+   expect(checkpoint(calls[1])).toEqual(checkpoint(calls[0]));
+   expect(checkpoint(calls[2])).toEqual(checkpoint(calls[1]));
+  } finally {
+   worker.stop();
+   if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+   await exited;
+   rmSync(home, { recursive: true, force: true });
+  }
+ }, 35000);
+
  (cli ? it : it.skip)('applies print tool selection across CLI, HTTP, Worker and provider', async () => {
   const execute = promisify(execFile);
   const echo = registry.get('echo')!;

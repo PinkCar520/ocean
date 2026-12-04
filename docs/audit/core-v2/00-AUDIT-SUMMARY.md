@@ -2,6 +2,12 @@
 
 审计基线为 `main@9c48d67daa713c9bea3a32bf734f8fb13f9f4ad0`。初始工作区干净。本地 origin/main 与 HEAD 相同。git ls-remote 受 DNS 限制，GitHub Compare API 独立确认远端 main 与基线 identical。
 
+### 当前执行控制路径盘点（按源码可达路径计数，不代表线上环境开关实值）
+
+目前证据确认 Ocean Code 有 **5 条模型/工具执行控制路径**：CLI 默认本地 Core inline；CLI 仍可达的 legacy Agent Loop；Gateway 默认 Worker + durable Core 路径；`CHAT_USE_RUN=false` 可达的 Gateway SkillOrchestrator 直驱循环；以及 MCP Sampling 处理器内由 AI SDK 驱动的嵌套模型/工具循环（CV2-047）。前四条是聊天入口路径，MCP Sampling 是从 MCP Server 发起的嵌套执行路径。CLI SDK/Ink/Readline/Print 的入口复用上述两类 CLI 循环，Gateway 的子 Run 仍经 Worker 路径，未计为额外循环。仓库默认值将 Gateway Chat 设为 Run 模式，但没有部署实例配置证据，故不能声称线上实际启用的条数。
+
+OLO Swift `ControlledAgentRuntime` 是另一个产品内的本地持久运行时，未装配 TypeScript `@ocean/core`，属于未共享 Core 的独立产品实现，不计入 Ocean Code 的五条路径。OLO Python 服务已见证据为持久任务/回执控制面，不是模型 Agent Loop。
+
 当前确认至少两条生产执行路径。CLI 本地采用 Core inline 引擎，Gateway 采用 Worker 调度与 Core durable 生命周期组合。两条路径共享部分状态和决策语义，Gateway 模型调用前的统一决策门禁存在已确认缺口 CV2-001。全仓运行时数量仍需完成其他入口追踪后定案。
 
 Git Tree 已登记 2,906 个条目并提取候选 TS/JS 模块引用，目前仍是初始盘点。逐文件人工审查、架构历史裁决、重复实现归因与账本比对均未达到完成条件。审计状态见 audit-state.json。
@@ -53,3 +59,9 @@ Git Tree 已登记 2,906 个条目并提取候选 TS/JS 模块引用，目前仍
 | 发布及验收 | 三项远程 CLI 用例在显式启用后通过。独立生产 Compose 缺少 Worker，db push 跳过历史回填 | 用不可变发布身份关联迁移、Worker、Gateway 和客户端，覆盖空库与旧库。另验本地 CLI 和 Gateway 的共同场景，记录默认 CI 的跳过项。CV2-004、005、019、038、039 |
 
 线上启用配置、外部结果查询能力以及全仓是否还有其他模型调度入口仍需核查。以上表格可作为设计评审议题，不能直接用来签收迁移完成或批准删代码。
+
+### 本轮续审：MCP Worker 接线与剩余工作
+
+HEAD `7d963c4547697a148c93e66d453835b160875e8d` 已复核默认 Gateway Worker、MCP 池与 CLI 工具装配。默认 Gateway 只向模型公开固定 MCP 查询/调用/资源工具，并经 ToolExecutor 执行；CLI Core-local 逐个呈现发现的 MCP 工具；Gateway 动态 MCP 工具集只留在 `CHAT_USE_RUN=false` 的旧直驱路径。MCP pool 定向测试 7 项通过，但不构成跨 Host 同场景验收。详见 02、03、06 与 `audit-state.json` 的 R06-MCP 调用链。
+
+当前基线 Tree 2,906 项中 1,928 项按明示规则暂列排除；非排除项中 322 项标记 reviewed、9 项 partial-review、647 项 pending。该状态覆盖全仓候选清单，包含尚未界定为 Core v2 相关的目录；不能把 656 项剩余直接等同于 Core 源码文件数。全量文件边界分类、R01/R02 主线复核、历史报告反向比对和可执行集成验收尚未完成，审计仍为进行中。

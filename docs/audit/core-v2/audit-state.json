@@ -251,7 +251,34 @@
     "apps/gateway/mcp.config.json",
     "apps/gateway/src/chat/zentao.service.spec.ts",
     "apps/gateway/src/zentao/zentao.module.ts",
-    "apps/gateway/src/zentao/zentao.service.ts"
+    "apps/gateway/src/zentao/zentao.service.ts",
+    "agents/mcp/mcp-gitlab/src/server.ts",
+    "agents/mcp/mcp-jenkins/src/server.ts",
+    "apps/gateway/src/worker/worker-agent-tools.ts",
+    "packages/tools/gitlab/src/index.ts",
+    "packages/tools/jenkins/src/index.ts",
+    "agents/mcp/mcp-zentao/src/server.ts",
+    "packages/tools/zentao/src/index.ts",
+    "products/olo/Dockerfile",
+    "products/olo/OLO/Services/OLOControlPlaneClient.swift",
+    "products/olo/compose.yml",
+    "products/olo/pyproject.toml",
+    "products/olo/services/agent-runtime/src/olo_agent/__init__.py",
+    "products/olo/services/agent-runtime/src/olo_agent/runtime.py",
+    "products/olo/services/agent-runtime/tests/test_agent_runtime.py",
+    "products/olo/services/api/src/olo_api/main.py",
+    "products/olo/services/tool-gateway/src/olo_tools/__init__.py",
+    "products/olo/services/tool-gateway/src/olo_tools/gateway.py",
+    "products/olo/services/tool-gateway/tests/test_tool_gateway.py",
+    "products/olo/OLO/App/ControlledAgentRuntime.swift",
+    "products/olo/OLO/App/RootShell.swift",
+    "products/olo/OLO/Core/Agent/AgentRequest.swift",
+    "products/olo/OLO/Core/Agent/AgentRuntime.swift",
+    "products/olo/OLO/Core/Agent/AgentTask.swift",
+    "products/olo/OLO/Persistence/AgentTaskRecord.swift",
+    "products/olo/OLO/Persistence/AgentTaskRepository.swift",
+    "products/olo/OLO/Services/ReminderExecutor.swift",
+    "products/olo/OLO/Services/ReminderTool.swift"
   ],
   "files": [
     {
@@ -536,7 +563,7 @@
       "blob": "7d535c133ef6b8551aee75cfdfe3868afeeab823",
       "excluded": null,
       "module": "agents/mcp",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "gitlab",
         "server",
@@ -548,7 +575,11 @@
         "zod",
         "@ocean/tools-gitlab"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "role": "GitLab MCP 协议装配与工具结果投影",
+      "consumer": "独立 stdio；Gateway 内置配置默认禁用",
+      "productionReachable": true,
+      "duplicationOrAdapter": "外部服务协议或共享 API 客户端"
     },
     {
       "file": "agents/mcp/mcp-gitlab/tsconfig.json",
@@ -643,7 +674,7 @@
       "blob": "825d4e98e68917029399e20bee1b91f90edba496",
       "excluded": null,
       "module": "agents/mcp",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "jenkins",
         "server",
@@ -655,7 +686,15 @@
         "zod",
         "@ocean/tools-jenkins"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "role": "Jenkins stdio 工具、资源模板与结果投影",
+      "consumer": "独立 stdio MCP；默认禁用",
+      "productionReachable": true,
+      "duplicationOrAdapter": "外部 API 或 MCP 协议适配",
+      "issues": [
+        "CV2-057",
+        "CV2-058"
+      ]
     },
     {
       "file": "agents/mcp/mcp-jenkins/tsconfig.json",
@@ -694,7 +733,7 @@
       "blob": "a3c9182ea7bf24cad1b256ed971d5ccd9bbd93e6",
       "excluded": null,
       "module": "agents/mcp",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "withUI",
         "zentao",
@@ -707,7 +746,15 @@
         "zod",
         "@ocean/tools-zentao"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "issues": [
+        "CV2-055",
+        "CV2-058"
+      ],
+      "role": "禅道工具、资源、提示和响应装配",
+      "consumer": "独立 stdio 入口；Gateway MCP 配置",
+      "productionReachable": true,
+      "duplicationOrAdapter": "外部 API 或 MCP 协议适配"
     },
     {
       "file": "agents/mcp/mcp-zentao/tsconfig.json",
@@ -913,7 +960,7 @@
       "blob": "b4f6c53d72af8ea015dbeb7ddab83262a008bef6",
       "excluded": null,
       "module": "apps/cli",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "GatewayDecision",
         "createGatewayApprovalHandler"
@@ -925,7 +972,8 @@
       "directRelativeReferences": [
         "apps/cli/src/approval/gateway-approval.spec.ts",
         "apps/cli/src/repl.ts"
-      ]
+      ],
+      "auditNote": "Complete source review. CLI local tool approval calls Gateway external approval API, first querying a policyVersion- and exact-args-bound session grant, then creates/polls a durable external RunApproval; signal abort returns cancelled. This persists the approval but local execution itself remains a separate CLI Core Run/event stream."
     },
     {
       "file": "apps/cli/src/approval/ink-approval.ts",
@@ -934,7 +982,7 @@
       "blob": "4ff3c8349d69d82f37e7b13450a3b89b8e1dd248",
       "excluded": null,
       "module": "apps/cli",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "PendingApproval",
         "CoordinatorOptions",
@@ -948,7 +996,8 @@
         "apps/cli/src/approval/approval.spec.ts",
         "apps/cli/src/ui/app.tsx",
         "apps/cli/src/ui/approval-prompt.tsx"
-      ]
+      ],
+      "auditNote": "Complete source review. Ink approval is process-local promise coordination, tool-call keyed, abort/timeout aware, and optionally grants exact args to in-memory SessionPermissionGrants. Not durable across CLI process loss."
     },
     {
       "file": "apps/cli/src/approval/stdio-approval.spec.ts",
@@ -972,7 +1021,7 @@
       "blob": "57bdc205249b6e3da6da00721122d634c855e51a",
       "excluded": null,
       "module": "apps/cli",
-      "status": "partial-review",
+      "status": "reviewed",
       "symbols": [
         "responseSchema",
         "decisionSchema",
@@ -990,7 +1039,8 @@
       ],
       "issues": [
         "CV2-016"
-      ]
+      ],
+      "auditNote": "Complete source review. Print/SDK protocol emits can_use_tool request and validates request id/toolUseID, abort/timeout sends cancel request; preserves updatedInput, updatedPermissions and interrupt in PermissionHookOutcome."
     },
     {
       "file": "apps/cli/src/approval/types.ts",
@@ -1027,7 +1077,8 @@
       "duplicationOrAdapter": "兼容适配；Core 接口另有布尔投影",
       "issues": [
         "CV2-016"
-      ]
+      ],
+      "auditNote": "Complete source review. ApprovalHandler contract has typed decisions (including cancel/expiry/unavailable/policy drift, replacement input, permission updates, interrupt) but lives in Host package. CLI Core authorization adapter maps its approve callback to boolean; full decision details are not represented by shared Core ToolAuthorization."
     },
     {
       "file": "apps/cli/src/commands/mcp.ts",
@@ -1250,7 +1301,7 @@
       "blob": "b667053f2b87cabd8117b441ffa91e307a513996",
       "excluded": null,
       "module": "apps/cli",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "__filename",
         "__dirname",
@@ -1302,7 +1353,8 @@
         "node:http",
         "node:http"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed actual argv routing: TTY selects Ink, non-TTY Readline; Print supports local by default and explicit --gateway remote mode; --no-session-persistence is print-only and routes away from Core; env OCEAN_AGENT_CORE=legacy can route persisted local calls to runChatLoop; resume/fork options are assembled here and passed to Host-specific route."
     },
     {
       "file": "apps/cli/src/llm/chat-image-middleware.spec.ts",
@@ -1420,7 +1472,7 @@
       "blob": "33361d5d993f74247f93be11f4de1d6dad1f225c",
       "excluded": null,
       "module": "apps/cli",
-      "status": "partial-review",
+      "status": "reviewed",
       "symbols": [
         "TurnInterruptedError",
         "usageTokenTotal",
@@ -1474,7 +1526,8 @@
         "CV2-002",
         "CV2-015",
         "CV2-016"
-      ]
+      ],
+      "auditNote": "Core-relevant loop compatibility review: used for explicit legacy and eligible ephemeral local requests; old AI SDK runChatLoop controls own model/tool cycle, context recovery prompt, delegation and hooks. Normal persisted local branch takes runOceanCoreLocal earlier in repl.ts. Any compatibility claims are code-path reachable, not evidence of production environment switch value."
     },
     {
       "file": "apps/cli/src/llm/compaction.spec.ts",
@@ -1516,7 +1569,7 @@
       "blob": "a73ec281ec418040f92944882a059b9e8e54f506",
       "excluded": null,
       "module": "apps/cli",
-      "status": "partial-review",
+      "status": "reviewed",
       "symbols": [
         "CompactionMetrics",
         "Compaction",
@@ -1551,7 +1604,8 @@
       ],
       "issues": [
         "CV2-013"
-      ]
+      ],
+      "auditNote": "Complete source review. Production legacy chat/Readline/Ink uses this host-owned trigger, budget, microcompact→summary algorithm, structured summary validation, retry/circuit count and persistence. Core supplies tokenizer and validateCompaction only; Core local Engine prepareContext delegates back to this helper. Distinct from Gateway RunRunner.compactChatHistory."
     },
     {
       "file": "apps/cli/src/llm/core-local-runtime.integration.spec.ts",
@@ -1560,7 +1614,7 @@
       "blob": "24365c5773c2ccccec8ac4133d5ecdec6281464e",
       "excluded": null,
       "module": "apps/cli",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "next",
         "roots"
@@ -1576,7 +1630,8 @@
         "@ocean/core",
         "./core-local-runtime.js"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed and executed on 7d963c45. Seven integration cases use real temporary SessionStore/FileRuntimeEventStore and tool implementations, but model port is mocked; tests cover local journal/events/recovery/skill restore, not parity with live Gateway HTTP/Worker."
     },
     {
       "file": "apps/cli/src/llm/core-local-runtime.spec.ts",
@@ -1687,7 +1742,8 @@
       "productionReachable": true,
       "moduleState": "Verified",
       "duplicationOrAdapter": "非流式 provider adapter",
-      "issues": []
+      "issues": [],
+      "auditNote": "Reviewed active Core model adapter. Exposes only tool schemas to generateText, strips execute callbacks and converts output into AgentModelDecision; actual tool effects remain in Core ToolRuntime/Host."
     },
     {
       "file": "apps/cli/src/llm/core-streaming-model-adapter.spec.ts",
@@ -1730,7 +1786,8 @@
       "productionReachable": true,
       "moduleState": "Verified",
       "duplicationOrAdapter": "流式 provider adapter，与非流式共享部分投影逻辑",
-      "issues": []
+      "issues": [],
+      "auditNote": "Reviewed active streaming Core model adapter. Strips tool execute callbacks, streams text to observer, returns tool-call decisions after draining provider stream; provider errors return to Engine."
     },
     {
       "file": "apps/cli/src/llm/core-v2-decision.spec.ts",
@@ -1833,7 +1890,7 @@
       "blob": "a9ae5d680f186e9fca61e387757d231f801d13af",
       "excluded": null,
       "module": "apps/cli",
-      "status": "partial-review",
+      "status": "reviewed",
       "symbols": [
         "MICROCOMPACT_MARKER",
         "MicrocompactOptions",
@@ -1849,7 +1906,8 @@
       ],
       "issues": [
         "CV2-013"
-      ]
+      ],
+      "auditNote": "Complete source review. Ephemeral view replaces older successful large text output for a hard-coded read/search tool allowlist; persistent transcript is untouched. CLI-only strategy, called from compactContext."
     },
     {
       "file": "apps/cli/src/llm/model-router.spec.ts",
@@ -1858,7 +1916,7 @@
       "blob": "fdf4411ef0f1c3d6e5eb1829cea8f7d9e34df39d",
       "excluded": null,
       "module": "apps/cli",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "{ createOpenAIMock, createAnthropicMock, createGoogleMock, wrapLanguageModelMock }"
       ],
@@ -1866,7 +1924,8 @@
         "vitest",
         "./model-router.js"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed mocked provider config tests for DeepSeek thinking/reasoning options. Does not instantiate a provider network call."
     },
     {
       "file": "apps/cli/src/llm/model-router.ts",
@@ -1899,7 +1958,8 @@
       "productionReachable": true,
       "moduleState": "Implemented Unverified",
       "duplicationOrAdapter": "Host 路由 adapter；仅真实 local provider fixture 验证",
-      "issues": []
+      "issues": [],
+      "auditNote": "Reviewed active CLI local provider adapter. Separately resolves/list-configures providers and constructs AI SDK model; duplicates provider mapping responsibility with Gateway model.factory, with host-specific reasoning config. Local CLI core calls it via model adapters."
     },
     {
       "file": "apps/cli/src/llm/recovery-state.spec.ts",
@@ -2004,7 +2064,7 @@
       "blob": "77124cf51a1496696addfec8d699a84f971c8d5d",
       "excluded": null,
       "module": "apps/cli",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "SystemPromptOptions",
         "IDENTITY",
@@ -2022,7 +2082,8 @@
       "directRelativeReferences": [
         "apps/cli/src/llm/chat.ts",
         "apps/cli/src/llm/system-prompt.spec.ts"
-      ]
+      ],
+      "auditNote": "Complete source review. Production CLI builds Ocean identity, communication, tools, skills catalog, workspace lower-trust context and trusted additions. Gateway legacy PromptComposer has a separate product/system prompt and Skill/RAG assembly; default Run path uses request/Run metadata and is not this builder."
     },
     {
       "file": "apps/cli/src/mcp/client.spec.ts",
@@ -2293,7 +2354,7 @@
       "blob": "b6f0a68aff995d72c03e89dac07c94852534e59a",
       "excluded": null,
       "module": "apps/cli",
-      "status": "partial-review",
+      "status": "reviewed",
       "symbols": [
         "ReplOptions",
         "runRepl",
@@ -2348,7 +2409,8 @@
         "CV2-012",
         "CV2-015",
         "CV2-016"
-      ]
+      ],
+      "auditNote": "Reviewed Core-relevant full path slices. Print local default uses SessionStore + runOceanCoreLocal with a fresh Run ID, hooks, authorization and host-owned compaction; env legacy or persistence disabled falls through runChatLoop. Readline creates a draft regardless startup resume/continue flags, although /resume switches transcript. Ink and structured stream paths route to respective handlers. Print SIGINT aborts active turn; local tool adapter does not propagate signal to execute callback (CV2-014)."
     },
     {
       "file": "apps/cli/src/sdk.ts",
@@ -2357,7 +2419,7 @@
       "blob": "4710207697c65daf70d4d5d394e65229a4ce3dce",
       "excluded": null,
       "module": "apps/cli",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "OceanPromptOptions",
         "runOceanPrompt"
@@ -2368,7 +2430,8 @@
         "./llm/gateway-run-events.js",
         "./llm/core-local-runtime.js"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Public SDK runOceanPrompt delegates to runChatLoopViaGateway; runOceanCoreLocal is also separately exported. SDK wrapper itself adds no third model/tool loop, but public API exposes both remote Gateway and local Core execution modes."
     },
     {
       "file": "apps/cli/src/skills/availability.spec.ts",
@@ -2471,7 +2534,8 @@
       "duplicationOrAdapter": "CLI transcript adapter",
       "issues": [
         "CV2-017"
-      ]
+      ],
+      "auditNote": "Reviewed production adapter. It recognizes activation only when the result maps to the discovered skill name and exact sourcePath; restores skill state from committed Session call/result pairs. Core persists activation event and tool restrictions; the returned Skill body is stored in transcript as tool result."
     },
     {
       "file": "apps/cli/src/skills/loader.spec.ts",
@@ -2480,7 +2544,7 @@
       "blob": "d7550b65bbe926748589ebd42f5c2a1cd7bce16b",
       "excluded": null,
       "module": "apps/cli",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [],
       "imports": [
         "node:fs/promises",
@@ -2489,7 +2553,8 @@
         "vitest",
         "./loader.js"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed and executed at 7d963c45: 1 file/7 passed. Uses real temp directories; validates XML escaping, source precedence, lazy body read, symlink/size rejection, foreign directory exclusion, YAML type/tag handling and conflict quarantine."
     },
     {
       "file": "apps/cli/src/skills/loader.ts",
@@ -2498,7 +2563,7 @@
       "blob": "934be21a2788e955780900a3c3e0fbe275058281",
       "excluded": null,
       "module": "apps/cli",
-      "status": "partial-review",
+      "status": "reviewed",
       "symbols": [
         "skillSchema",
         "normalizeTools",
@@ -2530,7 +2595,8 @@
       ],
       "issues": [
         "CV2-006"
-      ]
+      ],
+      "auditNote": "Complete Core-relevant review. Active CLI discovery validates frontmatter, bounds and rejects symlink/oversized files, ranks native/project/user/plugin sources, quarantines same-rank collisions, and lazily reads body. It calls shared Core resolveSkills but owns host trust/source resolution and parser."
     },
     {
       "file": "apps/cli/src/subagents/delegate.spec.ts",
@@ -2663,7 +2729,7 @@
       "blob": "d684dbde92e817e8d574e8c81bb27193f3724804",
       "excluded": null,
       "module": "apps/cli",
-      "status": "partial-review",
+      "status": "reviewed",
       "symbols": [
         "createCliToolHost"
       ],
@@ -2677,7 +2743,8 @@
       ],
       "issues": [
         "CV2-014"
-      ]
+      ],
+      "auditNote": "Reviewed production Core ToolHost adapter; validates AI SDK schema and runs local effect by tool name, passing only invocation id in context. Host remains effect executor."
     },
     {
       "file": "apps/cli/src/tools/core-tool-authorization.spec.ts",
@@ -2702,7 +2769,7 @@
       "blob": "aeb9c7aea63a70f2ab5ecc640fb7168b04cd3b25",
       "excluded": null,
       "module": "apps/cli",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "CliToolGate",
         "createCliToolAuthorization"
@@ -2715,7 +2782,8 @@
         "apps/cli/src/repl.ts",
         "apps/cli/src/tools/core-tool-authorization.spec.ts",
         "apps/cli/src/ui/app.tsx"
-      ]
+      ],
+      "auditNote": "Reviewed production authorization adapter; shares policy action/version but keeps approval decision callback in CLI and combines tool-specific gating."
     },
     {
       "file": "apps/cli/src/tools/core-tools.spec.ts",
@@ -2869,7 +2937,7 @@
       "blob": "d0d5d821a548779925dfaef2ebcc87293e6cd39b",
       "excluded": null,
       "module": "apps/cli",
-      "status": "partial-review",
+      "status": "reviewed",
       "symbols": [
         "getTools",
         "toAgentToolSet",
@@ -2910,8 +2978,10 @@
         "apps/cli/src/ui/app.tsx"
       ],
       "issues": [
-        "CV2-014"
-      ]
+        "CV2-014",
+        "CV2-056"
+      ],
+      "auditNote": "Reviewed Core-local CLI tool assembly. MCP definitions are enumerated after connection and individually exposed to the model; execution is adapted into CLI toolset and uses CLI permission policy before McpClientManager call. MCP tool naming and discovery contract differ from Gateway default fixed mcp_call_tool adapter."
     },
     {
       "file": "apps/cli/src/tools/local/file-edit.checkpoint.spec.ts",
@@ -3491,7 +3561,7 @@
       "blob": "b2bd84339caa72164a0d169878a5393d298c065e",
       "excluded": null,
       "module": "apps/cli",
-      "status": "partial-review",
+      "status": "reviewed",
       "symbols": [
         "InkAppProps",
         "InkApp",
@@ -3542,7 +3612,8 @@
         "CV2-002",
         "CV2-011",
         "CV2-014"
-      ]
+      ],
+      "auditNote": "Reviewed Core-relevant UI path. Ink restores Session transcript but creates a new Run ID for each message; default uses Core inline and legacy env uses runChatLoop. Escape aborts active AbortController. Resume changes Session messages, not the existing Core Run. Permission UI mode/grants and hooks remain CLI-owned."
     },
     {
       "file": "apps/cli/src/ui/approval-prompt.tsx",
@@ -4375,7 +4446,7 @@
       "blob": "c5f8822d4206d6e757e7135a95b2ac4d6b9b0622",
       "excluded": null,
       "module": "apps/cli",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [],
       "imports": [
         "node:fs/promises",
@@ -4386,7 +4457,8 @@
         "@ocean/core",
         "@ocean/core"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed permission policy test suite: temporary on-disk layering, stable policy version, session exact grants/expiry, MCP precedence, malformed/symlink fail-closed, shell AST/path checks. These validate the CLI policy adapter; UI approval prompt and durable resume are separate tests."
     },
     {
       "file": "apps/cli/src/utils/permission-policy.ts",
@@ -4507,7 +4579,7 @@
       "blob": "256247b42d36ae9b05bda01e236a376b990cb168",
       "excluded": null,
       "module": "apps/cli",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "runId",
         "at",
@@ -4519,7 +4591,8 @@
         "node:crypto",
         "@ocean/core"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Complete assertion review. Synthetic event streams prove unclaimed proposals, unknown extra claims and malformed identities cannot complete/dispatch. Reducer contract only; production Worker readiness wiring is CV2-001."
     },
     {
       "file": "apps/cli/src/utils/runtime-contract.spec.ts",
@@ -4528,7 +4601,7 @@
       "blob": "85b33391047dfd392c67fd396afb208da8fe02b5",
       "excluded": null,
       "module": "apps/cli",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [],
       "imports": [
         "vitest",
@@ -4540,7 +4613,8 @@
         "@ocean/core",
         "node:crypto"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Complete assertion review. Exercises Core AgentRuntime/ToolRuntime with MemoryRuntimeEventStore and fake host; covers revision/replay validation, exact-once boundary, unknown outcome reconciliation, authorization, completion, skill replay and output bounds. It does not exercise production host adapters or PostgreSQL."
     },
     {
       "file": "apps/cli/src/utils/runtime-event-store.spec.ts",
@@ -4672,7 +4746,7 @@
       "blob": "ebb4aec9d61b5b0ebb9e2ca921562746edd9413d",
       "excluded": null,
       "module": "apps/cli",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [],
       "imports": [
         "node:child_process",
@@ -4682,7 +4756,8 @@
         "vitest",
         "./session-store.js"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Complete assertion review. Uses real temporary files and a separate Node process for transcript resume; covers fork identity, workspace/path scoping, lock/CAS, usage/compaction metadata, journal recovery/reconciliation and tamper resistance. It proves file adapter behavior but does not make ordinary CLI --resume select/resume the same Core Run (CV2-011)."
     },
     {
       "file": "apps/cli/src/utils/session-store.ts",
@@ -6535,7 +6610,7 @@
       "blob": "1fab5247689a90571c114425439431b0b9a4172b",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [],
       "imports": [
         "./ai-sdk-model-gateway",
@@ -6543,7 +6618,8 @@
         "./ai-sdk-model-gateway.js",
         "@nestjs/config"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed mocked streamText and provider factory tests for notebook/device image projection and usage mapping. No live provider protocol request."
     },
     {
       "file": "apps/gateway/src/ai/ai-sdk-model-gateway.ts",
@@ -6552,7 +6628,7 @@
       "blob": "37fd085e07119669b55f12ed50ef52e40d503961",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "toUiMessage",
         "AiSdkModelGateway"
@@ -6571,7 +6647,8 @@
         "apps/gateway/src/ai/ai.module.ts",
         "apps/gateway/test/live-provider.live-spec.ts",
         "apps/gateway/test/worker.postgres.e2e-spec.ts"
-      ]
+      ],
+      "auditNote": "Reviewed production provider adapter. Converts durable neutral history to AI SDK v7 messages, aliases provider-incompatible tool names, constructs model via shared Gateway factory, streams text/usage; ToolExecutor remains separate. This adapter is Gateway-specific; provider response behavior requires provider fixture tests."
     },
     {
       "file": "apps/gateway/src/ai/ai.module.ts",
@@ -6660,7 +6737,8 @@
       "productionReachable": true,
       "moduleState": "Verified",
       "duplicationOrAdapter": "Gateway 模型端口，持久化 adapter 格式独立",
-      "issues": []
+      "issues": [],
+      "auditNote": "Reviewed production model-provider port used by RunRunner and GatewayHooks; request carries signal/system/turn/model/tool definitions; response stores text/reasoning/tool calls/usage. It contains no Agent loop or tool execution."
     },
     {
       "file": "apps/gateway/src/ai/model.factory.spec.ts",
@@ -6669,13 +6747,14 @@
       "blob": "4489ce3a7255f1ba472e726cf2b0b341934aba52",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [],
       "imports": [
         "@ai-sdk/deepseek",
         "./model.factory"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed mocked provider construction, DeepSeek options and multimodal middleware transform. Does not make network calls."
     },
     {
       "file": "apps/gateway/src/ai/model.factory.ts",
@@ -6684,7 +6763,7 @@
       "blob": "137197f3f35bd7b746cd2386fbd5a390eafdadb5",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "ChatModelConfig",
         "ResolvedChatModel",
@@ -6706,7 +6785,8 @@
         "apps/gateway/src/ai/ai-sdk-model-gateway.ts",
         "apps/gateway/src/ai/model.factory.spec.ts",
         "apps/gateway/src/runtime/model.registry.ts"
-      ]
+      ],
+      "auditNote": "Reviewed production model factory shared by Gateway legacy SkillOrchestrator and durable AiSdkModelGateway; provider selection/options are still duplicated in CLI model-router. Host/provider adapters differ (CLI reasoning configuration/list selection vs Gateway ConfigService), no evidence of interruption-caused reimplementation."
     },
     {
       "file": "apps/gateway/src/ai/sim-model-gateway.ts",
@@ -6715,7 +6795,7 @@
       "blob": "313e9d02e59e4ab2327de76a4950e83667ceaada",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "SimModelGateway"
       ],
@@ -6727,7 +6807,8 @@
         "apps/gateway/src/ai/ai.module.ts",
         "apps/gateway/test/fixtures/crash-worker.cjs",
         "apps/gateway/test/worker.postgres.e2e-spec.ts"
-      ]
+      ],
+      "auditNote": "Reviewed test/demo adapter selected only by WORKER_SIM_MS > 0 in AiModule; deterministic simulated text/echo response, not production provider or execution authority."
     },
     {
       "file": "apps/gateway/src/ai/tool-aliases.spec.ts",
@@ -6736,12 +6817,13 @@
       "blob": "18787b8e370fd0fea2ec6c95e8607f7687a7da25",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [],
       "imports": [
         "./tool-aliases"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed alias round-trip/collision unit tests only; no provider request."
     },
     {
       "file": "apps/gateway/src/ai/tool-aliases.ts",
@@ -6750,7 +6832,7 @@
       "blob": "0e4e49c437814fbe81baba21a706bef93a1694cc",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "createToolAliases"
       ],
@@ -6760,7 +6842,8 @@
       "directRelativeReferences": [
         "apps/gateway/src/ai/ai-sdk-model-gateway.ts",
         "apps/gateway/src/ai/tool-aliases.spec.ts"
-      ]
+      ],
+      "auditNote": "Reviewed provider-boundary name mapper. Runtime tool names remain stable; invalid provider names get deterministic hash aliases and reverse mapping."
     },
     {
       "file": "apps/gateway/src/app.controller.spec.ts",
@@ -8145,10 +8228,12 @@
       ],
       "issues": [
         "CV2-047",
-        "CV2-049"
+        "CV2-049",
+        "CV2-056"
       ],
       "role": "服务连接、发现、调用、Sampling 和资源适配",
-      "consumer": "MCPClientPool 与 MCPModule"
+      "consumer": "MCPClientPool 与 MCPModule",
+      "auditNote": "Core-relevant source review: this Gateway-wide MCP manager registers a Sampling request handler which calls legacy SkillOrchestrator.textResponse; that starts a separate AI SDK-driven model/tool loop without durable parent Run. Default Worker MCP calls instead use MCPClientPool and ToolExecutor. Sampling is config/protocol-reachable; active deployed use unknown."
     },
     {
       "file": "apps/gateway/src/mcp/mcp-client.pool.spec.ts",
@@ -8225,7 +8310,8 @@
       "consumer": "Worker MCP 工具与 ToolRuntime",
       "moduleState": "Partial",
       "productionReachable": true,
-      "duplicationOrAdapter": "Host MCP 配置、装配、传输或测试"
+      "duplicationOrAdapter": "Host MCP 配置、装配、传输或测试",
+      "auditNote": "Reviewed Worker production pool initialization, per-user/workspace cache key, per-user credential file digest rotation, tenant cap/LRU disposal, OAuth injection and config loading. getAITools is not the default Worker model-tool registration API; default Worker uses fixed adapters."
     },
     {
       "file": "apps/gateway/src/mcp/mcp-config.loader.spec.ts",
@@ -8279,7 +8365,8 @@
       "consumer": "MCPClientPool.managerFor",
       "productionReachable": true,
       "moduleState": "Duplicate",
-      "duplicationOrAdapter": "与 CLI 配置策略部分重叠"
+      "duplicationOrAdapter": "与 CLI 配置策略部分重叠",
+      "auditNote": "Reviewed config source layers and environment expansion. In WorkerPool the user home is scoped, workspace project config can be supplied, cwd loading is explicitly disabled, and process environment fallback is disabled by default; container-root builtin config reachability is separately tracked in CV2-053."
     },
     {
       "file": "apps/gateway/src/mcp/mcp-config.watcher.ts",
@@ -9531,7 +9618,7 @@
       "blob": "cba205b17e03630c89f0eccbe021f10bfefe2d60",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "AssembledMessage",
         "ContextAssembler"
@@ -9546,7 +9633,8 @@
         "apps/gateway/src/runtime/context.assembler.spec.ts",
         "apps/gateway/src/skill/skill.module.ts",
         "apps/gateway/src/skill/skill.orchestrator.ts"
-      ]
+      ],
+      "auditNote": "Complete source review. Normalizes AI SDK messages and injects RAG only for legacy SkillOrchestrator context; no reference from default Worker RunRunner found in current reference scan."
     },
     {
       "file": "apps/gateway/src/runtime/model.registry.spec.ts",
@@ -9569,7 +9657,7 @@
       "blob": "28512a171af528ea1beb0c5e4836e64e0710f39d",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "AvailableModel",
         "ModelRegistry"
@@ -9584,7 +9672,8 @@
         "apps/gateway/src/runtime/model.registry.spec.ts",
         "apps/gateway/src/skill/skill.module.ts",
         "apps/gateway/src/skill/skill.orchestrator.ts"
-      ]
+      ],
+      "auditNote": "Complete source review. Legacy/HTTP model list and model instance adapter delegates to ai/model.factory; default durable Worker uses injected ModelGateway separately."
     },
     {
       "file": "apps/gateway/src/runtime/policy.evaluator.spec.ts",
@@ -9620,7 +9709,8 @@
         "apps/gateway/src/runtime/tool.runtime.ts",
         "apps/gateway/src/skill/skill.module.ts",
         "apps/gateway/src/skill/skill.orchestrator.ts"
-      ]
+      ],
+      "auditNote": "Reviewed. Legacy SkillOrchestrator tool path unconditionally wraps all tools through InteractiveManager; this is separate from default Run Worker, whose authorization is PermissionService plus durable ToolExecutor. Keep classified under legacy-compatible path, not evidence of shared Core approval lifecycle."
     },
     {
       "file": "apps/gateway/src/runtime/prompt.composer.spec.ts",
@@ -9643,7 +9733,7 @@
       "blob": "85d1f88a0c4ed71ff26215abe458821ab39d3ff1",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "partial-review",
+      "status": "reviewed",
       "symbols": [
         "PromptComposer"
       ],
@@ -9665,7 +9755,8 @@
       ],
       "issues": [
         "CV2-017"
-      ]
+      ],
+      "auditNote": "Complete source review. Legacy SkillOrchestrator owns system prompt, preferences, SkillResolver, selected Skill loading/catalog, and AIGUIDE assembly; default Run chat path does not call this class (CV2-017)."
     },
     {
       "file": "apps/gateway/src/runtime/skill.resolver.spec.ts",
@@ -9730,7 +9821,7 @@
       "blob": "7806f144dab8738a9c99415d9bf4e946cc7c71b2",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "partial-review",
+      "status": "reviewed",
       "symbols": [
         "ToolRuntime"
       ],
@@ -9756,7 +9847,8 @@
       "issues": [
         "CV2-017",
         "CV2-047"
-      ]
+      ],
+      "auditNote": "Reviewed MCP getAITools consumer: dynamic Gateway tool set is assembled by legacy ToolRuntime and is production-reachable only via SkillOrchestrator old chat path when CHAT_USE_RUN=false. Default durable Worker uses fixed discovery/call tools instead."
     },
     {
       "file": "apps/gateway/src/sandbox/egress-policy.spec.ts",
@@ -10202,7 +10294,7 @@
       "blob": "c26beb6db2326e5dfe1ee54e2f01010147c8f512",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "{ PermissionPolicy }"
       ],
@@ -10214,7 +10306,8 @@
         "./permission.service",
         "@ocean/core"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed explicit CLI/Gateway parity suite. It creates both PermissionPolicy and PermissionService against the same temporary policy corpus and compares outcomes, including source precedence, managed-only settings, path rules and MCP naming. It does not invoke ToolExecutor, persist RunApproval or exercise approval/cancellation across hosts."
     },
     {
       "file": "apps/gateway/src/skill/permission.controller.ts",
@@ -10267,7 +10360,7 @@
       "blob": "f57b146a8beea500dd5586e564ff7d434dc6cc96",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [],
       "imports": [
         "./permission.types",
@@ -10276,7 +10369,8 @@
         "node:os",
         "node:path"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed shared evaluator and Gateway policy loader tests for mode/source precedence, deny globality, structured path/command rules, cache refresh and fail-closed parse. These are unit tests; production worker approval behavior is separately tested."
     },
     {
       "file": "apps/gateway/src/skill/permission.service.ts",
@@ -10749,7 +10843,8 @@
       ],
       "directRelativeReferences": [
         "apps/gateway/src/tool/core-tool-authorization.spec.ts"
-      ]
+      ],
+      "auditNote": "Production shared-runtime adapter delegates tool decision and policy version to Gateway PermissionService; Gateway ToolExecutor separately owns durable approval records and policy hooks."
     },
     {
       "file": "apps/gateway/src/tool/core-tool-host.spec.ts",
@@ -10944,8 +11039,10 @@
       "duplicationOrAdapter": "经过 ToolExecutor；实际外部查询与取消待验",
       "issues": [
         "CV2-018",
-        "CV2-029"
-      ]
+        "CV2-029",
+        "CV2-056"
+      ],
+      "auditNote": "Reviewed five fixed MCP discovery/call/resource adapters. Worker registers them via WorkerAgentTools; calls carry authenticated ToolContext, permissionServer, dynamic permissionName and pass through ToolExecutor. Generic call is marked non-idempotent-write."
     },
     {
       "file": "apps/gateway/src/tool/tool.module.ts",
@@ -11355,7 +11452,8 @@
       "role": "替身事务中的 lifecycle、状态序列与恢复门禁",
       "consumer": "工作区测试入口",
       "productionReachable": false,
-      "duplicationOrAdapter": "测试"
+      "duplicationOrAdapter": "测试",
+      "auditNote": "Reviewed and executed on 7d963c45. The cross-driver comparison manually instantiates in-memory AgentExecutionEngine and separately exercises GatewayCoreLifecycle; it does not use production RunRunner, PostgreSQL, HTTP or matching same scenario through CLI entry."
     },
     {
       "file": "apps/gateway/src/worker/core-lifecycle.ts",
@@ -11549,7 +11647,7 @@
       "blob": "3e53080077b58f4010536ad24989a821dfdbc02c",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "job",
         "createTxMock",
@@ -11561,7 +11659,8 @@
         "@ocean/contracts",
         "../ai/model-gateway"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Complete assertion review. Unit suite covers outbox sibling gating, cancellation races, Stop/UserPromptSubmit hooks, worker streaming and event projections, context summary cache/fork, paired history restoration, delegation/inquiry special cases, turn limits and retries. All persistence/model/outbox edges are mocked in this suite; it does not expose CV2-001 production readiness values as an integration invariant or replace PG recovery tests."
     },
     {
       "file": "apps/gateway/src/worker/run-runner.ts",
@@ -11665,7 +11764,8 @@
         "crypto",
         "@ocean/core"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed assertions relevant to Core authorization: durable approval grant/version, policy recheck, cancellation races, tool journal/idempotency and unknown outcomes. Extensive mocks substitute Prisma/Worker ports; PG/HTTP scenarios are separately catalogued in 06."
     },
     {
       "file": "apps/gateway/src/worker/tool-executor.ts",
@@ -11718,7 +11818,8 @@
         "CV2-029",
         "CV2-030",
         "CV2-037",
-        "CV2-046"
+        "CV2-046",
+        "CV2-056"
       ],
       "role": "验证、批准、调用、结果及恢复",
       "consumer": "WorkerService.executeAndSettle",
@@ -11802,7 +11903,7 @@
       "blob": "775b3c00539beb057556509bf03669c0045e3e21",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "requireContext",
         "WorkerAgentTools"
@@ -11820,7 +11921,15 @@
       ],
       "directRelativeReferences": [
         "apps/gateway/src/worker/worker.module.ts"
-      ]
+      ],
+      "role": "装配 MCP、调度与同队工具",
+      "consumer": "WorkerModule.onModuleInit",
+      "productionReachable": true,
+      "duplicationOrAdapter": "Worker 工具装配",
+      "issues": [
+        "CV2-056"
+      ],
+      "auditNote": "Reviewed Worker module-init registrations, including MCP resource/dynamic tool adapters plus run-scoped schedule/team tools. Tools are registered in ToolRegistry and worker ToolExecutor/RunRunner path; no model loop created here."
     },
     {
       "file": "apps/gateway/src/worker/worker.module.ts",
@@ -11867,7 +11976,8 @@
       "consumer": "worker/main.ts:16",
       "productionReachable": true,
       "moduleState": "Partial",
-      "duplicationOrAdapter": "保留生产装配；空协调适配器"
+      "duplicationOrAdapter": "保留生产装配；空协调适配器",
+      "auditNote": "Reviewed WorkerModule production DI: imports MCPModule and provides WorkerAgentTools, RunRunner, ToolExecutor and WorkerService. worker/main.ts creates this module; WorkerAgentTools registers fixed MCP tools on module init."
     },
     {
       "file": "apps/gateway/src/worker/worker.service.spec.ts",
@@ -11876,7 +11986,7 @@
       "blob": "97a5e489ad0722568216caec7d2716c09248d929",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "job",
         "createWorker",
@@ -11887,7 +11997,8 @@
         "./run-runner",
         "@ocean/contracts"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Complete assertion review. Tests cover outcome adapter, lease/job claim/ack/retry, terminal handling, tool routing and stale Run requeue using mocked Prisma transactions and adapters. Concurrency, real locks, process restart and DB queue ordering require the separately recorded PG tests."
     },
     {
       "file": "apps/gateway/src/worker/worker.service.ts",
@@ -12163,7 +12274,9 @@
       "role": "旧 Gateway 工具入口复用共享禅道客户端",
       "consumer": "runtime/tool.runtime.ts",
       "productionReachable": true,
-      "issues": [],
+      "issues": [
+        "CV2-055"
+      ],
       "duplicationOrAdapter": "协议、装配或测试"
     },
     {
@@ -12329,7 +12442,7 @@
       "blob": "f5d0d630589c444023ea067afd2efcec2b74e5b8",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "ChatRequest",
         "startProviderContract"
@@ -12340,7 +12453,8 @@
       ],
       "directRelativeReferences": [
         "apps/gateway/test/worker.postgres.e2e-spec.ts"
-      ]
+      ],
+      "auditNote": "Reviewed actual local OpenAI-compatible HTTP/SSE fixture; records streamed system/tool/message payloads, tool-call continuation and usage. It is a controlled protocol stand-in, no external provider or billing."
     },
     {
       "file": "apps/gateway/test/jest-e2e.json",
@@ -12374,7 +12488,7 @@
       "blob": "024a1d72f6dcc35a5fc8837485e0fefe5cf34498",
       "excluded": null,
       "module": "apps/gateway",
-      "status": "partial-review",
+      "status": "reviewed",
       "symbols": [
         "integration"
       ],
@@ -12445,7 +12559,8 @@
         "CV2-007",
         "CV2-008",
         "CV2-019"
-      ]
+      ],
+      "auditNote": "Reviewed provider-contract assertions for real HTTP + PostgreSQL + Worker + AiSdkModelGateway fixture: cancellation before provider call, retried model tool call, persisted approval, tool result round-trip, completion and usage. It does not prove external provider compatibility or production credentials."
     },
     {
       "file": "apps/gateway/tsconfig.build.json",
@@ -14608,8 +14723,9 @@
       "blob": "76a9872ec94ecf2ac17432302a4a6891f5306a3b",
       "excluded": null,
       "module": "packages/shared/core",
-      "status": "pending",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "auditNote": "Exports include the production @ocean/core package plus dedicated permission/filesystem subpaths; test script only selects agent-execution-protocol.spec.ts and context-engine.spec.ts. Build emits dist; workspace consumers resolve package artifacts."
     },
     {
       "file": "packages/shared/core/src/agent-execution-engine.ts",
@@ -14673,7 +14789,7 @@
       "blob": "679a14e85a8e0aed1534ae4c1225f987a04c279c",
       "excluded": null,
       "module": "packages/shared/core",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "calls"
       ],
@@ -14684,7 +14800,8 @@
         "./agent-execution-engine.js",
         "./runtime-memory-store.js"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed contract assertions: in-memory driver/planner tests exercise cancellation, external effects, sequential calls, completion/retry; they do not instantiate production CLI/Gateway entries (06 notes this boundary)."
     },
     {
       "file": "packages/shared/core/src/agent-runtime.ts",
@@ -14724,12 +14841,13 @@
       "blob": "6ba57e5314dde468b4cac274c078fd93d71fa3e2",
       "excluded": null,
       "module": "packages/shared/core",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "bash-parser"
       ],
       "imports": [],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Type declaration for bash-parser only; consumed by shell-ast parser."
     },
     {
       "file": "packages/shared/core/src/context-engine.spec.ts",
@@ -14738,13 +14856,14 @@
       "blob": "3db71f1516d70d9c9f5dab28d30c7c4ab05468e7",
       "excluded": null,
       "module": "packages/shared/core",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [],
       "imports": [
         "vitest",
         "./context-engine.js"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed context contract assertions for cache identity, tool-pair boundaries and compaction reduction; unit contract only, not cross-host lifecycle."
     },
     {
       "file": "packages/shared/core/src/context-engine.ts",
@@ -14900,7 +15019,7 @@
       "blob": "4c67acd42871f128f735566025b36b09de971f8f",
       "excluded": null,
       "module": "packages/shared/core",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "OceanBaseEvent",
         "BugDetail",
@@ -14938,7 +15057,8 @@
         "./agent-execution-engine.js",
         "./agent-execution-engine.js"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "auditNote": "Reviewed public barrel. Exposes AgentExecutionEngine/Driver, Runtime, Context, Skills, permission policy, session grants, shell parser and shared egress fetch. Production imports found in CLI and Gateway; some unrelated legacy domain/UI types remain exported."
     },
     {
       "file": "packages/shared/core/src/managed-permission-settings.ts",
@@ -14947,7 +15067,7 @@
       "blob": "4b5442ccbe92bfc067f9e82eccbe3e7651db535a",
       "excluded": null,
       "module": "packages/shared/core",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "ManagedPermissionPaths",
         "getManagedPermissionPaths"
@@ -14958,7 +15078,8 @@
       ],
       "directRelativeReferences": [
         "packages/shared/core/src/permission-policy.ts"
-      ]
+      ],
+      "auditNote": "Production-called by CLI and Gateway permission loaders; derives fixed OS paths or absolute configured path, bounded sorted JSON drop-ins; filesystem read/parse/ownership enforcement occurs in host services, not this helper."
     },
     {
       "file": "packages/shared/core/src/network/egress-policy.ts",
@@ -14967,7 +15088,7 @@
       "blob": "8ccae35e777cec3b1521c98374aad7fb4faad4a7",
       "excluded": null,
       "module": "packages/shared/core",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "EgressVerdict",
         "EgressPolicy"
@@ -14976,7 +15097,8 @@
       "directRelativeReferences": [
         "packages/shared/core/src/index.ts",
         "packages/shared/core/src/network/web-fetch.ts"
-      ]
+      ],
+      "auditNote": "Shared implementation re-exported by Gateway alias and imported directly in CLI web tools; actual tool factory constructs it from environment."
     },
     {
       "file": "packages/shared/core/src/network/mcp-pagination.ts",
@@ -15011,7 +15133,7 @@
       "blob": "a8585ef2c575e32f3a25d352dac646953fdefc91",
       "excluded": null,
       "module": "packages/shared/core",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "MAX_RESPONSE_BYTES",
         "MAX_REDIRECTS",
@@ -15023,7 +15145,8 @@
       ],
       "directRelativeReferences": [
         "packages/shared/core/src/index.ts"
-      ]
+      ],
+      "auditNote": "Shared production helper called by CLI and Gateway built-in web tools, enforces URL allowlist per redirect, credentials denial, timeout and response byte cap; parent cancellation passed by CLI caller, Gateway calls omit signal."
     },
     {
       "file": "packages/shared/core/src/permission-policy.ts",
@@ -15032,7 +15155,7 @@
       "blob": "01fa061f6402733dc452886d60978705dd0284ba",
       "excluded": null,
       "module": "packages/shared/core",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "IS_PUBLIC_KEY",
         "PermissionMode",
@@ -15074,7 +15197,8 @@
       ],
       "directRelativeReferences": [
         "packages/shared/core/src/index.ts"
-      ]
+      ],
+      "auditNote": "Shared production evaluator called by CLI PermissionPolicy and Gateway PermissionService/WorkspacePolicy. Includes structured rule/mode/MCP decisions and parsed-shell read-only check. Hosts still load settings/hook approvals independently; shared policy does not own approval lifecycle."
     },
     {
       "file": "packages/shared/core/src/runtime-contract.ts",
@@ -15150,7 +15274,7 @@
       "blob": "d1e8ed446aef0f48611ce9568e91c1bb8f47cb1e",
       "excluded": null,
       "module": "packages/shared/core",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "SessionGrant",
         "canonicalPermissionInput",
@@ -15161,7 +15285,8 @@
       "imports": [],
       "directRelativeReferences": [
         "packages/shared/core/src/index.ts"
-      ]
+      ],
+      "auditNote": "Production CLI uses process-memory exact-argument grants from shared package. Does not persist grants; no Gateway production call found, so session grants are shared code but not a cross-host durable protocol."
     },
     {
       "file": "packages/shared/core/src/shell-ast.ts",
@@ -15170,7 +15295,7 @@
       "blob": "32a3d86400d7ff84865d8565277528d6cfb33c20",
       "excluded": null,
       "module": "packages/shared/core",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "ShellNode",
         "parseShellCommand"
@@ -15181,7 +15306,8 @@
       "directRelativeReferences": [
         "packages/shared/core/src/index.ts",
         "packages/shared/core/src/permission-policy.ts"
-      ]
+      ],
+      "auditNote": "Shared parser used inside permission-policy shell rule handling; rejects compound/expanded syntax before read-only command classification."
     },
     {
       "file": "packages/shared/core/src/skills-runtime.ts",
@@ -15209,7 +15335,8 @@
       "issues": [
         "CV2-006",
         "CV2-017"
-      ]
+      ],
+      "auditNote": "Reviewed shared precedence and permission-intersection helpers. CLI production calls resolveSkills; current Gateway default Worker path does not call either helper."
     },
     {
       "file": "packages/shared/core/src/tokenizer.ts",
@@ -15299,8 +15426,9 @@
       "blob": "ca5c2bd80be403680f5b949362ef1ec5e02733a5",
       "excluded": null,
       "module": "packages/shared/core",
-      "status": "pending",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "auditNote": "Extends root TS config and emits src into dist; module compile boundary only."
     },
     {
       "file": "packages/shared/sandbox/package.json",
@@ -15398,7 +15526,7 @@
       "blob": "ade496a05890b3aa639a62e779f3efed1405ce50",
       "excluded": null,
       "module": "packages/tools",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "GitLabConfig",
         "GitLabProject",
@@ -15414,7 +15542,12 @@
       ],
       "directRelativeReferences": [
         "packages/tools/gitlab/src/index.test.ts"
-      ]
+      ],
+      "role": "GitLab API 请求、列表分页与结果转换",
+      "consumer": "agents/mcp/mcp-gitlab/src/server.ts:17",
+      "productionReachable": true,
+      "issues": [],
+      "duplicationOrAdapter": "外部 API 或 MCP 协议适配"
     },
     {
       "file": "packages/tools/gitlab/tsconfig.json",
@@ -15474,7 +15607,7 @@
       "blob": "9fb74ecf6b90ef41fa9e7483bded3ead96ffe793",
       "excluded": null,
       "module": "packages/tools",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "JenkinsConfig",
         "JenkinsBuild",
@@ -15486,7 +15619,15 @@
       ],
       "directRelativeReferences": [
         "packages/tools/jenkins/src/index.test.ts"
-      ]
+      ],
+      "role": "Jenkins API 请求、响应状态与任务队列",
+      "consumer": "agents/mcp/mcp-jenkins/src/server.ts:32",
+      "productionReachable": true,
+      "issues": [
+        "CV2-057",
+        "CV2-058"
+      ],
+      "duplicationOrAdapter": "外部 API 或 MCP 协议适配"
     },
     {
       "file": "packages/tools/jenkins/tsconfig.json",
@@ -15525,7 +15666,7 @@
       "blob": "2f17e9dc6ad6681973d8acecd7af97b114b9443e",
       "excluded": null,
       "module": "packages/tools",
-      "status": "pending",
+      "status": "reviewed",
       "symbols": [
         "ZentaoConfig",
         "ZentaoTool"
@@ -15535,7 +15676,15 @@
         "axios",
         "crypto"
       ],
-      "directRelativeReferences": []
+      "directRelativeReferences": [],
+      "issues": [
+        "CV2-055",
+        "CV2-058"
+      ],
+      "role": "禅道 API、模拟数据与结果转换",
+      "consumer": "ZentaoService、禅道 MCP Server",
+      "productionReachable": true,
+      "duplicationOrAdapter": "外部 API 或 MCP 协议适配"
     },
     {
       "file": "packages/tools/zentao/tsconfig.json",
@@ -18720,9 +18869,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "961a4d6eda0089fe7e116e7cd6d5ccb05c3147cb",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18730,9 +18879,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "517bb5dd03904d61b5d48d53fcb711db2c67d09b",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18740,9 +18889,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "3aa4b6da3e6a94ef8e2d5ccba91405db3b6ad526",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18750,19 +18899,23 @@
       "mode": "100644",
       "type": "blob",
       "blob": "5f6d4d52d7bc3e551a84cf86fb6fef8f76c6c07a",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "构建并启动控制平面 API",
+      "consumer": "products/olo/compose.yml",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 装配、状态适配或测试"
     },
     {
       "file": "products/olo/OLO.xcodeproj/project.pbxproj",
       "mode": "100644",
       "type": "blob",
       "blob": "e36d2261f45b94da774077c71229abc01b4dd739",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18770,9 +18923,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "919434a6254f0e9651f402737811be6634a03e9c",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18780,9 +18933,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "8dd227ab43f8060648231c0aa35e8b2d2ab84d6d",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18790,9 +18943,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "a6b22bd8c5fe4a3045fd90bf98c851c6db74708b",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18800,9 +18953,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "3465fa84b132f202b4148dec5a29bf2ea0b13290",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18810,9 +18963,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "35b7ad6ea223461957c8673ccd4be35807447115",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18820,9 +18973,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "bfebac9de00c2e426c74e64d6ef358744a518e03",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18830,29 +18983,39 @@
       "mode": "100644",
       "type": "blob",
       "blob": "8cfcf16026498147c864d3cc2d7b276f9ed3d0b5",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "原生理解、许可、执行、验证与历史写入",
+      "consumer": "RootShell.swift:47",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 原生任务或设备适配",
+      "issues": [
+        "CV2-060"
+      ]
     },
     {
       "file": "products/olo/OLO/App/OLOAgentControlPlaneSync.swift",
       "mode": "100644",
       "type": "blob",
       "blob": "11f5aa642666c506ea65fb842a52aba97b5a8bfd",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "pending",
+      "directRelativeReferences": [],
+      "issues": [
+        "CV2-059"
+      ]
     },
     {
       "file": "products/olo/OLO/App/OLOApp.swift",
       "mode": "100644",
       "type": "blob",
       "blob": "a6396698e027729225d028f70aad55df7d279d5e",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18860,9 +19023,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "4f83faff302b6f365821c0f24fa522b663fd0b45",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18870,19 +19033,26 @@
       "mode": "100644",
       "type": "blob",
       "blob": "3a5f30241671deea4bf1d6947d90d43d6992e5a7",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "OLO 运行时和提醒工具装配",
+      "consumer": "OLO App 根壳",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 原生任务或设备适配",
+      "issues": [
+        "CV2-060"
+      ]
     },
     {
       "file": "products/olo/OLO/App/WakePhoneCoordinator.swift",
       "mode": "100644",
       "type": "blob",
       "blob": "93c5b5fa2217138e0034b69f6a4315eb9ebeab4a",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18890,9 +19060,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "53c7b9983a4f0f6f8f075d2e92562745f240d798",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18900,39 +19070,51 @@
       "mode": "100644",
       "type": "blob",
       "blob": "f3fe7a675d65b112eb7eb33ae6fe3f772496828a",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "输入身份、上下文和请求来源",
+      "consumer": "HomeView 和 ControlledAgentRuntime",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 原生任务或设备适配"
     },
     {
       "file": "products/olo/OLO/Core/Agent/AgentRuntime.swift",
       "mode": "100644",
       "type": "blob",
       "blob": "e08515360c22f42e5a6ea30f913167cc58267670",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "原生执行契约和许可策略",
+      "consumer": "ControlledAgentRuntime",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 原生任务或设备适配"
     },
     {
       "file": "products/olo/OLO/Core/Agent/AgentTask.swift",
       "mode": "100644",
       "type": "blob",
       "blob": "29fcec4900cb7039f5b61190235f57581e67ae37",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "任务与步骤状态及可持久字段",
+      "consumer": "ControlledAgentRuntime 与 AgentTaskRecord",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 原生任务或设备适配"
     },
     {
       "file": "products/olo/OLO/Core/Agent/AgentUnderstanding.swift",
       "mode": "100644",
       "type": "blob",
       "blob": "28b236a55ce195219db2e429769aba558314095f",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18940,9 +19122,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "4aeb4a5d1e61473118223d957dac364d2a367b82",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18950,9 +19132,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "4dd6fff3f8b6e9ee669e4909101d9453bee866d5",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18960,9 +19142,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "3b593df798881a53421b5d899e04aeb3087da02a",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18970,9 +19152,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "ea78499e069557a65b8ffd04a5adb3aa97479171",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18980,9 +19162,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "5dc9dd239ea78822e40227dcf8c760fdfeb93fce",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -18990,9 +19172,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "f3683c54905b57110d8fd4373de2661c8801ebaa",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19000,9 +19182,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "1b0a0ee6b06f358baa636760fdaa9dcad2897277",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19010,9 +19192,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "b99d36a754a26ecd54aff77df15b8a515a5fae77",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19020,9 +19202,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "26effea1ed70a950850d358be2f66015959e01e4",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19030,9 +19212,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "86ee8c07682f2ef8a49c0c09324ac5154c6dedae",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19040,9 +19222,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "57d76b3b151fcde1773cad6f1e7a7503839adb5c",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19050,9 +19232,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "a61537bc925aba9697c9bc614943f68130abec7d",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19060,9 +19242,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "d7d1a18399622c9a05561d13f6fff513abfecc8b",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19070,9 +19252,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "a696b49c19d1d55fc8c22005176ca38a9355bcce",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19080,9 +19262,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "18d5c6c1a2fbbc4e558278f1bd114a161f9ce6e0",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19090,9 +19272,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "7e120fc3efbe4dab4afc06f9eb85526de22f6b26",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19100,9 +19282,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "4f44f1168d57413bd4cc35c0c30ec29de0f2fbbc",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19110,9 +19292,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "04c2674501d16f2eb7bedf37ca97397bd74b3796",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19120,9 +19302,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "1cc38997fd5d9a8ca289fcd27ad4e0fbffc2b6be",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19130,9 +19312,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "f56b294ac6880e7dc523d5420e38b0c3339e265d",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19140,9 +19322,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "bcba5f171415128d5c05808f15ce76a8086994e4",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19150,9 +19332,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "2785b0ddf2c9245a2728ddc6c5270ac5c3317ab9",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19160,9 +19342,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "cbbfe4d6cef621ac20dc2d2b4fa20a562761cec2",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19170,9 +19352,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "49f8eeccf5cb918c10915268175133e660615c61",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19180,9 +19362,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "2efbf78817c4c4f3198e9e5ad245ab8eeee73e51",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19190,9 +19372,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "27b6fc97c23deaaa14c01185129d923a2154ee99",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19200,9 +19382,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "6a75aaa2b36327cc5d4b3a143300b28b620e9e1b",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19210,9 +19392,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "672bbd0df56836f251c5dcd948ed4832ddfef6b5",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19220,29 +19402,43 @@
       "mode": "100644",
       "type": "blob",
       "blob": "0b675ea10d8e2708cb662f23e69220ada30a5670",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "持久计划及澄清的历史投影",
+      "consumer": "AgentTaskRepository 与活动视图",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 原生任务或设备适配",
+      "issues": [
+        "CV2-060"
+      ]
     },
     {
       "file": "products/olo/OLO/Persistence/AgentTaskRepository.swift",
       "mode": "100644",
       "type": "blob",
       "blob": "5ff7a2aab02a3cf9db4121f89adc6f3c4dc098a2",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "按任务 ID 写入 SwiftData",
+      "consumer": "RootShell.swift:50",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 原生任务或设备适配",
+      "issues": [
+        "CV2-060"
+      ]
     },
     {
       "file": "products/olo/OLO/Persistence/MemoryRecord.swift",
       "mode": "100644",
       "type": "blob",
       "blob": "17afc254589dc1d2bff1b8c657336cf0d680a6e6",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19250,9 +19446,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "e09263bc7a1b714be5a2118307aa0a8a9182fa88",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19260,9 +19456,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "13613e3ee1a9348462a11a77a619faa808a346eb",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19270,9 +19466,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "73c00596a7fca3f3d4bdd64053b69d86745f9e10",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19280,9 +19476,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "de34173cc2cbb163397882d76e52060b30fecd13",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19290,9 +19486,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "c20b4cb5406f7465f237a58f8967a84f9c77b94e",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19300,9 +19496,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "75770408c46ce2aa79ea3c281c3d9ec4e2457a76",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19310,9 +19506,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "4f2cf3088087f924ba577942f3b2d013e72f243a",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19320,39 +19516,54 @@
       "mode": "100644",
       "type": "blob",
       "blob": "78022d256b4a9930be0a836718c72b7f9a54fcf9",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "issues": [
+        "CV2-059"
+      ],
+      "role": "客户端文件 outbox 及 HTTP 发送",
+      "consumer": "OLOAgentControlPlaneSync",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 装配、状态适配或测试"
     },
     {
       "file": "products/olo/OLO/Services/ReminderExecutor.swift",
       "mode": "100644",
       "type": "blob",
       "blob": "f4e00939bb60b753aa40c55e226a7ac7046c5c72",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "经 EventKit 授权、写入与读回",
+      "consumer": "ReminderTool",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 原生任务或设备适配"
     },
     {
       "file": "products/olo/OLO/Services/ReminderTool.swift",
       "mode": "100644",
       "type": "blob",
       "blob": "32b362fceabebe1c04e58462992bb53cd2c56da8",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "校验参数并适配提醒执行",
+      "consumer": "RootShell.swift:40",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 原生任务或设备适配"
     },
     {
       "file": "products/olo/OLO/Services/WakeAlarmService.swift",
       "mode": "100644",
       "type": "blob",
       "blob": "f9c1290780c0e03a1e6ece8c84bb62a29821b794",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19360,9 +19571,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "362eaa5a1f7d9432651a8a8c5fb309d22dcafbab",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19370,9 +19581,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "4d3d8a8f10aab2e4f1449cbfefe25bddbce3f37c",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19380,9 +19591,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "85f53373a91ac94b03e9c5b7dfc4ab3e54afbeb7",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19390,9 +19601,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "056a6f3bcd795650436c9c685e7e6d8b97de0c46",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19400,9 +19611,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "9f46b4a8212989277c8c5d094d3b4ba30ee9e6f4",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19410,9 +19621,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "8000d1d01b549d8564f644a080fed363fa8e62e5",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19420,9 +19631,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "4f413abc09413aea2b25bffedb189785c98dedb7",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19430,9 +19641,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "49c81cd8c4c5edf1660fda4123dfb04ce9cc5426",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19440,9 +19651,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "73c00596a7fca3f3d4bdd64053b69d86745f9e10",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19450,9 +19661,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "2513cf3b25865175600a9b0178edf16695bae61f",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19460,9 +19671,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "541239abadaf6a270827172911158826fa39c902",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19470,9 +19681,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "a0938d26f43d9d1cb121ab88344c94673e6c8ffc",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19480,9 +19691,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "f0ea8ae9c9b40b94466cf26f69fe69e5f490ecbe",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19490,9 +19701,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "c96d61714a2654ac1d896dc2e80eaaf6b93fcb9e",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19500,9 +19711,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "bd141799c05eed003c31ea941b680a01b00d20f7",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19510,19 +19721,23 @@
       "mode": "100644",
       "type": "blob",
       "blob": "6c7998b864e550a8e76c19d5973873c83a7541de",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "OLO API 与 PostgreSQL 配置",
+      "consumer": "OLO 开发与集成栈",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 装配、状态适配或测试"
     },
     {
       "file": "products/olo/docs/ENGINEERING.md",
       "mode": "100644",
       "type": "blob",
       "blob": "3f7ea4c6447b371703d16332274b7b45142f7118",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19530,9 +19745,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "e1d661c29d364b319788d327b7b573c8c329a7e4",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19540,9 +19755,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "b557616333bcc303d2bc6765abe8c994f4bc0ee9",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19550,9 +19765,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "77f0c2ab246b18edd8cbcdd241ba42ce4f119984",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19560,9 +19775,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "f8edac0b13d26b3bb30d5007a6a087bc2215bcb2",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19580,9 +19795,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "8cc033850de9830a25380421e297b9781fd168b7",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19590,9 +19805,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "75eb84653cc82e9224fb82adae8bb48c3057fb23",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19600,9 +19815,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "b4f74117b93353c9ca0ea02c08f4700bd3a7824a",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19610,9 +19825,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "30dcbd1e7a3fa2fbbbfc7dd9f5873dc5c3f4ca64",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19620,9 +19835,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "7a611c1e20e3ec832faa6606b5f7f70104fb28cc",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19630,9 +19845,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "b89376689cdd76a7cc13585c8c4be31828155de2",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19640,9 +19855,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "a6febeedf81e95fbafbadda874c981c3b99ab684",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19650,9 +19865,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "0b022e6165d3a42d5b6beeb67a18546aa42d67ea",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19660,9 +19875,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "13a5d7e950ef158521ff59059e686af7d78c7be0",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19670,9 +19885,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "afa76fc1c7ed363f87b2887a1788159523526893",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19680,9 +19895,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "a34e4d160146473896236887014757cf23e76b68",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19690,9 +19905,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "b360e04c8b44feb407669063ae6d64830cc9f65d",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19700,9 +19915,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "11302be2298bf77ca9298ff3752b30498b92d742",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19710,9 +19925,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "9a355422105afb2d54787a6e0d8637e79b40197a",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19720,9 +19935,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "6f05224e58a1c602eed36eb8cdc328e6b7596999",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19730,9 +19945,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "492edbe9dd57bd68b3b0bbdafe53e5ddbb9ebdcf",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19740,9 +19955,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "92463751e55453eb68db020979ef505c27c36977",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19750,9 +19965,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "6afa618055b74ee916f4d64588835f982997da8e",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19760,9 +19975,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "181306bf9c18a885fb3094e26be017fde28336f6",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19770,9 +19985,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "ee95e6b175ccfa035a177b7f1a9cd2e1d0e8cf49",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19780,9 +19995,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "6ead6a2fa36632cf811ce57de78db977249d2680",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19790,9 +20005,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "34548cc6c3ae70db712f3fe8a2276692a5569cd1",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19800,9 +20015,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "c48d4c7602365d404dbfd88f0308c3ff45470c46",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19810,9 +20025,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "7142c3631ec10b3d92a2cd704681952feb2668d2",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19820,9 +20035,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "f1dc4a0525135ef65e442e793f2fbdefc07e516a",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19830,9 +20045,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "f2031eb4832365cb7cc80eb0e364ddb6d5313ea3",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19840,9 +20055,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "0ebd6828a104198e3155c08f6e0c90b02b47485d",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19850,9 +20065,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "d33e40c0135c13550166989f1f4db3916a3a4df8",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19860,9 +20075,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "7777b02da5a6327210ac4f6eafec3fab3e4ee00c",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19870,9 +20085,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "87417e1cf4ac09d6b2bca670df5d33a01f2df6a8",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19880,9 +20095,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "f869d7a0fc9b43c60c5d093c5e47cd6b5d321813",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19890,9 +20105,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "5e019770f9bbdf90e2cb6fc2cd28534cf54fa434",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19900,9 +20115,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "753e819642e577544b03d9099fa82c1474bc8eb8",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19910,9 +20125,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "8ff72611d22e4295183cdfdb54101207f22f4722",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19920,9 +20135,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "cc527a99cadd6126e49b40c224351912a9807279",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19930,9 +20145,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "23b325b7b1351060d72eddeccaf9e0aa71fa3f08",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19940,9 +20155,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "b69885dfca35b4f2e820acf75a139858bd89fed0",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19950,9 +20165,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "983ca3f364bf8c8e49cd1dcf35c759b939b1b4cc",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19960,9 +20175,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "8a912308f3ae9a1a623a775c178cbfacd1b50db3",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19970,9 +20185,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "1d4b36d312cf6dc9936a32f78abe55d269499af8",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19980,9 +20195,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "eb469b87a3ab7c2c76c37c6cbd0877324f72ec41",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -19990,9 +20205,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "cd3bf028d3f3207ce6ca6cd19acebea045274c13",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20000,9 +20215,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "37fe347f8552ee46797ad2542a5bab5f9da5e540",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20010,9 +20225,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "b2340258cd7baef90d800be37e3f452f98a71439",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20020,9 +20235,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "3e3c3a81ec733cb0a9277ab80c3e39b9bb9d0aa8",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20030,9 +20245,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "a6ec746b2ba12887a1f3b035f2e0c6931f6e5e16",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20040,9 +20255,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "b599b45973908859854efc8cc7006e80fb983b83",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20050,9 +20265,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "68c2088343f0bd5e28bbf499d99eb8c723d00bd1",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20060,9 +20275,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "afd5d1ae73f23462b5f62206aba3cb2e3af0b590",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20070,9 +20285,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "16c34e0ada6605adc247d185b15f19cce3417e3f",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20080,9 +20295,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "64051cabe39e6bb07a77ddd18480b2d2e7bd730f",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20090,49 +20305,65 @@
       "mode": "100644",
       "type": "blob",
       "blob": "bc2da5a09d8bde20cd4d681b2d13311a82dd0405",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "Python 服务包装、依赖与测试源",
+      "consumer": "OLO Dockerfile 和本机 pytest",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 装配、状态适配或测试"
     },
     {
       "file": "products/olo/services/agent-runtime/src/olo_agent/__init__.py",
       "mode": "100644",
       "type": "blob",
       "blob": "6788b59e4989700fa585230eb3b4a1d778c0018a",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "内存任务公开入口",
+      "consumer": "olo_api.repository",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 装配、状态适配或测试"
     },
     {
       "file": "products/olo/services/agent-runtime/src/olo_agent/runtime.py",
       "mode": "100644",
       "type": "blob",
       "blob": "bf0b264bc7b4f218253f79a1e71376d82ef99b69",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "内存任务状态及幂等",
+      "consumer": "InMemoryControlPlaneRepository",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 装配、状态适配或测试"
     },
     {
       "file": "products/olo/services/agent-runtime/tests/test_agent_runtime.py",
       "mode": "100644",
       "type": "blob",
       "blob": "30aa7ed9a93086ebd2be991b386373822c625892",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "验证内存任务状态与身份",
+      "consumer": "unittest",
+      "productionReachable": false,
+      "duplicationOrAdapter": "OLO 装配、状态适配或测试"
     },
     {
       "file": "products/olo/services/api/migrations/001_initial.sql",
       "mode": "100644",
       "type": "blob",
       "blob": "8223cf1c0b6bdf0882765075dbc65625af355d2e",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20140,9 +20371,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "83183f09ab55764aed4a71a661d198f87638d368",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20150,9 +20381,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "443a47ca3476c6aa25ef6e6f7f64b407800a508f",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20160,19 +20391,23 @@
       "mode": "100644",
       "type": "blob",
       "blob": "8278912fc5b27930cb4cd9f4747e0e2f446e945d",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "基线 HTTP 路由和存储启动",
+      "consumer": "OLO Dockerfile",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 装配、状态适配或测试"
     },
     {
       "file": "products/olo/services/api/src/olo_api/migrations.py",
       "mode": "100644",
       "type": "blob",
       "blob": "8305280625962a66679345de4a3471ee40c140bd",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20180,9 +20415,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "eceaadcc5fb154a46af8fa491d7d64bc527e676b",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20190,19 +20425,22 @@
       "mode": "100644",
       "type": "blob",
       "blob": "1b5de7b0b39dccee7670e01c54b1b95d37b33e65",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "pending",
+      "directRelativeReferences": [],
+      "issues": [
+        "CV2-059"
+      ]
     },
     {
       "file": "products/olo/services/api/tests/conftest.py",
       "mode": "100644",
       "type": "blob",
       "blob": "df7bbe875bf4ec902905a0a4b61390aba0e77dfa",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20210,9 +20448,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "21c293e2e6394af9174cac4fbd69e850fe9caf21",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20220,9 +20458,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "e7233493d16a9e1795704d10c50bc21217199fa1",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20230,9 +20468,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "bb70d2cadc502a36e7757d996efe55a6d7c791da",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20240,9 +20478,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "0b1eba41b4b8be66387cbbe9884e64e4376c1237",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20250,9 +20488,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "dbd0b7b852045f42687216023b1e6a998d4b715f",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20260,9 +20498,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "4b927faea5e9714c9ee3ff7648a5aeab12c79af2",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20270,9 +20508,9 @@
       "mode": "100644",
       "type": "blob",
       "blob": "a158351945fb64b3ee9ec952eddd8013777f6bc2",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
+      "status": "pending",
       "directRelativeReferences": []
     },
     {
@@ -20280,30 +20518,42 @@
       "mode": "100644",
       "type": "blob",
       "blob": "ae94b614df23373d7a88397a78b44fd34d5cb89d",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "内存动作公开入口",
+      "consumer": "olo_api.repository",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 装配、状态适配或测试"
     },
     {
       "file": "products/olo/services/tool-gateway/src/olo_tools/gateway.py",
       "mode": "100644",
       "type": "blob",
       "blob": "9d93bf28e78890300129e4fbc06703f0fc9573c9",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "内存动作许可与回执状态",
+      "consumer": "InMemoryControlPlaneRepository",
+      "productionReachable": true,
+      "duplicationOrAdapter": "OLO 装配、状态适配或测试"
     },
     {
       "file": "products/olo/services/tool-gateway/tests/test_tool_gateway.py",
       "mode": "100644",
       "type": "blob",
       "blob": "0bcb07e169e1779e222e0218c4729bb81bf48539",
-      "excluded": "参考实现或产品目录，关联边界待复核",
+      "excluded": null,
       "module": "products/olo",
-      "status": "excluded",
-      "directRelativeReferences": []
+      "status": "reviewed",
+      "directRelativeReferences": [],
+      "role": "验证内存权限、幂等与回执",
+      "consumer": "unittest",
+      "productionReachable": false,
+      "duplicationOrAdapter": "OLO 装配、状态适配或测试"
     },
     {
       "file": "restored-src/src/QueryEngine.ts",
@@ -40398,6 +40648,107 @@
       ],
       "validation": "公开入口、签名占位与 Run 创建静态调用链",
       "report": "05-SECURITY-AND-RECOVERY.md"
+    },
+    {
+      "id": "CV2-055",
+      "severity": "P2",
+      "state": "Partial",
+      "confirmed": true,
+      "evidence": [
+        "packages/tools/zentao/src/index.ts:117",
+        "packages/tools/zentao/src/index.ts:156",
+        "agents/mcp/mcp-zentao/src/server.ts:316",
+        "apps/gateway/src/zentao/zentao.service.ts:19"
+      ],
+      "history": [
+        "4b5efc25"
+      ],
+      "validation": "源码调用链与无外部客户端的模拟模式断言",
+      "report": "02-ARCHITECTURE-CONFORMANCE.md"
+    },
+    {
+      "id": "CV2-056",
+      "severity": "P1",
+      "state": "Partial",
+      "confirmed": true,
+      "evidence": [
+        "apps/gateway/src/mcp/mcp-client.manager.ts:402",
+        "apps/gateway/src/tool/mcp-resource.tools.ts:48",
+        "apps/gateway/src/worker/tool-executor.ts:409",
+        "apps/gateway/src/worker/tool-executor.ts:451",
+        "apps/cli/src/tools/index.ts:190"
+      ],
+      "history": [
+        "596b6ed4",
+        "027864da"
+      ],
+      "validation": "实际 Worker 注册、MCP 结果及写入条件的静态证据；现有套件未覆盖该端到端场景",
+      "report": "05-SECURITY-AND-RECOVERY.md"
+    },
+    {
+      "id": "CV2-057",
+      "severity": "P2",
+      "state": "Partial",
+      "confirmed": true,
+      "evidence": [
+        "packages/tools/jenkins/src/index.ts:179",
+        "agents/mcp/mcp-jenkins/src/server.ts:232"
+      ],
+      "history": [
+        "d4daa274",
+        "9f228423"
+      ],
+      "validation": "真实 stdio + 回环 HTTP 201 夹具",
+      "report": "02-ARCHITECTURE-CONFORMANCE.md"
+    },
+    {
+      "id": "CV2-058",
+      "severity": "P2",
+      "state": "Partial",
+      "confirmed": true,
+      "evidence": [
+        "packages/tools/jenkins/src/index.ts:158",
+        "packages/tools/jenkins/src/index.ts:176",
+        "agents/mcp/mcp-jenkins/src/server.ts:286"
+      ],
+      "history": [
+        "d4daa274"
+      ],
+      "validation": "本机 stdio 记录两个 SyntaxError",
+      "report": "05-SECURITY-AND-RECOVERY.md"
+    },
+    {
+      "id": "CV2-059",
+      "severity": "P2",
+      "state": "Partial",
+      "confirmed": true,
+      "evidence": [
+        "products/olo/OLO/Services/OLOControlPlaneClient.swift:136",
+        "products/olo/OLO/App/OLOAgentControlPlaneSync.swift:257",
+        "products/olo/services/api/src/olo_api/repository.py:517"
+      ],
+      "history": [
+        "d5555aaa"
+      ],
+      "validation": "Swift outbox 和 API 动作转换规则；跨端故障注入待验证",
+      "report": "05-SECURITY-AND-RECOVERY.md"
+    },
+    {
+      "id": "CV2-060",
+      "severity": "P2",
+      "state": "Partial",
+      "confirmed": true,
+      "evidence": [
+        "products/olo/OLO/App/RootShell.swift:47",
+        "products/olo/OLO/App/ControlledAgentRuntime.swift:55",
+        "products/olo/OLO/Persistence/AgentTaskRepository.swift:9",
+        "products/olo/OLO/Persistence/AgentTaskRecord.swift:48"
+      ],
+      "history": [
+        "d5555aaa"
+      ],
+      "validation": "原生运行时探针及 SwiftData 生产装配静态核对，无模拟器或 EventKit",
+      "report": "05-SECURITY-AND-RECOVERY.md"
     }
   ],
   "tests": [
@@ -40794,9 +41145,178 @@
       "passed": 4,
       "failed": 0,
       "skipped": 0
+    },
+    {
+      "command": "cd agents/mcp/mcp-gitlab && ./node_modules/.bin/tsc",
+      "commit": "6958817a",
+      "exitCode": 0
+    },
+    {
+      "command": "cd agents/mcp/mcp-jenkins && ./node_modules/.bin/tsc",
+      "commit": "6958817a",
+      "exitCode": 0
+    },
+    {
+      "command": "cd agents/mcp/mcp-zentao && ./node_modules/.bin/tsc",
+      "commit": "6958817a",
+      "exitCode": 0
+    },
+    {
+      "command": "node --input-type=module (stdio discovery, see 06)",
+      "commit": "6958817a",
+      "exitCode": 0,
+      "observed": {
+        "gitlab": 10,
+        "jenkins": 6,
+        "zentao": 10
+      }
+    },
+    {
+      "command": "node -e (local mock resolveBug, see 06)",
+      "commit": "6958817a",
+      "exitCode": 0,
+      "observed": "unknown mock bug returns true",
+      "issue": "CV2-055"
+    },
+    {
+      "command": "node --test scripts/ci-gate.test.mjs",
+      "commit": "7d963c4547697a148c93e66d453835b160875e8d",
+      "exitCode": 0,
+      "passed": 3,
+      "boundary": "Workflow 文本断言"
+    },
+    {
+      "command": "cd apps/gateway && ./node_modules/.bin/jest --runInBand --silent src/runtime/skill.resolver.spec.ts src/runtime/prompt.composer.spec.ts",
+      "commit": "7d963c4547697a148c93e66d453835b160875e8d",
+      "exitCode": 0,
+      "passed": 11,
+      "boundary": "Gateway 夹具"
+    },
+    {
+      "command": "bash scripts/verify-inference-image.sh",
+      "commit": "7d963c4547697a148c93e66d453835b160875e8d",
+      "exitCode": 0,
+      "passed": 2,
+      "boundary": "本地容器；向量函数替换"
+    },
+    {
+      "command": "cd services/inference && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v",
+      "commit": "7d963c4547697a148c93e66d453835b160875e8d",
+      "exitCode": 1,
+      "passed": 0,
+      "boundary": "本机缺 openai，导入失败"
+    },
+    {
+      "command": "bash scripts/verify-compose-parity.sh",
+      "commit": "7d963c4547697a148c93e66d453835b160875e8d",
+      "exitCode": 1,
+      "passed": null,
+      "boundary": "本机 v2.34.0 不支持 --no-env-resolution"
+    },
+    {
+      "command": "bash scripts/verify-compose-parity.sh (临时副本移除不支持的参数，空 .env)",
+      "commit": "7d963c4547697a148c93e66d453835b160875e8d",
+      "exitCode": 0,
+      "passed": null,
+      "boundary": "渲染配置断言，无服务启动"
+    },
+    {
+      "command": "cd apps/gateway && ./node_modules/.bin/jest --runInBand --silent src/worker/tool-executor.spec.ts src/mcp/mcp-client.manager.spec.ts",
+      "commit": "7d963c45",
+      "exitCode": 0,
+      "passed": 51,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "command": "cd packages/tools/gitlab && ./node_modules/.bin/vitest run --silent",
+      "commit": "7d963c45",
+      "exitCode": 0,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "command": "cd packages/tools/jenkins && ./node_modules/.bin/vitest run --silent",
+      "commit": "7d963c45",
+      "exitCode": 0,
+      "passed": 13,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "command": "cd apps/gateway && node --input-type=module (真实 Jenkins stdio + 本机 HTTP 夹具，见 06)",
+      "commit": "7d963c45",
+      "exitCode": 0,
+      "observed": "one fixture POST, #undefined, two SyntaxError",
+      "issues": [
+        "CV2-057",
+        "CV2-058"
+      ]
+    },
+    {
+      "command": "cd apps/gateway && node --input-type=module (Zentao stdio 本地只读模拟，见 06)",
+      "commit": "7d963c45",
+      "exitCode": 0,
+      "observed": "正常与 isError 返回均到达；2 SyntaxError",
+      "issues": [
+        "CV2-056",
+        "CV2-058"
+      ]
+    },
+    {
+      "command": "cd products/olo && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services/agent-runtime/src:services/tool-gateway/src /opt/homebrew/bin/python3.14 -m unittest discover -s services/agent-runtime/tests -v",
+      "commit": "7d963c45",
+      "exitCode": 0,
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "command": "cd products/olo && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services/agent-runtime/src:services/tool-gateway/src /opt/homebrew/bin/python3.14 -m unittest discover -s services/tool-gateway/tests -v",
+      "commit": "7d963c45",
+      "exitCode": 0,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "command": "swiftc -disable-sandbox (macOS OLO probe, see 06)",
+      "commit": "7d963c45",
+      "exitCode": 0,
+      "observed": "persisted wait, fresh runtime empty; duplicate confirm writes once",
+      "issue": "CV2-060"
+    },
+    {
+      "command": "CI=1 pnpm --filter @ocean/cli exec vitest run src/llm/core-local-runtime.integration.spec.ts && CI=1 pnpm --filter gateway exec jest --runInBand --silent src/worker/core-lifecycle.spec.ts src/worker/run-runner.spec.ts",
+      "exit": 0,
+      "result": "CLI 1 file/7 passed; Gateway 2 suites/44 passed, 0 skipped; ts-jest TS151002 hybrid-module warnings",
+      "commit": "7d963c4547697a148c93e66d453835b160875e8d",
+      "scope": "R05 current HEAD spot-validation; CLI model mocked and local stores temp-backed; Gateway tests use unit fixtures. Not production parity or PostgreSQL acceptance."
+    },
+    {
+      "command": "CI=1 pnpm --filter @ocean/cli exec vitest run src/llm/model-router.spec.ts && CI=1 pnpm --filter gateway exec jest --runInBand --silent src/ai/model.factory.spec.ts src/ai/ai-sdk-model-gateway.spec.ts src/ai/tool-aliases.spec.ts",
+      "exit": 0,
+      "result": "CLI 1 suite/4 passed; Gateway 3 suites/8 passed, 0 skipped; ts-jest TS151002 warnings. Mocks, no external Provider.",
+      "commit": "7d963c4547697a148c93e66d453835b160875e8d",
+      "scope": "Provider adapter unit validation."
+    },
+    {
+      "command": "CI=1 pnpm --filter @ocean/cli exec vitest run src/skills/loader.spec.ts",
+      "exit": 0,
+      "result": "1 file, 7 passed, 0 failed/skipped; temporary filesystem fixtures, no external service.",
+      "commit": "7d963c4547697a148c93e66d453835b160875e8d",
+      "scope": "CLI skill discovery adapter only; does not verify Gateway default Run activation."
+    },
+    {
+      "command": "CI=1 pnpm --filter gateway exec jest --runInBand --silent src/mcp/mcp-client.pool.spec.ts",
+      "exit": 0,
+      "result": "1 suite, 7 passed, 0 failed/skipped; includes actual local stdio fixture resource listing/pagination/read and tenant pool/config isolation tests. Does not verify same MCP tool semantics through CLI and durable Worker model entrypoints.",
+      "commit": "7d963c4547697a148c93e66d453835b160875e8d",
+      "scope": "Gateway MCP pool, credentials/config rotation and MCP resource adapter; unit/in-process local fixture, no production external service."
     }
   ],
-  "next": "续审外部 MCP 服务处理函数及共享 API 客户端、剩余 Host 与配置；复核排除和生产验收后反查账本。",
+  "next": "继续R01/R02 主线：对 CLI Core 与 Gateway durable Core 的真实入口、Runtime 状态事实源、模型调用前门禁、审批/取消/终止责任做逐项对照；复核同一 Session/Run 身份和恢复路径。MCP 已核默认 Worker 与 CLI 的 Tool contract 分叉，后续只作为 R06 接口边界输入。随后收束当前可纳入 Core v2 的范围，完成历史账本反向比对与状态计数。",
   "callChains": [
     [
       "apps/cli/src/ui/app.tsx:212",
@@ -40837,7 +41357,23 @@
       "apps/gateway/src/mcp/mcp-client.manager.ts:614",
       "apps/gateway/src/skill/skill.orchestrator.ts:387",
       "apps/gateway/src/runtime/tool.runtime.ts:392"
-    ]
+    ],
+    {
+      "id": "R06-MCP-DEFAULT-WORKER-VS-CLI",
+      "evidence": [
+        "apps/gateway/src/worker/main.ts:16-24",
+        "apps/gateway/src/worker/worker.module.ts:24-49",
+        "apps/gateway/src/worker/worker-agent-tools.ts:20-27",
+        "apps/gateway/src/tool/mcp-resource.tools.ts:20-70",
+        "apps/gateway/src/worker/run-runner.ts:776-794",
+        "apps/gateway/src/worker/tool-executor.ts:170-190",
+        "apps/gateway/src/mcp/mcp-client.pool.ts:97-185",
+        "apps/cli/src/tools/index.ts:54-204",
+        "apps/gateway/src/runtime/tool.runtime.ts:388-415",
+        "apps/gateway/src/chat/chat.service.ts:70-73"
+      ],
+      "finding": "Default Gateway Worker model sees fixed mcp_list_tools/mcp_call_tool/resource tools; concrete MCP call goes through ToolRegistry and ToolExecutor. CLI Core-local assembly enumerates and exposes individual MCP tools. Gateway MCPClientPool.getAITools is consumed by legacy ToolRuntime only, reachable from CHAT_USE_RUN=false SkillOrchestrator path. Configuration parsing is duplicated by Host; MCP transport/pool is Host adapter. MCP pool tests do not establish cross-host parity or unified Core tool contract."
+    }
   ],
   "referenceFilesConsulted": [
     "restored-src/src/query.ts:303",
@@ -40879,6 +41415,22 @@
         "CV2-005",
         "CV2-038",
         "CV2-039"
+      ]
+    },
+    {
+      "commit": "7d963c4547697a148c93e66d453835b160875e8d",
+      "observation": "独立验证 Inference 移动与五镜像发布工作流。PR 质量门 46114495564 通过；发布清单与部署未验证。",
+      "issues": [
+        "CV2-038"
+      ]
+    },
+    {
+      "commit": "9c48d67daa713c9bea3a32bf734f8fb13f9f4ad0",
+      "observation": "OLO 原生 RootShell 装配本机 Agent 控制与独立控制平面接口，158 文件恢复待审",
+      "evidence": [
+        "products/olo/OLO/App/RootShell.swift:47",
+        "products/olo/OLO/App/ControlledAgentRuntime.swift:265",
+        "products/olo/compose.yml"
       ]
     }
   ],
@@ -41045,5 +41597,61 @@
         }
       ]
     ]
+  },
+  "postBaselineInference": {
+    "head": "7d963c4547697a148c93e66d453835b160875e8d",
+    "change": "5cadfa5f",
+    "files": [
+      {
+        "file": "services/inference/Dockerfile",
+        "blob": "7342a5f00aaf9522f7afc9c4ebcd1e40e50c8c93",
+        "role": "Python 3.11 运行与契约镜像",
+        "status": "reviewed"
+      },
+      {
+        "file": "services/inference/embedding.py",
+        "blob": "58f2e1622bf364d0423c621a2424d160eecfc94c",
+        "role": "向量 Provider 适配",
+        "status": "reviewed"
+      },
+      {
+        "file": "services/inference/main.py",
+        "blob": "e47fb1136c32bb3ab79d5baca293a17bb7e54d67",
+        "role": "两个推理路由及探活",
+        "status": "reviewed"
+      },
+      {
+        "file": "services/inference/requirements.txt",
+        "blob": "df0b12f879e2bd6f28c024bff24489f6efa51171",
+        "role": "推理、multipart 和测试依赖",
+        "status": "reviewed"
+      },
+      {
+        "file": "services/inference/routers/__init__.py",
+        "blob": "f51e92c87d3fdfce655e302ce5540f51a75a69cc",
+        "role": "路由包标记",
+        "status": "reviewed"
+      },
+      {
+        "file": "services/inference/routers/audio.py",
+        "blob": "e079995048ede11b0ee2877817a65bec6a864881",
+        "role": "语音转录路由",
+        "status": "reviewed"
+      },
+      {
+        "file": "services/inference/routers/embedding.py",
+        "blob": "c7a7e04e0b296332d675bdefd5478217af433937",
+        "role": "文本向量路由",
+        "status": "reviewed"
+      },
+      {
+        "file": "services/inference/tests/test_inference_contract.py",
+        "blob": "02d7c44de57795cdd6f0b00de3688387da2c42e3",
+        "role": "容器 HTTP 健康与向量契约",
+        "status": "reviewed"
+      }
+    ],
+    "prQualityRun": 46114495564,
+    "prCommit": "5cadfa5f43d16baaf7e0c71432ed6e7b68017904"
   }
 }

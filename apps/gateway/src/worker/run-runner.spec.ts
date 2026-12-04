@@ -93,15 +93,16 @@ function createRunner(
     enqueueRunRequested: jest.fn().mockResolvedValue(undefined),
   };
   const registry = { list: jest.fn().mockReturnValue([]) };
+  const metrics = { inc: jest.fn() };
   const runner = new RunRunner(
     prisma as never,
     gateway,
     outbox as never,
     registry as never,
-    { inc: jest.fn() } as never,
+    metrics as never,
     (opts.hooks ?? { run: jest.fn().mockResolvedValue({ blocked: false, reason: '' }) }) as never,
   );
-  return { runner, prisma, tx, gateway, outbox };
+  return { runner, prisma, tx, gateway, outbox, metrics };
 }
 
 function eventTypes(tx: { runEvent: { create: jest.Mock } }): string[] {
@@ -460,7 +461,8 @@ describe('RunRunner', () => {
       metadata: { sessionId: 'session', chatUserMessageId: 'message' } };
     const { runner, tx } = createRunner(run);
     tx.message.findFirst.mockResolvedValue({ id: 'message' });
-    tx.runStep.findMany.mockResolvedValue([{ output: { text: 'Final reply' } }]);
+    tx.runStep.findMany.mockImplementation(async ({ where }) =>
+      where.kind === 'tool_call' ? [] : [{ output: { text: 'Final reply' } }]);
     await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
     expect(tx.message.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'message', sessionId: 'session', role: 'user', session: { userId: 'user_1' } },
@@ -469,6 +471,45 @@ describe('RunRunner', () => {
       sessionId: 'session', parentId: 'message', role: 'assistant', content: 'Final reply',
       parts: [{ type: 'text', text: 'Final reply', completedRunId: 'run_1' }],
     } });
+  });
+
+  it.each(['pending delivery', 'unsettled step'])('does not call the provider with a %s for a single-tool turn', async outstanding => {
+    const { runner, gateway, tx } = createRunner({ id: 'run_1', userId: 'user_1', status: 'queued' });
+    if (outstanding === 'pending delivery') {
+      tx.outboxEvent.findMany.mockResolvedValue([{ id: 'delivery-1', payload: { toolCall: { id: 'tool-1' } } }]);
+    } else {
+      tx.runStep.findMany.mockResolvedValue([{ input: { id: 'tool-1' }, status: 'queued' }]);
+    }
+    await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
+    expect(gateway.generate).not.toHaveBeenCalled();
+    expect(tx.runStep.create).not.toHaveBeenCalled();
+  });
+
+  it('continues when a committed tool outcome is awaiting delivery acknowledgement', async () => {
+    const { runner, gateway, tx } = createRunner({ id: 'run_1', userId: 'user_1', status: 'queued' });
+    tx.outboxEvent.findMany.mockResolvedValue([{ id: 'delivery-1', payload: { toolCall: { id: 'tool-1' } } }]);
+    tx.runStep.findMany.mockResolvedValue([{ input: { id: 'tool-1' }, status: 'succeeded' }]);
+    await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
+    expect(gateway.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports only the readiness difference category for an opted-in session', async () => {
+    const run = { id: 'run_1', userId: 'user_1', status: 'queued', metadata: { sessionId: 'session_1' } };
+    const previous = process.env.OCEAN_MODEL_GATE_SHADOW_SESSIONS;
+    try {
+      for (const optedIn of [false, true]) {
+        process.env.OCEAN_MODEL_GATE_SHADOW_SESSIONS = optedIn ? 'session_1' : 'other-session';
+        const { runner, gateway, tx, metrics } = createRunner(run);
+        tx.outboxEvent.findMany.mockResolvedValue([{ id: 'delivery-1', payload: { toolCall: { id: 'tool-1' } } }]);
+        await runner.execute(job);
+        expect(gateway.generate).not.toHaveBeenCalled();
+        expect(metrics.inc.mock.calls.filter(([name]) => name === 'run.model_gate_shadow'))
+          .toEqual(optedIn ? [['run.model_gate_shadow', { result: 'pending_delivery' }]] : []);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.OCEAN_MODEL_GATE_SHADOW_SESSIONS;
+      else process.env.OCEAN_MODEL_GATE_SHADOW_SESSIONS = previous;
+    }
   });
 
   it('pauses a chat Run for a durable question without enqueueing an executable tool', async () => {

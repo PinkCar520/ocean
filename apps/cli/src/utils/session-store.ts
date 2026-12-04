@@ -19,6 +19,7 @@ export interface StoredSession {
   createdAt: string;
   updatedAt: string;
   messages: ModelMessage[];
+  coreTurn?: { runId: string; ownerPid?: number; promptIndex?: number };
   subagent?: { ownerPid?: number; updatedAt?: string; parentSessionId: string; toolCallId: string; agent: string; inputDigest: string; status: 'prepared' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'; result?: unknown; error?: string };
   plan?: TaskPlanSnapshot;
   compaction?: Compaction;
@@ -259,6 +260,36 @@ export class SessionStore {
     return structuredClone(session);
   }
 
+  /** Commit a turn reservation and its input against the same session revision. */
+  async claimCoreTurn(session: StoredSession, runId: string, prompt?: string): Promise<void> {
+    const ownerPid = session.coreTurn?.ownerPid;
+    if (ownerPid !== undefined) {
+      try {
+        process.kill(ownerPid, 0);
+        throw new Error('This session already has an active Core turn.');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      }
+    }
+    const promptIndex = prompt !== undefined ? session.messages.length
+      : session.coreTurn?.promptIndex;
+    if (prompt !== undefined) {
+      session.messages.push({ role: 'user', content: prompt });
+      validateTranscript(session.messages);
+      if (session.title === 'New session') session.title = firstUserText(session.messages) || session.title;
+    }
+    session.updatedAt = new Date().toISOString();
+    session.coreTurn = { runId, ownerPid: process.pid, promptIndex };
+    await this.write(session);
+  }
+
+  async releaseCoreTurn(id: string, workspace: string, runId: string): Promise<void> {
+    const session = await this.loadPersisted(id, workspace);
+    if (session.coreTurn?.runId !== runId || session.coreTurn.ownerPid !== process.pid) return;
+    delete session.coreTurn.ownerPid;
+    await this.write(session);
+  }
+
   /** Read-only journal inspection for Core recovery. Missing, corrupt or
    * incomplete evidence cannot authorize a repeated side effect.
    */
@@ -358,6 +389,8 @@ export class SessionStore {
     if (Buffer.byteLength(serialized, 'utf-8') > MAX_SESSION_BYTES) {
       throw new Error(`Session exceeds the ${MAX_SESSION_BYTES / 1024 / 1024} MB local storage limit.`);
     }
+    if (session.coreTurn?.promptIndex !== undefined && messages[session.coreTurn.promptIndex]?.role !== 'user')
+      delete session.coreTurn.promptIndex;
     session.messages = messages;
     if (session.usage && session.usage.messageCount > messages.length) session.usage = undefined;
     session.updatedAt = new Date().toISOString();
@@ -435,6 +468,13 @@ export class SessionStore {
       throw new Error('Invalid session file format.');
     }
     if (session.revision !== undefined && (!Number.isSafeInteger(session.revision) || session.revision < 0)) throw new Error('Invalid session revision.');
+    if (session.coreTurn !== undefined && (!session.coreTurn ||
+      typeof session.coreTurn.runId !== 'string' || !session.coreTurn.runId || session.coreTurn.runId.length > 256 ||
+      (session.coreTurn.promptIndex !== undefined && (!Number.isSafeInteger(session.coreTurn.promptIndex) ||
+        session.messages[session.coreTurn.promptIndex]?.role !== 'user')) ||
+      (session.coreTurn.ownerPid !== undefined && (!Number.isSafeInteger(session.coreTurn.ownerPid) || session.coreTurn.ownerPid < 1)))) {
+      throw new Error('Invalid session Core turn identity.');
+    }
     validateTranscript(session.messages);
     if (session.plan !== undefined && !isTaskPlanSnapshot(session.plan)) {
       throw new Error('Invalid session task plan.');

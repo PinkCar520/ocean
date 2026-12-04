@@ -342,11 +342,14 @@ export class AgentExecutionEngine<Message> {
     if (!current) current = await runtime.create(runId, sessionId || runId);
     if (sessionId && current.sessionId && current.sessionId !== sessionId)
       throw new Error('Durable runtime session identity mismatch');
-    if (Object.values(current.pendingTools).some(value => value === 'prepared' || value === 'unknown'))
-      throw new Error('Durable recovery requires tool journal reconciliation; automatic replay prohibited');
     const captured = current;
-    if (Object.keys(captured.queuedTools).some(id => !Object.hasOwn(captured.pendingTools, id)))
+    const unfinishedTool = Object.values(captured.pendingTools).some(value => value === 'prepared' || value === 'unknown');
+    const pendingDeliveryIds = Object.keys(captured.queuedTools).filter(id => !Object.hasOwn(captured.pendingTools, id));
+    const readiness = planAgentTurn({ cancelled: captured.state === 'cancelled', unfinishedTool, pendingDeliveryIds });
+    if (readiness.kind === 'wait_for_host') {
+      if (unfinishedTool) throw new Error('Durable recovery requires tool journal reconciliation; automatic replay prohibited');
       throw new Error('Durable queued tool has not executed; model replay prohibited');
+    }
 
     if (current.state === 'executing_tools') {
       current = await runtime.transition(runId, 'persisting_results');
@@ -498,6 +501,13 @@ export class AgentExecutionEngine<Message> {
           throw new Error('Tool journal and transcript verification required before resume');
       } else if (!ports.verifyTranscript || !await ports.verifyTranscript(sessionId, runId, events)) {
         throw new Error('Transcript verification required before resume');
+      }
+      // A crash can land between a durable transcript update and activation,
+      // or before restoring skills at the start of a fresh run. Keep any
+      // constraints already recorded for this run.
+      for (const skill of await ports.restoreSkills?.(sessionId) ?? []) {
+        if (!snapshot.activeSkills.includes(skill.id))
+          await runtime.activateSkill(runId, skill.id, skill.source, skill.allowedTools);
       }
     } else {
       await runtime.create(runId, sessionId);

@@ -41,9 +41,11 @@ CLI Core 的 Stop、PreToolUse、PostToolUse、ToolUseFailure 包装在 Single q
 
 CLI `McpClientManager.loadConfig/connectServer`（`apps/cli/src/mcp/client.ts:63–94,208–230`）独立实现来源优先级、按 id 覆盖、文件与权限校验，并在连接时替换变量。默认来源为个人、项目和本机私有配置；项目来源默认不启用。Gateway `MCPConfigLoader.loadConfig/expandEnvVars`（`apps/gateway/src/mcp/mcp-config.loader.ts:47–145`）也实现按 id 覆盖与替换，默认来源和变量解释有所不同。活跃的 `MCPClientPool.managerFor`（`mcp-client.pool.ts:123–182`）按用户和工作路径建立连接池，为 HTTP/SSE 注入 OAuth，禁用进程 cwd 层并默认禁用进程环境回退。Worker MCP 调用传入用户 scope，旧直驱 `tool.runtime.ts:388–392` 还传入请求提供的 workspacePath。后者与服务端可信目录如何绑定，需独立核实；当前未证明跨目录越权。
 
+**默认执行入口与旧直驱的工具合同不同。** WorkerModule 导入 MCPModule 并注册 WorkerAgentTools（`apps/gateway/src/worker/worker.module.ts:24–49`）。默认 Worker 的 ToolRegistry 只注册固定的 `mcp_list_tools`、`mcp_call_tool` 及资源工具；`mcp_call_tool` 将 server/name 映射为 `mcp__${server}:${name}` 权限键，再经 ToolExecutor 持久执行（`worker-agent-tools.ts:25–27`、`mcp-resource.tools.ts:36–54`）。CLI `toAgentToolSet` 则在连接后枚举 MCP 工具，为每个定义动态注册模型可见工具，执行时直接路由至 McpClientManager（`apps/cli/src/tools/index.ts:167–202`），并以 `mcp__server__tool` 作为工具名。Gateway MCPClientPool 的 `getAITools` 只由旧 `runtime/tool.runtime.ts:388` 调用；旧 SkillOrchestrator 仅在 `CHAT_USE_RUN=false` 的旧聊天路径装配该动态工具集。故配置合并重复属于两个 Host Adapter 的实现重复；动态工具呈现与搜索不是共享 Core 合同，且 Gateway 默认 Worker 尚未复用该合同。Gateway 仍能通过固定发现工具列出服务器工具，不应据此称默认 Worker 已动态注册 MCP 工具。
+
 **历史与影响。** 5cdc102 引入 CLI loader，ad26b04 引入 Gateway MCPConfigLoader，1b0b571 更新 CLI 的安装、管理和作用域落盘。现有重复可导致相同定义跨 Host 导入后的覆盖与变量语义变化。连接池或 OAuth 适配属于 Host 职责，已查的生产路径复用 Core 的工具分页。静态符号扫描尚未找到独立的跨 Host Tool Search 协议，Gateway 提供 mcp_list_tools，具体发现语义应与 CLI 管理与连接流程一并验收。
 
-**验收。** 共享纯配置校验、合并和变量解析，按 Host 提供来源及信任策略。相同配置语料验证覆盖、禁用、缺失变量和损坏输入，再以各自 Host 集成测试隔离用户凭据、远程 HTTP 重连和 OAuth 生命周期。
+**验收。** 共享纯配置校验、合并和变量解析，按 Host 提供来源及信任策略。相同配置语料验证覆盖、禁用、缺失变量和损坏输入，再以各自 Host 集成测试隔离用户凭据、远程 HTTP 重连和 OAuth 生命周期。Core v2 的 MCP 能力验收还需分别证明：CLI 的动态工具经过 Core 权限、journal 和取消端口；Gateway 默认 Worker 的发现与具体调用经过同一 ToolDescriptor/权限合同、ToolExecutor 和持久结果。当前测试池覆盖隔离、并发初始化、租户轮换与资源分页，但不覆盖 CLI/Gateway 对同一 MCP 工具的共同模型可见语义。
 
 ### CV2-042 · P2 · 同一 daemon 的旧计划工具共用任务列表
 
@@ -70,3 +72,19 @@ Gateway HTTP 的 SkillController.importSkill（apps/gateway/src/skill-registry/s
 TipTap 的 mentionSuggestion.tsx 和 slashSuggestion.tsx 重复弹层的创建、更新、退出，MentionList.tsx 和 SlashList.tsx 重复键盘导航。都由共享 ChatInput 装配，属于 UI 局部重复。Desktop 与 Web 的 App 中重复了非聊天页标题映射，也属于 UI。基线的 ChatInputLegacy.tsx 未找到仓内生产消费者，8c7b6542 后续已删除，仍计入基线待审直到完成源文件核查。
 
 Gateway 的旧 ZentaoService（apps/gateway/src/zentao/zentao.service.ts:16–37）和 stdio MCP Server 共享同一个 @ocean/tools-zentao 包。重叠处在工具注册、授权和返回投影。ToolRuntime:47,76,86 仍直接调用 ZentaoService，MCP Server 则另行暴露协议工具。收敛应保留共享 API 客户端及协议所需适配，处理旧工具名的真实消费者。GitLab 和 Jenkins 的 MCP 入口分别委托现成的 tools 包，当前默认配置为禁用。
+
+MCP 的结果投影仍分叉。兼容模型工具通过 MCPClientManager.executeMcpToolWithRetry:260–337 解释文本中的 UI 标记并生成展示对象。默认 Worker 的 callServerTool:392–408 返回协议结果，由工具适配器裁剪后持久化。两侧具有不同的表示与错误语义，不能仅替换调用入口即视为兼容完成。应以显式工具结果协议为收敛点，保留 UI 投影为可选消费者。审批状态必须来自实际审批流程。结果状态问题见 CV2-056。
+
+### CLI / Gateway 权限决策与审批所有权边界
+
+权限匹配算法并非两份：CLI PermissionPolicy 与 Gateway PermissionService 都调用 `@ocean/core/permission-policy`，`apps/gateway/src/skill/permission-parity.spec.ts` 用相同临时配置语料逐项比较两者结果。Host 持有配置来源读取、生命周期和批准状态。CLI 默认 Core 由 `createCliToolAuthorization` 调用本地 PermissionPolicy，再由 CLI 交互或 Gateway 外部审批 handler 返回结果；短期精确 session grant 存在该 CLI 进程内的 `SessionPermissionGrants`。Gateway Worker 由 `ToolExecutor` 复算策略并持久化 RunApproval、RunStep checkpoint 与 Outbox；另通过授权 API 对 CLI 外部审批建立数据库记录。它们不是重复执行引擎，但审批记录、超时、恢复和同意范围并未由 Core 统一表达。
+
+因此，保留共享 Core 的规则解释器作为决策权威，保留 CLI 与 Gateway 的信任边界、输入输出适配；后续收敛设计需明确一次审批能否跨进程/Host 恢复、精确参数与 policyVersion 绑定、拒绝/替换输入和取消结果如何映射到共享 Runtime。当前 parity 单测直接调用两侧 PermissionPolicy/PermissionService，未覆盖真实 Core → CLI Approval Handler 和 Worker → PostgreSQL 审批链。
+
+### 模型 Provider Host Adapter 与重复策略
+
+Gateway 的 apps/gateway/src/ai/model.factory.ts 由其 durable AiSdkModelGateway 与 legacy SkillOrchestrator 共用；CLI apps/cli/src/llm/model-router.ts 则为本地 Core 提供模型。两边分别维护 DeepSeek、Anthropic、Gemini、DashScope、OpenAI、Local 的模型配置解析及 AI SDK 初始化。其 Host 适配差异真实存在：CLI 枚举可选模型并读取本地 reasoning 开关，Gateway 从 ConfigService 选择单一模型并给 DeepSeek 设置 providerOptions。两份实现的创建历史分别可追到 CLI 5cdc102d（2026-04-13）与 Gateway 2a1ca0ef（2026-09-15），未发现后者重新实现前者的 Git 证据；这是历史上独立的 Host Provider Adapter，不应计作 Agent Runtime。当前重复责任是 provider 配置和选型规则，作为 R06 / 后续 Provider 插件化的整合输入，暂不建议打破 Host credential 边界。
+
+另有 apps/cli/src/llm/chat-image-middleware.ts 与 apps/gateway/src/ai/chat-image-middleware.ts 的文件内容完全相同，均在 d5555aaa 一次性新增，负责工具图片转成模型可见用户消息。它由两侧模型工厂生产装配，属于可直接共用的纯 Provider 协议转换；与两份模型工厂的 Host 适配边界不同。该历史显示一次提交同时新增两份拷贝，不足以证明由中断造成，确认为 CV2-045。
+
+AiSdkModelGateway 会把中性消息转换为 AI SDK v7 ModelMessage、映射 provider 工具名并处理流式文本、reasoning 与 usage；CLI 两个 Core ModelPort 只生成同一 Engine 的模型决策。后者通过 @ocean/core 把模型输出与工具副作用分开。Gateway 有自己的持久事件/RunStep 投影，因此这些类型转换是 Host/Provider adapter，不应直接合并为同一序列化实现。
