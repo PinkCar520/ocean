@@ -96,11 +96,12 @@ describe('CLI Agent tool adapter', () => {
     });
   });
 
-  it('blocks mutating and MCP tools until the persisted session plan is exited', async () => {
+  it('enforces a persisted plan across fresh adapters without affecting another session', async () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-plan-guard-'));
     const workspace = path.join(tempRoot, 'workspace');
     await mkdir(workspace, { recursive: true });
-    const sessions = new SessionStore(path.join(tempRoot, 'sessions'));
+    const directory = path.join(tempRoot, 'sessions');
+    const sessions = new SessionStore(directory);
     const session = await sessions.create(workspace);
     const context = {
       cwd: workspace,
@@ -119,24 +120,35 @@ describe('CLI Agent tool adapter', () => {
     } as any;
     const tools = await toAgentToolSet(context, manager, [], sessions);
 
-    await tools.task_plan.execute({ action: 'start', subjects: ['Inspect before editing'] }, {});
+    const started = await tools.task_plan.execute({ action: 'start', subjects: ['Inspect before editing'] }, {});
+    expect(started).toMatchObject({ mode: 'plan', tasks: [{ subject: 'Inspect before editing', status: 'todo' }] });
+    const reopened = new SessionStore(directory);
+    const resumed = await toAgentToolSet(context, manager, [], reopened);
+    const otherSession = await reopened.create(workspace);
+    const other = await toAgentToolSet({
+      ...context, sessionId: otherSession.id, getSessionId: () => otherSession.id,
+    }, manager, [], reopened);
+    expect(await other.task_plan.execute({ action: 'list' }, {})).toMatchObject({ mode: 'auto', tasks: [] });
+    expect(await resumed.task_plan.execute({ action: 'list' }, {})).toMatchObject({
+      mode: 'plan', revision: started.revision, tasks: started.tasks,
+    });
     const readResult = await tools.file_read.execute({ path: 'README.md' }, {});
     expect(readResult.error ?? '').not.toContain('Plan mode is active');
-    await expect(tools.file_write.execute({ path: 'blocked.txt', content: 'no' }, {})).resolves.toMatchObject({
+    await expect(resumed.file_write.execute({ path: 'blocked.txt', content: 'no' }, {})).resolves.toMatchObject({
       error: expect.stringContaining('Plan mode is active'),
     });
-    await expect(tools.local_git.execute({ action: 'add', paths: ['blocked.txt'] }, {})).resolves.toMatchObject({
+    await expect(resumed.local_git.execute({ action: 'add', paths: ['blocked.txt'] }, {})).resolves.toMatchObject({
       error: expect.stringContaining('Plan mode is active'),
     });
-    await expect(tools.powershell.execute({ command: 'Set-Content blocked.txt no' }, {})).resolves.toMatchObject({
+    await expect(resumed.powershell.execute({ command: 'Set-Content blocked.txt no' }, {})).resolves.toMatchObject({
       error: expect.stringContaining('Plan mode is active'),
     });
-    await expect(tools.mcp__repo__write.execute({}, {})).resolves.toMatchObject({
+    await expect(resumed.mcp__repo__write.execute({}, {})).resolves.toMatchObject({
       error: expect.stringContaining('Plan mode is active'),
     });
     expect(manager.callTool).not.toHaveBeenCalled();
 
-    await tools.task_plan.execute({ action: 'exit' }, {});
+    await resumed.task_plan.execute({ action: 'exit' }, {});
     expect((await sessions.load(session.id, workspace)).plan?.mode).toBe('auto');
   });
 });

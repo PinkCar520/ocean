@@ -41,6 +41,16 @@
 | System Prompt | `constants/prompts.ts`、`constants/systemPromptSections.ts` | CLI `llm/system-prompt.ts`、Gateway `runtime/prompt.composer.ts`；无单独条目 | 区分默认生产装配、动态注入、上下文信任层级和预算 |
 | CLI | `commands.ts`、`cli/print.ts` | CLI `index.ts`、`repl.ts`；现有 E2E 证据只覆盖部分模式 | 用真实入口拆分命令、非交互输出、配置、恢复和有意差异；不把目录数当成功能数 |
 
+## 第一批可重复验证的子行为
+
+| 子行为 | Ocean 验证入口 | 不包含 |
+| --- | --- | --- |
+| 同工作区显式保存与遗忘项目备忘 | [实际 CLI 进程回归](../../apps/cli/src/llm/core-cli-project-memory.integration.spec.ts)：新会话的模型请求包含项目备忘，同一用户目录下另一个工作区不带入；遗忘后启动新会话，不再自动带入该条备忘。 | 历史聊天删除、自动记忆写入、参考实现的相关召回、跨 Host 同步。 |
+| 按会话持久化规划模式 | [CLI 工具装配回归](../../apps/cli/src/tools/index.spec.ts)：从磁盘重新装配后，原计划和规划模式仍在，其他会话不继承；退出规划模式之前不执行测试中的写入类工具。 | 整个 CLI 子进程的规划恢复、Gateway 规划策略，以及参考实现的全部任务操作。 |
+| 导入并显式选择 Skill 后继承工具规则 | [HTTP → PostgreSQL → Worker 回归](../../apps/gateway/test/worker.postgres.e2e-spec.ts)：导入 YAML 后保留工具名单和审批声明，确认声明限制在实际模型请求和执行边界生效。 | 历史导入的回填、自动激活、磁盘发现和同步路径。 |
+
+这些都是可重复的 Ocean 行为证据，尚未完成对应的参考行为验收，不新增或提升账本状态。
+
 ## 验收顺序
 
 1. 从上表拆出最小可判定行为：记录参考源码行和默认/条件入口，核实 Ocean 的默认 Host 甚至是否调用该实现。
