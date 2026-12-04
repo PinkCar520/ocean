@@ -56,3 +56,27 @@ export async function lockStaleRunForRecovery(
   `);
   return !live;
 }
+
+/** A stale model delivery is only disposable while the Run remains terminal.
+ * Retry/resume also locks its Run before deciding whether to enqueue, so
+ * acknowledging the old delivery must not be a separate unlocked action. */
+export async function acknowledgeTerminalModelDelivery(
+  tx: Prisma.TransactionClient, job: LeasedRunJob, leaseMs: number,
+): Promise<boolean> {
+  if (job.topic !== 'run.requested') return false;
+  const [terminal] = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT id FROM agent_runs
+    WHERE id = ${job.payload.runId} AND "userId" = ${job.payload.userId}
+      AND status IN ('succeeded', 'failed', 'cancelled')
+    FOR UPDATE
+  `);
+  if (!terminal) return false;
+  const settled = await tx.$executeRaw(Prisma.sql`
+    UPDATE outbox_events SET status = 'processed', "processedAt" = clock_timestamp(),
+      "lockedAt" = NULL, "lockedBy" = NULL
+    WHERE id = ${job.id} AND "aggregateId" = ${terminal.id} AND topic = 'run.requested'
+      AND status = 'pending' AND attempts = ${job.attempts} AND "lockedBy" IS NOT NULL
+      AND "lockedAt" > clock_timestamp() - (${leaseMs} * INTERVAL '1 millisecond')
+  `);
+  return settled === 1;
+}

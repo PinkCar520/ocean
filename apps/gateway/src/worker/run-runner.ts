@@ -2,7 +2,7 @@ import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
 import { policyForRun, permitsSubagentTool, type SubagentPolicy } from '../run/subagent-policy';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { claimRun, verifyRun, LostRunOwnership } from './run-ownership';
+import { acknowledgeTerminalModelDelivery, claimRun, verifyRun, LostRunOwnership } from './run-ownership';
 import { GatewayHooks } from './gateway-hooks';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { GatewayCoreLifecycle } from './core-lifecycle';
@@ -115,8 +115,12 @@ export class RunRunner {
     const token = randomUUID();
     const leaseMs = Number(process.env.WORKER_LEASE_MS ?? 30000);
     if (!Number.isSafeInteger(leaseMs) || leaseMs < 1000) throw new Error('Invalid WORKER_LEASE_MS');
-    const claimed = await this.prisma.$transaction(tx => claimRun(tx, job, token, leaseMs));
-    if (!claimed) return { jobId: job.id, runId: job.payload.runId, status: 'failed', retryable: true, error: 'Run ownership unavailable' };
+    const disposition = await this.prisma.$transaction(async tx => {
+      if (await claimRun(tx, job, token, leaseMs)) return 'owned';
+      return await acknowledgeTerminalModelDelivery(tx, job, leaseMs) ? 'obsolete' : 'unavailable';
+    });
+    if (disposition === 'obsolete') return { jobId: job.id, runId: job.payload.runId, status: 'succeeded' };
+    if (disposition === 'unavailable') return { jobId: job.id, runId: job.payload.runId, status: 'failed', retryable: true, error: 'Run ownership unavailable' };
     return this.ownership.run({ job, token, leaseMs }, async () => {
       try { return await this.executeOwned(job); }
       finally {

@@ -21,6 +21,7 @@ function createTxMock(
   startedStep: { id: string; seq: number; status: string } | null = null,
 ) {
   const tx = {
+    $executeRaw: jest.fn().mockResolvedValue(1),
     $queryRaw: jest.fn().mockResolvedValue([{ id: "run_1" }]),
     agentRun: {
       findUnique: jest.fn().mockResolvedValue(run),
@@ -125,6 +126,22 @@ describe('RunRunner', () => {
   afterEach(() => {
     process.env.WORKER_SIM_MS = originalSimMs;
     jest.restoreAllMocks();
+  });
+
+  it('settles a terminal model delivery under the current Run transaction', async () => {
+    const { runner, gateway, tx } = createRunner({ id: 'run_1', userId: 'user_1', status: 'cancelled' });
+    tx.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'run_1' }]);
+    await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(gateway.generate).not.toHaveBeenCalled();
+  });
+
+  it('does not acknowledge a claim miss if the Run is still runnable', async () => {
+    const { runner, gateway, tx } = createRunner({ id: 'run_1', userId: 'user_1', status: 'running' });
+    tx.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    await expect(runner.execute(job)).resolves.toMatchObject({ status: 'failed', retryable: true });
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+    expect(gateway.generate).not.toHaveBeenCalled();
   });
 
   it('does not dispatch another batch sibling while a prior tool step is unfinished', async () => {

@@ -866,6 +866,39 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 12000);
 
+ it('acknowledges a stale model delivery on a terminal Run without repeated backoff', async () => {
+  const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Terminal delivery fixture', metadata: { toolNames: [] } }).expect(201);
+  const runId = response.body.run.id;
+  const outbox = new OutboxService(db);
+  const before = providerContract.requests.length;
+  const priorDelay = process.env.WORKER_RETRY_DELAY_MS;
+  process.env.WORKER_RETRY_DELAY_MS = '10000';
+  try {
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   await db.$transaction(tx => outbox.enqueueRunRequested(tx, { version: 1, runId, userId }));
+   const delivery = await db.outboxEvent.findFirstOrThrow({ where: { topic: 'run.requested', aggregateId: runId, status: 'pending' } });
+   worker.start();
+   const deadline = Date.now() + 6000;
+   let settled = await db.outboxEvent.findUniqueOrThrow({ where: { id: delivery.id } });
+   while (settled.attempts < 1 || settled.lockedBy) {
+    if (Date.now() > deadline) throw new Error('The Worker did not settle its stale claim');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    settled = await db.outboxEvent.findUniqueOrThrow({ where: { id: delivery.id } });
+   }
+   expect(settled.status).toBe('processed');
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'cancelled' });
+   expect(await db.runStep.count({ where: { runId } })).toBe(0);
+   expect(providerContract.requests.slice(before)).toHaveLength(0);
+  } finally {
+   worker.stop();
+   if (priorDelay === undefined) delete process.env.WORKER_RETRY_DELAY_MS;
+   else process.env.WORKER_RETRY_DELAY_MS = priorDelay;
+   await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
+   await db.agentRun.delete({ where: { id: runId } });
+  }
+ }, 13000);
+
  it('retains a ToolExecutor delivery when a different Worker still owns the Run', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'Contended delivery fixture', metadata: { toolNames: ['echo'] } }).expect(201);
