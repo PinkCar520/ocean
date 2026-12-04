@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { acknowledgeTerminalModelDelivery, claimRun, verifyRun, LostRunOwnership } from './run-ownership';
 import { GatewayHooks } from './gateway-hooks';
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { GatewayCoreLifecycle } from './core-lifecycle';
+import { GatewayCoreLifecycle, markInterruptedPreparedTool } from './core-lifecycle';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
 import { AgentExecutionDriver, AgentExecutionEngine, countTextTokens, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from '@ocean/core';
@@ -155,6 +155,7 @@ export class RunRunner {
         });
         if (unresolvedTool) {
           const message = 'Tool result unknown after worker interruption; automatic replay prohibited.';
+          if (this.core) await markInterruptedPreparedTool(tx, runId, unresolvedTool.input);
           await tx.runStep.update({
             where: { id: unresolvedTool.id },
             data: { status: 'unknown', error: message, completedAt: new Date() },

@@ -1,3 +1,4 @@
+import { markInterruptedPreparedTool } from './core-lifecycle';
 import { lockStaleRunForRecovery } from './run-ownership';
 import { SubagentRunsService } from '../run/subagent-runs.service';
 import {
@@ -239,6 +240,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
       });
       if (unresolvedTool) {
         const message = 'Tool result unknown after worker interruption; automatic replay prohibited.';
+        await markInterruptedPreparedTool(tx, run.id, unresolvedTool.input);
         await tx.runStep.update({
           where: { id: unresolvedTool.id },
           data: { status: 'unknown', error: message, completedAt: new Date() },

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { AgentExecutionEngine, type RuntimeSnapshot } from '@ocean/core';
+import { AgentExecutionEngine, replayRuntime, type RuntimeSnapshot } from '@ocean/core';
 import { PrismaRuntimeEventStore } from '../run/runtime-event-store';
 
 /**
@@ -81,4 +81,30 @@ export class GatewayCoreLifecycle {
   async modelFailed(tx: Prisma.TransactionClient, runId: string, retryable: boolean): Promise<void> {
     return this.engine(tx).failDurableModel(runId, retryable);
   }
+}
+
+
+/** Caller must hold the same Run lock used when retiring Host execution.
+ * Only a matching durable claim is uncertain; provisioned legacy jobs may
+ * have a Host step but no corresponding Core stream yet. */
+export async function markInterruptedPreparedTool(
+  tx: Prisma.TransactionClient, runId: string, storedInput: Prisma.JsonValue,
+): Promise<void> {
+  const outer = storedInput && typeof storedInput === 'object' && !Array.isArray(storedInput) ? storedInput : undefined;
+  const nested = outer?.toolCall;
+  const call = nested && typeof nested === 'object' && !Array.isArray(nested) ? nested : outer;
+  if (typeof call?.id !== 'string' || typeof call.name !== 'string') return;
+  const journal = new PrismaRuntimeEventStore(tx);
+  const events = await journal.read(runId);
+  if (!events.length) return;
+  const runtime = replayRuntime(runId, events);
+  if (runtime.state !== 'executing_tools' || runtime.pendingTools[call.id] !== 'prepared') return;
+  const prepared = events.find(event => event.type === 'tool.prepared' && event.invocation.id === call.id);
+  if (prepared?.type !== 'tool.prepared' || prepared.invocation.toolName !== call.name)
+    throw new Error('Interrupted tool identity does not match the Core preparation');
+  const at = new Date().toISOString();
+  await journal.append(runId, runtime.revision, [
+    { type: 'tool.settled', runId, at, invocationId: call.id, outcome: 'unknown' },
+    { type: 'run.transitioned', runId, at, from: runtime.state, to: 'failed' },
+  ]);
 }

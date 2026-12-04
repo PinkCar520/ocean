@@ -1348,7 +1348,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   let logs = '';
   const launch = () => {
    const process = spawn(global.process.execPath, [resolve(__dirname, 'fixtures/crash-worker.cjs')], {
-    cwd: global.process.cwd(), env: { ...global.process.env, CRASH_EFFECT_FILE: effectFile,
+    cwd: global.process.cwd(), env: { ...global.process.env, CRASH_EFFECT_FILE: effectFile, CRASH_DURABLE_CORE: '1',
      WORKER_POLL_MS: '50', WORKER_LEASE_MS: '1000', WORKER_STALE_MS: '1000' }, stdio: ['ignore', 'pipe', 'pipe'],
    });
    process.stdout?.on('data', chunk => { logs += chunk; });
@@ -1373,6 +1373,8 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     await new Promise(resolve => setTimeout(resolve, 50));
    }
    const started = await db.runStep.findFirstOrThrow({ where: { runId, kind: 'tool_call', status: 'started' } });
+   const stream = new PrismaRuntimeEventStore(db);
+   expect((await stream.read(runId)).at(-1)).toMatchObject({ type: 'tool.prepared', invocation: { id: 'crash-call' } });
    contender = launch();
    await new Promise(resolve => setTimeout(resolve, 1500));
    expect(readFileSync(effectFile, 'utf8')).toBe('effect\n');
@@ -1395,7 +1397,20 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    }
    expect(readFileSync(effectFile, 'utf8')).toBe('effect\n');
    expect(await db.runStep.findUniqueOrThrow({ where: { id: started.id } })).toMatchObject({ status: 'unknown', output: null });
+   const recovered = await stream.read(runId);
+   expect(recovered).toContainEqual(expect.objectContaining({ type: 'tool.settled', invocationId: 'crash-call', outcome: 'unknown' }));
+   expect(recovered.at(-1)).toMatchObject({ type: 'run.transitioned', to: 'failed' });
    expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(1);
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`).auth(auth(), { type: 'bearer' }).send({}).expect(409);
+   const receiptQuery = jest.fn().mockResolvedValue({ status: 'succeeded', idempotencyKey: 'crash-key', output: { receipt: 'verified-fixture' } });
+   const reconciler = new ToolOutcomeReconciler(db, new Map([['counter.increment', { query: receiptQuery }]]));
+   await expect(reconciler.reconcile(started.id)).resolves.toBe('succeeded');
+   expect(receiptQuery).toHaveBeenCalledTimes(1);
+   expect((await stream.read(runId)).at(-1)).toMatchObject({ type: 'tool.reconciled', invocationId: 'crash-call', outcome: 'succeeded' });
+   const deliveryCount = await db.outboxEvent.count({ where: { aggregateId: runId } });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`).auth(auth(), { type: 'bearer' }).send({}).expect(409);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId } })).toBe(deliveryCount);
+   expect(readFileSync(effectFile, 'utf8')).toBe('effect\n');
   } finally {
    if (child && child.exitCode === null && child.signalCode === null) {
     const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited;
@@ -1406,6 +1421,34 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    rmSync(directory, { recursive: true, force: true });
   }
  }, 35000);
+
+ it('retires both journals when ordinary Worker takeover finds an interrupted claim', async () => {
+  const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Worker takeover fixture',
+    metadata: { modelId: providerModelId } }).expect(201);
+  const runId = response.body.run.id;
+  const core = new GatewayCoreLifecycle();
+  const call = { id: 'old-invocation', name: 'echo', input: { text: 'fixture' } };
+  const step = await db.$transaction(async tx => {
+   await core.prepareToolExecution(tx, runId, call);
+   return tx.runStep.create({ data: { runId, seq: 1, kind: 'tool_call', status: 'started', input: call } });
+  });
+  const before = providerContract.requests.length;
+  try {
+   // start() is ordinary polling, not onModuleInit startup recovery.
+   worker.start();
+   await waitFor(runId, 'failed');
+   expect(await db.runStep.findUniqueOrThrow({ where: { id: step.id } })).toMatchObject({ status: 'unknown', output: null });
+   const stream = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(stream.slice(-2)).toEqual([
+    expect.objectContaining({ type: 'tool.settled', invocationId: call.id, outcome: 'unknown' }),
+    expect.objectContaining({ type: 'run.transitioned', to: 'failed' }),
+   ]);
+   expect(providerContract.requests).toHaveLength(before);
+  } finally {
+   worker.stop();
+  }
+ }, 14000);
 
  it('does not reuse a session grant issued under an obsolete policy', async () => {
   const echo = registry.get('echo')!;

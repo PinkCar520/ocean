@@ -7,6 +7,7 @@ const { OutboxService } = require('../../src/run/outbox.service.ts');
 const { RunRunner } = require('../../src/worker/run-runner.ts');
 const { ToolExecutor } = require('../../src/worker/tool-executor.ts');
 const { WorkerService } = require('../../src/worker/worker.service.ts');
+const { GatewayCoreLifecycle } = require('../../src/worker/core-lifecycle.ts');
 const { ToolRegistry } = require('../../src/tool/tool.registry.ts');
 const { MetricsService } = require('../../src/obs/metrics.service.ts');
 const { AuditService } = require('../../src/audit/audit.service.ts');
@@ -25,8 +26,9 @@ async function main() {
   } });
  }
  const metrics = new MetricsService();
- const worker = new WorkerService(new RunRunner(db, new SimModelGateway(Number(process.env.CRASH_MODEL_DELAY_MS || 0)), outbox, registry, metrics),
-  new ToolExecutor(db, registry, outbox, metrics, new AuditService(db)), outbox, db, new SubagentRunsService(db, outbox));
+ const core = process.env.CRASH_DURABLE_CORE === '1' ? new GatewayCoreLifecycle() : undefined;
+ const worker = new WorkerService(new RunRunner(db, new SimModelGateway(Number(process.env.CRASH_MODEL_DELAY_MS || 0)), outbox, registry, metrics, undefined, core),
+  new ToolExecutor(db, registry, outbox, metrics, new AuditService(db), undefined, undefined, undefined, undefined, core), outbox, db, new SubagentRunsService(db, outbox));
  await worker.onModuleInit();
  process.on('SIGTERM', async () => { worker.stop(); await db.$disconnect(); await pool.end(); process.exit(0); });
 }
