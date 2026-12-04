@@ -42,6 +42,10 @@ $result = @{
     @{ text = $_.Location.Extent.Text; kind = $_.Location.GetType().Name;
       value = if ($_.Location -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $_.Location.Value } else { $null } }
   })
+  variables = @($all | Where-Object { $_ -is [System.Management.Automation.Language.VariableExpressionAst] } | ForEach-Object {
+    @{ path = $_.VariablePath.UserPath; isSplatted = [bool]$_.Splatted }
+  })
+  typeLiterals = @($all | Where-Object { $_ -is [System.Management.Automation.Language.TypeExpressionAst] -or $_ -is [System.Management.Automation.Language.TypeConstraintAst] } | ForEach-Object { $_.TypeName.FullName })
   nodes = @($all | ForEach-Object { $_.GetType().Name })
   tokens = @($tokens | ForEach-Object { $_.Kind.ToString() })
   commands = @($commands | ForEach-Object {
@@ -107,6 +111,8 @@ export interface PowerShellAstEvidence {
   fileRedirections?: PowerShellLiteralEvidence[];
   errors: string[];
   nodes: string[];
+  variables?: { path: string; isSplatted: boolean }[];
+  typeLiterals?: string[];
   tokens: string[];
   commands: Array<{ name: string | null; text?: string; start?: number; end?: number; invocationOperator: string; redirections: string[]; expressionPipelineSources?: PowerShellLiteralEvidence[]; elements: PowerShellAstElement[] }>;
 }
@@ -128,6 +134,8 @@ export function decodePowerShellAst(output: string): PowerShellAstEvidence | und
     const x = JSON.parse(output.replace(/^\uFEFF/, ''));
     if (!x || x.schema !== 1 || typeof x.source !== 'string' || typeof x.valid !== 'boolean' || typeof x.simple !== 'boolean' ||
         (x.flat !== undefined && typeof x.flat !== 'boolean') || !stringArray(x.errors) || !stringArray(x.nodes) || !stringArray(x.tokens) || !Array.isArray(x.commands)) return undefined;
+    if (x.variables !== undefined && (!Array.isArray(x.variables) || !x.variables.every((v: any) => v && typeof v.path === 'string' && typeof v.isSplatted === 'boolean'))) return undefined;
+    if (x.typeLiterals !== undefined && !stringArray(x.typeLiterals)) return undefined;
     if (!x.commands.every((c: any) => c && nullableString(c.name) && typeof c.invocationOperator === 'string' &&
         stringArray(c.redirections) && Array.isArray(c.elements) && c.elements.every((e: any) =>
           e && typeof e.kind === 'string' && typeof e.text === 'string' && nullableString(e.value) &&

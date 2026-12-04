@@ -444,3 +444,7 @@ Session 写入/追加、Runtime event append 与 query-only journal reconciliati
 ### R02 PowerShell readOnlyValidation 源码复制（待 CI）
 
 直接复制参考 PowerShellTool/readOnlyValidation.ts 的命令表、argLeaksValue、pipeline 判定、命令/flag 校验及 Git/GH/Docker/Dotnet 验证函数（保留原判断体），同时复制 utils/shell/readOnlyCommandValidation.ts 到共享 Core，避免另造 PowerShell 专属外部命令表。仅将平台、共同参数、别名与 AST 类型/证据适配到现有模块；GH 的参考内部用户 gating 保留，不新增权限。referencePowerShellReadOnly 仅消费 Ocean 的完整 flat AST，挂入现有 nativePowerShellReadOnlySegments 正向证明之前作为额外限制。现有窄范围路径/执行授权边界不扩大，未宣称完整原生 parser、sandbox、外部命令自动授权等价。新增静态正反例测试，账本不变。
+
+### R02 PowerShell security validators 源码复制（待 CI）
+
+直接复制参考 powershellSecurity.ts 全部 24 个聚合 validator 及原顺序，clmTypes.ts、dangerousCmdlets.ts、dangerousPatterns.ts 和 parser.ts 所需的五个查询 helper；复用已移植的 AST adapter/Common Aliases。原生 AST 新增变量路径/splat/type literal 证据及解码校验。CLI command grant 与 subcommand policy（含 daemon 调用）接入 referencePowerShellSecurity；Ask 仍继续扫描 Deny，passthrough 不意味着 Allow。保留既有 Ocean 硬拒绝、路径限制和窄正向授权；未迁移整个 parser 或权限模式，未接入 NEVER_SUGGEST UI，未宣称等价。新增纯 AST 回归，账本不变。

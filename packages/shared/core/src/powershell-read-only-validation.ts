@@ -7,26 +7,29 @@ import { COMMON_ALIASES, COMMON_PARAMETERS } from './powershell-path-config.js';
 import type { ExternalCommandConfig } from './shell-read-only-validation.js';
 import { DOCKER_READ_ONLY_COMMANDS, EXTERNAL_READONLY_COMMANDS, GH_READ_ONLY_COMMANDS, GIT_READ_ONLY_COMMANDS, validateFlags } from './shell-read-only-validation.js';
 
-type ParsedCommandElement = {
+export type ParsedCommandElement = {
   name: string;
   nameType: 'cmdlet' | 'application' | 'unknown';
   elementType: string;
   args: string[];
   text: string;
   elementTypes: string[];
-  children: ({ type: string }[] | undefined)[];
+  children: ({ type: string; text: string }[] | undefined)[];
 };
-type ParsedStatement = {
+export type ParsedStatement = {
   statementType: string;
   commands: ParsedCommandElement[];
   redirections: { target: string; isMerging: boolean }[];
   nestedCommands?: ParsedCommandElement[];
 };
-type ParsedPowerShellCommand = {
+export type ParsedPowerShellCommand = {
   valid: boolean;
   statements: ParsedStatement[];
   evidence: PowerShellAstEvidence;
+  variables: ParsedVariable[];
+  typeLiterals?: string[];
 };
+type ParsedVariable = { path: string; isSplatted: boolean };
 const getPlatform = () => process.platform === 'win32' ? 'windows' : process.platform;
 const PS_TOKENIZER_DASH_CHARS = new Set(['-', '\u2013', '\u2014', '\u2015']);
 function isPowerShellParameter(arg: string, elementType?: string): boolean {
@@ -38,15 +41,13 @@ function isNullRedirectionTarget(target: string): boolean {
   return t === '$null' || t === '${null}';
 }
 function getPipelineSegments(parsed: ParsedPowerShellCommand): ParsedStatement[] { return parsed.statements; }
-function deriveSecurityFlags(parsed: ParsedPowerShellCommand) {
+export function deriveSecurityFlags(parsed: ParsedPowerShellCommand) {
   const nodes = parsed.evidence.nodes;
   return {
     hasScriptBlocks: nodes.includes('ScriptBlockExpressionAst'),
     hasSubExpressions: nodes.includes('SubExpressionAst'),
     hasExpandableStrings: nodes.includes('ExpandableStringExpressionAst'),
-    // Ocean's evidence does not carry VariableExpressionAst.Splatted;
-    // retain fail-closed treatment of variable nodes and token markers.
-    hasSplatting: nodes.includes('VariableExpressionAst') || hasSyncSecurityConcerns(parsed.evidence.source),
+    hasSplatting: parsed.evidence.variables?.some(v => v.isSplatted) ?? nodes.includes('VariableExpressionAst'),
     hasMemberInvocations: nodes.includes('InvokeMemberExpressionAst'),
     hasAssignments: nodes.includes('AssignmentStatementAst'),
     hasStopParsing: parsed.evidence.tokens.includes('StopParsing') || parsed.evidence.source.includes('--%'),
@@ -68,15 +69,20 @@ function adaptCommand(cmd: PowerShellAstEvidence['commands'][number]): ParsedCom
   if (!cmd.name || !cmd.text || cmd.invocationOperator !== 'Unknown' || !cmd.elements.length ||
       cmd.elements[0].kind !== 'StringConstantExpressionAst' || cmd.elements[0].value !== cmd.elements[0].text ||
       cmd.elements[0].value.toLowerCase() !== cmd.name.toLowerCase()) return undefined;
+  return adaptSecurityCommand(cmd);
+}
+
+function adaptSecurityCommand(cmd: PowerShellAstEvidence['commands'][number]): ParsedCommandElement {
   const args = cmd.elements.slice(1);
+  const name = cmd.name ?? cmd.elements[0]?.text ?? '';
   return {
-    name: cmd.name,
-    nameType: /[.\\/]/.test(cmd.name) ? 'application' : 'cmdlet',
+    name,
+    nameType: /[.\\/]/.test(name) ? 'application' : 'cmdlet',
     elementType: 'CommandAst',
     args: args.map(e => e.kind === 'StringConstantExpressionAst' ? e.value ?? e.text : e.text),
-    text: cmd.text,
+    text: cmd.text ?? '',
     elementTypes: cmd.elements.map(mappedType),
-    children: args.map(e => e.hasArgument ? [{ type: e.argument ? mappedType(e.argument) : 'Other' }] : undefined),
+    children: args.map(e => e.hasArgument ? [{ type: e.argument ? mappedType(e.argument) : 'Other', text: e.argument?.text ?? '' }] : undefined),
   };
 }
 
@@ -102,7 +108,110 @@ export function referencePowerShellReadOnly(evidence: PowerShellAstEvidence | un
     lastEnd = cmd.end;
   }
   if (!/^[\s;]*$/.test(evidence.source.slice(lastEnd)) || evidence.fileRedirections?.length) return false;
-  return isReadOnlyCommand(evidence.source, { valid: true, statements, evidence });
+  return isReadOnlyCommand(evidence.source, { valid: true, statements, evidence, variables: evidence.variables ?? [], typeLiterals: evidence.typeLiterals });
+}
+
+
+/** Security scans all CommandAst nodes, including nested and dynamic names.
+ * Flat evidence is not required for restrictive checks. Grouping into one
+ * synthetic statement is conservative for cross-statement detection; the
+ * native parser's complete command enumeration is preserved.
+ */
+export function adaptPowerShellSecurityEvidence(evidence: PowerShellAstEvidence): ParsedPowerShellCommand {
+  return { valid: evidence.valid && !evidence.errors.length, evidence,
+    variables: evidence.variables ?? [], typeLiterals: evidence.typeLiterals,
+    statements: [{ statementType: 'Unknown', commands: evidence.commands.map(adaptSecurityCommand), redirections: [] }] };
+}
+
+export function getAllCommandNames(parsed: ParsedPowerShellCommand): string[] {
+  const names: string[] = []
+  for (const statement of parsed.statements) {
+    for (const cmd of statement.commands) {
+      names.push(cmd.name.toLowerCase())
+    }
+    if (statement.nestedCommands) {
+      for (const cmd of statement.nestedCommands) {
+        names.push(cmd.name.toLowerCase())
+      }
+    }
+  }
+  return names
+}
+
+export function getAllCommands(
+  parsed: ParsedPowerShellCommand,
+): ParsedCommandElement[] {
+  const commands: ParsedCommandElement[] = []
+  for (const statement of parsed.statements) {
+    for (const cmd of statement.commands) {
+      commands.push(cmd)
+    }
+    if (statement.nestedCommands) {
+      for (const cmd of statement.nestedCommands) {
+        commands.push(cmd)
+      }
+    }
+  }
+  return commands
+}
+
+export function getVariablesByScope(
+  parsed: ParsedPowerShellCommand,
+  scope: string,
+): ParsedVariable[] {
+  const prefix = scope.toLowerCase() + ':'
+  return parsed.variables.filter(v => v.path.toLowerCase().startsWith(prefix))
+}
+
+export function hasCommandNamed(
+  parsed: ParsedPowerShellCommand,
+  name: string,
+): boolean {
+  const lowerName = name.toLowerCase()
+  const canonicalFromAlias = COMMON_ALIASES[lowerName]?.toLowerCase()
+
+  for (const cmdName of getAllCommandNames(parsed)) {
+    if (cmdName === lowerName) {
+      return true
+    }
+    // Check if the command is an alias that resolves to the requested name
+    const canonical = COMMON_ALIASES[cmdName]?.toLowerCase()
+    if (canonical === lowerName) {
+      return true
+    }
+    // Check if the requested name is an alias and the command is its canonical form
+    if (canonicalFromAlias && cmdName === canonicalFromAlias) {
+      return true
+    }
+    // Check if both resolve to the same canonical cmdlet (alias-to-alias match)
+    if (canonical && canonicalFromAlias && canonical === canonicalFromAlias) {
+      return true
+    }
+  }
+  return false
+}
+
+export function commandHasArgAbbreviation(
+  command: ParsedCommandElement,
+  fullParam: string,
+  minPrefix: string,
+): boolean {
+  const lowerFull = fullParam.toLowerCase()
+  const lowerMin = minPrefix.toLowerCase()
+  return command.args.some(a => {
+    // Strip colon-bound value (e.g., -en:base64value -> -en)
+    const colonIndex = a.indexOf(':', 1)
+    const paramPart = colonIndex > 0 ? a.slice(0, colonIndex) : a
+    // Strip backtick escapes — PowerShell resolves `-Member`Name` to
+    // `-MemberName` but Extent.Text preserves the backtick, causing
+    // prefix-comparison misses on the raw text.
+    const lower = paramPart.replace(/`/g, '').toLowerCase()
+    return (
+      lower.startsWith(lowerMin) &&
+      lowerFull.startsWith(lower) &&
+      lower.length <= lowerFull.length
+    )
+  })
 }
 
 const DOTNET_READ_ONLY_FLAGS = new Set([

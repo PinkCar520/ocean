@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from './powershell.js';
-import { decodePowerShellAst, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
+import { decodePowerShellAst, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
 import { execFileSync } from 'node:child_process';
 import { SecurityEngine } from '../utils/security.js';
 import { toAgentToolSet } from './index.js';
@@ -43,6 +43,25 @@ describe('CLI PowerShell tool', () => {
       changed.commands[0].elements[2].text = "'" + target + "'";
       expect(nativePowerShellReadOnlyPaths(changed), target).toBeUndefined();
     }
+  });
+
+  it('uses the copied security validators on native AST evidence, without treating passthrough as allow', () => {
+    const literal = (text: string) => ({ kind: 'StringConstantExpressionAst', text, value: text, parameter: null, hasArgument: false });
+    const fixture = (name: string, args: string[] = []): PowerShellAstEvidence => ({
+      schema: 1, source: [name, ...args].join(' '), valid: true, simple: true, flat: true, errors: [], nodes: [], tokens: [],
+      commands: [{ name, invocationOperator: 'Unknown', redirections: [], elements: [literal(name), ...args.map(literal)] }],
+    });
+    expect(referencePowerShellSecurity(fixture('Get-Location')).behavior).toBe('passthrough');
+    expect(referencePowerShellSecurity(fixture('Add-Type')).behavior).toBe('ask');
+    expect(referencePowerShellSecurity(fixture('Import-Module')).behavior).toBe('ask');
+    expect(referencePowerShellSecurity(fixture('Set-Alias')).behavior).toBe('ask');
+    expect(referencePowerShellSecurity({ ...fixture('Get-Location'), typeLiterals: ['System.IO.File'] }).behavior).toBe('ask');
+    expect(referencePowerShellSecurity({ ...fixture('Get-Location'), variables: [{ path: 'args', isSplatted: true }] }).behavior).toBe('ask');
+    expect(referencePowerShellSecurity(undefined).behavior).toBe('ask');
+    const dynamic = fixture('Get-Location');
+    dynamic.commands[0].name = null;
+    dynamic.commands[0].elements[0] = { ...literal('$name'), kind: 'VariableExpressionAst' };
+    expect(referencePowerShellSecurity(dynamic).behavior).toBe('ask');
   });
 
   it('applies the transferred reference read-only command and external flag validators', () => {
