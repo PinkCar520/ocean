@@ -68,9 +68,7 @@ export class SessionStore {
         // A terminal result is only reusable when its persisted evidence is intact.
         // Never replay the side effect when the journal is corrupt or incomplete.
         if (previous.version !== 1 || previous.workspace !== path.resolve(workspace)
-          || !Object.hasOwn(previous, 'output') || previous.output === undefined
-          || previous.input === undefined
-          || createHash('sha256').update(JSON.stringify(previous.input)).digest('hex') !== previous.inputDigest) {
+          || !hasTerminalToolReceipt(previous, true)) {
           throw new Error('Invalid terminal tool journal; automatic replay is prohibited');
         }
         return previous.output;
@@ -316,6 +314,10 @@ export class SessionStore {
         typeof record.inputDigest !== 'string' || !/^[a-f0-9]{64}$/.test(record.inputDigest) ||
         !['prepared', 'executing', 'unknown', 'succeeded', 'failed'].includes(record.state))
       throw new Error('Invalid tool journal identity or state');
+    // The recovery caller additionally matches the digest against the
+    // prepared Core invocation when the input exceeded journal retention.
+    if ((record.state === 'succeeded' || record.state === 'failed') && !hasTerminalToolReceipt(record, false))
+      throw new Error('Invalid terminal tool journal; automatic replay is prohibited');
     return { toolName: record.toolName, inputDigest: record.inputDigest, state: record.state, output: record.output };
   }
 
@@ -543,6 +545,14 @@ export class SessionStore {
       this.drafts.delete(session.id);
     } finally { await fs.rmdir(lock); }
   }
+}
+
+function hasTerminalToolReceipt(
+  record: { input?: unknown; output?: unknown; inputDigest?: unknown }, requireRetainedInput: boolean,
+): boolean {
+  if (!Object.hasOwn(record, 'output') || record.output === undefined) return false;
+  if (record.input === undefined) return !requireRetainedInput;
+  return createHash('sha256').update(JSON.stringify(record.input)).digest('hex') === record.inputDigest;
 }
 
 function safeJournalInput(value: unknown): unknown {
