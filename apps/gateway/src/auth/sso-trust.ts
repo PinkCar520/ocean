@@ -59,3 +59,18 @@ export function isSsoRequestTrusted(
   if (!ip || !trustProxyRaw) return false;
   return isIpInTrustList(ip, parseTrustedProxyList(trustProxyRaw));
 }
+
+/** Map the issuer asserted by the trusted proxy to a configured enterprise. */
+export function resolveSsoOrganization(issuer: unknown, raw: string): string | undefined {
+  if (typeof issuer !== 'string' || !issuer) return undefined;
+  try {
+    const organizations = JSON.parse(raw);
+    if (!organizations || typeof organizations !== 'object' || !Object.hasOwn(organizations, issuer)) {
+      return undefined;
+    }
+    const id = organizations[issuer];
+    return typeof id === 'string' && id ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}

@@ -3,6 +3,13 @@ import { PrismaClient } from '@prisma/client';
 
 @Injectable()
 export class UserService {
+  findEnterpriseSsoMember(organizationId: string, ssoIssuer: string, ssoSubject: string) {
+    return this.prisma.organizationMembership.findFirst({
+      where: { organizationId, ssoIssuer, ssoSubject, organization: { kind: 'ENTERPRISE' } },
+      select: { role: true, user: { select: { id: true, workId: true, name: true, preferences: true } } },
+    });
+  }
+
   async hasLoginSession(id: string, userId: string, organizationId: string | null = null) {
     return !!(await this.prisma.loginSession.findFirst({
       where: { id, userId, organizationId, expiresAt: { gt: new Date() } },

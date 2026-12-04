@@ -5,7 +5,7 @@ function setup() {
     session: { findFirst: jest.fn().mockResolvedValue({ title: 'Snapshot title' }) },
     user: {
       findMany: jest.fn().mockResolvedValue([{ id: 'recipient', name: 'Recipient', workId: 'WB-1' }]),
-      findUnique: jest.fn().mockResolvedValue({ id: 'recipient' }),
+      findFirst: jest.fn().mockResolvedValue({ id: 'recipient' }),
     },
     message: { findMany: jest.fn().mockResolvedValue([
       { id: 'root', parentId: null, role: 'user', content: 'Question', parts: null, attachments: [{ url: '/secret' }] },
@@ -69,7 +69,7 @@ describe('ConversationShareService', () => {
     const { service, prisma } = setup();
     await expect(service.read('share', 'outsider')).rejects.toThrow('Shared conversation not found');
     expect(prisma.conversationShare.findFirst).toHaveBeenCalledWith({
-      where: { id: 'share', revokedAt: null, OR: [{ recipientId: 'outsider' }, { session: { userId: 'outsider' } }] },
+      where: { id: 'share', revokedAt: null, session: { space: { organizationId: null } }, OR: [{ recipientId: 'outsider' }, { session: { userId: 'outsider' } }] },
       select: {
         title: true, messages: true, createdAt: true,
         session: { select: { user: { select: { name: true } } } },
@@ -117,7 +117,7 @@ describe('ConversationShareService', () => {
     expect(prisma.conversationShare.updateMany).not.toHaveBeenCalled();
     await expect(service.readPublic('old-public-id')).rejects.toThrow('Shared conversation not found');
     expect(prisma.publicConversationShare.findUnique).toHaveBeenCalledWith({
-      where: { id: 'old-public-id' },
+      where: { id: 'old-public-id', session: { space: { organizationId: null } } },
       select: {
         title: true, messages: true, createdAt: true,
         session: { select: { user: { select: { name: true } } } },
@@ -138,11 +138,11 @@ describe('ConversationShareService', () => {
     const { service, prisma } = setup();
     await expect(service.originalSession('share', 'viewer')).resolves.toBeNull();
     expect(prisma.publicConversationShare.findFirst).toHaveBeenCalledWith({
-      where: { id: 'share', session: { userId: 'viewer' } },
+      where: { id: 'share', session: { userId: 'viewer', space: { organizationId: null } } },
       select: { sessionId: true },
     });
     expect(prisma.conversationShare.findFirst).toHaveBeenCalledWith({
-      where: { id: 'share', session: { userId: 'viewer' }, revokedAt: null },
+      where: { id: 'share', session: { userId: 'viewer', space: { organizationId: null } }, revokedAt: null },
       select: { sessionId: true },
     });
   });

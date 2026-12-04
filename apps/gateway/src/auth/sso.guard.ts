@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
-import { isSsoRequestTrusted } from './sso-trust';
+import { isSsoRequestTrusted, resolveSsoOrganization } from './sso-trust';
 import { UserService } from './user.service';
 import { ApiKeyService } from './api-key.service';
 import { OCEAN_SESSION_COOKIE, readCookie } from './auth-cookie';
@@ -126,7 +126,9 @@ export class SsoAuthGuard implements CanActivate {
     if (xSsoToken) {
       // 默认关闭：未配置 SSO_TRUSTED_PROXY 时忽略 SSO 头，防止任意客户端伪造身份
       const ssoTrust = process.env.SSO_TRUSTED_PROXY ?? '';
-      if (!isSsoRequestTrusted(request.ip, ssoTrust)) {
+      const enterpriseSso = process.env.SSO_ORGANIZATION_MAP !== undefined || request.headers['x-sso-issuer'] !== undefined;
+      const peer = request.socket?.remoteAddress?.replace(/^::ffff:/, '');
+      if (!isSsoRequestTrusted(enterpriseSso ? peer : request.ip, ssoTrust)) {
         console.warn(
           '[SsoAuthGuard] SSO headers ignored: request source not trusted',
         );
@@ -138,6 +140,28 @@ export class SsoAuthGuard implements CanActivate {
       if (!workId) {
         console.warn('[SsoAuthGuard] Missing Work-ID in SSO headers');
         throw new UnauthorizedException('Missing Work-ID.');
+      }
+      if (enterpriseSso) {
+        const issuer = request.headers['x-sso-issuer'];
+        const organizationId = resolveSsoOrganization(issuer, process.env.SSO_ORGANIZATION_MAP ?? '');
+        if (!organizationId || typeof issuer !== 'string' || typeof workId !== 'string') {
+          throw new UnauthorizedException('Enterprise SSO identity is not configured.');
+        }
+        const member = await this.userService.findEnterpriseSsoMember(organizationId, issuer, workId);
+        if (!member || !acceptsOrganization) {
+          throw new ForbiddenException('Organization access is unavailable for this request.');
+        }
+        request.user = {
+          workId: member.user.workId,
+          dbId: member.user.id,
+          name: member.user.name || member.user.workId,
+          preferences: member.user.preferences,
+          role: 'developer',
+          authType: 'sso',
+          organizationId,
+          organizationRole: member.role,
+        };
+        return true;
       }
       const userName = (request.headers['x-user-name'] as string) || workId;
       const dbUser = await this.userService.syncUserFromSso(workId, userName);

@@ -1,3 +1,4 @@
+import { resolveSsoOrganization } from './sso-trust';
 import {
   ipv4ToUint,
   parseTrustedProxyList,
@@ -47,5 +48,14 @@ describe('sso-trust (Phase 7 SSO trusted proxy boundary)', () => {
     expect(isSsoRequestTrusted('203.0.113.9', '127.0.0.1, 10.0.0.0/8')).toBe(
       false,
     );
+  });
+});
+
+describe('enterprise SSO issuer mapping', () => {
+  it('resolves only configured issuer keys and rejects malformed configuration', () => {
+    const config = '{"https://identity.example.test":"enterprise-a"}';
+    expect(resolveSsoOrganization('https://identity.example.test', config)).toBe('enterprise-a');
+    expect(resolveSsoOrganization('constructor', config)).toBeUndefined();
+    expect(resolveSsoOrganization('https://identity.example.test', '{')).toBeUndefined();
   });
 });

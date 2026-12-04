@@ -67,6 +67,7 @@ model Organization {
   memberships OrganizationMembership[]
   invitations OrganizationInvitation[]
   workspaces  Workspace[]
+  spaces      Space[]
   loginSessions LoginSession[]
   apiKeys     ApiKey[]
   createdAt   DateTime                 @default(now())
@@ -80,12 +81,15 @@ model OrganizationMembership {
   userId         String
   role           OrganizationRole @default(MEMBER)
   employeeId     String?
+  ssoIssuer      String?
+  ssoSubject     String?
   createdAt      DateTime         @default(now())
   organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([organizationId, userId])
   @@unique([organizationId, employeeId])
+  @@unique([organizationId, ssoIssuer, ssoSubject])
   @@index([userId])
   @@map("organization_memberships")
 }
@@ -109,6 +113,8 @@ model OrganizationInvitation {
 // 默认拒绝，只能通过显式 ContextGrant 开放。
 // ─────────────────────────────────────────────
 model Space {
+  organizationId String?
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   id          String  @id // 人工可读 ID（'work' / 'code' / 'life'），避免 UUID 谜语
   slug        String  @unique // 唯一别名
   name        String
@@ -138,6 +144,7 @@ model Space {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([organizationId])
   @@map("spaces")
 }
 

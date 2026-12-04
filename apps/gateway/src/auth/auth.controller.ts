@@ -6,6 +6,7 @@ import {
   Body,
   Param,
   ParseUUIDPipe,
+  BadRequestException,
   ForbiddenException,
   UnauthorizedException,
   Req,
@@ -17,6 +18,7 @@ import {
 import type { Response } from 'express';
 import { AuthService } from './auth.service';
 import { ApiKeyService, CreateApiKeyDto } from './api-key.service';
+import { resolveSsoOrganization } from './sso-trust';
 import { IS_PUBLIC_KEY, OrganizationRoute } from './sso.guard';
 import { OCEAN_SESSION_COOKIE, OCEAN_SESSION_MAX_AGE_MS, readCookie } from './auth-cookie';
 
@@ -155,6 +157,27 @@ export class AuthController {
     @Param('organizationId', ParseUUIDPipe) organizationId: string,
   ) {
     return this.authService.acceptOrganizationInvitation(this.organizationAccount(req), organizationId);
+  }
+
+  @Post('organizations/:organizationId/members/:userId/sso-identity')
+  @OrganizationRoute()
+  async bindEnterpriseSsoIdentity(
+    @Req() req: any,
+    @Param('organizationId', ParseUUIDPipe) organizationId: string,
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Body('issuer') issuer: unknown,
+    @Body('subject') subject: unknown,
+  ) {
+    const actorId = this.organizationAccount(req);
+    if (req.user.authType === 'sso' || req.user.organizationId !== organizationId) {
+      throw new ForbiddenException('An interactive session in the enterprise organization is required.');
+    }
+    if (typeof issuer !== 'string' || typeof subject !== 'string' || !subject.trim() ||
+        subject.length > 255 || resolveSsoOrganization(issuer, process.env.SSO_ORGANIZATION_MAP ?? '') !== organizationId) {
+      throw new BadRequestException('A configured issuer and valid subject are required.');
+    }
+    await this.authService.bindEnterpriseSsoIdentity(actorId, organizationId, userId, issuer, subject);
+    return { success: true };
   }
 
   @Delete('organizations/:organizationId/members/:userId')

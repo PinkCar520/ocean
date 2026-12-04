@@ -1,4 +1,5 @@
 import { Controller, Get, Post, Body, Param, Req } from '@nestjs/common';
+import { OrganizationRoute } from '../auth/sso.guard';
 import { SpaceService } from './space.service';
 
 /**
@@ -11,10 +12,15 @@ export class SpaceController {
   constructor(private readonly spaceService: SpaceService) {}
 
   @Get()
+  @OrganizationRoute()
   async list(@Req() req: any) {
     const userId = req.user?.dbId ?? req.user?.id;
     if (!userId) return { success: false, error: 'Unauthorized' };
-    return { success: true, data: await this.spaceService.listSpaces(userId) };
+    const organizationId = req.user?.organizationId;
+    const data = organizationId
+      ? await this.spaceService.listOrganizationSpaces(userId, organizationId)
+      : await this.spaceService.listSpaces(userId);
+    return { success: true, data };
   }
 
   @Post('life')

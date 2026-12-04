@@ -30,7 +30,7 @@ export class PrivacyService {
           select: { spaceId: true, role: true },
         }),
         this.prisma.session.findMany({
-          where: { userId },
+          where: { userId, space: { organizationId: null } },
           select: {
             id: true,
             title: true,
@@ -50,7 +50,7 @@ export class PrivacyService {
           },
         }),
         this.prisma.agentRun.findMany({
-          where: { userId },
+          where: { userId, space: { organizationId: null } },
           select: {
             id: true,
             status: true,

@@ -8,7 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { randomUUID } from 'node:crypto';
 import { OCEAN_SESSION_MAX_AGE_MS } from './auth-cookie';
@@ -231,6 +231,35 @@ export class AuthService {
         select: { organizationId: true, role: true },
       });
     });
+  }
+
+  async bindEnterpriseSsoIdentity(
+    actorId: string,
+    organizationId: string,
+    userId: string,
+    issuer: string,
+    subject: string,
+  ) {
+    const actor = await this.prisma.organizationMembership.findFirst({
+      where: {
+        organizationId, userId: actorId, role: 'OWNER',
+        organization: { kind: 'ENTERPRISE' },
+      },
+      select: { userId: true },
+    });
+    if (!actor) throw new ForbiddenException('Enterprise organization owner required.');
+    try {
+      const result = await this.prisma.organizationMembership.updateMany({
+        where: { organizationId, userId },
+        data: { ssoIssuer: issuer, ssoSubject: subject },
+      });
+      if (!result.count) throw new NotFoundException('Organization member not found.');
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('This external identity is already bound in the organization.');
+      }
+      throw error;
+    }
   }
 
   async removeOrganizationMember(actorId: string, organizationId: string, userId: string) {

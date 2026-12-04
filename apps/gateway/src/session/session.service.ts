@@ -35,10 +35,15 @@ export class SessionService {
   async getSessions(
     userId: string,
     spaceId = SpaceService.DEFAULT_WORK_SPACE_ID,
+    organizationId: string | null = null,
   ) {
-    await this.spaceService.assertAccess(userId, spaceId);
+    if (organizationId) {
+      spaceId = (await this.spaceService.requireOrganizationSpace(userId, organizationId, spaceId)).id;
+    } else {
+      await this.spaceService.assertAccess(userId, spaceId);
+    }
     const sessions = await this.prisma.session.findMany({
-      where: { userId, status: 'active', spaceId },
+      where: { userId, status: 'active', spaceId, space: { organizationId } },
       select: {
         id: true,
         title: true,
@@ -82,14 +87,19 @@ export class SessionService {
     spaceId = SpaceService.DEFAULT_WORK_SPACE_ID,
     workspacePath?: string,
     workspaceSnapshot?: unknown,
+    organizationId: string | null = null,
   ) {
-    await this.spaceService.requireAccessibleSpace(userId, spaceId);
+    const space = organizationId
+      ? await this.spaceService.requireOrganizationSpace(userId, organizationId, spaceId)
+      : await this.spaceService.requireAccessibleSpace(userId, spaceId);
+    const isWork = organizationId ? space.type === 'work' : spaceId === SpaceService.DEFAULT_WORK_SPACE_ID;
+    if (organizationId) spaceId = space.id;
     let parsedWorkspaceSnapshot:
       | ReturnType<typeof workspaceSnapshotSchema.parse>
       | undefined;
     let workspaceId: string | undefined;
     if (workspacePath !== undefined) {
-      if (spaceId !== SpaceService.DEFAULT_WORK_SPACE_ID) {
+      if (!isWork) {
         throw new BadRequestException(
           'A local workspace folder can only be attached to a Work session',
         );
@@ -104,7 +114,7 @@ export class SessionService {
       }
     }
     if (workspaceSnapshot !== undefined) {
-      if (spaceId !== SpaceService.DEFAULT_WORK_SPACE_ID) {
+      if (!isWork) {
         throw new BadRequestException(
           'A local workspace can only be attached to a Work session',
         );
@@ -120,7 +130,7 @@ export class SessionService {
         where: {
           id: parsed.data.workspaceId,
           userId,
-          organizationId: null,
+          organizationId,
           status: 'active',
         },
       });
@@ -179,17 +189,18 @@ export class SessionService {
     });
   }
 
-  async getSessionById(id: string, userId: string, spaceId?: string) {
+  async getSessionById(id: string, userId: string, spaceId?: string, organizationId: string | null = null) {
     const session = await this.prisma.session.findFirst({
-      where: { id, userId, ...(spaceId ? { spaceId } : {}) },
+      where: { id, userId, space: { organizationId }, ...(spaceId ? { spaceId } : {}) },
     });
     if (!session) throw new NotFoundException(`Session ${id} not found`);
     return session;
   }
 
-  async forkSession(id: string, userId: string, messageId?: string) {
-    const source = await this.getSessionById(id, userId);
-    await this.spaceService.requireAccessibleSpace(userId, source.spaceId);
+  async forkSession(id: string, userId: string, messageId?: string, organizationId: string | null = null) {
+    const source = await this.getSessionById(id, userId, undefined, organizationId);
+    if (organizationId) await this.spaceService.requireOrganizationSpace(userId, organizationId, source.spaceId);
+    else await this.spaceService.requireAccessibleSpace(userId, source.spaceId);
     return this.prisma.$transaction(async (tx) => {
       const rows = await tx.message.findMany({
         where: { sessionId: id },
@@ -228,8 +239,8 @@ export class SessionService {
     });
   }
 
-  async getProjectChoices(id: string, userId: string) {
-    const session = await this.assertOwnership(id, userId);
+  async getProjectChoices(id: string, userId: string, organizationId: string | null = null) {
+    const session = await this.assertOwnership(id, userId, organizationId);
     return this.prisma.knowledgeProject.findMany({
       where: { spaceId: session.spaceId, OR: [{ isPublic: true }, { userId }] },
       select: { id: true, name: true },
@@ -241,8 +252,9 @@ export class SessionService {
     id: string,
     userId: string,
     data: { title?: string; status?: string; activeSkillId?: string; pinned?: boolean; projectId?: string | null },
+    organizationId: string | null = null,
   ) {
-    const session = await this.assertOwnership(id, userId);
+    const session = await this.assertOwnership(id, userId, organizationId);
     if (data.projectId) {
       const project = await this.prisma.knowledgeProject.findFirst({
         where: {
@@ -260,15 +272,15 @@ export class SessionService {
     });
   }
 
-  async deleteSession(id: string, userId: string) {
-    await this.assertOwnership(id, userId);
+  async deleteSession(id: string, userId: string, organizationId: string | null = null) {
+    await this.assertOwnership(id, userId, organizationId);
     // messages 因 onDelete: Cascade 自动级联删除
     await this.prisma.session.delete({ where: { id } });
     return { success: true };
   }
 
-  async deleteAllSessions(userId: string) {
-    await this.prisma.session.deleteMany({ where: { userId } });
+  async deleteAllSessions(userId: string, organizationId: string | null = null) {
+    await this.prisma.session.deleteMany({ where: { userId, space: { organizationId } } });
     return { success: true };
   }
 
@@ -314,9 +326,9 @@ export class SessionService {
   /**
    * 获取会话的所有消息 — 刷新恢复的关键接口
    */
-  async getMessages(sessionId: string, userId: string) {
+  async getMessages(sessionId: string, userId: string, organizationId: string | null = null) {
     // 先鉴权：确认该会话属于当前用户
-    await this.assertOwnership(sessionId, userId);
+    await this.assertOwnership(sessionId, userId, organizationId);
 
     const rows = await this.prisma.message.findMany({
       where: { sessionId },
@@ -339,16 +351,16 @@ export class SessionService {
   /**
    * 删除会话内所有消息（重新生成时使用）
    */
-  async clearMessages(sessionId: string, userId: string): Promise<void> {
-    await this.assertOwnership(sessionId, userId);
+  async clearMessages(sessionId: string, userId: string, organizationId: string | null = null): Promise<void> {
+    await this.assertOwnership(sessionId, userId, organizationId);
     await this.prisma.message.deleteMany({ where: { sessionId } });
   }
 
   // ── Internal ──────────────────────────────────────────────────
 
-  private async assertOwnership(sessionId: string, userId: string) {
+  private async assertOwnership(sessionId: string, userId: string, organizationId: string | null) {
     const session = await this.prisma.session.findUnique({
-      where: { id: sessionId },
+      where: { id: sessionId, space: { organizationId } },
       select: { userId: true, spaceId: true },
     });
     if (!session) throw new NotFoundException(`Session ${sessionId} not found`);

@@ -29,7 +29,7 @@ describe('Gateway HTTP boundary', () => {
     { provide: RunService, useValue: service },
     { provide: ArtifactStore, useValue: {} },
     { provide: JwtService, useValue: jwt },
-    { provide: UserService, useValue: { getUserFullProfile: async () => ({ name: 'Tester' }) } },
+    { provide: UserService, useValue: { getUserFullProfile: async () => ({ id: 'user-test', name: 'Tester' }) } },
     { provide: ApiKeyService, useValue: { findUserByApiKey: async () => null } },
     { provide: APP_GUARD, useClass: SsoAuthGuard },
    ],

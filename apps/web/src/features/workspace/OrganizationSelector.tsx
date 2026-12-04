@@ -27,6 +27,7 @@ export function OrganizationSelector() {
           if (key.startsWith('ocean_navigation_state:') || key === 'ocean_draft_input') sessionStorage.removeItem(key);
         }
         localStorage.removeItem('ocean_try_skill_name');
+        localStorage.removeItem('ocean_active_space');
       } finally {
         window.location.replace('/app');
       }

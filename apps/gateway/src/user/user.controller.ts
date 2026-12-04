@@ -7,8 +7,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { UserService } from '../auth/user.service';
-import { SsoAuthGuard } from '../auth/sso.guard';
+import { OrganizationRoute, SsoAuthGuard } from '../auth/sso.guard';
 import { PrismaClient } from '@prisma/client';
 import { Inject } from '@nestjs/common';
 import { RpcGateway } from '../chat/rpc.gateway';
@@ -17,7 +16,6 @@ import { RpcGateway } from '../chat/rpc.gateway';
 @UseGuards(SsoAuthGuard)
 export class UserController {
   constructor(
-    private readonly userService: UserService,
     @Inject('PRISMA_CLIENT') private prisma: PrismaClient,
     private readonly rpcGateway: RpcGateway,
   ) {}
@@ -68,15 +66,23 @@ export class UserController {
    * 返回当前用户的完整档案信息
    */
   @Get('profile')
+  @OrganizationRoute()
   async getProfile(@Req() req: any) {
-    const profile = await this.userService.getUserFullProfile(req.user.workId);
+    const { dbId, organizationId = null } = req.user;
+    const profile = await this.prisma.user.findUnique({
+      where: { id: dbId },
+      select: {
+        id: true, workId: true, email: true, name: true, avatar: true,
+        department: true, createdAt: true, updatedAt: true, preferences: true,
+      },
+    });
 
     // 动态计算统计信息
     const [sessionCount, messageCount] = await Promise.all([
-      this.prisma.session.count({ where: { userId: req.user.dbId } }),
+      this.prisma.session.count({ where: { userId: req.user.dbId, space: { organizationId } } }),
       this.prisma.message.count({
         where: {
-          session: { userId: req.user.dbId },
+          session: { userId: req.user.dbId, space: { organizationId } },
           role: 'user',
         },
       }),
@@ -86,6 +92,7 @@ export class UserController {
       success: true,
       profile: {
         ...profile,
+        organizationId,
         stats: {
           sessionCount,
           messageCount,

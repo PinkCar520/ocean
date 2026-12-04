@@ -13,9 +13,11 @@ import {
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import { OrganizationRoute } from '../auth/sso.guard';
 import { SessionService } from './session.service';
 
 @Controller('api/sessions')
+@OrganizationRoute()
 export class SessionController {
   constructor(private readonly sessionService: SessionService) {}
 
@@ -27,7 +29,7 @@ export class SessionController {
   @Get()
   async getSessions(@Req() req: any, @Query('spaceId') spaceId?: string) {
     const userId = req.user?.dbId;
-    const sessions = await this.sessionService.getSessions(userId, spaceId);
+    const sessions = await this.sessionService.getSessions(userId, spaceId, req.user?.organizationId);
     return { success: true, data: sessions };
   }
 
@@ -47,6 +49,7 @@ export class SessionController {
       body.spaceId,
       body.workspacePath,
       body.workspaceSnapshot,
+      req.user?.organizationId,
     );
     return { success: true, data: session };
   }
@@ -58,13 +61,13 @@ export class SessionController {
     if (messageId !== undefined && (typeof messageId !== 'string' || !messageId.trim() || messageId.length > 200)) {
       throw new BadRequestException('Invalid fork message ID.');
     }
-    const data = await this.sessionService.forkSession(id, userId, messageId);
+    const data = await this.sessionService.forkSession(id, userId, messageId, req.user?.organizationId);
     return { success: true, data };
   }
 
   @Get(':id/project-choices')
   async getProjectChoices(@Param('id') id: string, @Req() req: any) {
-    const data = await this.sessionService.getProjectChoices(id, req.user?.dbId);
+    const data = await this.sessionService.getProjectChoices(id, req.user?.dbId, req.user?.organizationId);
     return { success: true, data };
   }
 
@@ -75,7 +78,7 @@ export class SessionController {
   @Get(':id/messages')
   async getMessages(@Param('id') id: string, @Req() req: any) {
     const userId = req.user?.dbId;
-    const messages = await this.sessionService.getMessages(id, userId);
+    const messages = await this.sessionService.getMessages(id, userId, req.user?.organizationId);
     return { success: true, data: messages };
   }
 
@@ -86,7 +89,7 @@ export class SessionController {
   @Get(':id')
   async getSessionById(@Param('id') id: string, @Req() req: any) {
     const userId = req.user?.dbId;
-    const session = await this.sessionService.getSessionById(id, userId);
+    const session = await this.sessionService.getSessionById(id, userId, undefined, req.user?.organizationId);
     return { success: true, data: session };
   }
 
@@ -110,7 +113,7 @@ export class SessionController {
       status: body.status,
       pinned: body.pinned,
       projectId: body.projectId,
-    });
+    }, req.user?.organizationId);
     return { success: true, data: session };
   }
 
@@ -118,7 +121,7 @@ export class SessionController {
   @HttpCode(HttpStatus.OK)
   async deleteAllSessions(@Req() req: any) {
     const userId = req.user?.dbId;
-    await this.sessionService.deleteAllSessions(userId);
+    await this.sessionService.deleteAllSessions(userId, req.user?.organizationId);
     return { success: true };
   }
 
@@ -130,7 +133,7 @@ export class SessionController {
   @HttpCode(HttpStatus.OK)
   async deleteSession(@Param('id') id: string, @Req() req: any) {
     const userId = req.user?.dbId;
-    await this.sessionService.deleteSession(id, userId);
+    await this.sessionService.deleteSession(id, userId, req.user?.organizationId);
     return { success: true };
   }
 }

@@ -171,7 +171,7 @@ export class RunRunner {
           if (typeof sessionMetadata.sessionId !== 'string' || !sessionMetadata.sessionId.trim())
             throw new Error('Invalid durable session identity');
           const session = await tx.session.findFirst({
-            where: { id: sessionMetadata.sessionId, userId, status: 'active' },
+            where: { id: sessionMetadata.sessionId, userId, spaceId: run.spaceId, status: 'active' },
             select: { id: true },
           });
           if (!session) throw new Error('Durable session is unavailable or not owned by run user');
@@ -454,7 +454,7 @@ export class RunRunner {
         const parentId = takeover.settings?.chatUserMessageId;
         if (typeof sessionId === 'string' && typeof parentId === 'string') {
           const parent = await tx.message.findFirst({
-            where: { id: parentId, sessionId, role: 'user', session: { userId } }, select: { id: true },
+            where: { id: parentId, sessionId, role: 'user', session: { userId, spaceId: takeover.spaceId } }, select: { id: true },
           });
           if (parent) {
             const steps = await tx.runStep.findMany({

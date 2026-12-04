@@ -336,6 +336,7 @@ program
   .command('login')
   .description('Authenticate with Gateway')
   .option('--api-key <key>', 'Directly set API Key')
+  .option('--switch-organization', 'Sign in again and choose an organization in the browser')
   .action(async (options) => {
     const gatewayUrl = process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000';
 
@@ -343,6 +344,16 @@ program
       await saveCredentials({ apiKey: options.apiKey });
       console.log(chalk.green('✓ API Key saved.'));
       await enterCliSession();
+      return;
+    }
+
+    if (options.switchOrganization) {
+      if (process.env.OCEAN_API_KEY) {
+        console.error('Unset OCEAN_API_KEY before switching organizations.');
+        process.exitCode = 1;
+        return;
+      }
+      await browserOAuthFlow(gatewayUrl);
       return;
     }
 
@@ -511,7 +522,8 @@ async function waitForOAuthCode({
           res.end(renderOAuthCallback(false, req.headers['accept-language']));
           reject(new Error('Authorization failed: missing code'));
         }
-        setTimeout(() => server.close(), 500);
+        clearTimeout(timeout);
+        server.close();
       } else {
         res.writeHead(404).end();
       }
@@ -519,7 +531,7 @@ async function waitForOAuthCode({
 
     server.listen(port, '127.0.0.1');
     server.on('error', reject);
-    setTimeout(() => {
+    const timeout = setTimeout(() => {
       server.close();
       reject(new Error('Login timed out after 5 minutes.'));
     }, 5 * 60 * 1000);
