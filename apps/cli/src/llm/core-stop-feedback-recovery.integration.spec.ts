@@ -22,7 +22,7 @@ it.each([
   [1, 'before runtime write'], [2, 'before runtime write'],
   [2, 'after runtime write'], [2, 'after transcript write'],
   [2, 'before transcript write'], [2, 'corrupt receipt'], [2, 'corrupt after charge'],
-  [2, 'legacy receipt absent'], [2, 'aborted recovery'],
+  [2, 'legacy receipt absent'], [2, 'aborted recovery'], [2, 'second recovery write failure'],
   [3, 'settled tool before feedback'], [3, 'settled tool after charge'],
 ] as const)('restores a %i-turn Stop feedback run (%s)', async (maxSteps, boundary) => {
   const workspace = await mkdtemp(join(tmpdir(), 'ocean-stop-feedback-probe-'));
@@ -94,9 +94,9 @@ it.each([
       await writeFile(file, JSON.stringify(saved));
       const resume = runOceanCoreLocal({ ...options, sessionStore: reopened, prompt: '' });
       if (boundary === 'legacy receipt absent') {
-        await expect(resume).resolves.toMatchObject({ text: 'final reply', snapshot: { runId } });
-        expect(countInlineModelTurns(await events.read(runId))).toBe(1);
-        expect(next).toHaveBeenCalledTimes(2);
+        await expect(resume).rejects.toThrow('Previous Stop feedback has no matching Run receipt');
+        expect(countInlineModelTurns(await events.read(runId))).toBe(0);
+        expect(next).toHaveBeenCalledTimes(1);
       } else {
         await expect(resume).rejects.toThrow('Stop feedback receipt is inconsistent');
         expect(countInlineModelTurns(await events.read(runId))).toBe(boundary === 'corrupt after charge' ? 1 : 0);
@@ -111,6 +111,19 @@ it.each([
         .rejects.toMatchObject({ name: 'AbortError' });
       expect(countInlineModelTurns(await events.read(runId))).toBe(0);
       expect(next).toHaveBeenCalledTimes(1);
+    }
+    if (boundary === 'second recovery write failure') {
+      const retry = vi.spyOn(FileRuntimeEventStore.prototype, 'append').mockImplementation(async function (this: FileRuntimeEventStore, id, revision, batch) {
+        const result = await original.call(this, id, revision, batch);
+        if (batch.some(event => event.type === 'run.transitioned' && event.from === 'calling_model' && event.to === 'persisting_results'))
+          throw fault;
+        return result;
+      });
+      await expect(runOceanCoreLocal({ ...options, sessionStore: reopened, prompt: '' })).rejects.toThrow(fault.message);
+      retry.mockRestore();
+      expect(countInlineModelTurns(await events.read(runId))).toBe(1);
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(onIncomplete).toHaveBeenCalledTimes(1);
     }
     const resumed = runOceanCoreLocal({ ...options, maxSteps: maxSteps + 1, sessionStore: reopened, prompt: '' });
     if (maxSteps === 1) await expect(resumed).rejects.toThrow('Agent execution exceeded maximum steps');

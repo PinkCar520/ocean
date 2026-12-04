@@ -124,6 +124,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
       const history = await events.read(runId);
       const snapshot = replayRuntime(runId, history);
       const persisted = await sessionStore.loadPersisted(sessionId, workspace);
+      const stop = readCoreStopFeedback(persisted, runId, false);
       const final = readCoreFinalText(persisted, runId);
       if (final) {
         const count = snapshot.state === 'completed' ? 2 : snapshot.completionVerified ? 1 : 0;
@@ -153,8 +154,13 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         return { text: final.text, snapshot: completed };
       }
 
-      const stop = readCoreStopFeedback(persisted, runId, false);
       if (stop) {
+        const original = replayRuntime(runId, history.slice(0, stop.runtimeRevision));
+        if (original.revision !== stop.runtimeRevision || original.sessionId !== sessionId ||
+            original.state !== 'calling_model' || original.completionVerified ||
+            Object.keys(original.queuedTools).some(id => !Object.hasOwn(original.pendingTools, id)) ||
+            Object.values(original.pendingTools).some(outcome => outcome === 'prepared' || outcome === 'unknown'))
+          throw new Error('Saved Core Stop feedback does not match the Run; manual recovery is required.');
         const charged = history[stop.runtimeRevision];
         if (!(charged?.type === 'run.transitioned' && charged.from === 'calling_model' && charged.to === 'persisting_results')) {
           if (snapshot.state !== 'calling_model' || snapshot.revision !== stop.runtimeRevision ||
@@ -169,8 +175,9 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
               (!options.verifyToolJournal || await options.verifyToolJournal(sessionId, runId, history))
             : (await recovery.verifyTranscript(sessionId)) &&
               (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history));
-          const checked = readCoreStopFeedback(await sessionStore.loadPersisted(sessionId, workspace), runId, true);
-          if (!valid || JSON.stringify(checked) !== JSON.stringify(stop))
+          const checkedSession = await sessionStore.loadPersisted(sessionId, workspace);
+          const checked = readCoreStopFeedback(checkedSession, runId, true);
+          if (!valid || checkedSession.coreTurn?.ownerPid !== process.pid || JSON.stringify(checked) !== JSON.stringify(stop))
             throw new Error('Saved Core Stop feedback could not be verified; manual recovery is required.');
           options.signal?.throwIfAborted();
           await runtime.transition(runId, 'persisting_results', stop.runtimeRevision);
@@ -178,6 +185,15 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
       }
 
       const last = persisted.messages.at(-1);
+      const previous = persisted.messages.at(-2);
+      // A legacy assistant/user feedback pair is not a durable model debit.
+      // It may be from a previous committed round or the failed write window.
+      // Refuse ambiguity rather than granting an extra model request.
+      const feedbackIndex = persisted.messages.length - 2;
+      if (last?.role === 'user' && previous?.role === 'assistant' &&
+          typeof previous.content === 'string' && feedbackIndex > (persisted.coreTurn?.promptIndex ?? -1) &&
+          stop?.messageIndex !== feedbackIndex)
+        throw new Error('Previous Stop feedback has no matching Run receipt; manual recovery is required.');
       if (snapshot.completionVerified || (last?.role === 'assistant' && typeof last.content === 'string' &&
           persisted.messages.length - 1 > (persisted.coreTurn?.promptIndex ?? -1)))
         throw new Error('Previous final reply has no matching Run receipt; manual recovery is required.');

@@ -57,6 +57,7 @@ export function readCoreStopFeedback(session: StoredSession, runId: string, requ
       receipt.messageIndex > session.messages.length - 2 ||
       (requireTail && receipt.messageIndex !== session.messages.length - 2) ||
       session.messages[receipt.messageIndex]?.role !== 'assistant' ||
+      typeof session.messages[receipt.messageIndex].content !== 'string' ||
       session.messages[receipt.messageIndex + 1]?.role !== 'user' ||
       receipt.transcriptDigest !== transcriptDigest(session.messages.slice(0, receipt.messageIndex + 2)))
     throw invalid();
