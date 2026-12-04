@@ -1,10 +1,10 @@
 /** Reference powershellSecurity.ts: all original validators and ordering. */
-import { DANGEROUS_SCRIPT_BLOCK_CMDLETS, FILEPATH_EXECUTION_CMDLETS, MODULE_LOADING_CMDLETS } from './powershell-dangerous-cmdlets.js';
-import type { ParsedCommandElement, ParsedPowerShellCommand } from './powershell-read-only-validation.js';
-import { commandHasArgAbbreviation, deriveSecurityFlags, getAllCommands, getVariablesByScope, hasCommandNamed, adaptPowerShellSecurityEvidence } from './powershell-read-only-validation.js';
-import { COMMON_ALIASES } from './powershell-path-config.js';
-import { isClmAllowedType } from './powershell-clm-types.js';
-import type { PowerShellAstEvidence } from './powershell-ast.js';
+import { DANGEROUS_SCRIPT_BLOCK_CMDLETS, FILEPATH_EXECUTION_CMDLETS, MODULE_LOADING_CMDLETS } from './dangerousCmdlets.js';
+import type { ParsedCommandElement, ParsedPowerShellCommand } from './readOnlyValidation.js';
+import { commandHasArgAbbreviation, deriveSecurityFlags, getAllCommands, getVariablesByScope, hasCommandNamed, adaptPowerShellSecurityEvidence } from './readOnlyValidation.js';
+import { COMMON_ALIASES } from './pathConfig.js';
+import { isClmAllowedType } from './clmTypes.js';
+import type { PowerShellAstEvidence } from './ast.js';
 
 type PowerShellSecurityResult = {
   behavior: 'passthrough' | 'ask' | 'allow'

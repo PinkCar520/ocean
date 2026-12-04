@@ -65,8 +65,8 @@
         "packages/shared/core/src/agent-execution-engine.ts",
         "packages/shared/core/src/runtime-contract.ts",
         "apps/cli/src/skills/core-session-skills.ts",
-        "packages/shared/core/src/powershell-path-config.ts",
-        "packages/shared/core/src/powershell-ast.ts:262–310",
+        "packages/shared/core/src/powershell/pathConfig.ts",
+        "packages/shared/core/src/powershell/ast.ts",
         "apps/cli/src/tools/powershell.ts:92–110"
       ],
       "contractTests": [

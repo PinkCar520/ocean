@@ -2,10 +2,10 @@
  * A mode allow is a candidate only, not a permission decision; Ocean's host
  * must still apply its path, policy, security and dispatch checks.
  */
-import type { PermissionMode } from './permission-policy.js';
-import type { PowerShellAstEvidence } from './powershell-ast.js';
-import type { ParsedPowerShellCommand } from './powershell-read-only-validation.js';
-import { deriveSecurityFlags, getPipelineSegments, PS_TOKENIZER_DASH_CHARS, argLeaksValue, isAllowlistedPipelineTail, isCwdChangingCmdlet, isSafeOutputCommand, resolveToCanonical, adaptFlatPowerShellEvidence } from './powershell-read-only-validation.js';
+import type { PermissionMode } from '../permission-policy.js';
+import type { PowerShellAstEvidence } from './ast.js';
+import type { ParsedPowerShellCommand } from './readOnlyValidation.js';
+import { deriveSecurityFlags, getPipelineSegments, PS_TOKENIZER_DASH_CHARS, argLeaksValue, isAllowlistedPipelineTail, isCwdChangingCmdlet, isSafeOutputCommand, resolveToCanonical, adaptFlatPowerShellEvidence } from './readOnlyValidation.js';
 
 type ToolPermissionContext = { mode: PermissionMode };
 type PermissionResult =

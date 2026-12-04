@@ -10,9 +10,9 @@
 import { basename, posix, resolve, sep } from 'node:path'
 import { join } from 'node:path'
 import { stat } from 'node:fs/promises'
-import type { PowerShellAstEvidence } from './powershell-ast.js'
-import { adaptPowerShellSecurityEvidence, getAllCommands, resolveToCanonical, isCwdChangingCmdlet } from './powershell-read-only-validation.js'
-import { PS_TOKENIZER_DASH_CHARS } from './powershell-read-only-validation.js'
+import type { PowerShellAstEvidence } from './ast.js'
+import { adaptPowerShellSecurityEvidence, getAllCommands, resolveToCanonical, isCwdChangingCmdlet } from './readOnlyValidation.js'
+import { PS_TOKENIZER_DASH_CHARS } from './readOnlyValidation.js'
 
 /**
  * If a normalized path starts with `../<cwd-basename>/`, it re-enters cwd

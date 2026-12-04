@@ -12,16 +12,16 @@
  * edits it down if needed.
  */
 
-import type { CommandSpecLoader } from './shell-command-spec.js'
-import type { PowerShellAstEvidence } from './powershell-ast.js'
-import { buildPrefix, DEPTH_RULES } from './shell-spec-prefix.js'
+import type { CommandSpecLoader } from '../shell/commandSpec.js'
+import type { PowerShellAstEvidence } from './ast.js'
+import { buildPrefix, DEPTH_RULES } from '../shell/specPrefix.js'
 const countCharInString = (text: string, char: string) => text.split(char).length - 1
-import { NEVER_SUGGEST } from './powershell-dangerous-cmdlets.js'
+import { NEVER_SUGGEST } from './dangerousCmdlets.js'
 import {
   getAllCommands,
   type ParsedCommandElement,
   adaptFlatPowerShellEvidence,
-} from './powershell-read-only-validation.js'
+} from './readOnlyValidation.js'
 
 /**
  * Extract a static prefix from a single parsed command element.

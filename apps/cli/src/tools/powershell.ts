@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { ToolContext, ToolResult } from '../types.js';
 import { SecurityEngine } from '../utils/security.js';
-import { referencePowerShellGitSafety, referencePowerShellSecurity, parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, isDangerousPowerShellRemovalPath, isDangerousPowerShellRemovalRawPath, type PowerShellReadOnlySegment } from '@ocean/core';
+import { collectPowerShellGuardDecisions, reducePowerShellDecisions, parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, isDangerousPowerShellRemovalPath, isDangerousPowerShellRemovalRawPath, type PowerShellReadOnlySegment } from '@ocean/core';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 
@@ -30,7 +30,7 @@ export async function resolvePowerShellCommandSegments(input: { command?: unknow
       text: input.command.trim(), name: input.command.trim().split(/\s+/)[0].toLowerCase(), paths: [], outputOnly: false,
     }];
     const evidence = await parseNativePowerShell(input.command, resolvePowerShellExecutable(), cwd, signal);
-    if (!evidence || referencePowerShellSecurity(evidence).behavior === 'ask' || await referencePowerShellGitSafety(evidence, cwd)) return undefined;
+    if (!evidence || reducePowerShellDecisions(await collectPowerShellGuardDecisions(evidence, cwd))) return undefined;
     const segments = nativePowerShellReadOnlySegments(evidence);
     if (!segments) return undefined;
     for (const segment of segments) for (const target of segment.paths) {
@@ -77,7 +77,8 @@ export async function checkPowerShellSubcommandPolicy(
     const full = evaluate(input);
     const segments = nativePowerShellReadOnlySegments(evidence);
     // Preserve reference Ask while continuing the deny scan: deny wins.
-    let ask = referencePowerShellSecurity(evidence).behavior === 'ask' || await referencePowerShellGitSafety(evidence, cwd);
+    const decisions = await collectPowerShellGuardDecisions(evidence, cwd);
+    let ask = false;
     for (const command of evidence.commands) {
       if (!command.text || !command.name) { ask = true; continue; }
       const decision = evaluate({ ...input, command: command.text });
@@ -118,7 +119,10 @@ export async function checkPowerShellSubcommandPolicy(
         if (live?.action === 'ask' && live.source !== 'default') ask = true;
       } catch { ask = true; }
     }
-    if (ask || !segments) return 'ask';
+    if (ask || !segments) decisions.push({ behavior: 'ask' });
+    const reduced = reducePowerShellDecisions(decisions);
+    if (reduced?.behavior === 'deny') return 'deny';
+    if (reduced?.behavior === 'ask') return 'ask';
     // Apply identical path constraints to explicit allow and dynamic allow.
     return await resolvePowerShellCommandSegments(input, workspace, signal) ? undefined : 'ask';
   } catch { return 'ask'; }

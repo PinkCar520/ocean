@@ -456,3 +456,7 @@ Session 写入/追加、Runtime event append 与 query-only journal reconciliati
 ### R02 PowerShell gitSafety/staticPrefix 源码复制（待 CI）
 
 复制 `PowerShellTool/gitSafety.ts` 全部路径规范化与 Git 内部路径判定，及 utils/git.ts 的 bare-repo 检测（异步 stat、显式传入实际执行 cwd，避免进程 cwd 混用）；从 powershellPermissions.ts 移植 Git 写入、归档、cwd 组合 Ask 守卫并接入现有 CLI/设备 RPC 授权检查，Deny 扫描继续优先。复制 `utils/powershell/staticPrefix.ts` 与 `utils/shell/specPrefix.ts`、registry 类型及 parser classifyCommandName；现有 native flat AST adapter 复用，外部命令 Fig spec 由显式 loader 提供，未装配 Fig registry 时拒绝生成外部命令建议，防止无 spec 的宽泛授权。未接入交互 UI 的持久授权建议，未扩大 grant 范围。增加 cwd/Git/静态前缀测试；账本不变。
+
+### R02 PowerShell 源码目录治理及权限主流程迁移续接（待 CI）
+
+将 13 个 PowerShell/Shell 源文件迁移至 `packages/shared/core/src/powershell/` 和 `shell/`，采用 camelCase 文件名，原文件删除，不保留双份；根 index 导出保持兼容。manifest 中旧路径随移动更正，不提升状态。`powershell/permissions.ts` 直接提取 powershellPermissions.ts 的 Provider/UNC scan 与 deny > ask > allow reducer，接入 CLI 当前授权流程；原生 AST 记录 UsingStatements 与 ScriptRequirements，沿用现有 security、gitSafety 与 Host path/evaluate 端口。此次仅迁移主流程部分分支，完整原生 parser、reference pathValidation、rule matching 与 mode/readOnly 正向授权仍未等价；未扩大授权。旧文档路径为历史提交记录。新增回归，等待 CI。

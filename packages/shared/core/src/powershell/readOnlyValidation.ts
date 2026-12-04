@@ -2,10 +2,10 @@
  * functions and maps intact. AST evidence is adapted below; no execution or
  * extra grant authority is introduced by this classifier.
  */
-import type { PowerShellAstEvidence, PowerShellLiteralEvidence } from './powershell-ast.js';
-import { COMMON_ALIASES, COMMON_PARAMETERS } from './powershell-path-config.js';
-import type { ExternalCommandConfig } from './shell-read-only-validation.js';
-import { DOCKER_READ_ONLY_COMMANDS, EXTERNAL_READONLY_COMMANDS, GH_READ_ONLY_COMMANDS, GIT_READ_ONLY_COMMANDS, validateFlags } from './shell-read-only-validation.js';
+import type { PowerShellAstEvidence, PowerShellLiteralEvidence } from './ast.js';
+import { COMMON_ALIASES, COMMON_PARAMETERS } from './pathConfig.js';
+import type { ExternalCommandConfig } from '../shell/readOnlyValidation.js';
+import { DOCKER_READ_ONLY_COMMANDS, EXTERNAL_READONLY_COMMANDS, GH_READ_ONLY_COMMANDS, GIT_READ_ONLY_COMMANDS, validateFlags } from '../shell/readOnlyValidation.js';
 
 export type ParsedCommandElement = {
   name: string;

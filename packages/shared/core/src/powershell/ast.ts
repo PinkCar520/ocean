@@ -2,9 +2,9 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { homedir } from 'node:os';
 import { dirname } from 'node:path';
-import { powerShellPathConfig, powerShellPathParameterKind } from './powershell-path-config.js';
-import { referencePowerShellReadOnly, adaptPowerShellSecurityEvidence } from './powershell-read-only-validation.js';
-import { isSymlinkCreatingCommand } from './powershell-mode-validation.js';
+import { powerShellPathConfig, powerShellPathParameterKind } from './pathConfig.js';
+import { referencePowerShellReadOnly, adaptPowerShellSecurityEvidence } from './readOnlyValidation.js';
+import { isSymlinkCreatingCommand } from './modeValidation.js';
 
 const execute = promisify(execFile);
 const MAX_INPUT_BYTES = 4500;
@@ -31,6 +31,8 @@ $result = @{
   schema = 1
   source = $source
   valid = ($errors.Count -eq 0)
+  hasUsingStatements = (@($ast.UsingStatements | Where-Object { $null -ne $_ }).Count -gt 0)
+  hasScriptRequirements = ($null -ne $ast.ScriptRequirements)
   errors = @($errors | ForEach-Object { $_.Message })
   simple = ($null -eq $ast.ParamBlock -and $null -eq $ast.BeginBlock -and $null -eq $ast.ProcessBlock -and $null -eq $ast.DynamicParamBlock -and
     $statements.Count -eq 1 -and $statements[0].GetType().Name -eq 'PipelineAst' -and
@@ -109,6 +111,8 @@ export interface PowerShellAstEvidence {
   valid: boolean;
   simple: boolean;
   flat?: boolean;
+  hasUsingStatements?: boolean;
+  hasScriptRequirements?: boolean;
   fileRedirections?: PowerShellLiteralEvidence[];
   errors: string[];
   nodes: string[];
@@ -135,6 +139,7 @@ export function decodePowerShellAst(output: string): PowerShellAstEvidence | und
     const x = JSON.parse(output.replace(/^\uFEFF/, ''));
     if (!x || x.schema !== 1 || typeof x.source !== 'string' || typeof x.valid !== 'boolean' || typeof x.simple !== 'boolean' ||
         (x.flat !== undefined && typeof x.flat !== 'boolean') || !stringArray(x.errors) || !stringArray(x.nodes) || !stringArray(x.tokens) || !Array.isArray(x.commands)) return undefined;
+    if (['hasUsingStatements', 'hasScriptRequirements'].some(key => x[key] !== undefined && typeof x[key] !== 'boolean')) return undefined;
     if (x.variables !== undefined && (!Array.isArray(x.variables) || !x.variables.every((v: any) => v && typeof v.path === 'string' && typeof v.isSplatted === 'boolean'))) return undefined;
     if (x.typeLiterals !== undefined && !stringArray(x.typeLiterals)) return undefined;
     if (!x.commands.every((c: any) => c && nullableString(c.name) && typeof c.invocationOperator === 'string' &&

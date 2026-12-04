@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from './powershell.js';
-import { decodePowerShellAst, referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo, getPowerShellCommandPrefixStatic, getPowerShellCompoundCommandPrefixesStatic, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
+import { decodePowerShellAst, collectPowerShellGuardDecisions, reducePowerShellDecisions, referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo, getPowerShellCommandPrefixStatic, getPowerShellCompoundCommandPrefixesStatic, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
 import { execFileSync } from 'node:child_process';
 import { SecurityEngine } from '../utils/security.js';
 import { toAgentToolSet } from './index.js';
@@ -42,6 +42,27 @@ describe('CLI PowerShell tool', () => {
       changed.commands[0].elements[2].value = target;
       changed.commands[0].elements[2].text = "'" + target + "'";
       expect(nativePowerShellReadOnlyPaths(changed), target).toBeUndefined();
+    }
+  });
+
+  it('collects reference provider and script requirement asks while Deny wins over Ask and Allow', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-ps-permissions-'));
+    const literal = (text: string) => ({ kind: 'StringConstantExpressionAst', text, value: text, parameter: null, hasArgument: false });
+    const evidence: PowerShellAstEvidence = {
+      schema: 1, source: 'Get-Item Env:PATH', valid: true, simple: true, flat: true, errors: [], nodes: [], tokens: [],
+      commands: [{ name: 'Get-Item', invocationOperator: 'Unknown', redirections: [],
+        elements: [literal('Get-Item'), literal('Env:PATH')] }],
+    };
+    const decisions = await collectPowerShellGuardDecisions(evidence, tempRoot);
+    expect(decisions.some(d => d.behavior === 'ask' && d.message?.includes('provider'))).toBe(true);
+    const deny = { behavior: 'deny' as const, message: 'explicit deny' };
+    expect(reducePowerShellDecisions([...decisions, { behavior: 'allow' }, deny])).toEqual(deny);
+    expect(reducePowerShellDecisions([{ behavior: 'allow' }, ...decisions])).toEqual(decisions[0]);
+    expect(reducePowerShellDecisions([{ behavior: 'passthrough' }])).toBeUndefined();
+    for (const flag of ['hasUsingStatements', 'hasScriptRequirements'] as const) {
+      const flagged = { ...evidence, source: 'Get-Location', commands: [{ ...evidence.commands[0], name: 'Get-Location', elements: [literal('Get-Location')] }], [flag]: true };
+      expect(reducePowerShellDecisions(await collectPowerShellGuardDecisions(flagged, tempRoot))?.behavior).toBe('ask');
+      expect(decodePowerShellAst(JSON.stringify({ ...flagged, [flag]: 'true' }))).toBeUndefined();
     }
   });
 

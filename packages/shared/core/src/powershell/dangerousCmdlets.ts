@@ -7,8 +7,8 @@
  * — add a cmdlet once, both consumers pick it up.
  */
 
-import { CROSS_PLATFORM_CODE_EXEC } from './shell-dangerous-patterns.js'
-import { COMMON_ALIASES } from './powershell-path-config.js'
+import { CROSS_PLATFORM_CODE_EXEC } from '../shell/dangerousPatterns.js'
+import { COMMON_ALIASES } from './pathConfig.js'
 
 /**
  * Cmdlets that accept a -FilePath (or positional path) and execute the

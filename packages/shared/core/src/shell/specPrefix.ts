@@ -11,7 +11,7 @@
  * external CLIs (git, npm, kubectl) are shell-agnostic.
  */
 
-import type { CommandSpec } from './shell-command-spec.js'
+import type { CommandSpec } from './commandSpec.js'
 
 const URL_PROTOCOLS = ['http://', 'https://', 'ftp://']
 
