@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from './powershell.js';
-import { decodePowerShellAst, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
+import { decodePowerShellAst, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
 import { execFileSync } from 'node:child_process';
 import { SecurityEngine } from '../utils/security.js';
 import { toAgentToolSet } from './index.js';
@@ -74,6 +74,38 @@ describe('CLI PowerShell tool', () => {
     expect(decodePowerShellAst(JSON.stringify(forged))).toBeUndefined();
   });
 
+  it('extracts explicit, colon-bound and redirection paths independently of command grants', () => {
+    const literal = (value: string) => ({ kind: 'StringConstantExpressionAst', text: value, value });
+    const arg = (value: string) => ({ ...literal(value), parameter: null, hasArgument: false });
+    const evidence: PowerShellAstEvidence = {
+      schema: 1, source: 'fixture', valid: true, simple: false, errors: [],
+      nodes: ['FileRedirectionAst'], tokens: [],
+      fileRedirections: [literal('out.txt')],
+      commands: [
+        { name: 'gc', invocationOperator: 'Unknown', redirections: [], elements: [
+          arg('gc'), { kind: 'CommandParameterAst', text: '-LP:private.txt', value: null, parameter: 'LP', hasArgument: true, argument: literal('private.txt') },
+        ] },
+        { name: 'Set-Content', invocationOperator: 'Unknown', redirections: [], elements: [
+          arg('Set-Content'), arg('notes.txt'), arg('fixture'),
+        ] },
+      ],
+    };
+    expect(analyzePowerShellPaths(decodePowerShellAst(JSON.stringify(evidence))!)).toEqual({
+      accesses: [
+        { operation: 'read', target: 'private.txt' },
+        { operation: 'write', target: 'notes.txt' },
+        { operation: 'write', target: 'out.txt' },
+      ], ambiguous: false,
+    });
+    evidence.fileRedirections = [{ kind: 'VariableExpressionAst', text: '$target', value: null }];
+    expect(analyzePowerShellPaths(evidence).ambiguous).toBe(true);
+  });
+
+  it('preserves configured deny candidates when native parsing fails', () => {
+    expect(powerShellDenyFragments("Get-Location; $x = & 'Get-Content' private.txt")).toContain('Get-Content private.txt');
+    expect(powerShellDenyFragments('Get-Location; Get-`Content private.txt')).toContain('Get-Content private.txt');
+  });
+
   it('uses native PowerShell AST when installed and validates real workspace paths', async () => {
     const executable = resolvePowerShellExecutable();
     // Native execution coverage is explicitly skipped only when the platform
@@ -114,7 +146,13 @@ describe('CLI PowerShell tool', () => {
     expect(await checkPowerShellSubcommandPolicy(compound, tempRoot, input => ({
       action: input.command === 'Get-Location' ? 'ask' : 'allow', source: 'rule',
     }))).toBe('ask');
-  }, 90000);
+    const allow = () => ({ action: 'allow' as const, source: 'rule' });
+    const denyNotes = (_operation: 'read' | 'write', target: string) => ({
+      action: target.endsWith('notes.txt') ? 'deny' as const : 'allow' as const, source: 'rule',
+    });
+    expect(await checkPowerShellSubcommandPolicy({ command }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
+    expect(await checkPowerShellSubcommandPolicy({ command: "Get-Location > notes.txt" }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
+  }, 120000);
 
   it('chooses the native executable for each platform', () => {
     expect(resolvePowerShellExecutable('win32')).toBe('powershell.exe');

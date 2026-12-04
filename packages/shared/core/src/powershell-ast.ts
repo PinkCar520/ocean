@@ -27,6 +27,10 @@ $result = @{
     $statements.Count -gt 0 -and @($statements | Where-Object { $_.GetType().Name -ne 'PipelineAst' }).Count -eq 0 -and
     @($statements | ForEach-Object { $_.PipelineElements } | Where-Object { $_.GetType().Name -ne 'CommandAst' }).Count -eq 0 -and
     @($statements | ForEach-Object { $_.PipelineElements }).Count -eq $commands.Count)
+  fileRedirections = @($all | Where-Object { $_ -is [System.Management.Automation.Language.FileRedirectionAst] } | ForEach-Object {
+    @{ text = $_.Location.Extent.Text; kind = $_.Location.GetType().Name;
+      value = if ($_.Location -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $_.Location.Value } else { $null } }
+  })
   nodes = @($all | ForEach-Object { $_.GetType().Name })
   tokens = @($tokens | ForEach-Object { $_.Kind.ToString() })
   commands = @($commands | ForEach-Object {
@@ -46,6 +50,10 @@ $result = @{
           value = if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $element.Value } else { $null }
           parameter = if ($element -is [System.Management.Automation.Language.CommandParameterAst]) { $element.ParameterName } else { $null }
           hasArgument = ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $null -ne $element.Argument)
+          argument = if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $null -ne $element.Argument) {
+            @{ text = $element.Argument.Extent.Text; kind = $element.Argument.GetType().Name;
+              value = if ($element.Argument -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $element.Argument.Value } else { $null } }
+          } else { $null }
         }
       })
     }
@@ -54,12 +62,14 @@ $result = @{
 Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject $result -Depth 8 -Compress
 `;
 
+export interface PowerShellLiteralEvidence { kind: string; text: string; value: string | null; }
 export interface PowerShellAstElement {
   kind: string;
   text: string;
   value: string | null;
   parameter: string | null;
   hasArgument: boolean;
+  argument?: PowerShellLiteralEvidence | null;
 }
 export interface PowerShellAstEvidence {
   schema: 1;
@@ -67,6 +77,7 @@ export interface PowerShellAstEvidence {
   valid: boolean;
   simple: boolean;
   flat?: boolean;
+  fileRedirections?: PowerShellLiteralEvidence[];
   errors: string[];
   nodes: string[];
   tokens: string[];
@@ -78,6 +89,9 @@ function stringArray(value: unknown): value is string[] {
 }
 function nullableString(value: unknown): boolean {
   return value === null || typeof value === 'string';
+}
+function isLiteralEvidence(value: any): value is PowerShellLiteralEvidence {
+  return !!value && typeof value.kind === 'string' && typeof value.text === 'string' && nullableString(value.value);
 }
 export function decodePowerShellAst(output: string): PowerShellAstEvidence | undefined {
   try {
@@ -92,6 +106,9 @@ export function decodePowerShellAst(output: string): PowerShellAstEvidence | und
     if (x.commands.some((c: any) => c.text !== undefined &&
         (typeof c.text !== 'string' || !Number.isInteger(c.start) || !Number.isInteger(c.end) ||
           c.start < 0 || c.end <= c.start || c.end > x.source.length || x.source.slice(c.start, c.end) !== c.text))) return undefined;
+    if (x.fileRedirections !== undefined && (!Array.isArray(x.fileRedirections) || !x.fileRedirections.every(isLiteralEvidence))) return undefined;
+    if (x.commands.some((c: any) => c.elements.some((e: any) =>
+        e.argument !== undefined && e.argument !== null && !isLiteralEvidence(e.argument)))) return undefined;
     return x as PowerShellAstEvidence;
   } catch { return undefined; }
 }
@@ -178,4 +195,80 @@ export function nativePowerShellReadOnlySegments(evidence: PowerShellAstEvidence
   }
   if (!/^[\s;]*$/.test(evidence.source.slice(lastEnd)) || segments.every(segment => segment.outputOnly)) return undefined;
   return segments;
+}
+
+
+/** Degraded parser mode: fragments may only contribute Deny, never Allow.
+ * False positives are preferable to silently downgrading a configured deny. */
+export function powerShellDenyFragments(source: string): readonly string[] {
+  const normalized = source.replace(/`[\r\n]+\s*/g, '').replace(/`/g, '');
+  return [...new Set([source, ...normalized.split(/[;|\r\n{}()&]+/)].map(fragment => {
+    let value = fragment.trim();
+    for (let i = 0; i < 32; i++) {
+      const next = value.replace(/^\$[\w:]+\s*(?:=|\+=|-=|\*=|\/=)\s*/, '');
+      if (next === value) break;
+      value = next;
+    }
+    value = value.replace(/^[.&]\s+/, '');
+    return value.replace(/^(['"])([^\s'"]+)\1(?=\s|$)/, '$2');
+  }).filter(Boolean))];
+}
+
+const PATH_COMMANDS: Readonly<Record<string, 'read' | 'write'>> = Object.freeze({
+  'get-content': 'read', 'get-item': 'read', 'get-childitem': 'read', 'test-path': 'read',
+  'resolve-path': 'read', 'get-filehash': 'read', 'import-csv': 'read',
+  'set-content': 'write', 'add-content': 'write', 'clear-content': 'write', 'remove-item': 'write',
+  'new-item': 'write', 'copy-item': 'write', 'move-item': 'write', 'rename-item': 'write',
+  'out-file': 'write', 'tee-object': 'write', 'export-csv': 'write', 'export-clixml': 'write',
+});
+const PATH_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  cat: 'get-content', gc: 'get-content', type: 'get-content', gi: 'get-item',
+  ls: 'get-childitem', dir: 'get-childitem', gci: 'get-childitem',
+  sc: 'set-content', ac: 'add-content', clc: 'clear-content',
+  rm: 'remove-item', ri: 'remove-item', del: 'remove-item', erase: 'remove-item',
+  rd: 'remove-item', rmdir: 'remove-item', cp: 'copy-item', cpi: 'copy-item',
+  mv: 'move-item', mi: 'move-item', rni: 'rename-item', ni: 'new-item',
+});
+export interface PowerShellPathAccess { operation: 'read' | 'write'; target: string; }
+export interface PowerShellPathAnalysis { accesses: PowerShellPathAccess[]; ambiguous: boolean; }
+
+/** Extract explicit and first positional path arguments for permission checks,
+ * including colon-bound parameters and AST redirection targets. This analysis
+ * does not grant execution authority or claim full runtime parameter binding. */
+export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerShellPathAnalysis {
+  const accesses: PowerShellPathAccess[] = [];
+  let ambiguous = false;
+  const add = (operation: 'read' | 'write', value: PowerShellLiteralEvidence | null | undefined) => {
+    if (value?.kind !== 'StringConstantExpressionAst' || typeof value.value !== 'string' || !value.value.trim()) {
+      ambiguous = true; return;
+    }
+    accesses.push({ operation, target: value.value });
+  };
+  for (const cmd of evidence.commands) {
+    const rawName = cmd.name?.toLowerCase().split('\\').pop() ?? '';
+    const name = Object.hasOwn(PATH_ALIASES, rawName) ? PATH_ALIASES[rawName] : rawName;
+    if (!Object.hasOwn(PATH_COMMANDS, name)) continue;
+    const operation = PATH_COMMANDS[name];
+    let found = false;
+    const args = cmd.elements.slice(1);
+    for (let i = 0; i < args.length; i++) {
+      const element = args[i];
+      if (element.kind !== 'CommandParameterAst') continue;
+      const parameter = element.parameter?.toLowerCase() ?? '';
+      if (!['path', 'literalpath', 'pspath', 'lp', 'filepath', 'destination', 'newname'].includes(parameter)) continue;
+      const target = element.hasArgument ? element.argument : args[++i];
+      if (parameter === 'newname') { ambiguous = true; continue; } // relative to source, not cwd
+      add(operation, target);
+      if (name === 'copy-item' && parameter !== 'destination') add('read', target);
+      found = true;
+    }
+    if (!found && args[0]?.kind !== 'CommandParameterAst' && args.length) {
+      add(operation, args[0]);
+      if (name === 'copy-item') add('read', args[0]);
+      if (['copy-item', 'move-item', 'rename-item'].includes(name)) ambiguous = true;
+    } else if (!found && args.length) ambiguous = true;
+  }
+  for (const target of evidence.fileRedirections ?? []) add('write', target);
+  if (evidence.nodes.includes('FileRedirectionAst') && !evidence.fileRedirections?.length) ambiguous = true;
+  return { accesses, ambiguous };
 }

@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { ToolContext, ToolResult } from '../types.js';
 import { SecurityEngine } from '../utils/security.js';
-import { parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, type PowerShellReadOnlySegment } from '@ocean/core';
+import { parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, powerShellDenyFragments, analyzePowerShellPaths, type PowerShellReadOnlySegment } from '@ocean/core';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 
@@ -58,6 +58,7 @@ export async function checkPowerShellSubcommandPolicy(
   input: { command?: unknown; cwd?: string }, workspace: string,
   evaluate: (input: Record<string, unknown>) => { action: 'allow' | 'deny' | 'ask'; source: string },
   signal?: AbortSignal,
+  evaluatePath?: (operation: 'read' | 'write', path: string) => { action: 'allow' | 'deny' | 'ask'; source: string },
 ): Promise<'deny' | 'ask' | undefined> {
   if (typeof input?.command !== 'string' || signal?.aborted) return 'deny';
   const security = new SecurityEngine(workspace);
@@ -66,7 +67,12 @@ export async function checkPowerShellSubcommandPolicy(
   try {
     const cwd = await security.resolveWorkspacePath(input.cwd || '.');
     const evidence = await parseNativePowerShell(input.command, resolvePowerShellExecutable(), cwd, signal);
-    if (!evidence?.valid) return 'ask';
+    if (!evidence?.valid) {
+      for (const command of powerShellDenyFragments(input.command)) {
+        if (evaluate({ ...input, command }).action === 'deny') return 'deny';
+      }
+      return 'ask';
+    }
     const full = evaluate(input);
     const segments = nativePowerShellReadOnlySegments(evidence);
     let ask = false;
@@ -74,8 +80,33 @@ export async function checkPowerShellSubcommandPolicy(
       if (!command.text || !command.name) { ask = true; continue; }
       const decision = evaluate({ ...input, command: command.text });
       if (decision.action === 'deny') return 'deny';
+      // Match resolved AST command names for restrictions only, including
+      // quoted invocation names and backtick escapes.
+      const tail = command.elements.slice(1).map(element => element.text).join(' ');
+      const canonical = evaluate({ ...input, command: [command.name, tail].filter(Boolean).join(' ') });
+      if (canonical.action === 'deny') return 'deny';
+      if (canonical.action === 'ask' && canonical.source !== 'default') ask = true;
       if (decision.action === 'ask' && (decision.source !== 'default' ||
         (full.action === 'allow' && !segments?.some(segment => segment.text === command.text && segment.outputOnly)))) ask = true;
+    }
+    const pathAnalysis = analyzePowerShellPaths(evidence);
+    if (pathAnalysis.ambiguous) ask = true;
+    for (const { operation, target } of pathAnalysis.accesses) {
+      // Non-filesystem providers, wildcards and expansions require review.
+      // Preserve explicit lexical deny matches before attempting resolution.
+      if (/^(?:\\\\|\/\/)|[\r\n\0*?[\]~$]|(?<!^[a-zA-Z]):/.test(target)) { ask = true; continue; }
+      const lexical = path.resolve(cwd, target.replace(/[\\/]/g, path.sep));
+      const raw = evaluatePath?.(operation, lexical);
+      if (raw?.action === 'deny') return 'deny';
+      if (raw?.action === 'ask' && raw.source !== 'default') ask = true;
+      try {
+        const resolved = operation === 'read'
+          ? await security.resolveReadablePath(lexical)
+          : await security.resolveWorkspacePath(lexical);
+        const live = evaluatePath?.(operation, resolved);
+        if (live?.action === 'deny') return 'deny';
+        if (live?.action === 'ask' && live.source !== 'default') ask = true;
+      } catch { ask = true; }
     }
     if (ask || !segments) return 'ask';
     // Apply identical path constraints to explicit allow and dynamic allow.

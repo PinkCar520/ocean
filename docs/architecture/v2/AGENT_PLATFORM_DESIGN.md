@@ -333,3 +333,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.23 B05：PowerShell AST 逐子命令权限及设备 Host 复核（待 CI）
 
 对照 restored-src/src/tools/PowerShellTool/powershellPermissions.ts:535–720 的 direct/nested command 枚举、零参数安全输出 cmdlet 与 deny/ask 优先：Core native AST 输出真实 extent 与 flat pipeline 证据，校验原文覆盖，逐子命令正向证明；仅零参数 Out-Null/Out-String/Out-Host 可消费管线输入，其他 pipeline 参数绑定、控制流、动态表达式及重定向不自动授权。CLI 对每个子命令分别匹配 Host 权限与 Skill command union；即使整条前缀允许，后续显式 deny/ask 仍优先。设备 daemon RPC 在本机权限允许后独立复查原生 AST；未建立 Gateway 到设备的可信授权传递，不扩大远程设备权限。新增结构化 AST、原生 PowerShell、CLI 复合规则测试。原生测试依赖安装 pwsh；完整参考参数/路径/别名/重定向语义及跨 Host 独立验收未结束，账本不变。
+
+### 11.24 B05：PowerShell 文件权限与降级 Deny（待 CI）
+
+对照 powershellPermissions.ts:720–930 的 parse-failed deny 扫描和 pathValidation.ts 的 cmdlet path config：Core AST 增加 colon-bound 参数与 file redirection 目标，提取已知读写 cmdlet 的路径，识别常见别名；CLI/Daemon 对词法路径及真实路径执行文件级 Read/Edit Deny/Ask 检查，未知或动态目标保留审批，原始/规范命令限制优先于 allow。原生解析失败时保守扫描仅贡献 Deny，不允许扩大授权。增加结构化、原生回归。此切片未实现完整参数绑定、全部别名、多路径数组、provider 或写入自动授权；未放宽 Gateway 设备授权边界，账本不变。

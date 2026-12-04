@@ -171,7 +171,8 @@ export async function toAgentToolSet(
           additionalPermission: async (input: any) => {
             const execution = await executionContext();
             return checkPowerShellSubcommandPolicy(input, execution.cwd,
-              args => permissionPolicy.evaluateDecision(name, args), execution.signal);
+              args => permissionPolicy.evaluateDecision(name, args), execution.signal,
+              (operation, target) => permissionPolicy.evaluateDecision(operation === 'read' ? 'file_read' : 'file_write', { path: target }));
           },
         } : {}),
         beforeApproval: async (input: any) => {
@@ -193,7 +194,8 @@ export async function toAgentToolSet(
           }
           const execution = await executionContext();
           if (name === 'powershell' && await checkPowerShellSubcommandPolicy(input, execution.cwd,
-              args => permissionPolicy.evaluateDecision(name, args), options?.abortSignal) === 'deny')
+              args => permissionPolicy.evaluateDecision(name, args), options?.abortSignal,
+              (operation, target) => permissionPolicy.evaluateDecision(operation === 'read' ? 'file_read' : 'file_write', { path: target })) === 'deny')
             return { error: 'PowerShell subcommand denied by active policy.' };
           return executeTool(localTool, input, { ...execution, signal: options?.abortSignal, toolCallId: options?.toolCallId });
         },

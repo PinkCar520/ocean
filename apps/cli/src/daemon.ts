@@ -110,7 +110,8 @@ export async function runDaemon(options: DaemonOptions) {
       if (decision !== 'allow') throw new Error(`Permission ${decision}: ${data.method}; device RPC has no approval handler.`);
       if (data.method === 'powershell') {
         const additional = await checkPowerShellSubcommandPolicy(permissionArgs, process.cwd(),
-          args => policy.evaluateDecision(permissionName, args));
+          args => policy.evaluateDecision(permissionName, args), undefined,
+          (operation, target) => policy.evaluateDecision(operation === 'read' ? 'file_read' : 'file_write', { path: target }));
         if (additional) throw new Error(`Permission ${additional}: PowerShell subcommand; device RPC has no approval handler.`);
       }
 
