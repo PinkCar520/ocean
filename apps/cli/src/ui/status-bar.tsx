@@ -1,3 +1,5 @@
+import { OCEAN_ICON } from './design/symbols.js';
+import { cliColors } from './design/tokens.js';
 import React from 'react';
 import { Box, Text } from 'ink';
 import { createRequire } from 'node:module';
@@ -6,11 +8,6 @@ import type { LoadedSkill } from '../types.js';
 
 const { version: CLI_VERSION } = createRequire(import.meta.url)('../../package.json') as { version: string };
 
-const OCEAN_ICON = [
-  "   ░▄████▄░",
-  "  ▓██▓██▓██▓",
-  "   ▀██  ██▀"
-].join('\n');
 
 /** Collapse the home directory to `~` for display. */
 function displayWorkspace(workspace: string): string {
@@ -30,25 +27,21 @@ interface StatusBarProps {
 }
 
 export function StatusBar({ userId, displayName, workspace, model, skills, permissionMode }: StatusBarProps) {
-  const providerColor = model.includes('qwen') || model.includes('deepseek')
-    ? 'magenta'
-    : model.includes('Gemma')
-      ? 'blue'
-      : 'cyan';
+  const providerColor = /qwen|deepseek/i.test(model) ? cliColors.provider : cliColors.info;
 
   return (
     <Box flexDirection="column" paddingTop={1} paddingBottom={1}>
       <Box marginBottom={1}>
-        <Text color="cyan">{OCEAN_ICON}</Text>
+        <Text color={cliColors.brand}>{OCEAN_ICON}</Text>
         <Box marginLeft={3} flexDirection="column">
           <Box>
-            <Text bold color="cyan">
+            <Text bold color={cliColors.brand}>
               {'Ocean Code'}
             </Text>
-            <Text color="gray">{`  (v${CLI_VERSION})`}</Text>
+            <Text color={cliColors.muted}>{`  (v${CLI_VERSION})`}</Text>
           </Box>
           <Box marginTop={1}>
-            <Text color="gray">{displayWorkspace(workspace)}</Text>
+            <Text color={cliColors.muted}>{displayWorkspace(workspace)}</Text>
           </Box>
         </Box>
       </Box>

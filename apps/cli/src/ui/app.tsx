@@ -1,3 +1,4 @@
+import { cliColors } from './design/tokens.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
 import { LifecycleHooks } from '../utils/lifecycle-hooks.js';
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
@@ -562,7 +563,7 @@ export function InkApp(props: InkAppProps) {
       </Box>
       {showExitHint && (
         <Box marginLeft={3}>
-          <Text color="gray">Press Ctrl-C again to exit</Text>
+          <Text color={cliColors.muted}>Press Ctrl-C again to exit</Text>
         </Box>
       )}
     </Box>

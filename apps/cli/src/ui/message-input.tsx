@@ -1,3 +1,5 @@
+import { cliSymbols, selectionMarker, terminalRule } from './design/symbols.js';
+import { cliColors } from './design/tokens.js';
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { Box, Text, useCursor, useStdout } from 'ink';
 import wrapAnsiNpm from 'wrap-ansi';
@@ -46,8 +48,18 @@ export function MessageInput({
   rowsBelowInput = 0,
   isActive = true,
 }: MessageInputProps) {
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [startIndex, setStartIndex] = useState(0);
+  // Selection is updated synchronously before any subsequent key handler.
+  // React state mirrors this model for rendering; callbacks never read a stale index.
+  const selectionRef = useRef({ index: 0, start: 0 });
+  const [selection, setSelection] = useState(selectionRef.current);
+  const selectedIndex = selection.index;
+  const startIndex = selection.start;
+  const resetSelection = () => {
+    if (selectionRef.current.index === 0 && selectionRef.current.start === 0) return;
+    const next = { index: 0, start: 0 };
+    selectionRef.current = next;
+    setSelection(next);
+  };
   const MAX_VISIBLE = 10;
   const position = useRef<number | undefined>(undefined);
   const draft = useRef('');
@@ -69,7 +81,7 @@ export function MessageInput({
       stdout.off('resize', handleResize);
     };
   }, [stdout]);
-  const rule = '─'.repeat(Math.max(1, terminalColumns - 1));
+  const rule = terminalRule(terminalColumns);
   // 输入内容区留 1 列余量（前缀 3 列），避免末行写满整行触发终端自动换行
   const inputWidth = Math.max(1, terminalColumns - 4);
 
@@ -80,23 +92,22 @@ export function MessageInput({
     return COMMANDS.filter(cmd => cmd.name.toLowerCase().startsWith(search));
   };
 
-  const updateScroll = (newIndex: number, totalMatches: number) => {
-    setSelectedIndex(newIndex);
-    
-    // Sliding Window logic
-    if (newIndex < startIndex) {
-      setStartIndex(newIndex);
-    } else if (newIndex >= startIndex + MAX_VISIBLE) {
-      setStartIndex(newIndex - MAX_VISIBLE + 1);
-    }
+  const updateScroll = (newIndex: number) => {
+    const previousStart = selectionRef.current.start;
+    const start = newIndex < previousStart ? newIndex
+      : newIndex >= previousStart + MAX_VISIBLE ? newIndex - MAX_VISIBLE + 1 : previousStart;
+    const next = { index: newIndex, start };
+    selectionRef.current = next;
+    setSelection(next);
   };
 
   // 1. Core State & Logic using our Hook
   const { value, cursorOffset, setValue, setCursorOffset } = useOceanInput({
     isActive,
+    onChange: resetSelection,
     onEnter: (val) => {
       if (!isWaiting) return true;
-      const action = resolveCommandEnter(val, getMatches(val), selectedIndex);
+      const action = resolveCommandEnter(val, getMatches(val), selectionRef.current.index);
       if (action.value.trim()) {
         position.current = undefined;
         draft.current = '';
@@ -106,30 +117,32 @@ export function MessageInput({
     onTab: (val) => {
       const ms = getMatches(val);
       if (ms.length > 0) {
-        const selected = ms[selectedIndex] || ms[0];
+        const selected = ms[selectionRef.current.index] || ms[0];
         return selected.name + ' ';
       }
       return val;
     },
-    onUp: () => {
-      const ms = getMatches(value);
+    onUp: (currentValue) => {
+      const ms = getMatches(currentValue);
       if (ms.length > 0) {
-        const nextIndex = (selectedIndex > 0 ? selectedIndex - 1 : ms.length - 1);
-        updateScroll(nextIndex, ms.length);
+        const index = selectionRef.current.index;
+        const nextIndex = index > 0 ? index - 1 : ms.length - 1;
+        updateScroll(nextIndex);
         return;
       }
       if (!history.length || !isWaiting) return;
-      if (position.current === undefined) draft.current = value;
+      if (position.current === undefined) draft.current = currentValue;
       position.current = Math.max(0, (position.current ?? history.length) - 1);
       const previous = history[position.current];
       setValue(previous);
       setCursorOffset(previous.length);
     },
-    onDown: () => {
-      const ms = getMatches(value);
+    onDown: (currentValue) => {
+      const ms = getMatches(currentValue);
       if (ms.length > 0) {
-        const nextIndex = (selectedIndex < ms.length - 1 ? selectedIndex + 1 : 0);
-        updateScroll(nextIndex, ms.length);
+        const index = selectionRef.current.index;
+        const nextIndex = index < ms.length - 1 ? index + 1 : 0;
+        updateScroll(nextIndex);
         return;
       }
       if (position.current === undefined || !isWaiting) return;
@@ -143,12 +156,6 @@ export function MessageInput({
 
   const activeMatches = useMemo(() => getMatches(value), [value]);
 
-  // Reset selected index & scroll when search text changes
-  useEffect(() => {
-    setSelectedIndex(0);
-    setStartIndex(0);
-  }, [value]);
-
   // 2. Syntax Highlighting & Ghost Text Logic
   const renderedContent = useMemo(() => {
     const segments: React.ReactNode[] = [];
@@ -160,7 +167,7 @@ export function MessageInput({
     if (!value && !isThinking) {
       return (
         <Text>
-          <Text key="cursor-empty" backgroundColor="cyan" color="black">
+          <Text key="cursor-empty" backgroundColor={cliColors.selection} inverse={cliColors.monochrome} color={cliColors.onAccent}>
             {' '}
           </Text>
           <Text key="placeholder" dimColor>
@@ -178,14 +185,15 @@ export function MessageInput({
     const fullText = value;
     for (let i = 0; i <= fullText.length; i++) {
       let char = fullText[i] || ' ';
-      let color = (isCommand && i < commandPart.length) ? 'cyan' : 'white';
+      let color = (isCommand && i < commandPart.length) ? cliColors.accent : cliColors.foreground;
 
       const isCursor = i === cursorOffset;
       segments.push(
         <Text 
           key={i} 
-          color={isCursor ? 'black' : color} 
-          backgroundColor={isCursor ? 'cyan' : undefined}
+          color={isCursor ? cliColors.onAccent : color} 
+          backgroundColor={isCursor ? cliColors.selection : undefined}
+          inverse={isCursor && cliColors.monochrome}
         >
           {char}
         </Text>
@@ -197,7 +205,7 @@ export function MessageInput({
     if (isCommand && firstSpace === -1 && activeMatches[selectedIndex]) {
       const matchName = activeMatches[selectedIndex].name;
       if (matchName !== value) {
-        segments.push(<Text key="ghost" color="gray" italic>{matchName.slice(value.length)}</Text>);
+        segments.push(<Text key="ghost" color={cliColors.muted} italic>{matchName.slice(value.length)}</Text>);
       }
     }
 
@@ -226,16 +234,16 @@ export function MessageInput({
   return (
     <Box flexDirection="column" marginTop={1}>
       <Box>
-        <Text color="gray">{rule}</Text>
+        <Text color={cliColors.muted}>{rule}</Text>
       </Box>     
       <Box>
         <Box marginRight={1}>
-          <Text bold color={isWaiting ? 'green' : 'gray'}>{'› '}</Text>
+          <Text bold color={isWaiting ? cliColors.accent : cliColors.muted}>{cliSymbols.selection + ' '}</Text>
         </Box>
         <Box width={inputWidth}>{renderedContent}</Box>
       </Box>
       <Box>
-        <Text color="gray">{rule}</Text>
+        <Text color={cliColors.muted}>{rule}</Text>
       </Box>
 
       {/* Suggestions List - Interactive & Scrolling */}
@@ -245,14 +253,14 @@ export function MessageInput({
             const absoluteIndex = startIndex + relativeIndex;
             const isSelected = absoluteIndex === selectedIndex;
             return (
-              <Box key={cmd.name} backgroundColor={isSelected ? 'cyan' : undefined} paddingX={isSelected ? 1 : 0}>
-                <Box width={22}>
-                  <Text color={isSelected ? 'black' : 'gray'} bold={isSelected}>
-                    {isSelected ? '› ' : '  '}
+              <Box key={cmd.name} backgroundColor={isSelected ? cliColors.selection : undefined} paddingX={1}>
+                <Box width={Math.min(22, Math.max(16, terminalColumns - 10))} flexShrink={0}>
+                  <Text color={isSelected ? cliColors.onAccent : cliColors.muted} bold={isSelected}>
+                    {selectionMarker(isSelected)}
                     {cmd.name}
                   </Text>
                 </Box>
-                <Text color={isSelected ? 'black' : 'dimColor'}>{cmd.desc}</Text>
+                <Box flexGrow={1} flexShrink={1}><Text wrap="truncate-end" color={isSelected ? cliColors.onAccent : undefined} dimColor={!isSelected}>{cmd.desc}</Text></Box>
               </Box>
             );
           })}

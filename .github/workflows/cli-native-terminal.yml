@@ -1,0 +1,39 @@
+name: CLI Native Terminal Acceptance
+on:
+  pull_request:
+    paths:
+      - 'apps/cli/**'
+      - 'packages/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/cli-native-terminal.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-terminal:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+        with:
+          run_install: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Verify real native PTY and capture ANSI evidence
+        run: python3 apps/cli/scripts/native-terminal-acceptance.py "$RUNNER_TEMP/cli-native-terminal"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: cli-native-terminal-${{ matrix.os }}
+          path: ${{ runner.temp }}/cli-native-terminal
+          if-no-files-found: error

@@ -1,3 +1,4 @@
+import { cliColors } from '../design/tokens.js';
 import React from 'react';
 import { Text } from 'ink';
 
@@ -98,6 +99,7 @@ function applyCodes(current: SpanProps, codes: number[]): SpanProps {
 
 function toInkProps(props: SpanProps): SpanProps {
   const { dimColor, ...rest } = props;
+  if (cliColors.monochrome) return { ...rest, color: undefined, backgroundColor: undefined, dimColor: false };
   return dimColor ? { ...rest, dimColor: true } : rest;
 }
 
