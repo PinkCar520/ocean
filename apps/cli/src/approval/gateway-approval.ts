@@ -1,6 +1,6 @@
 import { PermissionPolicy } from '../utils/permission-policy.js';
 import chalk from 'chalk';
-import { createHash } from 'node:crypto';
+import { skillApprovalPolicyVersion } from '@ocean/core';
 
 type GatewayDecision = 'approved' | 'rejected' | 'expired' | 'cancelled';
 
@@ -43,7 +43,7 @@ export function createGatewayApprovalHandler(options: {
     const currentVersion = () => {
       const host = options.policyVersion?.() ?? new PermissionPolicy(options.workspacePath ?? process.cwd()).getPolicyVersion();
       return context?.skillApprovalContext
-        ? 'skill-cli-v1:' + createHash('sha256').update(JSON.stringify([host, context.skillApprovalContext])).digest('hex')
+        ? skillApprovalPolicyVersion(host, context.skillApprovalContext, 'cli')
         : host;
     };
     const policyVersion = currentVersion();

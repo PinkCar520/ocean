@@ -1,5 +1,5 @@
 import { AgentRuntime } from './agent-runtime.js';
-import { skillScopesAllowTool, skillRequiresToolApproval } from './skills-runtime.js';
+import { skillScopesAllowTool, skillRequiresToolApproval, skillPermissionContextDigest } from './skills-runtime.js';
 import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor } from './tool-runtime.js';
 import { countInlineModelTurns, hasModelTurnBudget, type RuntimeEventStore, type RuntimeHost, type RuntimeSnapshot, type ToolInvocation } from './runtime-contract.js';
 import { createHash } from 'node:crypto';
@@ -475,10 +475,10 @@ export class AgentExecutionEngine<Message> {
       const activations = (await ports.events.read(runId)).filter(event => event.type === 'skill.activated');
       if (!activations.length) return undefined;
       // Include identity, source, revision and policy from durable activation events.
-      return createHash('sha256').update(JSON.stringify([runId, activations.map(event => [
+      return skillPermissionContextDigest(runId, activations.map(event => [
         event.skillId, event.source, event.skillRevision ?? null,
         event.allowedTools ?? null, event.requiresApproval ?? null,
-      ])])).digest('hex');
+      ]));
     };
     // Ephemeral command grants belong to this execution only. Recovery and
     // new Runs require fresh approval, even if Skill activation is restored.

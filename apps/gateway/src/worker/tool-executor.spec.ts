@@ -227,7 +227,7 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     }));
   });
 
-  it('binds Gateway session approval reuse to the frozen Skill revision', async () => {
+  it('binds once-only Gateway approvals to the frozen Skill revision without borrowing session grants', async () => {
     const { skillRevisionDigest } = require('@ocean/core');
     const metadata = (content: string) => ({
       sessionId: 'session_1',
@@ -237,30 +237,39 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
         revision: skillRevisionDigest(['ocean-registry-skill-v1', 'skill_1', 'review', content, null, ['approval.tool']]),
         requiresApproval: ['approval.tool'] }],
     });
-    let grantedVersion: string | undefined;
+    const versions: string[] = [];
     for (const content of ['original', 'original', 'revised']) {
       const { executor, toolExecute, tx, prisma } = createExecutor({
         run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: metadata(content) },
+        sessionGrant: { id: 'old-grant' },
       });
       jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockReturnValue({
         action: 'ask', reason: 'fixture', policyVersion: 'host-v1', source: 'default',
       } as any);
-      prisma.runApproval.findFirst.mockImplementation(async ({ where }: any) =>
-        where.scope === 'session' && grantedVersion !== undefined && where.policyVersion === grantedVersion
-          ? { id: 'grant_1' } : null);
-      const reuse = content === 'original' && grantedVersion !== undefined;
       expect(await executor.execute(toolJob({ name: 'approval.tool' }))).toMatchObject({ status: 'succeeded' });
-      if (reuse) {
-        expect(toolExecute).toHaveBeenCalledTimes(1);
-        expect(tx.runApproval.create).not.toHaveBeenCalled();
-      } else {
-        expect(toolExecute).not.toHaveBeenCalled();
-        expect(tx.runApproval.create).toHaveBeenCalledTimes(1);
-        const version = (tx.runApproval.create.mock.calls[0] as any)[0].data.policyVersion;
-        expect(version).toMatch(/^skill-v1:[a-f0-9]{64}$/);
-        if (grantedVersion === undefined) grantedVersion = version;
-        else expect(version).not.toBe(grantedVersion);
-      }
+      expect(toolExecute).not.toHaveBeenCalled();
+      expect(prisma.runApproval.findFirst).not.toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ scope: 'session' }),
+      }));
+      expect(tx.runApproval.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ scope: 'once', sessionId: null, policyVersion: expect.stringMatching(/^skill-v1:[a-f0-9]{64}$/) }),
+      }));
+      versions.push((tx.runApproval.create.mock.calls[0] as any)[0].data.policyVersion);
+    }
+    expect(versions[0]).toBe(versions[1]);
+    expect(versions[0]).not.toBe(versions[2]);
+    // A matching one-time approval resumes the exact call, but policy drift
+    // between approval and execution must not cause a tool side effect.
+    for (const drift of [false, true]) {
+      const { executor, toolExecute } = createExecutor({
+        run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: metadata('original') },
+        approval: { status: 'approved', policyVersion: versions[0] },
+      });
+      const decision = { action: 'ask', reason: 'fixture', policyVersion: 'host-v1', source: 'default' };
+      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockReturnValueOnce(decision as any)
+        .mockReturnValue({ ...decision, policyVersion: drift ? 'host-v2' : 'host-v1' } as any);
+      expect(await executor.execute(toolJob({ name: 'approval.tool' }))).toMatchObject({ status: drift ? 'failed' : 'succeeded' });
+      expect(toolExecute).toHaveBeenCalledTimes(drift ? 0 : 1);
     }
   });
 

@@ -63,3 +63,15 @@ export interface SkillBinding {
   allowedTools?: readonly string[];
   requiresApproval?: readonly string[];
 }
+
+/** Shared Run-bound fingerprint. Hosts supply validated activation evidence only.
+ * Explicit field tuples avoid depending on object key order or serializing a grant. */
+export function skillPermissionContextDigest(runId: string, evidence: readonly unknown[]): string {
+  return createHash('sha256').update(JSON.stringify(['ocean-skill-context-v1', runId, evidence])).digest('hex');
+}
+
+/** Namespace approval artifacts by execution host, never by Session alone. */
+export function skillApprovalPolicyVersion(hostVersion: string, context: string, channel: 'worker' | 'cli'): string {
+  return (channel === 'worker' ? 'skill-v1:' : 'skill-cli-v1:') +
+    createHash('sha256').update(JSON.stringify([hostVersion, context])).digest('hex');
+}

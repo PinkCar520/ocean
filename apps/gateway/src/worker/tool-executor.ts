@@ -1,5 +1,5 @@
 import { assertSelectedSkillBindings } from '../run/selected-run-skills';
-import { skillRequiresToolApproval } from '@ocean/core';
+import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalPolicyVersion } from '@ocean/core';
 import { runUntilCancellation } from './run-cancellation';
 import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
@@ -240,18 +240,21 @@ export class ToolExecutor {
       // Keep the live host policy version separate for hook and replacement checks.
       const hasSkillSelection = metadata?.selectedSkillBindings !== undefined ||
         metadata?.selectedSkillGuidance !== undefined || metadata?.selectedSkillApprovalTools !== undefined;
-      const versionedSkills = Array.isArray(metadata?.selectedSkillBindings);
+      // Registry binding has already been validated against frozen guidance.
+      const bindings = Array.isArray(metadata?.selectedSkillBindings)
+        ? metadata.selectedSkillBindings.map(binding => [
+          binding.id, binding.source, binding.revision, binding.allowedTools ?? null, binding.requiresApproval ?? null,
+        ]) : null;
       const approvalDecision: PermissionDecision = hasSkillSelection ? {
         ...decision,
-        policyVersion: 'skill-v1:' + createHash('sha256').update(canonicalPermissionInput({
-          host: decision.policyVersion,
-          bindings: metadata?.selectedSkillBindings ?? null,
-          guidance: metadata?.selectedSkillGuidance ?? null,
-          approvals: metadata?.selectedSkillApprovalTools ?? null,
-        })).digest('hex'),
+        policyVersion: skillApprovalPolicyVersion(decision.policyVersion, skillPermissionContextDigest(runId, [
+          bindings, metadata?.selectedSkillGuidance ?? null, metadata?.selectedSkillApprovalTools ?? null,
+          metadata?.toolNames ?? null,
+        ]), 'worker'),
       } : decision;
-      // Unversioned historical selections may obtain one-time approval, not a reusable grant.
-      const sessionId = (!hasSkillSelection || versionedSkills) && !decision.managedRulesOnly && typeof metadata?.sessionId === 'string'
+      // Like CLI scoped approval, Skill approvals are once-only until a dedicated
+      // Run-local command grant contract exists. Never borrow Session authority.
+      const sessionId = !hasSkillSelection && !decision.managedRulesOnly && typeof metadata?.sessionId === 'string'
         ? metadata.sessionId || undefined
         : undefined;
       const argsHash = createHash('sha256').update(canonicalPermissionInput(toolCall.input)).digest('hex');
@@ -335,6 +338,17 @@ export class ToolExecutor {
         }
       }
 
+      // Re-evaluate the live Host policy after asynchronous hooks and approval
+      // lookup, before claiming either a delegation or a tool side effect.
+      if (hasSkillSelection && !permissionDenial) {
+        const live = this.permissions.evaluateToolDecision(
+          tool.permissionName?.(executionInput) ?? toolCall.name, undefined, executionInput,
+          tool.permissionServer?.(executionInput),
+        );
+        if (live.action === 'deny' || live.policyVersion !== decision.policyVersion)
+          permissionDenial = 'Permission settings changed before Skill tool execution.';
+      }
+
       if (permissionDenial) {
         const modelStep = await this.prisma.runStep.findFirst({
           where: { runId, kind: 'model_call' },
@@ -416,6 +430,14 @@ export class ToolExecutor {
           inputJson: executionInput,
           authorization: sessionGranted ? `session:${approvalDecision.policyVersion}` : hookGranted ? 'hook:PermissionRequest' : requiresApproval ? 'approval' : `policy:${decision.source}:${decision.policyVersion}`,
         });
+        if (hasSkillSelection) {
+          const live = this.permissions.evaluateToolDecision(
+            tool.permissionName?.(executionInput) ?? toolCall.name, undefined, executionInput,
+            tool.permissionServer?.(executionInput),
+          );
+          if (live.action === 'deny' || live.policyVersion !== decision.policyVersion)
+            throw new TerminalToolError('Permission settings changed before Skill tool execution.');
+        }
         invocationStarted = true;
         try {
           output = normalizeToolOutput(
