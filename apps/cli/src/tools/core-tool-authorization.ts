@@ -5,6 +5,7 @@ export interface CliToolGate {
   requiresApproval?: boolean | ((input: unknown) => boolean);
   beforeApproval?: (input: unknown) => Promise<string | undefined> | string | undefined;
   commandGrantEligible?: (input: unknown) => boolean;
+  skillCommandPolicyVersion?: (skillId: string) => string | undefined;
 }
 
 /** Bridge existing layered CLI permissions and tool-specific safety guards.
@@ -39,6 +40,10 @@ export function createCliToolAuthorization(
       // inherit a command grant. Both live policy adapters must agree.
       return !!tool?.commandGrantEligible?.(input) && policy.allowsCommandGrant(context.toolName, input) &&
         !(tool.beforeApproval && await tool.beforeApproval(input));
+    },
+    skillCommandPolicyVersion: async skillId => {
+      const version = policy.skillCommandPolicyVersion(skillId);
+      return version && tools.activate_skill?.skillCommandPolicyVersion?.(skillId) === version ? version : undefined;
     },
     policyVersion: async () => policy.getPolicyVersion(),
     approve,

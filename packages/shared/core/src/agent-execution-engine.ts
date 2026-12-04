@@ -45,10 +45,10 @@ export interface AgentExecutionPorts<Message> {
   /** Adapters with structured tool-call/result pairs may emit multiple messages. */
   toMessages?(decision: AgentModelDecision, result?: unknown): readonly Message[];
   /** Host restores previously activated skills from durable Session evidence.
-   * Skill scopes only constrain tools; they never grant host permissions.
+   * Recovered transcript-only scopes never confer command authorization.
    */
   restoreSkills?(sessionId: string): Promise<readonly { id: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; revision?: string; requiresApproval?: readonly string[] }[]>;
-  /** Skill host identifies a successful activation without granting permissions. */
+  /** Skill host identifies a successful activation; Core separately binds Host authorization. */
   activatedSkill?(toolName: string, result: unknown): { id: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; revision?: string; requiresApproval?: readonly string[] } | undefined;
   completion: AgentCompletionPort<Message>;
 }
@@ -477,8 +477,27 @@ export class AgentExecutionEngine<Message> {
       // Include identity, source, revision and policy from durable activation events.
       return skillPermissionContextDigest(runId, activations.map(event => [
         event.skillId, event.source, event.skillRevision ?? null,
-        event.allowedTools ?? null, event.requiresApproval ?? null,
+        event.allowedTools ?? null, event.requiresApproval ?? null, event.commandPolicyVersion ?? null,
       ]));
+    };
+    // Separate legacy restrictions from authorized command-source allow rules.
+    // A persisted authorization is valid only while the original live Host
+    // policy version and explicit activation rule remain in force.
+    const skillPermissionScopes = async (snapshot: RuntimeSnapshot) => {
+      const restrictions: (readonly string[] | null)[] = [];
+      const command: (readonly string[] | null)[] = [];
+      for (const [id, scope] of Object.entries(snapshot.skillToolConstraints)) {
+        const version = snapshot.skillCommandPolicyVersions?.[id];
+        if (version === undefined) {
+          restrictions.push(scope);
+        } else {
+          if (!baseAuthorization.skillCommandPolicyVersion ||
+              await baseAuthorization.skillCommandPolicyVersion(id) !== version)
+            throw new Error('Skill command authorization changed; start a new Run.');
+          command.push(scope);
+        }
+      }
+      return { restrictions, command };
     };
     // Ephemeral command grants belong to this execution only. Recovery and
     // new Runs require fresh approval, even if Skill activation is restored.
@@ -505,11 +524,14 @@ export class AgentExecutionEngine<Message> {
     const tools = new ToolRuntime(ports.events, ports.host, {
       evaluate: async context => {
         const snapshot = await runtime.snapshot(runId);
-        if (!skillScopesAllowTool(context.toolName, Object.values(snapshot.skillToolConstraints))) return 'deny';
+        const scopes = await skillPermissionScopes(snapshot);
+        if (!skillScopesAllowTool(context.toolName, scopes.restrictions)) return 'deny';
         const decision = await baseAuthorization.evaluate(context);
         if (decision === 'deny') return 'deny';
         if (skillRequiresToolApproval([context.toolName], Object.values(snapshot.skillApprovalTools ?? {}))) return 'ask';
         if (decision === 'ask') {
+          if (scopes.command.some(scope => scope?.includes(context.toolName)) &&
+              await baseAuthorization.canReuseCommandGrant?.(context)) return 'allow';
           const key = await commandGrantKey(context);
           return key && commandGrants.has(key) ? 'allow' : 'ask';
         }
@@ -598,7 +620,7 @@ export class AgentExecutionEngine<Message> {
         // Dispatch still independently checks the current scope and live authorization.
         const modelSnapshot = await runtime.snapshot(runId);
         decision = validateAgentModelDecision(await ports.model.next(context, signal, {
-          skillToolScopes: Object.values(modelSnapshot.skillToolConstraints),
+          skillToolScopes: (await skillPermissionScopes(modelSnapshot)).restrictions,
         }));
       } catch (error) {
         await runtime.transition(runId, signal?.aborted ? 'cancelled' : 'failed');
@@ -674,6 +696,10 @@ export class AgentExecutionEngine<Message> {
           const descriptor = prepared[callIndex].descriptor;
           signal?.throwIfAborted();
           try { ports.onToolCall?.(call.name, call.input); } catch { /* telemetry cannot affect execution */ }
+          const requestedSkill = call.name === 'activate_skill' && call.input && typeof call.input === 'object' &&
+            typeof (call.input as Record<string, unknown>).skill_name === 'string'
+            ? (call.input as { skill_name: string }).skill_name : undefined;
+          const commandVersion = requestedSkill && await baseAuthorization.skillCommandPolicyVersion?.(requestedSkill);
           let result: unknown;
           let denied = false;
           try {
@@ -705,7 +731,12 @@ export class AgentExecutionEngine<Message> {
           claimed.add(call.id);
           // An activated skill must only enter durable Runtime state after its
           // invocation/result pair is committed to the Session transcript.
-          if (activated) await runtime.activateSkill(runId, activated.id, activated.source, activated.allowedTools, activated.revision, activated.requiresApproval);
+          if (activated) {
+            const authorized = activated.id === requestedSkill && activated.revision && commandVersion &&
+              await baseAuthorization.skillCommandPolicyVersion?.(activated.id) === commandVersion
+              ? commandVersion : undefined;
+            await runtime.activateSkill(runId, activated.id, activated.source, activated.allowedTools, activated.revision, activated.requiresApproval, authorized);
+          }
         }
       } catch (error) {
         await runtime.transition(runId, signal?.aborted ? 'cancelled' : 'interrupted');

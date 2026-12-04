@@ -22,6 +22,8 @@ export interface ToolAuthorization {
   approve?(context: ToolPolicyContext): Promise<boolean | { readonly kind: 'explicit_denial' } | { readonly kind: 'command_allow' }>;
   /** Only default approval gates may be satisfied by a previously confirmed command grant. */
   canReuseCommandGrant?(context: ToolPolicyContext): Promise<boolean>;
+  /** Current explicit activation authorization, never inferred from Skill data. */
+  skillCommandPolicyVersion?(skillId: string): Promise<string | undefined>;
   /** Required for callers that need to pin approvals to a mutable policy source. */
   policyVersion?(): Promise<string>;
 }

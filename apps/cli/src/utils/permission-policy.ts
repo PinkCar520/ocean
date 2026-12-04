@@ -81,6 +81,16 @@ export class PermissionPolicy {
     });
   }
 
+  /** Explicit rule authorization for a Skill, independent of generic session grants. */
+  skillCommandPolicyVersion(skillId: string): string | undefined {
+    const policy = this.load(true);
+    if (policy.invalid || policy.settings.allowManagedPermissionRulesOnly) return undefined;
+    const decision = evaluatePermissionDecision('activate_skill', policy.settings, policy.rules, { skill_name: skillId }, undefined, {
+      policyVersion: policy.policyVersion,
+    });
+    return decision.action === 'allow' && decision.source === 'rule' ? decision.policyVersion : undefined;
+  }
+
   /** Command grants may satisfy only a default ask under a live, unmanaged policy. */
   allowsCommandGrant(toolName: string, args?: Record<string, unknown>): boolean {
     const policy = this.load(true);

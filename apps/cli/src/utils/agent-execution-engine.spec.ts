@@ -426,6 +426,28 @@ describe('Skill scopes constrain shared ToolRuntime authorization', () => {
   expect(calls()).toBe(3);
   expect(approvals).toEqual([{ path: 'a' }, { path: 'b' }]);
  });
+ it('binds live Skill activation to command rules and reuses them on different arguments', async () => {
+  const { engine, events, calls } = fixture([
+   { kind: 'tools', calls: [{ id: 'skill', name: 'activate_skill', input: { skill_name: 'review' } }] },
+   { kind: 'tools', calls: [{ id: 'a', name: 'shell', input: { path: 'a' } }] },
+   { kind: 'tools', calls: [{ id: 'b', name: 'shell', input: { path: 'b' } }] },
+   { kind: 'complete', text: 'done' },
+  ]);
+  const ports = (engine as any).ports as AgentExecutionPorts<Message>;
+  ports.resolveTool = name => ({ name, host: 'local', validate: x => x });
+  ports.activatedSkill = name => name === 'activate_skill'
+   ? { id: 'review', source: 'project', revision: 'a'.repeat(64), allowedTools: ['shell'] } : undefined;
+  ports.authorization = {
+   evaluate: async context => context.toolName === 'activate_skill' ? 'allow' : 'ask',
+   policyVersion: async () => 'v1',
+   skillCommandPolicyVersion: async id => id === 'review' ? 'v1' : undefined,
+   canReuseCommandGrant: async () => true,
+   approve: async () => { throw new Error('unexpected approval'); },
+  };
+  await engine.run('session', 'auto-command');
+  expect(calls()).toBe(3);
+  expect((await events.snapshot('auto-command')).skillCommandPolicyVersions?.review).toBe('v1');
+ });
  it('never elevates host permission even when an activated skill lists a tool', async () => {
   const { engine, calls } = fixture([
    { kind: 'tools', calls: [{ id: 'denied', name: 'shell', input: {} }] },

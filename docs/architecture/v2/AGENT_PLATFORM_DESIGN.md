@@ -301,3 +301,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.15 B05/B06：Gateway 自动 command Allow（待 CI）
 
 对照 SkillTool.ts 的 command union 与 permissions.ts 的 deny/ask/safety 顺序：新建 Run 在全部选中 Skill 获得 Host 明确规则授权（不是只读/bypass/session grant）时，服务端冻结授权策略版本与 Skill binding；allowed-tools 进入 command union 而非工具范围交集，调用者 toolNames 仍是硬边界。RunRunner 在模型投影前校验，Worker 对默认 ask 自动授权并审计 command 来源，同一 Run 不同参数可匹配已授权的整工具规则。旧 Run/未获明确 Host allow 的选择仍按原有限制；撤销、托管限制、强制 ask/deny 不得继承。Gateway 目前只接受精确工具名，尚未完成参数规则、交互审批激活授权与 CLI 自动授权的全量迁移，参考许可未确认，账本不变。
+
+### 11.16 B05/B06：CLI Core command Allow 与 Gateway 同源生命周期（待 CI）
+
+版本化真实 activate_skill 在执行前后均获两侧 Host 策略明确 allow 后，在 skill.activated 事件记录 commandPolicyVersion。Core 将该来源的工具声明用于 union 授权，而非模型工具交集；每次模型投影和实际调用重检原策略，撤销时拒绝继续。旧 transcript-only 恢复不提升权限；同 Run 恢复已记录授权受原策略约束。复用现有 CLI 本地编辑 command eligibility，保留强制 Ask/Deny/安全门。未扩展 shell/MCP 或参数化规则，也未将仅交互批准的 Skill 激活提升为自动授权，账本不变。

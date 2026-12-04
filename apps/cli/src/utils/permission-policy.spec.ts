@@ -93,6 +93,20 @@ describe('CLI permission policy', () => {
     expect(reader.evaluate('bash', { command: 'pwd' })).toBe('deny');
   });
 
+  it('only grants Skill command authority from explicit live activation rules', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(workspace, '.ocean'));
+    const file = path.join(workspace, '.ocean', 'settings.json');
+    const policy = new PermissionPolicy(workspace, home);
+    expect(policy.skillCommandPolicyVersion('review')).toBeUndefined();
+    await writeFile(file, JSON.stringify({ mode: 'default', allow: ['Skill(review)'] }));
+    const version = policy.skillCommandPolicyVersion('review');
+    expect(version).toBe(policy.getPolicyVersion());
+    expect(policy.skillCommandPolicyVersion('other')).toBeUndefined();
+    await writeFile(file, JSON.stringify({ mode: 'bypassPermissions', allow: ['Skill(review)'], ask: ['Skill(review)'] }));
+    expect(policy.skillCommandPolicyVersion('review')).toBeUndefined();
+  });
+
   it('applies exact session grants after deny checks and scopes them to one session', async () => {
     const { workspace, home } = await createRoots();
     await mkdir(path.join(workspace, '.ocean'));

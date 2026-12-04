@@ -22,7 +22,7 @@ export type RuntimeEvent = (
   | { type: 'tool.settled'; runId: string; at: string; invocationId: string; outcome: 'succeeded' | 'failed' | 'unknown'; result?: unknown }
   | { type: 'tool.reconciled'; runId: string; at: string; invocationId: string; outcome: 'succeeded' | 'failed'; result?: unknown }
   | { type: 'run.completion_verified'; runId: string; at: string; checks: readonly string[] }
-  | { type: 'skill.activated'; runId: string; at: string; skillId: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; skillRevision?: string; requiresApproval?: readonly string[] }
+  | { type: 'skill.activated'; runId: string; at: string; skillId: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; skillRevision?: string; requiresApproval?: readonly string[]; commandPolicyVersion?: string }
   | { type: 'tool.rejected'; runId: string; at: string; invocationId: string; toolName: string; reason: 'policy' | 'approval' | 'input'; transcriptRecorded?: true }
 ) & { schemaVersion?: 1 };
 export interface ToolInvocation {
@@ -56,6 +56,8 @@ export interface RuntimeSnapshot {
   skillToolConstraints: Readonly<Record<string, readonly string[] | null>>;
   /** Additional approval scopes; absence preserves historical event compatibility. */
   skillApprovalTools?: Readonly<Record<string, readonly string[]>>;
+  /** Explicit Host activation authorization; absent for historical activations. */
+  skillCommandPolicyVersions?: Readonly<Record<string, string>>;
 }
 export interface RuntimeEventStore {
   append(runId: string, expectedRevision: number, events: readonly RuntimeEvent[]): Promise<number>;
@@ -99,6 +101,7 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
   const skillToolConstraints: Record<string, readonly string[] | null> = Object.create(null);
   const skillRevisions = new Map<string, string>();
   const skillSources = new Map<string, string>();
+  const skillCommandPolicyVersions: Record<string, string> = Object.create(null);
   const skillApprovalTools: Record<string, readonly string[]> = Object.create(null);
   for (const event of events) {
     if (event.runId !== runId) throw new Error('Runtime event belongs to another run');
@@ -178,6 +181,12 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
       const allowed = event.allowedTools === undefined ? null : [...new Set(event.allowedTools)];
       const approval = event.requiresApproval === undefined ? undefined : [...new Set(event.requiresApproval)];
       const priorRevision = skillRevisions.get(event.skillId);
+      const priorCommand = skillCommandPolicyVersions[event.skillId];
+      if (event.commandPolicyVersion !== undefined && (!event.skillRevision || typeof event.commandPolicyVersion !== 'string' || !event.commandPolicyVersion || event.commandPolicyVersion.length > 256))
+        throw new Error('Invalid Skill command authorization');
+      if (priorCommand !== undefined && event.commandPolicyVersion !== priorCommand)
+        throw new Error('Skill command authorization cannot change within a Run');
+      if (event.commandPolicyVersion !== undefined) skillCommandPolicyVersions[event.skillId] = event.commandPolicyVersion;
       if (event.skillRevision !== undefined && !/^[a-f0-9]{64}$/.test(event.skillRevision))
         throw new Error('Invalid Skill revision');
       if (priorRevision !== undefined && event.skillRevision !== priorRevision)
@@ -220,7 +229,8 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
     ...(modelTurnLimit === undefined ? {} : { modelTurnLimit }),
     ...(canRetryCancellation() ? { retryableAfterReconciliation: true as const } : {}),
     activeSkills: [...activeSkills], skillToolConstraints,
-    ...(Object.keys(skillApprovalTools).length ? { skillApprovalTools } : {}) };
+    ...(Object.keys(skillApprovalTools).length ? { skillApprovalTools } : {}),
+    ...(Object.keys(skillCommandPolicyVersions).length ? { skillCommandPolicyVersions } : {}) };
 }
 
 /** Count accepted inline model decisions from validated Runtime history. A

@@ -88,6 +88,9 @@ export async function toAgentToolSet(
         requiresApproval: (input: any) => (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) || permissionPolicy.requiresApproval(name, input, {
           alwaysAskInBypass: name === 'powershell',
         }),
+        ...(name === 'activate_skill' ? {
+          skillCommandPolicyVersion: (skillId: string) => permissionPolicy.skillCommandPolicyVersion(skillId),
+        } : {}),
         // Local edits only; never extend to shell, MCP or checkpoint.
         ...(['file_write', 'file_edit', 'file_patch'].includes(name) ? {
           commandGrantEligible: (input: any) => permissionPolicy.allowsCommandGrant(name, input),
