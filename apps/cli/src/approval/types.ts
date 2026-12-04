@@ -26,6 +26,8 @@ export interface ApprovalRequest {
   workspace: string;
   /** Policy fingerprint captured when the request was created. */
   policyVersion: string;
+  /** Scoped approval must not create or reuse a generic Session grant. */
+  skillApprovalContext?: string;
   signal?: AbortSignal;
   /** Deadline in ms from request creation; defaults to a sane per-mode value. */
   timeoutMs?: number;

@@ -631,6 +631,7 @@ async function runSingleQuery(
             sessionId,
             workspace: options.workspace,
             policyVersion: approvalPolicy.getPolicyVersion(),
+            skillApprovalContext: context.skillApprovalContext,
             signal,
           });
           if (decision.kind === 'rejected' && decision.interrupt) {
@@ -923,6 +924,7 @@ async function runReadlineRepl(options: ReplOptions) {
                 sessionId: activeSession.session.id,
                 workspace: options.workspace,
                 policyVersion: approvalPolicy.getPolicyVersion(),
+                skillApprovalContext: context.skillApprovalContext,
               });
               if (decision.persistUpdates) await decision.persistUpdates();
               return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;

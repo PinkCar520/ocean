@@ -384,6 +384,25 @@ describe('Skill scopes constrain shared ToolRuntime authorization', () => {
   expect((await events.snapshot('restored-skill')).skillToolConstraints['read-only'])
    .toEqual(['file_read']);
  });
+ it('passes a distinct revision-scoped authorization context to the approval Host', async () => {
+  const contexts: string[] = [];
+  for (const revision of ['a'.repeat(64), 'b'.repeat(64)]) {
+   const { engine } = fixture([
+    { kind: 'tools', calls: [{ id: 'approved', name: 'shell', input: {} }] },
+    { kind: 'complete', text: 'done' },
+   ]);
+   const ports = (engine as any).ports as AgentExecutionPorts<Message>;
+   ports.restoreSkills = async () => [{ id: 'review', source: 'project', revision, requiresApproval: ['shell'] }];
+   ports.authorization = { evaluate: async () => 'allow', approve: async context => {
+    contexts.push(context.skillApprovalContext ?? '');
+    return true;
+   } };
+   await engine.run('session', 'scoped');
+  }
+  expect(contexts).toHaveLength(2);
+  expect(contexts[0]).toMatch(/^[a-f0-9]{64}$/);
+  expect(contexts[0]).not.toBe(contexts[1]);
+ });
  it('never elevates host permission even when an activated skill lists a tool', async () => {
   const { engine, calls } = fixture([
    { kind: 'tools', calls: [{ id: 'denied', name: 'shell', input: {} }] },

@@ -285,3 +285,7 @@ Core 从激活事件重放 Skill 追加审批名单，CLI 发现目录提供声�
 ### 11.11 B05：Session 授权上下文（待 CI）
 
 参考 `restored-src/src/hooks/toolPermission/PermissionContext.ts:139–147,291–317` 及 `PermissionUpdate.ts:208–215` 对临时授权与持久化授权分离。复用 Ocean Core 的 SessionPermissionGrants，以精确参数、Session、当前策略指纹约束临时授权；CLI Native Ink 审批在提交前验证请求所属会话和策略，过期请求不写入 grant；生产 Ink Core authorization 使用相同会话 grant。新增外部策略变更、回滚不恢复已失效 grant、切换 Session、取消等回归。未开放参考实现的任意 session/command 规则注入；Skill revision 专属授权和 Gateway 一致性尚未验收，能力账本不变。
+
+### 11.12 B05/B06：Skill 审批动态上下文（待 CI）
+
+对照参考 SkillTool.ts:768–806 的 command 来源动态上下文及 PermissionContext.ts 的临时/持久授权区分，Core 从 durable skill.activated 事件构造包含身份、来源、revision、权限声明的 Run 作用域指纹，并传递真实 CLI 审批回调。CLI Native 与远程审批对 Skill 上下文保守采用单次审批；禁止将其写入通用 Session grant 或复用旧通用 grant，远程记录绑定独立指纹。新增 Core 执行和两个审批 Host 的回归。参考实现的自动 allow 注入尚未迁移，Ocean 继续保持 deny 与显式 ask 优先、Skill 不自行授予权限；Gateway Worker 已有独立绑定，仍需统一语义和验收。账本不变。

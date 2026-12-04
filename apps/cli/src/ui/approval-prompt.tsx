@@ -28,6 +28,7 @@ function summarizeArgs(args: Record<string, unknown>): string {
 
 export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
   const [selected, setSelected] = useState(0);
+  const options = pending.request.skillApprovalContext ? OPTIONS.filter(option => option.decision.scope !== 'session') : OPTIONS;
 
   // Reset selection when the pending request changes.
   useEffect(() => {
@@ -36,15 +37,15 @@ export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
 
   useInput((input, key) => {
     if (key.upArrow) {
-      setSelected((s) => (s - 1 + OPTIONS.length) % OPTIONS.length);
+      setSelected((s) => (s - 1 + options.length) % options.length);
       return;
     }
     if (key.downArrow) {
-      setSelected((s) => (s + 1) % OPTIONS.length);
+      setSelected((s) => (s + 1) % options.length);
       return;
     }
     if (key.return) {
-      onDecide(pending.id, OPTIONS[selected].decision);
+      onDecide(pending.id, (options[selected] ?? options[0]).decision);
       return;
     }
     if (key.escape) {
@@ -53,8 +54,8 @@ export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
     }
     // Number keys 1/2/3 for quick selection.
     const num = parseInt(input, 10);
-    if (num >= 1 && num <= OPTIONS.length) {
-      onDecide(pending.id, OPTIONS[num - 1].decision);
+    if (num >= 1 && num <= options.length) {
+      onDecide(pending.id, options[num - 1].decision);
     }
   });
 
@@ -80,7 +81,7 @@ export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
       <Box marginTop={1}>
         <Text dimColor>{cliHints.approval}</Text>
       </Box>
-      {OPTIONS.map((option, index) => (
+      {options.map((option, index) => (
         <Box key={option.label} paddingLeft={1}>
           <Text color={index === selected ? cliColors.accent : undefined} dimColor={index !== selected} bold={index === selected}>
             {index === selected ? cliSymbols.selection : ' '} [{index + 1}] {option.label}

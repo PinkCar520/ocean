@@ -205,6 +205,7 @@ export function InkApp(props: InkAppProps) {
               args: context.input as Record<string, unknown>,
               sessionId, workspace: props.workspace,
               policyVersion: props.getPolicyVersion(),
+              skillApprovalContext: context.skillApprovalContext,
               signal: abortController.signal,
             });
             if (decision.persistUpdates) await decision.persistUpdates();

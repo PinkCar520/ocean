@@ -45,6 +45,15 @@ describe('InkApprovalCoordinator', () => {
     expect(grant).toHaveBeenCalledWith('file_write', { path: 'a.txt', content: 'x' }, expect.objectContaining({ sessionId: 's1', policyVersion: 'v1' }));
   });
 
+  it('does not turn a scoped Skill approval into a generic session grant', async () => {
+    const grant = vi.fn();
+    const coord = new InkApprovalCoordinator({ grantSession: grant });
+    const pending = coord.request(makeRequest({ skillApprovalContext: 'a'.repeat(64) }));
+    coord.decide('call-1', { kind: 'approved', scope: 'session' });
+    expect(await pending).toMatchObject({ kind: 'approved', scope: 'once' });
+    expect(grant).not.toHaveBeenCalled();
+  });
+
   it('resolves with rejected on Deny', async () => {
     const coord = new InkApprovalCoordinator();
     const p = coord.request(makeRequest());

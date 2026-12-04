@@ -471,6 +471,15 @@ export class AgentExecutionEngine<Message> {
     const driver = new AgentExecutionDriver();
     const runtime = new AgentRuntime(ports.events, ports.host);
     const baseAuthorization = ports.authorization;
+    const skillApprovalContext = async (): Promise<string | undefined> => {
+      const activations = (await ports.events.read(runId)).filter(event => event.type === 'skill.activated');
+      if (!activations.length) return undefined;
+      // Include identity, source, revision and policy from durable activation events.
+      return createHash('sha256').update(JSON.stringify([runId, activations.map(event => [
+        event.skillId, event.source, event.skillRevision ?? null,
+        event.allowedTools ?? null, event.requiresApproval ?? null,
+      ])])).digest('hex');
+    };
     const tools = new ToolRuntime(ports.events, ports.host, {
       evaluate: async context => {
         const snapshot = await runtime.snapshot(runId);
@@ -481,11 +490,11 @@ export class AgentExecutionEngine<Message> {
           ? 'ask' : 'allow';
       },
       approve: baseAuthorization.approve
-        ? context => baseAuthorization.approve!(context) : undefined,
+        ? async context => baseAuthorization.approve!({ ...context, skillApprovalContext: await skillApprovalContext() }) : undefined,
       policyVersion: async () => {
         const host = await baseAuthorization.policyVersion?.();
         const snapshot = await runtime.snapshot(runId);
-        return JSON.stringify({ host, skills: snapshot.skillToolConstraints, skillApprovals: snapshot.skillApprovalTools ?? {} });
+        return JSON.stringify({ host, skills: snapshot.skillToolConstraints, skillApprovals: snapshot.skillApprovalTools ?? {}, skillContext: await skillApprovalContext() });
       },
     });
     if (resume) {

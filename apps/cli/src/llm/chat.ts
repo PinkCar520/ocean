@@ -82,9 +82,9 @@ export function normalizeApprovalHandler(handler: AnyApprovalHandler): ApprovalH
     if (isNewForm) {
       result = await handler(request);
     } else {
-      const hasContext = request.toolCallId !== undefined || request.signal !== undefined;
+      const hasContext = request.toolCallId !== undefined || request.signal !== undefined || request.skillApprovalContext !== undefined;
       result = hasContext
-        ? await handler(request.toolName, request.args, { toolCallId: request.toolCallId, signal: request.signal })
+        ? await handler(request.toolName, request.args, { toolCallId: request.toolCallId, signal: request.signal, ...(request.skillApprovalContext ? { skillApprovalContext: request.skillApprovalContext } : {}) })
         : await handler(request.toolName, request.args);
     }
     if (typeof result === 'string') return stringDecisionToApproval(result as 'approved' | 'rejected' | 'expired' | 'cancelled');

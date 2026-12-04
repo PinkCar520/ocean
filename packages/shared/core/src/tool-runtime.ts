@@ -11,6 +11,8 @@ export interface ToolPolicyContext {
   invocationId: string;
   toolName: string;
   input: unknown;
+  /** Runtime-derived Skill authorization context; never provided by model input. */
+  skillApprovalContext?: string;
 }
 export interface ToolAuthorization {
   /** Explicit allow only. No implicit approval or skill-provided privilege elevation. */
