@@ -86,10 +86,17 @@ export class RunService {
       request.space.id,
     );
 
-    return this.prisma.$transaction(tx => this.createInTransaction(tx, userId, request, spaceRef));
+    const snapshot = await this.prisma.$transaction(tx => this.createInTransaction(tx, userId, request, spaceRef));
+    this.recordCommittedRun(snapshot);
+    return snapshot;
   }
 
-  /** The caller has resolved Space access and owns the enclosing transaction. */
+  /** Count only newly created Runs, after storage and its Outbox commit. */
+  recordCommittedRun(snapshot: RunSnapshot): void {
+    this.metrics.inc('run.created', { spaceId: snapshot.run.space.id });
+  }
+
+  /** Caller owns the transaction and records the metric only after commit. */
   async createInTransaction(
     transaction: Prisma.TransactionClient,
     userId: string,
@@ -126,8 +133,6 @@ export class RunService {
         occurredAt: new Date(event.occurredAt),
       },
     });
-    this.metrics.inc('run.created', { spaceId: run.spaceId });
-    this.metrics.inc('run.created', { spaceId: run.spaceId });
     await this.outbox.enqueueRunRequested(
       transaction,
       {

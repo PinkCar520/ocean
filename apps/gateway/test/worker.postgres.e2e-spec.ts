@@ -78,6 +78,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  let runRunner: RunRunner;
  let runService: RunService;
  let schedules: RunScheduleService;
+ let metrics: MetricsService;
  let providerContract: Awaited<ReturnType<typeof startProviderContract>>;
  const providerModelId = 'ocean-provider-contract';
  let registry: ToolRegistry;
@@ -103,7 +104,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   oauth = new MCPOAuthService({ root: resolve(policyHome, 'oauth'), key: randomBytes(32).toString('base64'), servers: {
    fixture: { serverUrl: oauthBase + '/mcp', authorizationUrl: oauthBase + '/authorize', tokenUrl: oauthBase + '/token', clientId: 'ocean', redirectUri: 'http://127.0.0.1:4321/api/mcp-oauth/callback' },
   } });
-  const metrics = new MetricsService();
+  metrics = new MetricsService();
   const outbox = new OutboxService(db);
   mkdirSync(resolve(policyHome, 'workspace'), { recursive: true });
   registry = new ToolRegistry(undefined, undefined, undefined, new GatewayCheckpointService(db, { [spaceId]: resolve(policyHome, 'workspace') }));
@@ -263,7 +264,10 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const response = await request(app.getHttpServer()).post('/api/run-schedules').auth(auth(), { type: 'bearer' })
    .send({ spaceId, cron: '* * * * *', recurring: false, prompt: 'scheduled worker fixture' }).expect(201);
   const due = new Date(response.body.nextRunAt);
+  const createdCount = () => metrics.snapshot().find(p => p.key === 'run.created' && p.labels.spaceId === spaceId)?.value ?? 0;
+  const before = createdCount();
   await Promise.all([schedules.dispatchDue(due), schedules.dispatchDue(due)]);
+  expect(createdCount() - before).toBe(1);
   const schedule = await db.runSchedule.findUniqueOrThrow({ where: { id: response.body.id } });
   expect(schedule).toMatchObject({ active: false, nextRunAt: null });
   expect(typeof schedule.lastRunId).toBe('string');

@@ -183,6 +183,7 @@ describe('RunService', () => {
       .fn()
       .mockResolvedValue({ id: 'work', type: 'work' }),
   };
+  const metrics = { inc: jest.fn() };
   const service = new RunService(
     prisma as never,
     outbox as never,
@@ -193,7 +194,7 @@ describe('RunService', () => {
         .mockResolvedValue({ id: 'art_1', runId: 'run_1', name: 'out.txt' }),
       load: jest.fn(),
     } as never,
-    { inc: jest.fn() } as never,
+    metrics as never,
   );
 
   beforeEach(() => {
@@ -247,6 +248,18 @@ describe('RunService', () => {
       data: expect.objectContaining({ status: 'succeeded', output: response }),
     }));
     expect(outbox.enqueueRunRequested).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts a committed Run once, never its idempotent reread or rolled-back enqueue', async () => {
+    metrics.inc.mockClear();
+    const payload = { space: { id: 'space_1', type: 'work' as const }, input: 'Metric fixture', idempotencyKey: 'run-count-fixture' };
+    const first = await service.create('user_1', payload);
+    const duplicate = await service.create('user_1', payload);
+    expect(duplicate.run.id).toBe(first.run.id);
+    expect(metrics.inc.mock.calls).toEqual([['run.created', { spaceId: 'work' }]]);
+    outbox.enqueueRunRequested.mockRejectedValueOnce(new Error('outbox transaction failed'));
+    await expect(service.create('user_1', { ...payload, idempotencyKey: 'run-count-abort' })).rejects.toThrow('outbox transaction failed');
+    expect(metrics.inc).toHaveBeenCalledTimes(1);
   });
 
   it('persists a queued run and its first validated event', async () => {

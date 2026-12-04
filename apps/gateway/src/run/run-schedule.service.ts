@@ -93,6 +93,9 @@ export class RunScheduleService {
           lastRunId: snapshot.run.id,
         },
       });
+      return snapshot;
+    }).then(snapshot => {
+      if (snapshot) this.runs.recordCommittedRun(snapshot);
     })));
     const failure = results.find((entry) => entry.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
