@@ -835,6 +835,37 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 12000);
 
+ it('renews Worker delivery ownership for one lease interval using the database clock', async () => {
+  const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: 'Renewal lease fixture', metadata: { toolNames: [] } }).expect(201);
+  const runId = response.body.run.id;
+  const outbox = new OutboxService(db);
+  const duration = 30_000;
+  try {
+   const first = (await outbox.claimRunRequests('heartbeat-original', 100, duration))
+    .find(job => job.payload.runId === runId);
+   if (!first) throw new Error('Missing fixture lease');
+   expect(await outbox.renewLease(first.id, 'heartbeat-original', duration, first.attempts)).toBe(true);
+   const [age] = await db.$queryRaw<Array<{ ms: number }>>`
+    SELECT (extract(epoch FROM (clock_timestamp() - "lockedAt")) * 1000)::float8 AS ms
+    FROM outbox_events WHERE id = ${first.id}
+   `;
+   expect(age.ms).toBeGreaterThanOrEqual(-250);
+   expect(age.ms).toBeLessThan(3000);
+   await db.$executeRaw`UPDATE outbox_events SET "lockedAt" = NOW() - INTERVAL '31 seconds' WHERE id = ${first.id}`;
+   expect(await outbox.renewLease(first.id, 'heartbeat-original', duration, first.attempts)).toBe(false);
+   const second = (await outbox.claimRunRequests('heartbeat-contender', 100, duration))
+    .find(job => job.id === first.id);
+   expect(second?.attempts).toBe(first.attempts + 1);
+   expect(await outbox.renewLease(first.id, 'heartbeat-contender', duration, first.attempts)).toBe(false);
+   expect(await outbox.renewLease(first.id, 'heartbeat-contender', duration, first.attempts + 1)).toBe(true);
+   expect(await outbox.renewLease(first.id, 'heartbeat-original', duration, first.attempts)).toBe(false);
+  } finally {
+   await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
+   await db.agentRun.delete({ where: { id: runId } });
+  }
+ }, 12000);
+
  it('does not repeat a tool side effect when its persisted delivery is duplicated', async () => {
   const echo = registry.get('echo')!;
   let executions = 0;

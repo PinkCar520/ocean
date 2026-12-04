@@ -132,9 +132,9 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
     const heartbeat = setInterval(
       () =>
         void this.outbox
-          .renewLease(job.id, this.workerId, leaseMs)
+          .renewLease(job.id, this.workerId, leaseMs, job.attempts)
           .catch(() => undefined),
-      Math.max(1_000, Math.floor(leaseMs / 3)),
+      Math.max(100, Math.floor(leaseMs / 3)),
     );
 
     try {

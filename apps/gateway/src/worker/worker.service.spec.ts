@@ -129,6 +129,28 @@ describe('WorkerService', () => {
     expect(runner.execute).toHaveBeenCalledTimes(1);
   });
 
+  it('renews the exact attempt before even the shortest supported lease expires', async () => {
+    const old = process.env.WORKER_LEASE_MS;
+    process.env.WORKER_LEASE_MS = '1000';
+    jest.useFakeTimers();
+    let done!: (value: unknown) => void;
+    const held = new Promise<unknown>(resolve => { done = resolve; });
+    const { worker, outbox } = createWorker({ executeResult: held });
+    try {
+      worker.start();
+      await jest.advanceTimersByTimeAsync(500);
+      expect(outbox.renewLease).toHaveBeenCalledTimes(1);
+      expect(outbox.renewLease).toHaveBeenCalledWith(job.id, expect.any(String), 1000, job.attempts);
+    } finally {
+      worker.stop();
+      done({ jobId: job.id, runId: job.payload.runId, status: 'succeeded' });
+      await jest.advanceTimersByTimeAsync(0);
+      jest.useRealTimers();
+      if (old === undefined) delete process.env.WORKER_LEASE_MS;
+      else process.env.WORKER_LEASE_MS = old;
+    }
+  });
+
   it('claims, executes and acknowledges a run job', async () => {
     const { worker, outbox, runner } = createWorker();
 

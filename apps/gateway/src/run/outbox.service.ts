@@ -113,21 +113,16 @@ export class OutboxService {
     return result.count === 1;
   }
 
-  /**
-   * 心跳续期：长任务执行期间定期刷新租约，避免被其他 Worker 当作失联回收。
-   * 仅在消息仍归本 Worker 持有（status=pending 且 lockedBy=workerId）时生效。
-   */
-  async renewLease(
-    id: string,
-    workerId: string,
-    leaseMs: number,
-  ): Promise<boolean> {
+  /** Refresh the heartbeat timestamp using the same DB clock as the lease
+   * reader. The age predicate adds the lease interval exactly once. */
+  async renewLease(id: string, workerId: string, leaseMs: number, attempt: number): Promise<boolean> {
     const safeLeaseMs = Math.max(1_000, leaseMs);
-    const result = await this.prisma.outboxEvent.updateMany({
-      where: { id, status: 'pending', lockedBy: workerId },
-      data: { lockedAt: new Date(Date.now() + safeLeaseMs) },
-    });
-    return result.count === 1;
+    const updated = await this.prisma.$executeRaw(Prisma.sql`
+      UPDATE outbox_events SET "lockedAt" = clock_timestamp()
+      WHERE id = ${id} AND status = 'pending' AND "lockedBy" = ${workerId} AND attempts = ${attempt}
+        AND "lockedAt" > clock_timestamp() - (${safeLeaseMs} * INTERVAL '1 millisecond')
+    `);
+    return updated === 1;
   }
 
   async markFailed(
