@@ -114,6 +114,17 @@ describe('CLI file_read tool', () => {
     } finally { policy.clearSessionUpdates(); }
   });
 
+  it('binds Bash cwd to a validated invocation root, not an arbitrary outside directory', async () => {
+    const workspace = await realpath(await createWorkspace());
+    const external = path.join(path.dirname(workspace), 'external');
+    await mkdir(external);
+    const denied = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'shell-root-denied' });
+    const allowed = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'shell-root-allowed', commandAdditionalDirectories: [external] });
+    const input = { command: 'echo ocean-root-fixture', cwd: external };
+    await expect(denied.bash.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
+    await expect(allowed.bash.execute(input, {})).resolves.toMatchObject({ data: { stdout: expect.stringContaining('ocean-root-fixture') } });
+  });
+
   it('checks current session plan backing file rules through the native tool adapter', async () => {
     const workspace = await realpath(await createWorkspace());
     const store = new SessionStore(path.join(workspace, 'session-store'));
