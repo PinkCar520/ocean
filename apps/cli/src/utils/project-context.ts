@@ -31,6 +31,11 @@ function memoryRoot(workspace: string, home: string): string {
   return join(realpathSync(home), '.ocean', 'memory', scope);
 }
 
+/** Exact Host-owned file identity used by both the memory store and policy. */
+export function projectMemoryFilePath(workspace: string, home = homedir()): string {
+  return join(memoryRoot(workspace, home), 'notes.json');
+}
+
 /** Bind the structured memory tool to the one project-scoped notes file.
  * Reject symlinked parent directories and file targets before internal access.
  */
