@@ -547,31 +547,57 @@ export type FilesystemToolPermissionResult = {
   suggestions?: readonly FilesystemPermissionSuggestion[];
 };
 
-/** Session-only advisory update. Ocean does not auto-expand working roots
- * or persist broader grants as a side effect of approving a single file.
+/** Reference PermissionUpdate suggestion shape. These are proposals, never
+ * an applied grant. The approval Host must validate and apply an explicit
+ * user choice before changing session state.
  */
-export type FilesystemPermissionSuggestion = {
-  type: 'setMode';
-  mode: 'acceptEdits';
-  destination: 'session';
-};
+export type FilesystemPermissionSuggestion =
+  | { type: 'setMode'; mode: 'acceptEdits'; destination: 'session' }
+  | { type: 'addRules'; rules: readonly { toolName: 'Read'; ruleContent: string }[]; behavior: 'allow'; destination: 'session' }
+  | { type: 'addDirectories'; directories: readonly string[]; destination: 'session' };
+
+export function createReadRuleSuggestion(dirPath: string): FilesystemPermissionSuggestion | undefined {
+  if (!path.isAbsolute(dirPath) || dirPath === path.parse(dirPath).root ||
+      hasSuspiciousWindowsPathPattern(dirPath)) return undefined;
+  let pathForPattern = path.normalize(dirPath).split(sep).join('/');
+  if (process.platform === 'win32' && /^[a-z]:\//i.test(pathForPattern)) {
+    pathForPattern = '/' + pathForPattern[0].toLowerCase() + pathForPattern.slice(2);
+  }
+  if (!posix.isAbsolute(pathForPattern) || pathForPattern.startsWith('//')) return undefined;
+  // Escape literal gitignore metacharacters, not the appended recursive suffix.
+  pathForPattern = pathForPattern.replace(/[\\*?\[\]]/g, '\\$&');
+  return {
+    type: 'addRules',
+    rules: [{ toolName: 'Read', ruleContent: '/' + pathForPattern.replace(/\/+$/, '') + '/**' }],
+    behavior: 'allow', destination: 'session',
+  };
+}
 
 export function generateSuggestions(
   context: FilesystemToolPermissionContext,
   operation: 'read' | 'write' | 'create',
 ): FilesystemPermissionSuggestion[] {
-  if (operation === 'read' || context.mode !== 'default' ||
-      context.pathsToCheck.length < 2 ||
-      !pathInAllowedWorkingPath(context.pathsToCheck, [...allWorkingDirectories(context)])) return [];
-  const [original, ...resolved] = context.pathsToCheck;
-  if (resolved.some(candidate => candidate !== original) ||
-      !checkPathSafetyForAutoEdit(original, resolved, context).safe) return [];
+  if (context.pathsToCheck.length < 2 || context.pathsToCheck.some(candidate =>
+      !path.isAbsolute(candidate) || hasSuspiciousWindowsPathPattern(candidate))) return [];
   const decisions = context.pathsToCheck.map(context.evaluate);
   if (decisions.some(result => result.managedRulesOnly || result.action === 'deny' ||
       (result.action === 'ask' && result.source !== 'default'))) return [];
-  return decisions.some(result => result.action === 'ask')
-    ? [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }]
-    : [];
+  const [original, ...resolved] = context.pathsToCheck;
+  if (operation !== 'read' && !checkPathSafetyForAutoEdit(original, resolved, context).safe) return [];
+  const outside = !pathInAllowedWorkingPath(context.pathsToCheck, [...allWorkingDirectories(context)]);
+  const dirs = [...new Set(context.pathsToCheck.map(candidate => path.dirname(candidate)))];
+  const shouldSuggestAcceptEdits = context.mode === 'default' || context.mode === 'plan';
+  if (operation === 'read' && outside) {
+    return dirs.map(createReadRuleSuggestion).filter((suggestion): suggestion is FilesystemPermissionSuggestion => suggestion !== undefined);
+  }
+  const updates: FilesystemPermissionSuggestion[] = shouldSuggestAcceptEdits
+    ? [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] : [];
+  if (operation !== 'read' && outside) {
+    // Do not propose a filesystem root or network share as a session root.
+    if (dirs.some(dir => dir === path.parse(dir).root || hasSuspiciousWindowsPathPattern(dir))) return [];
+    updates.push({ type: 'addDirectories', directories: dirs, destination: 'session' });
+  }
+  return updates;
 }
 
 function checkFilesystemToolPermission(context: FilesystemToolPermissionContext, operation: 'read' | 'write'): FilesystemToolPermissionResult {
