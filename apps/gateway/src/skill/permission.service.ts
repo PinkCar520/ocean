@@ -1,4 +1,4 @@
-import { getManagedPermissionPaths, parsePermissionSettings, uniquePermissionRuleIds, evaluatePermissionDecision, permissionPolicyVersion, type PermissionDecision } from '@ocean/core';
+import { getManagedPermissionPaths, mergeManagedPermissionSettings, parsePermissionSettings, uniquePermissionRuleIds, evaluatePermissionDecision, permissionPolicyVersion, type PermissionDecision } from '@ocean/core';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -113,7 +113,7 @@ export class PermissionService {
       else if (managedSource.required) managedLayers.push({ settings: { rules: [{ action: 'deny', pattern: '*' }] }, sourceRoot: managedRoot });
     }
     if (managedSource.invalid) managedLayers.push({ settings: { rules: [{ action: 'deny', pattern: '*' }] }, sourceRoot: managedRoot });
-    const managed = Object.assign({}, ...managedLayers.map(layer => layer.settings)) as PermissionSettings;
+    const managed = mergeManagedPermissionSettings(managedLayers.map(layer => layer.settings));
     layers.push(...managedLayers);
 
     // Merge layers (later overrides earlier)

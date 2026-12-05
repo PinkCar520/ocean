@@ -1,6 +1,7 @@
 import { cliColors } from './design/tokens.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
 import { LifecycleHooks } from '../utils/lifecycle-hooks.js';
+import { ensureWorkspaceTrust, confirmWorkspaceTrust } from '../utils/permissions/workspaceTrust.js';
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { render, Box, Text, useInput, useApp, useStdin, measureElement, type DOMElement } from 'ink';
 import TextInput from 'ink-text-input';
@@ -75,6 +76,7 @@ export function InkApp(props: InkAppProps) {
   const permissionPolicy = useMemo(
     () => new PermissionPolicy(props.workspace, undefined, {
       mode: props.toolContext.getPermissionMode,
+      verifyWorkspaceTrust: props.toolContext.verifyWorkspaceTrust,
       additionalDirectories: props.toolContext.commandAdditionalDirectories,
       grants: defaultSessionPermissionGrants,
       sessionId: () => props.activeSession.session.id,
@@ -129,6 +131,8 @@ export function InkApp(props: InkAppProps) {
   const handleSubmit = useCallback(async (input: string) => {
     const trimmed = input.trim();
     if (!trimmed || isThinking) return;
+    try { props.toolContext.verifyWorkspaceTrust?.(); }
+    catch (error) { setError((error as Error).message); return; }
 
     setCommandOutput(null);
     setCommandType(null);
@@ -163,7 +167,7 @@ export function InkApp(props: InkAppProps) {
         const result = await runChatLoop(allMessages, {
           journal: { store: props.sessionStore, sessionId: props.activeSession.session.id, workspace: props.workspace },
           delegation: { workspace: props.workspace, permissions: { mode: props.toolContext.getPermissionMode } },
-          hooks: LifecycleHooks.load(props.workspace),
+          hooks: LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust),
           model,
           compaction: {
             previous: props.activeSession.session.compaction,
@@ -195,7 +199,7 @@ export function InkApp(props: InkAppProps) {
           );
         }
       } else {
-        const hooks = LifecycleHooks.load(props.workspace);
+        const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
         const sessionId = props.activeSession.session.id;
         const authorization = createCliToolAuthorization(
           permissionPolicy,
@@ -427,7 +431,7 @@ export function InkApp(props: InkAppProps) {
       }
       case 'permissions':
       case 'mode': {
-        const policy = new PermissionPolicy(props.workspace, undefined, { mode: props.toolContext.getPermissionMode });
+        const policy = new PermissionPolicy(props.workspace, undefined, { mode: props.toolContext.getPermissionMode, verifyWorkspaceTrust: props.toolContext.verifyWorkspaceTrust });
         const modes = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'] as const;
         if (!args) {
           setCommandOutput(`Permission mode: ${policy.getMode()}\nAvailable: ${modes.join(', ')}`);
@@ -567,7 +571,7 @@ export function InkApp(props: InkAppProps) {
       {skillsOpen && <SkillsPanel skills={props.skillAvailability?.catalog ?? props.skills}
         enabled={skill => props.skills.includes(skill)}
         onToggle={skill => {
-          try { props.skillAvailability?.toggle(skill); refreshSkills(n => n + 1); }
+          try { props.toolContext.verifyWorkspaceTrust?.(); props.skillAvailability?.toggle(skill); refreshSkills(n => n + 1); }
           catch (err) { setError(String(err)); }
         }} onClose={() => setSkillsOpen(false)} />}
       <Box display={skillsOpen || mcpOpen ? 'none' : 'flex'} flexDirection="column">
@@ -621,6 +625,8 @@ async function resolveDisplayName(apiKey: string | null): Promise<string | undef
  * Initialize and render the Ink app
  */
 export async function runInkApp(options: { userId: string; workspace: string; continueSession?: boolean; resume?: string; commandAdditionalDirectories?: readonly string[] }) {
+  // Direct native Host entry owns consent before any project initialization.
+  const verifyWorkspaceTrust = await ensureWorkspaceTrust(options.workspace, confirmWorkspaceTrust);
   const cliConfig: CliConfig = {
     defaultAiProvider: process.env.DEFAULT_AI_PROVIDER,
     deepseekApiKey: process.env.DEEPSEEK_API_KEY,
@@ -648,7 +654,7 @@ export async function runInkApp(options: { userId: string; workspace: string; co
   const skillAvailability = new SkillAvailability(discoverSkills(options.workspace), options.workspace);
   const skills = skillAvailability.enabled;
 
-  const mcpManager = new McpClientManager(cliConfig);
+  const mcpManager = new McpClientManager(cliConfig, verifyWorkspaceTrust);
   let mcpTools: Array<{ name: string; description: string }> = [];
   try {
     await mcpManager.loadConfig();
@@ -671,6 +677,7 @@ export async function runInkApp(options: { userId: string; workspace: string; co
   const modes = new Map<string, PermissionMode>();
   const toolContext: ToolContext = {
     cwd: options.workspace,
+    verifyWorkspaceTrust,
     userId: options.userId,
     sessionId: activeSession.session.id,
     getSessionId: () => activeSession.session.id,
@@ -687,6 +694,7 @@ export async function runInkApp(options: { userId: string; workspace: string; co
   // fingerprint used for drift detection.
   const approvalPolicy = new PermissionPolicy(options.workspace, undefined, {
     grants: defaultSessionPermissionGrants,
+    verifyWorkspaceTrust,
     mode: () => modes.get(activeSession.session.id),
     additionalDirectories: options.commandAdditionalDirectories,
     sessionId: () => activeSession.session.id,

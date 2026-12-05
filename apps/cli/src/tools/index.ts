@@ -18,6 +18,7 @@ import { createGitAgentTool } from './local/git-agent.js';
 import { createTaskPlanTool, type PlanStorage } from './task-plan.js';
 import { createPowerShellTool, resolvePowerShellCommandSegments, checkPowerShellSubcommandPolicy } from './powershell.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
+import { shouldUseSandbox } from '../utils/sandbox/shouldUseSandbox.js';
 import { NotebookSnapshots } from '../utils/notebook-snapshots.js';
 import { createNotebookEditTool } from './notebook-edit.js';
 import { createLspTool } from './lsp.js';
@@ -32,6 +33,7 @@ import { loadAgentMemoryPrompt, type AgentMemoryBinding } from '../subagents/age
 export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planStorage?: PlanStorage) {
   const readPolicy = new PermissionPolicy(context.cwd, undefined, {
     mode: context.getPermissionMode ?? context.permissionMode,
+    verifyWorkspaceTrust: context.verifyWorkspaceTrust,
     settings: context.commandPermissionSettings,
     sources: context.permissionSources,
     additionalDirectories: context.commandAdditionalDirectories,
@@ -86,6 +88,7 @@ export async function toAgentToolSet(
   const permissionPolicy = new PermissionPolicy(context.cwd, undefined, {
     grants: defaultSessionPermissionGrants,
     mode: context.getPermissionMode ?? context.permissionMode,
+    verifyWorkspaceTrust: context.verifyWorkspaceTrust,
     settings: context.commandPermissionSettings,
     sources: context.permissionSources,
     additionalDirectories: context.commandAdditionalDirectories,
@@ -339,6 +342,13 @@ export async function toAgentToolSet(
           },
         } : {}),
         beforeApproval: async (input: any) => {
+          if (name === 'bash') {
+            try {
+              const execution = await executionContext();
+              const cwd = await new SecurityEngine(execution.cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]).resolveWorkspacePath(input.cwd || '.');
+              shouldUseSandbox(input, permissionPolicy.getSandboxPolicy(cwd));
+            } catch (error) { return (error as Error).message; }
+          }
           if (name === 'activate_skill' && skillHasRules(input) && permissionPolicy.getMode() === 'dontAsk' && !permissionPolicy.skillCommandPolicyVersion(input.skill_name))
             return 'dontAsk mode blocks Skill activation without an explicit allow rule.';
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {

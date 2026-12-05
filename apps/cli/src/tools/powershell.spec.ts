@@ -355,6 +355,7 @@ describe('CLI PowerShell tool', () => {
       { operation: 'read', target: 'notes.txt' },
       { operation: 'write', target: 'export.csv' },
       { operation: 'write', target: 'source' },
+      { operation: 'read', target: 'source' },
       { operation: 'write', target: 'archive.zip' },
       { operation: 'write', target: 'download.txt' },
       { operation: 'read', target: 'acl.txt' },
@@ -392,6 +393,31 @@ describe('CLI PowerShell tool', () => {
     expect(classifyPowerShellPath('Microsoft.PowerShell.Core\\FileSystem::/private/file')).toEqual({ kind: 'review', candidate: '/private/file' });
     expect(classifyPowerShellPath('\\\\server\\share\\file')).toEqual({ kind: 'network' });
     expect(classifyPowerShellPath('FileSystem::\\\\server\\share\\file')).toEqual({ kind: 'review' });
+  });
+
+  it('enforces archive source Read and destination Write restrictions independently', async () => {
+    const literal = (text: string) => ({ kind: 'StringConstantExpressionAst', text, value: text, parameter: null, hasArgument: false });
+    const cwd = process.cwd();
+    const resolvePath = async (_op: 'read' | 'write', target: string) => target;
+    for (const [name, source, destination] of [
+      ['Compress-Archive', 'source.txt', 'archive.zip'],
+      ['Expand-Archive', 'archive.zip', 'extracted'],
+    ]) {
+      const command = name + ' ' + source + ' ' + destination;
+      const evidence: PowerShellAstEvidence = {
+        schema: 1, source: command, valid: true, simple: false, flat: true, errors: [], nodes: [], tokens: [],
+        commands: [{ name, text: command, invocationOperator: 'Unknown', redirections: [], elements: [literal(name), literal(source), literal(destination)] }],
+      };
+      expect(analyzePowerShellPaths(evidence).accesses).toEqual(expect.arrayContaining([
+        { operation: 'read', target: source }, { operation: 'write', target: destination },
+      ]));
+      for (const [op, denied] of [['read', source], ['write', destination]]) {
+        const result = await checkPowerShellPathEvidence(evidence, { cwd, workspace: cwd, resolvePath,
+          evaluatePath: (operation, target) => ({ action: operation === op && target.endsWith(denied) ? 'deny' : 'allow', source: 'rule' }),
+        });
+        expect(result.behavior).toBe('deny');
+      }
+    }
   });
 
   it('preserves configured deny candidates when native parsing fails', () => {
@@ -450,6 +476,18 @@ describe('CLI PowerShell tool', () => {
       action: target.endsWith('notes.txt') ? 'deny' as const : 'allow' as const, source: 'rule',
     });
     expect(await checkPowerShellSubcommandPolicy({ command }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
+    const denyArchiveSourceRead = (operation: 'read' | 'write', target: string) => ({
+      action: operation === 'read' && target.endsWith('notes.txt') ? 'deny' as const : 'allow' as const, source: 'rule',
+    });
+    const denyArchiveDestinationWrite = (operation: 'read' | 'write', target: string) => ({
+      action: operation === 'write' && target.endsWith('archive.zip') ? 'deny' as const : 'allow' as const, source: 'rule',
+    });
+    expect(await checkPowerShellSubcommandPolicy({ command: "Compress-Archive -LiteralPath 'notes.txt' -DestinationPath 'archive.zip'" }, tempRoot, allow, undefined, denyArchiveSourceRead)).toBe('deny');
+    expect(await checkPowerShellSubcommandPolicy({ command: "Compress-Archive -LiteralPath 'notes.txt' -DestinationPath 'archive.zip'" }, tempRoot, allow, undefined, denyArchiveDestinationWrite)).toBe('deny');
+    await writeFile(path.join(tempRoot, 'fixture.zip'), 'fixture');
+    expect(await checkPowerShellSubcommandPolicy({ command: "Expand-Archive -LiteralPath 'fixture.zip' -DestinationPath 'extracted'" }, tempRoot, allow, undefined, (operation, target) => ({
+      action: operation === 'read' && target.endsWith('fixture.zip') ? 'deny' : 'allow', source: 'rule',
+    }))).toBe('deny');
     const redirect = await parseNativePowerShell("Get-Location > notes.txt", executable, tempRoot);
     expect(redirect?.reference?.statements[0]?.redirections).toEqual(expect.any(Array));
     expect(redirect?.fileRedirections).toEqual(expect.arrayContaining([expect.objectContaining({ value: 'notes.txt' })]));

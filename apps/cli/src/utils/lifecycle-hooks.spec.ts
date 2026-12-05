@@ -72,3 +72,15 @@ it('cancels a pending prompt evaluation without accepting a late allow', async (
  controller.abort(new Error('cancelled'));
  await expect(pending).rejects.toThrow('cancelled');
 });
+
+it('rechecks workspace trust before an already loaded Hook can dispatch', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-hook-revoked-'));
+  try {
+    await mkdir(join(root, '.ocean'));
+    await writeFile(join(root, '.ocean', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'exit 2' }] }] } }), { mode: 0o600 });
+    let trusted = true;
+    const hooks = LifecycleHooks.load(root, root, () => { if (!trusted) throw new Error('Workspace trust revoked'); });
+    trusted = false;
+    await expect(hooks.run('Stop', {})).rejects.toThrow('revoked');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

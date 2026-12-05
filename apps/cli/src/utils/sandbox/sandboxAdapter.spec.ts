@@ -30,6 +30,27 @@ it('projects rooted deny/ask paths and protects Host settings', async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+it('does not turn the shell cwd into an unapproved writable root', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-cwd-')));
+  try {
+    const workspace = path.join(root, 'workspace'), home = path.join(root, 'home');
+    const nested = path.join(workspace, 'nested'), external = path.join(root, 'external');
+    const sibling = path.join(root, 'external-other');
+    await mkdir(nested, { recursive: true });
+    await mkdir(home);
+    await mkdir(external);
+    await mkdir(sibling);
+    await mkdir(path.join(home, '.ocean'));
+    await writeFile(path.join(home, '.ocean', 'settings.json'), JSON.stringify({ sandbox: { enabled: true } }));
+    const policy = new PermissionPolicy(workspace, home);
+    expect(policy.getSandboxPolicy(nested).config?.filesystem.allowWrite).toContain(nested);
+    expect(() => policy.getSandboxPolicy(external)).toThrow('approved working root');
+    const approved = new PermissionPolicy(workspace, home, { additionalDirectories: [external] });
+    expect(approved.getSandboxPolicy(external).config?.filesystem.allowWrite).toContain(external);
+    expect(() => approved.getSandboxPolicy(sibling)).toThrow('approved working root');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 it('does not let a lower settings layer disable an enabled sandbox', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-settings-'));
   try {
@@ -155,4 +176,117 @@ it('ports initialization memoization and runtime lifecycle without unsandboxed f
   await expect(manager.initialize()).rejects.toThrow('missing dependency');
   await manager.initialize();
   expect(runtime.initialize).toHaveBeenCalledTimes(2);
+});
+
+import { getSandboxPlatform, getSandboxUnavailableReason, shouldUseSandbox } from './shouldUseSandbox.js';
+import { getEnabledSandboxPlatforms } from './sandboxConfig.js';
+
+it('ports platform recognition and never falls back when sandbox is enabled', () => {
+  expect(getSandboxPlatform('darwin')).toEqual({ platform: 'macos' });
+  expect(getSandboxPlatform('win32')).toEqual({ platform: 'windows' });
+  expect(getSandboxPlatform('linux', () => 'Linux Microsoft WSL2')).toEqual({ platform: 'wsl', wslVersion: 2 });
+  expect(getSandboxPlatform('linux', () => '4.4 Microsoft')).toEqual({ platform: 'wsl', wslVersion: 1 });
+  expect(getSandboxPlatform('linux', () => 'Linux')).toEqual({ platform: 'linux' });
+  expect(getSandboxUnavailableReason({ platform: 'wsl', wslVersion: 1 })).toContain('WSL1');
+  const policy = { enabled: true, config: {} };
+  expect(shouldUseSandbox({ command: 'pwd' }, policy, { platform: 'linux' })).toBe(true);
+  expect(() => shouldUseSandbox({ command: 'pwd' }, policy, { platform: 'windows' })).toThrow('unavailable');
+  expect(() => shouldUseSandbox({ command: 'pwd' }, { ...policy, enabledPlatforms: [] }, { platform: 'linux' })).toThrow('enabledPlatforms');
+  expect(() => shouldUseSandbox({}, policy, { platform: 'linux' })).toThrow('command');
+  expect(() => shouldUseSandbox({ command: 'pwd' }, { enabled: true }, { platform: 'linux' })).toThrow('policy');
+  expect(shouldUseSandbox({ command: 'pwd' }, { enabled: false }, { platform: 'windows' })).toBe(false);
+});
+
+it('intersects platform settings across managed and workspace sources', () => {
+  const managed = { settings: { sandbox: { enabledPlatforms: ['macos'] } }, sourceRoot: '/workspace', source: 'managed' as const };
+  const project = { settings: { sandbox: { enabledPlatforms: ['macos', 'linux'] } }, sourceRoot: '/workspace', source: 'project' as const };
+  expect(getEnabledSandboxPlatforms([managed, project])).toEqual(['macos']);
+  expect(getEnabledSandboxPlatforms([project, managed])).toEqual(['macos']);
+  expect(getEnabledSandboxPlatforms([{ ...project, settings: { sandbox: { enabledPlatforms: [] } } }])).toEqual([]);
+  expect(() => getEnabledSandboxPlatforms([{ ...project, settings: { sandbox: { enabledPlatforms: ['bad'] } } }])).toThrow('Invalid');
+});
+
+it('refuses real shell execution when enabled platform policy excludes the host', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-platform-')));
+  try {
+    const config = convertToSandboxRuntimeConfig(root, root, path.join(root, '..', 'home-fixture'), [], [], []);
+    const marker = path.join(root, 'marker.txt');
+    const context = { cwd: root, userId: 'tester', sessionId: 'sandbox-platform',
+      getSandboxPolicy: () => ({ enabled: true, config, enabledPlatforms: [] }) };
+    expect((await createBashTool().execute({ command: 'echo unsafe > marker.txt' }, context)).error).toMatch(/sandbox/i);
+    expect((await createPowerShellTool().execute({ command: 'Set-Content marker.txt unsafe' }, context)).error).toMatch(/sandbox/i);
+    await expect(access(marker)).rejects.toThrow();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+import { detectWorktreeMainRepoPath } from './worktreeSandbox.js';
+import { execFileSync } from 'node:child_process';
+
+it('identifies a real Git linked worktree and protects its common metadata without granting the main repo', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-linked-worktree-')));
+  try {
+    const main = path.join(root, 'main'), checkout = path.join(root, 'checkout'), home = path.join(root, 'home');
+    await mkdir(main); await mkdir(path.join(home, '.ocean'), { recursive: true });
+    const git = (...args: string[]) => execFileSync('git', ['-C', main, ...args], { stdio: 'pipe' });
+    git('init'); git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'init');
+    git('worktree', 'add', '-b', 'test-linked', checkout);
+    const nested = path.join(checkout, 'nested'); await mkdir(nested);
+    const binding = detectWorktreeMainRepoPath(nested)!;
+    expect(binding).toMatchObject({ worktreeRoot: checkout, mainRepoRoot: main, commonDir: path.join(main, '.git') });
+    expect(detectWorktreeMainRepoPath(main)).toBeNull();
+    await writeFile(path.join(home, '.ocean', 'settings.json'), JSON.stringify({ sandbox: { enabled: true } }));
+    const config = new PermissionPolicy(checkout, home).getSandboxPolicy(nested).config!;
+    expect(config.filesystem.allowWrite).not.toContain(main);
+    expect(config.filesystem.denyWrite).toEqual(expect.arrayContaining([binding.gitDir, binding.commonDir, path.join(checkout, '.git')]));
+    const separatelyApproved = new PermissionPolicy(checkout, home, { additionalDirectories: [main] }).getSandboxPolicy(nested).config!;
+    expect(separatelyApproved.filesystem.allowWrite).toContain(main);
+    expect(separatelyApproved.filesystem.denyWrite).toContain(binding.commonDir);
+    // A different checkout cannot borrow this worktree's administrative binding.
+    const forged = path.join(root, 'forged'); await mkdir(forged);
+    await writeFile(path.join(forged, '.git'), 'gitdir: ' + binding.gitDir + '\n');
+    expect(() => detectWorktreeMainRepoPath(forged)).toThrow('binding');
+    expect(() => new PermissionPolicy(forged, home).getSandboxPolicy(forged)).toThrow('binding');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('rejects changed sandbox policy before starting an otherwise unsandboxed shell', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-drift-')));
+  try {
+    let calls = 0;
+    const context = { cwd: root, userId: 'tester', sessionId: 'drift',
+      getSandboxPolicy: () => ({ enabled: ++calls > 1 }) };
+    const result = await createBashTool().execute({ command: 'echo unsafe > marker.txt' }, context);
+    expect(result.error).toMatch(/sandbox policy changed/i);
+    await expect(access(path.join(root, 'marker.txt'))).rejects.toThrow();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+import { containsExcludedCommand } from './excludedCommands.js';
+
+it('matches reference exact, prefix, wildcard, compound and wrapper exclusion candidates', () => {
+  expect(containsExcludedCommand('docker ps', ['docker:*'])).toBe(true);
+  expect(containsExcludedCommand('docker ps', ['docker'])).toBe(false);
+  expect(containsExcludedCommand('docker ps', ['docker *'])).toBe(true);
+  expect(containsExcludedCommand('echo ok && docker ps', ['docker:*'])).toBe(true);
+  expect(containsExcludedCommand('timeout 30 FOO=bar docker ps', ['docker:*'])).toBe(true);
+  expect(containsExcludedCommand('PATH=/tmp docker ps', ['docker:*'])).toBe(false);
+  expect(containsExcludedCommand('echo "ok && docker ps"', ['docker:*'])).toBe(false);
+});
+
+it('reads exclusion settings and refuses the exception without running outside the sandbox', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-exclusion-')));
+  try {
+    const workspace = path.join(root, 'project'), home = path.join(root, 'home');
+    await mkdir(workspace); await mkdir(path.join(home, '.ocean'), { recursive: true });
+    await writeFile(path.join(home, '.ocean', 'settings.json'), JSON.stringify({ sandbox: { enabled: true, excludedCommands: ['echo:*'] } }));
+    const policy = new PermissionPolicy(workspace, home);
+    const sandbox = policy.getSandboxPolicy(workspace);
+    expect(sandbox.excludedCommands).toEqual(['echo:*']);
+    expect(() => shouldUseSandbox({ command: 'echo ok' }, sandbox, { platform: 'linux' })).toThrow('dedicated unsandboxed approval');
+    expect(shouldUseSandbox({ command: 'pwd' }, sandbox, { platform: 'linux' })).toBe(true);
+    expect(() => shouldUseSandbox({ command: 'pwd', dangerouslyDisableSandbox: true }, sandbox, { platform: 'linux' })).toThrow('dedicated unsandboxed approval');
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'excluded', getSandboxPolicy: (cwd: string) => policy.getSandboxPolicy(cwd) };
+    expect((await createBashTool().execute({ command: 'echo unsafe > marker.txt' }, context)).error).toMatch(/sandbox exception/i);
+    await expect(access(path.join(workspace, 'marker.txt'))).rejects.toThrow();
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

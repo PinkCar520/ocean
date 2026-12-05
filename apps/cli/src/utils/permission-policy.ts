@@ -8,6 +8,7 @@ import {
   evaluatePermissionDecision,
   parsePermissionSettings,
   getManagedPermissionPaths,
+  mergeManagedPermissionSettings,
   normalizeRules,
   uniquePermissionRuleIds,
   type PermissionAction,
@@ -22,8 +23,9 @@ import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
 import { checkPathSafetyForAutoEdit } from '@ocean/core';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
-import { convertToSandboxRuntimeConfig, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
+import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, getSandboxExcludedCommands, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory } from './permissions/sessionContext.js';
+import { getWorktreeSandboxProtectedPaths } from './sandbox/worktreeSandbox.js';
 
 const DEFAULT_SETTINGS: PermissionSettings = { mode: 'default' };
 
@@ -57,6 +59,7 @@ export class PermissionPolicy {
     private readonly homePath: string = os.homedir(),
     private readonly options: {
       grants?: SessionPermissionGrants;
+      verifyWorkspaceTrust?: () => void;
       mode?: PermissionMode | (() => PermissionMode | undefined);
       settings?: { value: PermissionSettings; root: string };
       sources?: ReadonlySet<'user' | 'project' | 'local'>;
@@ -116,9 +119,12 @@ export class PermissionPolicy {
     if (resolved.invalid) throw new Error('Invalid permission settings; shell execution denied.');
     const enabled = resolved.sandboxEnabled === true || process.env.OCEAN_SANDBOX_ENABLED === '1';
     if (!enabled) return { enabled: false };
-    return { enabled: true, config: convertToSandboxRuntimeConfig(
-      fs.realpathSync(this.workspacePath), fs.realpathSync(cwd), fs.realpathSync(this.homePath),
-      [...(resolved.additionalWorkingDirectories?.keys() ?? [])], resolved.rules, resolved.sandboxProtectedSettings ?? [],
+    const workspace = fs.realpathSync(this.workspacePath), executionCwd = fs.realpathSync(cwd);
+    const roots = [...(resolved.additionalWorkingDirectories?.keys() ?? [])];
+    const worktreeProtection = getWorktreeSandboxProtectedPaths([workspace, executionCwd, ...roots]);
+    return { enabled: true, enabledPlatforms: getEnabledSandboxPlatforms(resolved.sandboxLayers ?? []), excludedCommands: getSandboxExcludedCommands(resolved.sandboxLayers ?? []), config: convertToSandboxRuntimeConfig(
+      workspace, executionCwd, fs.realpathSync(this.homePath),
+      roots, resolved.rules, [...(resolved.sandboxProtectedSettings ?? []), ...worktreeProtection],
       resolved.sandboxLayers ?? [], resolved.settings.allowManagedPermissionRulesOnly === true,
     ) };
   }
@@ -285,6 +291,7 @@ export class PermissionPolicy {
     update: (settings: PermissionSettings) => PermissionSettings,
     signal?: AbortSignal,
   ): Promise<void> {
+    this.options.verifyWorkspaceTrust?.();
     const root = fs.realpathSync(destination === 'userSettings' ? this.homePath : this.workspacePath);
     const configDir = path.join(root, '.ocean');
     try {
@@ -309,6 +316,7 @@ export class PermissionPolicy {
         defaultMode: 0o600,
         beforeCommit: async () => {
           signal?.throwIfAborted();
+          this.options.verifyWorkspaceTrust?.();
           verifyDirectory();
         },
       });
@@ -320,6 +328,9 @@ export class PermissionPolicy {
 
   private load(fresh = false): ResolvedPolicy {
     const now = Date.now();
+    // Check consent before even a cached project configuration can be used.
+    try { this.options.verifyWorkspaceTrust?.(); }
+    catch { return this.cacheInvalid(now); }
     const sessionMode = typeof this.options.mode === 'function' ? this.options.mode() : this.options.mode;
     const sessionKey = this.activeSessionId();
     const revision = PermissionPolicy.revision;
@@ -350,7 +361,7 @@ export class PermissionPolicy {
       if (value === 'invalid' || (managedSource.required && !value)) return this.cacheInvalid(now);
       if (value) managedLayers.push({ settings: value, sourceRoot: workspaceRoot, source: 'managed' });
     }
-    const managed = Object.assign({}, ...managedLayers.map(layer => layer.settings)) as PermissionSettings;
+    const managed = mergeManagedPermissionSettings(managedLayers.map(layer => layer.settings));
 
     const layers: typeof managedLayers = [];
     let invalid = false;

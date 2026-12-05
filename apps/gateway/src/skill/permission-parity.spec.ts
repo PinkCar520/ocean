@@ -4,7 +4,7 @@ import * as path from 'node:path';
 // Runtime loading keeps the CLI fixture outside Gateway's composite build graph.
 const { PermissionPolicy } = require('../../../cli/src/utils/permission-policy');
 import { PermissionService } from './permission.service';
-import { evaluatePermission, normalizeRules, PermissionSettings } from '@ocean/core';
+import { evaluatePermission, normalizeRules, mergeManagedPermissionSettings, PermissionSettings } from '@ocean/core';
 
 describe('CLI/Gateway permission parity (Worker uses PermissionService)', () => {
   let root: string;
@@ -69,6 +69,19 @@ describe('CLI/Gateway permission parity (Worker uses PermissionService)', () => 
       expect(cli.evaluate(tool, { path: input })).toBe(expected);
       expect(gateway.evaluateTool(tool, workspace, { path: input })).toBe(expected);
     }
+  });
+
+  it('keeps managed-only restriction monotonic across administrator drop-ins', () => {
+    const locked: PermissionSettings = { allowManagedPermissionRulesOnly: true, mode: 'default' };
+    const override: PermissionSettings = { allowManagedPermissionRulesOnly: false, mode: 'dontAsk' };
+    expect(mergeManagedPermissionSettings([locked, override])).toMatchObject({
+      allowManagedPermissionRulesOnly: true, mode: 'dontAsk',
+    });
+    expect(mergeManagedPermissionSettings([override, locked])).toMatchObject({
+      allowManagedPermissionRulesOnly: true, mode: 'default',
+    });
+    expect(mergeManagedPermissionSettings([override, {}]).allowManagedPermissionRulesOnly).toBe(false);
+    expect(mergeManagedPermissionSettings([]).allowManagedPermissionRulesOnly).toBe(false);
   });
 
   it('uses only administrator permission rules when managed settings require it', () => {

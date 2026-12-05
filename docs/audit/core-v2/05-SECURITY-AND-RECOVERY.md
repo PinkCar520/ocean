@@ -254,3 +254,23 @@ R04 需要覆盖结果落库后、客户端确认前的故障窗口。基线 Swi
 R02 的持久会话要求历史能恢复到实际执行状态。OLO RootShell.swift:47 为归档任务创建只写 AgentTaskRepository 注入，ControlledAgentRuntime.swift:55–57 的 canResume 仅比较内存任务。SwiftData 的 AgentTaskRecord.swift:48–66 可解码计划及澄清，仓内生产使用者为 ActionsView 和 AgentActivityView 的历史展示。RootShell 在本地 7d963c45 仍使用同样的运行时构造。d5555aaa 引入这一接线。macOS Swift 探针中，同一确认流程的任务已保存为 waitingForPermission，重建运行时后当前任务为空。原实例重复确认时只调用一次替身写入。这里确认的是控制流，未使用 EventKit 或真实 SwiftData。
 
 ReminderTool 和 ReminderExecutor 已有在系统授权、写入与读回之间分离的接口。继续复用它们以及既有本地回执，补齐进程重开时的待确认任务装载和已开始写入的核对。验收需要在设备或模拟器覆盖待确认任务重开、写入后丢失运行时及写入回执已存在三种场景，避免恢复时重复创建提醒。
+
+## R02 / B05 · 合并后安全验收复核（2026-12-05）
+
+基线 main `a79afe052a55c6f37309f6695781d96d20c882c4`，PR #169 最终提交 `989262a9f0270c15f9e1ecad89ec3f1810a12931` 与 main 的 Git Tree 均为 `770775e46da1efb500607c7e82cf68b573ada636`。合并提交由所有者指令产生，不代表安全验收批准。本次为源码与真实 CI 日志复核，不是独立外部评审、全量参考逐行审计或新的动态执行。
+
+[Quality Gate](https://github.com/PinkCar520/ocean/actions/runs/47472565429) [原始 job](https://github.com/PinkCar520/ocean/actions/runs/47472565429/job/145524377860) 核实 Core 32/32、CLI 559/559（74 文件）、Gateway 扩展全集 452/452（69 suites）、隔离 PG E2E 91 通过 1 skipped。CLI 子集：权限策略 22、PowerShell 24、Sandbox 14、Trust 5、MCP 13、Hooks 10；不重复计总数。Native Terminal [47472565396](https://github.com/PinkCar520/ocean/actions/runs/47472565396) macOS 15 与 Ubuntu 24.04 的真实 PTY 均通过。合并后独立 workflow 在复核时未观察到，PR review 列表为空。
+
+| 交付边界 | 源码及证据 | 判定 |
+| --- | --- | --- |
+| 权限规则及 managed-only | CLI permission-policy.ts、Gateway permission.service.ts、Shared Core merge；permission-parity.spec.ts 的六项设置/规则对照 | 已有局部通过证据，不等于完整 Host 一致性 |
+| 文件权限及 PowerShell | 原生 AST 双路径、Archive Read/Write 修复与 24 项套件通过 | 支持范围内回归通过；完整 Bash/路径语义与竞态未认证 |
+| 审批与撤销 | Shared Core tool-runtime.ts:91–125 版本绑定；Gateway 普通工具派发见下方阻断 | 未通过 |
+| Workspace Trust | runInkApp 启动门禁、实时 PermissionPolicy/Hook/MCP guard；5 项单测。repl.ts:75–109 的非 TTY/单轮与 SDK 路径不共用该入口 | 原生交互部分证实；全 Host 未认证 |
+| Sandbox | sandboxAdapter.ts:23–82 依赖 Host 安装；sandboxAdapter.spec.ts:69–84、142–176、209–223、252–289 证实拒绝及 mock 生命周期，不证实真实 OS containment | 未完成 C04 真实运行边界验收；不把未支持的 exception/auto-allow 当作等价 |
+
+### R02-ACCEPTANCE · Gateway 权限时序阻断（P0 候选）
+
+`apps/gateway/src/worker/tool-executor.ts:208–210` 读取初始决策；其后异步 Hook、审批或 Session grant、步骤 claim/prepare、审计。355–362 以及 446–457 的实时版本复核仅用于 hasSkillSelection；普通工具最终在 459 左右派发 tool.execute，委派在 373–389 单独事务创建。静态可见普通路径缺少同等末端检查，可能在策略撤销期间沿用旧决策。没有动态复现或声称实际越权；仍须检查具体工具自身的授权边界。最小验收：注入普通工具/委派的 claim 或审计阻塞，在授权后、派发前更改策略为 Deny/Ask、撤销 Session grant；断言零副作用、旧审批不复用、终态/重试可诊断。对齐现有 Shared Core 版本绑定而非重建审批系统。Gateway 以 undefined workspace 调用 PermissionService 的实际含义与设备 Host 边界也须在同一测试核实，不能仅以设置加载对照替代实际派发验证。
+
+结论：合并和自动化测试已证实，R02 完整安全验收 NOT PASSED；CAP-PERMISSION-DECISION 保留 partial。范围冻结不解除安全阻断。C04/B04 等依赖不重新纳入 R02 无边界迁移，但其安全契约必须验收；需独立评审及受控真实 OS/跨 Host 环境。没有新增功能研发或未经批准的状态升档。
