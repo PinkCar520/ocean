@@ -7,6 +7,10 @@ jobs:
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [behavior, visual]
     env:
       CI: true
     steps:
@@ -28,24 +32,33 @@ jobs:
           key: ocean-browser-ubuntu24-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Install Playwright system dependencies and Chromium
         run: pnpm exec playwright install --with-deps chromium
-      - run: xvfb-run -a pnpm run audit:ui:browser
+      - name: Verify shared primitives in Web and Electron
+        if: matrix.mode == 'behavior'
+        run: xvfb-run -a pnpm run audit:ui:browser
         env:
           ENGINEERING_BROWSER_OUTPUT: ${{ runner.temp }}/engineering-browser
       - name: Verify ChatSession against isolated PostgreSQL Gateway and Worker
+        if: matrix.mode == 'behavior'
         run: xvfb-run -a bash apps/gateway/scripts/verify-postgres.sh --browser
         env:
           ENGINEERING_BROWSER_OUTPUT: ${{ runner.temp }}/engineering-browser-gateway
       - name: Capture production entrypoint visual candidates
+        if: matrix.mode == 'visual'
         run: xvfb-run -a node scripts/engineering/browser/run.mjs
         env:
           OCEAN_BROWSER_VISUAL_TEST: '1'
           ENGINEERING_BROWSER_OUTPUT: ${{ runner.temp }}/engineering-browser-production
       - uses: actions/upload-artifact@v6
-        if: always()
+        if: ${{ always() && matrix.mode == 'behavior' }}
         with:
-          name: engineering-browser
+          name: engineering-browser-behavior
           path: |
             ${{ runner.temp }}/engineering-browser
             ${{ runner.temp }}/engineering-browser-gateway
-            ${{ runner.temp }}/engineering-browser-production
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: ${{ always() && matrix.mode == 'visual' }}
+        with:
+          name: engineering-browser-visual
+          path: ${{ runner.temp }}/engineering-browser-production
           if-no-files-found: error

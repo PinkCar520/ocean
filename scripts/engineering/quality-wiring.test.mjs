@@ -174,3 +174,20 @@ test('concurrency supersedes only PR runs without sharing deployment publication
  assert.ok(ci.includes("cancel-in-progress: $"+"{{ github.event_name == 'pull_request' }}"));
  assert.match(deploy,/concurrency:\n  group: ocean-image-publication-[^\n]+\n  cancel-in-progress: false/);
 });
+
+test('browser matrix isolates behavior from visual acceptance without dropping any required phase',()=>{
+ const wf=read('.github/workflows/engineering-browser.yml');
+ const ci=read('.github/workflows/ci.yml');
+ assert.match(wf,/strategy:\n      fail-fast: false\n      matrix:\n        mode: \[behavior, visual\]/);
+ assert.match(wf,/if: matrix.mode == 'behavior'\n        run: xvfb-run -a pnpm run audit:ui:browser/);
+ assert.match(wf,/if: matrix.mode == 'behavior'\n        run: xvfb-run -a bash apps\/gateway\/scripts\/verify-postgres.sh --browser/);
+ assert.match(wf,/if: matrix.mode == 'visual'\n        run: xvfb-run -a node scripts\/engineering\/browser\/run.mjs/);
+ assert.match(wf,/OCEAN_BROWSER_VISUAL_TEST: '1'/);
+ assert.match(wf,/if: \$\{\{ always\(\) && matrix.mode == 'behavior' \}\}\n        with:\n          name: engineering-browser-behavior\n          path: \|\n            \$\{\{ runner.temp \}\}\/engineering-browser\n            \$\{\{ runner.temp \}\}\/engineering-browser-gateway\n          if-no-files-found: error/);
+ assert.match(wf,/if: \$\{\{ always\(\) && matrix.mode == 'visual' \}\}\n        with:\n          name: engineering-browser-visual\n          path: \$\{\{ runner.temp \}\}\/engineering-browser-production\n          if-no-files-found: error/);
+ assert.doesNotMatch(wf,/continue-on-error|passWithNoTests/);
+ assert.match(ci,/engineering-browser:\n    needs: product-scope\n    if: needs.product-scope.outputs.browser == 'true'\n    uses: \.\/\.github\/workflows\/engineering-browser.yml/);
+ const gate=ci.split('\n  required-quality:\n')[1];
+ assert.match(gate,/BROWSER: \$\{\{ needs.engineering-browser.result \}\}/);
+ assert.match(gate,/true:success\|false:skipped/);
+});
