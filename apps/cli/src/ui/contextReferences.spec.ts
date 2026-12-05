@@ -15,7 +15,7 @@ it('attaches actual text and directory listing and rejects oversized or nontext 
   expect(await attachReferences('read @a.ts @src/', read)).toContain('FIXTURE_TEXT');
   expect(read).toHaveBeenCalledWith('glob',{path:'src/',pattern:'**/*'});
   expect(await attachReferences('no reference', read)).toBe('no reference');
-  await expect(attachReferences('@a.png', async () => ({kind:'image'}))).rejects.toThrow('requires text');
+  await expect(attachReferences('@a.png', async () => ({kind:'image'}))).rejects.toThrow('Invalid reference image');
   await expect(attachReferences('@a', async () => ({content:'x'.repeat(50001)}))).rejects.toThrow('context budget');
 });
 it('never reads a denied or ask-gated path and respects hooks and policy drift', async () => {
@@ -45,4 +45,18 @@ it('passes bounded one-based line ranges to the existing read adapter', async ()
   expect(expanded).toContain('selected lines');
   expect(referencePromptForHistory(expanded)).toBe(prompt);
   expect(referencePromptForHistory('ordinary text')).toBe('ordinary text');
+});
+
+it('maps validated image and notebook data into real AI SDK image parts', async () => {
+  const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a81sAAAAASUVORK5CYII=';
+  const image = {kind:'image',mediaType:'image/png',base64};
+  const prompt = 'inspect @a.png @b.ipynb';
+  const content = await attachReferences(prompt, async (_name, input) =>
+    input.path === 'a.png' ? image : {kind:'notebook',cellCount:1,parts:[{type:'text',text:'NOTEBOOK_CELL'}, {type:'image',mediaType:image.mediaType,base64}]});
+  expect(Array.isArray(content)).toBe(true);
+  if (typeof content === 'string') throw Error('Expected multimodal prompt');
+  expect(content.filter(p=>p.type==='image')).toEqual(Array.from({length:2},()=>({type:'image',image:'data:image/png;base64,'+base64,mediaType:'image/png'})));
+  expect(content[0]).toMatchObject({type:'text',text:expect.stringContaining('NOTEBOOK_CELL')});
+  expect(referencePromptForHistory(content)).toBe(prompt);
+  await expect(attachReferences('@a.png',async()=>({...image,mediaType:'image/jpeg'}))).rejects.toThrow('Invalid reference image');
 });

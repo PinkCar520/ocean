@@ -32,6 +32,10 @@ import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js
  * The CLI print, readline and Ink main turn paths use this shared entrypoint.
  * Ephemeral turns can use the same engine with in-memory storage.
  */
+type UserPrompt = Extract<ModelMessage, { role: 'user' }>['content'];
+const hasPrompt = (prompt: UserPrompt): boolean => typeof prompt === 'string' ? !!prompt.trim() : prompt.length > 0;
+const samePrompt = (a: UserPrompt, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
 type CoreContextReservation = {
   systemPrompt: string;
   historicalData: readonly ModelMessage[];
@@ -71,7 +75,7 @@ type CoreLocalOptions = {
 };
 
 export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' | 'resume'> & (
-  { runId: string; resume?: boolean } | { prompt: string }
+  { runId: string; resume?: boolean } | { prompt: UserPrompt }
 )) {
   const events = new FileRuntimeEventStore(options.runtimeDirectory ?? join(homedir(), '.ocean', 'runtime'));
   if ('runId' in options) return executeCoreLocal(options, events);
@@ -97,7 +101,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         throw new Error('Unresolved tool effects require manual reconciliation');
       // A restart without a new prompt can also recover a final reply whose
       // terminal event made it to disk before the caller received the result.
-      if (snapshot.state === 'completed' && !prompt.trim() && session.coreTurn?.runId === id &&
+      if (snapshot.state === 'completed' && !hasPrompt(prompt) && session.coreTurn?.runId === id &&
           session.coreTurn.finalText !== undefined) unfinished.push({ id, revision: snapshot.revision });
       continue;
     }
@@ -110,10 +114,10 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
     const previous = promptIndex === undefined
       ? [...session.messages].reverse().find(message => message.role === 'user')
       : session.messages[promptIndex];
-    if (prompt && prompt !== previous?.content) {
+    if (hasPrompt(prompt) && !samePrompt(prompt, previous?.content)) {
       throw new Error('An unfinished turn is pending. Run ocean -p --resume <session-id> without a prompt, or retry the saved prompt.');
     }
-  } else if (!prompt.trim()) {
+  } else if (!hasPrompt(prompt)) {
     throw new Error('No unfinished turn is available. Provide a new prompt.');
   }
   const runId = pending?.id ?? randomUUID();

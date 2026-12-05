@@ -535,9 +535,8 @@ export function InkApp(props: InkAppProps) {
         key={props.activeSession.session.id}
         history={messages.flatMap((message) => {
           if (message.role !== 'user') return [];
-          const text = typeof message.content === 'string' ? message.content
-            : message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
-          return text ? [referencePromptForHistory(text)] : [];
+          const text = referencePromptForHistory(message.content);
+          return text ? [text] : [];
         })}
         isWaiting={isWaitingInput}
         isThinking={isThinking}

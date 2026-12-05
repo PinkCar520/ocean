@@ -362,3 +362,18 @@ it('refuses to reuse a corrupted terminal result without executing the side effe
   expect(executions).toBe(0);
  } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+it('persists the original multimodal user input with the Core turn reservation', async () => {
+ const root = await mkdtemp(path.join(os.tmpdir(),'ocean-reference-turn-'));
+ try {
+  const store = new SessionStore(root);
+  const session = await store.create(root);
+  const content = [{type:'text' as const,text:'inspect @a.png'}, {type:'image' as const,image:'data:image/png;base64,iVBORw0KGgo=',mediaType:'image/png'}];
+  const runId = 'reference-reservation';
+  await store.claimCoreTurn(session,runId,content);
+  const loaded = await new SessionStore(root).loadPersisted(session.id,root);
+  expect(loaded.messages).toEqual([{role:'user',content}]);
+  expect(loaded.coreTurn).toMatchObject({runId,promptIndex:0});
+  await store.releaseCoreTurn(session.id,root,runId);
+ } finally { await rm(root,{recursive:true,force:true}); }
+});
