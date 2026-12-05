@@ -36,6 +36,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   private running = false;
   private ready = false;
   private timer: NodeJS.Timeout | null = null;
+  private nextStaleRecoveryAt = 0;
 
   constructor(
     private readonly runner: RunRunner,
@@ -83,6 +84,9 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
     const leaseMs = this.intEnv('WORKER_LEASE_MS', 30_000);
 
     try {
+      // The startup scan may precede a dead owner's lease/age cutoff.
+      // Revisit orphaned Runs even when no surviving Outbox delivery exists.
+      if (Date.now() >= this.nextStaleRecoveryAt) await this.recoverStaleRuns();
       await this.subagents?.reconcilePending();
       await this.reconcileUnknownTools();
       const jobs = await this.outbox.claimRunRequests(
@@ -197,7 +201,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * 启动恢复：僵尸 Run（running 且超过 WORKER_STALE_MS 无更新）重置为 queued，
+   * 启动及周期恢复：僵尸 Run（running 且超过 WORKER_STALE_MS 无更新）重置为 queued，
    * 并确保存在对应的 run.requested outbox 消息（丢失则补投），等待重新取件。
    * 骨架版阈值基于 updatedAt；RunStep 阶段引入 agent_run 执行租约后由租约控制。
    */
@@ -211,6 +215,9 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
       where: { status: 'running', updatedAt: { lt: cutoff } },
       select: { id: true, userId: true },
     });
+    // Reuse the same fenced recovery path; cap scan frequency independently
+    // of the fast Outbox poll and keep the interval bounded by the stale age.
+    this.nextStaleRecoveryAt = Date.now() + Math.max(1_000, Math.min(staleMs, 60_000));
     if (staleRuns.length === 0) return;
 
     this.logger.warn(
