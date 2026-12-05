@@ -56,7 +56,7 @@ export async function discoverMcpPromptCommands(servers: readonly string[], read
         if (args.length>64 || args.some(arg=>typeof arg?.name!=='string'||!namePattern.test(arg.name)) ||
             new Set(args.map(arg=>arg.name)).size!==args.length) continue;
         commands.push({name:'/mcp__'+server+'__'+prompt.name,desc:[description(prompt.description),args.map(arg=>arg.required?'<'+arg.name+'>':'['+arg.name+']').join(' ')].filter(Boolean).join(' '),
-          source:'mcp',server,promptName:prompt.name,arguments:args.map(arg=>({name:arg.name,required:arg.required===true}))});
+          source:'mcp',argNames:args.map(arg=>arg.name),argumentHint:args.map(arg=>arg.required?'<'+arg.name+'>':'['+arg.name+']').join(' ') || undefined,server,promptName:prompt.name,arguments:args.map(arg=>({name:arg.name,required:arg.required===true}))});
         if (commands.length>=512) return commands;
       }
       cursor = typeof response.nextCursor==='string'&&response.nextCursor?response.nextCursor:undefined;

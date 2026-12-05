@@ -36,9 +36,10 @@ interface MessageInputProps {
   listReferenceExtras?: (onProgress?: (items: ReferenceExtra[]) => void, signal?: AbortSignal) => Promise<ReferenceExtra[]>;
   skillCommands?: readonly CommandDescriptor[];
   listMcpCommands?: (signal?: AbortSignal)=>Promise<CommandDescriptor[]>;
+  commandUsage?: ReadonlyMap<string,number>;
 }
 
-import { commandSuggestions, type CommandDescriptor } from './slashCommands.js';
+import { commandSuggestions, commandArgumentHint, type CommandDescriptor } from './slashCommands.js';
 import { activeReference, completeReferenceAt, formatReference } from './contextReferences.js';
 import { findMidInputSlashCommand, replaceCompletionToken } from './typeaheadTokens.js';
 
@@ -57,6 +58,7 @@ export function MessageInput({
   listReferenceExtras,
   skillCommands = [],
   listMcpCommands,
+  commandUsage,
 }: MessageInputProps) {
   // Selection is updated synchronously before any subsequent key handler.
   // React state mirrors this model for rendering; callbacks never read a stale index.
@@ -133,7 +135,7 @@ export function MessageInput({
     const midCommand = findMidInputSlashCommand(val, offset);
     if (!midCommand && (!val.startsWith('/') || val.includes(' ') || offset !== val.length)) return [];
     const search = midCommand ? '/' + midCommand.partialCommand : val;
-    return commandSuggestions(search, [...skillCommands,...mcpCommandsRef.current], !!midCommand);
+    return commandSuggestions(search, [...skillCommands,...mcpCommandsRef.current], !!midCommand, commandUsage);
   };
 
   const updateScroll = (newIndex: number, items: readonly InputSuggestion[]) => {
@@ -186,6 +188,11 @@ export function MessageInput({
       if (midCommand && selected) {
         const completed = replaceCompletionToken(val, midCommand, selected.name);
         setValue(completed.value); setCursorOffset(completed.cursorOffset); dismissFor(completed.value);
+        return true;
+      }
+      if (selected?.argNames?.length && val.startsWith('/')) {
+        const completed=selected.name+' ';
+        setValue(completed);setCursorOffset(completed.length);
         return true;
       }
       const action = resolveCommandEnter(val, matches, selectedFor(matches));
@@ -260,7 +267,7 @@ export function MessageInput({
     }
     return () => controller.abort();
   }, [referenceActive, isActive, listReferenceExtras]);
-  const commandActive = !historyNav.active && !searchRecall.current && (value.startsWith('/') && !/\s/.test(value) || !!findMidInputSlashCommand(value,cursorOffset));
+  const commandActive = !historyNav.active && !searchRecall.current && (value.startsWith('/') || !!findMidInputSlashCommand(value,cursorOffset));
   useEffect(()=>{
     const controller=new AbortController();
     const publish=(items:CommandDescriptor[])=>{if(!controller.signal.aborted){mcpCommandsRef.current=items;setMcpCommands(items);}};
@@ -268,13 +275,15 @@ export function MessageInput({
     if (commandActive && isActive && listMcpCommands) void listMcpCommands(controller.signal).then(publish).catch(()=>publish([]));
     return ()=>controller.abort();
   },[commandActive,isActive,listMcpCommands]);
-  const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, extraReferences, skillCommands, mcpCommands, historyNav.active, dismissed]);
+  const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, extraReferences, skillCommands, mcpCommands, commandUsage, historyNav.active, dismissed]);
 
   const selectedIndex = selectedFor(activeMatches, selection);
   const startIndex = Math.max(0, Math.min(selection.start, selectedIndex, Math.max(0, activeMatches.length - MAX_VISIBLE)));
   const slashSuggestions = activeMatches.length > 0 && typeof activeMatches[0]?.path !== 'string';
+  const hint = !historyNav.active && !searchRecall.current && dismissed !== value && cursorOffset === value.length
+    ? commandArgumentHint(value,[...skillCommands,...mcpCommands]) : undefined;
   const ghost = slashSuggestions && cursorOffset === value.length && activeMatches[selectedIndex]?.name.startsWith(value)
-    ? activeMatches[selectedIndex].name.slice(value.length) : '';
+    ? activeMatches[selectedIndex].name.slice(value.length) : hint ?? '';
   const firstSpace = value.indexOf(' ');
   const highlightEnd = value.startsWith('/') ? (firstSpace === -1 ? value.length : firstSpace) : 0;
   const maxLines = Math.max(1, Math.floor(terminalRows / 2) - 3);

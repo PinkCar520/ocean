@@ -716,3 +716,23 @@ it('completes a reference at the middle cursor in real Ink and preserves the res
     await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('read @src/only.ts then'));
   });
 });
+
+
+it('fills a prompt command with named args on Enter and submits only after arguments are typed',async()=>{
+  const submit=vi.fn();
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit}
+    skillCommands={[{name:'/review',desc:'Review code',argumentHint:'<file> <mode>',argNames:['file','mode']}]} />,120,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toContain('Type your query'));
+    await t.key('/rev');
+    await vi.waitFor(()=>expect(t.read()).toContain('/review'));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(()=>expect(t.read()).toContain('<file> <mode>'));
+    expect(submit).not.toHaveBeenCalled();
+    t.reset(); await t.key('"a b.ts" ');
+    await vi.waitFor(()=>expect(t.read()).toContain('[mode]'));
+    t.reset(); await t.key('strict');
+    await vi.waitFor(()=>expect(t.read()).toContain('strict'));
+    await t.key('\r');
+    await vi.waitFor(()=>expect(submit).toHaveBeenCalledWith('/review "a b.ts" strict'));
+  });
+});

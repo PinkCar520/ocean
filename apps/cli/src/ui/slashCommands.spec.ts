@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { COMMANDS, builtinCommandName, commandHelp, commandCatalog, commandSuggestions } from './slashCommands.js';
+import { COMMANDS, builtinCommandName, commandHelp, commandCatalog, commandSuggestions, commandArgumentHint, commandUsageScores } from './slashCommands.js';
 import { readFileSync } from 'node:fs';
 
 it('keeps help, completion and the actual native dispatch names in sync', () => {
@@ -31,4 +31,29 @@ it('resolves canonical names and aliases, live availability, and dynamic source 
   expect(commandCatalog(dynamic).filter(cmd=>cmd.name==='/permissions')).toHaveLength(1);
   expect(commandCatalog(dynamic).some(cmd=>cmd.name==='/allowed-tools')).toBe(false);
   expect(commandHelp(dynamic)).toContain('/review-code');
+});
+
+it('shows static and progressive argument hints without replacing typed arguments',()=>{
+  const dynamic=[{name:'/review',desc:'Review code',argumentHint:'<file> <mode>',argNames:['file','mode']}];
+  expect(commandArgumentHint('/review ',dynamic)).toBe('<file> <mode>');
+  expect(commandArgumentHint('/review "a b.ts" ',dynamic)).toBe('[mode]');
+  expect(commandArgumentHint('/review "a b.ts" strict ',dynamic)).toBeUndefined();
+  expect(commandArgumentHint('/review a',dynamic)).toBeUndefined();
+});
+
+it('ranks recently used prompt commands ahead of native rows and preserves exact matches',()=>{
+  const now=1_000_000_000;
+  const usage=commandUsageScores([
+    {display:'/review-code HEAD',timestamp:now},
+    {display:'/review-code HEAD',timestamp:now-1000},
+    {display:'/review-code HEAD',timestamp:now-60001},
+    {display:'/review-old',timestamp:now-7*24*60*60*1000},
+    {display:'/help',timestamp:now},
+  ],now);
+  expect(usage.get('/review-code')).toBe(2);
+  expect(usage.get('/review-old')).toBe(0.5);
+  expect(usage.has('/help')).toBe(false);
+  const dynamic=[{name:'/review-old',desc:'Old'},{name:'/review-code',desc:'Code'}];
+  expect(commandSuggestions('/',dynamic,false,usage).slice(0,3).map(cmd=>cmd.name)).toEqual(['/review-code','/review-old','/help']);
+  expect(commandSuggestions('/review-old',dynamic,false,usage)[0]?.name).toBe('/review-old');
 });

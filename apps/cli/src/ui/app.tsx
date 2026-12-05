@@ -63,7 +63,7 @@ export interface InkAppProps {
 
 import { resolveApiKey, removeCredentials, getAutoUserId } from '../utils/auth.js';
 import { ensureAuth } from '../utils/interactiveAuth.js';
-import { builtinCommandName, commandHelp } from './slashCommands.js';
+import { builtinCommandName, commandHelp, commandUsageScores } from './slashCommands.js';
 import { allowedReferenceTool, attachReferences, referencePromptForHistory } from './contextReferences.js';
 import { filterReferenceFiles } from './contextReferenceIndex.js';
 import { loadSubagents } from '../subagents/delegate.js';
@@ -101,6 +101,10 @@ export function InkApp(props: InkAppProps) {
     }),
     [props.workspace, props.toolContext.getPermissionMode, props.activeSession],
   );
+  const commandUsage = useMemo(() => {
+    try { return commandUsageScores(promptHistory.recent()); }
+    catch { return new Map<string,number>(); }
+  },[promptHistory,isThinking]);
   const permissionMode = permissionPolicy.getMode();
   const [mcpOpen, setMcpOpen] = useState(false);
   const mcpInput = useRef<McpPanelInput | null>(null);
@@ -641,6 +645,7 @@ export function InkApp(props: InkAppProps) {
         listReferenceFiles={listReferenceFiles}
         listReferenceExtras={listReferenceExtras}
         skillCommands={userSkillCommands(props.skills)}
+        commandUsage={commandUsage}
         listMcpCommands={listMcpCommands}
         frameHeight={frameHeight}
         rowsBelowInput={showExitHint ? 1 : 0}

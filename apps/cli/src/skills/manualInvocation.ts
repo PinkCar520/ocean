@@ -15,5 +15,5 @@ export function manualSkillInput(prompt: unknown, skills: readonly LoadedSkill[]
 export function userSkillCommands(skills: readonly LoadedSkill[]): CommandDescriptor[] {
   return skills.filter(skill => skill.manifest['user-invocable'] !== false && !skill.manifest.paths?.length &&
     !builtinCommandName('/' + skill.manifest.name))
-    .map(skill => ({ name: '/' + skill.manifest.name, source: skill.source ?? 'project', desc: [skill.manifest.description, skill.manifest['argument-hint']].filter(Boolean).join(' ') }));
+    .map(skill => ({ name: '/' + skill.manifest.name, source: skill.source ?? 'project', argumentHint: skill.manifest['argument-hint'], argNames: skill.manifest.arguments, desc: [skill.manifest.description, skill.manifest['argument-hint']].filter(Boolean).join(' ') }));
 }

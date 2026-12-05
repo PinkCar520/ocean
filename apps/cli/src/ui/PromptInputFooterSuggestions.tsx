@@ -4,7 +4,7 @@ import { cliColors } from './design/tokens.js';
 import { selectionMarker } from './design/symbols.js';
 import { stringWidth } from './markdown/format.js';
 
-export type SuggestionItem = { name: string; desc: string; path?: string };
+export type SuggestionItem = { name: string; desc: string; path?: string; argNames?: readonly string[] };
 export type CommandSuggestion = SuggestionItem;
 
 /** Reference PromptInputFooterSuggestions: terminal cells, not JS string length. */
