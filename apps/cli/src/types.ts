@@ -13,8 +13,10 @@ export interface ToolDefinition<TInput = any, TOutput = any> {
 }
 
 export interface ToolContext {
-  /** Canonical additional roots supplied by the trusted Host for read tools. */
-  additionalReadRoots?: readonly string[];
+  /** Canonical additional roots supplied by the trusted Host. */
+  additionalWorkingRoots?: readonly string[];
+  getAdditionalWorkingRoots?: () => readonly string[];
+  verifyCheckpointPolicy?: () => void;
   permissionMode?: import('@ocean/core/permission-policy').PermissionMode;
   getPermissionMode?: () => import('@ocean/core/permission-policy').PermissionMode | undefined;
   commandPermissionSettings?: { value: import('@ocean/core/permission-policy').PermissionSettings; root: string };
