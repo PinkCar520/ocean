@@ -204,7 +204,12 @@ export class SessionService {
         if (visited.has(message.id)) throw new ConflictException('Session history contains a cycle.');
         visited.add(message.id);
         branch.push(message);
-        message = message.parentId ? byId.get(message.parentId) : undefined;
+        const parentId: string | null = message.parentId;
+        const parent = parentId === null ? undefined : byId.get(parentId);
+        if (parentId !== null && !parent) {
+          throw new ConflictException('Session history contains a missing parent.');
+        }
+        message = parent;
       }
 
       const fork = await tx.session.create({ data: {

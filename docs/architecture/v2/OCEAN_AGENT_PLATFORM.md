@@ -160,3 +160,5 @@ A02 源码复审修复：参考 `restored-src/src/query/stopHooks.ts:282–293` 
 ### A03 Session · 身份与隔离（2026-12-05）
 
 基线 `9eac64962ea56ce6d3a706cd56f6893cf44d106f`，A01/A02/R02 已关闭。复用 CLI SessionStore、Gateway SessionService、既有消息父链、Session/Run 回执和跨进程锁。参考 `restored-src/src/main.tsx:1276–1305` 的创建前 session ID 唯一检查、`utils/sessionStorage.ts:401–412` 的现有记录检测、`utils/sessionRestore.ts:409–474` 的 fork 新身份/不继承 worktree。Ocean 不改 ID 格式、存储结构、续跑算法或 fork 策略。发现本地新草稿遇到既有无 revision 的旧记录时可覆盖，且首次 append 绕过已存在文件检查；在创建和既有跨进程锁下首次持久化拒绝 ID 冲突，普通旧记录读取/更新保持兼容。Gateway 按 SpaceService 已有成员契约补齐单会话元数据、历史、变更、删除、分叉入口的当前成员资格校验，不改用户全量删除或 Worker 所有权。新增旧格式/竞争草稿真实文件及 PostgreSQL HTTP 撤销/恢复成员资格回归。候选待精确 SHA CI 与完整模块验收；不扩大 A04/C05 或能力账本状态。
+
+A03 分叉完整性复审：参考 `restored-src/src/utils/sessionStorage.ts:2069–2094` 的父链重建。参考读取损坏历史时允许返回部分 transcript；Ocean Gateway 显式创建持久 fork 不应将损坏历史无声当作完整分支，沿用已有 cycle 拒绝策略，对不存在或属于其他 Session 的父消息同样返回 409，并在创建新 Session 前失败。新增真实 PostgreSQL HTTP 缺失父节点、跨 Session 父节点、自环及修复后成功分叉用例。此为明确的产品安全差异，不复制参考 JSONL 的恢复算法；仍待精确 SHA CI。

@@ -280,6 +280,31 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(await db.message.count({ where: { sessionId: original.id } })).toBe(3);
  });
 
+ it('rejects incomplete or cyclic fork history without creating a partial session', async () => {
+  const original = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Broken fork fixture' } });
+  const other = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Other fork fixture' } });
+  try {
+   const foreign = await db.message.create({ data: { sessionId: other.id, role: 'user', content: 'Other session' } });
+   const leaf = await db.message.create({ data: { sessionId: original.id, role: 'assistant', content: 'Incomplete branch', parentId: randomUUID() } });
+   const endpoint = `/api/sessions/${original.id}/fork`;
+   const before = await db.session.count({ where: { userId, spaceId } });
+   for (const parentId of [leaf.parentId!, foreign.id, leaf.id]) {
+    await db.message.update({ where: { id: leaf.id }, data: { parentId } });
+    await request(app.getHttpServer()).post(endpoint).auth(auth(), { type: 'bearer' })
+     .send({ messageId: leaf.id }).expect(409);
+    expect(await db.session.count({ where: { userId, spaceId } })).toBe(before);
+    expect(await db.message.count({ where: { sessionId: original.id } })).toBe(1);
+   }
+   await db.message.update({ where: { id: leaf.id }, data: { parentId: null } });
+   const repaired = await request(app.getHttpServer()).post(endpoint).auth(auth(), { type: 'bearer' })
+    .send({ messageId: leaf.id }).expect(201);
+   expect(await db.message.count({ where: { sessionId: repaired.body.data.id } })).toBe(1);
+   await db.session.delete({ where: { id: repaired.body.data.id } });
+  } finally {
+   await db.session.deleteMany({ where: { id: { in: [original.id, other.id] } } });
+  }
+ });
+
  it('requires current Space membership even for the owner of a saved session', async () => {
   const isolated = 'session-space-' + randomUUID();
   await db.space.create({ data: { id: isolated, slug: isolated, name: 'Session isolation fixture', type: 'work' } });
