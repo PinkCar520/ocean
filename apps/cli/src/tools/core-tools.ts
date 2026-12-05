@@ -444,7 +444,7 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
       limit: z.number().optional().describe('Limit number of results'),
     }),
     async execute(input: { pattern: string; path?: string; glob?: string; limit?: number }, ctx: ToolContext): Promise<ToolResult> {
-      const security = new SecurityEngine(ctx.cwd);
+      const security = new SecurityEngine(ctx.cwd, ctx.additionalReadRoots);
       const limit = Math.min(Math.max(input.limit ?? 100, 1), 500);
       try {
         const lexicalSearchPath = path.resolve(ctx.cwd, input.path || '.');
