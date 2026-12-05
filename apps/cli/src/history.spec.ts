@@ -40,6 +40,9 @@ describe('prompt history', () => {
     expect(verticalOffset('abc\ndef', 6, 80, -1)).toBe(2);
     expect(verticalOffset('abc\ndef', 2, 80, 1)).toBe(6);
     expect(verticalOffset('abc\ndef', 2, 80, -1)).toBeUndefined();
+    expect(verticalOffset('abc\ndef', 5, 80, 1)).toBeUndefined();
+    expect(verticalOffset('my draft', 4, 80, -1)).toBeUndefined();
+    expect(verticalOffset('/mcp', 0, 80, 1)).toBeUndefined();
     expect(verticalOffset('中文\nabc', 2, 80, 1)).toBe(6);
     expect(verticalOffset('ab cd ef', 7, 5, -1)).toBeDefined();
   });

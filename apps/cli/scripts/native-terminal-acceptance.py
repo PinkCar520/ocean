@@ -59,6 +59,7 @@ def run(theme, columns):
     try:
         wait(lambda b: 'Ocean Code' in plain(b) and 'Type your query' in plain(b), 'initial render')
         wait(lambda b: b'\x1b[?25l' in b, 'native cursor hidden')
+        wait(lambda b: not (termios.tcgetattr(fd)[3] & (termios.ICANON | termios.ECHO)), 'native terminal raw input acquired')
         assert b'\x1b[?25h' not in trace, 'duplicate native cursor visible during editing'
         assert '─' * (columns - 1) in plain(trace), 'terminal width'
         if theme != 'terminal':

@@ -19,6 +19,7 @@ type InkInstance = {
  * No process-wide stdout monkey patch. */
 export async function renderTerminal(node: React.ReactNode, options: RenderOptions = {}) {
   const stdout = options.stdout ?? process.stdout;
+  const stdin = options.stdin ?? process.stdin;
   if (!stdout.isTTY || options.debug || options.isScreenReaderEnabled || process.env.INK_SCREEN_READER === 'true') {
     return render(node, options);
   }
@@ -27,6 +28,12 @@ export async function renderTerminal(node: React.ReactNode, options: RenderOptio
   if (pkg.version !== '6.8.0') throw new Error('Ocean terminal cursor adapter requires Ink 6.8.0');
   const { default: instances } = await import(new URL('./instances.js', entry).href) as { default: WeakMap<object, InkInstance> };
   const accessibility = /^(1|true|yes|on)$/i.test(process.env.OCEAN_CLI_ACCESSIBILITY ?? '');
+  // The terminal's first visible frame can precede Ink useInput's passive
+  // effect. Acquire raw input before painting, so committed IME bytes and
+  // Enter cannot be consumed by the kernel's canonical input/echo buffer.
+  // Ink still owns its readable subscription and ref-counted input lifecycle.
+  const acquireRaw = stdin.isTTY && !stdin.isRaw;
+  let rawAcquired = false;
   let declaration: CursorDeclaration | null = null;
   let stopped = false;
   let queued = false;
@@ -65,11 +72,13 @@ export async function renderTerminal(node: React.ReactNode, options: RenderOptio
     if (stopped) return;
     stopped = true;
     declaration = null;
+    if (rawAcquired && !stdin.destroyed && stdin.isRaw) stdin.setRawMode(false);
     if (!stdout.destroyed && !stdout.writableEnded) stdout.write(SHOW_CURSOR);
   };
-  stdout.write(HIDE_CURSOR);
   let app: ReturnType<typeof render>;
   try {
+    if (acquireRaw) { stdin.setRawMode(true); rawAcquired = true; }
+    stdout.write(HIDE_CURSOR);
     app = render(wrap(node), {
       ...options, stdout: stream,
       onRender: metrics => {

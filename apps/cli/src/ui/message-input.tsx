@@ -288,6 +288,9 @@ export function verticalOffset(value: string, offset: number, width: number, del
   const cursor = Cursor.fromText(value, width, offset);
   const next = delta < 0 ? cursor.up() : cursor.down();
   if (next.offset !== cursor.offset) return next.offset;
+  // Outer logical-line boundary is history navigation, not cursor motion.
+  const before = value.slice(0, cursor.offset), after = value.slice(cursor.offset);
+  if (delta < 0 ? !before.includes('\n') : !after.includes('\n')) return undefined;
   const logical = delta < 0 ? cursor.upLogicalLine() : cursor.downLogicalLine();
   return logical.offset !== cursor.offset ? logical.offset : undefined;
 }

@@ -464,11 +464,21 @@ def run():
                 send(b'\r')
                 wait(lambda s: 'Status: disabled' in s and 'Enable server' in s, 'server disabled')
                 assert json.loads(mcp_file.read_text())['mcpServers'][0]['enabled'] is False
+                assert not (termios.tcgetattr(fd)[3] & (termios.ICANON | termios.ECHO)), 'MCP disable released terminal raw input'
                 send(b'\x1b[B')
                 wait(lambda s: re.search(r'❯\s+Enable server', s), 'enable selected')
                 send(b'\r')
                 wait(lambda s: 'Status: connected' in s and 'Disable server' in s, 'server reenabled')
                 assert json.loads(mcp_file.read_text())['mcpServers'][0]['enabled'] is True
+                assert not (termios.tcgetattr(fd)[3] & (termios.ICANON | termios.ECHO)), 'MCP enable released terminal raw input'
+                send(b'\x1b[B')
+                wait(lambda s: re.search(r'❯\s+Disable server', s), 'disable action selected after enable')
+                send(b'\x1b[B')
+                wait(lambda s: re.search(r'❯\s+Reconnect', s), 'reconnect selected')
+                send(b'\r')
+                wait(lambda s: 'Status: connected' in s and re.search(r'❯\s+View tools', s), 'server reconnected')
+                assert json.loads(mcp_file.read_text())['mcpServers'][0]['enabled'] is True
+                assert not (termios.tcgetattr(fd)[3] & (termios.ICANON | termios.ECHO)), 'MCP reconnect released terminal raw input'
                 send(b'\x1b')
                 wait(lambda s: 'Manage MCP servers' in s and '1 tools' in s, 'MCP list restored')
                 close_panel('populated MCP panel closed')

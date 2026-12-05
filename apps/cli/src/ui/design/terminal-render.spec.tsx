@@ -662,10 +662,11 @@ it('edits whole Emoji and combining graphemes without splitting or normalizing t
     t.reset(); await t.key('中' + family + 'e\u0301');
     await vi.waitFor(() => expect(t.read()).toContain('中' + family + 'e\u0301'));
     t.reset(); await t.key('\x1b[D');
-    await new Promise(resolve => setTimeout(resolve, 80));
-    await t.key('\x7f');
-    await vi.waitFor(() => expect(t.read()).toContain('中e\u0301'));
-    expect(t.read()).not.toContain(family);
+    await vi.waitFor(() => expect(t.read()).toContain('中' + family + 'e\u0301'));
+    // The test sink records whole render frames, not the current terminal.
+    // Reset after the cursor-only frame; retain the negative deletion check.
+    t.reset(); await t.key('\x7f');
+    await vi.waitFor(() => { expect(t.read()).toContain('中e\u0301'); expect(t.read()).not.toContain(family); });
     t.reset(); await t.key('X');
     await vi.waitFor(() => expect(t.read()).toContain('中Xe\u0301'));
     t.reset(); await t.key('\x04');

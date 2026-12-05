@@ -251,7 +251,10 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
         <Box marginTop={1} flexDirection="column">
           <Text>{state.tab === 4 ? 'Tools recently denied by Ocean permission checks or the user.' : state.tab === 3 ? 'Ocean can read files in the workspace and edit when permitted.' : descriptions[state.tab]}</Text>
           {!snap.editable && <Text color={cliColors.warning}>Settings are managed or invalid. Rules are read-only.</Text>}
-          {state.tab === 3 && <Text>-  {workspace} <Text dimColor>(Original working directory)</Text></Text>}
+          {state.tab === 3 && <Box flexDirection="column">
+            <Text dimColor>(Original working directory)</Text>
+            <Text wrap="wrap">-  {workspace}</Text>
+          </Box>}
           {(state.query || state.searchFocused) && <Box><Text>Filter: </Text><CursorText value={state.query} offset={state.searchCursor ?? state.query.length} columns={Math.max(2, columns - 8)} active={!!state.searchFocused} maxLines={3} /></Box>}
           {state.tab === 4 && !!state.retryIds?.length && <Text dimColor>{state.retryIds.length} selected for retry</Text>}
           <Box marginTop={1} flexDirection="column">

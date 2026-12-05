@@ -235,7 +235,15 @@ export class McpClientManager {
       args: resolvedArgs,
       env: resolvedEnv,
       cwd: this.cliConfig.workspacePath ?? process.cwd(),
+      // Reference services/mcp/client.ts: never attach a stdio server's
+      // stderr to the interactive terminal. It must not write escape codes
+      // or share the foreground terminal while being terminated/restarted.
+      stderr: 'pipe',
     }));
+    // Drain the SDK's stderr PassThrough from before connect so a noisy
+    // server cannot block startup or shutdown. Do not expose raw server
+    // output (which may contain credentials) to the terminal renderer.
+    if (transport instanceof StdioClientTransport) transport.stderr?.on('data', () => {});
 
     const client = new Client(
       { name: `ocean-cli-mcp-${server.id}`, version: '1.0.0' },
