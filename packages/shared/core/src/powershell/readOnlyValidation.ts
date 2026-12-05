@@ -3,6 +3,7 @@
  * extra grant authority is introduced by this classifier.
  */
 import type { PowerShellAstEvidence, PowerShellLiteralEvidence } from './ast.js';
+import { transformRawOutput, deriveSecurityFlags as deriveReferenceSecurityFlags, mapElementType, classifyCommandName } from './parser.js';
 import { COMMON_ALIASES, COMMON_PARAMETERS } from './pathConfig.js';
 import type { ExternalCommandConfig } from '../shell/readOnlyValidation.js';
 import { DOCKER_READ_ONLY_COMMANDS, EXTERNAL_READONLY_COMMANDS, GH_READ_ONLY_COMMANDS, GIT_READ_ONLY_COMMANDS, validateFlags } from '../shell/readOnlyValidation.js';
@@ -21,6 +22,8 @@ export type ParsedStatement = {
   commands: ParsedCommandElement[];
   redirections: { target: string; isMerging: boolean }[];
   nestedCommands?: ParsedCommandElement[];
+  text?: string;
+  securityPatterns?: { hasMemberInvocations?: boolean; hasSubExpressions?: boolean; hasExpandableStrings?: boolean; hasScriptBlocks?: boolean };
 };
 export type ParsedPowerShellCommand = {
   valid: boolean;
@@ -43,47 +46,24 @@ function isNullRedirectionTarget(target: string): boolean {
 export function getPipelineSegments(parsed: ParsedPowerShellCommand): ParsedStatement[] { return parsed.statements; }
 export function deriveSecurityFlags(parsed: ParsedPowerShellCommand) {
   const nodes = parsed.evidence.nodes;
+  const sourceFlags = parsed.evidence.reference ? deriveReferenceSecurityFlags(transformRawOutput(parsed.evidence.reference)) : undefined;
   return {
-    hasScriptBlocks: nodes.includes('ScriptBlockExpressionAst'),
-    hasSubExpressions: nodes.includes('SubExpressionAst'),
-    hasExpandableStrings: nodes.includes('ExpandableStringExpressionAst'),
-    hasSplatting: parsed.evidence.variables?.some(v => v.isSplatted) ?? nodes.includes('VariableExpressionAst'),
-    hasMemberInvocations: nodes.includes('InvokeMemberExpressionAst'),
-    hasAssignments: nodes.includes('AssignmentStatementAst'),
-    hasStopParsing: parsed.evidence.tokens.includes('StopParsing') || parsed.evidence.source.includes('--%'),
+    hasScriptBlocks: !!sourceFlags?.hasScriptBlocks || (nodes.includes('ScriptBlockExpressionAst')),
+    hasSubExpressions: !!sourceFlags?.hasSubExpressions || (nodes.includes('SubExpressionAst')),
+    hasExpandableStrings: !!sourceFlags?.hasExpandableStrings || (nodes.includes('ExpandableStringExpressionAst')),
+    hasSplatting: !!sourceFlags?.hasSplatting || (parsed.evidence.variables?.some(v => v.isSplatted) ?? nodes.includes('VariableExpressionAst')),
+    hasMemberInvocations: !!sourceFlags?.hasMemberInvocations || (nodes.includes('InvokeMemberExpressionAst')),
+    hasAssignments: !!sourceFlags?.hasAssignments || (nodes.includes('AssignmentStatementAst')),
+    hasStopParsing: !!sourceFlags?.hasStopParsing || (parsed.evidence.tokens.includes('StopParsing') || parsed.evidence.source.includes('--%')),
   };
 }
-function mappedType(element: PowerShellLiteralEvidence): string {
-  switch (element.kind) {
-    case 'StringConstantExpressionAst': return 'StringConstant';
-    case 'CommandParameterAst': return 'Parameter';
-    case 'VariableExpressionAst': return 'Variable';
-    case 'ScriptBlockExpressionAst': return 'ScriptBlock';
-    case 'SubExpressionAst': return 'SubExpression';
-    case 'ExpandableStringExpressionAst': return 'ExpandableString';
-    case 'InvokeMemberExpressionAst': return 'MemberInvocation';
-    default: return 'Other';
-  }
-}
+function mappedType(element: PowerShellLiteralEvidence): string { return mapElementType(element.kind); }
 function adaptCommand(cmd: PowerShellAstEvidence['commands'][number]): ParsedCommandElement | undefined {
   if (!cmd.name || !cmd.text || cmd.invocationOperator !== 'Unknown' || !cmd.elements.length ||
       cmd.elements[0].kind !== 'StringConstantExpressionAst' || cmd.elements[0].value !== cmd.elements[0].text ||
       cmd.elements[0].value.toLowerCase() !== cmd.name.toLowerCase()) return undefined;
   return adaptSecurityCommand(cmd);
 }
-
-function classifyCommandName(
-  name: string,
-): 'cmdlet' | 'application' | 'unknown' {
-  if (/^[A-Za-z]+-[A-Za-z][A-Za-z0-9_]*$/.test(name)) {
-    return 'cmdlet'
-  }
-  if (/[.\\/]/.test(name)) {
-    return 'application'
-  }
-  return 'unknown'
-}
-
 
 function adaptSecurityCommand(cmd: PowerShellAstEvidence['commands'][number]): ParsedCommandElement {
   const args = cmd.elements.slice(1);
@@ -97,6 +77,18 @@ function adaptSecurityCommand(cmd: PowerShellAstEvidence['commands'][number]): P
     elementTypes: cmd.elements.map(mappedType),
     children: args.map(e => e.hasArgument ? [{ type: e.argument ? mappedType(e.argument) : 'Other', text: e.argument?.text ?? '' }] : undefined),
   };
+}
+
+
+/** Adapt the copied source schema to the existing Host evidence contract.
+ * Native reference structure is authoritative when supplied by ParseInput.
+ */
+function referenceStatements(evidence: PowerShellAstEvidence): ParsedStatement[] | undefined {
+  if (!evidence.reference) return undefined;
+  const adapt = (cmd: ReturnType<typeof transformRawOutput>['statements'][number]['commands'][number]): ParsedCommandElement =>
+    ({ ...cmd, elementTypes: cmd.elementTypes ?? [], children: cmd.children ?? [] });
+  return transformRawOutput(evidence.reference).statements.map(s =>
+    ({ ...s, commands: s.commands.map(adapt), nestedCommands: s.nestedCommands?.map(adapt) }));
 }
 
 /** Existing Ocean flat AST proof remains mandatory. Reconstruct pipeline
@@ -121,7 +113,9 @@ export function adaptFlatPowerShellEvidence(evidence: PowerShellAstEvidence | un
     lastEnd = cmd.end;
   }
   if (!/^[\s;]*$/.test(evidence.source.slice(lastEnd)) || evidence.fileRedirections?.length) return undefined;
-  return { valid: true, statements, evidence, variables: evidence.variables ?? [], typeLiterals: evidence.typeLiterals };
+  const structured = referenceStatements(evidence);
+  if (structured && (structured.length !== statements.length || structured.some(s => !isProvablySafeStatement(s) || s.nestedCommands?.length))) return undefined;
+  return { valid: true, statements: structured ?? statements, evidence, variables: evidence.variables ?? [], typeLiterals: evidence.typeLiterals };
 }
 
 
@@ -139,7 +133,7 @@ export function referencePowerShellReadOnly(evidence: PowerShellAstEvidence | un
 export function adaptPowerShellSecurityEvidence(evidence: PowerShellAstEvidence): ParsedPowerShellCommand {
   return { valid: evidence.valid && !evidence.errors.length, evidence,
     variables: evidence.variables ?? [], typeLiterals: evidence.typeLiterals,
-    statements: [{ statementType: 'Unknown', commands: evidence.commands.map(adaptSecurityCommand), redirections: [] }] };
+    statements: referenceStatements(evidence) ?? [{ statementType: 'Unknown', commands: evidence.commands.map(adaptSecurityCommand), redirections: [] }] };
 }
 
 export function getAllCommandNames(parsed: ParsedPowerShellCommand): string[] {

@@ -285,7 +285,7 @@ export async function referencePowerShellGitSafety(evidence: PowerShellAstEviden
   const matchesWrite = (match: (arg: string, cwd: string) => boolean) =>
     commands.some((cmd, index) => GIT_SAFETY_WRITE_CMDLETS.has(canonicalNames[index]) &&
       (cmd.args.flatMap(arg => arg.split(',')).some(arg => match(arg, cwd)) ||
-        (evidence.commands[index]?.expressionPipelineSources ?? []).some(source =>
+        (evidence.commands.find(native => native.text === cmd.text)?.expressionPipelineSources ?? []).some(source =>
           match(source.value ?? source.text, cwd) ||
           (source.items ?? []).some(item => match(item.value ?? item.text, cwd))))) ||
     redirections.some(target => match(target, cwd));

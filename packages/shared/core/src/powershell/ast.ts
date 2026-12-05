@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 import { powerShellPathConfig, powerShellPathParameterKind } from './pathConfig.js';
 import { referencePowerShellReadOnly, adaptPowerShellSecurityEvidence } from './readOnlyValidation.js';
 import { isSymlinkCreatingCommand } from './modeValidation.js';
+import { statementWalker, isRawParsedOutput, transformRawOutput, type RawParsedOutput } from './parser.js';
 
 const execute = promisify(execFile);
 const MAX_INPUT_BYTES = 4500;
@@ -92,8 +93,13 @@ $result = @{
     }
   })
 }
-Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject $result -Depth 12 -Compress
+${statementWalker}
+Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject $result -Depth 16 -Compress
 `;
+// Keep the combined source walker out of Windows' 32K argv budget. Only
+// fixed, repository-owned script text is decoded as executable script;
+// the command to inspect remains a separate data-only environment value.
+const PARSER_BOOTSTRAP = "$s = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:OCEAN_PS_AST_SCRIPT)); & ([scriptblock]::Create($s))";
 
 export interface PowerShellLiteralEvidence { kind: string; text: string; value: string | null; items?: PowerShellLiteralEvidence[]; }
 export interface PowerShellAstElement {
@@ -108,6 +114,7 @@ export interface PowerShellAstElement {
 export interface PowerShellAstEvidence {
   schema: 1;
   source: string;
+  reference?: RawParsedOutput;
   valid: boolean;
   simple: boolean;
   flat?: boolean;
@@ -157,6 +164,15 @@ export function decodePowerShellAst(output: string): PowerShellAstEvidence | und
       const argument = (e as PowerShellLiteralEvidence & { argument?: unknown }).argument;
       return argument !== undefined && argument !== null && !isLiteralEvidence(argument);
     }))) return undefined;
+    if (x.reference !== undefined) {
+      if (!isRawParsedOutput(x.reference, x.source) || x.reference.valid !== x.valid) return undefined;
+      // Reject loss of native CommandAst coverage in the reference walker.
+      const parsed = transformRawOutput(x.reference);
+      const referenceTexts = parsed.statements.flatMap(s => [...s.commands, ...(s.nestedCommands ?? [])])
+        .filter(c => c.elementType === 'CommandAst').map(c => c.text).sort();
+      const nativeTexts = x.commands.map((c: any) => c.text).sort();
+      if (JSON.stringify(referenceTexts) !== JSON.stringify(nativeTexts)) return undefined;
+    }
     return x as PowerShellAstEvidence;
   } catch { return undefined; }
 }
@@ -165,13 +181,13 @@ export async function parseNativePowerShell(command: string, executable: string,
   if (typeof command !== 'string' || !command.trim() || Buffer.byteLength(command, 'utf8') > MAX_INPUT_BYTES || command.includes('\0') || signal?.aborted) return undefined;
   try {
     const { stdout } = await execute(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',
-      Buffer.from(PARSER_SCRIPT, 'utf16le').toString('base64')], {
+      Buffer.from(PARSER_BOOTSTRAP, 'utf16le').toString('base64')], {
       cwd, windowsHide: true, timeout: 5000, maxBuffer: MAX_OUTPUT_BYTES, signal,
-      env: { ...process.env, OCEAN_PS_AST_INPUT: Buffer.from(command, 'utf8').toString('base64') },
+      env: { ...process.env, OCEAN_PS_AST_INPUT: Buffer.from(command, 'utf8').toString('base64'), OCEAN_PS_AST_SCRIPT: Buffer.from(PARSER_SCRIPT, 'utf8').toString('base64') },
       encoding: 'utf8',
     });
     const evidence = decodePowerShellAst(stdout);
-    return evidence?.source === command ? evidence : undefined;
+    return evidence?.source === command && evidence.reference ? evidence : undefined;
   } catch { return undefined; }
 }
 
@@ -275,7 +291,7 @@ export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerSh
   // Reference modeValidation compound link guard: a newly created link
   // changes the path namespace for subsequent commands. Never use guessed
   // paths through it as positive evidence; still retain explicit deny checks.
-  const commands = adaptPowerShellSecurityEvidence(evidence).statements.flatMap(statement => statement.commands);
+  const commands = adaptPowerShellSecurityEvidence(evidence).statements.flatMap(statement => [...statement.commands, ...(statement.nestedCommands ?? [])]);
   let ambiguous = commands.length > 1 && commands.some(isSymlinkCreatingCommand);
   const values = (value: PowerShellLiteralEvidence | null | undefined): string[] => {
     const items = value?.kind === 'ArrayLiteralAst' ? value.items ?? [] : value ? [value] : [];

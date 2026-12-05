@@ -4,19 +4,8 @@
 import { matchWildcardPattern, parsePermissionRule, type ShellPermissionRule, type PermissionUpdate, suggestionForExactCommand as sharedSuggestionForExactCommand } from '../shell/ruleMatching.js';
 import { resolveToCanonical } from './readOnlyValidation.js';
 const POWERSHELL_TOOL_NAME = 'PowerShell';
-export function stripModulePrefix(name: string): string {
-  const idx = name.lastIndexOf('\\')
-  if (idx < 0) return name
-  // Don't strip file paths: drive letters (C:\...), UNC paths (\\server\...), or relative paths (.\, ..\)
-  if (
-    /^[A-Za-z]:/.test(name) ||
-    name.startsWith('\\\\') ||
-    name.startsWith('.\\') ||
-    name.startsWith('..\\')
-  )
-    return name
-  return name.substring(idx + 1)
-}
+export { stripModulePrefix } from './parser.js';
+import { stripModulePrefix } from './parser.js';
 export function powershellPermissionRule(
   permissionRule: string,
 ): ShellPermissionRule {

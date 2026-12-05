@@ -194,3 +194,5 @@ export { referencePowerShellReadOnly } from './powershell/readOnlyValidation.js'
 export type { PowerShellAstEvidence, PowerShellAstElement, PowerShellReadOnlySegment, PowerShellLiteralEvidence, PowerShellPathAccess, PowerShellPathAnalysis } from './powershell/ast.js';
 
 export { powershellToolCheckExactMatchPermission, powershellToolCheckPermission } from './powershell/ruleMatching.js';
+
+export { transformRawOutput as transformPowerShellRawOutput, mapStatementType as mapPowerShellStatementType, mapElementType as mapPowerShellElementType } from './powershell/parser.js';

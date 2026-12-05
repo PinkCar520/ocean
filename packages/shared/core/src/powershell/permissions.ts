@@ -157,6 +157,7 @@ export function collectPowerShellRuleDecisions(
   }
   const parsed = adaptPowerShellSecurityEvidence(evidence);
   for (const element of parsed.statements.flatMap(s => [...s.commands, ...(s.nestedCommands ?? [])])) {
+    if (element.elementType !== 'CommandAst') continue;
     if (!element.text || !element.name) { decisions.push({ behavior: 'ask' }); continue; }
     const canonicalSubCmd = element.name !== '' ? [element.name, ...element.args].join(' ') : null;
     const raw = evaluate({ ...input, command: element.text });
@@ -491,8 +492,8 @@ export function referencePowerShellPermissionCandidate(
       const subModeResult = checkPermissionMode(
         { command: subCmd },
         {
-          valid: true,
           ...parsed,
+          valid: true,
           statements: [statement],
         },
         toolPermissionContext,

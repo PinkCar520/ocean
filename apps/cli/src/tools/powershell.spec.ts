@@ -378,6 +378,12 @@ describe('CLI PowerShell tool', () => {
     await writeFile(path.join(tempRoot, '.env'), 'fixture');
     const command = "Get-Content -LiteralPath 'notes.txt'";
     const parsed = await parseNativePowerShell(command, executable, tempRoot);
+    expect(parsed?.reference?.originalCommand).toBe(command);
+    expect(parsed?.reference?.statements.length).toBeGreaterThan(0);
+    const nested = await parseNativePowerShell('if ($true) { Get-Location }; Get-Location', executable, tempRoot);
+    expect(nested?.reference?.statements[0]?.type).toBe('IfStatementAst');
+    expect(nested?.reference?.statements[0]?.nestedCommands?.[0]?.commandElements?.[0]?.text).toBe('Get-Location');
+    expect(nested?.reference?.statements[1]?.type).toBe('PipelineAst');
     expect(parsed?.valid).toBe(true);
     expect(nativePowerShellReadOnlyPaths(parsed)).toEqual(['notes.txt']);
     expect(await checkPowerShellCommandGrant({ command }, tempRoot)).toBe(true);
