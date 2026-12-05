@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { access, lstat, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -97,6 +98,31 @@ export async function getSandboxExecutable(writable: readonly string[]): Promise
   return executable;
 }
 
+/** Pin the external Host installation to the inspected library release.
+ * Do not silently import a different runtime or a workspace package. */
+export const SANDBOX_RUNTIME_VERSION = '0.0.83';
+export async function resolveSandboxRuntimeModule(writable: readonly string[]): Promise<string> {
+  const executable = await getSandboxExecutable(writable);
+  if (path.basename(executable) !== 'cli.js' || path.basename(path.dirname(executable)) !== 'dist')
+    throw new Error('Sandbox runtime must be an installed @anthropic-ai/sandbox-runtime package');
+  const dist = path.dirname(executable);
+  const packageRoot = path.dirname(dist);
+  const manifestPath = path.join(packageRoot, 'package.json');
+  const modulePath = path.join(dist, 'index.js');
+  for (const candidate of [packageRoot, dist, manifestPath, modulePath]) {
+    const info = await lstat(candidate);
+    if (info.isSymbolicLink() || (info.mode & 0o022) !== 0 ||
+        await realpath(candidate) !== candidate || writable.some(dir => inside(dir, candidate)))
+      throw new Error('Unsafe sandbox runtime package');
+  }
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  if (manifest.name !== '@anthropic-ai/sandbox-runtime' || manifest.version !== SANDBOX_RUNTIME_VERSION)
+    throw new Error('Sandbox runtime requires @anthropic-ai/sandbox-runtime@' + SANDBOX_RUNTIME_VERSION);
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  if (major < 22 || (major === 22 && minor < 12)) throw new Error('Sandbox runtime requires Node.js >=22.12');
+  return modulePath;
+}
+
 interface ExecutionOptions {
   cwd: string; timeout: number; maxBuffer: number; signal?: AbortSignal;
 }
@@ -106,7 +132,7 @@ export async function wrapWithSandbox(
 ): Promise<{ stdout: string; stderr: string }> {
   if (!policy.enabled || !policy.config) throw new Error('Missing required sandbox policy');
   const config = policy.config;
-  const executable = await getSandboxExecutable(config.filesystem.allowWrite);
+  const modulePath = await resolveSandboxRuntimeModule(config.filesystem.allowWrite);
   options.signal?.throwIfAborted();
   const dir = await mkdtemp(path.join(await realpath(tmpdir()), 'ocean-sandbox-'));
   try {
@@ -114,7 +140,8 @@ export async function wrapWithSandbox(
     await writeFile(settings, JSON.stringify(config), { flag: 'wx', mode: 0o600 });
     verifyPolicy?.();
     options.signal?.throwIfAborted();
-    return await execFileAsync(executable, ['--settings', settings, '-c', command], {
+    const worker = fileURLToPath(new URL('./sandboxRuntimeWorker.js', import.meta.url));
+    return await execFileAsync(process.execPath, [worker, modulePath, settings, command], {
       ...options, encoding: 'utf8', windowsHide: true,
     });
   } finally {

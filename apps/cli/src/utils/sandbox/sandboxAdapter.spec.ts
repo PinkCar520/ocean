@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { normalizeRules } from '@ocean/core/permission-policy';
 import { convertToSandboxRuntimeConfig, resolvePathPatternForSandbox, shellQuote, wrapWithSandbox } from './sandboxAdapter.js';
 import { PermissionPolicy } from '../permission-policy.js';
+import { createSandboxManager, type BaseSandboxManagerPort } from './sandboxManager.js';
 import { resolveSandboxFilesystemPath } from './sandboxConfig.js';
 import { createBashTool } from '../../tools/core-tools.js';
 import { createPowerShellTool } from '../../tools/powershell.js';
@@ -114,4 +115,44 @@ it('distinguishes ordinary filesystem paths from reference permission rule paths
   expect(resolveSandboxFilesystemPath('~/private/**', workspace, home)).toBe(path.join(home, 'private'));
   expect(resolveSandboxFilesystemPath('./private', workspace, home)).toBe(path.join(workspace, 'private'));
   expect(() => resolveSandboxFilesystemPath('../outside', workspace, home)).toThrow();
+});
+
+
+it('ports initialization memoization and runtime lifecycle without unsandboxed fallback', async () => {
+  const config = convertToSandboxRuntimeConfig('/workspace', '/workspace', '/home/test', [], [], []);
+  const runtime: BaseSandboxManagerPort = {
+    initialize: vi.fn().mockResolvedValue(undefined),
+    isSupportedPlatform: vi.fn().mockReturnValue(true),
+    checkDependencies: vi.fn().mockReturnValue({ errors: [], warnings: [] }),
+    isSandboxingEnabled: vi.fn().mockReturnValue(true),
+    updateConfig: vi.fn(),
+    wrapWithSandbox: vi.fn().mockResolvedValue('sandboxed command'),
+    cleanupAfterCommand: vi.fn(),
+    getSandboxViolationStore: vi.fn().mockReturnValue({}),
+    annotateStderrWithSandboxFailures: vi.fn().mockReturnValue('annotated'),
+    reset: vi.fn().mockResolvedValue(undefined),
+  };
+  const manager = createSandboxManager(runtime, config);
+  await expect(manager.wrapWithSandbox('command')).rejects.toThrow('initialize');
+  await Promise.all([manager.initialize(), manager.initialize()]);
+  expect(runtime.initialize).toHaveBeenCalledTimes(1);
+  const ask = vi.mocked(runtime.initialize).mock.calls[0][1];
+  expect(await ask?.({ host: 'unlisted.example.com' })).toBe(false);
+  expect(await manager.wrapWithSandbox('command')).toBe('sandboxed command');
+  expect(runtime.wrapWithSandbox).toHaveBeenCalledWith('command', undefined, undefined, undefined);
+  await expect(manager.wrapWithSandbox('command', undefined, { filesystem: config.filesystem })).rejects.toThrow('overrides');
+  vi.mocked(runtime.wrapWithSandbox).mockResolvedValueOnce('command');
+  await expect(manager.wrapWithSandbox('command')).rejects.toThrow('did not wrap');
+  manager.refreshConfig();
+  expect(runtime.updateConfig).toHaveBeenCalledWith(config);
+  expect(manager.annotateStderrWithSandboxFailures('command', 'error')).toBe('annotated');
+  manager.cleanupAfterCommand();
+  await manager.reset();
+  expect(runtime.cleanupAfterCommand).toHaveBeenCalledTimes(1);
+  expect(runtime.reset).toHaveBeenCalledTimes(1);
+  await expect(manager.wrapWithSandbox('command')).rejects.toThrow('initialize');
+  vi.mocked(runtime.checkDependencies).mockReturnValueOnce({ errors: ['missing dependency'], warnings: [] });
+  await expect(manager.initialize()).rejects.toThrow('missing dependency');
+  await manager.initialize();
+  expect(runtime.initialize).toHaveBeenCalledTimes(2);
 });
