@@ -253,9 +253,8 @@ export function createFileWriteTool() {
       }
 
       try {
-        // Ensure parent directory exists
-        const dir = path.dirname(filePath);
-        await fs.mkdir(dir, { recursive: true });
+        // The checkpoint writer creates parents after its authorization and journal checks.
+        ctx.verifyCheckpointPolicy?.();
         throwIfAborted(ctx);
         const checkpointId = await new Checkpoints(ctx).change([{ path: filePath, content: input.content }]);
         
