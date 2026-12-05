@@ -9,7 +9,8 @@ import { AuthUI } from '../auth.js';
 import { ApprovalPrompt } from '../approval-prompt.js';
 import { SkillsPanel } from '../skills-panel.js';
 import { McpPanel, type McpPanelInput } from '../mcp-panel.js';
-import { MessageList } from '../message-list.js';
+import { MessageList, RunStatus } from '../message-list.js';
+import { attachReferences } from '../contextReferences.js';
 import { ToolCallDisplay } from '../tool-call-display.js';
 import { stringWidth } from '../markdown/format.js';
 import type { McpClientManager } from '../../mcp/client.js';
@@ -274,5 +275,35 @@ it('routes the first MCP panel key through the already active app input owner', 
     await vi.waitFor(() => expect(terminal.read()).toContain('mcp__fixture__echo'));
     terminal.reset(); await terminal.key('\x1b');
     await vi.waitFor(() => expect(terminal.read()).toContain('Disable server'));
+  });
+});
+
+
+it('keeps Working outside the composer and shows only resolved reference summaries', async () => {
+  const content = await attachReferences('inspect @scripts/installCli.py @docs/', async (tool) => tool === 'glob'
+    ? { files: ['guide.md'] } : { content: 'PRIVATE_BODY_NOT_FOR_UI\nline two' });
+  await withTerminal(<MessageList messages={[{ role: 'user', content }]} streamingText="" isThinking={false}
+    toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Read scripts/installCli.py (2 lines)'));
+    expect(terminal.read()).toContain('Listed directory docs/');
+    expect(terminal.read()).not.toContain('PRIVATE_BODY_NOT_FOR_UI');
+  });
+  await withTerminal(<MessageInput isWaiting={false} isThinking onSubmit={() => {}} />, 80, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('─'.repeat(79)));
+    expect(terminal.read()).not.toContain('Working...');
+  });
+  await withTerminal(<RunStatus active />, 80, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Working...'));
+  });
+});
+
+it('approval uses the last keyboard selection and consumes a decision once', async () => {
+  const decide = vi.fn();
+  const pending = { id: 'test', request: { toolName: 'bash', args: { command: 'pwd' }, sessionId: 's', workspace: '/workspace', policyVersion: 'p' }, resolve: vi.fn() };
+  await withTerminal(<ApprovalPrompt pending={pending} onDecide={decide} />, 80, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Allow for this session'));
+    await terminal.burst('\x1b[B', '\r', '\r');
+    await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('test', { kind: 'approved', scope: 'session' }));
+    expect(decide).toHaveBeenCalledOnce();
   });
 });

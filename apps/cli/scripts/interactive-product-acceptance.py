@@ -488,6 +488,7 @@ def run():
             wait(lambda s: '@range.txt#L2' in s and 'space dir/' in s, 'multiple reference input')
             send(b'\r')
             wait(lambda s: 'REFERENCE_COMPLETE' in s and 'Type your query' in s, 'reference delivered to model')
+            wait(lambda s: 'Read reference-fixture.txt' in s and 'Listed directory space dir/' in s, 'resolved attachment summaries visible')
             query('DENIED_REFERENCE_CASE @private/secret.txt ')
             wait(lambda s: 'Reference requires Read permission' in s and 'Type your query' in s, 'denied reference rejected')
             assert len(requests) == 1, 'denied reference must not reach model'

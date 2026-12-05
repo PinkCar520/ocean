@@ -1,13 +1,16 @@
 import { cliSymbols, cliHints } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
-import React, { useEffect, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import type { ApprovalDecision } from '../approval/types.js';
 import type { PendingApproval } from '../approval/ink-approval.js';
 
+export type ApprovalPromptInput = Parameters<typeof useInput>[0];
+
 interface ApprovalPromptProps {
   pending: PendingApproval;
   onDecide: (id: string, decision: ApprovalDecision) => void;
+  inputRouter?: React.MutableRefObject<ApprovalPromptInput | null>;
 }
 
 const OPTIONS: Array<{ label: string; decision: ApprovalDecision }> = [
@@ -26,8 +29,10 @@ function summarizeArgs(args: Record<string, unknown>): string {
   }
 }
 
-export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
+export function ApprovalPrompt({ pending, onDecide, inputRouter }: ApprovalPromptProps) {
   const [selected, setSelected] = useState(0);
+  const selection = useRef(0);
+  const consumed = useRef(false);
   const options = pending.request.skillActivationApproval
     ? [{ label: 'Activate and allow declared tools in this Run', decision: { kind: 'approved', scope: 'skill' } as ApprovalDecision },
       { label: 'Activate without automatic permissions', decision: { kind: 'approved', scope: 'once' } as ApprovalDecision }, OPTIONS[2]]
@@ -39,34 +44,36 @@ export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
       ? [OPTIONS[0], OPTIONS[1], OPTIONS[2], { label: 'Allow and apply the listed session permission updates', decision: { kind: 'approved', scope: 'permissionUpdates' } as ApprovalDecision }]
       : OPTIONS;
 
-  // Reset selection when the pending request changes.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    selection.current = 0;
+    consumed.current = false;
     setSelected(0);
   }, [pending.id]);
 
-  useInput((input, key) => {
-    if (key.upArrow) {
-      setSelected((s) => (s - 1 + options.length) % options.length);
-      return;
+  const handleInput: ApprovalPromptInput = (input, key) => {
+    if (consumed.current) return;
+    const choose = (decision: ApprovalDecision) => {
+      consumed.current = true;
+      onDecide(pending.id, decision);
+    };
+    if (key.upArrow || key.downArrow) {
+      const delta = key.upArrow ? -1 : 1;
+      selection.current = (selection.current + delta + options.length) % options.length;
+      setSelected(selection.current);
+    } else if (key.return) {
+      choose((options[selection.current] ?? options[0]).decision);
+    } else if (key.escape) {
+      choose({ kind: 'rejected', reason: 'Rejected by user (Esc).' });
+    } else if (/^[1-9]$/.test(input) && Number(input) <= options.length) {
+      choose(options[Number(input) - 1].decision);
     }
-    if (key.downArrow) {
-      setSelected((s) => (s + 1) % options.length);
-      return;
-    }
-    if (key.return) {
-      onDecide(pending.id, (options[selected] ?? options[0]).decision);
-      return;
-    }
-    if (key.escape) {
-      onDecide(pending.id, { kind: 'rejected', reason: 'Rejected by user (Esc).' });
-      return;
-    }
-    // Number keys 1/2/3 for quick selection.
-    const num = parseInt(input, 10);
-    if (num >= 1 && num <= options.length) {
-      onDecide(pending.id, options[num - 1].decision);
-    }
-  });
+  };
+  useLayoutEffect(() => {
+    if (!inputRouter) return;
+    inputRouter.current = handleInput;
+    return () => { if (inputRouter.current === handleInput) inputRouter.current = null; };
+  }, [inputRouter, handleInput]);
+  useInput(handleInput, { isActive: !inputRouter });
 
   const { request } = pending;
 

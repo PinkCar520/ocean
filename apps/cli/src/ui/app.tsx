@@ -23,7 +23,7 @@ import { SessionStore, type StoredSession } from '../utils/session-store.js';
 import { formatTaskPlan } from '../utils/task-manager.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
 import { StatusBar } from './status-bar.js';
-import { MessageList } from './message-list.js';
+import { MessageList, RunStatus } from './message-list.js';
 import { ToolCallDisplay } from './tool-call-display.js';
 import { MessageInput } from './message-input.js';
 import * as path from 'node:path';
@@ -61,7 +61,7 @@ import { allowedReferenceTool, attachReferences, referencePromptForHistory } fro
 import { filterReferenceFiles } from './contextReferenceIndex.js';
 import { CONFIG } from '../utils/config.js';
 import { InkApprovalCoordinator, type PendingApproval } from '../approval/ink-approval.js';
-import { ApprovalPrompt } from './approval-prompt.js';
+import { ApprovalPrompt, type ApprovalPromptInput } from './approval-prompt.js';
 import type { ApprovalHandler, ApprovalRequest } from '../approval/types.js';
 
 /**
@@ -111,6 +111,7 @@ export function InkApp(props: InkAppProps) {
     return props.approvalCoordinator.subscribe(sync);
   }, [props.approvalCoordinator]);
   const pendingApproval = pendingApprovals[0];
+  const approvalInput = useRef<ApprovalPromptInput | null>(null);
 
   // 测量整帧高度：输入框据此把真实终端光标放到输入行，
   // 否则中文输入法的预编辑文本和候选词会画在整帧最底部。
@@ -188,6 +189,9 @@ export function InkApp(props: InkAppProps) {
         return allowedReferenceTool(name, args, props.tools, permissionPolicy, hooks, abortController.signal);
       });
       if (permissionPolicy.getPolicyVersion() !== referencePolicyVersion) throw Error('Permission policy changed during reference resolution.');
+      // Show only the resolved attachment summaries. The actual content is
+      // retained in the same prompt sent to Core and its durable transcript.
+      setMessages(prev => prev.map(message => message === userMsg ? { role: 'user', content: prompt } : message));
       const authorization = createCliToolAuthorization(
         permissionPolicy,
         async context => {
@@ -479,6 +483,11 @@ export function InkApp(props: InkAppProps) {
   }, [models, props, displayName, permissionPolicy, exit]);
 
   useInput((input, key) => {
+    if (approvalInput.current || props.approvalCoordinator.getPending().length) {
+      if (key.ctrl && input === 'c') activeAbortController.current?.abort(new Error('Stopped by user'));
+      else approvalInput.current?.(input, key);
+      return;
+    }
     if (mcpInput.current) { mcpInput.current(input, key); return; }
     if (mcpOpen) return;
     if (key.shift && key.tab && !isThinking && props.setSessionMode) {
@@ -523,7 +532,7 @@ export function InkApp(props: InkAppProps) {
       <MessageList
         messages={messages}
         streamingText={streamingText}
-        isThinking={isThinking}
+        isThinking={isThinking && !pendingApproval}
         toolCalls={currentToolCalls}
         toolResults={currentToolResults}
         commandOutput={commandOutput}
@@ -531,8 +540,12 @@ export function InkApp(props: InkAppProps) {
         error={error}
       />
 
+      <RunStatus active={isThinking && !pendingApproval && !skillsOpen && !mcpOpen} />
+
       {pendingApproval && (
         <ApprovalPrompt
+          key={pendingApproval.id}
+          inputRouter={approvalInput}
           pending={pendingApproval}
           onDecide={(id, decision) => props.approvalCoordinator.decide(id, decision)}
         />
@@ -545,7 +558,7 @@ export function InkApp(props: InkAppProps) {
           try { props.toolContext.verifyWorkspaceTrust?.(); props.skillAvailability?.toggle(skill); refreshSkills(n => n + 1); }
           catch (err) { setError(String(err)); }
         }} onClose={() => setSkillsOpen(false)} />}
-      <Box display={skillsOpen || mcpOpen ? 'none' : 'flex'} flexDirection="column">
+      <Box display={pendingApproval || skillsOpen || mcpOpen ? 'none' : 'flex'} flexDirection="column">
       <MessageInput
         key={props.activeSession.session.id}
         history={messages.flatMap((message) => {

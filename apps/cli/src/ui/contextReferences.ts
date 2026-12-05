@@ -26,6 +26,28 @@ export function referencePromptForHistory(content: ReferencePrompt): string {
   } catch { return original; }
 }
 
+/** Presentation only: summarize resolved attachment metadata, never its body.
+ * The same persisted prompt provides the summary after resume. No new read
+ * or permission grant is performed by this function. */
+export function referenceSummaries(content: ReferencePrompt): string[] {
+  const prompt = typeof content === 'string' ? content : content.find(part => part.type === 'text')?.text ?? '';
+  const boundary = prompt.lastIndexOf(referenceBoundary);
+  if (boundary < 0 || referencePromptForHistory(content) === prompt) return [];
+  try {
+    const attachments = JSON.parse(prompt.slice(boundary + referenceBoundary.length));
+    if (!Array.isArray(attachments) || attachments.length > maxReferences) return [];
+    return attachments.flatMap(item => {
+      if (!item || typeof item.path !== 'string' || /[\x00-\x1f\x7f-\x9f]/.test(item.path)) return [];
+      const path = item.path;
+      if (item.kind === 'directory' && Array.isArray(item.files)) return ['Listed directory ' + path + (item.truncated ? ' (truncated)' : '')];
+      if (item.kind === 'text' && typeof item.content === 'string') return ['Read ' + path + ' (' + (item.content ? item.content.split('\n').length : 0) + (item.truncated ? '+' : '') + ' lines)'];
+      if (item.kind === 'image') return ['Read image ' + path];
+      if (item.kind === 'notebook') return ['Read notebook ' + path + (item.truncated ? ' (truncated)' : '')];
+      return [];
+    });
+  } catch { return []; }
+}
+
 /** User-facing line numbers are one-based; file_read accepts zero-based offsets. */
 export function parseReferenceRange(mention: string): { path: string; offset?: number; limit?: number } {
   const match = /^(.+)#L(\d+)(?:-(\d+))?$/.exec(mention);

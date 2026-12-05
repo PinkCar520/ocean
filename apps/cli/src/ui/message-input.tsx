@@ -194,7 +194,8 @@ export function MessageInput({
     }
 
     if (!value && isThinking) {
-      return <Text dimColor>⠋ Working...</Text>;
+      // Runtime progress belongs to the REPL, never the editable input.
+      return <Text> </Text>;
     }
 
     // Render logic for characters

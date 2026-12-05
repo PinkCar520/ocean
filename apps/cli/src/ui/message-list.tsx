@@ -3,7 +3,7 @@ import { cliColors } from './design/tokens.js';
 import React, { useState, useEffect } from 'react';
 import { Box, Text } from 'ink';
 import type { ModelMessage } from 'ai';
-import { referencePromptForHistory } from './contextReferences.js';
+import { referencePromptForHistory, referenceSummaries } from './contextReferences.js';
 import { ToolCallDisplay } from './tool-call-display.js';
 import { Markdown, StreamingMarkdown } from './markdown/markdown.js';
 
@@ -56,17 +56,7 @@ export function MessageList({
   commandType,
   error,
 }: MessageListProps) {
-  const [spinnerFrame, setSpinnerFrame] = useState(0);
   const [cursorVisible, setCursorVisible] = useState(true);
-
-  // Spinner animation
-  useEffect(() => {
-    if (!isThinking) return;
-    const interval = setInterval(() => {
-      setSpinnerFrame(prev => (prev + 1) % SPINNERS.length);
-    }, 80);
-    return () => clearInterval(interval);
-  }, [isThinking]);
 
   // Cursor blink animation
   useEffect(() => {
@@ -95,6 +85,7 @@ export function MessageList({
                   {referencePromptForHistory(msg.content)}
                 </Text>
               </Box>
+              {referenceSummaries(msg.content).map((summary, index) => <Box key={index} paddingLeft={2}><Text dimColor>{'└ ' + summary}</Text></Box>)}
             </Box>
           );
         }
@@ -136,15 +127,6 @@ export function MessageList({
         </Box>
       )}
 
-      {/* Thinking indicator with spinner */}
-      {isThinking && !streamingText && toolCalls.length === 0 && (
-        <Box marginBottom={1}>
-          <Text bold color={cliColors.accent}>
-            {`${SPINNERS[spinnerFrame]} Thinking...`}
-          </Text>
-        </Box>
-      )}
-
       {/* Command output */}
       {commandOutput && (
         <Box flexDirection="column" marginBottom={1}>
@@ -174,3 +156,15 @@ export function MessageList({
   );
 }
 
+
+
+/** REPL-owned run status, independent of transcript and composer. */
+export function RunStatus({ active }: { active: boolean }) {
+  const [frame, setFrame] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setFrame(value => (value + 1) % SPINNERS.length), 100);
+    return () => clearInterval(timer);
+  }, [active]);
+  return active ? <Box marginBottom={1}><Text color={cliColors.accent}>{SPINNERS[frame]} Working...</Text><Text dimColor> · Esc to interrupt</Text></Box> : null;
+}
