@@ -287,6 +287,7 @@ export async function toAgentToolSet(
           if (permissionPolicy.evaluate(name, input) === 'deny') {
             return { error: `Permission policy denied ${name}. Check the active Ocean settings.` };
           }
+          const policyVersion = permissionPolicy.getPolicyVersion();
           const execution = await executionContext();
           let executionInput = input;
           if (name === 'task_plan') {
@@ -314,7 +315,7 @@ export async function toAgentToolSet(
           const usesWorkingRoots = fileTools.has(name) || ['grep', 'glob', 'checkpoint'].includes(name);
           const getAdditionalWorkingRoots = usesWorkingRoots ? () => [...permissionPolicy.getAdditionalWorkingDirectories().keys()] : undefined;
           const additionalWorkingRoots = getAdditionalWorkingRoots?.();
-          const policyVersion = permissionPolicy.getPolicyVersion();
+          if (permissionPolicy.getPolicyVersion() !== policyVersion) return { error: 'Permission policy changed before tool execution.' };
           const verifyCheckpointPolicy = () => {
             if (permissionPolicy.getPolicyVersion() !== policyVersion) throw new Error('Permission policy changed during file operation.');
           };
