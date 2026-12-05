@@ -2,6 +2,7 @@ name: Ocean Quality Gate
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main, develop, 'feat/core-v2-final-integration']
   workflow_dispatch:
@@ -194,6 +195,15 @@ jobs:
     needs: product-scope
     if: needs.product-scope.outputs.ios == 'true'
     uses: ./.github/workflows/olo-ios.yml
+
+  # Paid acceptance is separate from the existing deterministic required check.
+  real-model-eval:
+    needs: required-quality
+    if: needs.required-quality.result == 'success' && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/cli-agent-eval.yml
 
   # Preserve the required check name; conditional jobs may skip only when scope says so.
   required-quality:

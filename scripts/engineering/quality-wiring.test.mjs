@@ -45,7 +45,7 @@ test('existing Ruleset check aggregates every quality dependency and fails close
  assert.match(gate,/permissions: \{\}/);
  assert.doesNotMatch(gate,/continue-on-error|actions\/checkout/);
  const pairs={QUALITY:'quality',POSTGRES:'postgres',GOVERNANCE:'engineering-governance',INFRASTRUCTURE:'infrastructure',ANALYSIS:'engineering-analysis',CODEMOD:'engineering-codemod',WORKSPACE:'workspace-verification',BROWSER:'engineering-browser',SCOPE:'product-scope',WEBSITE:'website',IOS:'olo-ios',CLI_NATIVE:'cli-native'};
- const actualJobs=[...ci.matchAll(/^  ([\w-]+):\n(?=    (?:name|uses|needs):)/gm)].map(match=>match[1]).filter(job=>job!=='required-quality');
+ const actualJobs=[...ci.matchAll(/^  ([\w-]+):\n(?=    (?:name|uses|needs):)/gm)].map(match=>match[1]).filter(job=>job!=='required-quality' && job!=='real-model-eval');
  assert.deepEqual(actualJobs.sort(),Object.values(pairs).sort());
  for(const [key,job] of Object.entries(pairs)){
   assert.ok(gate.includes(key+': $'+'{{ needs.'+job+'.result }}'));
@@ -212,4 +212,19 @@ test('required quality gate reuses native CLI product and release candidate chec
  for(const script of ['packageCli.mjs','verifyPortableCli.mjs','verifyCliLifecycle.py']) assert.ok(native.includes(script));
  assert.match(ci,/CLI_NATIVE: \$\{\{ needs.cli-native.result \}\}/);
  assert.match(ci,/WORKSPACE SCOPE CLI_NATIVE; do/);
+});
+
+
+test('paid Eval follows successful deterministic quality only for the approved ready PR',()=>{
+ const ci=read('.github/workflows/ci.yml');
+ const block=ci.split('\n  real-model-eval:\n')[1].split(/\n  [\w-]+:/)[0];
+ assert.match(ci,/types: \[opened, synchronize, reopened, ready_for_review\]/);
+ assert.match(block,/needs: required-quality/);
+ assert.equal(block.match(/^    if: (.+)$/m)?.[1], "needs.required-quality.result == 'success' && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false");
+ assert.match(block,/uses: \.\/\.github\/workflows\/cli-agent-eval\.yml/);
+ const wf=read('.github/workflows/cli-agent-eval.yml');
+ assert.match(wf,/group: ocean-real-eval-\$\{\{ github\.sha \}\}/);
+ assert.match(wf,/cancel-in-progress: false/);
+ assert.ok(wf.includes('agent-eval-$REVISION-$status'));
+ assert.ok(wf.includes('steps.prior.outputs.skip'));
 });
