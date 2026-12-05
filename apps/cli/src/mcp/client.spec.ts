@@ -87,7 +87,7 @@ it('connects to a real stdio MCP server, discovers and calls its tool', async ()
     expect((await manager.getAllTools()).map((tool) => tool.name)).toEqual(['mcp__echo__echo']);
     await expect(manager.callTool('mcp__echo__echo', { text: 42 })).rejects.toThrow('Invalid MCP tool arguments');
     expect(await manager.callTool('mcp__echo__echo', { text: 'hello' })).toMatchObject({ content: [{ text: 'hello' }] });
-    const host = createCliToolHost(await toAgentToolSet({ cwd: root, userId: 'tester' }, manager));
+    const host = createCliToolHost(await toAgentToolSet({ cwd: root, userId: 'tester', sessionId: 'mcp-core-test' }, manager));
     const descriptor = host.resolveTool('mcp__echo__echo')!;
     await expect(descriptor.validate({ text: 42 })).rejects.toThrow('Invalid input');
     const input = await descriptor.validate({ text: 'core-validation' });
@@ -101,7 +101,7 @@ it('connects to a real stdio MCP server, discovers and calls its tool', async ()
     await manager.configureServer('echo');
     expect((await manager.getAllTools()).map(tool => tool.name)).toEqual(['mcp__echo__echo']);
     expect(await manager.callTool('mcp__echo__echo', { text: 'reconnected' })).toMatchObject({ content: [{ text: 'reconnected' }] });
-    const reopened = createCliToolHost(await toAgentToolSet({ cwd: root, userId: 'tester' }, manager));
+    const reopened = createCliToolHost(await toAgentToolSet({ cwd: root, userId: 'tester', sessionId: 'mcp-core-test' }, manager));
     const valid = await reopened.resolveTool('mcp__echo__echo')!.validate({ text: 'core-reconnected' });
     await expect(reopened.host.execute({ id: 'mcp-reconnected', runId: 'run', toolName: 'mcp__echo__echo', input: valid, inputDigest: 'test', host: 'local' })).resolves.toMatchObject({ content: [{ text: 'core-reconnected' }] });
   } finally { await manager.disconnectAll(); await rm(root, { recursive: true, force: true }); }
