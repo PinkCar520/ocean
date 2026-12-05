@@ -64,3 +64,5 @@ Manual quality workflow on main produces per-platform candidate artifacts with c
 ## Joint review notes
 
 The existing infrastructure gate explicitly enumerates credential-only job environments. The Eval job has its own exact allowlisted `ocean-cli-eval` environment, `deployment: false`, main-only manual execution and read-only repository permissions; existing production jobs retain their original restrictions. Installer review adds canonical-prefix and private regular lock validation plus a digest-valid path-traversal regression. No release certification is granted by these static changes. Real model credentials/environment protection and historical release evidence remain external prerequisites.
+
+Eval oracle review: expected values and assertions now stay outside the candidate container, which receives only a snapshot of the candidate and test inputs. The evaluator compares actual structured output and post-call arguments, including randomized input cases; a self-reported PASS string is rejected. This reduces trivial false passes, not a claim of adversarial benchmark completeness. Current real-model task scope remains two small file-editing tasks.

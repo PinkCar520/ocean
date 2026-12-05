@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { cases, limits, prepareRequest, usageFromSse } from './agentEvalCases.mjs';
+import { cases, limits, prepareRequest, usageFromSse, taskProbes, verifyProbeResults } from './agentEvalCases.mjs';
 
 const exec = promisify(execFile);
 const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
@@ -27,7 +27,7 @@ const results = [];
 for (const task of cases) {
   const started = performance.now();
   const root = await mkdtemp(join(tmpdir(), 'ocean-agent-eval-'));
-  const home = join(root, 'home'), project = join(root, 'project'), oracle = join(root, 'oracle');
+  const home = join(root, 'home'), project = join(root, 'project'), probeDir = join(root, 'probe');
   const stats = { requests: 0, inputTokens: 0, outputTokens: 0, usageComplete: true };
   let passed = false, reason = 'evaluation failed', name;
   const server = createServer(async (req, res) => {
@@ -63,9 +63,8 @@ for (const task of cases) {
     }
   });
   try {
-    for (const dir of [home, project, oracle]) await mkdir(dir);
+    for (const dir of [home, project, probeDir]) await mkdir(dir, { mode: 0o755 });
     await writeFile(join(project, 'solution.cjs'), task.source);
-    await writeFile(join(oracle, 'test.cjs'), task.oracle);
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const addr = server.address();
@@ -86,13 +85,23 @@ for (const task of cases) {
     const stat = await lstat(candidate);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536 || await readFile(candidate, 'utf8') === task.source)
       throw Error('No valid source change');
+    // Snapshot only the validated regular file into a fresh read-only mount;
+    // expected outputs never enter the candidate container or workspace.
+    const probes = taskProbes(task.id);
+    await writeFile(join(probeDir, 'solution.cjs'), await readFile(candidate), { mode: 0o644 });
+    await writeFile(join(probeDir, 'inputs.json'), JSON.stringify(probes.map(p => p.input)), { mode: 0o644 });
+    await writeFile(join(probeDir, 'invoke.cjs'), [
+      "const inputs = require('./inputs.json');",
+      "const f = require('./solution.cjs');",
+      "const actual = inputs.map(input => ({ value: f(...input), after: input }));",
+      "process.stdout.write(JSON.stringify(actual));",
+    ].join('\n'), { mode: 0o644 });
     name = 'ocean-eval-' + randomUUID();
     const check = await exec('docker', ['run', '--rm', '--name', name, '--network', 'none', '--read-only',
       '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '128m', '--cpus', '1',
-      '--user', '65534:65534', '--mount', 'type=bind,source=' + project + ',target=/project,readonly',
-      '--mount', 'type=bind,source=' + oracle + ',target=/oracle,readonly', imageInfo.Id,
-      'node', '/oracle/test.cjs'], { env: cleanEnv, timeout: 15000, maxBuffer: 65536 });
-    if (check.stdout.trim() !== 'OCEAN_ORACLE_PASS') throw Error('Independent oracle failed');
+      '--user', '65534:65534', '--mount', 'type=bind,source=' + probeDir + ',target=/probe,readonly', imageInfo.Id,
+      'node', '/probe/invoke.cjs'], { env: cleanEnv, timeout: 15000, maxBuffer: 65536 });
+    verifyProbeResults(probes, JSON.parse(check.stdout));
     passed = true; reason = 'independent oracle passed';
   } catch {
     // Never persist provider errors, prompts, model text, or credentials.
