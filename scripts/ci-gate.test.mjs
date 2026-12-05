@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 test('all image publishing jobs require the same reusable quality gate', () => {
  const deploy = read('.github/workflows/deploy.yml');
@@ -21,7 +22,7 @@ test('quality checks include types, unit tests, HTTP and fault regressions witho
 test('the full PostgreSQL gate builds and requires the local CLI before Worker E2E', () => {
  const ci = read('.github/workflows/ci.yml');
  const script = read('apps/gateway/scripts/verify-postgres.sh');
- assert.match(ci, /name: Isolated PostgreSQL Worker and provider protocol acceptance\s+run: bash apps\/gateway\/scripts\/verify-postgres\.sh\s*\n/);
+ assert.match(ci, /name: Isolated PostgreSQL Worker and provider protocol acceptance\s+run: bash apps\/gateway\/scripts\/verify-postgres\.sh --ci\s*\n/);
  assert.match(script, /if .*--browser.*; then[\s\S]+?exit 0\nfi/);
  const full = script.slice(script.indexOf('exit 0\nfi') + 'exit 0\nfi'.length);
  assert.match(full, /pnpm --filter @ocean\/cli build[\s\S]+?export OCEAN_E2E_CLI_ENTRY="\$PWD\/apps\/cli\/dist\/index\.js"[\s\S]+?if \[\[ ! -s "\$OCEAN_E2E_CLI_ENTRY" \]\]; then[\s\S]+?exit 1\nfi[\s\S]+?pnpm --filter gateway exec jest --config \.\/test\/jest-e2e\.json --runInBand/);
@@ -116,5 +117,32 @@ test('credential-only workflow jobs retain production environment without creati
    assert.match(job, /\n    environment:\n      name: production\n      deployment: false\n/);
    assert.ok(job.includes("github.ref == 'refs/heads/main'"), file + ': missing main-only guard for ' + name);
   }
+ }
+});
+
+test('PostgreSQL CI owns all explicitly database-gated suites while standalone keeps the full checks', () => {
+ const ci = read('.github/workflows/ci.yml');
+ const script = read('apps/gateway/scripts/verify-postgres.sh');
+ const core = ci.split('\n  quality:\n')[1].split('\n  postgres:')[0];
+ for (const command of ['ci:typecheck','ci:unit','ci:e2e','ci:faults']) assert.ok(core.includes('pnpm run '+command));
+ const block = script.split("if [ \"${1:-}\" = '--ci' ]; then\n")[1];
+ assert.ok(block);
+ const [focused, rest] = block.split('\nelse\n');
+ assert.ok(focused.includes("jest --runInBand --testPathPatterns='\\.postgres\\.integration\\.spec\\.ts$'"));
+ assert.ok(focused.includes("jest --config ./test/jest-e2e.json --runInBand --testPathPatterns='\\.postgres\\.e2e-spec\\.ts$'"));
+ assert.doesNotMatch(focused,/vitest run|tsc --noEmit|passWithNoTests/);
+ const [full, common] = rest.split('\nfi\n');
+ for (const command of ['gateway exec jest --runInBand','gateway exec jest --config ./test/jest-e2e.json --runInBand','@ocean/cli exec vitest run','@ocean/cli exec tsc --noEmit','gateway exec tsc --noEmit']) assert.ok(full.includes(command));
+ assert.match(common,/pnpm --filter gateway exec prisma validate/);
+ assert.match(common,/git diff --check/);
+ // Fail the gate if a new explicit PG opt-in test falls outside the focused Jest patterns.
+ const files = execFileSync('git',['grep','-l','-E','OCEAN_[A-Z0-9_]+_PG_TEST','--','apps/gateway/src','apps/gateway/test','apps/cli/src'],{cwd:new URL('../',import.meta.url),encoding:'utf8'}).trim().split('\n');
+ const suites = files.filter(file=>/(\.spec\.ts|\.e2e-spec\.ts)$/.test(file));
+ const known = ['apps/gateway/src/worker/run-ownership.postgres.integration.spec.ts','apps/gateway/src/worker/tool-idempotency.postgres.integration.spec.ts','apps/gateway/src/tool/device-rpc.postgres.integration.spec.ts','apps/gateway/test/worker.postgres.e2e-spec.ts'];
+ for (const file of known) assert.ok(suites.includes(file),file+' must remain in PG acceptance');
+ for (const file of suites) {
+  assert.match(file,/^apps\/gateway\/(?:src\/.*\.postgres\.integration\.spec\.ts|test\/.*\.postgres\.e2e-spec\.ts)$/,file);
+  const flags = [...read(file).matchAll(/OCEAN_[A-Z0-9_]+_PG_TEST/g)].map(match=>match[0]);
+  for (const flag of new Set(flags)) assert.ok(script.includes(flag+'=1'),flag+' must be enabled in isolated PG acceptance');
  }
 });

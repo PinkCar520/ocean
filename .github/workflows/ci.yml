@@ -68,7 +68,7 @@ jobs:
       - name: Generate Prisma client
         run: pnpm --filter gateway exec prisma generate
       - name: Isolated PostgreSQL Worker and provider protocol acceptance
-        run: bash apps/gateway/scripts/verify-postgres.sh
+        run: bash apps/gateway/scripts/verify-postgres.sh --ci
 
   engineering-governance:
     name: Engineering governance and source intelligence

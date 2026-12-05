@@ -151,7 +151,7 @@ test('parallel jobs preserve all acceptance checks and locked dependency setup',
  const job=id=>ci.split('\n  '+id+':\n')[1].split(/\n  [\w-]+:/)[0];
  const expected={
   quality:['prisma generate','pnpm run ci:typecheck','pnpm run ci:unit','pnpm run ci:e2e','pnpm run ci:faults'],
-  postgres:['prisma generate','bash apps/gateway/scripts/verify-postgres.sh'],
+  postgres:['prisma generate','bash apps/gateway/scripts/verify-postgres.sh --ci'],
   'engineering-governance':['pnpm run audit:governance','pnpm run audit:test','pnpm run audit:source','pnpm run audit:ui'],
   infrastructure:['sudo apt-get install -y nginx','python3 deploy/ingress/verify_transport.py','sh -n deploy/ingress/certbot-deploy-hook.sh','python3 deploy/ingress/verify_tls.py','node --test scripts/ci-gate.test.mjs','python3 -m py_compile deploy/acceptance_disposable.py',"python3 -m unittest discover -s deploy -p 'test_*.py' -v","find apps scripts -type f -name '*.sh'","bash scripts/verify-compose-parity.sh","bash scripts/verify-inference-image.sh"]
  };
