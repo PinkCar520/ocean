@@ -588,7 +588,7 @@ export function InkApp(props: InkAppProps) {
         onSelect={(model, effort) => { commitModel(model, effort); setModelOpen(false); }}
         onCancel={() => { setCommandOutput('Kept model as ' + selectedModel); setCommandType('model'); setModelOpen(false); }} />}
       {permissionsOpen && <PermissionRuleList policy={permissionPolicy} workspace={props.workspace} sessionId={props.activeSession.session.id}
-        inputRouter={permissionsInput} onClose={() => setPermissionsOpen(false)} denials={recentDenials.list()}
+        inputRouter={permissionsInput} onClose={changes => { setPermissionsOpen(false); setCommandOutput(changes?.length ? changes.join('\n') : 'Permissions dialog dismissed'); setCommandType('help'); }} denials={recentDenials.list()}
         onRetry={entries => { setPermissionsOpen(false); void handleSubmit('Please reconsider these previously denied tool operations only if still necessary. Re-evaluate all current permissions and ask for approval where required. Do not bypass any restriction. Operations: ' + JSON.stringify(entries.map(entry => ({ tool: entry.toolName, command: entry.retryCommand })))); }}
         onChange={() => { props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]); refreshSkills(n => n + 1); }} />}
       <Box display={pendingApproval || skillsOpen || mcpOpen || modelOpen || permissionsOpen ? 'none' : 'flex'} flexDirection="column">

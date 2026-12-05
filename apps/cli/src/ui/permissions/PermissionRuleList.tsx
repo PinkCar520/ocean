@@ -26,19 +26,20 @@ const destinations: { value: PermissionSettingsDestination; label: string; descr
 ];
 
 type Stage = 'list' | 'input' | 'destination' | 'detail' | 'directory' | 'directoryConfirm' | 'denialDetail' | 'retryConfirm';
-type State = { tab: number; index: number; query: string; stage: Stage; input: string; cursor?: number; completionIndex?: number; rule?: PanelRule; directory?: PanelDirectory; denial?: RecentDenial; version?: string; error?: string };
+type State = { tab: number; index: number; query: string; stage: Stage; headerFocused?: boolean; searchFocused?: boolean; searchCursor?: number; returnIndex?: number; retryIds?: string[]; retryBatch?: RecentDenial[]; input: string; cursor?: number; completionIndex?: number; rule?: PanelRule; directory?: PanelDirectory; denial?: RecentDenial; version?: string; error?: string };
 
 export function PermissionRuleList({ policy, workspace, sessionId, onClose, onChange, inputRouter, denials = [], onRetry }: {
-  policy: PermissionPolicy; workspace: string; sessionId: string; onClose: () => void; onChange?: () => void;
+  policy: PermissionPolicy; workspace: string; sessionId: string; onClose: (changes?: readonly string[]) => void; onChange?: () => void;
   inputRouter?: React.MutableRefObject<OceanInputHandler | null>;
   denials?: readonly RecentDenial[]; onRetry?: (entries: readonly RecentDenial[]) => void;
 }) {
-  const [state, setState] = useState<State>({ tab: denials.length ? 4 : 0, index: 0, query: '', stage: 'list', input: '' });
+  const [state, setState] = useState<State>({ tab: denials.length ? 4 : 0, index: 0, query: '', stage: 'list', input: '', headerFocused: !denials.length });
   const live = useRef(state);
   const busy = useRef(false);
   const done = useRef(false);
   const [working, setWorking] = useState(false);
   const displayedVersion = useRef('');
+  const changes = useRef<string[]>([]);
   const [completion, setCompletion] = useState<{ input: string; items: DirectorySuggestion[] }>({ input: '', items: [] });
   const completionItems = state.stage === 'directory' && completion.input === state.input ? completion.items : [];
   useEffect(() => {
@@ -48,9 +49,17 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
     return () => { cancelled = true; clearTimeout(timer); };
   }, [state.stage, state.input, workspace]);
   const publish = (next: State) => { live.current = next; setState(next); };
-  const back = (s: State, error?: string) => publish({ ...s, stage: 'list', input: '', index: 0, query: '', rule: undefined, directory: undefined, denial: undefined, error });
+  const back = (s: State, error?: string) => publish({ ...s, stage: 'list', input: '', index: s.returnIndex ?? 0, headerFocused: false, searchFocused: false, returnIndex: undefined, retryBatch: undefined, rule: undefined, directory: undefined, denial: undefined, error });
+  const retryBatch = (s: State, fallback?: RecentDenial) => {
+    const selected = denials.filter(d => !!d.retryCommand && s.retryIds?.includes(d.id));
+    return selected.length ? selected : fallback?.retryCommand ? [fallback] : [];
+  };
+  const beginRetry = (s: State, fallback?: RecentDenial) => {
+    const batch = retryBatch(s, fallback);
+    if (batch.length && onRetry) publish({ ...s, stage: 'retryConfirm', index: 0, returnIndex: s.returnIndex ?? s.index, retryBatch: batch });
+  };
   function rows(s: State, snapshot: ReturnType<PermissionPolicy['getPermissionPanelSnapshot']>): { label: string; source: string; rule?: PanelRule; directory?: PanelDirectory; denial?: RecentDenial }[] {
-    if (s.tab === 4) return denials.map(denial => ({ label: '✗ ' + denial.display, source: denial.reason, denial }));
+    if (s.tab === 4) return denials.map(denial => ({ label: (s.retryIds?.includes(denial.id) ? '✓ ' : '✗ ') + denial.display + (s.retryIds?.includes(denial.id) ? ' (retry)' : ''), source: denial.reason, denial }));
     if (s.tab === 3) return [
       ...(snapshot.editable ? [{ label: 'Add directory…', source: '', directory: undefined as PanelDirectory | undefined, rule: undefined as PanelRule | undefined }] : []),
       ...snapshot.directories.map(d => ({ label: d.path, source: d.source, directory: d, rule: undefined })),
@@ -61,10 +70,10 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
         .sort((a, b) => a.pattern.localeCompare(b.pattern)).map(rule => ({ label: rule.pattern, source: rule.source, rule, directory: undefined })),
     ];
   }
-  function mutate(s: State, task: () => void | Promise<void>) {
+  function mutate(s: State, task: () => void | Promise<void>, summary: string) {
     if (busy.current) return;
     busy.current = true; setWorking(true);
-    void Promise.resolve().then(task).then(() => { back(s); try { onChange?.(); } catch (error) { back(s, String(error)); } }).catch(error => {
+    void Promise.resolve().then(task).then(() => { changes.current.push(summary); back(s); try { onChange?.(); } catch (error) { back(s, String(error)); } }).catch(error => {
       publish({ ...s, error: error instanceof Error ? error.message : String(error) });
     }).finally(() => { busy.current = false; setWorking(false); });
   }
@@ -74,24 +83,25 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
     const snap = policy.getPermissionPanelSnapshot();
     const cancel = key.escape || (key.ctrl && input === 'c');
     if (cancel) {
-      if (s.stage !== 'list' || s.query) back(s);
-      else { done.current = true; onClose(); }
+      if (s.stage !== 'list') back(s);
+      else if (s.query || s.searchFocused) publish({ ...s, query: '', searchCursor: 0, searchFocused: false, index: 0 });
+      else { done.current = true; onClose(changes.current.slice()); }
       return;
     }
     if (s.stage === 'denialDetail') {
-      if (input === 'r' && s.denial?.retryCommand && onRetry) publish({ ...s, stage: 'retryConfirm', index: 0 });
+      if (input === 'r') beginRetry(s, s.denial);
       else if (key.return) back(s);
       return;
     }
     if (s.stage === 'retryConfirm') {
       if (key.upArrow || key.downArrow) publish({ ...s, index: 1 - s.index });
       else if (key.return) {
-        if (s.index === 1 && s.denial?.retryCommand && onRetry) { done.current = true; onRetry([s.denial]); }
+        if (s.index === 1 && s.retryBatch?.length && onRetry) { done.current = true; onRetry(s.retryBatch); }
         else back(s);
       }
       return;
     }
-    if (s.stage === 'list' && displayedVersion.current !== snap.version) { back(s, 'Permissions changed; review the refreshed list.'); return; }
+    if (s.stage === 'list' && displayedVersion.current !== snap.version) { back({ ...s, query: '', returnIndex: 0 }, 'Permissions changed; review the refreshed list.'); return; }
     if (s.stage === 'input' || s.stage === 'directory') {
       const offset = s.cursor ?? s.input.length;
       const matches = s.stage === 'directory' && completion.input === s.input ? completion.items : [];
@@ -134,8 +144,8 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
       if (key.upArrow || key.downArrow) publish({ ...s, index: (s.index + (key.upArrow ? -1 : 1) + 3) % 3 });
       else if (key.return) {
         if (s.index === 2) back(s);
-        else if (s.index === 0) mutate(s, () => policy.applySessionUpdates([{ type: 'addDirectories', destination: 'session', directories: [s.input] }], { sessionId, policyVersion: s.version ?? snap.version }));
-        else mutate(s, () => policy.editPanelDirectory('addDirectories', s.input, 'localSettings', s.version ?? snap.version));
+        else if (s.index === 0) mutate(s, () => policy.applySessionUpdates([{ type: 'addDirectories', destination: 'session', directories: [s.input] }], { sessionId, policyVersion: s.version ?? snap.version }), 'Added directory ' + s.input + ' for this session');
+        else mutate(s, () => policy.editPanelDirectory('addDirectories', s.input, 'localSettings', s.version ?? snap.version), 'Added directory ' + s.input + ' and saved to local settings');
       }
       return;
     }
@@ -144,41 +154,69 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
       if (key.upArrow || key.downArrow) publish({ ...s, index: (s.index + (key.upArrow ? -1 : 1) + count) % count });
       else if (key.return) {
         if (s.stage === 'destination') {
-          mutate(s, () => policy.editPanelRule('addRules', behavior[s.tab] as PermissionAction, s.input, destinations[s.index].value, s.version ?? snap.version));
+          mutate(s, () => policy.editPanelRule('addRules', behavior[s.tab] as PermissionAction, s.input, destinations[s.index].value, s.version ?? snap.version), 'Added ' + behavior[s.tab] + ' rule ' + s.input);
         } else if (s.index === 0) back(s);
         else if (s.rule?.destination) {
-          mutate(s, () => policy.editPanelRule('removeRules', s.rule!.action, s.rule!.pattern, s.rule!.destination!, s.version ?? snap.version));
+          mutate(s, () => policy.editPanelRule('removeRules', s.rule!.action, s.rule!.pattern, s.rule!.destination!, s.version ?? snap.version), 'Deleted ' + s.rule.action + ' rule ' + s.rule.pattern);
         } else if (s.directory?.destination) {
-          mutate(s, () => policy.editPanelDirectory('removeDirectories', s.directory!.path, s.directory!.destination!, s.version ?? snap.version, s.directory!.configuredValue));
+          mutate(s, () => policy.editPanelDirectory('removeDirectories', s.directory!.path, s.directory!.destination!, s.version ?? snap.version, s.directory!.configuredValue), 'Removed directory ' + s.directory.path);
         } else if (s.directory?.source === 'session' && snap.editable) {
-          mutate(s, () => policy.applySessionUpdates([{ type: 'removeDirectories', destination: 'session', directories: [s.directory!.path] }], { sessionId, policyVersion: s.version ?? snap.version }));
+          mutate(s, () => policy.applySessionUpdates([{ type: 'removeDirectories', destination: 'session', directories: [s.directory!.path] }], { sessionId, policyVersion: s.version ?? snap.version }), 'Removed directory ' + s.directory.path);
         } else back(s);
       }
       return;
     }
+    if (s.searchFocused) {
+      const cursor = s.searchCursor ?? s.query.length;
+      if (key.return || key.downArrow) { publish({ ...s, searchFocused: false, index: 0 }); return; }
+      if (key.upArrow) { publish({ ...s, searchFocused: false, headerFocused: true }); return; }
+      if (key.leftArrow || key.rightArrow) {
+        const amount = key.leftArrow ? -([...s.query.slice(0, cursor)].at(-1)?.length ?? 0) : ([...s.query.slice(cursor)][0]?.length ?? 0);
+        publish({ ...s, searchCursor: cursor + amount }); return;
+      }
+      if (key.ctrl && (input === 'a' || input === 'e')) { publish({ ...s, searchCursor: input === 'a' ? 0 : s.query.length }); return; }
+      if (key.backspace || key.delete) {
+        const count = [...s.query.slice(0, cursor)].at(-1)?.length ?? 0;
+        publish({ ...s, query: s.query.slice(0, cursor - count) + s.query.slice(cursor), searchCursor: cursor - count, index: 0 }); return;
+      }
+      if (!key.ctrl && !key.meta && !key.tab && input && !/[\u0000-\u001f\u007f]/.test(input)) {
+        const inserted = input.slice(0, Math.max(0, 512 - s.query.length));
+        publish({ ...s, query: s.query.slice(0, cursor) + inserted + s.query.slice(cursor), searchCursor: cursor + inserted.length, index: 0 }); return;
+      }
+    }
     if (key.leftArrow || key.rightArrow || key.tab) {
       const delta = key.leftArrow || key.shift ? -1 : 1;
-      publish({ ...s, tab: tabOrder[(tabOrder.indexOf(s.tab) + delta + tabs.length) % tabs.length], query: '', index: 0, error: undefined });
+      publish({ ...s, tab: tabOrder[(tabOrder.indexOf(s.tab) + delta + tabs.length) % tabs.length], query: '', index: 0, searchFocused: false, error: undefined });
       return;
     }
     const options = rows(s, snap);
     if (key.upArrow || key.downArrow) {
-      publish({ ...s, index: options.length ? (s.index + (key.upArrow ? -1 : 1) + options.length) % options.length : 0 }); return;
+      if (s.headerFocused) { if (key.downArrow) publish({ ...s, headerFocused: false, index: 0 }); return; }
+      if (key.upArrow && s.index === 0) { publish({ ...s, headerFocused: true }); return; }
+      publish({ ...s, index: Math.max(0, Math.min(s.index + (key.upArrow ? -1 : 1), options.length - 1)) }); return;
     }
-    if (s.tab === 4 && input === 'r' && options[s.index]?.denial?.retryCommand && onRetry) {
-      publish({ ...s, stage: 'retryConfirm', index: 0, denial: options[s.index].denial }); return;
+    if (s.tab === 4 && input === ' ' && options[s.index]?.denial?.retryCommand) {
+      const id = options[s.index].denial!.id;
+      const ids = s.retryIds ?? [];
+      publish({ ...s, headerFocused: false, retryIds: ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id] }); return;
     }
+    if (s.tab === 4 && input === 'r') { beginRetry(s, options[s.index]?.denial); return; }
     if (key.return) {
-      const option = options[s.index];
+      const option = options[Math.min(s.index, Math.max(0, options.length - 1))];
       if (!option) return;
-      if (option.denial) publish({ ...s, stage: 'denialDetail', denial: option.denial, error: undefined });
-      else if (option.rule || option.directory) publish({ ...s, stage: 'detail', index: 0, rule: option.rule, directory: option.directory, version: snap.version, error: undefined });
-      else if (snap.editable) publish({ ...s, stage: s.tab === 3 ? 'directory' : 'input', input: '', cursor: 0, completionIndex: 0, version: snap.version, error: undefined });
+      if (option.denial) publish({ ...s, stage: 'denialDetail', returnIndex: s.index, denial: option.denial, error: undefined });
+      else if (option.rule || option.directory) publish({ ...s, stage: 'detail', index: 0, returnIndex: s.index, rule: option.rule, directory: option.directory, version: snap.version, error: undefined });
+      else if (snap.editable) publish({ ...s, stage: s.tab === 3 ? 'directory' : 'input', returnIndex: s.index, input: '', cursor: 0, completionIndex: 0, version: snap.version, error: undefined });
       return;
     }
     if (s.tab < 3) {
-      if (key.backspace || key.delete) publish({ ...s, index: 0, query: [...s.query].slice(0, -1).join('') });
-      else if (!key.ctrl && !key.meta && input && !/[\u0000-\u001f\u007f]/.test(input)) publish({ ...s, index: 0, query: s.query + input });
+      if (key.backspace || key.delete) {
+        const query = [...s.query].slice(0, -1).join('');
+        publish({ ...s, index: 0, query, searchCursor: query.length, headerFocused: false, searchFocused: true });
+      } else if (!key.ctrl && !key.meta && input && !/[\u0000-\u001f\u007f]/.test(input)) {
+        const query = (s.query + input).slice(0, 512);
+        publish({ ...s, index: 0, query, searchCursor: query.length, headerFocused: false, searchFocused: true });
+      }
     }
   };
   const latest = useRef(handle);
@@ -195,9 +233,11 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
   useLayoutEffect(() => { displayedVersion.current = snap.version; }, [snap.version]);
   const options = rows(state, snap);
   const visible = Math.max(1, Math.min(10, (stdout.rows || 24) - 10));
-  const start = Math.max(0, Math.min(state.index - Math.floor(visible / 2), options.length - visible));
+  const focusedIndex = state.stage === 'list' ? Math.min(state.index, Math.max(0, options.length - 1)) : state.index;
+  const start = Math.max(0, Math.min(focusedIndex - Math.floor(visible / 2), options.length - visible));
+  const isFocused = (i: number) => i === focusedIndex && (state.stage !== 'list' || (!state.headerFocused && !state.searchFocused));
   const optionLine = (label: string, i: number, source?: string) => <Text key={i} wrap="truncate-end">
-    <Text color={i === state.index ? cliColors.accent : undefined} bold={i === state.index}>{selectionMarker(i === state.index)}{label}</Text>
+    <Text color={isFocused(i) ? cliColors.accent : undefined} bold={isFocused(i)}>{selectionMarker(isFocused(i))}{label}</Text>
     {source && <Text dimColor>  {source}</Text>}
   </Text>;
   const offset = state.cursor ?? state.input.length;
@@ -216,7 +256,8 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
           <Text>{state.tab === 4 ? 'Tools recently denied by Ocean permission checks or the user.' : state.tab === 3 ? 'Ocean can read files in the workspace and edit when permitted.' : descriptions[state.tab]}</Text>
           {!snap.editable && <Text color={cliColors.warning}>Settings are managed or invalid. Rules are read-only.</Text>}
           {state.tab === 3 && <Text>-  {workspace} <Text dimColor>(Original working directory)</Text></Text>}
-          {state.query && <Text>Filter: {state.query}</Text>}
+          {(state.query || state.searchFocused) && <Text>Filter: {state.searchFocused ? <>{state.query.slice(0, state.searchCursor ?? state.query.length)}<Text inverse>{[...state.query.slice(state.searchCursor ?? state.query.length)][0] ?? ' '}</Text>{[...state.query.slice(state.searchCursor ?? state.query.length)].slice(1).join('')}</> : state.query}</Text>}
+          {state.tab === 4 && !!state.retryIds?.length && <Text dimColor>{state.retryIds.length} selected for retry</Text>}
           <Box marginTop={1} flexDirection="column">
             {options.slice(start, start + visible).map((row, i) => optionLine(row.label, start + i, row.source))}
             {!options.length && <Text dimColor>{state.tab === 4 ? 'No recent denials.' : state.query ? 'No matching rules' : 'No configured entries'}</Text>}
@@ -268,15 +309,15 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
         <Text color={cliColors.warning}>{state.denial.reason}</Text>
         <Text dimColor>{state.denial.retryCommand && onRetry ? 'r to request a retry · Enter to return' : 'Enter to return'}</Text>
       </>}
-      {state.stage === 'retryConfirm' && state.denial && <>
-        <Text bold>Retry denied command?</Text>
-        <Text>{state.denial.retryCommand}</Text>
+      {state.stage === 'retryConfirm' && !!state.retryBatch?.length && <>
+        <Text bold>{state.retryBatch.length === 1 ? 'Retry denied command?' : 'Retry denied commands?'}</Text>
+        {state.retryBatch.map(entry => <Text key={entry.id}>{entry.retryCommand}</Text>)}
         <Text dimColor>Retry through the agent with current permissions. No permission rule is added or bypassed.</Text>
         {optionLine('Cancel', 0)}{optionLine('Request retry', 1)}
       </>}
       {working && <Text dimColor>Saving…</Text>}
       {state.error && <Text color={cliColors.warning}>{state.error}</Text>}
     </Box>
-    <Text dimColor>{state.stage === 'list' ? state.tab === 4 ? '↑↓ navigate · Enter details · r retry · ←/→ switch · Esc cancel' : '↑↓ navigate · Enter select · Type to search · ←/→ switch · Esc cancel' : 'Enter confirm · Esc cancel'}</Text>
+    <Text dimColor>{state.stage === 'list' ? state.searchFocused ? 'Type to filter · Enter/↓ select · ↑ tabs · Esc clear' : state.headerFocused ? '←/→ tab switch · ↓ return · Esc cancel' : state.tab === 4 ? '↑↓ navigate · Enter details · Space select · r retry · Esc cancel' : '↑↓ navigate · Enter select · Type to search · ←/→ switch · Esc cancel' : 'Enter confirm · Esc cancel'}</Text>
   </Box>;
 }

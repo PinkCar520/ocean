@@ -562,3 +562,27 @@ it('explains shadowed permission rules without altering precedence', () => {
   expect(shadowingRule(allow, [allow, deny])).toEqual(deny);
   expect(describeRule(allow.pattern)).toContain('starting with ls');
 });
+
+
+it('selects multiple recent denials and confirms a batch without changing rules', async () => {
+  const onRetry = vi.fn();
+  const policy = { getPermissionPanelSnapshot: () => ({ mode: 'default', version: 'v1', editable: true, rules: [], directories: [] }) } as unknown as PermissionPolicy;
+  const denials = [1, 2].map(i => ({ id: String(i), toolName: 'bash', display: 'echo item-' + i, reason: 'Denied', timestamp: 1, retryCommand: 'echo item-' + i }));
+  await withTerminal(<PermissionRuleList policy={policy} workspace="/workspace" sessionId="s" denials={denials} onRetry={onRetry} onClose={() => {}} />, 100, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Recently denied'));
+    t.reset(); await t.key(' ');
+    await vi.waitFor(() => expect(t.read()).toContain('1 selected for retry'));
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯ ✗ echo item-2/));
+    t.reset(); await t.key(' ');
+    await vi.waitFor(() => expect(t.read()).toContain('2 selected for retry'));
+    t.reset(); await t.key('r');
+    await vi.waitFor(() => expect(t.read()).toContain('Retry denied commands?'));
+    expect(onRetry).not.toHaveBeenCalled();
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯ Request retry/));
+    await t.key('\r');
+    await vi.waitFor(() => expect(onRetry).toHaveBeenCalledWith(denials));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
