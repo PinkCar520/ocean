@@ -70,6 +70,33 @@ describe('CLI file_read tool', () => {
     expect(() => parseSessionPermissionUpdate({ type: 'addDirectories', directories: [path.parse(workspace).root], destination: 'session' })).toThrow();
   });
 
+  it('shares explicit additional roots with read tools but not another session or workspace', async () => {
+    const workspace = await realpath(await createWorkspace());
+    const external = path.join(path.dirname(workspace), 'external');
+    await mkdir(external);
+    const file = path.join(external, 'notes.txt');
+    await writeFile(file, 'external fixture');
+    const sessionId = 'additional-root-test';
+    const policy = new PermissionPolicy(workspace, undefined, { sessionId });
+    const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId });
+    const other = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'other-root-test' });
+    try {
+      await expect(tools.file_read.execute({ path: file }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      const before = policy.getPolicyVersion();
+      policy.applySessionUpdates([{ type: 'addDirectories', destination: 'session', directories: [external] }], { sessionId, policyVersion: before });
+      expect(policy.getPolicyVersion()).not.toBe(before);
+      expect(() => policy.applySessionUpdates([{ type: 'setMode', destination: 'session', mode: 'acceptEdits' }], { sessionId, policyVersion: before })).toThrow('changed');
+      await expect(tools.file_read.execute({ path: file }, {})).resolves.toMatchObject({ data: { content: 'external fixture' } });
+      await expect(tools.glob.execute({ pattern: '*.txt', path: external }, {})).resolves.toMatchObject({ data: { files: ['notes.txt'] } });
+      await expect(tools.grep.execute({ pattern: 'external fixture', path: external }, {})).resolves.toMatchObject({ data: { count: 1 } });
+      await expect(other.file_read.execute({ path: file }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      expect(new PermissionPolicy(external, undefined, { sessionId }).getAdditionalWorkingDirectories().size).toBe(0);
+      await expect(tools.file_write.execute({ path: file, content: 'changed' }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      policy.applySessionUpdates([{ type: 'removeDirectories', destination: 'session', directories: [external] }]);
+      await expect(tools.file_read.execute({ path: file }, {})).resolves.toMatchObject({ error: expect.any(String) });
+    } finally { policy.clearSessionUpdates(); }
+  });
+
   it('checks current session plan backing file rules through the native tool adapter', async () => {
     const workspace = await realpath(await createWorkspace());
     const store = new SessionStore(path.join(workspace, 'session-store'));
