@@ -880,6 +880,7 @@ async function runReadlineRepl(options: ReplOptions) {
           store: sessionStore,
           activeSession,
           workspace: options.workspace,
+          commandAdditionalDirectories: options.commandAdditionalDirectories,
         });
         prompt();
         return;
@@ -1025,6 +1026,7 @@ async function handleCommand(
     store: SessionStore;
     activeSession: { session: StoredSession };
     workspace: string;
+    commandAdditionalDirectories?: readonly string[];
   },
 ): Promise<void> {
   const parts = cmd.slice(1).split(' ');
@@ -1102,6 +1104,7 @@ async function handleCommand(
     case 'remove-dir': {
       const policy = new PermissionPolicy(sessions.workspace, undefined, {
         sessionId: sessions.activeSession.session.id,
+        additionalDirectories: sessions.commandAdditionalDirectories,
       });
       try {
         if (!args.trim()) throw new Error('Provide a directory path.');
@@ -1118,6 +1121,7 @@ async function handleCommand(
       const policy = new PermissionPolicy(sessions.workspace, undefined, {
         grants: defaultSessionPermissionGrants,
         sessionId: sessions.activeSession.session.id,
+        additionalDirectories: sessions.commandAdditionalDirectories,
       });
       const modes = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'] as const;
       const allow = args.match(/^allow\s+(\S+)(?:\s+([\s\S]+))?$/);
