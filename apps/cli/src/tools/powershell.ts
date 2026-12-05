@@ -74,17 +74,20 @@ export async function checkPowerShellSubcommandPolicy(
     if (!evidence?.valid) {
       return reducePowerShellDecisions(collectPowerShellFallbackDecisions(commandInput, evaluate))?.behavior === 'deny' ? 'deny' : 'ask';
     }
-    const segments = nativePowerShellReadOnlySegments(evidence);
-    const decisions = [
-      ...await collectPowerShellGuardDecisions(evidence, cwd),
-      ...collectPowerShellRuleDecisions(commandInput, evidence, evaluate, segments),
-    ];
+    // Native path restrictions must be settled before advisory classifiers.
+    // A later parsing/classification failure may ask but cannot downgrade a
+    // known explicit deny.
     const pathDecision = await checkPowerShellPathEvidence(evidence, {
       cwd, workspace, evaluatePath,
       resolvePath: (operation, target) => operation === 'read'
         ? security.resolveReadablePath(target)
         : security.resolveWorkspacePath(target),
     });
+    if (pathDecision.behavior === 'deny') return 'deny';
+    const segments = nativePowerShellReadOnlySegments(evidence);
+    const ruleDecisions = collectPowerShellRuleDecisions(commandInput, evidence, evaluate, segments);
+    if (ruleDecisions.some(decision => decision.behavior === 'deny')) return 'deny';
+    const decisions = [...ruleDecisions, ...await collectPowerShellGuardDecisions(evidence, cwd)];
     if (pathDecision.behavior !== 'passthrough') decisions.push(pathDecision);
     if (!segments) decisions.push({ behavior: 'ask' });
     // Source positive candidate is an additional guard, not a new grant.
