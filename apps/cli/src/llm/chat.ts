@@ -121,6 +121,7 @@ export function applyApprovalGate(
       const toolDefinition = { ...definition };
       delete toolDefinition.requiresApproval;
       delete toolDefinition.beforeApproval;
+      delete toolDefinition.additionalPermission;
       return [
         name,
         {
@@ -131,7 +132,9 @@ export function applyApprovalGate(
               const blocked = await definition.beforeApproval(args);
               if (blocked) return { error: blocked };
             }
-            if (!approvalRequired(args)) return definition.execute(args, toolOptions);
+            const additional = await definition.additionalPermission?.(args);
+            if (additional === 'deny') return { error: 'Additional tool permission denied.' };
+            if (additional !== 'ask' && !approvalRequired(args)) return definition.execute(args, toolOptions);
             if (!handler) {
               return {
                 type: 'text',
