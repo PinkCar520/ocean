@@ -26,6 +26,41 @@ describe('CLI local session store', () => {
     expect((await store.load(original.id, tempRoot)).messages).toEqual(fork.messages);
   });
 
+  it('rejects duplicate creation of an existing legacy session without changing its workspace or history', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-session-identity-'));
+    const root = path.join(tempRoot, 'sessions');
+    const store = new SessionStore(root);
+    const original = await store.create(tempRoot, 'Original', 'fixed-session');
+    await store.save(original.id, tempRoot, [{ role: 'user', content: 'preserve legacy history' }]);
+    const file = path.join(root, original.id + '.json');
+    const legacy = JSON.parse(await readFile(file, 'utf8'));
+    delete legacy.revision;
+    await writeFile(file, JSON.stringify(legacy));
+    const before = await readFile(file, 'utf8');
+    const other = new SessionStore(root);
+    await expect(other.create(path.join(tempRoot, 'other'), 'Replacement', original.id)).rejects.toThrow('already in use');
+    expect(() => other.createDraft(tempRoot, 'Replacement', original.id)).toThrow('already in use');
+    expect(await readFile(file, 'utf8')).toBe(before);
+    await other.save(original.id, tempRoot, [...legacy.messages, { role: 'assistant', content: 'ordinary legacy resume' }]);
+    expect((await store.load(original.id, tempRoot)).messages).toHaveLength(2);
+  });
+
+  it.each(['save', 'append'] as const)('rejects a competing draft at first %s without overwriting the winner', async mode => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-session-draft-race-'));
+    const root = path.join(tempRoot, 'sessions');
+    const a = new SessionStore(root), b = new SessionStore(root);
+    const draft = b.createDraft(tempRoot, 'Competing draft', 'shared-id');
+    expect(() => b.createDraft(tempRoot, 'Duplicate', draft.id)).toThrow('already in use');
+    await a.create(tempRoot, 'Winner', draft.id);
+    await a.save(draft.id, tempRoot, [{ role: 'user', content: 'winner history' }]);
+    const before = await readFile(path.join(root, draft.id + '.json'), 'utf8');
+    const messages = [{ role: 'user' as const, content: 'losing draft' }];
+    const attempt = mode === 'save' ? b.save(draft.id, tempRoot, messages) : b.appendMessages(draft.id, tempRoot, 0, messages);
+    await expect(attempt).rejects.toThrow('already in use');
+    expect(await readFile(path.join(root, draft.id + '.json'), 'utf8')).toBe(before);
+    expect((await a.load(draft.id, tempRoot)).messages).toEqual([{ role: 'user', content: 'winner history' }]);
+  });
+
   it('persists and resumes complete model/tool messages with private file permissions', async () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-sessions-'));
     const store = new SessionStore(path.join(tempRoot, 'sessions'));
