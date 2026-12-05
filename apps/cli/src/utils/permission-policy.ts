@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   evaluateTool,
+  evaluateToolDecision,
   evaluatePermissionDecision,
   parsePermissionSettings,
   getManagedPermissionPaths,
@@ -19,6 +20,7 @@ import {
 } from '@ocean/core/permission-policy';
 import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
+import { projectMemoryFilePath } from './project-context.js';
 
 const DEFAULT_SETTINGS: PermissionSettings = { mode: 'default' };
 
@@ -80,6 +82,25 @@ export class PermissionPolicy {
       policyVersion: policy.policyVersion,
       internalResources: true,
     });
+  }
+
+  /** Read/Write restrictions on the actual backing resource also constrain
+   * structured memory operations. Default file approvals do not count here:
+   * the native resource exemption is evaluated separately.
+   */
+  internalMemoryRestriction(args: Record<string, unknown>, workspace = this.workspacePath): PermissionDecision | undefined {
+    const policy = this.load(true);
+    if (policy.invalid) return { action: 'deny', reason: 'Invalid permission settings.', policyVersion: 'invalid', source: 'invalid' };
+    let target: string;
+    try { target = projectMemoryFilePath(workspace, this.homePath); }
+    catch { return { action: 'deny', reason: 'Cannot resolve project memory resource.', policyVersion: policy.policyVersion, source: 'invalid' }; }
+    const operations = args.action === 'list' ? ['file_read'] : ['file_read', 'file_write'];
+    const restricted = operations.map(name => evaluateToolDecision(name, policy.rules, { path: target }, 'default', policy.policyVersion))
+      .filter(result => result.action === 'deny' || (result.action === 'ask' && result.source === 'rule'));
+    const denied = restricted.find(result => result.action === 'deny');
+    if (denied) return denied;
+    const ask = restricted[0];
+    return ask && policy.settings.mode === 'dontAsk' ? { ...ask, action: 'deny' } : ask;
   }
 
   /** Explicit rule authorization for a Skill, independent of generic session grants. */
