@@ -41,10 +41,12 @@ test('existing Ruleset check aggregates every quality dependency and fails close
  assert.ok(gate);
  assert.ok(gate.includes('name: '+name));
  assert.match(gate,/if: \$\{\{ always\(\) \}\}/);
- assert.match(gate,/needs: \[quality, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios\]/);
+ assert.match(gate,/needs: \[quality, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios\]/);
  assert.match(gate,/permissions: \{\}/);
  assert.doesNotMatch(gate,/continue-on-error|actions\/checkout/);
- const pairs={QUALITY:'quality',ANALYSIS:'engineering-analysis',CODEMOD:'engineering-codemod',WORKSPACE:'workspace-verification',BROWSER:'engineering-browser',SCOPE:'product-scope',WEBSITE:'website',IOS:'olo-ios'};
+ const pairs={QUALITY:'quality',POSTGRES:'postgres',GOVERNANCE:'engineering-governance',INFRASTRUCTURE:'infrastructure',ANALYSIS:'engineering-analysis',CODEMOD:'engineering-codemod',WORKSPACE:'workspace-verification',BROWSER:'engineering-browser',SCOPE:'product-scope',WEBSITE:'website',IOS:'olo-ios'};
+ const actualJobs=[...ci.matchAll(/^  ([\w-]+):\n(?=    (?:name|uses|needs):)/gm)].map(match=>match[1]).filter(job=>job!=='required-quality');
+ assert.deepEqual(actualJobs.sort(),Object.values(pairs).sort());
  for(const [key,job] of Object.entries(pairs)){
   assert.ok(gate.includes(key+': $'+'{{ needs.'+job+'.result }}'));
  }
@@ -133,7 +135,7 @@ test('browser cache stays on Node 24 action and locked platform key',()=>{
 
 test('source intelligence is validated locally without artifact transport or quality bypass',()=>{
  const ci=read('.github/workflows/ci.yml');
- const quality=ci.split('\n  quality:\n')[1].split('\n  engineering-analysis:')[0];
+ const quality=ci.split('\n  engineering-governance:\n')[1].split('\n  infrastructure:')[0];
  assert.match(quality,/name: Generate tracked source intelligence/);
  assert.match(quality,/name: Audit shared UI primitive candidates/);
  assert.match(quality,/name: Validate local source intelligence evidence/);
@@ -142,9 +144,50 @@ test('source intelligence is validated locally without artifact transport or qua
  assert.ok(quality.includes('$RUNNER_TEMP/ui-primitive-audit.json'));
  assert.doesNotMatch(quality,/upload-artifact|download-artifact|artifact-roundtrip|ARTIFACT_ID|actions: read/);
  assert.doesNotMatch(ci,/continue-on-error|passWithNoTests|\|\| true/);
- assert.match(quality,/pnpm run ci:typecheck/);
- assert.match(quality,/pnpm run ci:unit/);
- assert.match(quality,/pnpm run ci:e2e/);
- assert.match(quality,/pnpm run ci:faults/);
- assert.match(quality,/bash apps\/gateway\/scripts\/verify-postgres.sh/);
+});
+
+test('parallel jobs preserve all acceptance checks and locked dependency setup',()=>{
+ const ci=read('.github/workflows/ci.yml');
+ const job=id=>ci.split('\n  '+id+':\n')[1].split(/\n  [\w-]+:/)[0];
+ const expected={
+  quality:['prisma generate','pnpm run ci:typecheck','pnpm run ci:unit','pnpm run ci:e2e','pnpm run ci:faults'],
+  postgres:['prisma generate','bash apps/gateway/scripts/verify-postgres.sh --ci'],
+  'engineering-governance':['pnpm run audit:governance','pnpm run audit:test','pnpm run audit:source','pnpm run audit:ui'],
+  infrastructure:['sudo apt-get install -y nginx','python3 deploy/ingress/verify_transport.py','sh -n deploy/ingress/certbot-deploy-hook.sh','python3 deploy/ingress/verify_tls.py','node --test scripts/ci-gate.test.mjs','python3 -m py_compile deploy/acceptance_disposable.py',"python3 -m unittest discover -s deploy -p 'test_*.py' -v","find apps scripts -type f -name '*.sh'","bash scripts/verify-compose-parity.sh","bash scripts/verify-inference-image.sh"]
+ };
+ for(const [id,commands] of Object.entries(expected)){
+  const block=job(id);
+  assert.doesNotMatch(block,/^    (needs|if):/m);
+  assert.match(block,/uses: actions\/checkout@v6/);
+  assert.match(block,/uses: pnpm\/action-setup@v5/);
+  assert.match(block,/uses: actions\/setup-node@v6/);
+  assert.match(block,/cache: pnpm/);
+  assert.match(block,/cache-dependency-path: pnpm-lock.yaml/);
+  assert.match(block,/pnpm install --frozen-lockfile/);
+  for(const command of commands)assert.ok(block.includes(command),id+': '+command);
+ }
+});
+test('concurrency supersedes only PR runs without sharing deployment publication group',()=>{
+ const ci=read('.github/workflows/ci.yml');
+ const deploy=read('.github/workflows/deploy.yml');
+ assert.ok(ci.includes("group: ocean-quality-$"+"{{ github.workflow }}-$"+"{{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}"));
+ assert.ok(ci.includes("cancel-in-progress: $"+"{{ github.event_name == 'pull_request' }}"));
+ assert.match(deploy,/concurrency:\n  group: ocean-image-publication-[^\n]+\n  cancel-in-progress: false/);
+});
+
+test('browser matrix isolates behavior from visual acceptance without dropping any required phase',()=>{
+ const wf=read('.github/workflows/engineering-browser.yml');
+ const ci=read('.github/workflows/ci.yml');
+ assert.match(wf,/strategy:\n      fail-fast: false\n      matrix:\n        mode: \[behavior, visual\]/);
+ assert.match(wf,/if: matrix.mode == 'behavior'\n        run: xvfb-run -a pnpm run audit:ui:browser/);
+ assert.match(wf,/if: matrix.mode == 'behavior'\n        run: xvfb-run -a bash apps\/gateway\/scripts\/verify-postgres.sh --browser/);
+ assert.match(wf,/if: matrix.mode == 'visual'\n        run: xvfb-run -a node scripts\/engineering\/browser\/run.mjs/);
+ assert.match(wf,/OCEAN_BROWSER_VISUAL_TEST: '1'/);
+ assert.match(wf,/if: \$\{\{ always\(\) && matrix.mode == 'behavior' \}\}\n        with:\n          name: engineering-browser-behavior\n          path: \|\n            \$\{\{ runner.temp \}\}\/engineering-browser\n            \$\{\{ runner.temp \}\}\/engineering-browser-gateway\n          if-no-files-found: error/);
+ assert.match(wf,/if: \$\{\{ always\(\) && matrix.mode == 'visual' \}\}\n        with:\n          name: engineering-browser-visual\n          path: \$\{\{ runner.temp \}\}\/engineering-browser-production\n          if-no-files-found: error/);
+ assert.doesNotMatch(wf,/continue-on-error|passWithNoTests/);
+ assert.match(ci,/engineering-browser:\n    needs: product-scope\n    if: needs.product-scope.outputs.browser == 'true'\n    uses: \.\/\.github\/workflows\/engineering-browser.yml/);
+ const gate=ci.split('\n  required-quality:\n')[1];
+ assert.match(gate,/BROWSER: \$\{\{ needs.engineering-browser.result \}\}/);
+ assert.match(gate,/true:success\|false:skipped/);
 });

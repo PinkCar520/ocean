@@ -10,9 +10,68 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Keep non-PR runs independent, including the reusable deployment call.
+  group: ocean-quality-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   quality:
     name: Types, unit, HTTP and recovery checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: true
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+        with:
+          run_install: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install locked dependencies once
+        run: pnpm install --frozen-lockfile
+      - name: Generate Prisma client
+        run: pnpm --filter gateway exec prisma generate
+      - name: TypeScript checks
+        run: pnpm run ci:typecheck
+      - name: Core, CLI and Gateway unit tests
+        run: pnpm run ci:unit
+      - name: Gateway HTTP E2E
+        run: pnpm run ci:e2e
+      - name: Permission and fault recovery regressions
+        run: pnpm run ci:faults
+
+  postgres:
+    name: Isolated PostgreSQL acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: true
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+        with:
+          run_install: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install locked dependencies once
+        run: pnpm install --frozen-lockfile
+      - name: Generate Prisma client
+        run: pnpm --filter gateway exec prisma generate
+      - name: Isolated PostgreSQL Worker and provider protocol acceptance
+        run: bash apps/gateway/scripts/verify-postgres.sh --ci
+
+  engineering-governance:
+    name: Engineering governance and source intelligence
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -43,8 +102,26 @@ jobs:
       - name: Validate local source intelligence evidence
         run: |
           node -e 'for (const p of process.argv.slice(1)) { const data = JSON.parse(require("node:fs").readFileSync(p,"utf8")); if (!data || typeof data !== "object") throw Error("Invalid evidence: " + p); }' "$RUNNER_TEMP/source-intelligence.json" "$RUNNER_TEMP/ui-primitive-audit.json"
-      - name: Generate Prisma client
-        run: pnpm --filter gateway exec prisma generate
+
+  infrastructure:
+    name: Infrastructure and deployment checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: true
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+        with:
+          run_install: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install locked dependencies once
+        run: pnpm install --frozen-lockfile
       - name: Install Nginx for disposable ingress verification
         run: |
           sudo apt-get update
@@ -67,19 +144,6 @@ jobs:
         run: bash scripts/verify-compose-parity.sh
       - name: Build and verify Inference service contract
         run: bash scripts/verify-inference-image.sh
-      - name: TypeScript checks
-        run: pnpm run ci:typecheck
-      - name: Core, CLI and Gateway unit tests
-        run: pnpm run ci:unit
-      - name: Gateway HTTP E2E
-        run: pnpm run ci:e2e
-      - name: Permission and fault recovery regressions
-        run: pnpm run ci:faults
-      - name: Isolated PostgreSQL Worker and provider protocol acceptance
-        run: bash apps/gateway/scripts/verify-postgres.sh
-      - name: Summarize quality result
-        if: always()
-        run: echo 'Quality gate result is recorded in the named steps above; all required steps must pass before image publication.' >> "$GITHUB_STEP_SUMMARY"
 
   engineering-analysis:
     uses: ./.github/workflows/engineering-analysis.yml
@@ -126,7 +190,7 @@ jobs:
   required-quality:
     name: Required types, unit, HTTP and recovery checks
     if: ${{ always() }}
-    needs: [quality, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios]
+    needs: [quality, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -135,6 +199,9 @@ jobs:
         shell: bash
         env:
           QUALITY: ${{ needs.quality.result }}
+          POSTGRES: ${{ needs.postgres.result }}
+          GOVERNANCE: ${{ needs.engineering-governance.result }}
+          INFRASTRUCTURE: ${{ needs.infrastructure.result }}
           ANALYSIS: ${{ needs.engineering-analysis.result }}
           CODEMOD: ${{ needs.engineering-codemod.result }}
           WORKSPACE: ${{ needs.workspace-verification.result }}
@@ -148,7 +215,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for check in QUALITY ANALYSIS CODEMOD WORKSPACE SCOPE; do
+          for check in QUALITY POSTGRES GOVERNANCE INFRASTRUCTURE ANALYSIS CODEMOD WORKSPACE SCOPE; do
             result="${!check:-missing}"
             printf '%s: %s\n' "$check" "$result"
             if [[ "$result" != success ]]; then
