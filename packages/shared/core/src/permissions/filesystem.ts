@@ -544,6 +544,8 @@ export interface FilesystemToolPermissionContext extends FilesystemPermissionCon
   explicitEditAllowed?: boolean;
   /** Host metadata proof: the requested path is itself an existing directory. */
   targetIsDirectory?: boolean;
+  /** Fresh Host-owned resource evidence, never constructed from tool arguments. */
+  internalResources?: readonly InternalPathResource[];
 }
 
 export type FilesystemToolPermissionResult = {
@@ -551,6 +553,7 @@ export type FilesystemToolPermissionResult = {
   reason: string;
   requiresResolvedApproval?: boolean;
   requiresWorkingDirectory?: boolean;
+  internalResource?: true;
   suggestions?: readonly FilesystemPermissionSuggestion[];
 };
 
@@ -629,6 +632,17 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
       reason: !safety.safe ? safety.message : 'Suspicious filesystem path requires manual verification.',
       requiresResolvedApproval: request !== resolved[0], requiresWorkingDirectory: context.outsideWorkingDirectory,
     };
+  }
+  // Reference internal Read/Edit carve-out. Keep Ocean's explicit
+  // restrictions, credential checks and sensitive-path safety ahead of the
+  // exemption; managed-only, dontAsk and plan writes remain restrictive.
+  if (context.internalResources?.length && mode !== 'dontAsk' &&
+      !(operation === 'write' && mode === 'plan') &&
+      !decisions.some(result => result.managedRulesOnly)) {
+    const internal = operation === 'read'
+      ? checkReadableInternalPath(pathsToCheck, context.internalResources)
+      : checkEditableInternalPath(pathsToCheck, context.internalResources);
+    if (internal.behavior === 'allow') return { behavior: 'allow', reason: internal.reason, internalResource: true };
   }
   const outside = context.outsideWorkingDirectory ?? !pathInAllowedWorkingPath(pathsToCheck, [...allWorkingDirectories(context)]);
   if (outside) {

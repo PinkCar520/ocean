@@ -4,6 +4,8 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createFileReadTool } from './core-tools.js';
 import { toAgentToolSet } from './index.js';
+import { createCliToolAuthorization } from './core-tool-authorization.js';
+import { ensureScratchpadDir, releaseScratchpadDir } from '../utils/permissions/scratchpad.js';
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, stepCountIs, wrapLanguageModel } from 'ai';
 import { chatImageMiddleware, getFileReadIgnorePatterns, normalizePatternsToPath, normalizeRules, generateSuggestions, createReadRuleSuggestion, parseSessionPermissionUpdate, applyPermissionUpdates } from '@ocean/core';
@@ -317,6 +319,56 @@ describe('CLI file_read tool', () => {
       policy.clearSessionUpdates();
       await expect(tools.glob.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
     } finally { policy.clearSessionUpdates(); }
+  });
+
+  it('exempts only the live Host-owned scratchpad from default file approval', async () => {
+    const workspace = await realpath(await createWorkspace());
+    const userId = 'tester';
+    const sessionId = 'scratchpad-test';
+    let activeSession = sessionId;
+    const policy = new PermissionPolicy(workspace, undefined, { sessionId: () => activeSession });
+    const tools = await toAgentToolSet({ cwd: workspace, userId, sessionId, getSessionId: () => activeSession });
+    const other = await toAgentToolSet({ cwd: workspace, userId, sessionId: 'scratchpad-other' });
+    const otherUser = await toAgentToolSet({ cwd: workspace, userId: 'another-user', sessionId });
+    const root = ensureScratchpadDir(workspace, userId, sessionId);
+    if (!root) throw new Error('Scratchpad not available');
+    const target = path.join(root, 'notes.txt');
+    const input = { path: target, content: 'temporary task note' };
+    const authorize = createCliToolAuthorization(policy, undefined, tools);
+    const decision = () => authorize.evaluate({ runId: 'run', invocationId: 'call', toolName: 'file_write', input });
+    try {
+      expect(tools.file_write.description).toContain(root);
+      expect(await decision()).toBe('allow');
+      expect(await tools.file_write.additionalPermission?.(input)).toBeUndefined();
+      await expect(applyApprovalGate(tools).file_write.execute(input, {})).resolves.toMatchObject({ data: { checkpointId: expect.any(String) } });
+      await expect(tools.file_read.execute({ path: target }, {})).resolves.toMatchObject({ data: { content: 'temporary task note' } });
+      expect(policy.getAdditionalWorkingDirectories().size).toBe(0);
+      await expect(other.file_read.execute({ path: target }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      await expect(otherUser.file_read.execute({ path: target }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      await expect(tools.file_read.execute({ path: path.join(root, '..', 'outside.txt') }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      if (process.platform !== 'win32') {
+        const outside = path.join(workspace, 'outside.txt');
+        await writeFile(outside, 'outside');
+        await symlink(outside, path.join(root, 'alias.txt'));
+        await expect(tools.file_read.execute({ path: path.join(root, 'alias.txt') }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      }
+      await mkdir(path.join(workspace, '.ocean'), { recursive: true });
+      const settings = path.join(workspace, '.ocean', 'settings.json');
+      await writeFile(settings, JSON.stringify({ ask: ['Edit'] }));
+      expect(await decision()).toBe('ask');
+      await expect(tools.file_write.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
+      await writeFile(settings, JSON.stringify({ deny: ['Read'] }));
+      await expect(tools.file_read.execute({ path: target }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      await writeFile(settings, JSON.stringify({ mode: 'dontAsk' }));
+      expect(await decision()).toBe('deny');
+      await writeFile(settings, JSON.stringify({}));
+      activeSession = 'scratchpad-other';
+      await expect(tools.file_read.execute({ path: target }, {})).resolves.toMatchObject({ error: expect.any(String) });
+    } finally {
+      releaseScratchpadDir(workspace, userId, sessionId);
+      releaseScratchpadDir(workspace, userId, 'scratchpad-other');
+      releaseScratchpadDir(workspace, 'another-user', sessionId);
+    }
   });
 
   it('reads a bounded 0-based line range and reports omitted lines', async () => {

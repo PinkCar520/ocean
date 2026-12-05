@@ -22,6 +22,7 @@ import { createNotebookEditTool } from './notebook-edit.js';
 import { createLspTool } from './lsp.js';
 import { createMemoryTool } from './memory.js';
 import { createWebTools } from './web.js';
+import { ensureScratchpadDir, scratchpadResourceForPath } from '../utils/permissions/scratchpad.js';
 
 /**
  * Get all available tools for the AI
@@ -103,7 +104,11 @@ export async function toAgentToolSet(
   const fileTools = new Set(['file_read', 'file_write', 'file_edit', 'file_patch', 'notebook_edit']);
   const searchTools = new Set(['grep', 'glob']);
   const pathPermissionTools = new Set([...fileTools, ...searchTools]);
-  const checkFilePermission = async (name: string, input: any, cwd: string) => {
+  const currentSessionId = () => context.getSessionId?.() ?? context.sessionId;
+  const scratchpadDir = () => ensureScratchpadDir(context.cwd, context.userId, currentSessionId());
+  const scratchpadResource = (name: string, lexical: string, resolved: string) =>
+    scratchpadResourceForPath(context.cwd, context.userId, currentSessionId(), lexical, resolved, name !== 'file_read');
+  const checkFilePermission = async (name: string, input: any, cwd: string, allowInternalResource = true) => {
     if (typeof input?.path !== 'string' || !input.path.trim()) {
       throw new Error('A filesystem path is required.');
     }
@@ -134,7 +139,11 @@ export async function toAgentToolSet(
     const explicitEditAllowed = name !== 'file_read' && outsideWorkingDirectory && [lexical, resolved].every(candidate => permissionPolicy.allowsExternalEdit(name, candidate, workspace));
     const check = name === 'file_read' ? checkReadPermissionForTool : checkWritePermissionForTool;
     const original = permissionPolicy.evaluateDecision(name, input);
+    const resource = allowInternalResource && !original.managedRulesOnly &&
+      original.action !== 'deny' && !(original.action === 'ask' && original.source !== 'default')
+      ? scratchpadResource(name, lexical, resolved) : undefined;
     const permissionContext = {
+      internalResources: resource ? [resource] : undefined,
       workspace, additionalWorkingDirectories, mode: permissionPolicy.getMode(), pathsToCheck: [lexical, resolved], outsideWorkingDirectory, explicitReadAllowed, explicitEditAllowed,
       evaluate: (candidate: string) => {
         const decision = permissionPolicy.evaluateDecision(name, { ...input, path: candidate });
@@ -160,7 +169,7 @@ export async function toAgentToolSet(
   // the outer gate; search candidates must still pass live Read policy.
   const checkToolPathPermission = (name: string, input: any, cwd: string) =>
     searchTools.has(name)
-      ? checkFilePermission('file_read', { path: input?.path ?? '.' }, cwd)
+      ? checkFilePermission('file_read', { path: input?.path ?? '.' }, cwd, false)
       : checkFilePermission(name, input, cwd);
   const planRestriction = async (input: any) => {
     if (!planStorage?.permissionPath) return undefined;
@@ -182,7 +191,10 @@ export async function toAgentToolSet(
     Object.entries(localToolSet).map(([name, definition]) => {
       const localTool = definition as any;
       return [name, {
-        description: localTool.description,
+        get description() {
+          const dir = fileTools.has(name) ? scratchpadDir() : undefined;
+          return localTool.description + (dir ? '\nFor temporary task files, this session has a private scratchpad directory: ' + dir + '. Use absolute paths there; normal explicit permission restrictions still apply.' : '');
+        },
         inputSchema: localTool.inputSchema,
         ...(localTool.toModelOutput ? { toModelOutput: localTool.toModelOutput } : {}),
         requiresApproval: (input: any) => (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) ||
@@ -269,6 +281,14 @@ export async function toAgentToolSet(
           },
         } : {}),
         ...(pathPermissionTools.has(name) ? {
+          ...(fileTools.has(name) ? {
+            internalResourcePermission: async (input: any) => {
+              try {
+                const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
+                return result.behavior === 'allow' && result.internalResource === true;
+              } catch { return false; }
+            },
+          } : {}),
           permissionSuggestions: async (input: any) => {
             const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
             return result.behavior === 'ask' ? result.suggestions ?? [] : [];
@@ -359,10 +379,18 @@ export async function toAgentToolSet(
                       permissionPolicy.getPolicyVersion() === policyVersion &&
                       permissionPolicy.allowsExternalRead(canonical, execution.cwd);
                   };
-                } else if (name === 'file_read') authorizeExternalRead = (lexical, canonical) =>
-                  bound(lexical, canonical) && permissionPolicy.allowsExternalRead(canonical, execution.cwd);
-                else authorizeExternalEdit = (lexical, canonical) =>
-                  bound(lexical, canonical) && permissionPolicy.allowsExternalEdit(name, canonical, execution.cwd);
+                } else {
+                  // The scratchpad grant belongs to this invocation and the
+                  // active session, and is checked again at the filesystem
+                  // boundary. Never widen additional working directories.
+                  const allowedInternal = (lexical: string, canonical: string) =>
+                    result.internalResource === true && currentSessionId() === execution.sessionId &&
+                    !!scratchpadResource(name, lexical, canonical);
+                  if (name === 'file_read') authorizeExternalRead = (lexical, canonical) =>
+                    bound(lexical, canonical) && (allowedInternal(lexical, canonical) || permissionPolicy.allowsExternalRead(canonical, execution.cwd));
+                  else authorizeExternalEdit = (lexical, canonical) =>
+                    bound(lexical, canonical) && (allowedInternal(lexical, canonical) || permissionPolicy.allowsExternalEdit(name, canonical, execution.cwd));
+                }
               }
               // Keep the lexical search path for candidate-level alias checks.
               if (!searchTools.has(name)) executionInput = { ...input, path: resolved };

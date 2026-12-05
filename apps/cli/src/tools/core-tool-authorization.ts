@@ -9,6 +9,8 @@ export interface CliToolGate {
   permissionServer?: string;
   permissionSuggestions?: (input: unknown) => Promise<readonly import('@ocean/core').FilesystemPermissionSuggestion[]>;
   additionalPermission?: (input: unknown) => Promise<'deny' | 'ask' | undefined>;
+  /** Host-certified scoped internal resource; only default asks are exempt. */
+  internalResourcePermission?: (input: unknown) => Promise<boolean>;
   skillCommandPolicyVersion?: (skillId: string) => string | undefined;
   skillInteractivePolicyVersion?: (skillId: string) => string | undefined;
   describeSkillActivation?: (skillId: string) => SkillActivationApproval | undefined;
@@ -27,12 +29,15 @@ export function createCliToolAuthorization(
     evaluate: async context => {
       const input = context.input as Record<string, unknown>;
       const tool = tools[context.toolName];
-      const policyDecision = policy.evaluate(context.toolName, input, tool?.permissionServer);
+      const decision = policy.evaluateDecision(context.toolName, input, tool?.permissionServer);
+      const policyDecision = decision.action;
       if (policyDecision === 'deny') return 'deny';
       if (tool?.beforeApproval && await tool.beforeApproval(input)) return 'deny';
       const additional = await tool?.additionalPermission?.(input);
       if (additional === 'deny') return 'deny';
       if (additional === 'ask') return 'ask';
+      if (!decision.managedRulesOnly && (policyDecision === 'allow' || decision.source === 'default') &&
+          await tool?.internalResourcePermission?.(input)) return 'allow';
       let requiresApproval = false;
       try {
         requiresApproval = typeof tool?.requiresApproval === 'function'
