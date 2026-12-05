@@ -35,7 +35,9 @@ export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
     ? pending.request.commandGrantEligible
       ? [OPTIONS[0], { label: 'Allow identical calls in this Skill run', decision: { kind: 'approved', scope: 'command' } as ApprovalDecision }, OPTIONS[2]]
       : OPTIONS.filter(option => option.decision.scope !== 'session')
-    : OPTIONS;
+    : pending.request.permissionSuggestions?.length
+      ? [OPTIONS[0], OPTIONS[1], OPTIONS[2], { label: 'Allow and apply the listed session permission updates', decision: { kind: 'approved', scope: 'permissionUpdates' } as ApprovalDecision }]
+      : OPTIONS;
 
   // Reset selection when the pending request changes.
   useEffect(() => {
@@ -85,6 +87,10 @@ export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
         <Text dimColor>Arguments:</Text>
         <Text>{summarizeArgs(request.args)}</Text>
       </Box>
+      {!request.skillApprovalContext && !request.skillActivationApproval && !!request.permissionSuggestions?.length && <Box flexDirection="column">
+        <Text dimColor>Suggested session permission updates:</Text>
+        {request.permissionSuggestions.map((update, index) => <Text key={index}>{JSON.stringify(update)}</Text>)}
+      </Box>}
       {request.skillActivationApproval && <Box flexDirection="column">
         <Text dimColor>Requested Skill command rules:</Text>
         {request.skillActivationApproval.allowedTools.map((rule, index) => <Text key={index}>{JSON.stringify(rule)}</Text>)}
