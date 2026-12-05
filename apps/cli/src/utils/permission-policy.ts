@@ -19,6 +19,7 @@ import {
   applyPermissionSettingsUpdate,
 } from '@ocean/core/permission-policy';
 import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
+import { checkPathSafetyForAutoEdit } from '@ocean/core';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory } from './permissions/sessionContext.js';
@@ -119,13 +120,27 @@ export class PermissionPolicy {
     return ask && policy.settings.mode === 'dontAsk' ? { ...ask, action: 'deny' } : ask;
   }
 
-  /** Path-scoped Read rules authorize external reads; generic mode or
-   * whole-tool allow never expands the filesystem boundary. */
-  allowsExternalRead(target: string): boolean {
+  /** Path-scoped Edit rules authorize only their matching target, never its
+   * parent directory or arbitrary shell execution. */
+  allowsExternalEdit(toolName: string, target: string, workspace = this.workspacePath): boolean {
     const policy = this.load(true);
-    if (policy.invalid) return false;
-    const restriction = this.internalPathRestriction(target, false);
-    if (restriction) return false;
+    if (policy.invalid || policy.settings.mode === 'plan') return false;
+    const decision = evaluateToolDecision(toolName, policy.rules, { path: target }, policy.settings.mode, policy.policyVersion);
+    if (decision.action !== 'allow' || decision.source !== 'rule') return false;
+    const rules = policy.rules.filter(rule => rule.action === 'allow' &&
+      /^(?:Edit|Write|file_edit|file_write|file_patch|notebook_edit|NotebookEdit|local_file_edit|local_notebook_edit)\(.+\)$/.test(rule.pattern) &&
+      !/\(\*\)$/.test(rule.pattern));
+    const explicit = evaluateToolDecision(toolName, rules, { path: target }, 'default', policy.policyVersion);
+    return explicit.action === 'allow' && explicit.source === 'rule' &&
+      checkPathSafetyForAutoEdit(target, [target], { workspace }).safe;
+  }
+
+  /** Reference order: Read restrictions win, then Edit access implies Read,
+   * then an explicit Read rule can authorize an outside-root target. */
+  allowsExternalRead(target: string, workspace = this.workspacePath): boolean {
+    const policy = this.load(true);
+    if (policy.invalid || this.internalPathRestriction(target, false)) return false;
+    if (this.allowsExternalEdit('file_edit', target, workspace)) return true;
     const rules = policy.rules.filter(rule => rule.action === 'allow' &&
       /^(?:Read|file_read|local_file_read|local_notebook_read)\(.+\)$/.test(rule.pattern) &&
       !/\(\*\)$/.test(rule.pattern));
