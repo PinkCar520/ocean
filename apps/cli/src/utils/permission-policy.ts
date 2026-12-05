@@ -311,7 +311,7 @@ export class PermissionPolicy {
         invalid = true;
         break;
       }
-      if (value) layers.push({ settings: value, sourceRoot: source === 'user' ? path.dirname(file) : root });
+      if (value) layers.push({ settings: value, sourceRoot: root });
     }
 
     const commandSettings = this.options.settings;
