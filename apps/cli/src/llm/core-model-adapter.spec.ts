@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const generate = vi.hoisted(() => vi.fn());
 vi.mock('ai', () => ({ generateText: generate }));
@@ -6,6 +6,7 @@ vi.mock('ai', () => ({ generateText: generate }));
 import { createAiSdkModelPort } from './core-model-adapter.js';
 
 describe('AI SDK portable Agent Core adapter', () => {
+ beforeEach(() => generate.mockReset());
  it.each(['length', 'error', 'content-filter', 'other', 'unknown', 'tool-calls'])('rejects incomplete model finish %s instead of completion', async finishReason => {
   generate.mockResolvedValueOnce({ finishReason, text: 'partial', toolCalls: [] });
   const port = createAiSdkModelPort({ model: {} as any, systemPrompt: 'system', tools: {} });
@@ -32,7 +33,6 @@ describe('AI SDK portable Agent Core adapter', () => {
   expect(execute).not.toHaveBeenCalled();
  });
  it('narrows each request to the intersection of active Skill scopes, including empty', async () => {
-  generate.mockClear();
   generate.mockResolvedValue({ finishReason: 'stop', text: 'done', toolCalls: [] });
   const execute = vi.fn();
   const port = createAiSdkModelPort({

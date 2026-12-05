@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 const stream = vi.hoisted(() => vi.fn());
 vi.mock('ai', () => ({ streamText: stream }));
 import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js';
 
 describe('streaming Agent Core model adapter', () => {
+ beforeEach(() => stream.mockReset());
  it.each(['length', 'error', 'content-filter', 'other', 'unknown', 'tool-calls'])('rejects incomplete stream finish %s', async finishReason => {
   stream.mockReturnValueOnce({ consumeStream: async () => undefined, toolCalls: Promise.resolve([]), finishReason: Promise.resolve(finishReason) });
   const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: 'system', tools: {} });
@@ -28,7 +29,6 @@ describe('streaming Agent Core model adapter', () => {
   expect(execute).not.toHaveBeenCalled();
  });
  it('narrows each request to the intersection of active Skill scopes, including empty', async () => {
-  stream.mockClear();
   stream.mockReturnValue({ consumeStream: async () => undefined, toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop') });
   const execute = vi.fn();
   const port = createAiSdkStreamingModelPort({
