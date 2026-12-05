@@ -22,8 +22,7 @@ import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
 import { checkPathSafetyForAutoEdit } from '@ocean/core';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
-import { convertToSandboxRuntimeConfig, type SandboxPolicy } from './sandbox/sandboxAdapter.js';
-import type { SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
+import { convertToSandboxRuntimeConfig, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory } from './permissions/sessionContext.js';
 
 const DEFAULT_SETTINGS: PermissionSettings = { mode: 'default' };

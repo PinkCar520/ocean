@@ -1,4 +1,4 @@
-import type { SandboxRuntimeConfig } from './sandboxAdapter.js';
+import type { SandboxRuntimeConfig } from './sandboxConfig.js';
 
 /** Host adapter for the library API in @anthropic-ai/sandbox-runtime 0.0.83.
  * Reference: restored-src/src/utils/sandbox/sandbox-adapter.ts, initialize,

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createSandboxManager, type BaseSandboxManagerPort } from './sandboxManager.js';
-import type { SandboxRuntimeConfig } from './sandboxAdapter.js';
+import type { SandboxRuntimeConfig } from './sandboxConfig.js';
 
 /** A fresh process is required because the upstream SandboxManager uses
  * process-global state (cwd, proxy, mounts, cleanup and signal handlers).

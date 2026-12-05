@@ -136,3 +136,68 @@ export function projectSandboxSettings(
     denyWrite: unique(output.denyWrite),
   };
 }
+
+export interface SandboxRuntimeConfig {
+  network: { allowedDomains: string[]; deniedDomains: string[]; allowLocalBinding: false };
+  filesystem: { denyRead: string[]; allowRead: string[]; allowWrite: string[]; denyWrite: string[] };
+  enableWeakerNestedSandbox: false;
+  enableWeakerNetworkIsolation: false;
+}
+export interface SandboxPolicy {
+  enabled: boolean;
+  config?: SandboxRuntimeConfig;
+}
+const READ = ['Read', 'file_read', 'local_file_read', 'local_notebook_read'];
+const WRITE = ['Edit', 'Write', 'file_edit', 'file_write', 'local_file_edit', 'file_patch', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit'];
+/** Reference rule paths have different semantics from sandbox settings.
+ * Accept only rooted literal paths or a recursive suffix. Fail closed for
+ * unsupported patterns rather than silently weakening OS-level restrictions. */
+export function resolvePathPatternForSandbox(pattern: string, rule: NormalizedRule): string {
+  const literal = pattern.endsWith('/**') ? pattern.slice(0, -3) : pattern;
+  if (!literal || /[*?[\]{}\\\x00-\x1f]/.test(literal) ||
+      literal.split('/').includes('..') || literal.startsWith('!'))
+    throw new Error('Sandbox cannot safely project permission pattern: ' + pattern);
+  if (literal.startsWith('//')) return path.resolve('/', literal.slice(2));
+  if (literal.startsWith('/') && rule.origin?.settingsRoot) return path.resolve(rule.origin.settingsRoot, literal.slice(1));
+  if (literal.startsWith('~/') && rule.origin?.homeRoot) return path.resolve(rule.origin.homeRoot, literal.slice(2));
+  if (literal.startsWith('./') && rule.origin?.workspaceRoot) return path.resolve(rule.origin.workspaceRoot, literal.slice(2));
+  throw new Error('Sandbox requires a rooted permission pattern: ' + pattern);
+}
+
+export function convertToSandboxRuntimeConfig(
+  workspace: string, cwd: string, home: string, roots: readonly string[], rules: readonly NormalizedRule[],
+  protectedSettings: readonly string[], layers: readonly SandboxSettingsLayer[] = [], managedRulesOnly = false,
+): SandboxRuntimeConfig {
+  const denyRead = ['.ssh', '.aws', '.azure', '.gnupg', '.ocean', '.claude'].map(name => path.join(home, name));
+  const denyWrite = [...protectedSettings];
+  const writable = unique([workspace, cwd, ...roots].map(p => path.resolve(p)));
+  for (const dir of writable) {
+    if (dir === path.parse(dir).root || contains(dir, home)) throw new Error('Unsafe sandbox writable root');
+    denyWrite.push(...['.ocean', '.claude', '.agents', '.git', 'AGENTS.md', 'CLAUDE.md',
+      'HEAD', 'objects', 'refs', 'hooks', 'config'].map(name => path.join(dir, name)));
+    denyRead.push(...['.ocean', '.claude', '.env'].map(name => path.join(dir, name)));
+  }
+  for (const rule of rules) {
+    if (rule.action === 'allow') continue;
+    const match = /^([^()]+)\(([^()]*)\)$/.exec(rule.pattern);
+    const tool = match?.[1] ?? rule.pattern;
+    const read = READ.includes(tool);
+    const write = WRITE.includes(tool);
+    if (!read && !write) {
+      if ([...READ, ...WRITE].some(name => rule.regex.test(name)))
+        throw new Error('Sandbox cannot project a wildcard file-tool restriction: ' + rule.pattern);
+      continue;
+    }
+    if (!match?.[2] || rule.skill) throw new Error('Sandbox cannot project a whole-tool or skill-specific file restriction: ' + rule.pattern);
+    const target = resolvePathPatternForSandbox(match[2], rule);
+    if (target === path.parse(target).root) throw new Error('Sandbox cannot project a filesystem-root restriction');
+    (read ? denyRead : denyWrite).push(target);
+  }
+  const projection = projectSandboxSettings(layers, workspace, home, writable, managedRulesOnly);
+  return {
+    network: { allowedDomains: projection.allowedDomains, deniedDomains: projection.deniedDomains, allowLocalBinding: false },
+    filesystem: { denyRead: unique([...denyRead, ...projection.denyRead]), allowRead: [], allowWrite: writable, denyWrite: unique([...denyWrite, ...projection.denyWrite]) },
+    enableWeakerNestedSandbox: false, enableWeakerNetworkIsolation: false,
+  };
+}
+
