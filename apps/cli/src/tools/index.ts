@@ -109,9 +109,17 @@ export async function toAgentToolSet(
       ? await security.resolveReadablePath(input.path)
       : await security.resolveWorkspacePath(input.path);
     const check = name === 'file_read' ? checkReadPermissionForTool : checkWritePermissionForTool;
+    const original = permissionPolicy.evaluateDecision(name, input);
     const result = check({
       workspace, mode: permissionPolicy.getMode(), pathsToCheck: [lexical, resolved],
-      evaluate: candidate => permissionPolicy.evaluateDecision(name, { ...input, path: candidate }),
+      evaluate: candidate => {
+        const decision = permissionPolicy.evaluateDecision(name, { ...input, path: candidate });
+        // Preserve exact session grants only for the identical non-aliased
+        // target and never override an explicit rule on an absolute path.
+        if (lexical === resolved && original.action === 'allow' && original.source === 'session' &&
+            decision.action === 'ask' && decision.source === 'default') return original;
+        return decision;
+      },
     });
     return { result, resolved };
   };
