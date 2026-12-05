@@ -1,6 +1,13 @@
 import type { ModelMessage } from 'ai';
 import type { AgentModelDecision } from '@ocean/core';
 import { normalizeMessagesForAPI, ensureToolResultPairing } from './messageNormalization.js';
+import { ProviderStreamFailure, providerRetryDelay } from './providerRetry.js';
+
+/** SDK exposes response.id (may generate a fallback if the provider omits it).
+ * Keep it separate from the local durable group UUID. */
+export function providerMessageIdentity(id: unknown): Pick<AgentModelDecision, 'providerMessageId'> {
+  return typeof id === 'string' && id.trim() && id.length <= 256 && !/[\x00-\x1f\x7f]/.test(id) ? { providerMessageId: id } : {};
+}
 
 type AnthropicBlock = NonNullable<AgentModelDecision['anthropicContent']>[number];
 export function isNativeAnthropic(model: unknown): boolean {
@@ -76,5 +83,5 @@ export function modelStreamError(error: unknown): Error {
   const status = typeof detail.statusCode === 'number' ? ' (HTTP ' + detail.statusCode + ')' : '';
   const message = typeof detail.message === 'string' ? detail.message : typeof error === 'string' ? error : 'Unknown provider error';
   const safe = message.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').replace(/\bBearer\s+\S+|\bsk-[A-Za-z0-9_-]{8,}/gi, '[redacted]').slice(0, 500);
-  return new Error('Model stream failed' + status + ': ' + safe);
+  return new ProviderStreamFailure('Model stream failed' + status + ': ' + safe, providerRetryDelay(error));
 }

@@ -1,5 +1,6 @@
 import { streamText, type ModelMessage } from 'ai';
-import { isNativeDeepSeek, isNativeAnthropic, anthropicMetadata, anthropicContinuation, providerMessages, modelStreamError } from './provider-continuation.js';
+import { isNativeDeepSeek, isNativeAnthropic, anthropicMetadata, anthropicContinuation, providerMessages, modelStreamError, providerMessageIdentity } from './provider-continuation.js';
+import { canRetryInitialRequest, withProviderRetry } from './providerRetry.js';
 import { observeContentStream, type ContentStreamEvent, type ContentBlockKind } from './contentStream.js';
 import { assertModelResponseComplete, skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
 
@@ -17,6 +18,9 @@ export function createAiSdkStreamingModelPort(options: {
   }));
   return {
     async next(messages, signal, policy): Promise<AgentModelDecision> {
+      const requestMessages = providerMessages(options.model, messages);
+      return withProviderRetry(async markContentStarted => {
+      let responseId: string | undefined;
       const blocks = new Map<string, { kind: ContentBlockKind; text: string; ended: boolean; metadata?: { signature?: string; redactedData?: string } }>();
       const anthropic = isNativeAnthropic(options.model);
       const rememberMetadata = (id: string, metadata: unknown) => {
@@ -27,6 +31,7 @@ export function createAiSdkStreamingModelPort(options: {
       const emit = (event: ContentStreamEvent) => observeContentStream(options.onStreamEvent, event);
       const key = (kind: ContentBlockKind, id: string) => kind + ':' + id;
       const start = (kind: ContentBlockKind, id: string, toolName?: string) => {
+        markContentStarted();
         const k = key(kind, id);
         if (blocks.has(k)) throw new Error('Duplicate provider content block');
         blocks.set(k, { kind, text: '', ended: false });
@@ -55,7 +60,7 @@ export function createAiSdkStreamingModelPort(options: {
       const result = streamText({
         model: options.model,
         system: options.systemPrompt,
-        messages: providerMessages(options.model, messages),
+        messages: requestMessages,
         tools: definitions,
         // Keep definitions for historical tool results and response validation;
         // activeTools narrows only the current provider request. [] means none.
@@ -82,6 +87,8 @@ export function createAiSdkStreamingModelPort(options: {
             case 'tool-input-start': start('tool-input', part.id, part.toolName); break;
             case 'tool-input-delta': delta('tool-input', part.id, part.delta); break;
             case 'tool-input-end': stop('tool-input', part.id); break;
+            case 'finish-step': responseId = part.response.id; break;
+            case 'tool-call': markContentStarted(); break;
             case 'error': captureError(part.error); break;
             case 'abort': throw new Error('Model stream aborted');
           }
@@ -101,6 +108,7 @@ export function createAiSdkStreamingModelPort(options: {
       const reasoning = [...blocks.values()].filter(block => block.kind === 'thinking').map(block => block.text).join('');
       emit({ type: 'request-end' });
       const continuation = {
+        ...providerMessageIdentity(responseId),
         ...(deepseek && reasoning ? { deepseekReasoning: reasoning } : {}),
         ...anthropicContinuation(options.model, [...blocks.values()].filter(block => block.kind !== 'tool-input').map(block => ({
           type: block.kind === 'thinking' ? 'reasoning' : 'text', text: block.text,
@@ -116,6 +124,7 @@ export function createAiSdkStreamingModelPort(options: {
         };
       }
       return { kind: 'complete', text, ...continuation };
+      }, canRetryInitialRequest(messages), signal);
     },
   };
 }

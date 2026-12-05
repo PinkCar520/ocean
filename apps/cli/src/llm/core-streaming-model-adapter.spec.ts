@@ -131,3 +131,27 @@ it('refuses an incomplete Anthropic thinking signature before any tool dispatch'
   const port = createAiSdkStreamingModelPort({ model: { provider: 'anthropic.messages' } as any, systemPrompt: '', tools: {} });
   await expect(port.next([])).rejects.toThrow('missing valid continuation metadata');
 });
+
+
+it('retries only a pre-content initial request, then publishes text exactly once', async () => {
+  stream.mockReset();
+  stream.mockReturnValueOnce({ fullStream: chunks({ type: 'error', error: { statusCode: 529, responseHeaders: { 'retry-after': '0' }, message: 'overloaded' } }) });
+  stream.mockReturnValueOnce({ fullStream: chunks({ type: 'text-start', id: 't' },
+    { type: 'text-delta', id: 't', text: 'answer' }, { type: 'text-end', id: 't' },
+    { type: 'finish-step', response: { id: 'msg_native' } }), toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop') });
+  const onText = vi.fn();
+  const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: '', tools: {}, onText });
+  expect(await port.next([{ role: 'user', content: 'hello' }])).toEqual({ kind: 'complete', text: 'answer', providerMessageId: 'msg_native' });
+  expect(stream).toHaveBeenCalledTimes(2);
+  expect(onText.mock.calls).toEqual([['answer']]);
+});
+it('does not retry after any content block started', async () => {
+  stream.mockReset();
+  stream.mockReturnValueOnce({ fullStream: chunks({ type: 'text-start', id: 't' },
+    { type: 'text-delta', id: 't', text: 'partial' }, { type: 'error', error: { statusCode: 500, responseHeaders: { 'retry-after': '0' }, message: 'broken' } }) });
+  const onText = vi.fn();
+  const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: '', tools: {}, onText });
+  await expect(port.next([{ role: 'user', content: 'hello' }])).rejects.toThrow('HTTP 500');
+  expect(stream).toHaveBeenCalledTimes(1);
+  expect(onText.mock.calls).toEqual([['partial']]);
+});

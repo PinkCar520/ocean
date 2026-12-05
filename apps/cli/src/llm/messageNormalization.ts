@@ -41,7 +41,7 @@ export function normalizeMessagesForAPI(messages: readonly ModelMessage[]): Mode
   for (let i = 0; i < messages.length;) {
     const message = messages[i];
     const group = groupOf(message);
-    if (!group) { result.push(message); i++; continue; }
+    if (!group) { result.push(message.role === 'assistant' && message.providerOptions?.ocean ? stripGroup(message) : message); i++; continue; }
     if (group.index !== 0 || seen.has(group.id)) throw new Error('Native message group is missing its original assistant prefix');
     seen.add(group.id);
     const first = stripGroup(message as Assistant);
@@ -52,7 +52,8 @@ export function normalizeMessagesForAPI(messages: readonly ModelMessage[]): Mode
       const sibling = messages[i];
       const marker = groupOf(sibling);
       if (!marker || marker.id !== group.id) break;
-      if (marker.index !== index || marker.size !== group.size || sibling.role !== 'assistant' || !Array.isArray(sibling.content))
+      if (marker.index !== index || marker.size !== group.size || sibling.role !== 'assistant' || !Array.isArray(sibling.content) ||
+          sibling.providerOptions?.ocean?.providerMessageId !== message.providerOptions?.ocean?.providerMessageId)
         throw new Error('Native message group has inconsistent sibling order');
       const receipt = messages[i + 1];
       const calls = sibling.content.filter(part => part.type === 'tool-call');

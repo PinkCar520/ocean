@@ -11,6 +11,8 @@ type AnthropicContinuationBlock =
   | { type: 'thinking'; text: string; signature: string }
   | { type: 'redacted_thinking'; data: string };
 type ProviderContinuation = {
+  /** SDK response identity is diagnostic, never an execution authority. */
+  providerMessageId?: string;
   deepseekReasoning?: string;
   anthropicContent?: readonly AnthropicContinuationBlock[];
 };
@@ -100,6 +102,9 @@ export function assertModelResponseComplete(finishReason: string | undefined, to
 export function validateAgentModelDecision(decision: AgentModelDecision): AgentModelDecision {
   if (!decision || (decision.kind !== 'complete' && decision.kind !== 'tools'))
     throw new Error('Model returned an invalid decision kind');
+  if (decision.providerMessageId !== undefined && (typeof decision.providerMessageId !== 'string' ||
+      !decision.providerMessageId.trim() || decision.providerMessageId.length > 256 || /[\x00-\x1f\x7f]/.test(decision.providerMessageId)))
+    throw new Error('Invalid provider message identity');
   if (decision.deepseekReasoning !== undefined && typeof decision.deepseekReasoning !== 'string')
     throw new Error('Invalid provider reasoning continuation');
   if (decision.anthropicContent !== undefined) {
@@ -848,6 +853,7 @@ export class AgentExecutionEngine<Message> {
           const toolDecision: AgentModelDecision = {
             kind: 'tools', calls: [call],
             text: callIndex === 0 ? decision.text : undefined,
+            ...(decision.providerMessageId !== undefined ? { providerMessageId: decision.providerMessageId } : {}),
             ...(callIndex === 0 && decision.deepseekReasoning !== undefined ? { deepseekReasoning: decision.deepseekReasoning } : {}),
             ...(callIndex === 0 && decision.anthropicContent !== undefined ? { anthropicContent: decision.anthropicContent } : {}),
           };

@@ -66,6 +66,10 @@ it.each([false, true])('round trips signed Anthropic thinking and redacted block
     expect(restored.messages.map(message => message.role)).toEqual(['user', 'assistant', 'tool', 'assistant', 'tool', 'assistant']);
     expect(restored.messages[1].providerOptions?.ocean?.messageGroupId).toBe(restored.messages[3].providerOptions?.ocean?.messageGroupId);
     expect(restored.messages[1].providerOptions?.ocean?.messageGroupId).toBeTruthy();
+    expect(restored.messages[1].providerOptions?.ocean?.providerMessageId).toBe('msg_fixture_1');
+    expect(restored.messages[3].providerOptions?.ocean?.providerMessageId).toBe('msg_fixture_1');
+    expect(restored.messages[5].providerOptions?.ocean?.providerMessageId).toBe('msg_fixture_2');
+    expect(JSON.stringify(requests[1])).not.toContain('providerMessageId');
     expect(JSON.stringify(restored.messages)).toContain(signed.signature);
     expect(JSON.stringify(restored.messages)).toContain(redacted.data);
     expect(readCoreFinalText(restored, reply.snapshot.runId)?.text).toBe('FINAL_REPLY');
