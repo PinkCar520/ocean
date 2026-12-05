@@ -156,7 +156,7 @@ test('real-model evaluation is isolated from production credentials and untruste
  assert.equal(wf.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-harness-b06')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}");
  const ci = read('.github/workflows/ci.yml');
  const caller = ci.split("\n  real-model-eval:\n")[1].split(/\n  [\w-]+:/)[0];
- assert.match(caller, /\n    needs: required-quality\n/);
+ assert.match(caller, /^    needs: required-quality$/m);
  // Explicit cancellation status avoids the implicit success() veto from a
  // permitted skip (e.g. olo-ios), without accepting a failed aggregate.
  assert.equal(caller.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && needs.required-quality.result == 'success' && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}");
