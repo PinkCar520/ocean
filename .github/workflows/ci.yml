@@ -51,6 +51,8 @@ jobs:
         run: |
           node apps/cli/scripts/packageCli.mjs "$RUNNER_TEMP/ocean-cli.tar.gz"
           node apps/cli/scripts/verifyPortableCli.mjs "$RUNNER_TEMP/ocean-cli.tar.gz"
+      - name: CLI performance and concurrent session smoke
+        run: node apps/cli/scripts/reliabilityCli.mjs smoke
       - name: Gateway HTTP E2E
         run: pnpm run ci:e2e
       - name: Permission and fault recovery regressions
