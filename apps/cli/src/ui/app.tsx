@@ -146,7 +146,11 @@ export function InkApp(props: InkAppProps) {
   const handleSubmit = useCallback(async (input: string) => {
     const trimmed = input.trim();
     if (!trimmed || isThinking) return;
-    try { props.toolContext.verifyWorkspaceTrust?.(); }
+    try {
+      props.toolContext.verifyWorkspaceTrust?.();
+      props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+      refreshSkills(n => n + 1);
+    }
     catch (error) { setError((error as Error).message); return; }
 
     setCommandOutput(null);
@@ -339,6 +343,8 @@ export function InkApp(props: InkAppProps) {
 
       case 'new':
         props.activeSession.session = props.sessionStore.createDraft(props.workspace);
+        props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+        refreshSkills(n => n + 1);
         setMessages([]);
         setCommandOutput(`Started session ${props.activeSession.session.id}`);
         setCommandType('help');
@@ -360,6 +366,8 @@ export function InkApp(props: InkAppProps) {
           break;
         }
         props.activeSession.session = await props.sessionStore.load(args, props.workspace);
+        props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+        refreshSkills(n => n + 1);
         setMessages(props.activeSession.session.messages);
         setCommandOutput(`Resumed ${props.activeSession.session.title}`);
         setCommandType('help');
@@ -378,7 +386,10 @@ export function InkApp(props: InkAppProps) {
           if (!args.trim()) throw new Error('Provide a directory path.');
           const directory = path.resolve(props.workspace, args.trim());
           permissionPolicy.applySessionUpdates([{ type: command === 'add-dir' ? 'addDirectories' : 'removeDirectories', destination: 'session', directories: [directory] }]);
-          setCommandOutput('Session working directories: ' + ([...permissionPolicy.getAdditionalWorkingDirectories().keys()].join(', ') || '(none)'));
+          const directories = [...permissionPolicy.getAdditionalWorkingDirectories().keys()];
+          props.skillAvailability?.refresh(props.workspace, directories);
+          refreshSkills(n => n + 1);
+          setCommandOutput('Session working directories: ' + (directories.join(', ') || '(none)'));
           setCommandType('help');
         } catch (error) {
           setCommandOutput((error as Error).message);

@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { homedir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import type { LoadedSkill } from '../types.js';
-import { buildCatalogXml } from './loader.js';
+import { buildCatalogXml, discoverSkills } from './loader.js';
 
 export function skillKey(skill: LoadedSkill): string {
   return JSON.stringify([skill.source ?? 'project', skill.manifest.name, skill.sourcePath]);
@@ -29,6 +29,13 @@ export class SkillAvailability {
   }
   private sync() {
     this.enabled.splice(0, this.enabled.length, ...this.catalog.filter(skill => !this.disabled.has(skillKey(skill))));
+  }
+  /** Refresh host discovery in place so active tool adapters and the panel
+   * observe the same catalog, while disabled identities survive rediscovery. */
+  refresh(workspace: string, additionalDirectories: readonly string[], home = homedir()) {
+    const discovered = discoverSkills(workspace, home, additionalDirectories);
+    this.catalog.splice(0, this.catalog.length, ...discovered);
+    this.sync();
   }
   toggle(skill: LoadedSkill) {
     if (!this.catalog.includes(skill)) throw new Error('Unknown skill');

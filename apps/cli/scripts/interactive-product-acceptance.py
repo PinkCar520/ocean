@@ -424,8 +424,17 @@ def run():
                 check('/remove-dir', 'Provide a directory path.')
                 additional = root / 'additional'
                 additional.mkdir()
+                additional_skill = additional / '.ocean/skills/directory-fixture'
+                additional_skill.mkdir(parents=True)
+                (additional_skill / 'SKILL.md').write_text('---\nname: directory-fixture\ndescription: Added directory Skill\n---\nDIRECTORY_GUIDANCE\n')
                 check('/add-dir ' + str(additional), 'Session working directories: ' + str(additional))
+                query('/skills')
+                wait(lambda s: re.search(r'✓\s+directory-fixture', s) and 'Esc to close' in s, 'added directory Skill appears in live panel')
+                close_panel('added directory Skills panel closed')
                 check('/remove-dir ' + str(additional), 'Session working directories: (none)')
+                query('/skills')
+                wait(lambda s: 'No skills loaded' in s and 'Esc to close' in s, 'removed directory Skill no longer discoverable')
+                close_panel('removed directory Skills panel closed')
                 check('/resume', 'Usage: /resume <session-id>')
                 check('/unregistered-fixture-command', 'Unknown command: /unregistered-fixture-command')
                 query('/skills')

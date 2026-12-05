@@ -768,7 +768,8 @@ async function runReadlineRepl(options: ReplOptions) {
   console.log(chalk.gray(`[LLM] Available models: ${models.map((m: any) => m.id).join(', ')}`));
 
   // Load skills
-  const skills: LoadedSkill[] = new SkillAvailability(discoverSkills(options.workspace, undefined, options.commandAdditionalDirectories), options.workspace).enabled;
+  const skillAvailability = new SkillAvailability(discoverSkills(options.workspace, undefined, options.commandAdditionalDirectories), options.workspace);
+  const skills = skillAvailability.enabled;
 
   // MCP
   const mcpManager = new McpClientManager(cliConfig);
@@ -797,7 +798,6 @@ async function runReadlineRepl(options: ReplOptions) {
   };
   const tools: Record<string, any> = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
 
-  const systemPrompt = buildSystemPrompt(options.userId, skills, options.workspace);
   const messages: ModelMessage[] = [...activeSession.session.messages];
 
   // 审批门：CLI 负责执行，审批弹在对话窗口（Web 审批面板）——有 API Key 时启用
@@ -832,6 +832,12 @@ async function runReadlineRepl(options: ReplOptions) {
       if (isClosing) return;
       const trimmed = input.trim();
       if (!trimmed) { prompt(); return; }
+      try {
+        skillAvailability.refresh(options.workspace, [...approvalPolicy.getAdditionalWorkingDirectories().keys()]);
+      } catch (error) {
+        console.error(chalk.red(String(error)));
+        prompt(); return;
+      }
 
       if (trimmed.startsWith('/') && (builtinCommandName(trimmed) || !skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0]))) {
         await handleCommand(trimmed, rl, modelRouter, mcpTools, skills, messages, {
@@ -847,6 +853,10 @@ async function runReadlineRepl(options: ReplOptions) {
       const spinner = ora(chalk.cyan('Thinking...')).start();
 
       try {
+        const refreshed = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
+        for (const name of Object.keys(tools)) delete tools[name];
+        Object.assign(tools, refreshed);
+        const systemPrompt = buildSystemPrompt(options.userId, skills, options.workspace);
         const model = modelRouter.getModel();
         let streamedText = '';
         const hooks = LifecycleHooks.load(options.workspace);
