@@ -15,6 +15,8 @@ export interface ToolDefinition<TInput = any, TOutput = any> {
 export interface ToolContext {
   /** Canonical additional roots supplied by the trusted Host. */
   additionalWorkingRoots?: readonly string[];
+  /** Host-only exact external Read authorization; never a working-root grant. */
+  authorizeExternalRead?: (lexical: string, resolved: string) => boolean;
   commandAdditionalDirectories?: readonly string[];
   getAdditionalWorkingRoots?: () => readonly string[];
   verifyCheckpointPolicy?: () => void;
