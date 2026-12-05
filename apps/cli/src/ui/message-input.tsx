@@ -71,6 +71,9 @@ export function MessageInput({
     selectionRef.current = next;
     setSelection(next);
   };
+  // Suppress the accepted candidate until the next text edit, even when a
+  // middle-token replacement leaves the cursor next to a valid reference.
+  const dismissFor = (value: string) => { dismissedRef.current = value; setDismissed(value); };
   const selectedFor = (items: readonly InputSuggestion[], current = selectionRef.current) => {
     if (!current.key) return Math.min(current.index, Math.max(0, items.length - 1));
     const preserved = items.findIndex(item => item.name === current.key);
@@ -176,13 +179,13 @@ export function MessageInput({
       const selected = matches[selectedFor(matches)] ?? matches[0];
       if (activeReference(val, offset) && selected && typeof selected.path === 'string') {
         const completed = completeReferenceAt(val, selected.path, offset);
-        setValue(completed.value); setCursorOffset(completed.cursorOffset);
+        setValue(completed.value); setCursorOffset(completed.cursorOffset); dismissFor(completed.value);
         return true;
       }
       const midCommand = findMidInputSlashCommand(val, offset);
       if (midCommand && selected) {
         const completed = replaceCompletionToken(val, midCommand, selected.name);
-        setValue(completed.value); setCursorOffset(completed.cursorOffset);
+        setValue(completed.value); setCursorOffset(completed.cursorOffset); dismissFor(completed.value);
         return true;
       }
       const action = resolveCommandEnter(val, matches, selectedFor(matches));
@@ -201,7 +204,7 @@ export function MessageInput({
           const completed = typeof selected.path === 'string'
             ? completeReferenceAt(val, selected.path, offset)
             : replaceCompletionToken(val, midCommand!, selected.name);
-          setValue(completed.value); setCursorOffset(completed.cursorOffset);
+          setValue(completed.value); setCursorOffset(completed.cursorOffset); dismissFor(completed.value);
           return;
         }
         return selected.name + ' ';

@@ -82,7 +82,10 @@ export function substituteArguments(
   const result = content.replace(pattern, (match, indexed, short, named) => {
     matched = true;
     if (indexed !== undefined || short !== undefined) return parsedArgs[Number(indexed ?? short)] ?? '';
-    if (named !== undefined) return parsedArgs[names.get(named)!] ?? '';
+    // With no named capture group, the third callback argument is the
+    // match offset, not a name. The full placeholder always uses raw args.
+    if (match === '$ARGUMENTS') return args;
+    if (typeof named === 'string') return parsedArgs[names.get(named)!] ?? '';
     return args;
   });
   return !matched && appendIfNoPlaceholder && args ? result + '\n\nARGUMENTS: ' + args : result;

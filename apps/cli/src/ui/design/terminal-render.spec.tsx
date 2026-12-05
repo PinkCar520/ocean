@@ -701,9 +701,16 @@ it('completes a reference at the middle cursor in real Ink and preserves the res
   await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} listReferenceFiles={listReferenceFiles} />, 120, async t => {
     await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
     await t.key('read @src/o then');
-    for (let i = 0; i < ' then'.length; i++) await t.key('\x1b[D');
+    await vi.waitFor(() => expect(t.read()).toContain('read @src/o then'));
+    t.reset();
+    for (let i = 0; i < ' then'.length; i++) {
+      await t.key('\x1b[D');
+      // Ink's escape-sequence parser may merge a burst of cursor keys.
+      await new Promise(resolve => setTimeout(resolve, 60));
+    }
     await vi.waitFor(() => expect(t.read()).toContain('@src/only.ts'));
-    await t.key('\t');
+    t.reset(); await t.key('\t');
+    await vi.waitFor(() => expect(t.read()).toContain('read @src/only.ts then'));
     expect(submit).not.toHaveBeenCalled();
     await t.key('\r');
     await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('read @src/only.ts then'));

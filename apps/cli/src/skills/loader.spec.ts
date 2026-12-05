@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildCatalogXml, discoverSkills, loadSkillsFromDir, loadPluginCommands } from './loader.js';
 import { createSkillActivationTool } from '../tools/skill-tool.js';
+import { substituteArguments } from '@ocean/core';
 
 describe('CLI skill loader', () => {
   it('escapes untrusted skill metadata before inserting it into XML', () => {
@@ -208,4 +209,10 @@ it('loads standalone plugin Markdown commands through the versioned skill activa
     await writeFile(path.join(commands,'review','diff.md'),'---\ndescription: Changed\n---\nNew content');
     expect(()=>target.content).toThrow('metadata changed');
   } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+it('preserves raw arguments with and without named captures', () => {
+  expect(substituteArguments('Review $ARGUMENTS','HEAD')).toBe('Review HEAD');
+  expect(substituteArguments('$ARGUMENTS / $0 / $target','"a b" tail',true,['target'])).toBe('"a b" tail / a b / a b');
+  expect(substituteArguments('$ARGUMENTS[1] $ARGUMENTS','a b')).toBe('b a b');
 });
