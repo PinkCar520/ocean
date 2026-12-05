@@ -210,7 +210,7 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.end(frames.join('') + event({}, finish) + 'data: [DONE]\n\n');
     } catch (error) {
-      providerErrors.push(String(error));
+      providerErrors.push(`request ${requests.length}: ${String(error)}\n${error instanceof Error && 'actual' in error ? JSON.stringify({ actual: error.actual, expected: 'expected' in error ? error.expected : undefined }) : ''}`);
       if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'Project acceptance fixture rejected request' } }));
     }
