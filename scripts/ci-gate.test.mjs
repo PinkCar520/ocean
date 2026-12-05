@@ -153,7 +153,15 @@ test('PostgreSQL CI owns all explicitly database-gated suites while standalone k
 test('real-model evaluation is isolated from production credentials and untrusted PRs', () => {
  const wf = read('.github/workflows/cli-agent-eval.yml');
  assert.match(wf, /on:\n  workflow_dispatch:\n  workflow_call:\npermissions:\n  contents: read\n  actions: read/);
- assert.equal(wf.match(/^    if: (.+)$/m)?.[1], "(github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-harness-b06')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)");
+ assert.equal(wf.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-harness-b06')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}");
+ const ci = read('.github/workflows/ci.yml');
+ const caller = ci.split("\n  real-model-eval:\n")[1].split(/\n  [\w-]+:/)[0];
+ assert.match(caller, /\n    needs: required-quality\n/);
+ // Explicit cancellation status avoids the implicit success() veto from a
+ // permitted skip (e.g. olo-ios), without accepting a failed aggregate.
+ assert.equal(caller.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && needs.required-quality.result == 'success' && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}");
+ assert.match(caller, /uses: \.\/\.github\/workflows\/cli-agent-eval\.yml/);
+ assert.doesNotMatch(caller, /continue-on-error|secrets: inherit/);
  assert.match(wf, /ref: \$\{\{ github\.sha \}\}/);
  assert.match(wf, /environment:\n      name: ocean-cli-eval\n      deployment: false/);
  assert.doesNotMatch(wf, /^  pull_request(?:_target)?:|schedule:|contents: write|secrets\.(?!OCEAN_EVAL_API_KEY\b)/m);

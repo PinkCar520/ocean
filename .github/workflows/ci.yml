@@ -199,7 +199,11 @@ jobs:
   # Paid acceptance is separate from the existing deterministic required check.
   real-model-eval:
     needs: required-quality
-    if: needs.required-quality.result == 'success' && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false
+
+    # An intentionally skipped scoped job must not propagate an implicit
+    # success() veto through the successful aggregate. Cancellation and all
+    # real quality failures remain blocked by the explicit condition.
+    if: ${{ !cancelled() && needs.required-quality.result == 'success' && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}
     permissions:
       contents: read
       actions: read
