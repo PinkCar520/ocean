@@ -11,6 +11,19 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: [{ name, inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }],
 }));
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  if (process.argv.includes('--probe-sampling')) {
+    const samplingAdvertised = server.getClientCapabilities()?.sampling !== undefined;
+    let samplingRejected = false;
+    try {
+      await server.createMessage({
+        messages: [{ role: 'user', content: { type: 'text', text: 'unexpected sampling' } }],
+        maxTokens: 8,
+      });
+    } catch {
+      samplingRejected = true;
+    }
+    return { content: [{ type: 'text', text: JSON.stringify({ samplingAdvertised, samplingRejected }) }] };
+  }
   if (changesCatalog && name === 'echo') {
     name = 'echo_updated';
     await server.sendToolListChanged();

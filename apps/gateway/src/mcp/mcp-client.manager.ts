@@ -16,7 +16,6 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import type {
   GetPromptResult,
-  CreateMessageRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { tool, jsonSchema } from 'ai';
 import * as fs from 'fs';
@@ -66,7 +65,7 @@ interface ManagedMCPClient {
  * 1. 从 mcp.config.json 读取所有 MCP Server 配置
  * 2. 动态启动并连接各 MCP Server (Stdio, SSE, HTTP)
  * 3. 聚合所有工具，向 ChatService 提供统一的 AI SDK 工具集
- * 4. 实现 Sampling (反向采样) 和 Elicitation (用户征求)
+ * 4. Elicitation (用户征求)；Sampling 未声明，禁止绕过 Run 执行边界
  */
 @Injectable()
 export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
@@ -87,7 +86,7 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     private configService: ConfigService,
-    private moduleRef: ModuleRef,
+    _moduleRef: ModuleRef,
     @Inject(forwardRef(() => RpcGateway))
     private rpcGateway: RpcGateway,
   ) {}
@@ -340,7 +339,7 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
         // 请在 Run 模式下使用（对话窗口弹审批/澄清卡片）。
         throw new Error(
           `[MCP:${serverId}] 工具 ${toolDef.name} 需要用户输入（4099）。` +
-            '旧直驱链路已停用在线澄清，请在 Run 模式（CHAT_USE_RUN=true 默认开启）使用。',
+            '旧直驱链路已停用在线澄清，请通过 Run 对话入口使用。',
         );
       }
 
@@ -588,42 +587,10 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
 
       const client = new Client(
         { name: 'ocean-gateway', version: '1.0.0' },
-        { capabilities: { sampling: {} } },
+        // Match the reference MCP client: no sampling capability until a
+        // parent Run-bound, authorized model callback exists.
+        { capabilities: {} },
       );
-
-      const { CreateMessageRequestSchema } =
-        await import('@modelcontextprotocol/sdk/types.js');
-
-      // Sampling 处理
-      client.setRequestHandler(CreateMessageRequestSchema, async (request) => {
-        this.logger.log(
-          `[Sampling:${resolvedConfig.id}] Received sampling request`,
-        );
-
-        const { SkillOrchestrator } =
-          await import('../skill/skill.orchestrator.js');
-        const orchestrator = this.moduleRef.get(SkillOrchestrator, {
-          strict: false,
-        });
-
-        if (!orchestrator) throw new Error('SkillOrchestrator not available');
-
-        const prompt = request.params.messages
-          .map((m: any) => (m.content.type === 'text' ? m.content.text : ''))
-          .join('\n');
-        const responseText = await orchestrator.textResponse(
-          'system-sampling',
-          prompt,
-          'cli',
-        );
-
-        return {
-          role: 'assistant',
-          content: { type: 'text', text: responseText },
-          model: 'ocean-gateway-integrated-model',
-          stopReason: 'endTurn',
-        };
-      });
 
       client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
         if (this.clients.get(resolvedConfig.id)?.client === client) this.invalidateToolCatalog();
