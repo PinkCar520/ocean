@@ -330,7 +330,7 @@ export function patternWithRoot(pattern: string, origin: PermissionRuleOrigin | 
   if (pattern.startsWith('//')) {
     const relativePattern = pattern.slice(1);
     if (process.platform === 'win32' && /^\/[a-z]\//i.test(relativePattern)) {
-      return { relativePattern: relativePattern.slice(3), root: relativePattern[1].toUpperCase() + ':\\' };
+      return { relativePattern: relativePattern.slice(2), root: relativePattern[1].toUpperCase() + ':\\' };
     }
     return { relativePattern, root: path.parse(target).root };
   }
