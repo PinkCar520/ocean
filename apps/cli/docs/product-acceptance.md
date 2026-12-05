@@ -38,3 +38,9 @@ Do not count the candidate as a complete installer or release certification. The
 ## Native interactive product scenario
 
 The existing native-terminal workflow also builds the CLI and runs `interactive-product-acceptance.py` under macOS and Linux PTYs. It drives the real login menu, loopback OAuth state validation and code exchange against a deterministic test Gateway, workspace trust, actual permission decisions, real file effects, session persistence and logout. This is a headless authorization protocol fixture, not a real browser or production Gateway login. No model API keys are needed. The browser UI and production token exchange still require separate end-to-end evidence.
+
+## Representative engineering workflow
+
+`core-cli-engineering.integration.spec.ts` drives the real CLI against a deterministic loopback model: a Git fixture begins with a failing Node test, the CLI reads and edits its source, runs the test through its actual Bash tool, and persists a conversation. Independent assertions verify the unchanged test, exact source change, Git diff and passing test. The portable package verifier reuses this same scenario. The fixed model responses are not evidence of autonomous reasoning quality (T03).
+
+The native PTY regression also covers the authentication-menu to readline trust prompt handoff: commit `90c27ce` exposed an early process exit on both macOS and Linux. The trust and API-key prompts now explicitly acquire the terminal input reference after Ink unmounts; revalidation is required.

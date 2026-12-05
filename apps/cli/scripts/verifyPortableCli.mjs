@@ -51,7 +51,8 @@ try {
   // Reuse existing product scenarios; only the target executable changes.
   run('pnpm', ['--filter', '@ocean/cli', 'exec', 'vitest', 'run',
     'src/llm/core-cli-executable.integration.spec.ts',
-    'src/llm/core-cli-prompt-contract.integration.spec.ts'], {
+    'src/llm/core-cli-prompt-contract.integration.spec.ts',
+    'src/llm/core-cli-engineering.integration.spec.ts'], {
     cwd: root, stdio: 'inherit', timeout: 180000,
     env: { ...process.env, NODE_OPTIONS: '', NODE_PATH: '', OCEAN_CLI_TEST_TARGET: 'installed', OCEAN_CLI_TEST_ENTRY: entry },
   });

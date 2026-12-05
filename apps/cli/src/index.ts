@@ -117,6 +117,8 @@ async function renderAuthMenu(): Promise<{ action: string }> {
 async function promptInput(message: string, mask?: string): Promise<{ key: string }> {
   const readline = await import('readline');
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  if (process.stdin.isTTY) process.stdin.ref();
+  process.stdin.resume();
 
   return new Promise((resolve) => {
     const prompt = (prefix = '') => {
