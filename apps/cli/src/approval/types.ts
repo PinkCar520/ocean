@@ -41,7 +41,7 @@ export interface ApprovalRequest {
 export interface ApprovalDecision {
   kind: ApprovalDecisionKind;
   /** once = only this call; session = grant the exact args for the session. */
-  scope?: 'once' | 'session' | 'command' | 'skill';
+  scope?: 'once' | 'session' | 'command' | 'skill' | 'permissionUpdates';
   reason?: string;
   updatedInput?: Record<string, unknown>;
   updatedPermissions?: readonly unknown[];
