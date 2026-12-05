@@ -180,3 +180,34 @@ it('accepts a newly rendered async reference candidate on the first Tab without 
     expect(submit).toHaveBeenCalledTimes(1);
   });
 });
+
+
+it('opens a connected MCP server tool catalog with one Enter after detail rendering', async () => {
+  const close = vi.fn();
+  const configure = vi.fn();
+  const manager = {
+    getManagedServers: () => [{ name: 'fixture', scope: 'User', file: '/tmp/mcp.json', trusted: true, transport: 'stdio', status: 'connected', tools: ['mcp__fixture__echo'] }],
+    configureServer: configure,
+    getAllTools: vi.fn(async () => []),
+  } as unknown as McpClientManager;
+  await withTerminal(<McpPanel manager={manager} onClose={close} />, 120, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('1 tools'));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => {
+      expect(t.read()).toContain('Status: connected');
+      expect(t.read()).toMatch(/❯\s+View tools/);
+    });
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => {
+      expect(t.read()).toContain('mcp__fixture__echo');
+      expect(t.read()).toContain('Esc to go back');
+    });
+    expect(configure).not.toHaveBeenCalled();
+    t.reset(); await t.key('\x1b');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+View tools/));
+    t.reset(); await t.key('\x1b');
+    await vi.waitFor(() => expect(t.read()).toContain('Manage MCP servers'));
+    await t.key('\x1b');
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  });
+});

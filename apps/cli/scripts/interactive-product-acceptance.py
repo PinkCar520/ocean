@@ -30,7 +30,8 @@ ENTRY = ROOT / 'apps/cli/dist/index.js'
 BROWSER = '--gateway-browser' in sys.argv[2:]
 SLASH_ONLY = '--slash-only' in sys.argv[2:]
 STATE_ONLY = '--state-only' in sys.argv[2:]
-assert sum((BROWSER, SLASH_ONLY, STATE_ONLY)) <= 1
+MCP_ONLY = '--mcp-only' in sys.argv[2:]
+assert sum((BROWSER, SLASH_ONLY, STATE_ONLY, MCP_ONLY)) <= 1
 CSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
 def plain(data):
     return CSI.sub(b'', data).decode('utf-8', errors='replace')
@@ -55,7 +56,7 @@ def run():
         png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a81sAAAAASUVORK5CYII='
         (workspace / 'reference.png').write_bytes(base64.b64decode(png))
         (workspace / 'reference.ipynb').write_text(json.dumps({'cells': [{'cell_type': 'code', 'source': ['NOTEBOOK_REFERENCE_UNIQUE'], 'outputs': [{'output_type': 'display_data', 'data': {'image/png': png}}]}]}))
-        if STATE_ONLY:
+        if STATE_ONLY or MCP_ONLY:
             skill_dir = workspace / '.ocean/skills/acceptance-fixture'
             skill_dir.mkdir(parents=True)
             (skill_dir / 'SKILL.md').write_text('---\nname: acceptance-fixture\ndescription: Independent fixture skill\n---\nFixture guidance.\n')
@@ -121,7 +122,7 @@ def run():
                     ] if row[0] in json.dumps(user))
                     assert body['model'] == 'pty-alternate', 'selected model changed unexpectedly'
                     if tool_result:
-                        assert expected in json.dumps(messages[user_index + 1:]), 'expected real tool output missing: ' + marker
+                        assert expected in json.dumps([m['content'] for m in messages[user_index + 1:] if m['role'] == 'tool']), 'expected real tool output missing: ' + marker
                         delta, reason = {'role': 'assistant', 'content': reply}, 'stop'
                     else:
                         assert any(tool.get('function', {}).get('name') == tool_name for tool in body.get('tools', [])), 'tool not exposed: ' + tool_name
@@ -155,7 +156,7 @@ def run():
                    LANG='en_US.UTF-8', OCEAN_GATEWAY_URL=url, OCEAN_USER_ID='pty-test',
                    DEFAULT_AI_PROVIDER='local', LOCAL_API_KEY='fixture', LOCAL_MODEL='pty-fixture',
                    LOCAL_BASE_URL=url + '/v1')
-        if STATE_ONLY:
+        if STATE_ONLY or MCP_ONLY:
             env['LOCAL_MODEL'] = 'pty-fixture,pty-alternate'
         if BROWSER:
             gateway = os.environ['OCEAN_BROWSER_AUTH_GATEWAY']
@@ -263,6 +264,36 @@ def run():
             wait(lambda s: 'Available Commands:' in s and '/add-dir' in s and '/quit' in s, 'complete slash help')
             query('/whoami')
             wait(lambda s: 'Status: Logged In' in s and 'Identity:' in s, 'slash whoami')
+            if MCP_ONLY:
+                # Independent provider/tool path: no panel navigation or other
+                # state-suite prerequisites can prevent an MCP call from being tested.
+                query('/model pty-alternate')
+                wait(lambda s: 'Selected model: pty-alternate' in s and 'Type your query' in s, 'MCP model selected')
+                query('STATE_MCP_CALL_CASE')
+                outcome = wait(lambda s: 'approval' if 'Approval required' in s else 'done' if 'STATE_MCP_CALL_COMPLETE' in s and 'Type your query' in s else None, 'independent MCP call')
+                if outcome == 'approval':
+                    raw_ready()
+                    send(b'1')
+                    wait(lambda s: 'STATE_MCP_CALL_COMPLETE' in s and 'Type your query' in s, 'independent MCP result')
+                assert model_ids == ['pty-alternate', 'pty-alternate']
+                result = [m for m in requests[-1] if m['role'] == 'tool']
+                assert len(result) == 1 and 'ACCEPTANCE_ECHO_UNIQUE_73' in json.dumps(result[0]['content'])
+                persisted = [json.loads(file.read_text()) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
+                assert any('STATE_MCP_CALL_COMPLETE' in json.dumps(session['messages']) and 'ACCEPTANCE_ECHO_UNIQUE_73' in json.dumps([m for m in session['messages'] if m['role'] == 'tool']) for session in persisted)
+                query('/exit')
+                wait(lambda s: 'Resume this session with:' in s, 'independent MCP session exit')
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    pump()
+                    result, status = os.waitpid(pid, os.WNOHANG)
+                    if result:
+                        reaped = True
+                        assert os.waitstatus_to_exitcode(status) == 0
+                        break
+                assert reaped, 'independent MCP suite did not exit'
+                print('PASS compiled CLI real MCP tool output and durable transcript independently of panel', flush=True)
+                return
+
             if STATE_ONLY:
                 query('/model pty-alternate')
                 wait(lambda s: 'Selected model: pty-alternate' in s and 'Type your query' in s, 'alternate model selected')
@@ -312,9 +343,11 @@ def run():
                 query('/mcp')
                 wait(lambda s: 'Manage MCP servers' in s and 'fixture' in s and '1 tools' in s, 'real connected MCP server')
                 send(b'\r')
-                wait(lambda s: 'Status: connected' in s and 'View tools' in s, 'MCP details')
+                wait(lambda s: 'Status: connected' in s and re.search(r'❯\s+View tools', s), 'MCP details and selected action')
+                raw_ready()
+                print('CHECKPOINT MCP detail rendered with View tools selected; sending exactly one Enter', flush=True)
                 send(b'\r')
-                wait(lambda s: 'mcp__fixture__echo' in s, 'real tool catalog')
+                wait(lambda s: 'mcp__fixture__echo' in s and 'Esc to go back' in s, 'real tool catalog')
                 send(b'\x1b')
                 wait(lambda s: 'Disable server' in s, 'MCP actions restored')
                 send(b'\x1b[B')
@@ -463,7 +496,7 @@ def run():
             assert 'Not logged in' in command('whoami')
             print('PASS compiled CLI ' + ('Chromium and real Gateway OAuth' if BROWSER else 'fixture OAuth') + ', trust, approval/denial, tool effects, session exit and logout')
         finally:
-            evidence = 'state-product' if STATE_ONLY else 'slash-product' if SLASH_ONLY else 'interactive-product'
+            evidence = 'mcp-product' if MCP_ONLY else 'state-product' if STATE_ONLY else 'slash-product' if SLASH_ONLY else 'interactive-product'
             (OUTPUT / (evidence + '.ansi')).write_bytes(trace)
             (OUTPUT / (evidence + '.txt')).write_text(plain(trace), encoding='utf-8')
             if not reaped:
