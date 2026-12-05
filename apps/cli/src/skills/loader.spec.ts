@@ -83,6 +83,24 @@ updated`);
     expect(discoverSkills(workspace, home)[0].sourcePath).toContain('.ocean/skills');
   });
 
+  it('discovers explicit additional directory Skills without changing user precedence or duplicating canonical paths', async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'ocean-add-dir-skills-'));
+    const home = path.join(root, 'home');
+    const workspace = path.join(root, 'workspace');
+    const extra = path.join(root, 'extra');
+    await mkdir(workspace, { recursive: true });
+    for (const [base, name, body] of [[extra, 'extra', 'Additional'], [extra, 'review', 'Additional review'], [home, 'review', 'User review']]) {
+      const dir = path.join(base, '.ocean/skills', name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: Test\n---\n${body}`);
+    }
+    expect(discoverSkills(workspace, home).map(s => s.manifest.name)).toEqual(['review']);
+    const skills = discoverSkills(workspace, home, [extra, extra]);
+    expect(skills.map(s => s.manifest.name).sort()).toEqual(['extra', 'review']);
+    expect(skills.find(s => s.manifest.name === 'extra')?.source).toBe('project');
+    expect(skills.find(s => s.manifest.name === 'review')?.content).toBe('User review');
+  });
+
   it('prefers native over shared and isolates ambiguous definitions', async () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'ocean-skills-'));
     const home = path.join(root, 'home');

@@ -173,7 +173,7 @@ export function getSkillByName(skills: LoadedSkill[], name: string): LoadedSkill
  * Foreign product configuration is never discovered implicitly.
  * Ambiguous definitions within the winning tier are quarantined, not overridden.
  */
-export function discoverSkills(workspace: string, home = homedir()): LoadedSkill[] {
+export function discoverSkills(workspace: string, home = homedir(), additionalDirectories: readonly string[] = []): LoadedSkill[] {
   const entries: Array<{ descriptor: SkillDescriptor; skill: LoadedSkill; rank: number }> = [];
   for (const skill of discoverBundledSkills()) entries.push({ descriptor: { id: skill.sourcePath, name: skill.manifest.name, source: 'plugin' }, skill, rank: -1 });
   const addDirectory = (directory: string, source: SkillDescriptor['source'], rank: number) => {
@@ -183,7 +183,11 @@ export function discoverSkills(workspace: string, home = homedir()): LoadedSkill
     }
   };
   for (const directory of pluginContributions('skills', home)) addDirectory(directory, 'plugin', 0);
-  for (const [base, source, offset] of [[workspace, 'project', 0], [home, 'user', 1]] as const) {
+  // Reference loadSkillsDir: explicitly added directories contribute project skills.
+  // Keep Ocean's native/shared precedence and quarantine ambiguous same-rank names.
+  const roots = [[workspace, 'project', 0], [home, 'user', 1],
+    ...additionalDirectories.map(directory => [directory, 'project', 0] as const)] as const;
+  for (const [base, source, offset] of roots) {
     addDirectory(path.join(fs.realpathSync(base), '.agents/skills'), source, 1 + offset);
     addDirectory(path.join(fs.realpathSync(base), '.ocean/skills'), source, 3 + offset);
   }

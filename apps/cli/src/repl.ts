@@ -512,7 +512,7 @@ async function runSingleQuery(
   const modelRouter = createModelRouter(cliConfig);
 
   // Load skills
-  const skills: LoadedSkill[] = new SkillAvailability(discoverSkills(options.workspace), options.workspace).enabled;
+  const skills: LoadedSkill[] = new SkillAvailability(discoverSkills(options.workspace, undefined, options.commandAdditionalDirectories), options.workspace).enabled;
 
   // Persistence selects a storage port, not a different Agent Loop.
   const sessionStore = options.persistSession !== false ? new SessionStore() : undefined;
@@ -767,7 +767,7 @@ async function runReadlineRepl(options: ReplOptions) {
   console.log(chalk.gray(`[LLM] Available models: ${models.map((m: any) => m.id).join(', ')}`));
 
   // Load skills
-  const skills: LoadedSkill[] = new SkillAvailability(discoverSkills(options.workspace), options.workspace).enabled;
+  const skills: LoadedSkill[] = new SkillAvailability(discoverSkills(options.workspace, undefined, options.commandAdditionalDirectories), options.workspace).enabled;
 
   // MCP
   const mcpManager = new McpClientManager(cliConfig);

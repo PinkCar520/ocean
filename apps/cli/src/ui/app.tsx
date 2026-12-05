@@ -608,7 +608,7 @@ export async function runInkApp(options: { userId: string; workspace: string; co
 
   const modelRouter = createModelRouter(cliConfig);
 
-  const skillAvailability = new SkillAvailability(discoverSkills(options.workspace), options.workspace);
+  const skillAvailability = new SkillAvailability(discoverSkills(options.workspace, undefined, options.commandAdditionalDirectories), options.workspace);
   const skills = skillAvailability.enabled;
 
   const mcpManager = new McpClientManager(cliConfig, verifyWorkspaceTrust);
