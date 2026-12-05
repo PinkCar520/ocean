@@ -1,4 +1,4 @@
-import { matchesFileRule, getFileReadIgnorePatterns as groupFileReadIgnorePatterns } from './permissions/filesystem.js';
+import { matchesFileRule, getFileReadIgnorePatterns as groupFileReadIgnorePatterns, internalResourceToolGrant } from './permissions/filesystem.js';
 export { getManagedPermissionPaths } from './managed-permission-settings.js';
 import { parseShellCommand } from './shell-ast.js';
 import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
@@ -226,7 +226,7 @@ export function evaluatePermissionDecision(
   rules: NormalizedRule[],
   args?: unknown,
   mcpServer?: string,
-  options: { sessionGrant?: boolean; policyVersion?: string } = {},
+  options: { sessionGrant?: boolean; policyVersion?: string; internalResources?: boolean } = {},
 ): PermissionDecision {
   if (!isPermissionSettings(settings)) {
     return decision('deny', 'Invalid permission settings; denying by default.', 'invalid', 'invalid');
@@ -259,6 +259,14 @@ export function evaluatePermissionDecision(
     return settings.mode === 'dontAsk'
       ? decision('deny', `dontAsk denies MCP server ${serverName}.`, policyVersion, 'mcp-server', `mcp:${serverName}`)
       : decision('ask', `MCP server ${serverName} requires approval.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
+  }
+  // Only a trusted native Host opts in. Explicit deny/ask, plan mode,
+  // managed-only policy and dontAsk keep their existing precedence.
+  const resource = options.internalResources && !settings.allowManagedPermissionRulesOnly &&
+    (settings.mode ?? 'default') !== 'dontAsk' && !serverName
+    ? internalResourceToolGrant(toolName, args) : undefined;
+  if (resource) {
+    return decision('allow', 'Native Host internal resource: ' + resource, policyVersion, 'mode', 'internal:' + resource);
   }
   if (options.sessionGrant) {
     return decision('allow', `Session grant for ${toolName} with these exact arguments.`, policyVersion, 'session', `session:${toolName}`);
