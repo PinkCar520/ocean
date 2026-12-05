@@ -19,6 +19,7 @@ import { SkillAvailability } from '../skills/availability.js';
 import { McpPanel, type McpPanelInput } from './mcp-panel.js';
 import { SkillsPanel } from './skills-panel.js';
 import { ModelPicker } from './ModelPicker.js';
+import { PermissionRuleList } from './permissions/PermissionRuleList.js';
 import { preferencePath, type ModelEffort } from '../llm/modelSelection.js';
 import { McpClientManager } from '../mcp/client.js';
 import { SessionStore, type StoredSession } from '../utils/session-store.js';
@@ -100,6 +101,8 @@ export function InkApp(props: InkAppProps) {
   const mcpInput = useRef<McpPanelInput | null>(null);
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
+  const [permissionsOpen, setPermissionsOpen] = useState(false);
+  const permissionsInput = useRef<OceanInputHandler | null>(null);
   const modelInput = useRef<OceanInputHandler | null>(null);
   const [, refreshSkills] = useState(0);
   const [commandOutput, setCommandOutput] = useState<string | null>(null);
@@ -422,6 +425,8 @@ export function InkApp(props: InkAppProps) {
         break;
       }
       case 'permissions':
+        if (!args) { setPermissionsOpen(true); break; }
+        // Keep existing explicit /permissions <mode> compatibility.
       case 'mode': {
         const policy = new PermissionPolicy(props.workspace, undefined, { mode: props.toolContext.getPermissionMode, verifyWorkspaceTrust: props.toolContext.verifyWorkspaceTrust });
         const modes = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'] as const;
@@ -498,7 +503,8 @@ export function InkApp(props: InkAppProps) {
     if (mcpInput.current) { mcpInput.current(input, key); return; }
     if (skillsInput.current) { skillsInput.current(input, key); return; }
     if (modelInput.current) { modelInput.current(input, key); return; }
-    if (mcpOpen || skillsOpen || modelOpen) return;
+    if (permissionsInput.current) { permissionsInput.current(input, key); return; }
+    if (mcpOpen || skillsOpen || modelOpen || permissionsOpen) return;
     if (key.ctrl && input === 'o') { setExpandToolResults(value => !value); return; }
     if (key.shift && key.tab && !isThinking && props.setSessionMode) {
       const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
@@ -541,7 +547,7 @@ export function InkApp(props: InkAppProps) {
         skills={props.skills}
       />
 
-      {!mcpOpen && !skillsOpen && !modelOpen && <MessageList
+      {!mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && <MessageList
         messages={messages}
         streamingText={streamingText}
         pendingAssistant={pendingAssistant}
@@ -577,7 +583,10 @@ export function InkApp(props: InkAppProps) {
       {modelOpen && <ModelPicker router={props.modelRouter} inputRouter={modelInput}
         onSelect={(model, effort) => { commitModel(model, effort); setModelOpen(false); }}
         onCancel={() => { setCommandOutput('Kept model as ' + selectedModel); setCommandType('model'); setModelOpen(false); }} />}
-      <Box display={pendingApproval || skillsOpen || mcpOpen || modelOpen ? 'none' : 'flex'} flexDirection="column">
+      {permissionsOpen && <PermissionRuleList policy={permissionPolicy} workspace={props.workspace} sessionId={props.activeSession.session.id}
+        inputRouter={permissionsInput} onClose={() => setPermissionsOpen(false)}
+        onChange={() => { props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]); refreshSkills(n => n + 1); }} />}
+      <Box display={pendingApproval || skillsOpen || mcpOpen || modelOpen || permissionsOpen ? 'none' : 'flex'} flexDirection="column">
       <MessageInput
         key={userId + ':' + props.activeSession.session.id}
         loadHistory={() => promptHistory.forSession(props.activeSession.session.id, userId === props.userId

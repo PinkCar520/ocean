@@ -23,6 +23,20 @@ describe('CLI permission policy', () => {
     return { workspace, home };
   }
 
+  it('manages real source-local permission rules with explicit policy version and read-only sources', async () => {
+    const { workspace, home } = await createRoots();
+    const policy = new PermissionPolicy(workspace, home);
+    const initial = policy.getPermissionPanelSnapshot();
+    await policy.editPanelRule('addRules', 'ask', 'Bash(echo panel-fixture)', 'localSettings', initial.version);
+    const next = policy.getPermissionPanelSnapshot();
+    expect(next.rules).toContainEqual(expect.objectContaining({ pattern: 'Bash(echo panel-fixture)', action: 'ask', destination: 'localSettings' }));
+    expect(policy.evaluate('bash', { command: 'echo panel-fixture' })).toBe('ask');
+    await expect(policy.editPanelRule('removeRules', 'ask', 'Bash(echo panel-fixture)', 'localSettings', initial.version)).rejects.toThrow();
+    await policy.editPanelRule('removeRules', 'ask', 'Bash(echo panel-fixture)', 'localSettings', next.version);
+    expect(policy.getPermissionPanelSnapshot().rules.some(r => r.pattern === 'Bash(echo panel-fixture)')).toBe(false);
+  });
+
+
   it('exempts scoped internal memory and plan tools without granting arbitrary file access', async () => {
     const { workspace, home } = await createRoots();
     const policy = new PermissionPolicy(workspace, home);

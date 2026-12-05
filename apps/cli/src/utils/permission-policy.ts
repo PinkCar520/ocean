@@ -34,6 +34,16 @@ export const defaultSessionPermissionGrants = new SessionPermissionGrants();
 const MAX_SETTINGS_BYTES = 256 * 1024;
 const CACHE_TTL_MS = 1_000;
 
+type PermissionLayer = SandboxSettingsLayer & { file?: string; destination?: SettingsDestination };
+export type PanelRule = { action: PermissionAction; pattern: string; source: string; destination?: SettingsDestination };
+export interface PermissionPanelSnapshot {
+  mode: PermissionMode;
+  version: string;
+  editable: boolean;
+  rules: PanelRule[];
+  directories: { path: string; source: string }[];
+}
+
 interface ResolvedPolicy {
   settings: PermissionSettings;
   rules: ReturnType<typeof normalizeRules>;
@@ -45,7 +55,7 @@ interface ResolvedPolicy {
   additionalWorkingDirectories?: ReadonlyMap<string, unknown>;
   policyVersion: string;
   sandboxEnabled?: boolean;
-  sandboxLayers?: SandboxSettingsLayer[];
+  sandboxLayers?: PermissionLayer[];
   sandboxProtectedSettings?: string[];
 }
 
@@ -232,6 +242,47 @@ export class PermissionPolicy {
     return this.load().settings.mode ?? 'default';
   }
 
+  /** User-facing projection of the live policy, with exact source provenance. */
+  getPermissionPanelSnapshot(): PermissionPanelSnapshot {
+    const p = this.load(true);
+    const editable = !p.invalid && !p.settings.allowManagedPermissionRulesOnly;
+    const layers = p.invalid ? [] : (p.sandboxLayers ?? []).filter(layer => !p.settings.allowManagedPermissionRulesOnly || layer.source === 'managed');
+    const rules = layers.flatMap(layer => normalizeRules(layer.settings).map(rule => ({
+      action: rule.action, pattern: rule.pattern, source: layer.file ?? layer.source,
+      destination: editable ? layer.destination : undefined,
+    })));
+    return {
+      mode: p.settings.mode ?? 'default', version: p.policyVersion, editable, rules,
+      directories: [...(p.additionalWorkingDirectories ?? [])].map(([directory, value]) => ({
+        path: directory, source: (value as { source?: string } | undefined)?.source ?? 'settings',
+      })),
+    };
+  }
+
+  /** Only the trusted interactive host calls this method after explicit confirmation.
+   * All writes reuse the existing locked source-local reducer and trust checks. */
+  async editPanelRule(type: 'addRules' | 'removeRules', behavior: PermissionAction, pattern: string,
+    destination: SettingsDestination, expectedVersion: string): Promise<void> {
+    const snapshot = this.getPermissionPanelSnapshot();
+    if (!snapshot.editable || snapshot.version !== expectedVersion) throw new Error('Permission policy changed or is managed; reopen the panel.');
+    if (!['userSettings', 'projectSettings', 'localSettings'].includes(destination)) throw new Error('Invalid settings destination.');
+    if (type === 'removeRules' && !snapshot.rules.some(rule => rule.action === behavior && rule.pattern === pattern && rule.destination === destination)) {
+      throw new Error('This permission rule is read-only or no longer exists.');
+    }
+    if (type === 'addRules') {
+      // Accept the shared tool-pattern grammar, without silently broadening a malformed pattern.
+      if (!/^[A-Za-z0-9_.:*?-]+(?:\([^\u0000-\u001f\u007f]+\))?$/.test(pattern) || pattern.length > 512) {
+        throw new Error('Enter a tool name or Tool(specifier).');
+      }
+      if (!parsePermissionSettings({ [behavior]: [pattern] })) throw new Error('Invalid permission rule.');
+    }
+    await this.updateSettings(destination, settings => {
+      const latest = this.getPermissionPanelSnapshot();
+      if (!latest.editable || latest.version !== expectedVersion) throw new Error('Permission policy changed; review the rule again.');
+      return applyPermissionSettingsUpdate(settings, { type, destination, behavior, patterns: [pattern] });
+    });
+  }
+
   private activeSessionId(): string | undefined {
     return typeof this.options.sessionId === 'function' ? this.options.sessionId() : this.options.sessionId;
   }
@@ -355,11 +406,11 @@ export class PermissionPolicy {
     const managedSource = getManagedPermissionPaths();
     if (managedSource.invalid) return this.cacheInvalid(now);
     const managedPaths = managedSource.files.map((file) => ({ root: path.parse(file).root, file }));
-    const managedLayers: SandboxSettingsLayer[] = [];
+    const managedLayers: PermissionLayer[] = [];
     for (const { root, file } of managedPaths) {
       const value = this.readSettings(root, file);
       if (value === 'invalid' || (managedSource.required && !value)) return this.cacheInvalid(now);
-      if (value) managedLayers.push({ settings: value, sourceRoot: workspaceRoot, source: 'managed' });
+      if (value) managedLayers.push({ settings: value, sourceRoot: workspaceRoot, source: 'managed', file });
     }
     const managed = mergeManagedPermissionSettings(managedLayers.map(layer => layer.settings));
 
@@ -372,7 +423,12 @@ export class PermissionPolicy {
         invalid = true;
         break;
       }
-      if (value) layers.push({ settings: value, sourceRoot: root, source });
+      if (value) layers.push({
+        settings: value, sourceRoot: root, source, file,
+        destination: path.basename(path.dirname(file)) === '.ocean'
+          ? source === 'user' ? 'userSettings' : source === 'project' ? 'projectSettings' : 'localSettings'
+          : undefined,
+      });
     }
 
     const commandSettings = this.options.settings;
