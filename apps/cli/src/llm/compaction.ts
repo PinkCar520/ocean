@@ -2,7 +2,7 @@ import { countTextTokens, validateCompaction, type TokenEncoding } from '@ocean/
 import { generateText, type ModelMessage } from 'ai';
 import { createHash } from 'node:crypto';
 import { microcompactMessages } from './microcompact.js';
-import { hasClosedToolPairs, isValidCompaction } from '../utils/compactBoundary.js';
+import { hasClosedToolPairs, isValidCompaction, restoreCompactedContext } from '../utils/compactBoundary.js';
 
 export interface CompactionMetrics {
   strategy: 'none' | 'microcompact' | 'summary' | 'fallback';
@@ -130,7 +130,7 @@ export async function compactContext(messages: ModelMessage[], options: {
   };
   const previous = options.previous;
   const valid = isValidCompaction(messages, previous);
-  const effective = valid ? [summaryMessage(previous.summary), ...messages.slice(previous.covered)] : messages;
+  const effective = restoreCompactedContext(messages, previous);
   const budget = contextBudget(options);
   const systemTokens = contextTokens([{ role: 'system', content: options.systemPrompt }, ...(options.reservedMessages ?? [])]);
   // A persisted snapshot means the effective context no longer maps to the

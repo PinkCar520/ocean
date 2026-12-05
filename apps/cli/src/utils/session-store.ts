@@ -8,6 +8,7 @@ import type { ModelMessage } from 'ai';
 import { advanceMessageChain, assertMessageChain, type MessageChain } from './messageChain.js';
 import { hydrateSessionTranscript, recordTranscript, type TranscriptPointer } from './sessionTranscript.js';
 import type { CompactBoundary } from './compactBoundary.js';
+import { journalOrigin, recoverOrphanedParallelToolResults, type TerminalJournal } from './recoveryProjection.js';
 import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
 import { maybePersistLargeToolResult, toolResultResourceForPath } from './permissions/toolResultStorage.js';
@@ -135,7 +136,7 @@ export class SessionStore {
   }
 
   async executeToolCall(id: string, workspace: string, toolCallId: string, toolName: string, input: unknown, execute: () => Promise<any>, normalizeResult?: (result: unknown) => unknown): Promise<any> {
-    await this.load(id, workspace);
+    const durable = await this.loadPersisted(id, workspace);
     if (!toolCallId) throw new Error('Persistent tool execution requires a toolCallId');
     const inputDigest = createHash('sha256').update(JSON.stringify(input)).digest('hex');
     const key = createHash('sha256').update(JSON.stringify([id, toolCallId])).digest('hex');
@@ -148,6 +149,7 @@ export class SessionStore {
       toolName,
       inputDigest,
       input: safeJournalInput(input),
+      origin: journalOrigin(durable),
       createdAt: new Date().toISOString(),
       state: 'prepared',
     };
@@ -219,7 +221,7 @@ export class SessionStore {
   private async recoverCompletedToolCalls(session: StoredSession): Promise<void> {
     await this.ensureDirectory();
     const entries = await fs.readdir(this.rootDir, { withFileTypes: true });
-    const journals: any[] = [];
+    const journals: Array<TerminalJournal & { createdAt?: string }> = [];
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.startsWith('journal-') || !entry.name.endsWith('.json')) continue;
       try {
@@ -227,7 +229,7 @@ export class SessionStore {
         const info = await fs.lstat(file);
         if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_SESSION_BYTES) continue;
         const value = JSON.parse(await fs.readFile(file, 'utf8'));
-        if (value?.sessionId === session.id && value?.workspace === session.workspace
+        if (value?.version === 1 && value?.sessionId === session.id && value?.workspace === session.workspace
           && (value?.state === 'succeeded' || value?.state === 'failed') && typeof value.toolCallId === 'string'
           && typeof value.toolName === 'string' && value.input !== undefined
           && typeof value.inputDigest === 'string' && Object.hasOwn(value, 'output')
@@ -238,29 +240,7 @@ export class SessionStore {
       }
     }
     journals.sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
-    for (const journal of journals) {
-      let hasCall = false;
-      let hasResult = false;
-      for (const message of session.messages) {
-        if (!Array.isArray(message.content)) continue;
-        for (const part of message.content) {
-          if (part.type === 'tool-call' && part.toolCallId === journal.toolCallId) hasCall = true;
-          if (part.type === 'tool-result' && part.toolCallId === journal.toolCallId) hasResult = true;
-        }
-      }
-      if (!hasCall) {
-        session.messages.push({
-          role: 'assistant',
-          content: [{ type: 'tool-call', toolCallId: journal.toolCallId, toolName: journal.toolName, input: journal.input }],
-        } as ModelMessage);
-      }
-      if (!hasResult) {
-        session.messages.push({
-          role: 'tool',
-          content: [{ type: 'tool-result', toolCallId: journal.toolCallId, toolName: journal.toolName, output: journal.output }],
-        } as ModelMessage);
-      }
-    }
+    session.messages = recoverOrphanedParallelToolResults(session, journals);
   }
 
   /** Remove terminal journal entries after the retention window; unknown entries stay. */
@@ -512,7 +492,7 @@ export class SessionStore {
     await this.recoverCompletedToolCalls(session);
     // A legacy journal projection is not a committed transcript. Never
     // manufacture durable UUIDs for its synthesized tail on a read.
-    if (session.messages.length !== durableLength) { delete session.messageChain; delete session.transcript; }
+    if (session.messages.length !== durableLength) { delete session.messageChain; delete session.transcript; delete session.compactBoundary; }
     return session;
   }
 

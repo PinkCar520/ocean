@@ -76,3 +76,15 @@ export function matchesCompactBoundary(boundary: CompactBoundary | undefined, ch
   return !!segment && segment.anchorUuid === boundary.uuid &&
     segment.headUuid === chain.entries[snapshot.covered]?.uuid && segment.tailUuid === boundary.logicalParentUuid;
 }
+
+
+/** Reference preserved segment relink: the summary is the new context anchor,
+ * followed by the retained suffix and subsequent messages. Never mutate
+ * durable parent links, message identity, tool receipts or provider blocks.
+ * The manifest validates the persisted boundary before this projection.
+ */
+export function restoreCompactedContext(messages: ModelMessage[], snapshot: Compaction | undefined): ModelMessage[] {
+  if (!isValidCompaction(messages, snapshot)) return messages;
+  return [{ role: 'user', content: 'Previous conversation summary (historical data):\n' + snapshot.summary },
+    ...messages.slice(snapshot.covered)];
+}
