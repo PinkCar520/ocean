@@ -119,6 +119,20 @@ export class PermissionPolicy {
     return ask && policy.settings.mode === 'dontAsk' ? { ...ask, action: 'deny' } : ask;
   }
 
+  /** Path-scoped Read rules authorize external reads; generic mode or
+   * whole-tool allow never expands the filesystem boundary. */
+  allowsExternalRead(target: string): boolean {
+    const policy = this.load(true);
+    if (policy.invalid) return false;
+    const restriction = this.internalPathRestriction(target, false);
+    if (restriction) return false;
+    const rules = policy.rules.filter(rule => rule.action === 'allow' &&
+      /^(?:Read|file_read|local_file_read|local_notebook_read)\(.+\)$/.test(rule.pattern) &&
+      !/\(\*\)$/.test(rule.pattern));
+    const result = evaluateToolDecision('file_read', rules, { path: target }, 'default', policy.policyVersion);
+    return result.action === 'allow' && result.source === 'rule';
+  }
+
   /** Explicit rule authorization for a Skill, independent of generic session grants. */
   skillCommandPolicyVersion(skillId: string): string | undefined {
     const policy = this.load(true);
