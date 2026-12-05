@@ -303,3 +303,134 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
     await rm(root, { recursive: true, force: true });
   }
 }, 120000);
+
+
+// S03/S04: separate project outcomes, same real executable and installed
+// artifact harness. Scripted model responses exercise execution, not reasoning.
+const deliveryCases = [
+  {
+    name: 'S03 new checkout feature',
+    prompt: 'Add optional fixed discount support to checkout, preserving existing behavior. Add the discount module and run the existing tests.',
+    initial: "exports.checkout = (price, quantity) => price * quantity;\n",
+    updated: "const { discount } = require('./discount.cjs');\nexports.checkout = (price, quantity, amount = 0) => discount(price * quantity, amount);\n",
+    module: 'discount.cjs',
+    helper: "exports.discount = (total, amount) => Math.max(0, total - amount);\n",
+    oracle: "const assert=require('node:assert/strict'); const {checkout}=require('./checkout.cjs'); for(const [p,q,d] of [[7,3,2],[12,2,0],[4,2,20],[9,0,3],[15,2,7]]) assert.equal(checkout(p,q,d),Math.max(0,p*q-d)); assert.equal(checkout(7,3),21);",
+    initialOraclePasses: false,
+  },
+  {
+    name: 'S04 behavior-preserving refactor',
+    prompt: 'Extract the repeated price calculation to a shared module. Preserve both exported functions and run the existing tests.',
+    initial: "exports.checkout = (price, quantity) => price * quantity;\nexports.preview = (price, quantity) => price * quantity;\n",
+    updated: "const { extendedPrice } = require('./price.cjs');\nexports.checkout = (price, quantity) => extendedPrice(price, quantity);\nexports.preview = (price, quantity) => extendedPrice(price, quantity);\n",
+    module: 'price.cjs',
+    helper: "exports.extendedPrice = (price, quantity) => price * quantity;\n",
+    oracle: "const assert=require('node:assert/strict'); const {checkout,preview}=require('./checkout.cjs'); for(const [p,q] of [[7,3],[12,2],[0,20],[9,0],[2.5,4],[-1,3]]) { assert.equal(checkout(p,q),p*q); assert.equal(preview(p,q),p*q); }",
+    initialOraclePasses: true,
+  },
+] as const;
+
+it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feature or behavior-preserving refactor: $name', async fixture => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'ocean-delivery-e2e-')));
+  const home = join(root, 'home'), workspace = join(root, 'project');
+  const test = "const {test}=require('node:test');\nconst assert=require('node:assert/strict');\nconst {checkout}=require('./checkout.cjs');\ntest('existing checkout contract',()=>{assert.equal(checkout(8,3),24);assert.equal(checkout(5,0),0);});\n";
+  const calls = [
+    { name: 'file_read', args: { path: 'checkout.cjs' } },
+    { name: 'file_write', args: { path: fixture.module, content: fixture.helper } },
+    { name: 'file_edit', args: { path: 'checkout.cjs', old_string: fixture.initial.trimEnd(), new_string: fixture.updated.trimEnd() } },
+    { name: 'bash', args: { command: 'node --test checkout.test.cjs' } },
+  ];
+  type Message = { role: string; content: unknown; tool_call_id?: string };
+  const requests: Message[][] = [];
+  const errors: string[] = [];
+  const server = createServer(async (req, res) => {
+    try {
+      expect(req.method).toBe('POST');
+      expect(req.url).toBe('/v1/chat/completions');
+      let raw = '';
+      for await (const part of req) raw += part;
+      const body = JSON.parse(raw) as { model: string; messages: Message[]; stream?: boolean; tools?: Array<{ function?: { name?: string } }> };
+      requests.push(body.messages);
+      expect(body.model).toBe('delivery-fixture');
+      expect(body.messages.filter(message => message.role === 'user').at(-1)?.content).toBe(fixture.prompt);
+      const n = requests.length - 1;
+      expect(n).toBeLessThanOrEqual(calls.length);
+      const receipts = body.messages.filter(message => message.role === 'tool');
+      expect(receipts).toHaveLength(n);
+      receipts.forEach((receipt, i) => expect(receipt.tool_call_id).toBe('delivery-' + i));
+      if (n > 0) expect(JSON.stringify(receipts[0].content)).toContain('exports.checkout');
+      if (n === calls.length) expect(JSON.stringify(receipts.at(-1)?.content)).toMatch(/pass 1|ok 1/);
+      const step = calls[n];
+      if (step) expect(body.tools?.map(tool => tool.function?.name)).toContain(step.name);
+      const call = step && { id: 'delivery-' + n, type: 'function', function: { name: step.name, arguments: JSON.stringify(step.args) } };
+      const meta = { id: 'delivery-response-' + n, created: 1, model: body.model };
+      const finish = call ? 'tool_calls' : 'stop';
+      if (!body.stream) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ...meta, object: 'chat.completion', choices: [{ index: 0, message: {
+          role: 'assistant', content: call ? null : 'DELIVERY_COMPLETE', ...(call && { tool_calls: [call] }),
+        }, finish_reason: finish }], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } }));
+        return;
+      }
+      const event = (delta: object, finish_reason: string | null = null) => 'data: ' + JSON.stringify({
+        ...meta, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }],
+      }) + '\n\n';
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(event(call ? { role: 'assistant', tool_calls: [{ index: 0, ...call }] } :
+        { role: 'assistant', content: 'DELIVERY_COMPLETE' }) + event({}, finish) + 'data: [DONE]\n\n');
+    } catch (error) {
+      errors.push(String(error));
+      if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'Delivery fixture rejected request' } }));
+    }
+  });
+  try {
+    await mkdir(home);
+    await mkdir(workspace);
+    await writeFile(join(workspace, 'checkout.cjs'), fixture.initial);
+    await writeFile(join(workspace, 'checkout.test.cjs'), test);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: workspace, encoding: 'utf8' });
+    const check = (...args: string[]) => execFileSync(process.execPath, args, { cwd: workspace, encoding: 'utf8', stdio: 'pipe' });
+    git('init', '-q'); git('add', 'checkout.cjs', 'checkout.test.cjs');
+    expect(check('--test', 'checkout.test.cjs')).toMatch(/pass 1/);
+    // The independent oracle is never placed in the project or provider prompt.
+    if (fixture.initialOraclePasses) check('-e', fixture.oracle);
+    else expect(() => check('-e', fixture.oracle)).toThrow();
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error('Expected loopback provider');
+    const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
+      OCEAN_API_KEY: 'delivery-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
+      DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture', LOCAL_MODEL: 'delivery-fixture',
+      LOCAL_BASE_URL: 'http://127.0.0.1:' + address.port + '/v1' };
+    const launch = promisify(execFile)(process.execPath, [
+      ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
+      '--user', 'delivery-fixture', '--model', 'delivery-fixture', '--setting-sources', '',
+      '--tools', 'file_read,file_write,file_edit,bash', '--allow-tool', 'file_write',
+      '--allow-tool', 'file_edit', '--allow-tool', 'bash', '--max-turns', '8', fixture.prompt,
+    ], { cwd: workspace, env, timeout: 25000, encoding: 'utf8' });
+    launch.child.stdin?.end();
+    let result;
+    try { result = JSON.parse((await launch).stdout); }
+    catch (error) { throw new Error('Delivery scenario failed: ' + errors.join('; ') + '\n' + String(error)); }
+    expect(errors).toEqual([]);
+    expect(result).toMatchObject({ status: 'succeeded', text: 'DELIVERY_COMPLETE', sessionId: expect.any(String) });
+    expect(requests).toHaveLength(calls.length + 1);
+    expect(await readFile(join(workspace, 'checkout.cjs'), 'utf8')).toBe(fixture.updated);
+    expect(await readFile(join(workspace, fixture.module), 'utf8')).toBe(fixture.helper);
+    expect(await readFile(join(workspace, 'checkout.test.cjs'), 'utf8')).toBe(test);
+    expect(git('diff', '--name-only').trim()).toBe('checkout.cjs');
+    expect(git('ls-files', '--others', '--exclude-standard', '--', fixture.module).trim()).toBe(fixture.module);
+    expect(check('--test', 'checkout.test.cjs')).toMatch(/pass 1/);
+    check('-e', fixture.oracle);
+    const saved = await new SessionStore(join(home, '.ocean', 'sessions')).loadPersisted(result.sessionId, workspace);
+    expect(saved.messages.filter(message => message.role === 'tool')).toHaveLength(calls.length);
+    expect(JSON.stringify(saved.messages.at(-1))).toContain('DELIVERY_COMPLETE');
+  } finally {
+    if (server.listening) {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+    await rm(root, { recursive: true, force: true });
+  }
+}, 80000);
