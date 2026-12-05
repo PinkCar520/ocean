@@ -27,7 +27,14 @@ it('uses Core for ephemeral and durable print while preserving historical transc
         choices: [{ index: 0, delta, finish_reason }],
       }) + '\n\n';
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.end(chunk({ role: 'assistant', content: 'PROMPT_OK' }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n');
+      const ephemeralTool = messages.some((message: { role: string; content: string }) =>
+        message.role === 'user' && message.content === 'EPHEMERAL_TOOL_FIXTURE');
+      const needsTool = ephemeralTool && !messages.some((message: { role: string }) => message.role === 'tool');
+      const delta = needsTool
+        ? { role: 'assistant', tool_calls: [{ index: 0, id: 'ephemeral-read', type: 'function',
+            function: { name: 'file_read', arguments: JSON.stringify({ path: 'ephemeral.txt' }) } }] }
+        : { role: 'assistant', content: 'PROMPT_OK' };
+      res.end(chunk(delta, null) + chunk({}, needsTool ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
     } catch { res.destroy(); }
   });
   server.listen(0, '127.0.0.1');
@@ -173,6 +180,22 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     expect(forkSession.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
     expect(promptRequests.at(-1)?.filter(m => m.role === 'user').map(m => m.content))
       .toEqual(['Explicit session prompt', 'Fork prompt']);
+
+    // A real model/tool round in a non-persistent turn must produce neither
+    // transcript nor runtime/journal files, even when a legacy env is present.
+    await writeFile(join(workspace, 'ephemeral.txt'), 'EPHEMERAL_READ_RECEIPT');
+    const priorSessions = (await contents('sessions')).sort();
+    const priorRuntime = (await contents('runtime')).sort();
+    const beforeEphemeralTool = promptRequests.length;
+    const toolTurn = await execute('legacy', '--no-session-persistence', '--tools', 'file_read',
+      'EPHEMERAL_TOOL_FIXTURE');
+    expect(toolTurn.sessionId).toBeUndefined();
+    const requests = promptRequests.slice(beforeEphemeralTool);
+    expect(requests).toHaveLength(2);
+    expect(requests[1].filter(message => message.role === 'tool').map(message => message.content).join(' '))
+      .toContain('EPHEMERAL_READ_RECEIPT');
+    expect((await contents('sessions')).sort()).toEqual(priorSessions);
+    expect((await contents('runtime')).sort()).toEqual(priorRuntime);
   } finally {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
