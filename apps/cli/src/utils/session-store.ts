@@ -8,6 +8,7 @@ import type { ModelMessage } from 'ai';
 import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
 import { maybePersistLargeToolResult, toolResultResourceForPath } from './permissions/toolResultStorage.js';
+import { getSessionMemoryPath, persistSessionMemory, sessionMemoryResourceForPath } from './permissions/sessionMemory.js';
 
 const SESSION_VERSION = 1;
 const MAX_SESSION_BYTES = 20 * 1024 * 1024;
@@ -90,6 +91,18 @@ export class SessionStore {
   constructor(private readonly rootDir = path.join(os.homedir(), '.ocean', 'sessions'), options: { journalRetentionMs?: number } = {}) {
     this.journalRetentionMs = options.journalRetentionMs ?? Number(process.env.OCEAN_TOOL_JOURNAL_RETENTION_MS ?? 7 * 86400000);
     if (!Number.isSafeInteger(this.journalRetentionMs) || this.journalRetentionMs < 0) throw new Error('Invalid journal retention');
+  }
+
+  /** Expose only the current validated summary, never the raw session record. */
+  sessionMemoryResource(id: string, workspace: string, lexical: string, resolved: string) {
+    return sessionMemoryResourceForPath(this.rootDir, id, workspace, lexical, resolved);
+  }
+
+  sessionMemoryPath(id: string, workspace: string): string | undefined {
+    try {
+      const file = getSessionMemoryPath(this.rootDir, id, workspace);
+      return this.sessionMemoryResource(id, workspace, file, file) ? file : undefined;
+    } catch { return undefined; }
   }
 
   /** Host-owned read-only binding for an existing terminal tool result. */
@@ -556,6 +569,7 @@ export class SessionStore {
     const session = await this.load(id, workspace);
     session.compaction = compaction;
     await this.write(session);
+    await persistSessionMemory(this.rootDir, id, workspace);
     return session;
   }
 

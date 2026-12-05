@@ -110,7 +110,8 @@ export async function toAgentToolSet(
     scratchpadResourceForPath(context.cwd, context.userId, currentSessionId(), lexical, resolved, name !== 'file_read');
   const internalResource = (name: string, lexical: string, resolved: string) =>
     scratchpadResource(name, lexical, resolved) ?? (name === 'file_read'
-      ? planStorage?.toolResultResource?.(currentSessionId(), context.cwd, lexical, resolved) : undefined);
+      ? planStorage?.toolResultResource?.(currentSessionId(), context.cwd, lexical, resolved) ??
+        planStorage?.sessionMemoryResource?.(currentSessionId(), context.cwd, lexical, resolved) : undefined);
   const checkFilePermission = async (name: string, input: any, cwd: string, allowInternalResource = true) => {
     if (typeof input?.path !== 'string' || !input.path.trim()) {
       throw new Error('A filesystem path is required.');
@@ -196,7 +197,10 @@ export async function toAgentToolSet(
       return [name, {
         get description() {
           const dir = fileTools.has(name) ? scratchpadDir() : undefined;
-          return localTool.description + (dir ? '\nFor temporary task files, this session has a private scratchpad directory: ' + dir + '. Use absolute paths there; normal explicit permission restrictions still apply.' : '');
+          const memory = name === 'file_read' ? planStorage?.sessionMemoryPath?.(currentSessionId(), context.cwd) : undefined;
+          return localTool.description + (dir ? '\nFor temporary task files, this session has a private scratchpad directory: ' + dir + '. Use absolute paths there; normal explicit permission restrictions still apply.' : '') +
+            (memory && !permissionPolicy.internalPathRestriction(memory, false)
+              ? '\nCurrent session historical summary (read-only): ' + memory : '');
         },
         inputSchema: localTool.inputSchema,
         ...(localTool.toModelOutput ? { toModelOutput: localTool.toModelOutput } : {}),

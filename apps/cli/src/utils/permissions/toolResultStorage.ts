@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { lstat, mkdir, open, readdir, unlink } from 'node:fs/promises';
 import * as path from 'node:path';
 import { checkReadableInternalPath, type InternalPathResource } from '@ocean/core';
+import { internalDigest, privateDirectory, privateFile, storageRoot } from './internalStorage.js';
 
 export const TOOL_RESULTS_SUBDIR = 'tool-results';
 export const PREVIEW_SIZE_BYTES = 2000;
@@ -16,35 +16,8 @@ const MAX_SESSION_RESULT_BYTES = 128 * 1024 * 1024;
 // opt into the file-backed result representation for now.
 const TEXT_OUTPUT_TOOLS = new Set(['bash', 'powershell', 'grep', 'glob']);
 
-const digest = (content: string | Buffer) => createHash('sha256').update(content).digest('hex');
+const digest = internalDigest;
 const callKey = (id: string, toolCallId: string) => digest(JSON.stringify([id, toolCallId]));
-
-function privateDirectory(dir: string): boolean {
-  try {
-    const info = lstatSync(dir);
-    return info.isDirectory() && !info.isSymbolicLink() &&
-      realpathSync(dir) === dir &&
-      (process.platform === 'win32' || ((info.mode & 0o077) === 0 &&
-        (process.getuid === undefined || info.uid === process.getuid())));
-  } catch { return false; }
-}
-
-function privateFile(file: string, maxBytes: number): boolean {
-  try {
-    const info = lstatSync(file);
-    return info.isFile() && !info.isSymbolicLink() && info.nlink === 1 &&
-      info.size <= maxBytes && realpathSync(file) === file &&
-      (process.platform === 'win32' || ((info.mode & 0o077) === 0 &&
-        (process.getuid === undefined || info.uid === process.getuid())));
-  } catch { return false; }
-}
-
-function storageRoot(rootDir: string): string {
-  if (!lstatSync(rootDir).isDirectory() || lstatSync(rootDir).isSymbolicLink()) throw new Error('Unsafe result storage root');
-  const canonical = realpathSync(rootDir);
-  if (!privateDirectory(canonical)) throw new Error('Result storage root is not private');
-  return canonical;
-}
 
 /** Reference session-scoped tool-results directory, adapted to SessionStore's
  * layout. Hash both workspace and session identity, not model-controlled paths. */
