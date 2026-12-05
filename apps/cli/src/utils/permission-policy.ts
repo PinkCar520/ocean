@@ -278,6 +278,7 @@ export class PermissionPolicy {
     const snapshot = this.getPermissionPanelSnapshot();
     if (!snapshot.editable || snapshot.version !== expectedVersion) throw new Error('Permission policy changed or is managed; reopen the panel.');
     if (!['userSettings', 'projectSettings', 'localSettings'].includes(destination)) throw new Error('Invalid settings destination.');
+    if (!['allow', 'ask', 'deny'].includes(behavior) || !['addRules', 'removeRules'].includes(type)) throw new Error('Invalid permission rule action.');
     if (type === 'removeRules' && !snapshot.rules.some(rule => rule.action === behavior && rule.pattern === pattern && rule.destination === destination)) {
       throw new Error('This permission rule is read-only or no longer exists.');
     }

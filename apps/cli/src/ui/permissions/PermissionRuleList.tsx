@@ -8,6 +8,7 @@ import { selectionMarker } from '../design/symbols.js';
 import { resolveWorkingDirectory } from '../../utils/permissions/sessionContext.js';
 import { homedir } from 'node:os';
 import type { RecentDenial } from '../../utils/permissions/recentDenials.js';
+import { describeRule, shadowingRule } from '../../utils/permissions/permissionRuleDetails.js';
 
 const tabs = ['Allow', 'Ask', 'Deny', 'Workspace', 'Recently denied'] as const;
 const tabOrder = [4, 0, 1, 2, 3];
@@ -38,7 +39,7 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
   const [working, setWorking] = useState(false);
   const displayedVersion = useRef('');
   const publish = (next: State) => { live.current = next; setState(next); };
-  const back = (s: State, error?: string) => publish({ ...s, stage: 'list', input: '', index: 0, query: '', error });
+  const back = (s: State, error?: string) => publish({ ...s, stage: 'list', input: '', index: 0, query: '', rule: undefined, directory: undefined, denial: undefined, error });
   function rows(s: State, snapshot: ReturnType<PermissionPolicy['getPermissionPanelSnapshot']>): { label: string; source: string; rule?: PanelRule; directory?: PanelDirectory; denial?: RecentDenial }[] {
     if (s.tab === 4) return denials.map(denial => ({ label: '✗ ' + denial.display, source: denial.reason, denial }));
     if (s.tab === 3) return [
@@ -172,6 +173,8 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
     <Text color={i === state.index ? cliColors.accent : undefined} bold={i === state.index}>{selectionMarker(i === state.index)}{label}</Text>
     {source && <Text dimColor>  {source}</Text>}
   </Text>;
+  const shadow = state.rule && shadowingRule(state.rule, snap.rules);
+  const pendingShadow = state.stage === 'destination' && shadowingRule({ action: behavior[state.tab], pattern: state.input, source: 'new rule' }, snap.rules);
   const canRemove = snap.editable && (!!state.rule?.destination || !!state.directory?.destination || state.directory?.source === 'session');
   return <Box flexDirection="column">
     <Box borderStyle="round" borderColor={cliColors.permission} flexDirection="column" paddingX={1}>
@@ -211,6 +214,8 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
       {state.stage === 'destination' && <>
         <Text bold>Add {behavior[state.tab]} permission rule</Text>
         <Text>{state.input}</Text>
+        <Text dimColor>{describeRule(state.input)}</Text>
+        {pendingShadow && <Text color={cliColors.warning}>Overridden by {pendingShadow.action} rule {pendingShadow.pattern} ({pendingShadow.source})</Text>}
         <Text>Where should this rule be saved?</Text>
         {destinations.map((d, i) => optionLine(d.label, i, d.description))}
       </>}
@@ -218,6 +223,8 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
         <Text bold>Rule details</Text>
         <Text>{state.rule?.pattern ?? state.directory?.path}</Text>
         {state.rule && <Text dimColor>{state.rule.action} · {state.rule.source}</Text>}
+        {state.rule && <Text dimColor>{describeRule(state.rule.pattern)}</Text>}
+        {shadow && <Text color={cliColors.warning}>Overridden by {shadow.action} rule {shadow.pattern} ({shadow.source})</Text>}
         {state.directory && <Text dimColor>{state.directory.source}</Text>}
         {canRemove ? <><Text>Are you sure you want to delete this {state.rule ? 'permission rule' : 'directory grant'}?</Text>
           {optionLine('Cancel', 0)}{optionLine('Delete', 1)}</> : <Text dimColor>This entry is read-only in Ocean. Esc to return.</Text>}

@@ -11,6 +11,9 @@ import { ApprovalPrompt, permissionOptions, type ApprovalPromptInput } from '../
 import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { SkillsPanel } from '../skills-panel.js';
 import { ModelPicker } from '../ModelPicker.js';
+import { PermissionRuleList } from '../permissions/PermissionRuleList.js';
+import type { PermissionPolicy } from '../../utils/permission-policy.js';
+import { describeRule, shadowingRule } from '../../utils/permissions/permissionRuleDetails.js';
 import { createModelRouter } from '../../llm/model-router.js';
 import { McpPanel, type McpPanelInput } from '../mcp-panel.js';
 import { MessageList, RunStatus } from '../message-list.js';
@@ -530,4 +533,32 @@ it('matches reference slash column widths, padding, Unicode truncation and cente
   expect(commandSuggestionWindow(19, 0, 40)).toEqual({ start: 0, end: 6 });
   expect(commandSuggestionWindow(19, 8, 40)).toEqual({ start: 5, end: 11 });
   expect(commandSuggestionWindow(19, 18, 40)).toEqual({ start: 13, end: 19 });
+});
+
+
+it('reviews real denied operation entries and requests retry only on explicit confirmation', async () => {
+  const onRetry = vi.fn(), onClose = vi.fn();
+  const policy = { getPermissionPanelSnapshot: () => ({ mode: 'default', version: 'v1', editable: true, rules: [], directories: [] }) } as unknown as PermissionPolicy;
+  const denial = { id: 'denied-1', toolName: 'bash', display: 'echo denied-fixture', reason: 'Denied by active permission policy', timestamp: 1, retryCommand: 'echo denied-fixture' };
+  await withTerminal(<PermissionRuleList policy={policy} workspace="/workspace" sessionId="s" denials={[denial]} onRetry={onRetry} onClose={onClose} />, 100, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Recently denied'));
+    expect(t.read()).toContain('echo denied-fixture');
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => expect(t.read()).toContain('Denied tool details'));
+    t.reset(); await t.key('r');
+    await vi.waitFor(() => expect(t.read()).toContain('Retry denied command?'));
+    expect(onRetry).not.toHaveBeenCalled();
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯ Request retry/));
+    await t.key('\r');
+    await vi.waitFor(() => expect(onRetry).toHaveBeenCalledWith([denial]));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('explains shadowed permission rules without altering precedence', () => {
+  const allow = { action: 'allow' as const, pattern: 'Bash(ls:*)', source: 'local' };
+  const deny = { action: 'deny' as const, pattern: 'Bash', source: 'managed' };
+  expect(shadowingRule(allow, [allow, deny])).toEqual(deny);
+  expect(describeRule(allow.pattern)).toContain('starting with ls');
 });
