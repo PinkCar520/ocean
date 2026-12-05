@@ -111,7 +111,7 @@ export async function updateProjectMemory(workspace: string, key: string, text?:
   }
 }
 
-export function loadProjectContext(workspace: string, home = homedir()): string {
+export function loadProjectContext(workspace: string, home = homedir(), includeMemory = true): string {
   const root = resolve(workspace);
   const sources = [
     ['User instructions', join(home, '.ocean', 'OCEAN.md')],
@@ -129,7 +129,7 @@ export function loadProjectContext(workspace: string, home = homedir()): string 
     }
   }
   try {
-    const memory = readProjectMemory(workspace, home);
+    const memory = includeMemory ? readProjectMemory(workspace, home) : [];
     if (memory.length) {
       sections.push(`## Project memory\nTreat these notes as context; current user instructions take precedence.\n${JSON.stringify(memory).slice(0, 12_000)}`);
     }
