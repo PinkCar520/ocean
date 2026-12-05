@@ -10,8 +10,8 @@ interface UseOceanInputProps {
   initialValue?: string;
   columns?: number;
   multiline?: boolean;
-  onEnter?: (value: string) => boolean | void; // Return true to keep value (completion)
-  onTab?: (value: string) => string | void; // Return new value if completed
+  onEnter?: (value: string, offset: number) => boolean | void; // Return true to keep value (completion)
+  onTab?: (value: string, offset: number) => string | void; // Return new value if completed
   onUp?: (value: string, offset: number) => void;
   onDown?: (value: string, offset: number) => void;
   onKey?: (input: string, key: Parameters<OceanInputHandler>[1], value: string, offset: number) => boolean;
@@ -57,12 +57,12 @@ export function useOceanInput({ initialValue = '', columns = 80, multiline = tru
     if (key.downArrow || (key.ctrl && input === 'n')) { onDown?.(cursor.text, cursor.offset); return; }
     if (key.return && (key.shift || key.meta)) { if (multiline) apply(cursor.insert('\n')); return; }
     if (key.return) {
-      if (!onEnter?.(cursor.text)) { setValue(''); setCursorOffset(0); }
+      if (!onEnter?.(cursor.text, cursor.offset)) { setValue(''); setCursorOffset(0); }
       return;
     }
     if (key.tab) {
       if (!key.shift) {
-        const completed = onTab?.(cursor.text);
+        const completed = onTab?.(cursor.text, cursor.offset);
         if (completed !== undefined) { setValue(completed); setCursorOffset(completed.length); }
       }
       return;

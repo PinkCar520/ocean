@@ -3,6 +3,7 @@ import { imageMediaType } from '../utils/image-formats.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 import type { CliToolGate } from '../tools/core-tool-authorization.js';
 import { randomUUID } from 'node:crypto';
+import { extractReferenceToken, replaceCompletionToken } from './typeaheadTokens.js';
 
 type ReadTool = CliToolGate & { execute(input: unknown, options: { abortSignal?: AbortSignal; toolCallId?: string }): Promise<any> };
 type ToolMap = Readonly<Record<string, ReadTool>>;
@@ -58,16 +59,20 @@ export function parseReferenceRange(mention: string): { path: string; offset?: n
   return { path: match[1], offset: start - 1, limit: end - start + 1 };
 }
 
-export function activeReference(value: string): { start: number; query: string } | undefined {
-  if (value.startsWith('/')) return;
-  const match = /(?:^|\s)@(?:"([^"\r\n]*)|([^\s"]*))$/.exec(value);
-  if (!match) return;
-  return { start: match.index + (match[0].startsWith('@') ? 0 : 1), query: match[1] ?? match[2] ?? '' };
+export function activeReference(value: string, cursorOffset = value.length): { start: number; query: string } | undefined {
+  const token = extractReferenceToken(value, cursorOffset);
+  return token ? { start: token.startPos, query: token.query } : undefined;
+}
+
+export function completeReferenceAt(value: string, path: string, cursorOffset = value.length) {
+  const token = extractReferenceToken(value, cursorOffset);
+  if (!token) return { value, cursorOffset };
+  const replacement = token.isQuoted ? '@"' + path + '"' : formatReference(path);
+  return replaceCompletionToken(value, token, replacement);
 }
 
 export function completeReference(value: string, path: string): string {
-  const active = activeReference(value);
-  return active ? value.slice(0, active.start) + formatReference(path) + ' ' : value;
+  return completeReferenceAt(value, path).value;
 }
 
 export function formatReference(path: string): string {

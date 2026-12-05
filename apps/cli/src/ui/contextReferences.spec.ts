@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { activeReference, attachReferences, completeReference, parseReferences, rankReferences, allowedReferenceTool, parseReferenceRange, referencePromptForHistory } from './contextReferences.js';
+import { activeReference, attachReferences, completeReference, completeReferenceAt, parseReferences, rankReferences, allowedReferenceTool, parseReferenceRange, referencePromptForHistory } from './contextReferences.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 
 it('parses multiple quoted references, ignores email and ranks relative paths', () => {
@@ -59,4 +59,18 @@ it('maps validated image and notebook data into real AI SDK image parts', async 
   expect(content[0]).toMatchObject({type:'text',text:expect.stringContaining('NOTEBOOK_CELL')});
   expect(referencePromptForHistory(content)).toBe(prompt);
   await expect(attachReferences('@a.png',async()=>({...image,mediaType:'image/jpeg'}))).rejects.toThrow('Invalid reference image');
+});
+
+it('completes the whole reference token at the cursor without dropping following prompt text', () => {
+  const input = 'read @src/old.ts and explain';
+  const offset = 'read @src/o'.length;
+  expect(activeReference(input, offset)).toEqual({start:5,query:'src/o'});
+  expect(completeReferenceAt(input, 'src/new.ts', offset)).toEqual({
+    value:'read @src/new.ts and explain', cursorOffset:'read @src/new.ts '.length,
+  });
+  const quoted = 'read @"space dir/old.txt" and explain';
+  expect(completeReferenceAt(quoted, 'space dir/new.txt', 'read @"space dir/o'.length)).toEqual({
+    value:'read @"space dir/new.txt" and explain', cursorOffset:'read @"space dir/new.txt" '.length,
+  });
+  expect(activeReference('mail a@b.com', 8)).toBeUndefined();
 });

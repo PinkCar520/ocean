@@ -34,7 +34,8 @@ interface MessageInputProps {
 }
 
 import { COMMANDS } from './slashCommands.js';
-import { activeReference, completeReference, formatReference, rankReferences } from './contextReferences.js';
+import { activeReference, completeReferenceAt, formatReference, rankReferences } from './contextReferences.js';
+import { findMidInputSlashCommand, replaceCompletionToken } from './typeaheadTokens.js';
 
 
 export function MessageInput({
@@ -96,12 +97,13 @@ export function MessageInput({
     renderReferenceFiles(files);
   };
   // Real filtered suggestions logic
-  const getMatches = (val: string): InputSuggestion[] => {
+  const getMatches = (val: string, offset: number): InputSuggestion[] => {
     if (historyNav.isActive() || searchRecall.current) return [];
-    const reference = activeReference(val);
+    const reference = activeReference(val, offset);
     if (reference) return rankReferences(referenceFilesRef.current, reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
-    if (!val.startsWith('/') || val.includes(' ')) return [];
-    const search = val.toLowerCase();
+    const midCommand = findMidInputSlashCommand(val, offset);
+    if (!midCommand && (!val.startsWith('/') || val.includes(' ') || offset !== val.length)) return [];
+    const search = (midCommand ? '/' + midCommand.partialCommand : val).toLowerCase();
     const matches = [...COMMANDS, ...skillCommands].filter(cmd => cmd.name.toLowerCase().startsWith(search));
     // An exact command is the default selection, even when it prefixes
     // another command (e.g. /mode and /model). Keep the other rows navigable.
@@ -143,13 +145,19 @@ export function MessageInput({
       if (isWaiting && key.ctrl && input === 'r') { historySearch.open(); return true; }
       return false;
     },
-    onEnter: (val) => {
+    onEnter: (val, offset) => {
       if (!isWaiting) return true;
-      const matches = getMatches(val);
+      const matches = getMatches(val, offset);
       const selected = matches[selectionRef.current.index] ?? matches[0];
-      if (activeReference(val) && selected && typeof selected.path === 'string') {
-        const completed = completeReference(val, selected.path);
-        setValue(completed); setCursorOffset(completed.length);
+      if (activeReference(val, offset) && selected && typeof selected.path === 'string') {
+        const completed = completeReferenceAt(val, selected.path, offset);
+        setValue(completed.value); setCursorOffset(completed.cursorOffset);
+        return true;
+      }
+      const midCommand = findMidInputSlashCommand(val, offset);
+      if (midCommand && selected) {
+        const completed = replaceCompletionToken(val, midCommand, selected.name);
+        setValue(completed.value); setCursorOffset(completed.cursorOffset);
         return true;
       }
       const action = resolveCommandEnter(val, matches, selectionRef.current.index);
@@ -159,16 +167,24 @@ export function MessageInput({
         onSubmit(action.value);
       }
     },
-    onTab: (val) => {
-      const ms = getMatches(val);
+    onTab: (val, offset) => {
+      const ms = getMatches(val, offset);
       if (ms.length > 0) {
         const selected = ms[selectionRef.current.index] || ms[0];
-        return typeof selected.path === 'string' ? completeReference(val, selected.path) : selected.name + ' ';
+        const midCommand = findMidInputSlashCommand(val, offset);
+        if (typeof selected.path === 'string' || midCommand) {
+          const completed = typeof selected.path === 'string'
+            ? completeReferenceAt(val, selected.path, offset)
+            : replaceCompletionToken(val, midCommand!, selected.name);
+          setValue(completed.value); setCursorOffset(completed.cursorOffset);
+          return;
+        }
+        return selected.name + ' ';
       }
-      return val;
+      return;
     },
     onUp: (currentValue, offset) => {
-      const ms = getMatches(currentValue);
+      const ms = getMatches(currentValue, offset);
       if (ms.length > 0) {
         const index = selectionRef.current.index;
         const nextIndex = index > 0 ? index - 1 : ms.length - 1;
@@ -182,7 +198,7 @@ export function MessageInput({
       if (previous) { setValue(previous.value); setCursorOffset(previous.offset); }
     },
     onDown: (currentValue, offset) => {
-      const ms = getMatches(currentValue);
+      const ms = getMatches(currentValue, offset);
       if (ms.length > 0) {
         const index = selectionRef.current.index;
         const nextIndex = index < ms.length - 1 ? index + 1 : 0;
@@ -197,7 +213,7 @@ export function MessageInput({
     }
   });
 
-  const referenceActive = !historyNav.active && !searchRecall.current && !!activeReference(value);
+  const referenceActive = !historyNav.active && !searchRecall.current && !!activeReference(value, cursorOffset);
   useEffect(() => {
     let cancelled = false;
     setReferenceFiles([]);
@@ -206,10 +222,10 @@ export function MessageInput({
     }
     return () => { cancelled = true; };
   }, [referenceActive, isActive, listReferenceFiles]);
-  const activeMatches = useMemo(() => getMatches(value), [value, referenceFiles, skillCommands, historyNav.active]);
+  const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, skillCommands, historyNav.active]);
 
-  const slashSuggestions = activeMatches.length > 0 && value.startsWith('/') && !activeReference(value);
-  const ghost = slashSuggestions && activeMatches[selectedIndex]?.name.startsWith(value)
+  const slashSuggestions = activeMatches.length > 0 && typeof activeMatches[0]?.path !== 'string';
+  const ghost = slashSuggestions && cursorOffset === value.length && activeMatches[selectedIndex]?.name.startsWith(value)
     ? activeMatches[selectedIndex].name.slice(value.length) : '';
   const firstSpace = value.indexOf(' ');
   const highlightEnd = value.startsWith('/') ? (firstSpace === -1 ? value.length : firstSpace) : 0;
