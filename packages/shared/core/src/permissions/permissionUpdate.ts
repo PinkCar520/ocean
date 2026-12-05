@@ -68,3 +68,30 @@ export function applyPermissionUpdates(
 ): SessionPermissionContext {
   return updates.reduce(applyPermissionUpdate, context);
 }
+
+
+/** Reference helpers from PermissionUpdate.ts; operate on wire updates,
+ * before the Host normalizes rule contents into its settings grammar. */
+export function extractRules<T>(updates: readonly { type: string; rules?: readonly T[] }[] | undefined): T[] {
+  if (!updates) return []
+  return updates.flatMap(update => {
+    switch (update.type) {
+      case 'addRules':
+        return update.rules ?? []
+      default:
+        return []
+    }
+  })
+}
+
+export function hasRules(updates: readonly { type: string; rules?: readonly unknown[] }[] | undefined): boolean {
+  return extractRules(updates).length > 0
+}
+
+export function supportsPersistence(destination: string): destination is import('../permission-policy.js').PermissionSettingsDestination {
+  return (
+    destination === 'localSettings' ||
+    destination === 'userSettings' ||
+    destination === 'projectSettings'
+  )
+}
