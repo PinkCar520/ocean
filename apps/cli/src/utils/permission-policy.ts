@@ -23,7 +23,7 @@ import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
 import { checkPathSafetyForAutoEdit } from '@ocean/core';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
-import { convertToSandboxRuntimeConfig, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
+import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory } from './permissions/sessionContext.js';
 
 const DEFAULT_SETTINGS: PermissionSettings = { mode: 'default' };
@@ -118,7 +118,7 @@ export class PermissionPolicy {
     if (resolved.invalid) throw new Error('Invalid permission settings; shell execution denied.');
     const enabled = resolved.sandboxEnabled === true || process.env.OCEAN_SANDBOX_ENABLED === '1';
     if (!enabled) return { enabled: false };
-    return { enabled: true, config: convertToSandboxRuntimeConfig(
+    return { enabled: true, enabledPlatforms: getEnabledSandboxPlatforms(resolved.sandboxLayers ?? []), config: convertToSandboxRuntimeConfig(
       fs.realpathSync(this.workspacePath), fs.realpathSync(cwd), fs.realpathSync(this.homePath),
       [...(resolved.additionalWorkingDirectories?.keys() ?? [])], resolved.rules, resolved.sandboxProtectedSettings ?? [],
       resolved.sandboxLayers ?? [], resolved.settings.allowManagedPermissionRulesOnly === true,

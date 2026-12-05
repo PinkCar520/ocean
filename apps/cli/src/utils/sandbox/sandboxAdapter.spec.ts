@@ -177,3 +177,44 @@ it('ports initialization memoization and runtime lifecycle without unsandboxed f
   await manager.initialize();
   expect(runtime.initialize).toHaveBeenCalledTimes(2);
 });
+
+import { getSandboxPlatform, getSandboxUnavailableReason, shouldUseSandbox } from './shouldUseSandbox.js';
+import { getEnabledSandboxPlatforms } from './sandboxConfig.js';
+
+it('ports platform recognition and never falls back when sandbox is enabled', () => {
+  expect(getSandboxPlatform('darwin')).toEqual({ platform: 'macos' });
+  expect(getSandboxPlatform('win32')).toEqual({ platform: 'windows' });
+  expect(getSandboxPlatform('linux', () => 'Linux Microsoft WSL2')).toEqual({ platform: 'wsl', wslVersion: 2 });
+  expect(getSandboxPlatform('linux', () => '4.4 Microsoft')).toEqual({ platform: 'wsl', wslVersion: 1 });
+  expect(getSandboxPlatform('linux', () => 'Linux')).toEqual({ platform: 'linux' });
+  expect(getSandboxUnavailableReason({ platform: 'wsl', wslVersion: 1 })).toContain('WSL1');
+  const policy = { enabled: true, config: {} };
+  expect(shouldUseSandbox({ command: 'pwd' }, policy, { platform: 'linux' })).toBe(true);
+  expect(() => shouldUseSandbox({ command: 'pwd' }, policy, { platform: 'windows' })).toThrow('unavailable');
+  expect(() => shouldUseSandbox({ command: 'pwd' }, { ...policy, enabledPlatforms: [] }, { platform: 'linux' })).toThrow('enabledPlatforms');
+  expect(() => shouldUseSandbox({}, policy, { platform: 'linux' })).toThrow('command');
+  expect(() => shouldUseSandbox({ command: 'pwd' }, { enabled: true }, { platform: 'linux' })).toThrow('policy');
+  expect(shouldUseSandbox({ command: 'pwd' }, { enabled: false }, { platform: 'windows' })).toBe(false);
+});
+
+it('intersects platform settings across managed and workspace sources', () => {
+  const managed = { settings: { sandbox: { enabledPlatforms: ['macos'] } }, sourceRoot: '/workspace', source: 'managed' as const };
+  const project = { settings: { sandbox: { enabledPlatforms: ['macos', 'linux'] } }, sourceRoot: '/workspace', source: 'project' as const };
+  expect(getEnabledSandboxPlatforms([managed, project])).toEqual(['macos']);
+  expect(getEnabledSandboxPlatforms([project, managed])).toEqual(['macos']);
+  expect(getEnabledSandboxPlatforms([{ ...project, settings: { sandbox: { enabledPlatforms: [] } } }])).toEqual([]);
+  expect(() => getEnabledSandboxPlatforms([{ ...project, settings: { sandbox: { enabledPlatforms: ['bad'] } } }])).toThrow('Invalid');
+});
+
+it('refuses real shell execution when enabled platform policy excludes the host', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-platform-')));
+  try {
+    const config = convertToSandboxRuntimeConfig(root, root, path.join(root, '..', 'home-fixture'), [], [], []);
+    const marker = path.join(root, 'marker.txt');
+    const context = { cwd: root, userId: 'tester', sessionId: 'sandbox-platform',
+      getSandboxPolicy: () => ({ enabled: true, config, enabledPlatforms: [] }) };
+    expect((await createBashTool().execute({ command: 'echo unsafe > marker.txt' }, context)).error).toMatch(/sandbox/i);
+    expect((await createPowerShellTool().execute({ command: 'Set-Content marker.txt unsafe' }, context)).error).toMatch(/sandbox/i);
+    await expect(access(marker)).rejects.toThrow();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

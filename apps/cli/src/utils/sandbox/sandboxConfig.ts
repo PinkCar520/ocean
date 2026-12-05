@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import type { SandboxPlatform } from './shouldUseSandbox.js';
 import type { PermissionSettings, NormalizedRule } from '@ocean/core/permission-policy';
 import { normalizeRules } from '@ocean/core/permission-policy';
 
@@ -85,7 +86,7 @@ export function projectSandboxSettings(
 ): SandboxProjection {
   const parsed = layers.map(layer => {
     const sandbox = object(layer.settings.sandbox,
-      ['enabled', 'failIfUnavailable', 'autoAllowBashIfSandboxed', 'allowUnsandboxedCommands', 'network', 'filesystem'],
+      ['enabled', 'enabledPlatforms', 'failIfUnavailable', 'autoAllowBashIfSandboxed', 'allowUnsandboxedCommands', 'network', 'filesystem'],
       'sandbox');
     if (sandbox.failIfUnavailable !== undefined && !boolean(sandbox.failIfUnavailable, 'failIfUnavailable') ||
         boolean(sandbox.autoAllowBashIfSandboxed, 'autoAllowBashIfSandboxed') ||
@@ -143,8 +144,24 @@ export interface SandboxRuntimeConfig {
   enableWeakerNestedSandbox: false;
   enableWeakerNetworkIsolation: false;
 }
+/** Intersect all explicit platform lists, so no layer can widen a restriction. */
+export function getEnabledSandboxPlatforms(layers: readonly SandboxSettingsLayer[]): SandboxPlatform[] | undefined {
+  const valid: SandboxPlatform[] = ['macos', 'windows', 'wsl', 'linux', 'unknown'];
+  let result: SandboxPlatform[] | undefined;
+  for (const layer of layers) {
+    const raw = layer.settings.sandbox?.enabledPlatforms;
+    if (raw === undefined) continue;
+    if (!Array.isArray(raw) || raw.length > valid.length || raw.some(value => !valid.includes(value)))
+      throw new Error('Invalid sandbox.enabledPlatforms');
+    const allowed = new Set<SandboxPlatform>(raw);
+    result = (result ?? valid).filter(platform => allowed.has(platform));
+  }
+  return result;
+}
+
 export interface SandboxPolicy {
   enabled: boolean;
+  enabledPlatforms?: readonly SandboxPlatform[];
   config?: SandboxRuntimeConfig;
 }
 const READ = ['Read', 'file_read', 'local_file_read', 'local_notebook_read'];

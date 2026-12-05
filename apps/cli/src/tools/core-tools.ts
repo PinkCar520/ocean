@@ -11,6 +11,7 @@ import { glob as globFn } from 'glob';
 import { SecurityEngine } from '../utils/security.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
 import { wrapWithSandbox } from '../utils/sandbox/sandboxAdapter.js';
+import { shouldUseSandbox } from '../utils/sandbox/shouldUseSandbox.js';
 import { readLargeTextRange } from '../utils/read-large-text.js';
 import { imageMediaType } from '../utils/image-formats.js';
 import { readNotebook } from '../utils/read-notebook.js';
@@ -58,10 +59,11 @@ export function createBashTool() {
         if (await new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots).resolveWorkspacePath(input.cwd || '.') !== workDir) throw new Error('Shell working directory changed.');
         const sandbox = ctx.getSandboxPolicy?.(workDir) ?? new PermissionPolicy(ctx.cwd, undefined, {
           settings: ctx.commandPermissionSettings, sources: ctx.permissionSources, additionalDirectories: ctx.commandAdditionalDirectories,
+          verifyWorkspaceTrust: ctx.verifyWorkspaceTrust,
           sessionId: ctx.getSessionId ?? ctx.sessionId, mode: ctx.getPermissionMode ?? ctx.permissionMode,
         }).getSandboxPolicy(workDir);
         const options = { cwd: workDir, timeout: input.timeout_ms ?? 120000, maxBuffer: 1024 * 1024 * 5, signal: ctx.signal };
-        const { stdout, stderr } = sandbox.enabled
+        const { stdout, stderr } = shouldUseSandbox(input, sandbox)
           ? await wrapWithSandbox(input.command, sandbox, options, ctx.verifyCheckpointPolicy)
           : await execAsync(input.command, options);
         

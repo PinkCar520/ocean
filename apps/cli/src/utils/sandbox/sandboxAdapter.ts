@@ -6,6 +6,7 @@ import { constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import type { SandboxPolicy } from './sandboxConfig.js';
+import { getSandboxPlatform, getSandboxUnavailableReason, shouldUseSandbox } from './shouldUseSandbox.js';
 export { convertToSandboxRuntimeConfig, resolvePathPatternForSandbox } from './sandboxConfig.js';
 export type { SandboxPolicy, SandboxRuntimeConfig } from './sandboxConfig.js';
 
@@ -20,8 +21,8 @@ export function isSandboxingEnabled(policy: SandboxPolicy): boolean {
 
 /** Only a Host-installed executable may serve as the sandbox boundary. */
 export async function getSandboxExecutable(writable: readonly string[]): Promise<string> {
-  if (process.platform !== 'darwin' && process.platform !== 'linux')
-    throw new Error('Ocean sandbox adapter currently supports macOS/Linux only');
+  const unavailable = getSandboxUnavailableReason(getSandboxPlatform());
+  if (unavailable) throw new Error('Sandbox unavailable: ' + unavailable);
   const configured = process.env.OCEAN_SANDBOX_RUNTIME;
   if (!configured || !path.isAbsolute(configured))
     throw new Error('Sandbox enabled: configure OCEAN_SANDBOX_RUNTIME with an absolute trusted srt executable path');
@@ -66,7 +67,7 @@ const execFileAsync = promisify(execFile);
 export async function wrapWithSandbox(
   command: string, policy: SandboxPolicy, options: ExecutionOptions, verifyPolicy?: () => void,
 ): Promise<{ stdout: string; stderr: string }> {
-  if (!policy.enabled || !policy.config) throw new Error('Missing required sandbox policy');
+  if (!shouldUseSandbox({ command }, policy) || !policy.config) throw new Error('Missing required sandbox policy');
   const config = policy.config;
   const modulePath = await resolveSandboxRuntimeModule(config.filesystem.allowWrite);
   options.signal?.throwIfAborted();
