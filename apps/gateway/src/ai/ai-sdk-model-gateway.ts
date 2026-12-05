@@ -2,7 +2,7 @@ import { createToolAliases } from './tool-aliases';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { APICallError, asSchema, streamText, type FlexibleSchema } from 'ai';
-import { countTextTokens } from '@ocean/core';
+import { assertModelResponseComplete, countTextTokens } from '@ocean/core';
 import {
   createChatModel,
   createChatProviderOptions,
@@ -159,6 +159,7 @@ export class AiSdkModelGateway implements ModelGateway {
       if (!text) throw error;
     }
 
+    assertModelResponseComplete(await result.finishReason, toolCalls.length);
     const reasoning = providerOptions?.deepseek ? await result.reasoningText : undefined;
     const reported = await result.totalUsage;
     const usage = reported ? Object.fromEntries(Object.entries({

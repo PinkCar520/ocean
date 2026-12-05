@@ -29,7 +29,7 @@ it('preserves provider input/output and cache usage without inventing missing co
  const { streamText } = require('ai');
  const { AiSdkModelGateway } = await import('./ai-sdk-model-gateway.js');
  const { ConfigService } = require('@nestjs/config');
- streamText.mockReturnValue({ textStream: (async function* () { yield 'ok'; })(), toolCalls: Promise.resolve([]), reasoningText: Promise.resolve('provider continuation'),
+ streamText.mockReturnValue({ textStream: (async function* () { yield 'ok'; })(), toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop'), reasoningText: Promise.resolve('provider continuation'),
   totalUsage: Promise.resolve({ inputTokens: 20, outputTokens: 3, totalTokens: 23, inputTokenDetails: { cacheReadTokens: 12, cacheWriteTokens: 4 } }) });
  const result = await new AiSdkModelGateway(new ConfigService()).generate({ system: 'System instructions', messages: [{ role: 'user', text: 'hello' }] });
  expect(result.reasoning).toBe('provider continuation');
@@ -42,4 +42,12 @@ it('preserves provider input/output and cache usage without inventing missing co
   system: 'System instructions',
   providerOptions: { deepseek: { thinking: { type: 'enabled' }, reasoningEffort: 'high' } },
  }));
+});
+
+it.each(['length', 'error', 'content-filter', 'other', 'unknown', 'tool-calls'])('rejects incomplete provider finish %s', async finishReason => {
+ const { streamText } = require('ai');
+ const { AiSdkModelGateway } = await import('./ai-sdk-model-gateway.js');
+ const { ConfigService } = require('@nestjs/config');
+ streamText.mockReturnValue({ textStream: (async function* () { yield 'partial'; })(), toolCalls: Promise.resolve([]), finishReason: Promise.resolve(finishReason) });
+ await expect(new AiSdkModelGateway(new ConfigService()).generate({ messages: [{ role: 'user', text: 'hello' }] })).rejects.toThrow('Model response incomplete');
 });

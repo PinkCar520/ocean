@@ -72,6 +72,57 @@ Ocean 快照：`6d8a895`。参考能力基线：`restored-src/src`（Claude Code
 | D05 | Host Adapter | [core-local-runtime.ts](../../../apps/cli/src/llm/core-local-runtime.ts), [core-lifecycle.ts](../../../apps/gateway/src/worker/core-lifecycle.ts), [workspace-host.ts](../../../apps/desktop/src/main/workspace-host.ts) | 有现有实现 | 复用现有适配，核验 Desktop 和 Embedded 的生产装配。 |
 | D06 | Cross-product Acceptance | [worker.postgres.e2e-spec.ts](../../../apps/gateway/test/worker.postgres.e2e-spec.ts), [AgentRuntime.swift](../../../products/olo/OLO/Core/Agent/AgentRuntime.swift) | 仅局部入口 | 已有 CLI/Gateway 集成测试；没有据此证明 Ocean Code、Ocean、OLO 都共享同一平台实例。 |
 
+## 模块交付契约（2026-12-05）
+
+保留 A01–D06 共 32 个稳定编号和架构职责，不合并、重编号或按参考函数拆任务。每个模块是一个有明确终点的产品能力交付；参考源码用于识别适用行为，不是必须复制全部内部实现的需求清单。下表为目标和关闭口径，不是新的状态账本，不表示所列能力均未实现。复用上面的真实源码锚点和既有验证；先确认缺口，再修改实现。
+
+| 模块 | 产品能力与最小完整交付 | 关闭证据与范围边界 |
+| --- | --- | --- |
+| A01 Agent Loop | 统一模型回合、工具提议、结果回填、继续及终止决策 | 默认 CLI 与 Gateway 同场景执行决策一致，预算、Stop 反馈和异常终止正确；状态持久化由 A02/A03/A04 提供 |
+| A02 Runtime | 统一 Run 状态、生命周期、所有权、取消与控制 | 状态转换、单 owner、终态不可逆及取消围栏通过真实路径验证；不另造 Loop |
+| A03 Session | 持久、临时、续跑、分叉与会话隔离 | 历史、身份、分叉及跨进程读写可验证；存储实现归 C05，恢复算法归 A04 |
+| A04 Recovery | 可证明的同 Run 恢复和未知副作用拒绝重放 | 故障注入覆盖提交前后、回执、预算及二次恢复；外部未知结果保持封闭，不承诺未验证的掉电耐久 |
+| A05 Host Architecture | 所有受支持 Agent Host 使用同一核心语义 | 默认及兼容入口归属明确，无竞争主循环；客户端传输不等于本地执行 |
+| A06 Contracts | 稳定的跨 Host 运行协议、事件与数据契约 | 版本、验证、兼容投影和旧记录处理有生产消费者及契约测试；不重建事件存储 |
+| B01 Context | 上下文预算、裁剪、压缩及工具结果上下文管理 | 每轮预算与摘要边界可验证，保留恢复所需语义；不负责结果文件存储 |
+| B02 Memory | 通用记忆读写、检索、持久及隔离 | 真实消费者证明记忆生命周期和隔离；Personal Context 专属建模留给主线 02 |
+| B03 Planning | 计划制定、调整、执行跟踪与完成 | 持久计划和实际任务行为联动；不另造 Agent Loop |
+| B04 Tools | 发现、注册、调度、并发、参数验证及结果处理 | 真实工具端到端及结果幂等、失败边界；授权决策归 B05，执行适配归 C04 |
+| B05 Permissions | 规则、模式、审批、信任与资源访问的统一决策 | Deny/Ask/Allow、撤销、权限版本和实际调用链验收；运行时、资源存储、解析器由对应模块交付 |
+| B06 Skills | 发现、加载、激活、作用域与版本化使用 | CLI/Gateway 模型投影、执行校验、恢复和历史版本安全；不为无消费者的 Skill 类别建框架 |
+| B07 Subagents | 委派、隔离上下文、并发与结果回传 | 真实父子身份、资源额度、取消、恢复及权限收窄 |
+| B08 MCP | Server 连接、认证、工具及资源调用 | 生命周期和租户/会话凭据隔离，连接与断开可验证；不实现所有外部服务 |
+| B09 Hooks | 生命周期事件与受控外部扩展 | 支持事件矩阵、授权、失败、取消和真实派发；不绕过 B05 |
+| B10 Checkpoints | 变更追踪、检查点及安全回滚 | 真实多文件、冲突、并发及故障恢复；权限规则归 B05 |
+| B11 Plugins | 扩展安装、注册、启停及卸载 | 至少真实扩展生命周期和隔离；未经需求确认不扩展市场或复杂分发系统 |
+| B12 Prompt System | 系统提示词、项目指令与能力动态注入 | 默认执行入口一致、来源可信度明确、低信任内容不扩权 |
+| B13 Guardrails | 产品及运行约束、资源限制与防护 | 限制在真实入口生效、不能被低权配置扩大；不复制 B05 权限引擎 |
+| C01 Model Providers | 统一模型请求、流式输出、工具调用及错误适配 | 现有供应商通过统一契约及真实可用路径；外部服务需独立授权环境 |
+| C02 Speech Providers | 统一 STT/TTS 适配 | 实际语音消费者及取消/错误行为；不强制迁移未使用的供应商 |
+| C03 Embedding Providers | 统一向量生成及调用契约 | 真实向量服务消费者、维度、错误及配置验证 |
+| C04 Execution | 本地、远程、设备与 Sandbox 执行 | 实际执行、隔离、取消、结果和授权边界；Sandbox runtime 与 OS 验证归此 |
+| C05 Persistence | 统一存储契约及适配 | 文件/数据库实际并发、原子性、兼容及失败边界；不另造会话语义 |
+| C06 Event System | 发布、订阅、可靠投递及重连 | 实际 Outbox/事件流、重复投递及恢复验证；事件格式归 A06 |
+| C07 Configuration | 产品、Host、用户及项目配置 | 层级、验证、来源、秘密隔离与真实装配；权限来源语义归 B05 |
+| D01 Capability Contract | 真实能力的组合与替换契约 | 以 B06 等真实消费者证实最小共享契约，禁止先造通用框架 |
+| D02 Capability Lifecycle | 能力注册、初始化、运行与销毁 | 至少两个实际能力验证初始化、失败回收与停机，不复制 Host 生命周期 |
+| D03 Dependency Management | 能力依赖、装配顺序及冲突处理 | 缺失、重复、循环及失败装配有真实验证；不为未来需求造插件市场 |
+| D04 Product Profile | 产品级能力选择与约束 | 产品配置在真实 Host 装配中生效，不扩大管理员/租户权限 |
+| D05 Host Adapter | 支持 CLI、Web、Desktop、Mobile、Embedded 接入 | 复用 A05 的核心边界，验证各支持入口的适配；不将所有客户端改成执行 Host |
+| D06 Cross-product Acceptance | Ocean Code、Ocean、OLO 的平台复用 | 实际产品装配、行为及隔离证据；产品专属 Personal Context/Proactive/Ambient 留后续主线 |
+
+### 模块研发闭环
+
+Audit → Implement → Integrate → Accept & Close。首先以实际 main、活跃 PR、参考源码及唯一迁移账本为依据，列出已有证据、确切缺口和非目标。一次连贯交付解决模块必要行为，而非逐函数拆分任务；Commit 可保持原子化。已有实现只验收不重复研发。跨模块依赖登记到所属模块，保持接口及安全验收责任；缺失 P0 或未批准的安全差异不能靠改名、移交或跳过测试关闭。范围冻结后只修复交付缺陷；扩展范围必须有真实消费者、缺口或经过确认的需求。四阶段是同一研发任务的内部过程，不创建额外 Issues 或能力账本。独立评审、精确 SHA CI 及 Phase 0 设计门禁仍有效。
+
+### A01 下一完整交付（当前候选范围）
+
+#169 已合并，准备分支已同步 main a79afe0；R02 安全复核的 Gateway 普通工具末端授权 P0 候选已对照参考源码纠正：不存在参考统一二次检查要求，不将其作为优化任务；Ocean 自身持久审批及实时权限契约保留，实际违约需证据。Phase 0 及已确认 P0 门禁仍有效。A01 负责共享回合与停止决策，不重写 Runtime、审批引擎、持久化或工具执行器。
+
+基线 `c2f4975385d1973f0f070ef140a58cf615723cc8` 静态核对：CLI `core-local-runtime.ts` 已构造 AgentExecutionEngine，并读取最终回复与非最终 Stop feedback 回执；Gateway `run-runner.ts` 使用 executionDriver.planTurn、事务内 startModel/finishModel，`core-lifecycle.ts` 使用 AgentExecutionEngine.durable。既有 `core-text-completion-recovery.integration.spec.ts`、`core-stop-feedback-recovery.integration.spec.ts` 和 `worker.postgres.e2e-spec.ts` 是复用的验证入口。原 §11.33 未退出 Phase 0；§11.34、11.36 已补实现/测试，不能直接视为独立通过。现有 legacy CLI fallback 与 Gateway 旧直驱入口需按 §11.30–11.32 的兼容契约复核；WorkerModule 的 ToolOutcomeReconciler 仍使用空 adapter Map，真实外部回执不应算 A01 已验收。
+
+A01 只在正常回复、工具多回合、轮次预算、Stop 反馈、拒绝、取消、异常终止和同 Run 续跑的默认 CLI/Gateway 实际执行证据成立，且兼容入口不形成未受控竞争循环后关闭。优先复用现有集成测试，缺失的对称行为才补测试及必要实现。外部回执、真正的 OS 隔离和多产品接入继续由相应模块承担；其 P0 约束不得规避。本次是范围定义与静态审阅，不代表运行验证或状态提升。
+
 ## 研发与验收顺序
 
 1. **既有证据优先**。先复核模块的参考行为、Ocean 实现、默认与兼容入口、真实测试；同一证据复用，不从头重做。
@@ -82,6 +133,20 @@ Ocean 快照：`6d8a895`。参考能力基线：`restored-src/src`（Claude Code
 
 ## 治理与后续路线
 
-- 能力迁移状态以[唯一账本](../../../migration/capabilities/manifest.json)为准。参考源码与审计覆盖见[能力覆盖盘点](../../../migration/capabilities/coverage-audit.md)、[独立审计](../../audit/core-v2/00-AUDIT-SUMMARY.md)。设计在 `docs/architecture/`，研发唯一入口为 [Issue #168](https://github.com/PinkCar520/ocean/issues/168)，当前交付为 [PR #167](https://github.com/PinkCar520/ocean/pull/167)，分支为 `codex/merge-local-main`。旧 #146 和 #111 已作为重复关闭，既有证据和决策仍有效，不视为验收完成。GitHub Actions 负责自动验收。
+- 能力迁移状态以[唯一账本](../../../migration/capabilities/manifest.json)为准。参考源码与审计覆盖见[能力覆盖盘点](../../../migration/capabilities/coverage-audit.md)、[独立审计](../../audit/core-v2/00-AUDIT-SUMMARY.md)。设计在 `docs/architecture/`，研发唯一入口为 [Issue #168](https://github.com/PinkCar520/ocean/issues/168)，[PR #167](https://github.com/PinkCar520/ocean/pull/167) 已合并；[PR #169](https://github.com/PinkCar520/ocean/pull/169) 已合并，R02 本轮限定范围交付经所有者接受并关闭，完整安全认证仍未完成，下一交付为 A01，保持 Issue #168 唯一入口。旧 #146 和 #111 已作为重复关闭，既有证据和决策仍有效，不视为验收完成。GitHub Actions 负责自动验收。
 - **02 · Personal Context**：个人上下文和长期记忆。**03 · Proactive Agent**：主动式智能体。**04 · Ambient AI**：环境式智能体。三者依赖 01 的通用能力，不在此处重复建设。
 - Engineering Harness 与 UI Architecture Governance 保持独立治理专项，不算 01 下的新功能模块。
+
+### R02 交付关闭（2026-12-05）
+
+所有者确认 R02 本轮限定范围验收成果成功，研发交付状态 Accepted / Closed。PR #169 已合并，精确树 CI 与参考授权派发语义已复核。不再扩张权限迁移。此关闭不等于 CAP-PERMISSION-DECISION equivalent，不代表独立完整动态安全认证；真实 OS Sandbox、跨 Host 验收及已记录差异仍由现有账本跟踪。下一完整交付为 A01，保留 Phase 0/P0 安全门禁。
+
+### A01 · Model cancellation boundary (candidate, 2026-12-05)
+
+Reference `restored-src/src/query.ts:1011–1051` checks streaming abort before processing Stop hooks or continuing tool execution. Ocean Gateway `run-runner.ts:364–381` already checks cancellation after provider return; inline `agent-execution-engine.ts:650–665` previously accepted a late model result if its provider resolved despite abort. Reuse the existing Core cancellation state and error path: check the signal before model dispatch after context preparation, and after provider return before decision validation/dispatch. No new loop, event schema, authorization mechanism or retry protocol. Add shared-engine and file-backed CLI adapter regressions for late text/tool responses and cancelled context preparation (mock model boundary, real runtime state and transcript). Candidate tests authored, not locally executed; exact-head CI and independent acceptance required. Reference's streaming synthetic tool results and provider-specific recovery are separate behaviors; no equivalence or whole-A01 closure claimed.
+
+### A01 · 有界交付范围复核（2026-12-05）
+
+参考 query.ts:553–558（实际工具块决定续轮）、1011–1051（取消）、1065–1182（上下文溢出与媒体恢复）、1185–1265（输出截断恢复及不将模型错误交给 Stop）、1267–1357（Stop/终止）、1382–1520（工具结果与取消）、1705–1728（轮次限制）。共享 Core 与默认 CLI/Gateway 已具备正常模型/工具/结果循环、序列化多工具、预算、Stop 反馈、终态、同 Run 恢复；复用既有集成及 PostgreSQL 证据。不同 Host 的持久化/调度不要求照抄本地 while loop。剩余 A01 交付聚焦模型终止状态和有界截断恢复，以及精确候选验收；不扩张到 B01 压缩、B04 并行工具、C01 provider 特有 fallback、A05 兼容退役。引用源码中的实验开关和内部产品能力不作为必做清单。
+
+本候选接入共享 assertModelResponseComplete，CLI 单轮/流式及 Gateway 拒绝非成功结束状态及无工具的 tool-calls，允许 stop 带实际工具调用（符合参考的工具块信号）；Gateway 明确不把该错误当网络重试。拒绝截断是第一道正确性边界，不等于参考有界续写已实现。新增 adapter 回归未运行；还需真实入口验证拒绝不产生成功终态及受控续写（使用既有持久化边界，避免重放工具）。不宣称完整 A01 已验收。
