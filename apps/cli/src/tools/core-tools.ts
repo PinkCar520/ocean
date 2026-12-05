@@ -433,7 +433,7 @@ export function createFilePatchTool() {
 
 // ─── Grep Tool ────────────────────────────────────────────────
 
-export function createGrepTool() {
+export function createGrepTool(canRead?: (file: string) => boolean) {
   return {
     name: 'grep',
     description: 'Search file contents using regex patterns. Similar to grep -r.',
@@ -448,6 +448,7 @@ export function createGrepTool() {
       const limit = Math.min(Math.max(input.limit ?? 100, 1), 500);
       try {
         const searchPath = await security.resolveWorkspacePath(input.path || '.');
+        if (canRead && (!canRead(path.resolve(ctx.cwd, input.path || '.')) || !canRead(searchPath))) throw new Error('Search path denied by active read policy.');
         const stat = await fs.stat(searchPath);
         const files = stat.isFile()
           ? [searchPath]
@@ -461,7 +462,9 @@ export function createGrepTool() {
         for (const file of files) {
           throwIfAborted(ctx);
           if (matches.length >= limit) break;
+          if (canRead && !canRead(file)) continue;
           const safeFile = await security.resolveReadablePath(file);
+          if (canRead && !canRead(safeFile)) continue;
           const info = await fs.stat(safeFile);
           if (info.size > 1_000_000) continue;
           const text = await fs.readFile(safeFile, 'utf-8').catch(() => '');
@@ -506,7 +509,7 @@ export function createGrepTool() {
 
 // ─── Glob Tool ────────────────────────────────────────────────
 
-export function createGlobTool() {
+export function createGlobTool(canRead?: (file: string) => boolean) {
   return {
     name: 'glob',
     description: 'Fast file pattern matching. Similar to glob "*.ts" or "**/*.tsx".',
@@ -518,6 +521,7 @@ export function createGlobTool() {
       try {
         const security = new SecurityEngine(ctx.cwd);
         const searchPath = await security.resolveWorkspacePath(input.path || '.');
+        if (canRead && (!canRead(path.resolve(ctx.cwd, input.path || '.')) || !canRead(searchPath))) throw new Error('Search path denied by active read policy.');
         const matches = await globFn(input.pattern, {
           cwd: searchPath,
           nodir: true,
@@ -526,7 +530,10 @@ export function createGlobTool() {
         const safeMatches: string[] = [];
         for (const match of matches) {
           try {
-            await security.resolveReadablePath(path.join(searchPath, match));
+            const file = path.join(searchPath, match);
+            if (canRead && !canRead(file)) continue;
+            const safeFile = await security.resolveReadablePath(file);
+            if (canRead && !canRead(safeFile)) continue;
             safeMatches.push(match);
           } catch {
             // Ignore symlinks that resolve outside the workspace.
