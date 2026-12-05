@@ -22,7 +22,7 @@ export type RuntimeEvent = (
   | { type: 'tool.settled'; runId: string; at: string; invocationId: string; outcome: 'succeeded' | 'failed' | 'unknown'; result?: unknown }
   | { type: 'tool.reconciled'; runId: string; at: string; invocationId: string; outcome: 'succeeded' | 'failed'; result?: unknown }
   | { type: 'run.completion_verified'; runId: string; at: string; checks: readonly string[] }
-  | { type: 'skill.activated'; runId: string; at: string; skillId: string; source: 'plugin' | 'user' | 'project'; allowedTools?: readonly string[]; skillRevision?: string; requiresApproval?: readonly string[]; commandPolicyVersion?: string; commandAuthorizationSource?: 'interactive' }
+  | { type: 'skill.activated'; runId: string; at: string; skillId: string; source: 'plugin' | 'user' | 'project' | 'registry'; allowedTools?: readonly string[]; skillRevision?: string; requiresApproval?: readonly string[]; commandPolicyVersion?: string; commandAuthorizationSource?: 'interactive' }
   | { type: 'tool.rejected'; runId: string; at: string; invocationId: string; toolName: string; reason: 'policy' | 'approval' | 'input'; transcriptRecorded?: true }
 ) & { schemaVersion?: 1 };
 export interface ToolInvocation {
@@ -180,7 +180,8 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
       }
     } else if (event.type === 'skill.activated') {
       if (typeof event.skillId !== 'string' || !event.skillId.trim() ||
-          !['plugin', 'user', 'project'].includes(event.source) ||
+          !['plugin', 'user', 'project', 'registry'].includes(event.source) ||
+          (event.source === 'registry' && (!event.skillRevision || event.commandPolicyVersion !== undefined)) ||
           state === 'completed' || state === 'failed' || state === 'cancelled')
         throw new Error('Invalid skill activation identity');
       if (event.allowedTools !== undefined &&

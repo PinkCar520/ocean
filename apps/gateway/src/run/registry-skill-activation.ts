@@ -1,0 +1,143 @@
+import type { Prisma } from '@prisma/client';
+import { z } from 'zod';
+import { countTextTokens, parseArgumentNames, parseBooleanFrontmatter, parseSkillPaths, skillRevisionDigest, substituteArguments, type PermissionDecision, type SkillBinding } from '@ocean/core';
+import { readSkillManifestPolicy } from '../skill/policy-tool-list';
+import { PrismaRuntimeEventStore } from './runtime-event-store';
+import { registryRevision } from './selected-run-skills';
+import type { Tool } from '../tool/tool.types';
+
+export const REGISTRY_SKILL_TOOL = 'activate_skill';
+export const registrySkillInput = z.object({
+  skill_name: z.string().min(1).max(128),
+  revision: z.string().regex(/^[a-f0-9]{64}$/),
+  args: z.string().max(16000).optional(),
+}).strict();
+type ActivationInput = z.infer<typeof registrySkillInput>;
+type SkillDb = Pick<Prisma.TransactionClient, 'skill'>;
+const select = { id: true, slug: true, name: true, description: true, content: true, manifest: true } as const;
+type SkillRow = Prisma.SkillGetPayload<{ select: typeof select }>;
+const MAX_GUIDANCE_TOKENS = 2048;
+const MAX_ACTIVE = 8;
+function visible(userId: string) { return { OR: [{ userId }, { isPublic: true }] }; }
+function candidate(row: SkillRow) {
+  const fm = row.manifest && typeof row.manifest === 'object' && !Array.isArray(row.manifest) ? row.manifest : {};
+  if (!row.content?.trim() || row.content.length > 16000 || countTextTokens(row.content) > MAX_GUIDANCE_TOKENS ||
+      !row.slug || row.slug.length > 128 || /[\u0000-\u001f\u007f]/.test(row.slug) ||
+      parseBooleanFrontmatter(fm['disable-model-invocation'])) return;
+  // Do not silently execute unsupported conditional/fork/hook/model overrides
+  // inline in the server host. These require their own reference assembly.
+  if (fm.context === 'fork' || fm.hooks !== undefined || fm.agent !== undefined || fm.model !== undefined ||
+      fm.effort !== undefined || (fm.paths !== undefined && parseSkillPaths(fm.paths as string | string[]))) return;
+  if (fm.arguments !== undefined && typeof fm.arguments !== 'string' &&
+      (!Array.isArray(fm.arguments) || fm.arguments.some(name => typeof name !== 'string'))) return;
+  const argumentNames = parseArgumentNames(fm.arguments as string | string[] | undefined);
+  const allowedTools = readSkillManifestPolicy(row.manifest, 'allowed-tools');
+  const requiresApproval = readSkillManifestPolicy(row.manifest, 'requires-approval');
+  const description = (row.description ?? row.name).slice(0, 512);
+  const argumentHint = typeof fm['argument-hint'] === 'string' ? fm['argument-hint'].slice(0, 256) : undefined;
+  const revision = skillRevisionDigest(['ocean-registry-dynamic-skill-v1',
+    registryRevision(row.id, row.slug, row.content, allowedTools, requiresApproval), description, argumentNames, argumentHint ?? null]);
+  return { id: row.id, slug: row.slug, description, argumentHint, revision, allowedTools, requiresApproval, argumentNames, content: row.content };
+}
+export type RegistrySkillCandidate = NonNullable<ReturnType<typeof candidate>>;
+export async function registrySkillCatalog(db: SkillDb, userId: string, authorize: (slug: string) => PermissionDecision) {
+  const rows = await db.skill.findMany({ where: visible(userId), select, orderBy: { slug: 'asc' }, take: 64 });
+  const catalog: Array<{ name: string; description: string; revision: string; argumentHint?: string }> = [];
+  for (const row of rows) {
+    try {
+      const item = candidate(row);
+      if (!item || authorize(item.slug).action === 'deny') continue;
+      const entry = { name: item.slug, description: item.description, revision: item.revision, ...(item.argumentHint && { argumentHint: item.argumentHint }) };
+      if (countTextTokens(JSON.stringify([...catalog, entry])) > MAX_GUIDANCE_TOKENS) break;
+      catalog.push(entry);
+    } catch { /* Invalid manifest must not become a model-executable Skill. */ }
+  }
+  return catalog;
+}
+export async function findRegistrySkill(db: SkillDb, userId: string, input: ActivationInput): Promise<RegistrySkillCandidate | undefined> {
+  const row = await db.skill.findFirst({ where: { slug: input.skill_name, ...visible(userId) }, select });
+  if (!row) return;
+  try {
+    const item = candidate(row);
+    return item?.revision === input.revision ? item : undefined;
+  } catch { return undefined; }
+}
+export function registrySkillReceipt(item: RegistrySkillCandidate, input: ActivationInput) {
+  const instructions = substituteArguments(item.content, input.args, true, item.argumentNames);
+  if (countTextTokens(instructions) > MAX_GUIDANCE_TOKENS) throw new Error('Activated Skill guidance exceeds the Run budget.');
+  return {
+    source: 'registry' as const, id: item.id, skill: item.slug, skillRevision: item.revision, instructions,
+    ...(input.args !== undefined && { args: input.args }),
+    ...(item.allowedTools !== undefined && { allowedTools: item.allowedTools }),
+    ...(item.requiresApproval !== undefined && { requiresApproval: item.requiresApproval }),
+  };
+}
+export function createRegistrySkillTool(db: SkillDb): Tool {
+  return {
+    name: REGISTRY_SKILL_TOOL,
+    description: 'Activate one available registry Skill using the exact name and revision from the current catalog. Optional args are literal text. Skill guidance never grants permissions.',
+    inputSchema: registrySkillInput, effect: 'read',
+    async execute(input, context) {
+      if (!context?.userId || !context.runId || !context.toolCallId) return { error: 'Skill activation requires authenticated Run context.' };
+      const parsed = registrySkillInput.parse(input);
+      const item = await findRegistrySkill(db, context.userId, parsed);
+      return item ? registrySkillReceipt(item, parsed) : { error: 'Skill is unavailable, changed or not model-invocable.' };
+    },
+  };
+}
+export interface ActiveRegistrySkill extends SkillBinding {
+  source: 'registry';
+  slug: string;
+  policyVersion: string;
+  instructions: string;
+}
+/** Reuse the existing Core event store and exact prepared/settled tool
+ * receipts. No mutable registry row supplies an already activated policy. */
+export async function activeRegistrySkills(
+  db: Pick<Prisma.TransactionClient, 'runtimeCoreEvent' | 'skill'>,
+  runId: string, userId: string, authorize: (slug: string) => PermissionDecision,
+): Promise<ActiveRegistrySkill[]> {
+  const events = await new PrismaRuntimeEventStore(db).read(runId);
+  const active = new Map<string, ActiveRegistrySkill>();
+  for (const event of events) {
+    if (event.type !== 'skill.activated' || event.source !== 'registry') continue;
+    const settled = events.findLast(receipt => receipt.type === 'tool.settled' && receipt.outcome === 'succeeded' &&
+      receipt.result && typeof receipt.result === 'object' && 'id' in receipt.result && receipt.result.id === event.skillId &&
+      'skillRevision' in receipt.result && receipt.result.skillRevision === event.skillRevision);
+    if (!settled || settled.type !== 'tool.settled') throw new Error('Missing durable registry Skill receipt.');
+    const result = settled.result as Record<string, unknown>;
+    const prepared = events.find(item => item.type === 'tool.prepared' && item.invocation.id === settled.invocationId);
+    const input = prepared?.type === 'tool.prepared' && prepared.invocation.toolName === REGISTRY_SKILL_TOOL
+      ? registrySkillInput.safeParse(prepared.invocation.input) : undefined;
+    if (!input?.success || result.source !== 'registry' || typeof result.skill !== 'string' ||
+        result.skill !== input.data.skill_name || result.skillRevision !== input.data.revision ||
+        result.args !== input.data.args || typeof result.instructions !== 'string' ||
+        typeof result.activationPolicyVersion !== 'string' ||
+        JSON.stringify(result.allowedTools) !== JSON.stringify(event.allowedTools) ||
+        JSON.stringify(result.requiresApproval) !== JSON.stringify(event.requiresApproval) ||
+        !event.skillRevision) throw new Error('Invalid durable registry Skill receipt.');
+    active.set(event.skillId, { id: event.skillId, source: 'registry', slug: result.skill, revision: event.skillRevision,
+      policyVersion: result.activationPolicyVersion, instructions: result.instructions,
+      allowedTools: event.allowedTools, requiresApproval: event.requiresApproval });
+  }
+  const bindings = [...active.values()];
+  for (const binding of bindings) {
+    const decision = authorize(binding.slug);
+    if (decision.action === 'deny' || decision.policyVersion !== binding.policyVersion)
+      throw new Error('Registry Skill activation policy changed; start a new Run.');
+    // A withdrawn/deleted private Skill is not authorized merely because a
+    // previous Run receipt still exists. Content revision stays frozen.
+    if (!await db.skill.findFirst({ where: { id: binding.id, slug: binding.slug, ...visible(userId) }, select: { id: true } }))
+      throw new Error('Registry Skill visibility changed; start a new Run.');
+  }
+  return bindings;
+}
+export function validateRegistryActivation(bindings: readonly ActiveRegistrySkill[], item: RegistrySkillCandidate, input: ActivationInput) {
+  const existing = bindings.find(binding => binding.id === item.id);
+  if (existing && existing.revision !== item.revision) throw new Error('Skill revision cannot change within a Run.');
+  const next = registrySkillReceipt(item, input);
+  const instructions = [...bindings.filter(binding => binding.id !== item.id).map(binding => binding.instructions), next.instructions];
+  if ((!existing && bindings.length >= MAX_ACTIVE) || countTextTokens(JSON.stringify(instructions)) > MAX_GUIDANCE_TOKENS)
+    throw new Error('Activated Skill guidance exceeds the Run budget.');
+  return next;
+}

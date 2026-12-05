@@ -115,7 +115,7 @@ interface RegistrySkillBinding extends SkillBinding {
   source: 'registry';
   slug: string;
 }
-function registryRevision(id: string, slug: string, content: string, allowed?: readonly string[], approval?: readonly string[]): string {
+export function registryRevision(id: string, slug: string, content: string, allowed?: readonly string[], approval?: readonly string[]): string {
   return skillRevisionDigest(['ocean-registry-skill-v1', id, slug, content, allowed ?? null, approval ?? null]);
 }
 
