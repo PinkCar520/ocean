@@ -531,7 +531,14 @@ def run():
                 send(b'\x1b[B')
                 wait(lambda s: re.search(r'❯\s+Delete', s), 'delete focused')
                 send(b'\r')
-                wait(lambda s: 'Add a new rule' in s and 'Bash(echo fixture-permission)' not in s, 'rule removed')
+                # Saving and the final rule list may arrive in one read.
+                # Require the actual refreshed list, with its footer, and
+                # assert the deleted rule is absent from that current frame.
+                def rule_removed(s):
+                    frame = s.rsplit('Permissions:', 1)[-1]
+                    return ('Add a new rule' in frame and '↑↓ navigate' in frame
+                            and 'Bash(echo fixture-permission)' not in frame)
+                wait(rule_removed, 'rule removed')
                 assert 'Bash(echo fixture-permission)' not in json.loads(local_settings.read_text())['ask']
                 close_panel('permission manager closed')
                 check('/mode plan', 'Permission mode: plan')

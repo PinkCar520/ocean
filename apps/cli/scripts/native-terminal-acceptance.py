@@ -22,6 +22,13 @@ CSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
 def plain(data):
     return CSI.sub(b'', data).decode('utf-8', errors='replace')
 
+def composer_equals(data, expected, removed):
+    # A read may contain several complete Ink repaint frames. Assert the
+    # exact current composer row, never an earlier cursor-only frame.
+    frame = plain(data).rsplit('Ocean Code', 1)[-1]
+    rows = re.findall(r'(?m)^❯[ \t]+([^\r\n]*)\r?\n─+(?:\r?\n|$)', frame)
+    return bool(rows) and rows[-1].rstrip() == expected and removed not in rows[-1]
+
 def run(theme, columns):
     pid, fd = pty.fork()
     if pid == 0:
@@ -71,7 +78,7 @@ def run(theme, columns):
         send('你好世界'.encode())
         wait(lambda b: '你好世界' in plain(b), 'committed Chinese input')
         send(b'\x7f')
-        wait(lambda b: '你好世' in plain(b) and '你好世界' not in plain(b), 'Chinese backspace')
+        wait(lambda b: composer_equals(b, '你好世', '你好世界'), 'Chinese backspace')
         send(b'\r')
         wait(lambda b: 'Accepted: 你好世' in plain(b), 'Chinese submit')
         send('中👨‍👩‍👧‍👦é'.encode())
@@ -79,11 +86,11 @@ def run(theme, columns):
         send(b'\x1b[D')
         time.sleep(0.12)
         send(b'\x7f')
-        wait(lambda b: '中é' in plain(b) and '👨‍👩‍👧‍👦' not in plain(b), 'whole Emoji deletion')
+        wait(lambda b: composer_equals(b, '中é', '👨‍👩‍👧‍👦'), 'whole Emoji deletion')
         send(b'X')
         wait(lambda b: '中Xé' in plain(b), 'insertion at grapheme boundary')
         send(b'\x04')
-        wait(lambda b: '中X' in plain(b) and 'é' not in plain(b), 'forward deletion')
+        wait(lambda b: composer_equals(b, '中X', 'é'), 'forward deletion')
         send(b'\r')
         wait(lambda b: 'Accepted: 中X' in plain(b), 'Unicode edit submit')
         send(b'/')
