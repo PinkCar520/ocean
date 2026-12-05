@@ -61,6 +61,28 @@ it('loads user/project markdown definitions with project precedence and bounded 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+it('loads reference YAML agent tool arrays and enforces disallowedTools before child model invocation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-agent-yaml-'));
+  try {
+    const workspace = join(root, 'project');
+    const home = join(root, 'home');
+    const dir = join(workspace, '.ocean', 'agents');
+    await mkdir(dir, { recursive: true }); await mkdir(home);
+    await writeFile(join(dir, 'review.md'), ['---', 'name: review', 'description: |', '  Review source', '  and tests', 'tools: [Read, Grep, Bash]', 'disallowedTools: [Grep]', 'maxTurns: 2', '---', 'Review'].join('\n'));
+    await writeFile(join(dir, 'empty.md'), ['---', 'name: empty', 'description: Empty', 'tools: []', '---', 'No tools'].join('\n'));
+    await writeFile(join(dir, 'invalid.md'), ['---', 'name: invalid', 'description: Invalid', 'disallowedTools: { Read: true }', '---', 'Invalid'].join('\n'));
+    const definitions = loadSubagents(workspace, home);
+    expect(definitions.map(item => item.name).sort()).toEqual(['empty', 'review']);
+    expect(definitions.find(item => item.name === 'review')).toMatchObject({ description: 'Review source\nand tests', tools: ['file_read', 'grep', 'Bash'], disallowedTools: ['grep'] });
+    const run = vi.fn().mockResolvedValue({ text: 'done' });
+    const tool = createDelegationTool(definitions, { model: {}, tools: { file_read: {}, grep: {}, bash: {}, delegate_task: {} }, systemPrompt: 'parent', run });
+    await tool.execute({ agent: 'review', task: 'review' }, { toolCallId: 'review' });
+    expect(Object.keys(run.mock.calls[0][1].tools)).toEqual(['file_read']);
+    await tool.execute({ agent: 'empty', task: 'review' }, { toolCallId: 'empty' });
+    expect(run.mock.calls[1][1].tools).toEqual({});
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 it('bounds total child invocations and concurrent execution', async () => {
   let finish!: (value: any) => void;
   const run = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; })).mockResolvedValue({ text: 'done' });

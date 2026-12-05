@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { pluginContributions } from '../plugins/registry.js';
 import type { SessionStore, StoredSession } from '../utils/session-store.js';
 import { z } from 'zod';
+import * as yaml from 'js-yaml';
 import { readdirSync, readFileSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -12,8 +13,29 @@ export interface SubagentDefinition {
   name: string; description: string; prompt: string; tools: string[]; maxSteps: number;
   memory?: AgentMemoryScope;
   source?: AgentDefinitionSource;
+  disallowedTools?: string[];
 }
 const READ_ONLY = new Set(['file_read', 'grep', 'glob']);
+const REFERENCE_TOOL_NAMES: Readonly<Record<string, string>> = { Read: 'file_read', Grep: 'grep', Glob: 'glob' };
+const agentFrontmatter = z.object({
+  name: z.string().regex(/^[\\w-]{1,64}$/),
+  description: z.string().trim().min(1),
+  tools: z.union([z.string(), z.array(z.string())]).optional(),
+  disallowedTools: z.union([z.string(), z.array(z.string())]).optional(),
+  maxTurns: z.union([z.number(), z.string()]).optional(),
+  memory: z.unknown().optional(),
+}).passthrough();
+
+/** Reference markdownConfigLoader tool-list semantics, adapted to the existing
+ * bounded, read-only child tool pool. Omitted tools never expands Host access. */
+function agentTools(value: string | string[] | undefined, fallback: string[]): string[] {
+  if (value === undefined) return fallback;
+  const entries = typeof value === 'string' ? value.split(/[,\\s]+/) : value;
+  const names = entries.map(entry => entry.trim()).filter(Boolean);
+  if (names.length > 128 || names.some(name => name !== '*' && !/^[a-zA-Z0-9_-]{1,128}$/.test(name)))
+    throw new Error('Unsupported agent tool list');
+  return [...new Set(names.map(name => Object.hasOwn(REFERENCE_TOOL_NAMES, name) ? REFERENCE_TOOL_NAMES[name] : name))];
+}
 
 export function loadSubagents(workspace: string, home = homedir()): SubagentDefinition[] {
   const definitions = new Map<string, SubagentDefinition>();
@@ -32,12 +54,17 @@ export function loadSubagents(workspace: string, home = homedir()): SubagentDefi
       if (lstatSync(file).size > 64 * 1024) continue;
       const match = readFileSync(file, 'utf8').replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
       if (!match) continue;
-      const fields = Object.fromEntries(match[1].split('\n').map((line) => line.match(/^([\w-]+):\s*(.*?)\s*$/)).filter(Boolean).map((line) => [line![1], line![2].replace(/^["']|["']$/g, '')]));
-      if (!/^[\w-]{1,64}$/.test(fields.name ?? '') || !fields.description) continue;
-      const maxSteps = Number(fields.maxTurns ?? 8);
-      if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || maxSteps > 16) continue;
-      const memory = isAgentMemoryScope(fields.memory) && agentMemoryScopeAllowed(fields.memory, source) ? fields.memory : undefined;
-      definitions.set(fields.name, { name: fields.name, description: fields.description, prompt: match[2], tools: (fields.tools ?? 'file_read,grep,glob').split(/[, ]+/).filter(Boolean), maxSteps, source, ...(memory ? { memory } : {}) });
+      try {
+        const parsed = agentFrontmatter.safeParse(yaml.load(match[1], { schema: yaml.JSON_SCHEMA }));
+        if (!parsed.success) continue;
+        const fields = parsed.data;
+        const maxSteps = Number(fields.maxTurns ?? 8);
+        if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || maxSteps > 16) continue;
+        const memory = isAgentMemoryScope(fields.memory) && agentMemoryScopeAllowed(fields.memory, source) ? fields.memory : undefined;
+        const tools = agentTools(fields.tools, [...READ_ONLY]);
+        const disallowedTools = agentTools(fields.disallowedTools, []);
+        definitions.set(fields.name, { name: fields.name, description: fields.description.replace(/\\n/g, '\n'), prompt: match[2], tools, disallowedTools, maxSteps, source, ...(memory ? { memory } : {}) });
+      } catch { /* Malformed or unsupported definitions cannot contribute executable agents. */ }
     }
   }
   return [...definitions.values()];
@@ -122,7 +149,9 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
               void persistTask().catch(() => undefined);
             }, 5_000);
           }
-          const tools = Object.fromEntries(Object.entries(parent.tools).filter(([name]) => READ_ONLY.has(name) && definition.tools.includes(name)));
+          const tools = Object.fromEntries(Object.entries(parent.tools).filter(([name]) => READ_ONLY.has(name) &&
+            (definition.tools.includes('*') || definition.tools.includes(name)) &&
+            !definition.disallowedTools?.includes('*') && !definition.disallowedTools?.includes(name)));
           // Opt-in memory follows the discovered definition and the parent's
           // live file-read policy. A child remains read-only; memory never
           // adds a file-write, shell, or nested delegation tool.
