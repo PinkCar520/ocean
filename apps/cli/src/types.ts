@@ -22,6 +22,7 @@ export interface ToolContext {
   commandAdditionalDirectories?: readonly string[];
   getAdditionalWorkingRoots?: () => readonly string[];
   verifyCheckpointPolicy?: () => void;
+  getSandboxPolicy?: (cwd: string) => import('./utils/sandbox/sandboxAdapter.js').SandboxPolicy;
   evaluateCheckpointPath?: (tool: 'file_read' | 'file_write', target: string) => import('@ocean/core/permission-policy').PermissionAction;
   permissionMode?: import('@ocean/core/permission-policy').PermissionMode;
   getPermissionMode?: () => import('@ocean/core/permission-policy').PermissionMode | undefined;

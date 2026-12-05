@@ -438,7 +438,7 @@ export async function toAgentToolSet(
             if (permissionPolicy.getPolicyVersion() !== policyVersion) throw new Error('Permission policy changed during file operation.');
           };
           const evaluateCheckpointPath = (tool: 'file_read' | 'file_write', target: string) => permissionPolicy.evaluate(tool, { path: target });
-          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, signal: options?.abortSignal, toolCallId: options?.toolCallId });
+          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, getSandboxPolicy: cwd => permissionPolicy.getSandboxPolicy(cwd), signal: options?.abortSignal, toolCallId: options?.toolCallId });
         },
       }];
     }),

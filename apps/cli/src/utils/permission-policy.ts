@@ -22,6 +22,7 @@ import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
 import { checkPathSafetyForAutoEdit } from '@ocean/core';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
+import { convertToSandboxRuntimeConfig, type SandboxPolicy } from './sandbox/sandboxAdapter.js';
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory } from './permissions/sessionContext.js';
 
 const DEFAULT_SETTINGS: PermissionSettings = { mode: 'default' };
@@ -41,6 +42,9 @@ interface ResolvedPolicy {
   sessionKey?: string;
   additionalWorkingDirectories?: ReadonlyMap<string, unknown>;
   policyVersion: string;
+  sandboxEnabled?: boolean;
+  sandboxUnsupported?: boolean;
+  sandboxProtectedSettings?: string[];
 }
 
 /** Loads the same workspace policy format used by Gateway for local CLI tools. */
@@ -105,6 +109,18 @@ export class PermissionPolicy {
     try { target = projectMemoryFilePath(workspace, this.homePath); }
     catch { return { action: 'deny', reason: 'Cannot resolve project memory resource.', policyVersion: policy.policyVersion, source: 'invalid' }; }
     return this.internalPathRestriction(target, args.action !== 'list');
+  }
+
+  getSandboxPolicy(cwd: string): SandboxPolicy {
+    const resolved = this.load(true);
+    if (resolved.invalid) throw new Error('Invalid permission settings; shell execution denied.');
+    const enabled = resolved.sandboxEnabled === true || process.env.OCEAN_SANDBOX_ENABLED === '1';
+    if (!enabled) return { enabled: false };
+    if (resolved.sandboxUnsupported) throw new Error('Unsupported sandbox settings; refusing unsandboxed execution.');
+    return { enabled: true, config: convertToSandboxRuntimeConfig(
+      fs.realpathSync(this.workspacePath), fs.realpathSync(cwd), fs.realpathSync(this.homePath),
+      [...(resolved.additionalWorkingDirectories?.keys() ?? [])], resolved.rules, resolved.sandboxProtectedSettings ?? [],
+    ) };
   }
 
   /** Evaluate explicit backing-file restrictions without default file asks. */
@@ -402,6 +418,9 @@ export class PermissionPolicy {
       sessionMode,
       sessionKey,
       additionalWorkingDirectories: invalid ? new Map() : additionalWorkingDirectories,
+      sandboxEnabled: layers.some(layer => layer.settings.sandbox?.enabled === true),
+      sandboxUnsupported: layers.some(layer => Object.keys(layer.settings.sandbox ?? {}).some(key => key !== 'enabled')),
+      sandboxProtectedSettings: [...paths, ...managedPaths].map(item => item.file),
       policyVersion: invalid ? 'invalid' : this.computePolicyVersion([...paths, ...managedPaths], sessionMode, JSON.stringify([managed.allowManagedPermissionRulesOnly ? {} : session.settings, [...additionalWorkingDirectories.keys()].sort()])),
     };
     return this.cached;

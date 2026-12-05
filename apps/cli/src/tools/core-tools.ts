@@ -9,6 +9,8 @@ import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 import { glob as globFn } from 'glob';
 import { SecurityEngine } from '../utils/security.js';
+import { PermissionPolicy } from '../utils/permission-policy.js';
+import { wrapWithSandbox } from '../utils/sandbox/sandboxAdapter.js';
 import { readLargeTextRange } from '../utils/read-large-text.js';
 import { imageMediaType } from '../utils/image-formats.js';
 import { readNotebook } from '../utils/read-notebook.js';
@@ -54,12 +56,14 @@ export function createBashTool() {
       try {
         ctx.verifyCheckpointPolicy?.();
         if (await new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots).resolveWorkspacePath(input.cwd || '.') !== workDir) throw new Error('Shell working directory changed.');
-        const { stdout, stderr } = await execAsync(input.command, {
-          cwd: workDir,
-          timeout: input.timeout_ms ?? 120000, // 2 min timeout
-          maxBuffer: 1024 * 1024 * 5, // 5MB
-          signal: ctx.signal,
-        });
+        const sandbox = ctx.getSandboxPolicy?.(workDir) ?? new PermissionPolicy(ctx.cwd, undefined, {
+          settings: ctx.commandPermissionSettings, sources: ctx.permissionSources, additionalDirectories: ctx.commandAdditionalDirectories,
+          sessionId: ctx.getSessionId ?? ctx.sessionId, mode: ctx.getPermissionMode ?? ctx.permissionMode,
+        }).getSandboxPolicy(workDir);
+        const options = { cwd: workDir, timeout: input.timeout_ms ?? 120000, maxBuffer: 1024 * 1024 * 5, signal: ctx.signal };
+        const { stdout, stderr } = sandbox.enabled
+          ? await wrapWithSandbox(input.command, sandbox, options, ctx.verifyCheckpointPolicy)
+          : await execAsync(input.command, options);
         
         const output = stderr ? `${stdout}\n[stderr]\n${stderr}` : stdout;
         

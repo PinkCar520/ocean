@@ -29,6 +29,7 @@ export interface PermissionSettings {
     servers?: Record<string, { enabled?: boolean; permissions?: PermissionAction }>;
   };
   maxMcpOutputTokens?: number;
+  sandbox?: { enabled?: boolean; [key: string]: unknown };
 }
 
 export interface PermissionRuleOrigin {
@@ -62,7 +63,10 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
     && (permissions.defaultMode === undefined || validModes.includes(permissions.defaultMode))
     && validPatterns(permissions.allow) && validPatterns(permissions.ask) && validPatterns(permissions.deny)
     && (permissions.additionalDirectories === undefined || (Array.isArray(permissions.additionalDirectories) && permissions.additionalDirectories.length <= 128 && permissions.additionalDirectories.every((directory: unknown) => typeof directory === 'string' && directory.trim().length > 0 && directory.length <= 4096 && !directory.includes('\0')))));
-  return validPermissions
+  const sandbox = settings.sandbox;
+  const validSandbox = sandbox === undefined || (!!sandbox && typeof sandbox === 'object' && !Array.isArray(sandbox)
+    && (sandbox.enabled === undefined || typeof sandbox.enabled === 'boolean'));
+  return validPermissions && validSandbox
     && (settings.allowManagedPermissionRulesOnly === undefined || typeof settings.allowManagedPermissionRulesOnly === 'boolean')
     && (settings.mode === undefined || validModes.includes(settings.mode))
     && validPatterns(settings.allow) && validPatterns(settings.deny) && validPatterns(settings.ask)

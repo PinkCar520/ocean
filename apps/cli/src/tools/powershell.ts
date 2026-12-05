@@ -3,6 +3,8 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { ToolContext, ToolResult } from '../types.js';
 import { SecurityEngine } from '../utils/security.js';
+import { PermissionPolicy } from '../utils/permission-policy.js';
+import { shellQuote, wrapWithSandbox } from '../utils/sandbox/sandboxAdapter.js';
 import { collectPowerShellGuardDecisions, collectPowerShellFallbackDecisions, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, reducePowerShellDecisions, parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, checkPowerShellPathEvidence, type PowerShellReadOnlySegment } from '@ocean/core';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
@@ -134,13 +136,14 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
       try {
         context.verifyCheckpointPolicy?.();
         if (await new SecurityEngine(context.cwd, context.getAdditionalWorkingRoots?.() ?? context.additionalWorkingRoots).resolveWorkspacePath(input.cwd || '.') !== cwd) throw new Error('PowerShell working directory changed.');
-        const result = await execFileAsync(executable, args, {
-          cwd,
-          timeout: input.timeout_ms ?? DEFAULT_TIMEOUT_MS,
-          maxBuffer: MAX_OUTPUT_BYTES,
-          windowsHide: true,
-          signal: context.signal,
-        });
+        const sandbox = context.getSandboxPolicy?.(cwd) ?? new PermissionPolicy(context.cwd, undefined, {
+          settings: context.commandPermissionSettings, sources: context.permissionSources, additionalDirectories: context.commandAdditionalDirectories,
+          sessionId: context.getSessionId ?? context.sessionId, mode: context.getPermissionMode ?? context.permissionMode,
+        }).getSandboxPolicy(cwd);
+        const executionOptions = { cwd, timeout: input.timeout_ms ?? DEFAULT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, signal: context.signal };
+        const result = sandbox.enabled
+          ? await wrapWithSandbox([executable, ...args].map(shellQuote).join(' '), sandbox, executionOptions, context.verifyCheckpointPolicy)
+          : await execFileAsync(executable, args, { ...executionOptions, windowsHide: true });
         return {
           data: { stdout: result.stdout, stderr: result.stderr, exitCode: 0 },
           audit,
