@@ -4,9 +4,19 @@ import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescr
 import { countInlineModelTurns, hasModelTurnBudget, type RuntimeEventStore, type RuntimeHost, type RuntimeSnapshot, type ToolInvocation } from './runtime-contract.js';
 import { createHash } from 'node:crypto';
 
+/** Opaque provider content kept separately from executable tool decisions.
+ * Preserve Anthropic signed/redacted blocks verbatim, including block order. */
+type AnthropicContinuationBlock =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; text: string; signature: string }
+  | { type: 'redacted_thinking'; data: string };
+type ProviderContinuation = {
+  deepseekReasoning?: string;
+  anthropicContent?: readonly AnthropicContinuationBlock[];
+};
 export type AgentModelDecision =
-  | { kind: 'complete'; text: string; deepseekReasoning?: string }
-  | { kind: 'tools'; calls: readonly { id: string; name: string; input: unknown }[]; text?: string; deepseekReasoning?: string };
+  | ({ kind: 'complete'; text: string } & ProviderContinuation)
+  | ({ kind: 'tools'; calls: readonly { id: string; name: string; input: unknown }[]; text?: string } & ProviderContinuation);
 /** A model-facing restriction derived from durable Runtime state, never authorization. */
 export interface AgentModelRequestPolicy {
   skillToolScopes: readonly (readonly string[] | null)[];
@@ -92,6 +102,17 @@ export function validateAgentModelDecision(decision: AgentModelDecision): AgentM
     throw new Error('Model returned an invalid decision kind');
   if (decision.deepseekReasoning !== undefined && typeof decision.deepseekReasoning !== 'string')
     throw new Error('Invalid provider reasoning continuation');
+  if (decision.anthropicContent !== undefined) {
+    const blocks = decision.anthropicContent;
+    const validString = (value: unknown) => typeof value === 'string' && value.length > 0;
+    if (decision.deepseekReasoning !== undefined || !Array.isArray(blocks) || !blocks.length ||
+        blocks.length > 4096 || blocks.some(block => !block || (block.type === 'text' ? typeof block.text !== 'string'
+          : block.type === 'thinking' ? typeof block.text !== 'string' || !validString(block.signature)
+          : block.type === 'redacted_thinking' ? !validString(block.data) : true)) ||
+        JSON.stringify(blocks).length > 8 * 1024 * 1024 ||
+        blocks.filter(block => block.type === 'text').map(block => block.text).join('') !== (decision.text ?? ''))
+      throw new Error('Invalid Anthropic provider continuation');
+  }
   if (decision.kind === 'complete') {
     if (typeof decision.text !== 'string') throw new Error('Model returned invalid completion text');
     return decision;
@@ -826,6 +847,7 @@ export class AgentExecutionEngine<Message> {
             kind: 'tools', calls: [call],
             text: callIndex === 0 ? decision.text : undefined,
             ...(callIndex === 0 && decision.deepseekReasoning !== undefined ? { deepseekReasoning: decision.deepseekReasoning } : {}),
+            ...(callIndex === 0 && decision.anthropicContent !== undefined ? { anthropicContent: decision.anthropicContent } : {}),
           };
           const next = ports.toMessages?.(toolDecision, result) ?? [ports.toMessage(toolDecision, result)];
           await ports.transcript.append(sessionId, messages.length, next);

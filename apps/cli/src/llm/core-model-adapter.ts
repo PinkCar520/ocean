@@ -1,5 +1,5 @@
 import { generateText, type ModelMessage } from 'ai';
-import { isNativeDeepSeek, providerMessages } from './provider-continuation.js';
+import { isNativeDeepSeek, providerMessages, anthropicContinuation } from './provider-continuation.js';
 import { assertModelResponseComplete, skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
 
 /** AI SDK adapter for the portable Agent Core. The model never executes tools.
@@ -32,7 +32,8 @@ export function createAiSdkModelPort(options: {
         abortSignal: signal,
       });
       assertModelResponseComplete(result.finishReason, result.toolCalls.length);
-      const continuation = isNativeDeepSeek(options.model) && result.reasoningText ? { deepseekReasoning: result.reasoningText } : {};
+      const continuation = { ...anthropicContinuation(options.model, result.content),
+        ...(isNativeDeepSeek(options.model) && result.reasoningText ? { deepseekReasoning: result.reasoningText } : {}) };
       if (result.toolCalls.length) {
         return {
           kind: 'tools',

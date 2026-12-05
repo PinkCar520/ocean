@@ -48,3 +48,16 @@ describe('AI SDK portable Agent Core adapter', () => {
   expect(execute).not.toHaveBeenCalled();
  });
 });
+
+
+it('keeps native Anthropic signed and redacted blocks in generateText content', async () => {
+  generate.mockResolvedValueOnce({ finishReason: 'stop', text: 'answer', toolCalls: [], content: [
+    { type: 'reasoning', text: 'opaque', providerMetadata: { anthropic: { signature: 'sig' } } },
+    { type: 'reasoning', text: '', providerMetadata: { anthropic: { redactedData: 'cipher' } } },
+    { type: 'text', text: 'answer' },
+  ] });
+  const port = createAiSdkModelPort({ model: { provider: 'anthropic.messages' } as any, systemPrompt: '', tools: {} });
+  expect(await port.next([])).toEqual({ kind: 'complete', text: 'answer', anthropicContent: [
+    { type: 'thinking', text: 'opaque', signature: 'sig' }, { type: 'redacted_thinking', data: 'cipher' }, { type: 'text', text: 'answer' },
+  ] });
+});

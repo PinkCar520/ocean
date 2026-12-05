@@ -104,3 +104,30 @@ it.each([
   const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: '', tools: {} });
   await expect(port.next([])).rejects.toThrow(/content (delta|block)|unfinished content block/);
 });
+
+
+it('retains signed and redacted Anthropic reasoning from stream metadata without publishing it to UI', async () => {
+  stream.mockReturnValueOnce({ fullStream: chunks(
+    { type: 'reasoning-start', id: 'r' }, { type: 'reasoning-delta', id: 'r', text: 'opaque' },
+    { type: 'reasoning-delta', id: 'r', text: '', providerMetadata: { anthropic: { signature: 'signature-fixture' } } },
+    { type: 'reasoning-end', id: 'r' },
+    { type: 'reasoning-start', id: 'x', providerMetadata: { anthropic: { redactedData: 'cipher-fixture' } } },
+    { type: 'reasoning-end', id: 'x' },
+    { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', text: 'answer' }, { type: 'text-end', id: 't' }),
+    toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop') });
+  const events: ContentStreamEvent[] = [];
+  const port = createAiSdkStreamingModelPort({ model: { provider: 'anthropic.messages' } as any, systemPrompt: '', tools: {}, onStreamEvent: event => events.push(event) });
+  expect(await port.next([])).toEqual({ kind: 'complete', text: 'answer', anthropicContent: [
+    { type: 'thinking', text: 'opaque', signature: 'signature-fixture' },
+    { type: 'redacted_thinking', data: 'cipher-fixture' },
+    { type: 'text', text: 'answer' },
+  ] });
+  expect(JSON.stringify(events)).not.toMatch(/opaque|signature-fixture|cipher-fixture/);
+});
+
+it('refuses an incomplete Anthropic thinking signature before any tool dispatch', async () => {
+  stream.mockReturnValueOnce({ fullStream: chunks({ type: 'reasoning-start', id: 'r' }, { type: 'reasoning-delta', id: 'r', text: 'opaque' }, { type: 'reasoning-end', id: 'r' }),
+    toolCalls: Promise.resolve([{ toolCallId: 'call', toolName: 'echo', input: {} }]), finishReason: Promise.resolve('tool-calls') });
+  const port = createAiSdkStreamingModelPort({ model: { provider: 'anthropic.messages' } as any, systemPrompt: '', tools: {} });
+  await expect(port.next([])).rejects.toThrow('missing valid continuation metadata');
+});

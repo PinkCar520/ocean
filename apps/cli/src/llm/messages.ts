@@ -7,6 +7,16 @@ import type { AgentModelDecision } from '@ocean/core';
 export function assistantMessageFromDecision(decision: AgentModelDecision): ModelMessage {
   const reasoning = decision.deepseekReasoning === undefined ? [] :
     [{ type: 'reasoning' as const, text: decision.deepseekReasoning }];
+  if (decision.anthropicContent) {
+    const content: Exclude<Extract<ModelMessage, { role: 'assistant' }>['content'], string> = decision.anthropicContent.map<Exclude<Extract<ModelMessage, { role: 'assistant' }>['content'], string>[number]>(block => {
+      if (block.type === 'text') return { type: 'text', text: block.text };
+      if (block.type === 'thinking') return { type: 'reasoning', text: block.text, providerOptions: { anthropic: { signature: block.signature } } };
+      return { type: 'reasoning', text: '', providerOptions: { anthropic: { redactedData: block.data } } };
+    });
+    if (decision.kind === 'complete' && !content.some(part => part.type === 'text')) content.push({ type: 'text', text: decision.text });
+    if (decision.kind === 'tools') content.push(...decision.calls.map(call => ({ type: 'tool-call' as const, toolCallId: call.id, toolName: call.name, input: call.input })));
+    return { role: 'assistant', content };
+  }
   if (decision.kind === 'complete') return {
     role: 'assistant',
     content: reasoning.length ? [...reasoning, { type: 'text', text: decision.text }] : decision.text,

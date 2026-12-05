@@ -1,5 +1,5 @@
 import { streamText, type ModelMessage } from 'ai';
-import { isNativeDeepSeek, providerMessages, modelStreamError } from './provider-continuation.js';
+import { isNativeDeepSeek, isNativeAnthropic, anthropicMetadata, anthropicContinuation, providerMessages, modelStreamError } from './provider-continuation.js';
 import { observeContentStream, type ContentStreamEvent, type ContentBlockKind } from './contentStream.js';
 import { assertModelResponseComplete, skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
 
@@ -17,7 +17,13 @@ export function createAiSdkStreamingModelPort(options: {
   }));
   return {
     async next(messages, signal, policy): Promise<AgentModelDecision> {
-      const blocks = new Map<string, { kind: ContentBlockKind; text: string; ended: boolean }>();
+      const blocks = new Map<string, { kind: ContentBlockKind; text: string; ended: boolean; metadata?: { signature?: string; redactedData?: string } }>();
+      const anthropic = isNativeAnthropic(options.model);
+      const rememberMetadata = (id: string, metadata: unknown) => {
+        if (!anthropic) return;
+        const block = blocks.get('thinking:' + id);
+        if (block) block.metadata = { ...block.metadata, ...anthropicMetadata(metadata) };
+      };
       const emit = (event: ContentStreamEvent) => observeContentStream(options.onStreamEvent, event);
       const key = (kind: ContentBlockKind, id: string) => kind + ':' + id;
       const start = (kind: ContentBlockKind, id: string, toolName?: string) => {
@@ -70,9 +76,9 @@ export function createAiSdkStreamingModelPort(options: {
             case 'text-start': start('text', part.id); break;
             case 'text-delta': delta('text', part.id, part.text); break;
             case 'text-end': stop('text', part.id); break;
-            case 'reasoning-start': start('thinking', part.id); break;
-            case 'reasoning-delta': delta('thinking', part.id, part.text); break;
-            case 'reasoning-end': stop('thinking', part.id); break;
+            case 'reasoning-start': start('thinking', part.id); rememberMetadata(part.id, part.providerMetadata); break;
+            case 'reasoning-delta': delta('thinking', part.id, part.text); rememberMetadata(part.id, part.providerMetadata); break;
+            case 'reasoning-end': rememberMetadata(part.id, part.providerMetadata); stop('thinking', part.id); break;
             case 'tool-input-start': start('tool-input', part.id, part.toolName); break;
             case 'tool-input-delta': delta('tool-input', part.id, part.delta); break;
             case 'tool-input-end': stop('tool-input', part.id); break;
@@ -94,7 +100,13 @@ export function createAiSdkStreamingModelPort(options: {
       const text = [...blocks.values()].filter(block => block.kind === 'text').map(block => block.text).join('');
       const reasoning = [...blocks.values()].filter(block => block.kind === 'thinking').map(block => block.text).join('');
       emit({ type: 'request-end' });
-      const continuation = deepseek && reasoning ? { deepseekReasoning: reasoning } : {};
+      const continuation = {
+        ...(deepseek && reasoning ? { deepseekReasoning: reasoning } : {}),
+        ...anthropicContinuation(options.model, [...blocks.values()].filter(block => block.kind !== 'tool-input').map(block => ({
+          type: block.kind === 'thinking' ? 'reasoning' : 'text', text: block.text,
+          providerMetadata: { anthropic: block.metadata },
+        }))),
+      };
       if (calls.length) {
         return {
           kind: 'tools',
