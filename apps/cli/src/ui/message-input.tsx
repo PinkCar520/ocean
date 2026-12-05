@@ -115,8 +115,27 @@ export function MessageInput({
     const previous = referenceFilesRef.current;
     if (previous.length === files.length && previous.every((file,i)=>file===files[i])) return;
     referenceFilesRef.current = files;
-    fileSuggestionIndex.current = new FileSuggestionIndex(files);
+    if (!files.length) {
+      fileSuggestionIndex.current = new FileSuggestionIndex([]);
+      renderReferenceFiles(files);
+      return;
+    }
+    const {index,queryable,done}=FileSuggestionIndex.progressive(files);
+    fileSuggestionIndex.current=index;
     renderReferenceFiles(files);
+    const publish=()=> {
+      if (fileSuggestionIndex.current===index) renderReferenceFiles([...files]);
+    };
+    // The source index can be queried as soon as its first chunk is ready.
+    // Each stage publishes only if it is still the currently owned index.
+    void queryable.then(publish).catch(()=>{});
+    void done.then(publish).catch(()=>{
+      if (fileSuggestionIndex.current===index) {
+        fileSuggestionIndex.current=new FileSuggestionIndex([]);
+        referenceFilesRef.current=[];
+        renderReferenceFiles([]);
+      }
+    });
   };
   const extraReferencesRef = useRef<ReferenceExtra[]>([]);
   const [extraReferences, renderExtraReferences] = useState<ReferenceExtra[]>([]);
