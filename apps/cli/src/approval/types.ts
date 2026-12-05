@@ -27,6 +27,8 @@ export interface ApprovalRequest {
   workspace: string;
   /** Policy fingerprint captured when the request was created. */
   policyVersion: string;
+  /** Host-computed permission suggestions; applying them requires a separate consent path. */
+  permissionSuggestions?: readonly import('@ocean/core').FilesystemPermissionSuggestion[];
   /** Scoped approval must not create or reuse a generic Session grant. */
   skillApprovalContext?: string;
   commandGrantEligible?: boolean;
