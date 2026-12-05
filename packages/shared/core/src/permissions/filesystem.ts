@@ -321,32 +321,89 @@ export function pathInAllowedWorkingPath(pathsToCheck: readonly string[], workin
     workingPaths.some(workingPath => pathInWorkingPath(pathToCheck, workingPath)));
 }
 
-// Existing Ocean per-rule ignore matcher, moved rather than duplicated.
-// Origin semantics remain unchanged for existing permission settings.
-export function matchesFileRule(pattern: string, candidate: string, origin?: PermissionRuleOrigin): boolean {
+/** Resolve the reference permission grammar against trusted Host roots.
+ * Unanchored rules are relative to the workspace; rooted rules retain their
+ * settings origin. On Windows an explicit POSIX-style drive is checked.
+ */
+export function patternWithRoot(pattern: string, origin: PermissionRuleOrigin | undefined, target: string): { relativePattern: string; root: string | null } {
   const workspace = origin?.workspaceRoot ?? process.cwd();
-  const home = origin?.homeRoot ?? homedir();
-  const target = candidate.startsWith('~/')
-    ? path.resolve(home, candidate.slice(2))
-    : path.resolve(workspace, candidate);
-  let root = workspace;
   if (pattern.startsWith('//')) {
-    root = path.parse(target).root;
-    pattern = pattern.slice(1);
-    if (process.platform === 'win32' && /^\/[a-z]\//i.test(pattern)) {
-      if (root[0].toLowerCase() !== pattern[1].toLowerCase()) return false;
-      pattern = pattern.slice(2);
+    const relativePattern = pattern.slice(1);
+    if (process.platform === 'win32' && /^\/[a-z]\//i.test(relativePattern)) {
+      return { relativePattern: relativePattern.slice(3), root: relativePattern[1].toUpperCase() + ':\\' };
     }
-  } else if (pattern.startsWith('~/')) {
-    root = home;
-    pattern = pattern.slice(1);
-  } else if (pattern.startsWith('/')) {
-    root = origin?.settingsRoot ?? workspace;
-  } else if (pattern.startsWith('./')) {
-    pattern = pattern.slice(2);
+    return { relativePattern, root: path.parse(target).root };
   }
-  const local = path.relative(root, target);
-  if (!local || local === '..' || local.startsWith(`..${path.sep}`) || path.isAbsolute(local)) return false;
-  if (pattern.endsWith('/**')) pattern = pattern.slice(0, -3);
-  return ignore().add(pattern).ignores(local.split(path.sep).join('/'));
+  if (pattern.startsWith('~/')) {
+    return { relativePattern: pattern.slice(1), root: origin?.homeRoot ?? homedir() };
+  }
+  if (pattern.startsWith('/')) {
+    return { relativePattern: pattern, root: origin?.settingsRoot ?? workspace };
+  }
+  return { relativePattern: pattern.startsWith('./') ? pattern.slice(2) : pattern, root: null };
+}
+
+interface FilePatternRule {
+  pattern: string;
+  origin?: PermissionRuleOrigin;
+}
+
+/** Reference root grouping, retaining every original rule and its identity.
+ * Do not collapse duplicate patterns from different permission sources.
+ */
+export function getPatternsByRoot<T extends FilePatternRule>(rules: readonly T[], target: string): Map<string, Map<string, T[]>> {
+  const patternsByRoot = new Map<string, Map<string, T[]>>();
+  for (const rule of rules) {
+    const { relativePattern, root } = patternWithRoot(rule.pattern, rule.origin, target);
+    const effectiveRoot = root ?? rule.origin?.workspaceRoot ?? process.cwd();
+    let patternsForRoot = patternsByRoot.get(effectiveRoot);
+    if (!patternsForRoot) {
+      patternsForRoot = new Map();
+      patternsByRoot.set(effectiveRoot, patternsForRoot);
+    }
+    const matches = patternsForRoot.get(relativePattern) ?? [];
+    matches.push(rule);
+    patternsForRoot.set(relativePattern, matches);
+  }
+  return patternsByRoot;
+}
+
+/** Match a path against the supplied same-behavior rules. Ocean evaluates
+ * deny/ask independently: gitignore negation in one rule must not erase
+ * another explicit deny. Keep rule ordering and identity for audit evidence.
+ */
+export function matchingRuleForInput<T extends FilePatternRule>(candidate: string, rules: readonly T[]): T | null {
+  const matched = new Set<T>();
+  // Relative input paths must be resolved per origin, not once using an
+  // unrelated process cwd or settings directory.
+  const rulesByTarget = new Map<string, T[]>();
+  for (const rule of rules) {
+    const workspace = rule.origin?.workspaceRoot ?? process.cwd();
+    const home = rule.origin?.homeRoot ?? homedir();
+    const target = candidate.startsWith('~/')
+      ? path.resolve(home, candidate.slice(2))
+      : path.resolve(workspace, candidate);
+    const group = rulesByTarget.get(target) ?? [];
+    group.push(rule);
+    rulesByTarget.set(target, group);
+  }
+  for (const [target, targetRules] of rulesByTarget) {
+    for (const [root, patternMap] of getPatternsByRoot(targetRules, target)) {
+      const local = path.relative(root, target);
+      if (!local || local === '..' || local.startsWith('..' + path.sep) || path.isAbsolute(local)) continue;
+      const relativePathStr = local.split(path.sep).join('/');
+      for (const [pattern, originalRules] of patternMap) {
+        const adjustedPattern = pattern.endsWith('/**') ? pattern.slice(0, -3) : pattern;
+        if (ignore().add(adjustedPattern).ignores(relativePathStr)) {
+          for (const rule of originalRules) matched.add(rule);
+        }
+      }
+    }
+  }
+  return rules.find(rule => matched.has(rule)) ?? null;
+}
+
+// Keep the existing production policy entry point as a narrow adapter.
+export function matchesFileRule(pattern: string, candidate: string, origin?: PermissionRuleOrigin): boolean {
+  return matchingRuleForInput(candidate, [{ pattern, origin }]) !== null;
 }
