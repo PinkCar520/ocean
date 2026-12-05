@@ -274,3 +274,7 @@ ReminderTool 和 ReminderExecutor 已有在系统授权、写入与读回之间�
 `apps/gateway/src/worker/tool-executor.ts:208–210` 读取初始决策；其后异步 Hook、审批或 Session grant、步骤 claim/prepare、审计。355–362 以及 446–457 的实时版本复核仅用于 hasSkillSelection；普通工具最终在 459 左右派发 tool.execute，委派在 373–389 单独事务创建。静态可见普通路径缺少同等末端检查，可能在策略撤销期间沿用旧决策。没有动态复现或声称实际越权；仍须检查具体工具自身的授权边界。最小验收：注入普通工具/委派的 claim 或审计阻塞，在授权后、派发前更改策略为 Deny/Ask、撤销 Session grant；断言零副作用、旧审批不复用、终态/重试可诊断。对齐现有 Shared Core 版本绑定而非重建审批系统。Gateway 以 undefined workspace 调用 PermissionService 的实际含义与设备 Host 边界也须在同一测试核实，不能仅以设置加载对照替代实际派发验证。
 
 结论：合并和自动化测试已证实，R02 完整安全验收 NOT PASSED；CAP-PERMISSION-DECISION 保留 partial。范围冻结不解除安全阻断。C04/B04 等依赖不重新纳入 R02 无边界迁移，但其安全契约必须验收；需独立评审及受控真实 OS/跨 Host 环境。没有新增功能研发或未经批准的状态升档。
+
+### R02 验收修正 · Claude Code 原始授权派发语义（2026-12-05）
+
+复查同一基线 `a79afe052a55c6f37309f6695781d96d20c882c4` 的 `restored-src/src/services/tools/toolExecution.ts:918–931,1128–1207`：PreToolUse 后 resolveHookPermissionDecision，处理 Allow/Deny，采用已授权输入，然后直接 tool.call；此段没有统一 policyVersion 末端复核。`hooks/toolPermission/PermissionContext.ts:291–335` 保存用户/Hook 的权限更新后返回 Allow；`handlers/interactiveHandler.ts:204–230` 的 recheckPermission 针对尚未解决的审批提示，不是全工具派发门禁。原 P0 候选不能仅凭额外复核缺失定性为参考迁移缺陷；撤销其作为必做优化项的判定，不改变历史观察。Ocean Gateway `tool-executor.ts:626–696` 已绑定持久审批/Session grant 的身份、参数摘要、有效期及策略版本，Skill 特有复核保留。Gateway 先初始决策再 PreToolUse 与参考顺序不同，分布式异步窗口也不同；未执行故障注入，不宣称严格等价或已经证明无风险。Ocean 自身设计 §4（实时权限变更需重新授权）仍有效，若有实际违约证据按安全缺陷处理。本轮按所有者指示不为参考一致行为新增检查，不修改生产代码。R02 仍 partial，真实 OS sandbox、跨 Host 和独立外部评审边界不变。

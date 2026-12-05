@@ -117,7 +117,7 @@ Audit → Implement → Integrate → Accept & Close。首先以实际 main、�
 
 ### A01 下一完整交付（当前候选范围）
 
-#169 已合并，准备分支已同步 main a79afe0；R02 安全复核发现 Gateway 普通工具末端授权时序缺口，须先处置该 P0 候选与 Phase 0 独立设计门禁，不以进入 A01 为理由跳过。A01 负责共享回合与停止决策，不重写 Runtime、审批引擎、持久化或工具执行器。
+#169 已合并，准备分支已同步 main a79afe0；R02 安全复核的 Gateway 普通工具末端授权 P0 候选已对照参考源码纠正：不存在参考统一二次检查要求，不将其作为优化任务；Ocean 自身持久审批及实时权限契约保留，实际违约需证据。Phase 0 及已确认 P0 门禁仍有效。A01 负责共享回合与停止决策，不重写 Runtime、审批引擎、持久化或工具执行器。
 
 基线 `c2f4975385d1973f0f070ef140a58cf615723cc8` 静态核对：CLI `core-local-runtime.ts` 已构造 AgentExecutionEngine，并读取最终回复与非最终 Stop feedback 回执；Gateway `run-runner.ts` 使用 executionDriver.planTurn、事务内 startModel/finishModel，`core-lifecycle.ts` 使用 AgentExecutionEngine.durable。既有 `core-text-completion-recovery.integration.spec.ts`、`core-stop-feedback-recovery.integration.spec.ts` 和 `worker.postgres.e2e-spec.ts` 是复用的验证入口。原 §11.33 未退出 Phase 0；§11.34、11.36 已补实现/测试，不能直接视为独立通过。现有 legacy CLI fallback 与 Gateway 旧直驱入口需按 §11.30–11.32 的兼容契约复核；WorkerModule 的 ToolOutcomeReconciler 仍使用空 adapter Map，真实外部回执不应算 A01 已验收。
 
