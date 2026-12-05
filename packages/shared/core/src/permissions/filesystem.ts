@@ -529,3 +529,59 @@ export function internalResourceToolGrant(toolName: string, input: unknown): 'pr
   }
   return undefined;
 }
+
+/** Host supplies fresh lexical/resolved forms and evaluates its active policy.
+ * A path-specific restriction must survive alias resolution and implicit mode
+ * grants. This reducer does not replace Host workspace/credential checks.
+ */
+export interface FilesystemToolPermissionContext extends FilesystemPermissionContext {
+  mode: import('../permission-policy.js').PermissionMode;
+  pathsToCheck: readonly string[];
+  evaluate: (candidate: string) => import('../permission-policy.js').PermissionDecision;
+}
+
+export type FilesystemToolPermissionResult = {
+  behavior: 'allow' | 'ask' | 'deny';
+  reason: string;
+  requiresResolvedApproval?: boolean;
+};
+
+function checkFilesystemToolPermission(context: FilesystemToolPermissionContext, operation: 'read' | 'write'): FilesystemToolPermissionResult {
+  const { pathsToCheck, evaluate, mode } = context;
+  if (pathsToCheck.length < 2 || pathsToCheck.some(candidate => !path.isAbsolute(candidate))) {
+    return { behavior: 'deny', reason: 'Missing Host-resolved filesystem path evidence.' };
+  }
+  const decisions = pathsToCheck.map(evaluate);
+  const denied = decisions.find(result => result.action === 'deny');
+  if (denied) return { behavior: 'deny', reason: denied.reason };
+  const request = pathsToCheck[0];
+  const resolved = pathsToCheck.slice(1);
+  // Ocean currently restricts raw filesystem tools to Host working roots.
+  if (!pathInAllowedWorkingPath(pathsToCheck, [...allWorkingDirectories(context)])) {
+    return { behavior: 'deny', reason: 'Path is outside allowed working directories.' };
+  }
+  const restricted = decisions.find(result => result.action === 'ask' && result.source !== 'default');
+  if (restricted) {
+    return { behavior: 'ask', reason: restricted.reason, requiresResolvedApproval: request !== resolved[0] };
+  }
+  const suspicious = pathsToCheck.some(hasSuspiciousWindowsPathPattern);
+  const safety = operation === 'write' ? checkPathSafetyForAutoEdit(request, resolved, context) : { safe: true as const };
+  if (suspicious || !safety.safe) {
+    return {
+      behavior: mode === 'dontAsk' ? 'deny' : 'ask',
+      reason: !safety.safe ? safety.message : 'Suspicious filesystem path requires manual verification.',
+      requiresResolvedApproval: request !== resolved[0],
+    };
+  }
+  const ask = decisions.find(result => result.action === 'ask');
+  if (ask) return { behavior: 'ask', reason: ask.reason, requiresResolvedApproval: request !== resolved[0] };
+  return { behavior: 'allow', reason: 'All checked filesystem paths are allowed.' };
+}
+
+export function checkReadPermissionForTool(context: FilesystemToolPermissionContext): FilesystemToolPermissionResult {
+  return checkFilesystemToolPermission(context, 'read');
+}
+
+export function checkWritePermissionForTool(context: FilesystemToolPermissionContext): FilesystemToolPermissionResult {
+  return checkFilesystemToolPermission(context, 'write');
+}
