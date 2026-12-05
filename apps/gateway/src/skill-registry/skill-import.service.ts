@@ -6,6 +6,7 @@ import * as path from 'path';
 import { execFileSync, execSync } from 'child_process';
 import { tmpdir } from 'node:os';
 import { skillInvocationFields } from '../skill/skill.loader';
+import { skillVersionSnapshot } from './skill-version';
 import { parseSkillAllowedToolRules, parseSkillPolicyToolList } from '../skill/policy-tool-list';
 
 export interface ImportSkillDto {
@@ -303,6 +304,8 @@ export class SkillImportService {
       ...(parsed.userInvocable !== undefined && { 'user-invocable': parsed.userInvocable }),
     };
 
+    const snapshot = skillVersionSnapshot({ ...parsed, manifest: manifestData });
+    const versionRecord = { name: parsed.name, content: parsed.content, snapshot, userId };
     if (existing) {
       if (existing.userId !== userId) throw new ForbiddenException('Skill slug is already registered by another owner.');
       // Update only an entry belonging to the authenticated caller.
@@ -317,6 +320,7 @@ export class SkillImportService {
           tags: parsed.tags,
           category: parsed.category,
           source: parsed.source,
+          versions: { create: { ...versionRecord, version: existing.version } },
           updatedAt: new Date(),
         },
       });
@@ -337,6 +341,7 @@ export class SkillImportService {
         category: parsed.category,
         isPublic: true,
         isFeatured: false,
+        versions: { create: versionRecord },
       },
     });
   }

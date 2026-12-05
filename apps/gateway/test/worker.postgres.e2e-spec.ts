@@ -763,6 +763,33 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 15000);
 
+ it('binds Skill mutations to the owner and restores the historical manifest with the body', async () => {
+  const slug = `skill-version-${randomUUID()}`;
+  const foreign = randomUUID();
+  await db.user.create({ data: { id: foreign, workId: foreign } });
+  const service = new SkillService(db, new SpaceService(db), new AuditService(db));
+  const importer = new SkillImportService(db);
+  const fileContent = ['---', `name: ${slug}`, 'description: Original', 'allowed-tools: []', '---', 'Original body'].join('\n');
+  try {
+   const created = await importer.importSkill({ source: 'local', fileContent }, userId);
+   expect(created.userId).toBe(userId);
+   const original = await db.skillVersion.findFirstOrThrow({ where: { skillId: created.id } });
+   expect(original.snapshot).toMatchObject({ format: 1, manifest: { 'allowed-tools': [] } });
+   await expect(importer.importSkill({ source: 'local', fileContent }, foreign)).rejects.toThrow('another owner');
+   await expect(service.upgradeSkill(created.id, foreign, { content: 'Wrong owner' })).rejects.toThrow('permission');
+   await expect(service.rollbackSkill(created.id, original.id, foreign)).rejects.toThrow('permission');
+   await service.updateSkill(created.id, { content: 'New body', manifest: { 'allowed-tools': ['echo'] } }, userId);
+   const historical = await db.skillVersion.create({ data: { skillId: created.id, name: slug, content: 'Legacy body' } });
+   await expect(service.rollbackSkill(created.id, historical.id, userId)).rejects.toThrow('no complete policy snapshot');
+   await service.rollbackSkill(created.id, original.id, userId);
+   expect(await db.skill.findUniqueOrThrow({ where: { id: created.id } })).toMatchObject({
+    userId, content: 'Original body', manifest: { 'allowed-tools': [] },
+   });
+  } finally {
+   await db.skill.deleteMany({ where: { slug } });
+   await db.user.delete({ where: { id: foreign } });
+  }
+ }, 15000);
  it('preserves a local YAML import tool policy when the selected Skill reaches Worker', async () => {
   const slug = `yaml-policy-${randomUUID()}`;
   const guidance = 'Imported YAML policy fixture guidance';
