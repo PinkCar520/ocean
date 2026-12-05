@@ -1,0 +1,201 @@
+"""Exercise the actual built CLI over a native kernel PTY, with a loopback provider.
+No real credentials or external model calls; browser navigation itself is not tested.
+"""
+import errno
+import fcntl
+import http.server
+import json
+import os
+import pathlib
+import pty
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+OUTPUT = pathlib.Path(sys.argv[1]).resolve()
+OUTPUT.mkdir(parents=True, exist_ok=True)
+ENTRY = ROOT / 'apps/cli/dist/index.js'
+CSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
+def plain(data):
+    return CSI.sub(b'', data).decode('utf-8', errors='replace')
+
+def run():
+    with tempfile.TemporaryDirectory(prefix='ocean-pty-product-') as tmp:
+        root = pathlib.Path(tmp).resolve()
+        home, workspace = root / 'home', root / 'project'
+        home.mkdir(mode=0o700)
+        workspace.mkdir()
+        exchanges, requests = [], []
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+            def do_GET(self):
+                self.send_error(404)
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                if self.path == '/api/auth/oauth/token':
+                    exchanges.append(body)
+                    result = json.dumps({'key': 'pty-fixture-key', 'workId': 'pty-test'}).encode()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(result)))
+                    self.end_headers()
+                    self.wfile.write(result)
+                    return
+                if self.path != '/v1/chat/completions':
+                    self.send_error(404)
+                    return
+                messages = body['messages']
+                requests.append(messages)
+                user_index = max(i for i, m in enumerate(messages) if m['role'] == 'user')
+                user = messages[user_index]['content']
+                denied = 'DENY_CASE' in json.dumps(user)
+                tool_result = any(m['role'] == 'tool' for m in messages[user_index + 1:])
+                if tool_result:
+                    delta = {'role': 'assistant', 'content': 'DENY_COMPLETE' if denied else 'ALLOW_COMPLETE'}
+                    reason = 'stop'
+                else:
+                    name = 'denied.txt' if denied else 'allowed.txt'
+                    delta = {'role': 'assistant', 'tool_calls': [{
+                        'index': 0, 'id': 'call-deny' if denied else 'call-allow', 'type': 'function',
+                        'function': {'name': 'file_write', 'arguments': json.dumps({'path': name, 'content': 'fixture content'})}
+                    }]}
+                    reason = 'tool_calls'
+                def chunk(d, finish):
+                    return 'data: ' + json.dumps({'id': 'pty-fixture', 'object': 'chat.completion.chunk',
+                        'created': 1, 'model': body['model'], 'choices': [{'index': 0, 'delta': d, 'finish_reason': finish}]}) + '\n\n'
+                data = (chunk(delta, None) + chunk({}, reason) + 'data: [DONE]\n\n').encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        url = 'http://127.0.0.1:' + str(server.server_port)
+        env = {k: v for k, v in os.environ.items() if k in ('PATH', 'USER', 'TMPDIR', 'LANG', 'LC_ALL')}
+        env.update(HOME=str(home), USERPROFILE=str(home), TERM='xterm-256color', NO_COLOR='1',
+                   LANG='en_US.UTF-8', OCEAN_GATEWAY_URL=url, OCEAN_USER_ID='pty-test',
+                   DEFAULT_AI_PROVIDER='local', LOCAL_API_KEY='fixture', LOCAL_MODEL='pty-fixture',
+                   LOCAL_BASE_URL=url + '/v1')
+        trace = bytearray()
+        offset = 0
+        pid, fd = pty.fork()
+        if pid == 0:
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 120, 0, 0))
+            os.chdir(workspace)
+            os.execvpe('node', ['node', str(ENTRY), 'login'], env)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        reaped = False
+        def pump():
+            if not select.select([fd], [], [], 0.1)[0]:
+                return True
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError as error:
+                if error.errno != errno.EIO:
+                    raise
+                return False
+            trace.extend(chunk)
+            return bool(chunk)
+        def wait(predicate, label, seconds=30):
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline:
+                match = predicate(plain(trace[offset:]))
+                if match:
+                    return match
+                if not pump():
+                    break
+            raise AssertionError(label + ': ' + plain(trace[-6000:]))
+        def send(data):
+            nonlocal offset
+            offset = len(trace)
+            os.write(fd, data)
+        def query(value):
+            send(value.encode())
+            wait(lambda s: value in s, 'typed prompt')
+            send(b'\r')
+        def call(url):
+            try:
+                with urllib.request.urlopen(url, timeout=5) as response:
+                    return response.status
+            except urllib.error.HTTPError as error:
+                return error.code
+        def command(*args):
+            return subprocess.run(['node', str(ENTRY), *args], cwd=workspace, env=env,
+                                  capture_output=True, text=True, timeout=15, check=True).stdout
+        try:
+            wait(lambda s: 'Sign in with Device Code' in s, 'login menu')
+            send(b'2')
+            match = wait(lambda s: re.search(r'http://127\.0\.0\.1:\d+/api/auth/oauth/authorize\?[^\s]+', s), 'headless authorization URL')
+            params = urllib.parse.parse_qs(urllib.parse.urlsplit(match.group()).query)
+            callback, state = params['redirect_uri'][0], params['state'][0]
+            assert call(callback + '?' + urllib.parse.urlencode({'code': 'bad', 'state': 'wrong'})) == 400
+            assert not exchanges
+            assert call(callback + '?' + urllib.parse.urlencode({'code': 'good', 'state': state})) == 200
+            wait(lambda s: 'Trust this folder?' in s, 'workspace trust')
+            assert len(exchanges) == 1 and exchanges[0]['code'] == 'good'
+            creds = home / '.ocean/credentials.json'
+            assert json.loads(creds.read_text())['apiKey'] == 'pty-fixture-key'
+            assert creds.stat().st_mode & 0o777 == 0o600
+            send(b'y\r')
+            wait(lambda s: 'Type your query' in s, 'interactive startup')
+            query('ALLOW_CASE')
+            wait(lambda s: 'Approval required' in s and 'Allow once' in s, 'allow prompt')
+            assert not (workspace / 'allowed.txt').exists()
+            send(b'1')
+            wait(lambda s: 'ALLOW_COMPLETE' in s and 'Type your query' in s, 'allow result')
+            assert (workspace / 'allowed.txt').read_text() == 'fixture content'
+            query('DENY_CASE')
+            wait(lambda s: 'Approval required' in s and 'Deny' in s, 'deny prompt')
+            send(b'3')
+            wait(lambda s: 'DENY_COMPLETE' in s and 'Type your query' in s, 'deny result')
+            assert not (workspace / 'denied.txt').exists()
+            assert len(requests) == 4, 'expected two model calls per turn'
+            query('/exit')
+            wait(lambda s: 'Resume this session with:' in s, 'session exit')
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                pump()
+                result, status = os.waitpid(pid, os.WNOHANG)
+                if result:
+                    reaped = True
+                    assert os.waitstatus_to_exitcode(status) == 0
+                    break
+            assert reaped, 'CLI failed to exit after authentication and interaction'
+            sessions = list((home / '.ocean/sessions').glob('*.json'))
+            persisted = [json.loads(p.read_text()) for p in sessions if not p.name.startswith('journal-')]
+            assert any('ALLOW_CASE' in json.dumps(s.get('messages', [])) and 'DENY_CASE' in json.dumps(s.get('messages', [])) for s in persisted)
+            assert 'Logged In' in command('whoami')
+            command('logout')
+            assert not creds.exists()
+            assert 'Not logged in' in command('whoami')
+            print('PASS compiled CLI headless OAuth, trust, approval/denial, tool effects, session exit and logout')
+        finally:
+            (OUTPUT / 'interactive-product.ansi').write_bytes(trace)
+            (OUTPUT / 'interactive-product.txt').write_text(plain(trace), encoding='utf-8')
+            if not reaped:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                os.waitpid(pid, 0)
+            os.close(fd)
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+if __name__ == '__main__':
+    run()

@@ -448,12 +448,12 @@ async function browserOAuthFlow(gatewayUrl: string) {
 
     const authUrl = `${gatewayUrl}/api/auth/oauth/authorize?response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}&port=${port}`;
 
-    spinner.text = 'Opening browser for authorization...';
-    const open = await import('open');
-    await open.default(authUrl);
-    
-    spinner.text = 'Waiting for authorization in browser...';
-    await waitForOAuthCode({ port, callbackPath, gatewayUrl, spinner });
+    await waitForOAuthCode({ port, callbackPath, gatewayUrl, spinner, state, onListening: async () => {
+      spinner.text = 'Opening browser for authorization...';
+      const open = await import('open');
+      await open.default(authUrl);
+      spinner.text = 'Waiting for authorization in browser...';
+    } });
 
   } catch (err: any) {
     spinner.fail(`Browser login failed: ${err.message}`);
@@ -480,11 +480,11 @@ async function headlessOAuthFlow(gatewayUrl: string) {
 
     const authUrl = `${gatewayUrl}/api/auth/oauth/authorize?response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}&port=${port}`;
 
-    spinner.warn('Could not open browser automatically.');
-    console.log(chalk.yellow(`\nPlease visit this URL to authorize:\n  ${chalk.cyan(authUrl)}\n`));
-    
-    spinner.text = 'Waiting for authorization...';
-    await waitForOAuthCode({ port, callbackPath, gatewayUrl, spinner });
+    await waitForOAuthCode({ port, callbackPath, gatewayUrl, spinner, state, onListening: () => {
+      spinner.warn('Could not open browser automatically.');
+      console.log(chalk.yellow(`\nPlease visit this URL to authorize:\n  ${chalk.cyan(authUrl)}\n`));
+      spinner.text = 'Waiting for authorization...';
+    } });
 
   } catch (err: any) {
     spinner.fail(`Headless login failed: ${err.message}`);
@@ -509,48 +509,50 @@ const findPort = async (): Promise<number> => {
  * Wait for OAuth authorization code from local callback server
  */
 async function waitForOAuthCode({
-  port,
-  callbackPath,
-  gatewayUrl,
-  spinner,
+  port, callbackPath, gatewayUrl, spinner, state, onListening,
 }: {
   port: number;
   callbackPath: string;
   gatewayUrl: string;
   spinner: Ora;
+  state: string;
+  onListening: () => void | Promise<void>;
 }) {
   const { createServer } = await import('node:http');
 
-  const codePromise = new Promise<string>((resolve, reject) => {
+  const code = await new Promise<string>((resolve, reject) => {
+    let settled = false;
+    const finish = (error?: Error, code?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      server.close();
+      if (error) reject(error);
+      else resolve(code!);
+    };
     const server = createServer((req, res) => {
       const url = new URL(req.url!, `http://127.0.0.1:${port}`);
-
-      if (url.pathname === callbackPath) {
-        const code = url.searchParams.get('code');
-        if (code) {
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(renderOAuthCallback(true, req.headers['accept-language']));
-          resolve(code);
-        } else {
-          res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(renderOAuthCallback(false, req.headers['accept-language']));
-          reject(new Error('Authorization failed: missing code'));
-        }
-        setTimeout(() => server.close(), 500);
-      } else {
+      if (url.pathname !== callbackPath || req.method !== 'GET') {
         res.writeHead(404).end();
+        return;
       }
+      if (settled || url.searchParams.get('state') !== state) {
+        res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(renderOAuthCallback(false, req.headers['accept-language']));
+        return;
+      }
+      const code = url.searchParams.get('code');
+      res.writeHead(code ? 200 : 400, { 'Content-Type': 'text/html; charset=utf-8', Connection: 'close' });
+      res.end(renderOAuthCallback(!!code, req.headers['accept-language']));
+      finish(code ? undefined : new Error('Authorization failed: missing code'), code ?? undefined);
     });
-
-    server.listen(port, '127.0.0.1');
-    server.on('error', reject);
-    setTimeout(() => {
-      server.close();
-      reject(new Error('Login timed out after 5 minutes.'));
-    }, 5 * 60 * 1000);
+    const timer = setTimeout(() => finish(new Error('Login timed out after 5 minutes.')), 5 * 60 * 1000);
+    server.on('error', error => finish(error));
+    server.listen(port, '127.0.0.1', () => {
+      Promise.resolve().then(onListening).catch(error => finish(error instanceof Error ? error : new Error(String(error))));
+    });
   });
 
-  const code = await codePromise;
   spinner.text = 'Authorization code received. Exchanging for API Key...';
 
   const res = await fetch(`${gatewayUrl}/api/auth/oauth/token`, {

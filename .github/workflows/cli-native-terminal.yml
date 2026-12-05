@@ -29,8 +29,12 @@ jobs:
           node-version: '24'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Build CLI executable and dependencies
+        run: pnpm --filter '@ocean/cli...' build
       - name: Verify real native PTY and capture ANSI evidence
         run: python3 apps/cli/scripts/native-terminal-acceptance.py "$RUNNER_TEMP/cli-native-terminal"
+      - name: Verify compiled CLI login and interactive workflow
+        run: python3 apps/cli/scripts/interactive-product-acceptance.py "$RUNNER_TEMP/cli-native-terminal"
       - uses: actions/upload-artifact@v6
         if: always()
         with:

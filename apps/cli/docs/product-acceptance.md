@@ -34,3 +34,7 @@ The candidate uses pnpm deploy with production dependencies. The verifier extrac
 | T05 Release Acceptance | Independently installed candidate on supported OS/architectures, install/upgrade/removal/rollback, exact artifact identity and release gate |
 
 Do not count the candidate as a complete installer or release certification. The Linux portable archive step does not demonstrate macOS or Windows distribution, cross-version upgrade, real browser login, interactive end-to-end PTY, real-model engineering quality, performance/soak or every Gateway/remote workflow. All remain pending until exact commit and actual execution evidence are independently accepted. Avoid duplicating Core migration statuses.
+
+## Native interactive product scenario
+
+The existing native-terminal workflow also builds the CLI and runs `interactive-product-acceptance.py` under macOS and Linux PTYs. It drives the real login menu, loopback OAuth state validation and code exchange against a deterministic test Gateway, workspace trust, actual permission decisions, real file effects, session persistence and logout. This is a headless authorization protocol fixture, not a real browser or production Gateway login. No model API keys are needed. The browser UI and production token exchange still require separate end-to-end evidence.
