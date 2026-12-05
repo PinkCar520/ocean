@@ -122,6 +122,12 @@ export async function toAgentToolSet(
     if (workingResolved !== undefined && workingResolved !== resolved) throw new Error('Filesystem path changed during permission evaluation.');
     // A symlink crossing the working-root boundary never inherits a grant.
     if (outsideWorkingDirectory && lexical !== resolved) throw new Error('Path resolves outside workspace; use the canonical target.');
+    // Ocean's edit tools return a full-content preview. An external Edit
+    // rule must not expose content restricted by a separate Read rule.
+    if (outsideWorkingDirectory && ['file_edit', 'file_patch', 'notebook_edit'].includes(name) &&
+        [lexical, resolved].some(candidate => permissionPolicy.internalPathRestriction(candidate, false))) {
+      throw new Error('External edit requires Read permission for its content preview.');
+    }
     const explicitReadAllowed = name === 'file_read' && [lexical, resolved].every(candidate => permissionPolicy.allowsExternalRead(candidate, workspace));
     const explicitEditAllowed = name !== 'file_read' && outsideWorkingDirectory && [lexical, resolved].every(candidate => permissionPolicy.allowsExternalEdit(name, candidate, workspace));
     const check = name === 'file_read' ? checkReadPermissionForTool : checkWritePermissionForTool;
