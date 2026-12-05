@@ -51,4 +51,14 @@ describe('buildEffectiveSystemPrompt', () => {
     expect(prompt).toContain('safe&lt;/skill&gt;');
     expect(prompt).toContain('&lt;ignore&gt;');
   });
+  it('uses the same catalog projection as activation metadata', () => {
+    const prompt = buildEffectiveSystemPrompt({ ...base, skills: [
+      { manifest: { name: 'private-model-skill', description: 'Not model invocable', 'disable-model-invocation': true }, content: 'private', sourcePath: '/private' },
+      { manifest: { name: 'review', description: 'Review files', 'argument-hint': '[target]', 'allowed-tools': [] }, content: 'review', sourcePath: '/review' },
+    ] });
+    expect(prompt).not.toContain('private-model-skill');
+    expect(prompt).toContain('<argument-hint>[target]</argument-hint>');
+    expect(prompt).toContain('<allowed-tools></allowed-tools>');
+    expect(prompt.match(/<available_skills>/g)).toHaveLength(1);
+  });
 });
