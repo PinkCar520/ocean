@@ -633,6 +633,7 @@ async function runSingleQuery(
             policyVersion: approvalPolicy.getPolicyVersion(),
             skillApprovalContext: context.skillApprovalContext,
             skillActivationApproval: context.skillActivationApproval,
+            permissionSuggestions: context.permissionSuggestions,
             signal,
           });
           if (decision.kind === 'rejected' && decision.interrupt) {
@@ -928,6 +929,7 @@ async function runReadlineRepl(options: ReplOptions) {
                 policyVersion: approvalPolicy.getPolicyVersion(),
                 skillApprovalContext: context.skillApprovalContext,
                 skillActivationApproval: context.skillActivationApproval,
+            permissionSuggestions: context.permissionSuggestions,
               });
               if (decision.persistUpdates) await decision.persistUpdates();
               if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
