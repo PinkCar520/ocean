@@ -24,7 +24,7 @@ export interface PermissionSettings {
   deny?: string[];
   ask?: string[];
   allowManagedPermissionRulesOnly?: boolean;
-  permissions?: { defaultMode?: PermissionMode; allow?: string[]; ask?: string[]; deny?: string[] };
+  permissions?: { defaultMode?: PermissionMode; allow?: string[]; ask?: string[]; deny?: string[]; additionalDirectories?: string[] };
   mcp?: {
     servers?: Record<string, { enabled?: boolean; permissions?: PermissionAction }>;
   };
@@ -60,7 +60,8 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
   const validPermissions = permissions === undefined || (!!permissions && typeof permissions === 'object'
     && !Array.isArray(permissions)
     && (permissions.defaultMode === undefined || validModes.includes(permissions.defaultMode))
-    && validPatterns(permissions.allow) && validPatterns(permissions.ask) && validPatterns(permissions.deny));
+    && validPatterns(permissions.allow) && validPatterns(permissions.ask) && validPatterns(permissions.deny)
+    && (permissions.additionalDirectories === undefined || (Array.isArray(permissions.additionalDirectories) && permissions.additionalDirectories.length <= 128 && permissions.additionalDirectories.every((directory: unknown) => typeof directory === 'string' && directory.trim().length > 0 && directory.length <= 4096 && !directory.includes('\0')))));
   return validPermissions
     && (settings.allowManagedPermissionRulesOnly === undefined || typeof settings.allowManagedPermissionRulesOnly === 'boolean')
     && (settings.mode === undefined || validModes.includes(settings.mode))
@@ -516,6 +517,7 @@ export function permissionHookVerdict(event: string, specific: Record<string, un
 export type PermissionSettingsDestination = 'userSettings' | 'projectSettings' | 'localSettings';
 export type PermissionSettingsUpdate =
   | { destination: PermissionSettingsDestination; type: 'setMode'; mode: PermissionMode }
+  | { destination: PermissionSettingsDestination; type: 'addDirectories' | 'removeDirectories'; directories: readonly string[] }
   | { destination: PermissionSettingsDestination; type: 'addRules' | 'replaceRules' | 'removeRules'; behavior: PermissionAction; patterns: readonly string[] };
 
 function ruleIdentity(pattern: string): string {
@@ -526,9 +528,13 @@ function ruleIdentity(pattern: string): string {
 /** Parse the whole request before any Host writes; unsupported destinations fail closed. */
 export function parsePermissionSettingsUpdate(value: unknown): PermissionSettingsUpdate {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid hook permission update.');
-  const { destination, behavior, type, rules, mode } = value as Record<string, unknown>;
+  const { destination, behavior, type, rules, mode, directories } = value as Record<string, unknown>;
   if (destination !== 'userSettings' && destination !== 'projectSettings' && destination !== 'localSettings') {
     throw new Error('Unsupported hook permission update destination.');
+  }
+  if (type === 'addDirectories' || type === 'removeDirectories') {
+    if (!parsePermissionSettings({ permissions: { additionalDirectories: directories } }) || !Array.isArray(directories)) throw new Error('Invalid working directories.');
+    return { destination, type, directories: [...new Set(directories as string[])] };
   }
   if (type === 'setMode') {
     const parsed = parsePermissionSettings({ mode });
@@ -556,6 +562,14 @@ export function parsePermissionSettingsUpdate(value: unknown): PermissionSetting
  * Equivalent whole-tool spellings (e.g. Bash and Bash(*)) share one identity. */
 export function applyPermissionSettingsUpdate(settings: PermissionSettings, update: PermissionSettingsUpdate): PermissionSettings {
   if (update.type === 'setMode') return { ...settings, mode: update.mode };
+  if ('directories' in update) {
+    const existing = settings.permissions?.additionalDirectories ?? [];
+    const directories = update.type === 'addDirectories'
+      ? [...new Set([...existing, ...update.directories])]
+      : existing.filter(directory => !update.directories.includes(directory));
+    if (directories.length > 128) throw new Error('Too many working directories.');
+    return { ...settings, permissions: { ...settings.permissions, additionalDirectories: directories } };
+  }
   const { behavior, patterns, type } = update;
   const identities = new Set(patterns.map(ruleIdentity));
   if (type === 'addRules') {
