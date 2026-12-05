@@ -20,9 +20,9 @@ export function resolvePowerShellExecutable(platform = process.platform): string
 /** Only the trusted Host may turn native parser/path evidence into a grant.
  * Preserve the previous no-path literal subset if PowerShell is unavailable;
  * failure or ambiguity never authorizes a new form. */
-export async function resolvePowerShellCommandSegments(input: { command?: unknown; cwd?: string }, workspace: string, signal?: AbortSignal): Promise<readonly PowerShellReadOnlySegment[] | undefined> {
+export async function resolvePowerShellCommandSegments(input: { command?: unknown; cwd?: string }, workspace: string, signal?: AbortSignal, additionalRoots: readonly string[] = []): Promise<readonly PowerShellReadOnlySegment[] | undefined> {
   if (typeof input?.command !== 'string' || signal?.aborted) return undefined;
-  const security = new SecurityEngine(workspace);
+  const security = new SecurityEngine(workspace, additionalRoots);
   if (!security.auditPowerShellCommand(input.command).allowed) return undefined;
   try {
     const cwd = await security.resolveReadablePath(input.cwd || '.');
@@ -60,9 +60,10 @@ export async function checkPowerShellSubcommandPolicy(
   evaluate: (input: Record<string, unknown>) => { action: 'allow' | 'deny' | 'ask'; source: string },
   signal?: AbortSignal,
   evaluatePath?: (operation: 'read' | 'write', path: string) => { action: 'allow' | 'deny' | 'ask'; source: string },
+  additionalRoots: readonly string[] = [],
 ): Promise<'deny' | 'ask' | undefined> {
   if (typeof input?.command !== 'string' || signal?.aborted) return 'deny';
-  const security = new SecurityEngine(workspace);
+  const security = new SecurityEngine(workspace, additionalRoots);
   if (!security.auditPowerShellCommand(input.command).allowed) return 'deny';
   const whole = evaluate(input);
   if (whole.action === 'deny') return 'deny';
@@ -78,7 +79,7 @@ export async function checkPowerShellSubcommandPolicy(
     // A later parsing/classification failure may ask but cannot downgrade a
     // known explicit deny.
     const pathDecision = await checkPowerShellPathEvidence(evidence, {
-      cwd, workspace, evaluatePath,
+      cwd, workspace, evaluatePath, additionalWorkingDirectories: new Map(additionalRoots.map(root => [root, {}])),
       resolvePath: (operation, target) => operation === 'read'
         ? security.resolveReadablePath(target)
         : security.resolveWorkspacePath(target),
@@ -98,7 +99,7 @@ export async function checkPowerShellSubcommandPolicy(
     if (reduced?.behavior === 'deny') return 'deny';
     if (reduced?.behavior === 'ask') return 'ask';
     // Apply identical path constraints to explicit allow and dynamic allow.
-    return await resolvePowerShellCommandSegments(input, workspace, signal) ? undefined : 'ask';
+    return await resolvePowerShellCommandSegments(input, workspace, signal, additionalRoots) ? undefined : 'ask';
   } catch { return 'ask'; }
 }
 
@@ -114,7 +115,7 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
       timeout_ms: z.number().int().min(1_000).max(MAX_TIMEOUT_MS).optional(),
     }),
     async execute(input: { command: string; cwd?: string; timeout_ms?: number }, context: ToolContext): Promise<ToolResult> {
-      const security = new SecurityEngine(context.cwd);
+      const security = new SecurityEngine(context.cwd, context.getAdditionalWorkingRoots?.() ?? context.additionalWorkingRoots);
       const audit = security.auditPowerShellCommand(input.command);
       if (!audit.allowed) return { data: null, error: audit.reason ?? 'PowerShell command blocked by security policy', audit };
 
@@ -131,6 +132,8 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
       const executable = options.executable ?? resolvePowerShellExecutable();
       const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', input.command];
       try {
+        context.verifyCheckpointPolicy?.();
+        if (await new SecurityEngine(context.cwd, context.getAdditionalWorkingRoots?.() ?? context.additionalWorkingRoots).resolveWorkspacePath(input.cwd || '.') !== cwd) throw new Error('PowerShell working directory changed.');
         const result = await execFileAsync(executable, args, {
           cwd,
           timeout: input.timeout_ms ?? DEFAULT_TIMEOUT_MS,
