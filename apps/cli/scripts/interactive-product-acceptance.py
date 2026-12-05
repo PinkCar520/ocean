@@ -54,6 +54,9 @@ def read_session(file):
     for line in data.splitlines():
         entry = json.loads(line)
         assert entry['sessionId'] == session['id'] and entry['uuid'] not in entries
+        if entry['type'] == 'compact_boundary':
+            continue
+        assert entry['type'] == 'message'
         entries[entry['uuid']] = entry
     messages = []
     cursor = pointer['headUuid']

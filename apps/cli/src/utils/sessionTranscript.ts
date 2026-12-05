@@ -5,6 +5,7 @@ import { basename, dirname } from 'node:path';
 import type { ModelMessage } from 'ai';
 import { assertMessageChain, type MessageChain, type MessageIdentity } from './messageChain.js';
 import type { StoredSession } from './session-store.js';
+import { createCompactBoundary, matchesCompactBoundary, isValidCompaction, type CompactBoundary } from './compactBoundary.js';
 
 /** JSONL holds message bodies; the atomic JSON manifest selects the committed
  * byte prefix and head, not the latest physical line. */
@@ -14,6 +15,7 @@ export interface TranscriptPointer {
   headUuid: string | null;
   messageCount: number;
   digest: string;
+  compactBoundaryUuid?: string;
 }
 interface TranscriptEntry extends MessageIdentity {
   type: 'message';
@@ -34,6 +36,7 @@ function assertPrivateLog(stats: Stats): void {
 function assertPointer(pointer: TranscriptPointer): void {
   if (!pointer || pointer.version !== 1 || !Number.isSafeInteger(pointer.bytes) || pointer.bytes < 0 ||
       pointer.bytes > MAX_TRANSCRIPT_BYTES || !Number.isSafeInteger(pointer.messageCount) || pointer.messageCount < 0 ||
+      (pointer.compactBoundaryUuid !== undefined && (typeof pointer.compactBoundaryUuid !== 'string' || !UUID.test(pointer.compactBoundaryUuid))) ||
       typeof pointer.digest !== 'string' || !/^[a-f0-9]{64}$/.test(pointer.digest) ||
       (pointer.messageCount === 0 ? pointer.headUuid !== null : typeof pointer.headUuid !== 'string' || !UUID.test(pointer.headUuid)))
     throw invalid();
@@ -77,16 +80,24 @@ export function hydrateSessionTranscript(file: string, raw: StoredSession): Stor
   if (raw?.transcript === undefined) return raw;
   try {
     if (raw.version !== 1 || raw.id !== basename(file, '.json') || !/^[a-zA-Z0-9_-]{1,64}$/.test(raw.id) ||
-        Object.hasOwn(raw, 'messages') || Object.hasOwn(raw, 'messageChain')) throw invalid();
+        Object.hasOwn(raw, 'messages') || Object.hasOwn(raw, 'messageChain') || Object.hasOwn(raw, 'compactBoundary')) throw invalid();
     const pointer = raw.transcript;
     assertPointer(pointer);
     const data = readCommittedBytes(logPath(file), pointer.bytes);
     if (data.length && data[data.length - 1] !== 10) throw invalid();
     const entries = new Map<string, TranscriptEntry>();
+    const boundaries = new Map<string, CompactBoundary>();
     for (const line of data.toString('utf8').split('\n').slice(0, -1)) {
-      const entry = JSON.parse(line) as TranscriptEntry;
+      const entry = JSON.parse(line) as TranscriptEntry | CompactBoundary;
+      if (entry?.type === 'compact_boundary') {
+        if (entry.version !== 1 || entry.sessionId !== raw.id || typeof entry.uuid !== 'string' || !UUID.test(entry.uuid) ||
+            entries.has(entry.uuid) || boundaries.has(entry.uuid) || entry.parentUuid !== null ||
+            !entries.has(entry.logicalParentUuid) || !entries.has(entry.coveredHeadUuid)) throw invalid();
+        boundaries.set(entry.uuid, entry);
+        continue;
+      }
       if (!entry || entry.type !== 'message' || entry.sessionId !== raw.id ||
-          typeof entry.uuid !== 'string' || !UUID.test(entry.uuid) || entries.has(entry.uuid) ||
+          typeof entry.uuid !== 'string' || !UUID.test(entry.uuid) || entries.has(entry.uuid) || boundaries.has(entry.uuid) ||
           (entry.parentUuid !== null && !entries.has(entry.parentUuid)) ||
           !entry.message || !['user', 'assistant', 'system', 'tool'].includes(entry.message.role) ||
           entry.digest !== digest(entry.message)) throw invalid();
@@ -98,7 +109,9 @@ export function hydrateSessionTranscript(file: string, raw: StoredSession): Stor
     const messageChain: MessageChain = { version: 1, sessionId: raw.id, headUuid: pointer.headUuid,
       entries: chain.map(({ uuid, parentUuid, digest }) => ({ uuid, parentUuid, digest })) };
     assertMessageChain(raw.id, messages, messageChain);
-    return { ...raw, messages, messageChain };
+    const compactBoundary = pointer.compactBoundaryUuid === undefined ? undefined : boundaries.get(pointer.compactBoundaryUuid);
+    if (pointer.compactBoundaryUuid !== undefined && !matchesCompactBoundary(compactBoundary, messageChain, messages, raw.compaction)) throw invalid();
+    return { ...raw, messages, messageChain, compactBoundary };
   } catch { throw invalid(); }
 }
 
@@ -118,8 +131,22 @@ export async function recordTranscript(file: string, previous: StoredSession | u
     while (prefix < chain.entries.length &&
       chain.entries[prefix].uuid === previous.messageChain.entries[prefix]?.uuid) prefix++;
   }
-  const suffix = chain.entries.slice(prefix).map((entry, offset) =>
+  let suffix = chain.entries.slice(prefix).map((entry, offset) =>
     JSON.stringify({ type: 'message', sessionId: next.id, ...entry, message: next.messages[prefix + offset] }) + '\n').join('');
+  // Keep historical boundary records; only the manifest selects the live one.
+  // New/forked/rewritten histories receive a fresh boundary as necessary.
+  next.compactBoundary = undefined;
+  if (isValidCompaction(next.messages, next.compaction)) {
+    if (prior?.compactBoundaryUuid && matchesCompactBoundary(previous?.compactBoundary, chain, next.messages, next.compaction)) {
+      next.compactBoundary = previous?.compactBoundary;
+    } else {
+      next.compactBoundary = createCompactBoundary(chain, next.compaction);
+      suffix += JSON.stringify(next.compactBoundary) + '\n';
+    }
+  } else {
+    // An invalidated legacy summary must never reappear after clear/rewrite.
+    delete next.compaction;
+  }
   const payload = Buffer.from(suffix, 'utf8');
   const bytes = committedBytes + payload.length;
   if (bytes > MAX_TRANSCRIPT_BYTES) throw new Error('Session transcript exceeds local history storage limit.');
@@ -142,5 +169,6 @@ export async function recordTranscript(file: string, previous: StoredSession | u
       try { await directory.sync(); } finally { await directory.close(); }
     } catch { /* platform-specific directory fsync limitations */ }
   }
-  return { version: 1, bytes, headUuid: chain.headUuid, messageCount: next.messages.length, digest: digest(next.messages) };
+  return { version: 1, bytes, headUuid: chain.headUuid, messageCount: next.messages.length, digest: digest(next.messages),
+    ...(next.compactBoundary && { compactBoundaryUuid: next.compactBoundary.uuid }) };
 }

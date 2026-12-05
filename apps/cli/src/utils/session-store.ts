@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { ModelMessage } from 'ai';
 import { advanceMessageChain, assertMessageChain, type MessageChain } from './messageChain.js';
 import { hydrateSessionTranscript, recordTranscript, type TranscriptPointer } from './sessionTranscript.js';
+import type { CompactBoundary } from './compactBoundary.js';
 import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
 import { maybePersistLargeToolResult, toolResultResourceForPath } from './permissions/toolResultStorage.js';
@@ -100,6 +101,8 @@ export interface StoredSession {
   subagent?: { ownerPid?: number; updatedAt?: string; parentSessionId: string; toolCallId: string; agent: string; inputDigest: string; status: 'prepared' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'; result?: unknown; error?: string };
   plan?: TaskPlanSnapshot;
   compaction?: Compaction;
+  /** Hydrated JSONL boundary, separate from provider message history. */
+  compactBoundary?: CompactBoundary;
   /** Provider-reported context size for the saved transcript. */
   usage?: TokenUsageSnapshot;
   worktree?: { path: string; branch: string; runId?: string };
@@ -702,7 +705,7 @@ export class SessionStore {
    * which never duplicates the conversation body. */
   private async commitTranscript(file: string, current: StoredSession | undefined, next: StoredSession): Promise<void> {
     next.transcript = await recordTranscript(file, current, next);
-    const { messages: _messages, messageChain: _chain, ...manifest } = next;
+    const { messages: _messages, messageChain: _chain, compactBoundary: _boundary, ...manifest } = next;
     await atomicWriteFile(file, JSON.stringify(manifest), { defaultMode: 0o600 });
   }
 
@@ -731,6 +734,8 @@ export class SessionStore {
       session.revision = next.revision;
       session.transcript = next.transcript;
       session.messageChain = next.messageChain;
+      session.compactBoundary = next.compactBoundary;
+      session.compaction = next.compaction;
       await fs.chmod(filePath, 0o600);
       this.drafts.delete(session.id);
     } finally { await release(); }

@@ -2,6 +2,7 @@ import { countTextTokens, validateCompaction, type TokenEncoding } from '@ocean/
 import { generateText, type ModelMessage } from 'ai';
 import { createHash } from 'node:crypto';
 import { microcompactMessages } from './microcompact.js';
+import { hasClosedToolPairs, isValidCompaction } from '../utils/compactBoundary.js';
 
 export interface CompactionMetrics {
   strategy: 'none' | 'microcompact' | 'summary' | 'fallback';
@@ -80,22 +81,6 @@ function effectiveTokensWithUsage(
   return Math.max(0, usage.totalTokens - removed + summary + appended);
 }
 
-function hasClosedToolPairs(messages: ModelMessage[]): boolean {
-  const calls = new Set<string>();
-  const results = new Set<string>();
-  for (const message of messages) {
-    if (!Array.isArray(message.content)) continue;
-    for (const part of message.content) {
-      if (part.type === 'tool-call') calls.add(part.toolCallId);
-      if (part.type === 'tool-result') {
-        if (!calls.has(part.toolCallId)) return false;
-        results.add(part.toolCallId);
-      }
-    }
-  }
-  return calls.size === results.size;
-}
-
 /**
  * Bound the summary prompt itself without breaking tool-call/result pairs.
  * Historical groups are removed only at fully closed boundaries.
@@ -144,7 +129,7 @@ export async function compactContext(messages: ModelMessage[], options: {
     try { options.onMetrics?.(metrics); } catch { /* non-critical observer */ }
   };
   const previous = options.previous;
-  const valid = previous && Number.isSafeInteger(previous.covered) && previous.covered > 0 && typeof previous.summary === 'string' && previous.covered <= messages.length && previous.digest === historyDigest(messages.slice(0, previous.covered));
+  const valid = isValidCompaction(messages, previous);
   const effective = valid ? [summaryMessage(previous.summary), ...messages.slice(previous.covered)] : messages;
   const budget = contextBudget(options);
   const systemTokens = contextTokens([{ role: 'system', content: options.systemPrompt }, ...(options.reservedMessages ?? [])]);

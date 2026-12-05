@@ -118,10 +118,11 @@ it.each(['unchanged', 'revised'] as const)('recovers an interrupted CLI Run with
     const sessionDir = join(home, '.ocean', 'sessions');
     const archived = await new SessionStore(sessionDir).loadPersisted(freshSessionId, workspace);
     delete archived.coreTurn; delete archived.transcript; delete archived.messageChain;
-    delete (archived as any).skillRevision;
+    // The historical format has no revision evidence inside tool receipts either.
+    const oldFormat = JSON.parse(JSON.stringify(archived), (key, value) => key === 'skillRevision' ? undefined : value);
     const fileFor = (id: string) => join(sessionDir, id + '.json');
     const oldActivatedId = randomUUID();
-    await writeFile(fileFor(oldActivatedId), JSON.stringify({ ...archived, id: oldActivatedId }));
+    await writeFile(fileFor(oldActivatedId), JSON.stringify({ ...oldFormat, id: oldActivatedId }));
     const blocked = await invoke('--output-format', 'json', '--resume', oldActivatedId, 'Continue the old activation.').done;
     assert.equal(blocked.code, 1, blocked.errors);
     const blockedResult = JSON.parse(blocked.output);
@@ -130,7 +131,7 @@ it.each(['unchanged', 'revised'] as const)('recovers an interrupted CLI Run with
     assert.equal(records.length, 4, 'An unversioned legacy activation must not reach the model');
 
     const oldPlainId = randomUUID();
-    await writeFile(fileFor(oldPlainId), JSON.stringify({ ...archived, id: oldPlainId,
+    await writeFile(fileFor(oldPlainId), JSON.stringify({ ...oldFormat, id: oldPlainId,
       messages: [{ role: 'user', content: 'Old plain prompt.' }, { role: 'assistant', content: 'Old plain result.' }],
     }));
     const plain = await invoke('--output-format', 'json', '--resume', oldPlainId, 'Continue an old plain conversation.').done;

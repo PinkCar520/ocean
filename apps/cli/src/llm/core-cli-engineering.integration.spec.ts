@@ -1,3 +1,4 @@
+import { SessionStore } from '../utils/session-store.js';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -83,7 +84,7 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     expect(await readFile(join(workspace, 'sum.test.cjs'), 'utf8')).toBe(test);
     expect(git('diff', '--name-only').trim()).toBe('sum.cjs');
     expect(execFileSync(process.execPath, ['--test', 'sum.test.cjs'], { cwd: workspace, encoding: 'utf8' })).toMatch(/pass 1/);
-    const saved = JSON.parse(await readFile(join(home, '.ocean', 'sessions', result.sessionId + '.json'), 'utf8'));
+    const saved = await new SessionStore(join(home, '.ocean', 'sessions')).loadPersisted(result.sessionId, workspace);
     expect(JSON.stringify(saved.messages)).toContain('ENGINEERING_FIX_COMPLETE');
     const command = async (...args: string[]) => (await promisify(execFile)(process.execPath, [...cliTestArgs(), ...args],
       {cwd:workspace,env,encoding:'utf8',timeout:10000})).stdout;
