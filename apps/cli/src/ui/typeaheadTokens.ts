@@ -19,13 +19,17 @@ export function extractReferenceToken(text: string, cursorPos: number): Referenc
     const suffix = /^[^"\r\n]*"?/.exec(after)?.[0] ?? '';
     return { token: before.slice(startPos) + suffix, startPos, isQuoted: true, query: quoted[1] };
   }
-  const atIdx = before.lastIndexOf('@');
-  if (atIdx < 0 || (atIdx > 0 && !/\s/.test(before[atIdx - 1]!))) return;
+  // Retain Ocean's support for punctuation in unquoted file names and URI
+  // tokens in addition to the reference's common Unicode path fast path.
+  const match = /(?:^|\s)@([^\s"]*)$/.exec(before);
+  if (!match) return;
+  const atIdx = match.index + (match[0].startsWith('@') ? 0 : 1);
   const fromAt = before.slice(atIdx);
-  const head = AT_TOKEN_HEAD_RE.exec(fromAt)?.[0];
-  if (head !== fromAt) return;
-  const suffix = PATH_CHAR_HEAD_RE.exec(after)?.[0] ?? '';
-  return { token: head + suffix, startPos: atIdx, isQuoted: false, query: head.slice(1) };
+  const fastHead = AT_TOKEN_HEAD_RE.exec(fromAt)?.[0];
+  const fastSuffix = PATH_CHAR_HEAD_RE.exec(after)?.[0] ?? '';
+  const fullSuffix = /^[^\s"]*/.exec(after)?.[0] ?? '';
+  const suffix = fastHead === fromAt && fastSuffix === fullSuffix ? fastSuffix : fullSuffix;
+  return { token: fromAt + suffix, startPos: atIdx, isQuoted: false, query: match[1] };
 }
 
 /** Adapted from findMidInputSlashCommand in the reference commandSuggestions.ts. */

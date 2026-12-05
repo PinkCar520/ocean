@@ -9,6 +9,9 @@ type ReadTool = CliToolGate & { execute(input: unknown, options: { abortSignal?:
 type ToolMap = Readonly<Record<string, ReadTool>>;
 type Hooks = { run(event: 'PreToolUse' | 'PostToolUse', payload: Record<string, unknown>, signal?: AbortSignal): Promise<{ blocked?: boolean; reason?: string }> };
 
+export type ReferenceToolName = 'glob' | 'file_read' | 'mcp_list_resources' | 'mcp_read_resource';
+export type ReferenceReader = (name: ReferenceToolName, input: Record<string, unknown>) => Promise<any>;
+
 export type ReferencePrompt = Extract<ModelMessage, { role: 'user' }>['content'];
 type ReferencePart = Exclude<ReferencePrompt, string>[number];
 const maxReferences = 8;
@@ -43,6 +46,8 @@ export function referenceSummaries(content: ReferencePrompt): string[] {
       if (item.kind === 'directory' && Array.isArray(item.files)) return ['Listed directory ' + path + (item.truncated ? ' (truncated)' : '')];
       if (item.kind === 'text' && typeof item.content === 'string') return ['Read ' + path + ' (' + (item.content ? item.content.split('\n').length : 0) + (item.truncated ? '+' : '') + ' lines)'];
       if (item.kind === 'image') return ['Read image ' + path];
+      if (item.kind === 'agent') return ['Referenced agent ' + path];
+      if (item.kind === 'mcp_resource') return ['Read MCP resource ' + path];
       if (item.kind === 'notebook') return ['Read notebook ' + path + (item.truncated ? ' (truncated)' : '')];
       return [];
     });
@@ -111,15 +116,16 @@ export function rankReferences(files: readonly string[], query: string): string[
 // execution adapter. Ask decisions fail closed here; they can be handled
 // via the normal model tool approval flow instead of silently reading.
 export async function allowedReferenceTool(
-  name: 'glob' | 'file_read', input: Record<string, unknown>, tools: ToolMap,
+  name: ReferenceToolName, input: Record<string, unknown>, tools: ToolMap,
   policy: PermissionPolicy, hooks: Hooks, signal?: AbortSignal,
 ): Promise<any> {
   const tool = tools[name];
   const version = policy.getPolicyVersion();
   const id = randomUUID();
+  const server = name.startsWith('mcp_') && typeof input.server === 'string' ? input.server : tool?.permissionServer;
   const check = async () => {
     if (signal?.aborted) throw Error('Reference cancelled.');
-    if (!tool || policy.getPolicyVersion() !== version || policy.evaluate(name, input) !== 'allow' ||
+    if (!tool || policy.getPolicyVersion() !== version || policy.evaluate(name, input, server) !== 'allow' ||
         await tool.beforeApproval?.(input) || await tool.additionalPermission?.(input) ||
         (typeof tool.requiresApproval === 'function' ? tool.requiresApproval(input) : tool.requiresApproval))
       throw Error('Reference requires Read permission or approval: ' + String(input.path ?? '.'));
@@ -130,15 +136,17 @@ export async function allowedReferenceTool(
   if (before.blocked) throw Error(before.reason || 'Reference blocked by hook.');
   await check();
   const result = await tool.execute(input, { abortSignal: signal, toolCallId: id });
-  if (result?.error || !result?.data) throw Error(result?.error || 'Reference unavailable.');
+  const data = name.startsWith('mcp_') ? result : result?.data;
+  if (result?.error || !data) throw Error(result?.error || 'Reference unavailable.');
   await check();
   const after = await hooks.run('PostToolUse', { tool_name: name, tool_input: input, tool_use_id: id, tool_response: result }, signal);
   if (after.blocked) throw Error(after.reason || 'Reference blocked by hook.');
   await check();
-  return result.data;
+  return data;
 }
 
-export async function attachReferences(prompt: string, read: (name: 'glob' | 'file_read', input: Record<string, unknown>) => Promise<any>): Promise<ReferencePrompt> {
+export async function attachReferences(prompt: string, read: ReferenceReader,
+  resolveExtra?: (path: string) => Promise<Record<string, unknown> | undefined>): Promise<ReferencePrompt> {
   const paths = parseReferences(prompt);
   if (!paths.length) return prompt;
   if (paths.length > maxReferences) throw Error('At most 8 references per prompt.');
@@ -155,6 +163,12 @@ export async function attachReferences(prompt: string, read: (name: 'glob' | 'fi
     parts.push({ type: 'image', image: 'data:' + data.mediaType + ';base64,' + data.base64, mediaType: data.mediaType });
   };
   for (const path of paths) {
+    const extra = await resolveExtra?.(path);
+    if (extra) {
+      attachments.push(extra);
+      if (JSON.stringify(attachments).length > maxContext) throw Error('References exceed the context budget; select fewer or smaller files.');
+      continue;
+    }
     const target = parseReferenceRange(path);
     if (target.path.endsWith('/')) {
       if (target.offset !== undefined) throw Error('Directory references do not support line ranges.');

@@ -66,6 +66,8 @@ import { ensureAuth } from '../utils/interactiveAuth.js';
 import { builtinCommandName, commandHelp } from './slashCommands.js';
 import { allowedReferenceTool, attachReferences, referencePromptForHistory } from './contextReferences.js';
 import { filterReferenceFiles } from './contextReferenceIndex.js';
+import { loadSubagents } from '../subagents/delegate.js';
+import { agentReferenceSuggestions, mcpReferenceSuggestions, resolveExtraReference } from './referenceExtras.js';
 import { CONFIG } from '../utils/config.js';
 import { InkApprovalCoordinator, type PendingApproval } from '../approval/ink-approval.js';
 import { ApprovalPrompt, type ApprovalPromptInput } from './approval-prompt.js';
@@ -173,6 +175,18 @@ export function InkApp(props: InkAppProps) {
     return filtered;
   }, [props.workspace, props.tools, props.toolContext.verifyWorkspaceTrust, permissionPolicy]);
 
+  const listReferenceExtras = useCallback(async () => {
+    props.toolContext.verifyWorkspaceTrust?.();
+    const version = permissionPolicy.getPolicyVersion();
+    const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
+    const agents = agentReferenceSuggestions(loadSubagents(props.workspace));
+    const resources = await mcpReferenceSuggestions(props.mcpManager.listResourceServers(), async (name, args) => {
+      if (permissionPolicy.getPolicyVersion() !== version) throw Error('Permission policy changed during reference discovery.');
+      return allowedReferenceTool(name, args, props.tools, permissionPolicy, hooks);
+    });
+    return permissionPolicy.getPolicyVersion() === version ? [...agents, ...resources] : [];
+  }, [props.workspace, props.tools, props.mcpManager, props.toolContext.verifyWorkspaceTrust, permissionPolicy]);
+
   const handleSubmit = useCallback(async (input: string) => {
     const trimmed = input.trim();
     if (!trimmed || isThinking) return;
@@ -214,10 +228,12 @@ export function InkApp(props: InkAppProps) {
       const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
       const sessionId = props.activeSession.session.id;
       const referencePolicyVersion = permissionPolicy.getPolicyVersion();
-      const prompt = manualSkillInput(trimmed, props.skills) ? trimmed : await attachReferences(trimmed, async (name, args) => {
+      const readReference: import('./contextReferences.js').ReferenceReader = async (name, args) => {
         if (permissionPolicy.getPolicyVersion() !== referencePolicyVersion) throw Error('Permission policy changed during reference resolution.');
         return allowedReferenceTool(name, args, props.tools, permissionPolicy, hooks, abortController.signal);
-      });
+      };
+      const prompt = manualSkillInput(trimmed, props.skills) ? trimmed : await attachReferences(trimmed, readReference,
+        path => resolveExtraReference(path, () => loadSubagents(props.workspace), props.mcpManager.listResourceServers(), readReference));
       if (permissionPolicy.getPolicyVersion() !== referencePolicyVersion) throw Error('Permission policy changed during reference resolution.');
       // Show only the resolved attachment summaries. The actual content is
       // retained in the same prompt sent to Core and its durable transcript.
@@ -607,6 +623,7 @@ export function InkApp(props: InkAppProps) {
         onSubmit={handleSubmit}
         onEmptyCtrlD={exit}
         listReferenceFiles={listReferenceFiles}
+        listReferenceExtras={listReferenceExtras}
         skillCommands={userSkillCommands(props.skills)}
         frameHeight={frameHeight}
         rowsBelowInput={showExitHint ? 1 : 0}

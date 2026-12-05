@@ -12,6 +12,8 @@ import { useArrowKeyHistory } from '../hooks/useArrowKeyHistory.js';
 import { useHistorySearch } from '../hooks/useHistorySearch.js';
 import { HistorySearchDialog } from './HistorySearchDialog.js';
 
+import { rankExtraReferences, type ReferenceExtra } from './referenceExtras.js';
+
 type InputSuggestion = { name: string; desc: string; path?: string };
 
 interface MessageInputProps {
@@ -30,6 +32,7 @@ interface MessageInputProps {
   isActive?: boolean;
   inputRouter?: React.MutableRefObject<OceanInputHandler | null>;
   listReferenceFiles?: () => Promise<string[]>;
+  listReferenceExtras?: () => Promise<ReferenceExtra[]>;
   skillCommands?: readonly { name: string; desc: string }[];
 }
 
@@ -49,6 +52,7 @@ export function MessageInput({
   isActive = true,
   inputRouter,
   listReferenceFiles,
+  listReferenceExtras,
   skillCommands = [],
 }: MessageInputProps) {
   // Selection is updated synchronously before any subsequent key handler.
@@ -96,11 +100,18 @@ export function MessageInput({
     referenceFilesRef.current = files;
     renderReferenceFiles(files);
   };
+  const extraReferencesRef = useRef<ReferenceExtra[]>([]);
+  const [extraReferences, renderExtraReferences] = useState<ReferenceExtra[]>([]);
+  const setExtraReferences = (items: ReferenceExtra[]) => { extraReferencesRef.current = items; renderExtraReferences(items); };
   // Real filtered suggestions logic
   const getMatches = (val: string, offset: number): InputSuggestion[] => {
     if (historyNav.isActive() || searchRecall.current) return [];
     const reference = activeReference(val, offset);
-    if (reference) return rankReferences(referenceFilesRef.current, reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
+    if (reference) {
+      const files = rankReferences(referenceFilesRef.current, reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
+      const extras = rankExtraReferences(extraReferencesRef.current, reference.query).map(item => ({ name: formatReference(item.path), desc: item.description, path: item.path }));
+      return [...files, ...extras.filter(item => !files.some(file => file.path === item.path))];
+    }
     const midCommand = findMidInputSlashCommand(val, offset);
     if (!midCommand && (!val.startsWith('/') || val.includes(' ') || offset !== val.length)) return [];
     const search = (midCommand ? '/' + midCommand.partialCommand : val).toLowerCase();
@@ -222,7 +233,15 @@ export function MessageInput({
     }
     return () => { cancelled = true; };
   }, [referenceActive, isActive, listReferenceFiles]);
-  const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, skillCommands, historyNav.active]);
+  useEffect(() => {
+    let cancelled = false;
+    setExtraReferences([]);
+    if (referenceActive && isActive && listReferenceExtras) {
+      void listReferenceExtras().then(items => { if (!cancelled) setExtraReferences(items); }).catch(() => {});
+    }
+    return () => { cancelled = true; };
+  }, [referenceActive, isActive, listReferenceExtras]);
+  const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, extraReferences, skillCommands, historyNav.active]);
 
   const slashSuggestions = activeMatches.length > 0 && typeof activeMatches[0]?.path !== 'string';
   const ghost = slashSuggestions && cursorOffset === value.length && activeMatches[selectedIndex]?.name.startsWith(value)
