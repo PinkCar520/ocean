@@ -69,7 +69,7 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toContain('─'.repeat(columns - 1));
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
       t.reset(); await t.key('/');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10 of 15'));
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10 of 19'));
       expect(t.read()).not.toContain('/exit');
     });
   });

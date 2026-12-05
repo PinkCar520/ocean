@@ -1,18 +1,16 @@
 import { cliHints, selectionMarker } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
 import React, { useState, useCallback } from 'react';
-import { render, Box, Text, useInput, useApp } from 'ink';
-import chalk from 'chalk';
+import { render, Box, Text, useInput } from 'ink';
 
 interface AuthAppProps {
-  onSelect: (action: 'browser' | 'headless' | 'apiKey') => void;
+  onSelect: (action: 'browser' | 'headless' | 'apiKey' | 'exit') => void;
 }
 
 /**
  * Modern Auth UI using Ink
  */
 export function AuthUI({ onSelect }: AuthAppProps) {
-  const { exit } = useApp();
   const [selectedIndex, setSelectedIndex] = useState(0);
 
   const options = [
@@ -31,12 +29,7 @@ export function AuthUI({ onSelect }: AuthAppProps) {
     }
     if (key.return) {
       const selected = options[selectedIndex];
-      if (selected.value === 'exit') {
-        exit();
-        process.exit(0);
-      } else {
-        onSelect(selected.value as any);
-      }
+      onSelect(selected.value as Parameters<AuthAppProps['onSelect']>[0]);
     }
     if (input === '1' || input === '2' || input === '3' || input === '4') {
         const idx = parseInt(input) - 1;

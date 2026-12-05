@@ -173,6 +173,19 @@ def run():
             assert creds.stat().st_mode & 0o777 == 0o600
             send(b'y\r')
             wait(lambda s: 'Type your query' in s, 'interactive startup')
+            if not BROWSER:
+                query('/login')
+                wait(lambda s: 'Sign in with Device Code' in s, 'interactive slash login opens auth host')
+                send(b'2')
+                auth_url = wait(lambda s: re.search(r'http://127\.0\.0\.1:\d+/api/auth/oauth/authorize\?[^\s]+', s), 'slash login authorization URL')
+                params = urllib.parse.parse_qs(urllib.parse.urlsplit(auth_url.group()).query)
+                assert call(params['redirect_uri'][0] + '?' + urllib.parse.urlencode({'code': 'second', 'state': params['state'][0]})) == 200
+                wait(lambda s: 'Type your query' in s, 'interactive host restored after slash login')
+                assert len(exchanges) == 2 and exchanges[1]['code'] == 'second'
+            query('/help')
+            wait(lambda s: 'Available Commands:' in s and '/add-dir' in s and '/quit' in s, 'complete slash help')
+            query('/whoami')
+            wait(lambda s: 'Status: Logged In' in s and 'Identity:' in s, 'slash whoami')
             query('ALLOW_CASE')
             wait(lambda s: 'Approval required' in s and 'Allow once' in s, 'allow prompt')
             assert not (workspace / 'allowed.txt').exists()
