@@ -77,11 +77,13 @@ def run(theme, columns):
         menu = bytes(trace[offset:])
         assert '/sessions' not in plain(menu), 'reference six-row window'
         assert 'Showing 1-10' not in plain(menu), 'legacy count row'
+        assert re.search(r'❯ /help\s+Show', plain(menu)), 'selected command pointer'
         if theme != 'terminal':
             suggestion = b'87;105;247' if theme == 'light' else b'177;185;249'
             assert b'\x1b[38;2;' + suggestion + b'm' in menu, 'selected suggestion foreground'
+            assert re.search(rb'\x1b\[1m(?:\x1b\[[0-9;]+m)*/help', menu), 'selected command bold'
         send(b'\x1b[B')
-        wait(lambda b: re.search(r'❯\s+/\s*login', plain(b)), 'command selection')
+        wait(lambda b: re.search(r'❯ /login\s+Sign in', plain(b)), 'command selection')
         send(b'\r')
         wait(lambda b: 'Accepted: /login' in plain(b), 'command submit')
         print(f'PASS {theme} {columns} columns', flush=True)

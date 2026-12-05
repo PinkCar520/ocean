@@ -1,6 +1,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { cliColors } from './design/tokens.js';
+import { selectionMarker } from './design/symbols.js';
 import { stringWidth } from './markdown/format.js';
 
 export type CommandSuggestion = { name: string; desc: string };
@@ -39,20 +40,21 @@ export function formatCommandSuggestion(item: CommandSuggestion, nameWidth: numb
   };
 }
 
-/** Non-overlay slash command menu; reference uses ordinary weight and foreground-only selection. */
+/** Reference spacing and foreground selection, with Ocean's requested focus marker and bold command name. */
 export function PromptInputFooterSuggestions({ items, selected, columns, rows }: {
   items: readonly CommandSuggestion[]; selected: number; columns: number; rows: number;
 }) {
   if (!items.length) return null;
   const nameWidth = commandSuggestionColumns(items, columns);
   const { start, end } = commandSuggestionWindow(items.length, selected, rows);
-  return <Box flexDirection="column" paddingX={2} justifyContent="flex-end">
+  return <Box flexDirection="column" paddingRight={2} justifyContent="flex-end">
     {items.slice(start, end).map((item, i) => {
       const focused = start + i === selected;
       const color = focused ? cliColors.suggestion : undefined;
       const { name, description } = formatCommandSuggestion(item, nameWidth, columns);
       return <Text key={item.name} wrap="truncate">
-        <Text color={color} dimColor={!focused}>{name}</Text>
+        <Text color={color}>{selectionMarker(focused)}</Text>
+        <Text color={color} dimColor={!focused} bold={focused}>{name}</Text>
         <Text color={color} dimColor={!focused}>{description}</Text>
       </Text>;
     })}

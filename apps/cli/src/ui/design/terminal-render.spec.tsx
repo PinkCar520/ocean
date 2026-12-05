@@ -78,7 +78,7 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => expect(t.read()).toMatch(/\/new\s+Start a new/));
       expect(t.read()).not.toContain('/sessions');
       expect(t.read()).not.toContain('Showing 1-10');
-      expect(t.read()).not.toMatch(/❯\s+\/help\s+Show/);
+      expect(t.read()).toMatch(/❯ \/help\s+Show/);
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
     });
   });
@@ -88,7 +88,7 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
       await t.key('/'); await vi.waitFor(() => expect(t.read()).toMatch(/\/new\s+Start a new/));
       t.reset(); await t.key('\x1b[B');
-      await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+\/\s*login/));
+      await vi.waitFor(() => expect(t.read()).toMatch(/❯ \/login\s+Sign in/));
       await t.key('\r'); await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('/login'));
     });
   });
@@ -97,7 +97,7 @@ describe('real Ink terminal design regressions', () => {
     await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
       await t.key('/');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10'));
+      await vi.waitFor(() => expect(t.read()).toMatch(/❯ \/help\s+Show/));
       await t.burst('\x1b[B', '\x1b[B', '\r');
       await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('/logout'));
       expect(submit).toHaveBeenCalledTimes(1);
