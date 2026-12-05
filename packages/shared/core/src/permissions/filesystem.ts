@@ -436,7 +436,7 @@ function normalizePatternToPath({ patternRoot, pattern, rootPath }: {
 export function normalizePatternsToPath(patternsByRoot: ReadonlyMap<string | null, readonly string[]>, root: string): string[] {
   const toPosix = (value: string) => path.resolve(value).split(sep).join('/');
   const rootPath = toPosix(root);
-  const result = new Set(patternsByRoot.get(null) ?? []);
+  const result = new Set((patternsByRoot.get(null) ?? []).filter(pattern => !pattern.startsWith('!')));
   for (const [patternRoot, patterns] of patternsByRoot) {
     if (patternRoot === null) continue;
     // Different Windows drives have no meaningful relative pattern.
