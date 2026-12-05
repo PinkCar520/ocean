@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { cases, limits, prepareRequest, usageFromSse } from './agentEvalCases.mjs';
 test('real-model evaluation tasks have independent oracles and fixed limits', () => {

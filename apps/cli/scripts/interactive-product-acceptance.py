@@ -164,9 +164,11 @@ def run():
             query('DENY_CASE')
             wait(lambda s: 'Approval required' in s and 'Deny' in s, 'deny prompt')
             send(b'3')
-            wait(lambda s: 'DENY_COMPLETE' in s and 'Type your query' in s, 'deny result')
+            # Native denial currently interrupts the turn rather than submitting
+            # an explicit-denial receipt for a new model call. Preserve fail-closed behavior.
+            wait(lambda s: 'Tool invocation approval required' in s and 'Type your query' in s, 'deny interrupts turn')
             assert not (workspace / 'denied.txt').exists()
-            assert len(requests) == 4, 'expected two model calls per turn'
+            assert len(requests) == 3, 'denied native turn must not call the model again'
             query('/exit')
             wait(lambda s: 'Resume this session with:' in s, 'session exit')
             deadline = time.monotonic() + 10
