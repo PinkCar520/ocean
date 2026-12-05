@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { skillScopesAllowTool, skillRequiresToolApproval } from '@ocean/core';
+import { skillScopesAllowTool, skillRequiresToolApproval, skillRevisionDigest, substituteArguments } from '@ocean/core';
+import type { LoadedSkill } from '../types.js';
+import { skillRevision } from '../skills/skill-revision.js';
 import type { SessionSkillActivation } from '../skills/core-session-skills.js';
 import { pluginContributions } from '../plugins/registry.js';
 import type { SessionStore, StoredSession } from '../utils/session-store.js';
@@ -16,6 +18,7 @@ export interface SubagentDefinition {
   memory?: AgentMemoryScope;
   source?: AgentDefinitionSource;
   disallowedTools?: string[];
+  skills?: string[];
 }
 const READ_ONLY = new Set(['file_read', 'grep', 'glob']);
 const REFERENCE_TOOL_NAMES: Readonly<Record<string, string>> = { Read: 'file_read', Grep: 'grep', Glob: 'glob' };
@@ -26,6 +29,7 @@ const agentFrontmatter = z.object({
   disallowedTools: z.union([z.string(), z.array(z.string())]).optional(),
   maxTurns: z.union([z.number(), z.string()]).optional(),
   memory: z.unknown().optional(),
+  skills: z.union([z.string(), z.array(z.string())]).optional(),
 }).passthrough();
 
 /** Reference markdownConfigLoader tool-list semantics, adapted to the existing
@@ -37,6 +41,58 @@ function agentTools(value: string | string[] | undefined, fallback: string[]): s
   if (names.length > 128 || names.some(name => name !== '*' && !/^[a-zA-Z0-9_-]{1,128}$/.test(name)))
     throw new Error('Unsupported agent tool list');
   return [...new Set(names.map(name => Object.hasOwn(REFERENCE_TOOL_NAMES, name) ? REFERENCE_TOOL_NAMES[name] : name))];
+}
+
+/** Reference runAgent.ts: resolve explicit frontmatter Skills before the child
+ * starts. Ambiguous or missing names fail closed rather than silently dropping
+ * a possible restriction. Only the already-discovered Host catalog is used. */
+function agentSkillNames(value: string | string[] | undefined): string[] {
+  const entries = typeof value === 'string' ? value.split(/[,\s]+/) : value ?? [];
+  const names = [...new Set(entries.map(entry => entry.trim()).filter(Boolean))];
+  if (names.length > 64 || names.some(name => !/^[a-zA-Z0-9_.:-]{1,128}$/.test(name)))
+    throw new Error('Unsupported agent Skill list');
+  return names;
+}
+
+function preloadAgentSkills(names: readonly string[], catalog: readonly LoadedSkill[],
+  inherited: readonly SessionSkillActivation[]) {
+  const bindings = new Map(inherited.map(binding => [binding.id, binding]));
+  const messages: ModelMessage[] = [];
+  const seen = new Set<string>();
+  for (const name of names) {
+    const exact = catalog.filter(skill => skill.manifest.name === name);
+    const matches = exact.length ? exact : catalog.filter(skill =>
+      skill.source === 'plugin' && skill.manifest.name.endsWith(':' + name));
+    if (matches.length !== 1) throw new Error('Missing or ambiguous subagent Skill: ' + name);
+    const skill = matches[0];
+    const id = skill.manifest.name;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    // A delegated model cannot bypass manual-only or conditional activation.
+    if (skill.manifest['disable-model-invocation'] || skill.manifest.paths?.length)
+      throw new Error('Subagent Skill requires a separate activation channel: ' + id);
+    const body = skill.content;
+    const revision = skillRevision(skill, body);
+    const current = bindings.get(id);
+    const scope = skill.manifest['allowed-tools'];
+    const approval = skill.manifest['requires-approval'];
+    const allowedTools = current
+      ? (current.allowedTools === undefined && scope === undefined ? undefined :
+        [...READ_ONLY].filter(tool => skillScopesAllowTool(tool, [current.allowedTools, scope])))
+      : scope;
+    const requiresApproval = current
+      ? [...new Set([...(current.requiresApproval ?? []), ...(approval ?? [])])]
+      : approval;
+    bindings.set(id, {
+      id, source: skill.source ?? 'project',
+      revision: current ? skillRevisionDigest(['child-preload-v1', current.revision ?? null, revision]) : revision,
+      ...(allowedTools === undefined ? {} : { allowedTools: [...allowedTools] }),
+      ...(requiresApproval === undefined ? {} : { requiresApproval: [...requiresApproval] }),
+    });
+    messages.push({ role: 'user', content: 'Preloaded Skill: ' + id + '\n' +
+      substituteArguments(body, undefined, true, skill.manifest.arguments) });
+  }
+  return { bindings: [...bindings.values()], messages };
 }
 
 export function loadSubagents(workspace: string, home = homedir()): SubagentDefinition[] {
@@ -65,7 +121,8 @@ export function loadSubagents(workspace: string, home = homedir()): SubagentDefi
         const memory = isAgentMemoryScope(fields.memory) && agentMemoryScopeAllowed(fields.memory, source) ? fields.memory : undefined;
         const tools = agentTools(fields.tools, [...READ_ONLY]);
         const disallowedTools = agentTools(fields.disallowedTools, []);
-        definitions.set(fields.name, { name: fields.name, description: fields.description.replace(/\\n/g, '\n'), prompt: match[2], tools, disallowedTools, maxSteps, source, ...(memory ? { memory } : {}) });
+        const skills = agentSkillNames(fields.skills);
+        definitions.set(fields.name, { name: fields.name, description: fields.description.replace(/\\n/g, '\n'), prompt: match[2], tools, disallowedTools, maxSteps, source, ...(skills.length ? { skills } : {}), ...(memory ? { memory } : {}) });
       } catch { /* Malformed or unsupported definitions cannot contribute executable agents. */ }
     }
   }
@@ -82,6 +139,7 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
   }) => Promise<{ text: string }>;
   /** Derived only from the authoritative parent's Core journal. */
   inheritSkills?: () => Promise<readonly SessionSkillActivation[]>;
+  skills?: readonly LoadedSkill[];
   history?: ModelMessage[];
   persistence?: { store: SessionStore; sessionId: string; workspace: string };
   /** Future writers must supply a separate authorization boundary; currently no write tools are exposed. */
@@ -154,7 +212,9 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
               void persistTask().catch(() => undefined);
             }, 5_000);
           }
-          const inheritedSkills = await parent.inheritSkills?.() ?? [];
+          const inherited = await parent.inheritSkills?.() ?? [];
+          const preloaded = preloadAgentSkills(definition.skills ?? [], parent.skills ?? [], inherited);
+          const inheritedSkills = preloaded.bindings;
           const scopes = inheritedSkills.map(skill => skill.allowedTools);
           const tools = Object.fromEntries(Object.entries(parent.tools).filter(([name]) => READ_ONLY.has(name) &&
             skillScopesAllowTool(name, scopes) &&
@@ -169,6 +229,7 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
             : undefined;
           const childMessages: ModelMessage[] = [
             ...(typeof memory === 'string' && memory ? [{ role: 'user' as const, content: memory }] : []),
+            ...preloaded.messages,
             { role: 'user', content: input.task },
           ];
           const result = await parent.run(childMessages, {

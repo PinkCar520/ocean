@@ -265,6 +265,7 @@ async function executeCoreLocal(
       systemPrompt,
       signal: options.signal,
       approvalHandler: options.delegation?.approvalHandler,
+      skills: options.skills,
       inheritSkills: async () => {
         const history = await events.read(options.runId);
         const snapshot = replayRuntime(options.runId, history);

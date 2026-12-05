@@ -250,3 +250,48 @@ it('passes only parent Skill-restricted tools to the child and does not read mem
   expect(run.mock.calls[0][1].inheritedSkills).toEqual(inheritedSkills);
   expect(readAgentMemory).not.toHaveBeenCalled();
 });
+
+it('preloads declared Skills from the Host catalog before execution and intersects restrictions', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-agent-skill-preload-'));
+  try {
+    const dir = join(root, '.ocean', 'agents');
+    const home = join(root, 'home');
+    await mkdir(dir, { recursive: true }); await mkdir(home);
+    await writeFile(join(dir, 'review.md'), ['---', 'name: review', 'description: Review', 'tools: [Read, Grep, Glob]', 'skills: [review-skill, shared]', '---', 'Review'].join('\n'));
+    const definitions = loadSubagents(root, home);
+    expect(definitions[0].skills).toEqual(['review-skill', 'shared']);
+    const run = vi.fn().mockResolvedValue({ text: 'done' });
+    const readAgentMemory = vi.fn(async () => 'private');
+    const tool = createDelegationTool([{ ...definitions[0], memory: 'project' }], {
+      model: {}, systemPrompt: 'parent', tools: { file_read: { readAgentMemory }, grep: {}, glob: {}, bash: {} }, run,
+      skills: [
+        { manifest: { name: 'review-skill', description: 'Review', 'allowed-tools': ['file_read', 'glob'], 'requires-approval': ['file_read'] }, content: 'REVIEW_GUIDANCE', sourcePath: '/review', source: 'project' },
+        { manifest: { name: 'plugin:shared', description: 'Shared', 'allowed-tools': ['file_read', 'grep'] }, content: 'SHARED_GUIDANCE', sourcePath: '/shared', source: 'plugin' },
+      ],
+      inheritSkills: async () => [{ id: 'review-skill', source: 'project', revision: 'a'.repeat(64), allowedTools: ['file_read', 'grep'], requiresApproval: ['grep'] }],
+    });
+    await tool.execute({ agent: 'review', task: 'Inspect' }, { toolCallId: 'preload' });
+    expect(run.mock.calls[0][0].map((message: any) => message.content)).toEqual(['Preloaded Skill: review-skill\nREVIEW_GUIDANCE', 'Preloaded Skill: plugin:shared\nSHARED_GUIDANCE', 'Inspect']);
+    expect(Object.keys(run.mock.calls[0][1].tools)).toEqual(['file_read']);
+    expect(run.mock.calls[0][1].inheritedSkills).toMatchObject([
+      { id: 'review-skill', allowedTools: ['file_read'], requiresApproval: ['grep', 'file_read'] },
+      { id: 'plugin:shared', source: 'plugin', allowedTools: ['file_read', 'grep'] },
+    ]);
+    expect(readAgentMemory).not.toHaveBeenCalled();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it.each(['missing', 'ambiguous', 'manual', 'conditional'] as const)('rejects %s preload without starting a child model', async kind => {
+  const run = vi.fn();
+  const skills = [
+    { manifest: { name: 'p:ambiguous', description: 'P' }, sourcePath: '/p', content: 'P', source: 'plugin' as const },
+    { manifest: { name: 'q:ambiguous', description: 'Q' }, sourcePath: '/q', content: 'Q', source: 'plugin' as const },
+    { manifest: { name: 'manual', description: 'Manual', 'disable-model-invocation': true }, sourcePath: '/manual', content: 'M' },
+    { manifest: { name: 'conditional', description: 'Conditional', paths: ['src'] }, sourcePath: '/conditional', content: 'C' },
+  ];
+  const tool = createDelegationTool([{ name: 'review', description: 'Review', prompt: '', tools: ['*'], skills: [kind], maxSteps: 1 }], {
+    model: {}, systemPrompt: '', tools: { file_read: {} }, skills, run,
+  });
+  await expect(tool.execute({ agent: 'review', task: 'Inspect' }, { toolCallId: kind })).rejects.toThrow(/subagent Skill|Subagent Skill/);
+  expect(run).not.toHaveBeenCalled();
+});
