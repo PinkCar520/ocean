@@ -50,6 +50,28 @@ describe('CLI shared Agent Core execution and side effects', () => {
   expect(replayRuntime('late-run', events).state).toBe('cancelled');
   expect(events.some(event => event.type === 'tool.proposed' || event.type === 'run.completion_verified')).toBe(false);
  });
+ it('persists cancellation when Stop verification resolves late without committing the final reply', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-local-cancel-stop-')); roots.push(root);
+  const sessions = new SessionStore(join(root, 'sessions'));
+  const session = await sessions.create(root);
+  await sessions.save(session.id, root, [{ role: 'user', content: 'cancel at Stop' }]);
+  const controller = new AbortController();
+  const runtimeDirectory = join(root, 'events');
+  next.mockResolvedValueOnce({ kind: 'complete', text: 'late final reply' });
+  await expect(runOceanCoreLocal({
+   sessionStore: sessions, sessionId: session.id, runId: 'stop-run', workspace: root,
+   runtimeDirectory, model: {} as any, systemPrompt: 'test', signal: controller.signal,
+   tools: {}, authorization: { evaluate: async () => 'allow' },
+   completion: { verify: async () => {
+    controller.abort(new Error('stop cancelled'));
+    return ['late verification'];
+   } },
+  })).rejects.toThrow('stop cancelled');
+  expect((await sessions.load(session.id, root)).messages.map(m => m.role)).toEqual(['user']);
+  const history = await new FileRuntimeEventStore(runtimeDirectory).read('stop-run');
+  expect(replayRuntime('stop-run', history)).toMatchObject({ state: 'cancelled', completionVerified: false });
+  expect(next).toHaveBeenCalledTimes(1);
+ });
  it('passes real local tools through pre/post hooks, durable journal and transcript pairs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-local-agent-')); roots.push(root);
   const sessions = new SessionStore(join(root, 'sessions'));
