@@ -28,6 +28,8 @@ OUTPUT = pathlib.Path(sys.argv[1]).resolve()
 OUTPUT.mkdir(parents=True, exist_ok=True)
 ENTRY = ROOT / 'apps/cli/dist/index.js'
 BROWSER = '--gateway-browser' in sys.argv[2:]
+SLASH_ONLY = '--slash-only' in sys.argv[2:]
+assert not (BROWSER and SLASH_ONLY)
 CSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
 def plain(data):
     return CSI.sub(b'', data).decode('utf-8', errors='replace')
@@ -94,6 +96,8 @@ def run():
                 tool_result = any(m['role'] == 'tool' for m in messages[user_index + 1:])
                 if 'REFERENCE_CASE' in json.dumps(user):
                     pass
+                elif 'SLASH_SESSION_CASE' in json.dumps(user):
+                    delta, reason = {'role': 'assistant', 'content': 'SLASH_SESSION_REPLY'}, 'stop'
                 elif tool_result:
                     delta = {'role': 'assistant', 'content': 'DENY_COMPLETE' if denied else 'ALLOW_COMPLETE'}
                     reason = 'stop'
@@ -220,6 +224,74 @@ def run():
             wait(lambda s: 'Available Commands:' in s and '/add-dir' in s and '/quit' in s, 'complete slash help')
             query('/whoami')
             wait(lambda s: 'Status: Logged In' in s and 'Identity:' in s, 'slash whoami')
+            if SLASH_ONLY:
+                # These assertions target the compiled product, not component mocks.
+                # Command-only interactions must never dispatch a model request.
+                def check(value, expected):
+                    before = len(requests)
+                    query(value)
+                    wait(lambda s: expected in s and 'Type your query' in s, 'slash ' + value)
+                    assert len(requests) == before, 'local command unexpectedly called the model: ' + value
+                check('/tools', 'Available Tools:')
+                check('/tasks', 'No task plan in this session.')
+                check('/permissions', 'Permission mode: default')
+                check('/mode plan', 'Permission mode: plan')
+                check('/permissions', 'Permission mode: plan')
+                check('/mode invalid-fixture-mode', 'Unknown mode: invalid-fixture-mode')
+                check('/permissions default', 'Permission mode: default')
+                check('/model', 'pty-fixture (local)')
+                check('/model missing-fixture-model', 'Model not found: missing-fixture-model')
+                check('/model pty-fixture', 'Selected model: pty-fixture')
+                check('/add-dir', 'Provide a directory path.')
+                check('/remove-dir', 'Provide a directory path.')
+                additional = root / 'additional'
+                additional.mkdir()
+                check('/add-dir ' + str(additional), 'Session working directories: ' + str(additional))
+                check('/remove-dir ' + str(additional), 'Session working directories: (none)')
+                check('/resume', 'Usage: /resume <session-id>')
+                check('/unregistered-fixture-command', 'Unknown command: /unregistered-fixture-command')
+                query('/skills')
+                wait(lambda s: 'Search skills' in s and 'Esc to close' in s, 'skills panel opened')
+                send(b'\x1b')
+                wait(lambda s: 'Type your query' in s, 'skills panel closed')
+                query('/mcp')
+                wait(lambda s: 'Manage MCP servers' in s and 'No MCP servers configured' in s, 'MCP panel opened')
+                send(b'\x1b')
+                wait(lambda s: 'Type your query' in s, 'MCP panel closed')
+                assert not requests, 'slash commands or panels called the model'
+                query('SLASH_SESSION_CASE')
+                wait(lambda s: 'SLASH_SESSION_REPLY' in s and 'Type your query' in s, 'real session seed')
+                assert len(requests) == 1
+                session_files = list((home / '.ocean/sessions').glob('*.json'))
+                saved = [(file, json.loads(file.read_text())) for file in session_files if not file.name.startswith('journal-')]
+                original_file, original = next((file, session) for file, session in saved if 'SLASH_SESSION_CASE' in json.dumps(session.get('messages', [])))
+                original_id = original['id']
+                check('/sessions', original_id)
+                query('/new')
+                match = wait(lambda s: re.search(r'Started session ([0-9a-f-]{36})', s), 'new session id')
+                assert match.group(1) != original_id
+                assert json.loads(original_file.read_text())['messages'] == original['messages'], 'new session mutated prior conversation'
+                check('/resume ' + original_id, 'Resumed ')
+                wait(lambda s: 'SLASH_SESSION_REPLY' in s, 'restored session content')
+                check('/clear', 'Conversation cleared')
+                assert json.loads(original_file.read_text())['messages'] == [], 'clear did not persist'
+                check('/logout', 'Successfully logged out. Credentials removed.')
+                assert not creds.exists(), 'slash logout left credentials'
+                check('/whoami', 'Status: Not Logged In')
+                assert len(requests) == 1, 'command dispatched an extra model request'
+                query('/quit')
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    pump()
+                    result, status = os.waitpid(pid, os.WNOHANG)
+                    if result:
+                        reaped = True
+                        assert os.waitstatus_to_exitcode(status) == 0
+                        break
+                assert reaped, 'slash quit did not exit'
+                print('PASS compiled CLI slash command and session state acceptance', flush=True)
+                return
+
             raw_ready()
             send(b'REFERENCE_CASE @reference-')
             wait(lambda s: '@reference-fixture.txt' in s and 'File' in s, 'reference completion candidates')
@@ -271,8 +343,9 @@ def run():
             assert 'Not logged in' in command('whoami')
             print('PASS compiled CLI ' + ('Chromium and real Gateway OAuth' if BROWSER else 'fixture OAuth') + ', trust, approval/denial, tool effects, session exit and logout')
         finally:
-            (OUTPUT / 'interactive-product.ansi').write_bytes(trace)
-            (OUTPUT / 'interactive-product.txt').write_text(plain(trace), encoding='utf-8')
+            evidence = 'slash-product' if SLASH_ONLY else 'interactive-product'
+            (OUTPUT / (evidence + '.ansi')).write_bytes(trace)
+            (OUTPUT / (evidence + '.txt')).write_text(plain(trace), encoding='utf-8')
             if not reaped:
                 try:
                     os.kill(pid, signal.SIGKILL)

@@ -25,11 +25,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build CLI executable and dependencies
+        id: build-cli
         run: pnpm --filter '@ocean/cli...' build
       - name: Verify real native PTY and capture ANSI evidence
         run: python3 apps/cli/scripts/native-terminal-acceptance.py "$RUNNER_TEMP/cli-native-terminal"
       - name: Verify compiled CLI login and interactive workflow
         run: python3 apps/cli/scripts/interactive-product-acceptance.py "$RUNNER_TEMP/cli-native-terminal"
+      - name: Verify compiled CLI slash commands and session state
+        if: ${{ !cancelled() && steps.build-cli.outcome == 'success' }}
+        run: python3 apps/cli/scripts/interactive-product-acceptance.py "$RUNNER_TEMP/cli-native-terminal" --slash-only
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'

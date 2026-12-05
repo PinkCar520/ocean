@@ -171,7 +171,10 @@ it('accepts a newly rendered async reference candidate on the first Tab without 
     await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
     await t.key('inspect @reference-');
     await vi.waitFor(() => expect(t.read()).toContain('@reference-fixture.txt'));
+    t.reset();
     await t.key('\t');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+inspect @reference-fixture\.txt/));
+    expect(submit).not.toHaveBeenCalled();
     await t.key('\r');
     await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('inspect @reference-fixture.txt '));
     expect(submit).toHaveBeenCalledTimes(1);
