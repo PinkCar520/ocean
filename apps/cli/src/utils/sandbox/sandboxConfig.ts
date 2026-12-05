@@ -170,6 +170,11 @@ export function convertToSandboxRuntimeConfig(
 ): SandboxRuntimeConfig {
   const denyRead = ['.ssh', '.aws', '.azure', '.gnupg', '.ocean', '.claude'].map(name => path.join(home, name));
   const denyWrite = [...protectedSettings];
+  // The execution cwd is not itself a source of authority. Only the Host's
+  // workspace and separately approved working roots can authorize writes.
+  const approved = unique([workspace, ...roots].map(p => path.resolve(p)));
+  if (!approved.some(root => contains(root, path.resolve(cwd))))
+    throw new Error('Sandbox cwd requires an approved working root');
   const writable = unique([workspace, cwd, ...roots].map(p => path.resolve(p)));
   for (const dir of writable) {
     if (dir === path.parse(dir).root || contains(dir, home)) throw new Error('Unsafe sandbox writable root');

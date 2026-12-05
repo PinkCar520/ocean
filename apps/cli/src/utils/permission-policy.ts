@@ -8,6 +8,7 @@ import {
   evaluatePermissionDecision,
   parsePermissionSettings,
   getManagedPermissionPaths,
+  mergeManagedPermissionSettings,
   normalizeRules,
   uniquePermissionRuleIds,
   type PermissionAction,
@@ -350,7 +351,7 @@ export class PermissionPolicy {
       if (value === 'invalid' || (managedSource.required && !value)) return this.cacheInvalid(now);
       if (value) managedLayers.push({ settings: value, sourceRoot: workspaceRoot, source: 'managed' });
     }
-    const managed = Object.assign({}, ...managedLayers.map(layer => layer.settings)) as PermissionSettings;
+    const managed = mergeManagedPermissionSettings(managedLayers.map(layer => layer.settings));
 
     const layers: typeof managedLayers = [];
     let invalid = false;

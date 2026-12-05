@@ -88,6 +88,17 @@ export function parsePermissionSettings(value: unknown): PermissionSettings | nu
   return mode === undefined ? value : { ...value, mode };
 }
 
+/** Managed-only restrictions are monotonic across Ocean administrator drop-ins.
+ * Reference policySettings exclusively supplies rules when this flag is true.
+ * Other managed fields retain the existing ordered override semantics.
+ */
+export function mergeManagedPermissionSettings(layers: readonly PermissionSettings[]): PermissionSettings {
+  return {
+    ...Object.assign({}, ...layers),
+    allowManagedPermissionRulesOnly: layers.some(layer => layer.allowManagedPermissionRulesOnly === true),
+  };
+}
+
 export function wildcardToRegex(pattern: string): RegExp {
   const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&');
   const regex = escaped.replace(/\*/g, '.*').replace(/\?/g, '.');

@@ -30,6 +30,27 @@ it('projects rooted deny/ask paths and protects Host settings', async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+it('does not turn the shell cwd into an unapproved writable root', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-cwd-')));
+  try {
+    const workspace = path.join(root, 'workspace'), home = path.join(root, 'home');
+    const nested = path.join(workspace, 'nested'), external = path.join(root, 'external');
+    const sibling = path.join(root, 'external-other');
+    await mkdir(nested, { recursive: true });
+    await mkdir(home);
+    await mkdir(external);
+    await mkdir(sibling);
+    await mkdir(path.join(home, '.ocean'));
+    await writeFile(path.join(home, '.ocean', 'settings.json'), JSON.stringify({ sandbox: { enabled: true } }));
+    const policy = new PermissionPolicy(workspace, home);
+    expect(policy.getSandboxPolicy(nested).config?.filesystem.allowWrite).toContain(nested);
+    expect(() => policy.getSandboxPolicy(external)).toThrow('approved working root');
+    const approved = new PermissionPolicy(workspace, home, { additionalDirectories: [external] });
+    expect(approved.getSandboxPolicy(external).config?.filesystem.allowWrite).toContain(external);
+    expect(() => approved.getSandboxPolicy(sibling)).toThrow('approved working root');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 it('does not let a lower settings layer disable an enabled sandbox', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-settings-'));
   try {

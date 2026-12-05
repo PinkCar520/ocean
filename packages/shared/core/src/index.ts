@@ -14,6 +14,7 @@ export {
   isPermissionSettings,
   parsePermissionSettings,
   getManagedPermissionPaths,
+  mergeManagedPermissionSettings,
   permissionHookVerdict,
   isReadOnlyTool,
   isPowerShellCommandGrantEligible,
