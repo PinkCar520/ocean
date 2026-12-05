@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { activeReference, attachReferences, completeReference, parseReferences, rankReferences, allowedReferenceTool } from './contextReferences.js';
+import { activeReference, attachReferences, completeReference, parseReferences, rankReferences, allowedReferenceTool, parseReferenceRange, referencePromptForHistory } from './contextReferences.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 
 it('parses multiple quoted references, ignores email and ranks relative paths', () => {
@@ -32,4 +32,17 @@ it('never reads a denied or ask-gated path and respects hooks and policy drift',
   await expect(allowedReferenceTool('file_read',{path:'a'},{file_read:gate},policy,hooks)).rejects.toThrow('hook');
   expect(execute).not.toHaveBeenCalled();
   expect(await allowedReferenceTool('file_read',{path:'a'},{file_read:gate},policy,hooks)).toEqual({content:'text'});
+});
+
+it('passes bounded one-based line ranges to the existing read adapter', async () => {
+  expect(parseReferenceRange('src/a.ts#L10-20')).toEqual({path:'src/a.ts',offset:9,limit:11});
+  expect(parseReferenceRange('src/a.ts#L1')).toEqual({path:'src/a.ts',offset:0,limit:1});
+  for (const invalid of ['a#L0','a#L8-2','a#L1-1001','a#L99999999999999999']) expect(() => parseReferenceRange(invalid)).toThrow('Invalid');
+  const read = vi.fn(async () => ({content:'selected lines'}));
+  const prompt = 'review @src/a.ts#L10-20';
+  const expanded = await attachReferences(prompt, read);
+  expect(read).toHaveBeenCalledWith('file_read',{path:'src/a.ts',offset:9,limit:11});
+  expect(expanded).toContain('selected lines');
+  expect(referencePromptForHistory(expanded)).toBe(prompt);
+  expect(referencePromptForHistory('ordinary text')).toBe('ordinary text');
 });

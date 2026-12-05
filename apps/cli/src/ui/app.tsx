@@ -56,7 +56,8 @@ export interface InkAppProps {
 import { resolveApiKey, removeCredentials, getAutoUserId } from '../utils/auth.js';
 import { ensureAuth } from '../utils/interactiveAuth.js';
 import { builtinCommandName, commandHelp } from './slashCommands.js';
-import { allowedReferenceTool, attachReferences } from './contextReferences.js';
+import { allowedReferenceTool, attachReferences, referencePromptForHistory } from './contextReferences.js';
+import { filterReferenceFiles } from './contextReferenceIndex.js';
 import { CONFIG } from '../utils/config.js';
 import { InkApprovalCoordinator, type PendingApproval } from '../approval/ink-approval.js';
 import { ApprovalPrompt } from './approval-prompt.js';
@@ -133,8 +134,12 @@ export function InkApp(props: InkAppProps) {
 
   const listReferenceFiles = useCallback(async () => {
     const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
+    const version = permissionPolicy.getPolicyVersion();
     const data = await allowedReferenceTool('glob', { path: '.', pattern: '**/*' }, props.tools, permissionPolicy, hooks);
-    return Array.isArray(data.files) ? data.files.filter((file: unknown): file is string => typeof file === 'string') : [];
+    const files = Array.isArray(data.files) ? data.files.filter((file: unknown): file is string => typeof file === 'string') : [];
+    const filtered = await filterReferenceFiles(props.workspace, files);
+    if (permissionPolicy.getPolicyVersion() !== version) return [];
+    return filtered;
   }, [props.workspace, props.tools, props.toolContext.verifyWorkspaceTrust, permissionPolicy]);
 
   const handleSubmit = useCallback(async (input: string) => {
@@ -171,7 +176,12 @@ export function InkApp(props: InkAppProps) {
       const systemPrompt = props.skillAvailability ? buildSystemPrompt(userId, props.skills, props.workspace) : props.systemPrompt;
       const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
       const sessionId = props.activeSession.session.id;
-      const prompt = await attachReferences(trimmed, (name, args) => allowedReferenceTool(name, args, props.tools, permissionPolicy, hooks, abortController.signal));
+      const referencePolicyVersion = permissionPolicy.getPolicyVersion();
+      const prompt = await attachReferences(trimmed, async (name, args) => {
+        if (permissionPolicy.getPolicyVersion() !== referencePolicyVersion) throw Error('Permission policy changed during reference resolution.');
+        return allowedReferenceTool(name, args, props.tools, permissionPolicy, hooks, abortController.signal);
+      });
+      if (permissionPolicy.getPolicyVersion() !== referencePolicyVersion) throw Error('Permission policy changed during reference resolution.');
       const authorization = createCliToolAuthorization(
         permissionPolicy,
         async context => {
@@ -527,7 +537,7 @@ export function InkApp(props: InkAppProps) {
           if (message.role !== 'user') return [];
           const text = typeof message.content === 'string' ? message.content
             : message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
-          return text ? [text] : [];
+          return text ? [referencePromptForHistory(text)] : [];
         })}
         isWaiting={isWaitingInput}
         isThinking={isThinking}

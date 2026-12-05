@@ -38,6 +38,16 @@ def run():
         home.mkdir(mode=0o700)
         workspace.mkdir()
         (workspace / 'reference-fixture.txt').write_text('REFERENCE_CONTENT_UNIQUE_9182')
+        (workspace / 'range.txt').write_text('RANGE_EXCLUDED_FIRST\nRANGE_SELECTED_MIDDLE\nRANGE_EXCLUDED_LAST')
+        (workspace / 'space dir').mkdir()
+        (workspace / 'space dir' / 'second.txt').write_text('QUOTED_REFERENCE_UNIQUE')
+        (workspace / 'private').mkdir()
+        (workspace / 'private' / 'secret.txt').write_text('DENIED_REFERENCE_SECRET')
+        (home / '.ocean').mkdir(mode=0o700)
+        (home / '.ocean' / 'settings.json').write_text(json.dumps({'deny': ['Read(private/**)']}))
+        subprocess.run(['git', 'init', '-q'], cwd=workspace, check=True)
+        (workspace / '.gitignore').write_text('reference-ignored.txt\n')
+        (workspace / 'reference-ignored.txt').write_text('IGNORED_REFERENCE')
         exchanges, requests = [], []
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -63,7 +73,11 @@ def run():
                 user_index = max(i for i, m in enumerate(messages) if m['role'] == 'user')
                 user = messages[user_index]['content']
                 if 'REFERENCE_CASE' in json.dumps(user):
-                    assert 'REFERENCE_CONTENT_UNIQUE_9182' in json.dumps(user), 'missing actual file content in model request'
+                    serialized = json.dumps(user)
+                    assert 'REFERENCE_CONTENT_UNIQUE_9182' in serialized, 'missing actual file content in model request'
+                    assert 'RANGE_SELECTED_MIDDLE' in serialized and 'RANGE_EXCLUDED_FIRST' not in serialized and 'RANGE_EXCLUDED_LAST' not in serialized
+                    assert 'QUOTED_REFERENCE_UNIQUE' in serialized and '"kind": "directory"' in serialized.replace('\\"', '"').replace('"kind":"directory"', '"kind": "directory"')
+                    assert 'DENIED_REFERENCE_SECRET' not in serialized
                     delta, reason = {'role': 'assistant', 'content': 'REFERENCE_COMPLETE'}, 'stop'
                 denied = 'DENY_CASE' in json.dumps(user)
                 tool_result = any(m['role'] == 'tool' for m in messages[user_index + 1:])
@@ -192,8 +206,19 @@ def run():
             wait(lambda s: 'Available Commands:' in s and '/add-dir' in s and '/quit' in s, 'complete slash help')
             query('/whoami')
             wait(lambda s: 'Status: Logged In' in s and 'Identity:' in s, 'slash whoami')
-            query('REFERENCE_CASE @reference-fixture.txt ')
+            send(b'REFERENCE_CASE @reference-')
+            wait(lambda s: '@reference-fixture.txt' in s and 'File' in s, 'reference completion candidates')
+            assert '@reference-ignored.txt' not in plain(trace[offset:]), 'gitignored file suggested'
+            send(b'\t')
+            wait(lambda s: re.search(r'❯\s+REFERENCE_CASE @reference-fixture.txt', s), 'reference selected by Tab')
+            assert not requests, 'completion must not submit a model request'
+            send(b'@range.txt#L2 @"space dir/second.txt" @"space dir/" ')
+            wait(lambda s: '@range.txt#L2' in s and 'space dir/' in s, 'multiple reference input')
+            send(b'\r')
             wait(lambda s: 'REFERENCE_COMPLETE' in s and 'Type your query' in s, 'reference delivered to model')
+            query('DENIED_REFERENCE_CASE @private/secret.txt ')
+            wait(lambda s: 'Reference requires Read permission' in s and 'Type your query' in s, 'denied reference rejected')
+            assert len(requests) == 1, 'denied reference must not reach model'
             query('ALLOW_CASE')
             wait(lambda s: 'Approval required' in s and 'Allow once' in s, 'allow prompt')
             assert not (workspace / 'allowed.txt').exists()
