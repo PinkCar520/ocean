@@ -45,6 +45,44 @@ describe('InkApprovalCoordinator', () => {
     expect(grant).toHaveBeenCalledWith('file_write', { path: 'a.txt', content: 'x' }, expect.objectContaining({ sessionId: 's1', policyVersion: 'v1' }));
   });
 
+  it('applies only the Host-suggested session updates after explicit consent and only once', async () => {
+    const apply = vi.fn();
+    const coord = new InkApprovalCoordinator({ applyPermissionSuggestions: apply, validateRequest: () => true });
+    const suggestions = [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] as const;
+    const pending = coord.request(makeRequest({ permissionSuggestions: suggestions }));
+    coord.decide('call-1', { kind: 'approved', scope: 'permissionUpdates', updatedPermissions: [{ type: 'setMode', mode: 'bypassPermissions', destination: 'session' }] });
+    const decision = await pending;
+    expect(decision).toMatchObject({ kind: 'approved', scope: 'permissionUpdates', updatedPermissions: suggestions });
+    expect(apply).not.toHaveBeenCalled();
+    await decision.persistUpdates!();
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1', policyVersion: 'v1' }), suggestions);
+    await expect(decision.persistUpdates!()).rejects.toThrow('consumed');
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not apply permission suggestions after policy drift, cancellation, or scoped Skill approval', async () => {
+    const apply = vi.fn();
+    let valid = true;
+    const coord = new InkApprovalCoordinator({ applyPermissionSuggestions: apply, validateRequest: () => valid });
+    const permissionSuggestions = [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] as const;
+    const pending = coord.request(makeRequest({ permissionSuggestions }));
+    coord.decide('call-1', { kind: 'approved', scope: 'permissionUpdates' });
+    const decision = await pending;
+    valid = false;
+    await expect(decision.persistUpdates!()).rejects.toThrow('stale');
+    valid = true;
+    const scoped = coord.request(makeRequest({ permissionSuggestions, skillApprovalContext: 'skill' }));
+    coord.decide('call-1', { kind: 'approved', scope: 'permissionUpdates' });
+    expect(await scoped).toMatchObject({ kind: 'unavailable' });
+    const cancelled = new AbortController();
+    const aborted = coord.request(makeRequest({ permissionSuggestions, signal: cancelled.signal }));
+    coord.decide('call-1', { kind: 'approved', scope: 'permissionUpdates' });
+    const approved = await aborted;
+    cancelled.abort();
+    await expect(approved.persistUpdates!()).rejects.toThrow('stale');
+    expect(apply).not.toHaveBeenCalled();
+  });
+
   it('does not turn a scoped Skill approval into a generic session grant', async () => {
     const grant = vi.fn();
     const coord = new InkApprovalCoordinator({ grantSession: grant });
