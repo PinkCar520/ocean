@@ -14,6 +14,7 @@ export function createSkillActivationTool(skills: LoadedSkill[], session?: () =>
     async execute(input: { skill_name: string }) {
       const skill = skills.find((item) => item.manifest.name === input.skill_name);
       if (!skill) return { error: `Skill "${input.skill_name}" is not available in this workspace.` };
+      if (skill.manifest['disable-model-invocation']) return { error: `Skill "${input.skill_name}" cannot be used with activate_skill due to disable-model-invocation.` };
       const instructions = skill.content;
       const resourceDirectory = session ? await activateBundledSkill(skill, session()) : undefined;
       return {

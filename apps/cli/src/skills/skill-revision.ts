@@ -10,5 +10,9 @@ export function skillRevision(skill: LoadedSkill, content: string): string {
     skill.manifest['allowed-tools'] ?? null,
     skill.manifest['requires-approval'] ?? null,
     skill.manifest.compatibility ?? null, content,
+    // Preserve existing default-policy revision hashes; restrictive controls
+    // become part of the binding when present.
+    ...(skill.manifest['disable-model-invocation'] || skill.manifest['user-invocable'] === false
+      ? ['invocation-policy-v1', String(!!skill.manifest['disable-model-invocation']), String(skill.manifest['user-invocable'] !== false)] : []),
   ]);
 }

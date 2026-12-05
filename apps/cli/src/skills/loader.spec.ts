@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildCatalogXml, discoverSkills, loadSkillsFromDir } from './loader.js';
+import { createSkillActivationTool } from '../tools/skill-tool.js';
 
 describe('CLI skill loader', () => {
   it('escapes untrusted skill metadata before inserting it into XML', () => {
@@ -135,6 +136,24 @@ updated`);
       await writeFile(path.join(dir, 'SKILL.md'), `---\n${frontmatter}\n---\nBody`);
     }
     expect(loadSkillsFromDir(skillsDir)).toHaveLength(0);
+  });
+
+  it('enforces reference invocation control in discovery and actual activation', async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'ocean-skill-invocation-'));
+    for (const [name, flag] of [['manual', 'disable-model-invocation: "true"'], ['hidden', 'user-invocable: false'], ['normal', 'disable-model-invocation: false']]) {
+      const dir = path.join(root, name);
+      await mkdir(dir);
+      await writeFile(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: Test\n${flag}\n---\nBody`);
+    }
+    const skills = loadSkillsFromDir(root);
+    expect(skills).toHaveLength(3);
+    const xml = buildCatalogXml(skills);
+    expect(xml).not.toContain('<name>manual</name>');
+    expect(xml).toContain('<name>hidden</name>');
+    const tool = createSkillActivationTool(skills);
+    await expect(tool.execute({ skill_name: 'manual' })).resolves.toMatchObject({ error: expect.stringContaining('disable-model-invocation') });
+    await expect(tool.execute({ skill_name: 'hidden' })).resolves.toMatchObject({ instructions: 'Body' });
+    await expect(tool.execute({ skill_name: 'normal' })).resolves.toMatchObject({ instructions: 'Body' });
   });
 
   it('rejects a changed tool policy before loading a body with stale discovery metadata', async () => {

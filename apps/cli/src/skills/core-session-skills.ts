@@ -34,7 +34,7 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
     if (typeof result.skill !== 'string' || typeof result.sourcePath !== 'string' || result.error)
       return undefined;
     const skill = catalog.get(result.skill);
-    if (!skill || skill.sourcePath !== result.sourcePath) {
+    if (!skill || skill.sourcePath !== result.sourcePath || skill.manifest['disable-model-invocation']) {
       if (restoring) throw new Error('Previously activated Skill source is unavailable; start a new session.');
       return undefined;
     }

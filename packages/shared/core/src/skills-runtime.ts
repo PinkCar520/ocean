@@ -136,3 +136,8 @@ export function skillCommandRulesMatch(
 ): boolean {
   return scopes.some(scope => scope?.some(rule => skillCommandRuleMatches(rule, name, input, origin, mcpServer, nativePowerShellVerified)));
 }
+
+/** From reference frontmatterParser.ts: only literal true or string true. */
+export function parseBooleanFrontmatter(value: unknown): boolean {
+  return value === true || value === 'true'
+}

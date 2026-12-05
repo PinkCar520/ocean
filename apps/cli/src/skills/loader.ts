@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import * as yaml from 'js-yaml';
 import { z } from 'zod';
-import { resolveSkills, parseSkillCommandRules, type SkillDescriptor } from '@ocean/core';
+import { resolveSkills, parseSkillCommandRules, parseBooleanFrontmatter, type SkillDescriptor } from '@ocean/core';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pluginContributions } from '../plugins/registry.js';
@@ -13,6 +13,8 @@ const skillSchema = z.object({
   description: z.string().trim().min(1),
   'allowed-tools': z.union([z.array(z.string()), z.string()]).optional(),
   'requires-approval': z.union([z.array(z.string()), z.string()]).optional(),
+  'disable-model-invocation': z.unknown().optional(),
+  'user-invocable': z.unknown().optional(),
   compatibility: z.string().optional(),
   locales: z.record(z.string(), z.object({
     displayName: z.string(),
@@ -44,6 +46,8 @@ function parseFrontmatter(content: string): { manifest: SkillManifest | null; bo
         description: parsed.data.description,
         'allowed-tools': parseSkillCommandRules(parsed.data['allowed-tools']),
         'requires-approval': normalizeTools(parsed.data['requires-approval']),
+        ...(parsed.data['disable-model-invocation'] !== undefined && { 'disable-model-invocation': parseBooleanFrontmatter(parsed.data['disable-model-invocation']) }),
+        ...(parsed.data['user-invocable'] !== undefined && { 'user-invocable': parseBooleanFrontmatter(parsed.data['user-invocable']) }),
         compatibility: parsed.data.compatibility,
         locales: parsed.data.locales,
       },
@@ -133,6 +137,7 @@ function escapeCatalogXml(value: string): string {
 }
 
 export function buildCatalogXml(skills: LoadedSkill[]): string {
+  skills = skills.filter(skill => !skill.manifest['disable-model-invocation']);
   if (skills.length === 0) {
     return '<available_skills />\n';
   }
