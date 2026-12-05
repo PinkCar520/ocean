@@ -4,7 +4,14 @@ import { randomUUID, createHash } from 'node:crypto';
 import { SecurityEngine } from './security.js';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { NotebookSnapshots } from './notebook-snapshots.js';
-export interface ToolContext { cwd: string; userId: string; sessionId: string; runId?: string; toolCallId?: string; signal?: AbortSignal }
+export interface ToolContext {
+  cwd: string; userId: string; sessionId: string; runId?: string; toolCallId?: string; signal?: AbortSignal;
+  additionalWorkingRoots?: readonly string[];
+  authorizeExternalEdit?: (lexical: string, resolved: string) => boolean;
+  /** Re-read Host authorization at each journal target/commit boundary. */
+  getAdditionalWorkingRoots?: () => readonly string[];
+  verifyCheckpointPolicy?: () => void;
+}
 const locks = new NotebookSnapshots();
 const digest = (value: string | null) => value === null ? null : createHash('sha256').update(value).digest('hex');
 interface Entry { path: string; before: string | null; beforeHash?: string | null; after: string | null; mode?: number }
@@ -34,16 +41,29 @@ export class Checkpoints {
   }
   private async target(value: string): Promise<string> {
     const lexical = path.resolve(this.context.cwd, value);
-    const file = await new SecurityEngine(this.context.cwd).resolveWorkspacePath(value);
-    const root = await fs.realpath(this.context.cwd);
-    if (file === root || file.startsWith(path.join(root, '.ocean') + path.sep) || file.startsWith(path.join(root, '.git') + path.sep)) throw new Error('Checkpoint target is protected');
+    this.context.verifyCheckpointPolicy?.();
+    const extra = this.context.getAdditionalWorkingRoots?.() ?? this.context.additionalWorkingRoots ?? [];
+    const security = new SecurityEngine(this.context.cwd, extra, this.context.authorizeExternalEdit);
+    const file = await security.resolveWorkspacePath(value);
+    const workspace = await fs.realpath(this.context.cwd);
+    const roots = [workspace, ...extra];
+    const matchedRoot = roots.find(candidate => {
+      const relative = path.relative(candidate, file);
+      return relative === '' || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
+    });
+    // External rule access is an exact file grant, never a parent-root grant.
+    const root = matchedRoot ?? (this.context.authorizeExternalEdit?.(lexical, file) && lexical === file ? path.dirname(file) : undefined);
+    if (!root || file === root || path.relative(root, file).split(path.sep).some(segment => ['.ocean', '.git'].includes(segment.toLowerCase())) ||
+        (root !== workspace && file.split(path.sep).some(segment => ['.ocean', '.git'].includes(segment.toLowerCase()))))
+      throw new Error('Checkpoint target is protected');
     let ancestor = lexical;
-    const lexicalRoot = path.resolve(this.context.cwd);
+    const lexicalRoot = matchedRoot ?? path.parse(file).root;
     while (ancestor !== lexicalRoot && ancestor !== path.dirname(ancestor)) {
       try { if ((await fs.lstat(ancestor)).isSymbolicLink()) throw new Error('Checkpoint target contains a symlink'); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       ancestor = path.dirname(ancestor);
     }
+    this.context.verifyCheckpointPolicy?.();
     return file;
   }
   private async content(file: string): Promise<{ text: string | null; mode?: number }> {

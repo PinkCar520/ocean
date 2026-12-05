@@ -1,8 +1,7 @@
-import ignore from 'ignore';
-import * as path from 'node:path';
-import { homedir } from 'node:os';
+import { matchesFileRule, getFileReadIgnorePatterns as groupFileReadIgnorePatterns, internalResourceToolGrant } from './permissions/filesystem.js';
 export { getManagedPermissionPaths } from './managed-permission-settings.js';
 import { parseShellCommand } from './shell-ast.js';
+import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
 /** Shared permission policy contract used by the Gateway and local CLI. */
 export const IS_PUBLIC_KEY = 'isPublic';
 
@@ -25,11 +24,12 @@ export interface PermissionSettings {
   deny?: string[];
   ask?: string[];
   allowManagedPermissionRulesOnly?: boolean;
-  permissions?: { defaultMode?: PermissionMode; allow?: string[]; ask?: string[]; deny?: string[] };
+  permissions?: { defaultMode?: PermissionMode; allow?: string[]; ask?: string[]; deny?: string[]; additionalDirectories?: string[] };
   mcp?: {
     servers?: Record<string, { enabled?: boolean; permissions?: PermissionAction }>;
   };
   maxMcpOutputTokens?: number;
+  sandbox?: { enabled?: boolean; [key: string]: unknown };
 }
 
 export interface PermissionRuleOrigin {
@@ -61,8 +61,12 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
   const validPermissions = permissions === undefined || (!!permissions && typeof permissions === 'object'
     && !Array.isArray(permissions)
     && (permissions.defaultMode === undefined || validModes.includes(permissions.defaultMode))
-    && validPatterns(permissions.allow) && validPatterns(permissions.ask) && validPatterns(permissions.deny));
-  return validPermissions
+    && validPatterns(permissions.allow) && validPatterns(permissions.ask) && validPatterns(permissions.deny)
+    && (permissions.additionalDirectories === undefined || (Array.isArray(permissions.additionalDirectories) && permissions.additionalDirectories.length <= 128 && permissions.additionalDirectories.every((directory: unknown) => typeof directory === 'string' && directory.trim().length > 0 && directory.length <= 4096 && !directory.includes('\0')))));
+  const sandbox = settings.sandbox;
+  const validSandbox = sandbox === undefined || (!!sandbox && typeof sandbox === 'object' && !Array.isArray(sandbox)
+    && (sandbox.enabled === undefined || typeof sandbox.enabled === 'boolean'));
+  return validPermissions && validSandbox
     && (settings.allowManagedPermissionRulesOnly === undefined || typeof settings.allowManagedPermissionRulesOnly === 'boolean')
     && (settings.mode === undefined || validModes.includes(settings.mode))
     && validPatterns(settings.allow) && validPatterns(settings.deny) && validPatterns(settings.ask)
@@ -227,7 +231,7 @@ export function evaluatePermissionDecision(
   rules: NormalizedRule[],
   args?: unknown,
   mcpServer?: string,
-  options: { sessionGrant?: boolean; policyVersion?: string } = {},
+  options: { sessionGrant?: boolean; policyVersion?: string; internalResources?: boolean } = {},
 ): PermissionDecision {
   if (!isPermissionSettings(settings)) {
     return decision('deny', 'Invalid permission settings; denying by default.', 'invalid', 'invalid');
@@ -256,15 +260,23 @@ export function evaluatePermissionDecision(
     return evaluateToolDecision(toolName, rules, args, settings.mode ?? 'default', policyVersion, serverName);
   }
 
-  if (options.sessionGrant) {
-    return decision('allow', `Session grant for ${toolName} with these exact arguments.`, policyVersion, 'session', `session:${toolName}`);
-  }
-
   if (server?.permissions === 'ask') {
     return settings.mode === 'dontAsk'
       ? decision('deny', `dontAsk denies MCP server ${serverName}.`, policyVersion, 'mcp-server', `mcp:${serverName}`)
       : decision('ask', `MCP server ${serverName} requires approval.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
   }
+  // Only a trusted native Host opts in. Explicit deny/ask, plan mode,
+  // managed-only policy and dontAsk keep their existing precedence.
+  const resource = options.internalResources && !settings.allowManagedPermissionRulesOnly &&
+    (settings.mode ?? 'default') !== 'dontAsk' && !serverName
+    ? internalResourceToolGrant(toolName, args) : undefined;
+  if (resource) {
+    return decision('allow', 'Native Host internal resource: ' + resource, policyVersion, 'mode', 'internal:' + resource);
+  }
+  if (options.sessionGrant) {
+    return decision('allow', `Session grant for ${toolName} with these exact arguments.`, policyVersion, 'session', `session:${toolName}`);
+  }
+
   if (server?.permissions === 'allow') {
     return decision('allow', `MCP server ${serverName} allows the tool.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
   }
@@ -289,10 +301,11 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
     local_notebook_edit: ['local_notebook_edit', 'notebook_edit', 'NotebookEdit', 'Edit'],
     local_notebook_read: ['local_notebook_read', 'file_read', 'Read'],
     local_git: ['local_git', 'Git'],
+    activate_skill: ['activate_skill', 'Skill'],
     lsp: ['lsp', 'local_lsp', 'LSP'],
     local_lsp: ['lsp', 'local_lsp', 'LSP'],
   };
-  const names = [...(aliases[toolName] ?? [toolName])];
+  const names = [...(Object.hasOwn(aliases, toolName) ? aliases[toolName] : [toolName])];
   const server = mcpServer ?? /^mcp__(.+?):/.exec(toolName)?.[1]
     ?? /^mcp__(.+?)__/.exec(toolName)?.[1];
   if (server) {
@@ -306,11 +319,30 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
   if (parsed.content === undefined) return true;
 
   const content = parsed.content;
+  // Skill rules match the catalog identity, not arbitrary tool argument paths.
+  // Reference behavior: exact name or explicit :* prefix; slash on rule is optional.
+  if (toolName === 'activate_skill') {
+    if (typeof args?.skill_name !== 'string' || !args.skill_name) return false;
+    const name = args.skill_name;
+    const pattern = content.replace(/^\//, '');
+    if (!pattern) return false;
+    if (pattern.endsWith(':*')) {
+      const prefix = pattern.slice(0, -2);
+      return prefix.length > 0 && name.startsWith(prefix);
+    }
+    return name === pattern;
+  }
   const candidates = Array.isArray(args?.paths) ? args.paths.filter((value: unknown): value is string => typeof value === 'string') : [];
   if (['Bash', 'bash', 'local_bash', 'PowerShell', 'powershell', 'local_powershell'].includes(parsed.toolName)) {
     const caseInsensitive = ['PowerShell', 'powershell', 'local_powershell'].includes(parsed.toolName);
     if (typeof args?.command === 'string') candidates.push(args.command.trim());
-    return candidates.some((candidate: string) => shellRuleMatches(content, candidate, caseInsensitive));
+    return candidates.some((candidate: string) => {
+      if (shellRuleMatches(content, candidate, caseInsensitive)) return true;
+      // Deny/ask may over-match known aliases, but an allow must never
+      // inherit a grant for a differently named or module-qualified command.
+      return caseInsensitive && rule.action !== 'allow' &&
+        matchesPowerShellRestriction(content.trim(), candidate, rule.action);
+    });
   }
   if (['Edit', 'Write', 'Read', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit', 'local_notebook_read',
     'file_edit', 'file_write', 'file_read', 'file_patch', 'local_file_edit', 'local_file_read', 'lsp', 'local_lsp', 'LSP'].includes(parsed.toolName)) {
@@ -329,32 +361,14 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
   });
 }
 
-function matchesFileRule(pattern: string, candidate: string, origin?: PermissionRuleOrigin): boolean {
-  const workspace = origin?.workspaceRoot ?? process.cwd();
-  const home = origin?.homeRoot ?? homedir();
-  const target = candidate.startsWith('~/')
-    ? path.resolve(home, candidate.slice(2))
-    : path.resolve(workspace, candidate);
-  let root = workspace;
-  if (pattern.startsWith('//')) {
-    root = path.parse(target).root;
-    pattern = pattern.slice(1);
-    if (process.platform === 'win32' && /^\/[a-z]\//i.test(pattern)) {
-      if (root[0].toLowerCase() !== pattern[1].toLowerCase()) return false;
-      pattern = pattern.slice(2);
-    }
-  } else if (pattern.startsWith('~/')) {
-    root = home;
-    pattern = pattern.slice(1);
-  } else if (pattern.startsWith('/')) {
-    root = origin?.settingsRoot ?? workspace;
-  } else if (pattern.startsWith('./')) {
-    pattern = pattern.slice(2);
-  }
-  const local = path.relative(root, target);
-  if (!local || local === '..' || local.startsWith(`..${path.sep}`) || path.isAbsolute(local)) return false;
-  if (pattern.endsWith('/**')) pattern = pattern.slice(0, -3);
-  return ignore().add(pattern).ignores(local.split(path.sep).join('/'));
+
+
+/** Narrow literal cmdlet subset for dynamic grants until native AST/path
+ * validation is available. No variables, scripts, pipes, paths or aliases. */
+export function isPowerShellCommandGrantEligible(command: unknown): boolean {
+  return typeof command === 'string' &&
+    /^(?:Get-Location|Get-ChildItem(?:[ \t]+-Name)?)[ \t]*$/i.test(command.trimStart().replace(/^[ \t]+/, '')) &&
+    !/[\r\n]/.test(command);
 }
 
 /** Mirrors the shell permission rule grammar: exact, legacy prefix, and escaped wildcard. */
@@ -362,7 +376,10 @@ function shellRuleMatches(pattern: string, command: string, caseInsensitive: boo
   const trimmed = pattern.trim();
   if (trimmed.endsWith(':*')) {
     const prefix = trimmed.slice(0, -2).trimEnd();
-    return command === prefix || command.startsWith(`${prefix} `);
+    const left = caseInsensitive ? command.toLowerCase() : command;
+    const right = caseInsensitive ? prefix.toLowerCase() : prefix;
+    return left === right || left.startsWith(`${right} `) ||
+      (caseInsensitive && left.startsWith(`${right}\t`));
   }
 
   let regexPattern = '';
@@ -401,6 +418,20 @@ function parseToolPattern(pattern: string): { toolName: string; content?: string
     .replace(/\\\\/g, '\\');
   if (!toolName || content === '' || content === '*') return { toolName };
   return { toolName, content };
+}
+
+/** Collect the path-scoped Read denies from the actual layered rule set.
+ * Whole-tool denies and non-file rules remain enforced by the live evaluator,
+ * not represented as a misleading glob. Projection is advisory only.
+ */
+export function getFileReadIgnorePatterns(rules: readonly NormalizedRule[], target: string): Map<string | null, string[]> {
+  const pathRules = rules.flatMap(rule => {
+    if (rule.action !== 'deny') return [];
+    const parsed = parseToolPattern(rule.pattern);
+    if (!parsed?.content || !['Read', 'file_read', 'local_file_read'].includes(parsed.toolName)) return [];
+    return [{ pattern: parsed.content, origin: rule.origin }];
+  });
+  return groupFileReadIgnorePatterns(pathRules, target);
 }
 
 function isFileEditTool(toolName: string): boolean {
@@ -483,4 +514,111 @@ export function permissionHookVerdict(event: string, specific: Record<string, un
       ...(input !== undefined && { updatedInput: input as Record<string, unknown> }),
     };
   }
+}
+
+
+/** Host owns destination access, locking and persistence; Core owns the rule update semantics. */
+export type PermissionSettingsDestination = 'userSettings' | 'projectSettings' | 'localSettings';
+export type PermissionSettingsUpdate =
+  | { destination: PermissionSettingsDestination; type: 'setMode'; mode: PermissionMode }
+  | { destination: PermissionSettingsDestination; type: 'addDirectories' | 'removeDirectories'; directories: readonly string[] }
+  | { destination: PermissionSettingsDestination; type: 'addRules' | 'replaceRules' | 'removeRules'; behavior: PermissionAction; patterns: readonly string[] };
+
+function ruleIdentity(pattern: string): string {
+  const parsed = parseToolPattern(pattern);
+  return JSON.stringify(parsed ? [parsed.toolName, parsed.content ?? null] : [pattern, null]);
+}
+
+/** Parse the whole request before any Host writes; unsupported destinations fail closed. */
+export function parsePermissionSettingsUpdate(value: unknown): PermissionSettingsUpdate {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid hook permission update.');
+  const { destination, behavior, type, rules, mode, directories } = value as Record<string, unknown>;
+  if (destination !== 'userSettings' && destination !== 'projectSettings' && destination !== 'localSettings') {
+    throw new Error('Unsupported hook permission update destination.');
+  }
+  if (type === 'addDirectories' || type === 'removeDirectories') {
+    if (!parsePermissionSettings({ permissions: { additionalDirectories: directories } }) || !Array.isArray(directories)) throw new Error('Invalid working directories.');
+    return { destination, type, directories: [...new Set(directories as string[])] };
+  }
+  if (type === 'setMode') {
+    const parsed = parsePermissionSettings({ mode });
+    if (!parsed?.mode) throw new Error('Invalid hook permission mode.');
+    return { destination, type, mode: parsed.mode };
+  }
+  if ((type !== 'addRules' && type !== 'replaceRules' && type !== 'removeRules') ||
+      (behavior !== 'allow' && behavior !== 'deny' && behavior !== 'ask') || !Array.isArray(rules)) {
+    throw new Error('Unsupported hook permission update.');
+  }
+  const patterns = rules.map((rule: unknown) => {
+    if (!rule || typeof rule !== 'object' || Array.isArray(rule)) throw new Error('Invalid hook permission rule.');
+    const { toolName, ruleContent } = rule as Record<string, unknown>;
+    if (typeof toolName !== 'string' || !toolName.trim() || /[()\u0000-\u001f\u007f]/.test(toolName) ||
+        (ruleContent !== undefined && typeof ruleContent !== 'string')) throw new Error('Invalid hook permission rule.');
+    if (!ruleContent || ruleContent === '*') return toolName;
+    const escaped = ruleContent.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+    return toolName + '(' + escaped + ')';
+  });
+  if (!parsePermissionSettings({ [behavior]: patterns })) throw new Error('Invalid hook permission rule.');
+  return { destination, type, behavior, patterns };
+}
+
+/** Immutable, source-local reduction; no cross-source deletion or implicit grant.
+ * Equivalent whole-tool spellings (e.g. Bash and Bash(*)) share one identity. */
+export function applyPermissionSettingsUpdate(settings: PermissionSettings, update: PermissionSettingsUpdate): PermissionSettings {
+  if (update.type === 'setMode') return { ...settings, mode: update.mode };
+  if ('directories' in update) {
+    const existing = settings.permissions?.additionalDirectories ?? [];
+    const directories = update.type === 'addDirectories'
+      ? [...new Set([...existing, ...update.directories])]
+      : existing.filter(directory => !update.directories.includes(directory));
+    if (directories.length > 128) throw new Error('Too many working directories.');
+    return { ...settings, permissions: { ...settings.permissions, additionalDirectories: directories } };
+  }
+  const { behavior, patterns, type } = update;
+  const identities = new Set(patterns.map(ruleIdentity));
+  if (type === 'addRules') {
+    const existing = settings[behavior] ?? [];
+    const seen = new Set([...existing, ...(settings.permissions?.[behavior] ?? []),
+      ...(settings.rules ?? []).filter(rule => rule.action === behavior).map(rule => rule.pattern)].map(ruleIdentity));
+    const appended = patterns.filter(pattern => {
+      const key = ruleIdentity(pattern);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return { ...settings, [behavior]: [...existing, ...appended] };
+  }
+  const keep = (pattern: string) => type === 'removeRules' && !identities.has(ruleIdentity(pattern));
+  return {
+    ...settings,
+    [behavior]: type === 'replaceRules' ? [...new Map(patterns.map(pattern => [ruleIdentity(pattern), pattern])).values()] : settings[behavior]?.filter(keep),
+    ...(settings.rules && { rules: settings.rules.filter(rule => rule.action !== behavior || keep(rule.pattern)) }),
+    ...(settings.permissions && { permissions: { ...settings.permissions, [behavior]: settings.permissions[behavior]?.filter(keep) } }),
+  };
+}
+
+
+/** Command-origin grants reuse the permission grammar, but shell auto-allow is
+ * limited to literal, single commands. Never match a compound script by prefix. */
+export function skillCommandRuleMatches(pattern: string, toolName: string, input: unknown, origin?: PermissionRuleOrigin, mcpServer?: string, nativePowerShellVerified = false): boolean {
+  const parsed = parseToolPattern(pattern);
+  const name = parsed?.toolName ?? pattern;
+  if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(name)) return false;
+  const args = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  if (['bash', 'local_bash', 'Bash'].includes(toolName)) {
+    if (typeof args.command !== 'string' || parseShellCommand(args.command).type !== 'command') return false;
+  }
+  if (['powershell', 'local_powershell', 'PowerShell'].includes(toolName) &&
+      !isPowerShellCommandGrantEligible(args.command) && !nativePowerShellVerified) return false;
+  // Parameterized rules for unknown tool families have no trustworthy input
+  // grammar; fail closed instead of falling back to arbitrary string prefixes.
+  if (parsed?.content !== undefined && ![
+    'Bash', 'bash', 'local_bash', 'PowerShell', 'powershell', 'local_powershell',
+    'Edit', 'Write', 'Read', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit', 'local_notebook_read',
+    'file_edit', 'file_write', 'file_read', 'file_patch', 'local_file_edit', 'local_file_read',
+    'lsp', 'local_lsp', 'LSP', 'Git', 'local_git',
+  ].includes(name)) return false;
+  try {
+    return permissionRuleMatches({ action: 'allow', pattern, regex: wildcardToRegex(pattern), origin }, toolName, args, mcpServer);
+  } catch { return false; }
 }

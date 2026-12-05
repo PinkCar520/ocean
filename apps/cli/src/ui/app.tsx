@@ -73,8 +73,13 @@ export function InkApp(props: InkAppProps) {
   const [currentToolResults, setCurrentToolResults] = useState<Array<{ name: string; result: any }>>([]);
   const [selectedModel, setSelectedModel] = useState('');
   const permissionPolicy = useMemo(
-    () => new PermissionPolicy(props.workspace, undefined, { mode: props.toolContext.getPermissionMode }),
-    [props.workspace, props.toolContext.getPermissionMode],
+    () => new PermissionPolicy(props.workspace, undefined, {
+      mode: props.toolContext.getPermissionMode,
+      additionalDirectories: props.toolContext.commandAdditionalDirectories,
+      grants: defaultSessionPermissionGrants,
+      sessionId: () => props.activeSession.session.id,
+    }),
+    [props.workspace, props.toolContext.getPermissionMode, props.activeSession],
   );
   const permissionMode = permissionPolicy.getMode();
   const [mcpOpen, setMcpOpen] = useState(false);
@@ -201,9 +206,16 @@ export function InkApp(props: InkAppProps) {
               args: context.input as Record<string, unknown>,
               sessionId, workspace: props.workspace,
               policyVersion: props.getPolicyVersion(),
+              skillApprovalContext: context.skillApprovalContext,
+              commandGrantEligible: context.commandGrantEligible,
+              skillActivationApproval: context.skillActivationApproval,
+              permissionSuggestions: context.permissionSuggestions,
               signal: abortController.signal,
             });
+            if (decision.kind === 'approved' && decision.scope === 'permissionUpdates' && decision.persistUpdates && !decision.interrupt && !decision.updatedInput) return { kind: 'permission_update_allow' as const, apply: decision.persistUpdates };
             if (decision.persistUpdates) await decision.persistUpdates();
+            if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
+            if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'command') return { kind: 'command_allow' as const };
             return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
           },
           props.tools,
@@ -304,6 +316,7 @@ export function InkApp(props: InkAppProps) {
           '  /resume <id>       - Resume a saved session\n' +
           '  /tasks             - Show the current plan and task status\n' +
           '  /permissions [mode] - Show or set the permission mode\n' +
+          '  /add-dir <path> /remove-dir <path> - Manage session working directories\n' +
           '  /model [name]      - Switch model\n' +
           '  /skills            - List available skills\n' +
           '  /tools             - List available tools\n' +
@@ -398,6 +411,20 @@ export function InkApp(props: InkAppProps) {
         break;
       }
 
+      case 'add-dir':
+      case 'remove-dir': {
+        try {
+          if (!args.trim()) throw new Error('Provide a directory path.');
+          const directory = path.resolve(props.workspace, args.trim());
+          permissionPolicy.applySessionUpdates([{ type: command === 'add-dir' ? 'addDirectories' : 'removeDirectories', destination: 'session', directories: [directory] }]);
+          setCommandOutput('Session working directories: ' + ([...permissionPolicy.getAdditionalWorkingDirectories().keys()].join(', ') || '(none)'));
+          setCommandType('help');
+        } catch (error) {
+          setCommandOutput((error as Error).message);
+          setCommandType('error');
+        }
+        break;
+      }
       case 'permissions':
       case 'mode': {
         const policy = new PermissionPolicy(props.workspace, undefined, { mode: props.toolContext.getPermissionMode });
@@ -593,7 +620,7 @@ async function resolveDisplayName(apiKey: string | null): Promise<string | undef
 /**
  * Initialize and render the Ink app
  */
-export async function runInkApp(options: { userId: string; workspace: string; continueSession?: boolean; resume?: string }) {
+export async function runInkApp(options: { userId: string; workspace: string; continueSession?: boolean; resume?: string; commandAdditionalDirectories?: readonly string[] }) {
   const cliConfig: CliConfig = {
     defaultAiProvider: process.env.DEFAULT_AI_PROVIDER,
     deepseekApiKey: process.env.DEEPSEEK_API_KEY,
@@ -648,6 +675,7 @@ export async function runInkApp(options: { userId: string; workspace: string; co
     sessionId: activeSession.session.id,
     getSessionId: () => activeSession.session.id,
     getPermissionMode: () => modes.get(activeSession.session.id),
+    commandAdditionalDirectories: options.commandAdditionalDirectories,
   };
 
   const tools: Record<string, any> = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
@@ -660,10 +688,14 @@ export async function runInkApp(options: { userId: string; workspace: string; co
   const approvalPolicy = new PermissionPolicy(options.workspace, undefined, {
     grants: defaultSessionPermissionGrants,
     mode: () => modes.get(activeSession.session.id),
+    additionalDirectories: options.commandAdditionalDirectories,
     sessionId: () => activeSession.session.id,
   });
   const approvalCoordinator = new InkApprovalCoordinator({
-    grantSession: (toolName, args) => approvalPolicy.grantSession(toolName, args),
+    validateRequest: request => request.sessionId === activeSession.session.id &&
+      request.policyVersion === approvalPolicy.getPolicyVersion(),
+    grantSession: (toolName, args, request) => approvalPolicy.grantSession(toolName, args, undefined, request),
+    applyPermissionSuggestions: (request, updates) => approvalPolicy.applySessionUpdates(updates, request),
   });
   const approvalHandler: ApprovalHandler = (request: ApprovalRequest) => approvalCoordinator.request(request);
 

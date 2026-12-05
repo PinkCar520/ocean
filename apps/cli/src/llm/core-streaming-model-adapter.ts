@@ -1,5 +1,5 @@
 import { streamText, type ModelMessage } from 'ai';
-import type { AgentModelPort, AgentModelDecision } from '@ocean/core';
+import { skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
 
 /** Streaming AI SDK adapter. No tool execute callbacks are exposed to the model. */
 export function createAiSdkStreamingModelPort(options: {
@@ -13,13 +13,18 @@ export function createAiSdkStreamingModelPort(options: {
     return [name, definition];
   }));
   return {
-    async next(messages, signal): Promise<AgentModelDecision> {
+    async next(messages, signal, policy): Promise<AgentModelDecision> {
       let text = '';
       const result = streamText({
         model: options.model,
         system: options.systemPrompt,
         messages: [...messages],
         tools: definitions,
+        // Keep definitions for historical tool results and response validation;
+        // activeTools narrows only the current provider request. [] means none.
+        activeTools: policy?.skillToolScopes.some(scope => scope !== null)
+          ? Object.keys(definitions).filter(name => skillScopesAllowTool(name, policy.skillToolScopes))
+          : undefined,
         abortSignal: signal,
         maxRetries: 0,
         onChunk: ({ chunk }) => {

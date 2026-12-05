@@ -3,6 +3,11 @@ import type { StoredSession } from '../utils/session-store.js';
 import { SessionTaskManager, type Task, type TaskPlanSnapshot } from '../utils/task-manager.js';
 
 export interface PlanStorage {
+  /** Native storage resource identity; never taken from tool input. */
+  permissionPath?(id: string): string;
+  toolResultResource?(id: string, workspace: string, lexical: string, resolved: string): import('@ocean/core').InternalPathResource | undefined;
+  sessionMemoryResource?(id: string, workspace: string, lexical: string, resolved: string): import('@ocean/core').InternalPathResource | undefined;
+  sessionMemoryPath?(id: string, workspace: string): string | undefined;
   load(id: string, workspace: string): Promise<Pick<StoredSession, 'plan' | 'worktree'>>;
   saveWorktree?(id: string, workspace: string, worktree: StoredSession['worktree']): Promise<void>;
   savePlan(id: string, workspace: string, plan: TaskPlanSnapshot): Promise<StoredSession>;

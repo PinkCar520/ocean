@@ -4,6 +4,7 @@ import { PrismaClient } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
 import { execSync } from 'child_process';
+import { parseSkillPolicyToolList } from '../skill/policy-tool-list';
 
 export interface ImportSkillDto {
   source: 'openclaw-hub' | 'claude-code' | 'git' | 'local';
@@ -270,12 +271,8 @@ export class SkillImportService {
     return {
       name: String(fm.name),
       description: String(fm.description),
-      allowedTools: fm['allowed-tools']
-        ? String(fm['allowed-tools']).split(' ').filter(Boolean)
-        : undefined,
-      requiresApproval: fm['requires-approval']
-        ? String(fm['requires-approval']).split(' ').filter(Boolean)
-        : undefined,
+      allowedTools: parseSkillPolicyToolList(fm['allowed-tools'], 'frontmatter'),
+      requiresApproval: parseSkillPolicyToolList(fm['requires-approval'], 'frontmatter'),
       compatibility: fm.compatibility ? String(fm.compatibility) : undefined,
       icon: this.inferIcon(fm.name),
       tags: this.inferTags(fm),
@@ -294,9 +291,9 @@ export class SkillImportService {
     const existing = await this.prisma.skill.findUnique({ where: { slug } });
 
     const manifestData = {
-      allowedTools: parsed.allowedTools,
-      requiresApproval: parsed.requiresApproval,
-      compatibility: parsed.compatibility,
+      ...(parsed.allowedTools !== undefined && { 'allowed-tools': parsed.allowedTools }),
+      ...(parsed.requiresApproval !== undefined && { 'requires-approval': parsed.requiresApproval }),
+      ...(parsed.compatibility !== undefined && { compatibility: parsed.compatibility }),
     };
 
     if (existing) {

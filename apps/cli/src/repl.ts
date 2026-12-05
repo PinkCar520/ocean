@@ -54,6 +54,7 @@ interface ReplOptions {
   mcpManager?: McpClientManager;
   commandPermissionSettings?: ToolContext['commandPermissionSettings'];
   permissionSources?: ToolContext['permissionSources'];
+  commandAdditionalDirectories?: readonly string[];
   toolNames?: ReadonlySet<string>;
   modelId?: string;
   maxTurns?: number;
@@ -99,6 +100,7 @@ export async function runRepl(options: ReplOptions) {
       workspace: options.workspace,
       continueSession: options.continueSession,
       resume: options.resume,
+      commandAdditionalDirectories: options.commandAdditionalDirectories,
     });
   } else {
     // Fallback to readline for piped/non-TTY input
@@ -546,6 +548,7 @@ async function runSingleQuery(
     permissionMode: options.permissionMode,
     commandPermissionSettings: options.commandPermissionSettings,
     permissionSources: options.permissionSources,
+    commandAdditionalDirectories: options.commandAdditionalDirectories,
   };
   const availableTools = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
   const tools = options.toolNames
@@ -573,6 +576,7 @@ async function runSingleQuery(
     mode: options.permissionMode,
     settings: options.commandPermissionSettings,
     sources: options.permissionSources,
+    additionalDirectories: options.commandAdditionalDirectories,
     sessionId: toolContext.sessionId,
   });
 
@@ -631,6 +635,9 @@ async function runSingleQuery(
             sessionId,
             workspace: options.workspace,
             policyVersion: approvalPolicy.getPolicyVersion(),
+            skillApprovalContext: context.skillApprovalContext,
+            skillActivationApproval: context.skillActivationApproval,
+            permissionSuggestions: context.permissionSuggestions,
             signal,
           });
           if (decision.kind === 'rejected' && decision.interrupt) {
@@ -644,6 +651,7 @@ async function runSingleQuery(
           if (decision.persistUpdates) await decision.persistUpdates();
           // Updated inputs require validation and a new approval; never reuse
           // a verdict for mutated parameters or an interrupted turn.
+          if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
           return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
         } : undefined,
         tools,
@@ -827,6 +835,7 @@ async function runReadlineRepl(options: ReplOptions) {
     userId: options.userId,
     sessionId: activeSession.session.id,
     getSessionId: () => activeSession.session.id,
+    commandAdditionalDirectories: options.commandAdditionalDirectories,
   };
   const tools: Record<string, any> = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
 
@@ -844,6 +853,7 @@ async function runReadlineRepl(options: ReplOptions) {
       })
     : undefined;
   const approvalPolicy = new PermissionPolicy(options.workspace, undefined, {
+    additionalDirectories: options.commandAdditionalDirectories,
     sessionId: () => activeSession.session.id,
   });
 
@@ -870,6 +880,7 @@ async function runReadlineRepl(options: ReplOptions) {
           store: sessionStore,
           activeSession,
           workspace: options.workspace,
+          commandAdditionalDirectories: options.commandAdditionalDirectories,
         });
         prompt();
         return;
@@ -923,8 +934,12 @@ async function runReadlineRepl(options: ReplOptions) {
                 sessionId: activeSession.session.id,
                 workspace: options.workspace,
                 policyVersion: approvalPolicy.getPolicyVersion(),
+                skillApprovalContext: context.skillApprovalContext,
+                skillActivationApproval: context.skillActivationApproval,
+            permissionSuggestions: context.permissionSuggestions,
               });
               if (decision.persistUpdates) await decision.persistUpdates();
+              if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
               return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
             } : undefined,
             tools,
@@ -1011,6 +1026,7 @@ async function handleCommand(
     store: SessionStore;
     activeSession: { session: StoredSession };
     workspace: string;
+    commandAdditionalDirectories?: readonly string[];
   },
 ): Promise<void> {
   const parts = cmd.slice(1).split(' ');
@@ -1027,6 +1043,7 @@ async function handleCommand(
       console.log(chalk.cyan('  /resume <id>       ') + chalk.white('- Resume a saved session'));
       console.log(chalk.cyan('  /tasks             ') + chalk.white('- Show the current plan and task status'));
       console.log(chalk.cyan('  /permissions [mode|allow <tool> [json]|reset]') + chalk.white('- Show/set mode or manage session grants'));
+      console.log(chalk.cyan('  /add-dir <path> /remove-dir <path>') + chalk.white(' - Manage additional session working directories'));
       console.log(chalk.cyan('  /model [name]      ') + chalk.white('- Switch model'));
       console.log(chalk.cyan('  /skills            ') + chalk.white('- List available skills'));
       console.log(chalk.cyan('  /tools             ') + chalk.white('- List available tools'));
@@ -1083,11 +1100,28 @@ async function handleCommand(
       console.log(formatTaskPlan(session.plan));
       break;
     }
+    case 'add-dir':
+    case 'remove-dir': {
+      const policy = new PermissionPolicy(sessions.workspace, undefined, {
+        sessionId: sessions.activeSession.session.id,
+        additionalDirectories: sessions.commandAdditionalDirectories,
+      });
+      try {
+        if (!args.trim()) throw new Error('Provide a directory path.');
+        const directory = path.resolve(sessions.workspace, args.trim());
+        policy.applySessionUpdates([{ type: command === 'add-dir' ? 'addDirectories' : 'removeDirectories', destination: 'session', directories: [directory] }]);
+        console.log(chalk.green('Session working directories: ' + ([...policy.getAdditionalWorkingDirectories().keys()].join(', ') || '(none)')));
+      } catch (error) {
+        console.log(chalk.red((error as Error).message));
+      }
+      break;
+    }
     case 'permissions':
     case 'mode': {
       const policy = new PermissionPolicy(sessions.workspace, undefined, {
         grants: defaultSessionPermissionGrants,
         sessionId: sessions.activeSession.session.id,
+        additionalDirectories: sessions.commandAdditionalDirectories,
       });
       const modes = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'] as const;
       const allow = args.match(/^allow\s+(\S+)(?:\s+([\s\S]+))?$/);
@@ -1101,7 +1135,8 @@ async function handleCommand(
           console.log(chalk.red(`Could not add session grant: ${(error as Error).message}`));
         }
       } else if (args === 'reset' || args === 'clear') {
-        console.log(chalk.green(`Cleared ${policy.clearSessionGrants()} session grant(s).`));
+        policy.clearSessionUpdates();
+        console.log(chalk.green(`Cleared ${policy.clearSessionGrants()} session grant(s) and permission updates.`));
       } else if (!args) {
         console.log(chalk.bold('\n▤ Permission mode: ') + chalk.cyan(policy.getMode()));
         console.log(chalk.gray(`Available: ${modes.join(', ')}`));

@@ -3,7 +3,7 @@ import { constants as fsConstants } from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { replayRuntime, type RuntimeEvent, type RuntimeEventStore } from '@ocean/core';
-import { atomicWriteFile } from './file-system.js';
+import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 
 const MAX_EVENTS_BYTES = 16 * 1024 * 1024;
 /** Local host persistence adapter. Never stores events in a UI component. */
@@ -71,8 +71,7 @@ export class FileRuntimeEventStore implements RuntimeEventStore {
     await fs.mkdir(this.rootDir, { recursive: true, mode: 0o700 });
     const file = this.file(runId);
     const lockFile = `${file}.lock`;
-    // Fail closed rather than racing another process or breaking a possibly live lock.
-    const lock = await fs.open(lockFile, 'wx', 0o600);
+    const release = await acquireProcessLock(lockFile);
     try {
       const existing = await this.read(runId);
       if (existing.length !== expectedRevision) throw new Error('Runtime revision conflict');
@@ -84,8 +83,7 @@ export class FileRuntimeEventStore implements RuntimeEventStore {
       await atomicWriteFile(file, content, { defaultMode: 0o600 });
       return next.length;
     } finally {
-      await lock.close();
-      await fs.unlink(lockFile);
+      await release();
     }
   }
 }

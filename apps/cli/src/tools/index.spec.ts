@@ -26,6 +26,21 @@ describe('CLI Agent tool adapter', () => {
     expect(tools.powershell.requiresApproval({ command: 'Get-ChildItem' })).toBe(true);
   });
 
+  it('offers PowerShell command grants only for explicitly scoped literal read-only cmdlets', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-ps-grant-'));
+    const tools = await toAgentToolSet({ cwd: tempRoot, userId: 'tester', sessionId: 'ps-grant' });
+    const rules = [['PowerShell(Get-ChildItem:*)']];
+    const safe = { command: 'Get-ChildItem -Name' };
+    expect(tools.powershell.requiresApproval(safe)).toBe(true);
+    expect(await tools.powershell.commandGrantEligible?.(safe)).toBe(true);
+    expect(await tools.powershell.commandRulesMatch?.(safe, rules)).toBe(true);
+    for (const input of [
+      { command: 'Get-ChildItem -Path ..' },
+      { command: 'Get-ChildItem', cwd: '../outside' },
+      { command: 'gci' },
+    ]) expect(await tools.powershell.commandGrantEligible?.(input)).toBe(false);
+  });
+
   it('exposes MCP schemas, requires approval, and propagates cancellation', async () => {
     const callTool = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'found' }] });
     const manager = {
@@ -79,6 +94,34 @@ describe('CLI Agent tool adapter', () => {
     await expect(tools.activate_skill.execute({ skill_name: 'missing' }, {})).resolves.toHaveProperty('error');
   });
 
+  it('enforces named Skill rules at the real CLI activation boundary before reading guidance', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-skill-permissions-'));
+    await mkdir(path.join(tempRoot, '.ocean'));
+    await writeFile(path.join(tempRoot, '.ocean', 'settings.json'), JSON.stringify({
+      mode: 'bypassPermissions',
+      allow: ['Skill'],
+      deny: ['Skill(/blocked)', 'Skill(private-:*)'],
+      ask: ['Skill(review)'],
+    }));
+    const read = vi.fn(() => 'private guidance');
+    const skills = ['blocked', 'private-review', 'review', 'review-extra'].map(name => ({
+      manifest: { name, description: name },
+      sourcePath: path.join(tempRoot, name),
+      get content() { return read(); },
+    }));
+    const tools = await toAgentToolSet({ cwd: tempRoot, userId: 'tester', sessionId: 'skill-policy' }, undefined, skills);
+    for (const name of ['blocked', 'private-review']) {
+      const input = { skill_name: name };
+      expect(await tools.activate_skill.beforeApproval(input)).toContain('Permission policy denied');
+      await expect(tools.activate_skill.execute(input, {})).resolves.toHaveProperty('error');
+    }
+    expect(read).not.toHaveBeenCalled();
+    expect(tools.activate_skill.requiresApproval({ skill_name: 'review' })).toBe(true);
+    expect(tools.activate_skill.requiresApproval({ skill_name: 'review-extra' })).toBe(false);
+    await expect(tools.activate_skill.execute({ skill_name: 'review-extra' }, {})).resolves.toMatchObject({ skill: 'review-extra' });
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it('applies shared permission modes and global deny rules before local execution', async () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-cli-permissions-'));
     const workspace = path.join(tempRoot, 'workspace');
@@ -96,11 +139,12 @@ describe('CLI Agent tool adapter', () => {
     });
   });
 
-  it('blocks mutating and MCP tools until the persisted session plan is exited', async () => {
+  it('enforces a persisted plan across fresh adapters without affecting another session', async () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-plan-guard-'));
     const workspace = path.join(tempRoot, 'workspace');
     await mkdir(workspace, { recursive: true });
-    const sessions = new SessionStore(path.join(tempRoot, 'sessions'));
+    const directory = path.join(tempRoot, 'sessions');
+    const sessions = new SessionStore(directory);
     const session = await sessions.create(workspace);
     const context = {
       cwd: workspace,
@@ -119,24 +163,35 @@ describe('CLI Agent tool adapter', () => {
     } as any;
     const tools = await toAgentToolSet(context, manager, [], sessions);
 
-    await tools.task_plan.execute({ action: 'start', subjects: ['Inspect before editing'] }, {});
+    const started = await tools.task_plan.execute({ action: 'start', subjects: ['Inspect before editing'] }, {});
+    expect(started).toMatchObject({ mode: 'plan', tasks: [{ subject: 'Inspect before editing', status: 'todo' }] });
+    const reopened = new SessionStore(directory);
+    const resumed = await toAgentToolSet(context, manager, [], reopened);
+    const otherSession = await reopened.create(workspace);
+    const other = await toAgentToolSet({
+      ...context, sessionId: otherSession.id, getSessionId: () => otherSession.id,
+    }, manager, [], reopened);
+    expect(await other.task_plan.execute({ action: 'list' }, {})).toMatchObject({ mode: 'auto', tasks: [] });
+    expect(await resumed.task_plan.execute({ action: 'list' }, {})).toMatchObject({
+      mode: 'plan', revision: started.revision, tasks: started.tasks,
+    });
     const readResult = await tools.file_read.execute({ path: 'README.md' }, {});
     expect(readResult.error ?? '').not.toContain('Plan mode is active');
-    await expect(tools.file_write.execute({ path: 'blocked.txt', content: 'no' }, {})).resolves.toMatchObject({
+    await expect(resumed.file_write.execute({ path: 'blocked.txt', content: 'no' }, {})).resolves.toMatchObject({
       error: expect.stringContaining('Plan mode is active'),
     });
-    await expect(tools.local_git.execute({ action: 'add', paths: ['blocked.txt'] }, {})).resolves.toMatchObject({
+    await expect(resumed.local_git.execute({ action: 'add', paths: ['blocked.txt'] }, {})).resolves.toMatchObject({
       error: expect.stringContaining('Plan mode is active'),
     });
-    await expect(tools.powershell.execute({ command: 'Set-Content blocked.txt no' }, {})).resolves.toMatchObject({
+    await expect(resumed.powershell.execute({ command: 'Set-Content blocked.txt no' }, {})).resolves.toMatchObject({
       error: expect.stringContaining('Plan mode is active'),
     });
-    await expect(tools.mcp__repo__write.execute({}, {})).resolves.toMatchObject({
+    await expect(resumed.mcp__repo__write.execute({}, {})).resolves.toMatchObject({
       error: expect.stringContaining('Plan mode is active'),
     });
     expect(manager.callTool).not.toHaveBeenCalled();
 
-    await tools.task_plan.execute({ action: 'exit' }, {});
+    await resumed.task_plan.execute({ action: 'exit' }, {});
     expect((await sessions.load(session.id, workspace)).plan?.mode).toBe('auto');
   });
 });

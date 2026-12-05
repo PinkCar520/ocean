@@ -9,7 +9,9 @@ export interface PendingApproval {
 
 interface CoordinatorOptions {
   /** Called when the user chooses "Allow for this session". */
-  grantSession?: (toolName: string, args: Record<string, unknown>) => void;
+  grantSession?: (toolName: string, args: Record<string, unknown>, request: ApprovalRequest) => void;
+  validateRequest?: (request: ApprovalRequest) => boolean;
+  applyPermissionSuggestions?: (request: ApprovalRequest, updates: readonly unknown[]) => void;
   defaultTimeoutMs?: number;
 }
 
@@ -29,15 +31,20 @@ interface CoordinatorOptions {
 export class InkApprovalCoordinator {
   private readonly pending = new Map<string, PendingApproval>();
   private readonly listeners = new Set<() => void>();
-  private readonly grantSession?: (toolName: string, args: Record<string, unknown>) => void;
+  private readonly grantSession?: (toolName: string, args: Record<string, unknown>, request: ApprovalRequest) => void;
   private readonly defaultTimeoutMs: number;
+  private readonly applyPermissionSuggestions?: CoordinatorOptions['applyPermissionSuggestions'];
+  private readonly validateRequest?: CoordinatorOptions['validateRequest'];
 
   constructor(options: CoordinatorOptions = {}) {
     this.grantSession = options.grantSession;
+    this.validateRequest = options.validateRequest;
+    this.applyPermissionSuggestions = options.applyPermissionSuggestions;
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? 24 * 60 * 60 * 1000;
   }
 
   request(request: ApprovalRequest): Promise<ApprovalDecision> {
+    if (request.signal?.aborted) return Promise.resolve({ kind: 'cancelled', reason: 'Approval already cancelled.' });
     // Use the toolCallId when available so concurrent approvals stay isolated.
     // Fall back to a generated id; the gate still correlates by toolCallId.
     const id = request.toolCallId ?? randomUUID();
@@ -69,15 +76,45 @@ export class InkApprovalCoordinator {
   decide(id: string, decision: ApprovalDecision): boolean {
     const pending = this.pending.get(id);
     if (!pending) return false;
-    if (decision.kind === 'approved' && decision.scope === 'session') {
+    if (pending.request.signal?.aborted) return this.finish(id, { kind: 'cancelled', reason: 'Approval cancelled by signal.' });
+    if (decision.kind === 'approved' && this.validateRequest) {
+      let valid = false;
+      try { valid = this.validateRequest(pending.request); } catch { /* fail closed */ }
+      if (!valid) return this.finish(id, { kind: 'policy_changed', reason: 'Session or policy changed during approval.' });
+    }
+    if (decision.kind === 'approved' && decision.scope === 'permissionUpdates') {
+      const request = pending.request;
+      if (!this.applyPermissionSuggestions || !request.permissionSuggestions?.length ||
+          request.skillApprovalContext || request.skillActivationApproval) {
+        return this.finish(id, { kind: 'unavailable', reason: 'Permission updates are unavailable for this approval.' });
+      }
+      // Use the trusted request's suggestions, never a replacement batch from
+      // the UI response. Apply only after the runtime validates its old epoch.
+      const updates = structuredClone(request.permissionSuggestions);
+      let consumed = false;
+      return this.finish(id, {
+        kind: 'approved', scope: 'permissionUpdates', updatedPermissions: updates,
+        persistUpdates: async () => {
+          if (consumed || request.signal?.aborted || (this.validateRequest && !this.validateRequest(request))) throw new Error('Permission approval is stale or already consumed.');
+          consumed = true;
+          this.applyPermissionSuggestions!(request, updates);
+        },
+      });
+    }
+    if (decision.kind === 'approved' && decision.scope === 'session' && !pending.request.skillApprovalContext && !pending.request.skillActivationApproval) {
       try {
-        this.grantSession?.(pending.request.toolName, pending.request.args);
+        this.grantSession?.(pending.request.toolName, pending.request.args, pending.request);
       } catch {
         // If the session grant is rejected by policy (e.g. managed mode),
         // fall back to a one-off approval for this call only.
       }
     }
-    return this.finish(id, { ...decision, scope: decision.kind === 'approved' ? 'once' : decision.scope });
+    const scope = decision.kind === 'approved'
+      ? decision.scope === 'skill' && pending.request.toolName === 'activate_skill' && pending.request.skillActivationApproval
+        ? 'skill' : decision.scope === 'command' && pending.request.skillApprovalContext && pending.request.commandGrantEligible
+          ? 'command' : 'once'
+      : decision.scope;
+    return this.finish(id, { ...decision, scope });
   }
 
   cancelAll(reason = 'Coordinator closed.'): void {

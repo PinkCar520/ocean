@@ -1,9 +1,22 @@
-import type { ToolAuthorization } from '@ocean/core';
+import type { ToolAuthorization, SkillActivationApproval, SkillBinding } from '@ocean/core';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 
 export interface CliToolGate {
   requiresApproval?: boolean | ((input: unknown) => boolean);
   beforeApproval?: (input: unknown) => Promise<string | undefined> | string | undefined;
+  commandGrantEligible?: (input: unknown) => boolean | Promise<boolean>;
+  commandRulesMatch?: (input: unknown, scopes: readonly (readonly string[] | null)[]) => boolean | Promise<boolean>;
+  permissionServer?: string;
+  permissionSuggestions?: (input: unknown) => Promise<readonly import('@ocean/core').FilesystemPermissionSuggestion[]>;
+  additionalPermission?: (input: unknown) => Promise<'deny' | 'ask' | undefined>;
+  /** Host-certified scoped internal resource; only default asks are exempt. */
+  internalResourcePermission?: (input: unknown) => Promise<boolean>;
+  /** Host-only recall from a discovered subagent definition, not model input. */
+  readAgentMemory?: (binding: import('../subagents/agentMemory.js').AgentMemoryBinding) => string | undefined;
+  skillCommandPolicyVersion?: (skillId: string) => string | undefined;
+  skillInteractivePolicyVersion?: (skillId: string) => string | undefined;
+  describeSkillActivation?: (skillId: string) => SkillActivationApproval | undefined;
+  verifySkillBinding?: (binding: SkillBinding) => boolean;
 }
 
 /** Bridge existing layered CLI permissions and tool-specific safety guards.
@@ -17,10 +30,19 @@ export function createCliToolAuthorization(
   return {
     evaluate: async context => {
       const input = context.input as Record<string, unknown>;
-      const policyDecision = policy.evaluate(context.toolName, input);
-      if (policyDecision === 'deny') return 'deny';
       const tool = tools[context.toolName];
+      const policyDecision = policy.evaluate(context.toolName, input, tool?.permissionServer);
+      if (policyDecision === 'deny') return 'deny';
       if (tool?.beforeApproval && await tool.beforeApproval(input)) return 'deny';
+      const additional = await tool?.additionalPermission?.(input);
+      if (additional === 'deny') return 'deny';
+      if (additional === 'ask') return 'ask';
+      if (tool?.internalResourcePermission) {
+        const decision = policy.evaluateDecision(context.toolName, input, tool.permissionServer);
+        if (decision.action === 'deny') return 'deny';
+        if (!decision.managedRulesOnly && (decision.action === 'allow' || decision.source === 'default') &&
+            await tool.internalResourcePermission(input)) return 'allow';
+      }
       let requiresApproval = false;
       try {
         requiresApproval = typeof tool?.requiresApproval === 'function'
@@ -31,7 +53,41 @@ export function createCliToolAuthorization(
       }
       return policyDecision === 'ask' || requiresApproval ? 'ask' : 'allow';
     },
+    canReuseCommandGrant: async context => {
+      const input = context.input as Record<string, unknown>;
+      const tool = tools[context.toolName];
+      // Explicit Ask, managed rules and mandatory tool interaction never
+      // inherit a command grant. Both live policy adapters must agree.
+      return !!(await tool?.commandGrantEligible?.(input)) && policy.allowsCommandGrant(context.toolName, input, tool?.permissionServer) &&
+        !(tool?.beforeApproval && await tool.beforeApproval(input)) && !await tool?.additionalPermission?.(input);
+    },
+    matchesSkillCommand: async (context, scopes) => {
+      const input = context.input as Record<string, unknown>;
+      const tool = tools[context.toolName];
+      return !!(await tool?.commandGrantEligible?.(input)) &&
+        policy.allowsCommandGrant(context.toolName, input, tool?.permissionServer) &&
+        !!(await tool?.commandRulesMatch?.(input, scopes)) &&
+        !(tool?.beforeApproval && await tool.beforeApproval(input)) && !await tool?.additionalPermission?.(input);
+    },
+    skillCommandPolicyVersion: async skillId => {
+      const version = policy.skillCommandPolicyVersion(skillId);
+      return version && tools.activate_skill?.skillCommandPolicyVersion?.(skillId) === version ? version : undefined;
+    },
+    skillInteractivePolicyVersion: async skillId => {
+      const version = policy.skillInteractivePolicyVersion(skillId);
+      return version && tools.activate_skill?.skillInteractivePolicyVersion?.(skillId) === version ? version : undefined;
+    },
+    describeSkillActivation: async skillId => {
+      const target = tools.activate_skill?.describeSkillActivation?.(skillId);
+      return target && policy.skillInteractivePolicyVersion(skillId) === target.policyVersion ? target : undefined;
+    },
+    verifySkillBinding: async binding => !!tools.activate_skill?.verifySkillBinding?.(binding),
     policyVersion: async () => policy.getPolicyVersion(),
-    approve,
+    approve: approve ? async context => {
+      let permissionSuggestions: readonly import('@ocean/core').FilesystemPermissionSuggestion[] = [];
+      try { permissionSuggestions = await tools[context.toolName]?.permissionSuggestions?.(context.input) ?? []; }
+      catch { /* Suggestions are advisory; an error cannot grant permission. */ }
+      return approve({ ...context, permissionSuggestions });
+    } : undefined,
   };
 }

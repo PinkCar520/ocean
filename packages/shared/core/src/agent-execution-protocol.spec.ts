@@ -157,3 +157,105 @@ describe('R01 Core turn orchestration contract', () => {
       modelDecision: decision, claimedIds: new Set(['a']) })).toMatchObject({ kind: 'dispatch', call: calls[1] });
   });
 });
+
+describe('persisted inline model turn budget', () => {
+ it('counts decision boundaries, not interrupted provider attempts or tool steps', async () => {
+  const { AgentRuntime } = await import('./agent-runtime.js');
+  const { MemoryRuntimeEventStore } = await import('./runtime-memory-store.js');
+  const { countInlineModelTurns, hasModelTurnBudget } = await import('./runtime-contract.js');
+  const events = new MemoryRuntimeEventStore();
+  const runtime = new AgentRuntime(events, { execute: async () => null });
+  await expect(runtime.create('invalid', 'session', 0)).rejects.toThrow('Invalid persisted model turn limit');
+  await runtime.create('budget', 'session', 2);
+  await runtime.transition('budget', 'preparing_context');
+  await runtime.transition('budget', 'calling_model');
+  await runtime.markInterrupted('budget');
+  expect(countInlineModelTurns(await events.read('budget'))).toBe(0);
+  await runtime.transition('budget', 'preparing_context');
+  await runtime.transition('budget', 'calling_model');
+  await runtime.transition('budget', 'persisting_results');
+  expect(countInlineModelTurns(await events.read('budget'))).toBe(1);
+  expect(hasModelTurnBudget(1, 2)).toBe(true);
+  expect(hasModelTurnBudget(2, 2)).toBe(false);
+  expect(() => hasModelTurnBudget(-1, 2)).toThrow('Invalid model turn budget');
+  expect((await runtime.snapshot('budget')).modelTurnLimit).toBe(2);
+  await runtime.create('legacy', 'session');
+  expect((await runtime.snapshot('legacy')).modelTurnLimit).toBeUndefined();
+ });
+});
+
+describe('versioned Skill activation', () => {
+ it('persists a binding and rejects a different version or downgrade within a Run', async () => {
+  const { AgentRuntime } = await import('./agent-runtime.js');
+  const { MemoryRuntimeEventStore } = await import('./runtime-memory-store.js');
+  const store = new MemoryRuntimeEventStore();
+  const runtime = new AgentRuntime(store, { execute: async () => null });
+  await runtime.create('skill-version', 'session');
+  await runtime.activateSkill('skill-version', 'review', 'project', [], 'a'.repeat(64));
+  await expect(runtime.activateSkill('skill-version', 'review', 'project', ['shell'], 'b'.repeat(64)))
+   .rejects.toThrow('Skill revision cannot change');
+  await expect(runtime.activateSkill('skill-version', 'review', 'project', ['shell']))
+   .rejects.toThrow('Skill revision cannot change');
+  expect((await runtime.snapshot('skill-version')).skillToolConstraints.review).toEqual([]);
+ });
+});
+
+describe('Skill approval requirements', () => {
+ it('combines additional approval declarations without granting tools', async () => {
+  const { skillRequiresToolApproval } = await import('./skills-runtime.js');
+  expect(skillRequiresToolApproval(['read'], [undefined, [], ['write']])).toBe(false);
+  expect(skillRequiresToolApproval(['read', 'alias'], [[], ['alias']])).toBe(true);
+  const { AgentRuntime } = await import('./agent-runtime.js');
+  const { MemoryRuntimeEventStore } = await import('./runtime-memory-store.js');
+  const store = new MemoryRuntimeEventStore();
+  const runtime = new AgentRuntime(store, { execute: async () => null });
+  await runtime.create('approval-binding', 'session');
+  const revision = 'c'.repeat(64);
+  await runtime.activateSkill('approval-binding', 'review', 'project', ['read'], revision, ['read']);
+  await expect(runtime.activateSkill('approval-binding', 'review', 'project', ['read'], revision, []))
+   .rejects.toThrow('bound policy');
+  await expect(runtime.activateSkill('approval-binding', 'review', 'project', ['read', 'write'], revision, ['read']))
+   .rejects.toThrow('bound policy');
+  expect((await runtime.snapshot('approval-binding')).skillApprovalTools).toEqual({ review: ['read'] });
+ });
+});
+
+describe('Runtime identity dictionaries', () => {
+ it.each(['__proto__', 'constructor', 'toString'])('preserves Skill scopes and tool claims for identity %s through replay', async id => {
+  const { AgentRuntime } = await import('./agent-runtime.js');
+  const { MemoryRuntimeEventStore } = await import('./runtime-memory-store.js');
+  const { replayRuntime } = await import('./runtime-contract.js');
+  const { skillScopesAllowTool } = await import('./skills-runtime.js');
+  const { createHash } = await import('node:crypto');
+  const store = new MemoryRuntimeEventStore();
+  const runtime = new AgentRuntime(store, { execute: async () => null });
+  const runId = 'identity-run';
+  await runtime.create(runId, 'session');
+  await runtime.activateSkill(runId, id, 'project', [], 'a'.repeat(64), ['read']);
+  const initial = replayRuntime(runId, await store.read(runId));
+  expect(Object.hasOwn(initial.skillToolConstraints, id)).toBe(true);
+  expect(Object.values(initial.skillToolConstraints)).toEqual([[]]);
+  expect(skillScopesAllowTool('read', Object.values(initial.skillToolConstraints))).toBe(false);
+  expect(Object.hasOwn(initial.skillApprovalTools!, id)).toBe(true);
+  expect(initial.skillApprovalTools![id]).toEqual(['read']);
+  expect(initial.pendingTools[id]).toBeUndefined();
+  expect(initial.queuedTools[id]).toBeUndefined();
+  await runtime.transition(runId, 'preparing_context');
+  await runtime.transition(runId, 'calling_model');
+  await runtime.transition(runId, 'validating_tools');
+  await runtime.proposeTools(runId, [{ id, name: 'read', input: {} }]);
+  await runtime.transition(runId, 'executing_tools');
+  const invocation = { id, runId, toolName: 'read', input: {},
+   inputDigest: createHash('sha256').update('{}').digest('hex'), host: 'local' as const };
+  await runtime.prepareTool(runId, invocation);
+  const snapshot = await runtime.snapshot(runId);
+  expect(Object.hasOwn(snapshot.queuedTools, id)).toBe(true);
+  expect(Object.hasOwn(snapshot.pendingTools, id)).toBe(true);
+  expect(snapshot.pendingTools[id]).toBe('prepared');
+  await runtime.settlePreparedTool(runId, id, 'succeeded', {});
+  const restored = replayRuntime(runId, JSON.parse(JSON.stringify(await store.read(runId))));
+  expect(Object.hasOwn(restored.pendingTools, id)).toBe(true);
+  expect(restored.pendingTools[id]).toBe('succeeded');
+  expect(Object.values(restored.skillToolConstraints)).toEqual([[]]);
+ });
+});

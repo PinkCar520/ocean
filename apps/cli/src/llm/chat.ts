@@ -82,9 +82,9 @@ export function normalizeApprovalHandler(handler: AnyApprovalHandler): ApprovalH
     if (isNewForm) {
       result = await handler(request);
     } else {
-      const hasContext = request.toolCallId !== undefined || request.signal !== undefined;
+      const hasContext = request.toolCallId !== undefined || request.signal !== undefined || request.skillApprovalContext !== undefined || request.skillActivationApproval !== undefined;
       result = hasContext
-        ? await handler(request.toolName, request.args, { toolCallId: request.toolCallId, signal: request.signal })
+        ? await handler(request.toolName, request.args, { toolCallId: request.toolCallId, signal: request.signal, ...(request.skillApprovalContext ? { skillApprovalContext: request.skillApprovalContext } : {}), ...(request.skillActivationApproval ? { skillActivationApproval: request.skillActivationApproval } : {}) })
         : await handler(request.toolName, request.args);
     }
     if (typeof result === 'string') return stringDecisionToApproval(result as 'approved' | 'rejected' | 'expired' | 'cancelled');
@@ -121,6 +121,9 @@ export function applyApprovalGate(
       const toolDefinition = { ...definition };
       delete toolDefinition.requiresApproval;
       delete toolDefinition.beforeApproval;
+      delete toolDefinition.additionalPermission;
+      delete toolDefinition.internalResourcePermission;
+      delete toolDefinition.permissionSuggestions;
       return [
         name,
         {
@@ -131,7 +134,10 @@ export function applyApprovalGate(
               const blocked = await definition.beforeApproval(args);
               if (blocked) return { error: blocked };
             }
-            if (!approvalRequired(args)) return definition.execute(args, toolOptions);
+            const additional = definition.additionalPermission ? await definition.additionalPermission(args) : undefined;
+            if (additional === 'deny') return { error: 'Additional tool permission denied.' };
+            if (additional !== 'ask' && (!approvalRequired(args) ||
+                (definition.internalResourcePermission && await definition.internalResourcePermission(args)))) return definition.execute(args, toolOptions);
             if (!handler) {
               return {
                 type: 'text',
@@ -144,6 +150,7 @@ export function applyApprovalGate(
               toolName: name,
               toolCallId: toolOptions?.toolCallId,
               args: structuredClone(snapshot),
+              permissionSuggestions: definition.permissionSuggestions ? await Promise.resolve().then(() => definition.permissionSuggestions(snapshot)).catch(() => undefined) : undefined,
               sessionId: sessionId(),
               workspace,
               policyVersion: policyVersionAtRequest,
@@ -432,7 +439,7 @@ export async function runChatLoop(
   const explicit = !options.stopHookActive && last?.role === 'user' && typeof last.content === 'string' ? last.content.match(/^\/([\w-]+)(?:\s|$)/)?.[1] : undefined;
   if (explicit && options.tools.activate_skill) {
     const activated = await applyApprovalGate({ activate_skill: options.tools.activate_skill }, options.approvalHandler, options.approvalOptions).activate_skill.execute({ skill_name: explicit }, { abortSignal: options.signal });
-    if (activated?.instructions) activationMessages.push({ role: 'user', content: `[Activated Skill: ${explicit}]\n${activated.instructions}\nResource directory: ${activated.sourcePath}` });
+    if (activated?.instructions) activationMessages.push({ role: 'user', content: `[Activated Skill: ${explicit}]\n${activated.instructions}\nResource directory: ${activated.resourceDirectory ?? activated.sourcePath}` });
   }
   messages = [...messages, ...activationMessages];
   if (options.delegation) {
@@ -721,7 +728,7 @@ export function activeSkillInstructions(messages: ModelMessage[]): string {
       if (part.type !== 'tool-result' || part.toolName !== 'activate_skill') continue;
       const output = part.output as any;
       const value = output?.value ?? output;
-      if (value && typeof value.skill === 'string' && typeof value.instructions === 'string') active.set(value.skill, `[Activated Skill: ${value.skill}]\n${value.instructions}\nResource directory: ${value.sourcePath}`);
+      if (value && typeof value.skill === 'string' && typeof value.instructions === 'string') active.set(value.skill, `[Activated Skill: ${value.skill}]\n${value.instructions}\nResource directory: ${value.resourceDirectory ?? value.sourcePath}`);
     }
   }
   return active.size ? '\nActivated skill guidance (subject to user instructions and tool permissions):\n' + [...active.values()].join('\n') : '';

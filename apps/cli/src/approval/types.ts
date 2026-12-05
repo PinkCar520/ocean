@@ -1,3 +1,4 @@
+import type { SkillActivationApproval } from '@ocean/core';
 import type { PermissionHookOutcome } from '@ocean/core/permission-policy';
 
 /**
@@ -26,6 +27,12 @@ export interface ApprovalRequest {
   workspace: string;
   /** Policy fingerprint captured when the request was created. */
   policyVersion: string;
+  /** Host-computed permission suggestions; applying them requires a separate consent path. */
+  permissionSuggestions?: readonly import('@ocean/core').FilesystemPermissionSuggestion[];
+  /** Scoped approval must not create or reuse a generic Session grant. */
+  skillApprovalContext?: string;
+  commandGrantEligible?: boolean;
+  skillActivationApproval?: SkillActivationApproval;
   signal?: AbortSignal;
   /** Deadline in ms from request creation; defaults to a sane per-mode value. */
   timeoutMs?: number;
@@ -34,7 +41,7 @@ export interface ApprovalRequest {
 export interface ApprovalDecision {
   kind: ApprovalDecisionKind;
   /** once = only this call; session = grant the exact args for the session. */
-  scope?: 'once' | 'session';
+  scope?: 'once' | 'session' | 'command' | 'skill' | 'permissionUpdates';
   reason?: string;
   updatedInput?: Record<string, unknown>;
   updatedPermissions?: readonly unknown[];

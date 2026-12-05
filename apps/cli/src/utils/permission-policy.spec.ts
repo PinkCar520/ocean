@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PermissionPolicy } from './permission-policy.js';
-import { SessionPermissionGrants } from '@ocean/core';
+import { readProjectMemory, updateProjectMemory } from './project-context.js';
+import { SessionPermissionGrants, skillCommandRulesMatch, checkEditableInternalPath, checkReadableInternalPath } from '@ocean/core';
 
 describe('CLI permission policy', () => {
   let tempRoot = '';
@@ -21,6 +22,69 @@ describe('CLI permission policy', () => {
     await mkdir(home);
     return { workspace, home };
   }
+
+  it('exempts scoped internal memory and plan tools without granting arbitrary file access', async () => {
+    const { workspace, home } = await createRoots();
+    const policy = new PermissionPolicy(workspace, home);
+    const input = { action: 'save', key: 'note', text: 'project fact' };
+    expect(policy.evaluateDecision('project_memory', input)).toMatchObject({
+      action: 'allow', ruleId: 'internal:projectMemory',
+    });
+    expect(policy.evaluateDecision('task_plan', { action: 'start', subjects: ['inspect'] })).toMatchObject({
+      action: 'allow', ruleId: 'internal:plan',
+    });
+    expect(policy.evaluate('project_memory', { ...input, path: '/unrelated' })).toBe('ask');
+    expect(policy.evaluate('file_write', { path: '.ocean/settings.json' })).toBe('ask');
+    await mkdir(path.join(workspace, '.ocean'));
+    const settings = path.join(workspace, '.ocean', 'settings.json');
+    await writeFile(settings, JSON.stringify({ deny: ['project_memory'] }));
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('deny');
+    await writeFile(settings, JSON.stringify({ ask: ['project_memory'] }));
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('ask');
+    await writeFile(settings, JSON.stringify({ mode: 'plan' }));
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('deny');
+    await writeFile(settings, JSON.stringify({ mode: 'dontAsk' }));
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('deny');
+  });
+
+  it('does not read or create project memory through a redirected internal directory', async () => {
+    const { workspace, home } = await createRoots();
+    if (process.platform === 'win32') return;
+    const external = path.join(tempRoot, 'external');
+    await mkdir(external);
+    await symlink(external, path.join(home, '.ocean'));
+    await expect(updateProjectMemory(workspace, 'note', 'project fact', home))
+      .rejects.toThrow('Unsafe Ocean project memory directory.');
+    // A missing memory subtree must not be created through the symlink.
+    await expect(readFile(path.join(external, 'memory', 'notes.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(readProjectMemory(workspace, home)).toEqual([]);
+  });
+
+  it('does not let structured memory exemptions override explicit backing file restrictions', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(workspace, '.ocean'));
+    const settings = path.join(workspace, '.ocean', 'settings.json');
+    const input = { action: 'save', key: 'note', text: 'project fact' };
+    await writeFile(settings, JSON.stringify({ deny: ['Read(~/.ocean/memory/**)'] }));
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('deny');
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', { action: 'list' })).toBe('deny');
+    await writeFile(settings, JSON.stringify({ ask: ['Edit(~/.ocean/memory/**)'] }));
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('ask');
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', { action: 'list' })).toBe('allow');
+  });
+
+  it('requires all internal path forms to match one Host-owned resource', async () => {
+    const { workspace } = await createRoots();
+    const notes = path.join(workspace, 'notes.json');
+    const other = path.join(workspace, 'other.json');
+    const resource = { kind: 'projectMemory', path: notes, scope: 'file', readable: true, editable: true } as const;
+    expect(checkEditableInternalPath([notes, notes], [resource]).behavior).toBe('allow');
+    expect(checkReadableInternalPath([notes, notes], [resource]).behavior).toBe('allow');
+    expect(checkEditableInternalPath([notes, other], [resource]).behavior).toBe('passthrough');
+    expect(checkReadableInternalPath([notes], [resource]).behavior).toBe('passthrough');
+    expect(checkEditableInternalPath([other, other], [resource]).behavior).toBe('passthrough');
+    expect(checkEditableInternalPath([notes, notes], [{ ...resource, editable: false }]).behavior).toBe('passthrough');
+  });
 
   it('returns reason, ruleId and a stable policyVersion for decisions', async () => {
     const { workspace, home } = await createRoots();
@@ -66,6 +130,47 @@ describe('CLI permission policy', () => {
     expect(reader.getMode()).toBe('default');
   });
 
+  it('removes equivalent rule spellings from only the selected settings source', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(workspace, '.ocean'));
+    await mkdir(path.join(home, '.ocean'));
+    const localFile = path.join(workspace, '.ocean', 'settings.local.json');
+    const userFile = path.join(home, '.ocean', 'settings.json');
+    const userSettings = { permissions: { deny: ['Bash(*)'] } };
+    await writeFile(userFile, JSON.stringify(userSettings));
+    await writeFile(localFile, JSON.stringify({
+      allow: ['Bash(*)', 'Read'], permissions: { allow: ['Bash()'], deny: ['Write'] },
+      rules: [{ action: 'allow', pattern: 'Bash' }, { action: 'ask', pattern: 'Bash' }],
+    }));
+    const reader = new PermissionPolicy(workspace, home);
+    const before = reader.getPolicyVersion();
+    await new PermissionPolicy(workspace, home).applyHookUpdates([
+      { type: 'removeRules', destination: 'localSettings', behavior: 'allow', rules: [{ toolName: 'Bash' }] },
+      { type: 'addRules', destination: 'localSettings', behavior: 'allow', rules: [{ toolName: 'Read', ruleContent: '*' }] },
+    ]);
+    expect(JSON.parse(await readFile(localFile, 'utf8'))).toEqual({
+      allow: ['Read'], permissions: { allow: [], deny: ['Write'] },
+      rules: [{ action: 'ask', pattern: 'Bash' }],
+    });
+    expect(JSON.parse(await readFile(userFile, 'utf8'))).toEqual(userSettings);
+    expect(reader.getPolicyVersion()).not.toBe(before);
+    expect(reader.evaluate('bash', { command: 'pwd' })).toBe('deny');
+  });
+
+  it('only grants Skill command authority from explicit live activation rules', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(workspace, '.ocean'));
+    const file = path.join(workspace, '.ocean', 'settings.json');
+    const policy = new PermissionPolicy(workspace, home);
+    expect(policy.skillCommandPolicyVersion('review')).toBeUndefined();
+    await writeFile(file, JSON.stringify({ mode: 'default', allow: ['Skill(review)'] }));
+    const version = policy.skillCommandPolicyVersion('review');
+    expect(version).toBe(policy.getPolicyVersion());
+    expect(policy.skillCommandPolicyVersion('other')).toBeUndefined();
+    await writeFile(file, JSON.stringify({ mode: 'bypassPermissions', allow: ['Skill(review)'], ask: ['Skill(review)'] }));
+    expect(policy.skillCommandPolicyVersion('review')).toBeUndefined();
+  });
+
   it('applies exact session grants after deny checks and scopes them to one session', async () => {
     const { workspace, home } = await createRoots();
     await mkdir(path.join(workspace, '.ocean'));
@@ -83,6 +188,25 @@ describe('CLI permission policy', () => {
     expect(policy.clearSessionGrants()).toBe(2);
   });
 
+  it('binds exact session grants to the policy version and rejects stale approval commits', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(workspace, '.ocean'));
+    const file = path.join(workspace, '.ocean', 'settings.json');
+    await writeFile(file, JSON.stringify({ mode: 'default' }));
+    const grants = new SessionPermissionGrants();
+    const policy = new PermissionPolicy(workspace, home, { grants, sessionId: 's1' });
+    const args = { path: 'notes.txt' };
+    const approval = { sessionId: 's1', policyVersion: policy.getPolicyVersion() };
+    policy.grantSession('file_write', args, undefined, approval);
+    expect(policy.evaluate('file_write', args)).toBe('allow');
+    await writeFile(file, JSON.stringify({ mode: 'default', deny: ['Read(private/**)'] }));
+    expect(policy.evaluate('file_write', args)).toBe('ask');
+    expect(() => policy.grantSession('file_write', args, undefined, approval)).toThrow('changed during approval');
+    await writeFile(file, JSON.stringify({ mode: 'default' }));
+    expect(policy.evaluate('file_write', args)).toBe('ask');
+    expect(() => policy.grantSession('file_write', args, undefined, { ...approval, sessionId: 's2' })).toThrow('changed during approval');
+  });
+
   it('expires session grants and rejects malformed grant identities', async () => {
     const grants = new SessionPermissionGrants();
     grants.grant('s', 'file_write', { path: 'a' }, 1);
@@ -91,6 +215,47 @@ describe('CLI permission policy', () => {
     expect(() => grants.grant('', 'file_write', {})).toThrow('session id');
     expect(() => grants.grant('s', 'file_write', { nested: { a: 1, b: 2 } }, 1000)).not.toThrow();
     expect(grants.allows('s', 'file_write', { nested: { b: 2, a: 1 } })).toBe(true);
+  });
+
+  it('never lets an exact session grant override an explicit MCP server Ask', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(workspace, '.ocean'));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
+      mcp: { servers: { docs: { permissions: 'ask' }, other: { permissions: 'deny' } } },
+    }));
+    const grants = new SessionPermissionGrants();
+    const policy = new PermissionPolicy(workspace, home, { grants, sessionId: 's' });
+    const args = { query: 'review' };
+    for (const tool of ['mcp__docs__search', 'mcp__docs:search', 'mcp__other__search'])
+      policy.grantSession(tool, args);
+    expect(policy.evaluateDecision('mcp__docs__search', args, 'docs')).toMatchObject({ action: 'ask', source: 'mcp-server' });
+    expect(policy.evaluateDecision('mcp__docs:search', args, 'docs')).toMatchObject({ action: 'ask', source: 'mcp-server' });
+    expect(policy.evaluate('mcp__other__search', args, 'other')).toBe('deny');
+  });
+
+  it('matches PowerShell reference alias and whitespace restrictions without widening raw allow', async () => {
+    const { evaluateToolDecision, normalizeRules } = await import('@ocean/core');
+    const rules = normalizeRules({ deny: ['PowerShell(Microsoft.PowerShell.Management\\Remove-Item:*)'], ask: ['PowerShell(gc:*)'] });
+    expect(evaluateToolDecision('powershell', rules, { command: 'rm\tfile.txt' }).action).toBe('deny');
+    expect(evaluateToolDecision('powershell', rules, { command: 'Get-Content file.txt' }).action).toBe('ask');
+    const allow = normalizeRules({ allow: ['PowerShell(Get-Content:*)'] });
+    expect(evaluateToolDecision('powershell', allow, { command: 'gc file.txt' }).action).toBe('ask');
+  });
+
+  it('matches PowerShell prefixes case-insensitively and honors deny/ask aliases', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(workspace, '.ocean'));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
+      allow: ['PowerShell(*)'], deny: ['PowerShell(ls:*)'], ask: ['PowerShell(pwd:*)'],
+    }));
+    const policy = new PermissionPolicy(workspace, home);
+    expect(policy.evaluate('powershell', { command: 'GET-CHILDITEM -Name' })).toBe('deny');
+    expect(policy.evaluate('powershell', { command: 'Get-Location' })).toBe('ask');
+    expect(skillCommandRulesMatch('powershell', [['PowerShell(Get-ChildItem:*)']], { command: 'get-childitem -Name' })).toBe(true);
+    expect(skillCommandRulesMatch('powershell', [['PowerShell(Get-ChildItem:*)']], { command: 'Get-ChildItem | Out-Null' })).toBe(false);
+    expect(skillCommandRulesMatch('powershell', [['PowerShell(*)']], { command: 'Get-ChildItem -Path ..' })).toBe(false);
+    expect(skillCommandRulesMatch('powershell', [['PowerShell(*)']], { command: 'Get-Location; Get-ChildItem' })).toBe(false);
+    expect(skillCommandRulesMatch('powershell', [['PowerShell(*)']], { command: 'ls' })).toBe(false);
   });
 
   it('does not let MCP server allow override tool ask or deny', async () => {
@@ -149,6 +314,49 @@ describe('CLI permission policy', () => {
 
     expect(policy.evaluate('bash', { command: 'pnpm build' })).toBe('allow');
     expect(policy.evaluate('bash', { command: 'git push origin main' })).toBe('deny');
+  });
+
+  it('anchors filesystem rules to their source and retains explicit deny across rules', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(home, '.ocean'));
+    await mkdir(path.join(workspace, '.ocean'));
+    await writeFile(path.join(home, '.ocean', 'settings.json'), JSON.stringify({
+      deny: ['Read(/private/**)', 'Read(~/credentials/**)'],
+    }));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
+      mode: 'bypassPermissions',
+      deny: ['Read(./secrets/**)', 'Read(!secrets/**)', 'Read(/private/**)'],
+    }));
+    const policy = new PermissionPolicy(workspace, home);
+    expect(policy.evaluateDecision('file_read', { path: 'secrets/token.txt' })).toMatchObject({
+      action: 'deny', ruleId: 'rule:deny:Read(./secrets/**)',
+    });
+    expect(policy.evaluate('file_read', { path: 'private/a.txt' })).toBe('deny');
+    expect(policy.evaluate('file_read', { path: path.join(home, 'private/a.txt') })).toBe('deny');
+    expect(policy.evaluate('file_read', { path: path.join(home, 'credentials/a.txt') })).toBe('deny');
+    expect(policy.evaluate('file_read', { path: 'credentials/a.txt' })).toBe('allow');
+    expect(policy.evaluate('file_read', { path: 'private-other/a.txt' })).toBe('allow');
+  });
+
+  it('persists source-local working directories and keeps CLI roots invocation scoped', async () => {
+    const { workspace, home } = await createRoots();
+    const external = await realpath(home);
+    const active = new PermissionPolicy(workspace, home);
+    const flagPolicy = new PermissionPolicy(workspace, home, { additionalDirectories: [external] });
+    expect(flagPolicy.getAdditionalWorkingDirectories().has(external)).toBe(true);
+    expect(active.getAdditionalWorkingDirectories().has(external)).toBe(false);
+    const before = active.getPolicyVersion();
+    await active.applyHookUpdates([{ type: 'addDirectories', destination: 'localSettings', directories: [external] }]);
+    expect(active.getAdditionalWorkingDirectories().has(external)).toBe(true);
+    expect(active.getPolicyVersion()).not.toBe(before);
+    const file = path.join(workspace, '.ocean', 'settings.local.json');
+    expect(JSON.parse(await readFile(file, 'utf8')).permissions.additionalDirectories).toEqual([external]);
+    expect(new PermissionPolicy(workspace, home).getAdditionalWorkingDirectories().has(external)).toBe(true);
+    await active.applyHookUpdates([{ type: 'removeDirectories', destination: 'localSettings', directories: [external] }]);
+    expect(active.getAdditionalWorkingDirectories().has(external)).toBe(false);
+    expect(flagPolicy.getAdditionalWorkingDirectories().has(external)).toBe(true);
+    await expect(active.applyHookUpdates([{ type: 'addDirectories', destination: 'localSettings', directories: [path.parse(external).root] }])).rejects.toThrow();
+    expect(JSON.parse(await readFile(file, 'utf8')).permissions.additionalDirectories).toEqual([]);
   });
 
   it('persists a workspace permission mode and invalidates active policy readers', async () => {

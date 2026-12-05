@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   evaluateTool,
+  evaluateToolDecision,
   evaluatePermissionDecision,
   parsePermissionSettings,
   getManagedPermissionPaths,
@@ -13,9 +14,16 @@ import {
   type PermissionDecision,
   type PermissionSettings,
   type PermissionMode,
+  type PermissionSettingsDestination as SettingsDestination,
+  parsePermissionSettingsUpdate,
+  applyPermissionSettingsUpdate,
 } from '@ocean/core/permission-policy';
 import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
+import { checkPathSafetyForAutoEdit } from '@ocean/core';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
+import { projectMemoryFilePath } from './project-context.js';
+import { convertToSandboxRuntimeConfig, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
+import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory } from './permissions/sessionContext.js';
 
 const DEFAULT_SETTINGS: PermissionSettings = { mode: 'default' };
 
@@ -31,7 +39,12 @@ interface ResolvedPolicy {
   loadedAt: number;
   revision: number;
   sessionMode?: PermissionMode;
+  sessionKey?: string;
+  additionalWorkingDirectories?: ReadonlyMap<string, unknown>;
   policyVersion: string;
+  sandboxEnabled?: boolean;
+  sandboxLayers?: SandboxSettingsLayer[];
+  sandboxProtectedSettings?: string[];
 }
 
 /** Loads the same workspace policy format used by Gateway for local CLI tools. */
@@ -47,6 +60,7 @@ export class PermissionPolicy {
       mode?: PermissionMode | (() => PermissionMode | undefined);
       settings?: { value: PermissionSettings; root: string };
       sources?: ReadonlySet<'user' | 'project' | 'local'>;
+      additionalDirectories?: readonly string[];
       sessionId?: string | (() => string | undefined);
     } = {},
   ) {}
@@ -57,7 +71,8 @@ export class PermissionPolicy {
 
   /** Full decision with reason/ruleId/policyVersion and session-grant accounting. */
   evaluateDecision(toolName: string, args?: Record<string, unknown>, mcpServer?: string): PermissionDecision {
-    const policy = this.load();
+    // Session authorization must see external policy changes before reuse.
+    const policy = this.load(!!this.options.grants);
     if (policy.invalid) {
       return {
         action: 'deny',
@@ -70,21 +85,125 @@ export class PermissionPolicy {
       ? this.options.sessionId()
       : this.options.sessionId;
     const sessionGrant = !policy.settings.allowManagedPermissionRulesOnly
-      && (this.options.grants?.allows(sessionId, toolName, args) ?? false);
-    return evaluatePermissionDecision(toolName, policy.settings, policy.rules, args, mcpServer, {
+      && (this.options.grants?.allows(sessionId, toolName, args, policy.policyVersion) ?? false);
+    const result = evaluatePermissionDecision(toolName, policy.settings, policy.rules, args, mcpServer, {
       sessionGrant,
       policyVersion: policy.policyVersion,
+      internalResources: true,
     });
+    if (toolName === 'project_memory' && args && result.action !== 'deny') {
+      const restriction = this.internalMemoryRestriction(args);
+      if (restriction) return restriction;
+    }
+    return { ...result, managedRulesOnly: policy.settings.allowManagedPermissionRulesOnly === true };
+  }
+
+  /** Read/Write restrictions on the actual backing resource also constrain
+   * structured memory operations. Default file approvals do not count here:
+   * the native resource exemption is evaluated separately.
+   */
+  internalMemoryRestriction(args: Record<string, unknown>, workspace = this.workspacePath): PermissionDecision | undefined {
+    const policy = this.load(true);
+    if (policy.invalid) return { action: 'deny', reason: 'Invalid permission settings.', policyVersion: 'invalid', source: 'invalid' };
+    let target: string;
+    try { target = projectMemoryFilePath(workspace, this.homePath); }
+    catch { return { action: 'deny', reason: 'Cannot resolve project memory resource.', policyVersion: policy.policyVersion, source: 'invalid' }; }
+    return this.internalPathRestriction(target, args.action !== 'list');
+  }
+
+  getSandboxPolicy(cwd: string): SandboxPolicy {
+    const resolved = this.load(true);
+    if (resolved.invalid) throw new Error('Invalid permission settings; shell execution denied.');
+    const enabled = resolved.sandboxEnabled === true || process.env.OCEAN_SANDBOX_ENABLED === '1';
+    if (!enabled) return { enabled: false };
+    return { enabled: true, config: convertToSandboxRuntimeConfig(
+      fs.realpathSync(this.workspacePath), fs.realpathSync(cwd), fs.realpathSync(this.homePath),
+      [...(resolved.additionalWorkingDirectories?.keys() ?? [])], resolved.rules, resolved.sandboxProtectedSettings ?? [],
+      resolved.sandboxLayers ?? [], resolved.settings.allowManagedPermissionRulesOnly === true,
+    ) };
+  }
+
+  /** Evaluate explicit backing-file restrictions without default file asks. */
+  internalPathRestriction(target: string, write: boolean): PermissionDecision | undefined {
+    const policy = this.load(true);
+    if (policy.invalid) return { action: 'deny', reason: 'Invalid permission settings.', policyVersion: 'invalid', source: 'invalid' };
+    const operations = write ? ['file_read', 'file_write'] : ['file_read'];
+    const restricted = operations.map(name => evaluateToolDecision(name, policy.rules, { path: target }, 'default', policy.policyVersion))
+      .filter(result => result.action === 'deny' || (result.action === 'ask' && result.source === 'rule'));
+    const denied = restricted.find(result => result.action === 'deny');
+    if (denied) return denied;
+    const ask = restricted[0];
+    return ask && policy.settings.mode === 'dontAsk' ? { ...ask, action: 'deny' } : ask;
+  }
+
+  /** Path-scoped Edit rules authorize only their matching target, never its
+   * parent directory or arbitrary shell execution. */
+  allowsExternalEdit(toolName: string, target: string, workspace = this.workspacePath): boolean {
+    const policy = this.load(true);
+    if (policy.invalid || policy.settings.mode === 'plan') return false;
+    const decision = evaluateToolDecision(toolName, policy.rules, { path: target }, policy.settings.mode, policy.policyVersion);
+    if (decision.action !== 'allow' || decision.source !== 'rule') return false;
+    const rules = policy.rules.filter(rule => rule.action === 'allow' &&
+      /^(?:Edit|Write|file_edit|file_write|file_patch|notebook_edit|NotebookEdit|local_file_edit|local_notebook_edit)\(.+\)$/.test(rule.pattern) &&
+      !/\(\*\)$/.test(rule.pattern));
+    const explicit = evaluateToolDecision(toolName, rules, { path: target }, 'default', policy.policyVersion);
+    return explicit.action === 'allow' && explicit.source === 'rule' &&
+      checkPathSafetyForAutoEdit(target, [target], { workspace }).safe;
+  }
+
+  /** Reference order: Read restrictions win, then Edit access implies Read,
+   * then an explicit Read rule can authorize an outside-root target. */
+  allowsExternalRead(target: string, workspace = this.workspacePath): boolean {
+    const policy = this.load(true);
+    if (policy.invalid || this.internalPathRestriction(target, false)) return false;
+    if (this.allowsExternalEdit('file_edit', target, workspace)) return true;
+    const rules = policy.rules.filter(rule => rule.action === 'allow' &&
+      /^(?:Read|file_read|local_file_read|local_notebook_read)\(.+\)$/.test(rule.pattern) &&
+      !/\(\*\)$/.test(rule.pattern));
+    const result = evaluateToolDecision('file_read', rules, { path: target }, 'default', policy.policyVersion);
+    return result.action === 'allow' && result.source === 'rule';
+  }
+
+  /** Explicit rule authorization for a Skill, independent of generic session grants. */
+  skillCommandPolicyVersion(skillId: string): string | undefined {
+    const policy = this.load(true);
+    if (policy.invalid || policy.settings.allowManagedPermissionRulesOnly) return undefined;
+    const decision = evaluatePermissionDecision('activate_skill', policy.settings, policy.rules, { skill_name: skillId }, undefined, {
+      policyVersion: policy.policyVersion,
+    });
+    return decision.action === 'allow' && decision.source === 'rule' ? decision.policyVersion : undefined;
+  }
+
+  /** A human may authorize a Skill only in a mode permitting interactive grants. */
+  skillInteractivePolicyVersion(skillId: string): string | undefined {
+    const policy = this.load(true);
+    if (policy.invalid || policy.settings.allowManagedPermissionRulesOnly || ['plan', 'dontAsk'].includes(policy.settings.mode ?? 'default')) return undefined;
+    const decision = evaluatePermissionDecision('activate_skill', policy.settings, policy.rules, { skill_name: skillId }, undefined, { policyVersion: policy.policyVersion });
+    return decision.action === 'deny' ? undefined : decision.policyVersion;
+  }
+
+  /** Command grants may satisfy only a default ask under a live, unmanaged policy. */
+  allowsCommandGrant(toolName: string, args?: Record<string, unknown>, mcpServer?: string): boolean {
+    const policy = this.load(true);
+    if (policy.invalid || policy.settings.allowManagedPermissionRulesOnly) return false;
+    const decision = evaluatePermissionDecision(toolName, policy.settings, policy.rules, args, mcpServer, {
+      policyVersion: policy.policyVersion,
+    });
+    return decision.action === 'ask' && decision.source === 'default';
   }
 
   /** Grant one exact tool call for this session; deny rules still win. */
-  grantSession(toolName: string, args: Record<string, unknown> = {}, ttlMs?: number): void {
+  grantSession(toolName: string, args: Record<string, unknown> = {}, ttlMs?: number, expected?: { sessionId: string; policyVersion: string }): void {
     const sessionId = typeof this.options.sessionId === 'function' ? this.options.sessionId() : this.options.sessionId;
     if (!this.options.grants || !sessionId) throw new Error('Session permission grants are not configured for this policy.');
-    if (this.load().settings.allowManagedPermissionRulesOnly) {
-      throw new Error('Managed settings only allow managed permission rules.');
+    const policy = this.load(true);
+    if (policy.invalid || policy.settings.allowManagedPermissionRulesOnly) {
+      throw new Error('Permission policy does not permit session grants.');
     }
-    this.options.grants.grant(sessionId, toolName, args, ttlMs);
+    if (expected && (expected.sessionId !== sessionId || expected.policyVersion !== policy.policyVersion)) {
+      throw new Error('Session or policy changed during approval.');
+    }
+    this.options.grants.grant(sessionId, toolName, args, ttlMs, policy.policyVersion);
   }
 
   clearSessionGrants(): number {
@@ -107,6 +226,32 @@ export class PermissionPolicy {
     return this.load().settings.mode ?? 'default';
   }
 
+  private activeSessionId(): string | undefined {
+    return typeof this.options.sessionId === 'function' ? this.options.sessionId() : this.options.sessionId;
+  }
+
+  /** Only trusted user/approval hosts invoke this method. No tool exposes it. */
+  applySessionUpdates(updates: readonly unknown[], expected?: { sessionId: string; policyVersion: string }): void {
+    const sessionId = this.activeSessionId();
+    const policy = this.load(true);
+    if (!sessionId || policy.invalid || policy.settings.allowManagedPermissionRulesOnly) throw new Error('Session permission updates are unavailable.');
+    if (expected && (expected.sessionId !== sessionId || expected.policyVersion !== policy.policyVersion)) throw new Error('Session or policy changed during approval.');
+    updateSessionPermissionContext(this.workspacePath, sessionId, updates);
+    PermissionPolicy.revision++;
+    this.cached = undefined;
+  }
+
+  getAdditionalWorkingDirectories(): ReadonlyMap<string, unknown> {
+    return new Map(this.load(true).additionalWorkingDirectories ?? []);
+  }
+
+  clearSessionUpdates(): void {
+    const sessionId = this.activeSessionId();
+    if (sessionId) clearSessionPermissionContext(this.workspacePath, sessionId);
+    PermissionPolicy.revision++;
+    this.cached = undefined;
+  }
+
   /** Approval and dispatch checkpoints must observe external settings edits
    * even when ordinary permission decisions are still inside the cache TTL. */
   getPolicyVersion(): string {
@@ -120,13 +265,17 @@ export class PermissionPolicy {
   async applyHookUpdates(updates: readonly unknown[], signal?: AbortSignal): Promise<void> {
     if (this.load().settings.allowManagedPermissionRulesOnly) throw new Error('Permission updates are disabled by managed settings.');
     // Validate the entire batch before changing any files.
-    const changes = updates.map(parseHookUpdate);
+    const changes = updates.map(parsePermissionSettingsUpdate).map(change => {
+      if (change.type !== 'addDirectories') return change;
+      const root = change.destination === 'userSettings' ? this.homePath : this.workspacePath;
+      return { ...change, directories: change.directories.map(directory => resolveWorkingDirectory(directory, root, this.homePath)) };
+    });
     const destinations = new Set(changes.map(change => change.destination));
     for (const destination of destinations) {
       const matching = changes.filter(change => change.destination === destination);
       await this.updateSettings(destination, settings => {
         signal?.throwIfAborted();
-        return matching.reduce((current, change) => change.apply(current), settings);
+        return matching.reduce(applyPermissionSettingsUpdate, settings);
       }, signal);
     }
   }
@@ -172,8 +321,9 @@ export class PermissionPolicy {
   private load(fresh = false): ResolvedPolicy {
     const now = Date.now();
     const sessionMode = typeof this.options.mode === 'function' ? this.options.mode() : this.options.mode;
+    const sessionKey = this.activeSessionId();
     const revision = PermissionPolicy.revision;
-    if (!fresh && this.cached && this.cached.revision === revision && this.cached.sessionMode === sessionMode && now - this.cached.loadedAt < CACHE_TTL_MS) return this.cached;
+    if (!fresh && this.cached && this.cached.revision === revision && this.cached.sessionMode === sessionMode && this.cached.sessionKey === sessionKey && now - this.cached.loadedAt < CACHE_TTL_MS) return this.cached;
 
     let workspaceRoot: string;
     let homeRoot: string;
@@ -194,29 +344,52 @@ export class PermissionPolicy {
     const managedSource = getManagedPermissionPaths();
     if (managedSource.invalid) return this.cacheInvalid(now);
     const managedPaths = managedSource.files.map((file) => ({ root: path.parse(file).root, file }));
-    const managedLayers: Array<{ settings: PermissionSettings; sourceRoot: string }> = [];
+    const managedLayers: SandboxSettingsLayer[] = [];
     for (const { root, file } of managedPaths) {
       const value = this.readSettings(root, file);
       if (value === 'invalid' || (managedSource.required && !value)) return this.cacheInvalid(now);
-      if (value) managedLayers.push({ settings: value, sourceRoot: workspaceRoot });
+      if (value) managedLayers.push({ settings: value, sourceRoot: workspaceRoot, source: 'managed' });
     }
     const managed = Object.assign({}, ...managedLayers.map(layer => layer.settings)) as PermissionSettings;
 
     const layers: typeof managedLayers = [];
     let invalid = false;
 
-    for (const { source, root, file } of paths) {
+    for (const { root, file, source } of paths) {
       const value = this.readSettings(root, file);
       if (value === 'invalid') {
         invalid = true;
         break;
       }
-      if (value) layers.push({ settings: value, sourceRoot: source === 'user' ? path.dirname(file) : root });
+      if (value) layers.push({ settings: value, sourceRoot: root, source });
     }
 
     const commandSettings = this.options.settings;
-    if (commandSettings) layers.push({ settings: commandSettings.value, sourceRoot: commandSettings.root });
+    if (commandSettings) layers.push({ settings: commandSettings.value, sourceRoot: commandSettings.root, source: 'command' });
+    const session = readSessionPermissionContext(workspaceRoot, sessionKey);
+    if (!managed.allowManagedPermissionRulesOnly) layers.push({ settings: session.settings, sourceRoot: workspaceRoot, source: 'session' });
     layers.push(...managedLayers);
+    const additionalWorkingDirectories = new Map<string, unknown>();
+    const allowedLayers = managed.allowManagedPermissionRulesOnly ? managedLayers : layers;
+    for (const layer of allowedLayers) {
+      for (const directory of layer.settings.permissions?.additionalDirectories ?? []) {
+        try {
+          const canonical = resolveWorkingDirectory(directory, layer.sourceRoot, homeRoot);
+          // Persisted canonical absolute grants must not follow a replaced symlink.
+          if (path.isAbsolute(directory) && path.resolve(directory) !== canonical) continue;
+          additionalWorkingDirectories.set(canonical, { path: canonical, source: 'settings' });
+        } catch { /* Unavailable configured directories grant nothing. */ }
+      }
+    }
+    if (!managed.allowManagedPermissionRulesOnly) {
+      for (const directory of this.options.additionalDirectories ?? []) {
+        try {
+          const canonical = resolveWorkingDirectory(directory, workspaceRoot, homeRoot);
+          if (path.resolve(directory) === canonical) additionalWorkingDirectories.set(canonical, { path: canonical, source: 'cliArg' });
+        } catch { /* Startup validation reports invalid flags; stale roots grant nothing. */ }
+      }
+      for (const [directory, value] of session.additionalWorkingDirectories) additionalWorkingDirectories.set(directory, value);
+    }
     let settings: PermissionSettings = { ...DEFAULT_SETTINGS };
     for (const { settings: layer } of layers) {
       settings = {
@@ -227,7 +400,7 @@ export class PermissionPolicy {
         },
       };
     }
-    settings.mode = managed.mode ?? sessionMode ?? settings.mode;
+    settings.mode = managed.mode ?? (!managed.allowManagedPermissionRulesOnly ? session.settings.mode : undefined) ?? sessionMode ?? settings.mode;
     settings.allowManagedPermissionRulesOnly = managed.allowManagedPermissionRulesOnly === true;
     if (invalid) {
       settings = {
@@ -243,16 +416,22 @@ export class PermissionPolicy {
       loadedAt: now,
       revision,
       sessionMode,
-      policyVersion: invalid ? 'invalid' : this.computePolicyVersion([...paths, ...managedPaths], sessionMode),
+      sessionKey,
+      additionalWorkingDirectories: invalid ? new Map() : additionalWorkingDirectories,
+      sandboxEnabled: layers.some(layer => layer.settings.sandbox?.enabled === true),
+      sandboxLayers: layers,
+      sandboxProtectedSettings: [...paths, ...managedPaths].map(item => item.file),
+      policyVersion: invalid ? 'invalid' : this.computePolicyVersion([...paths, ...managedPaths], sessionMode, JSON.stringify([managed.allowManagedPermissionRulesOnly ? {} : session.settings, [...additionalWorkingDirectories.keys()].sort()])),
     };
     return this.cached;
   }
 
   /** Hash the exact files loaded so policy changes invalidate old approvals. */
-  private computePolicyVersion(paths: Array<{ root: string; file: string }>, sessionMode?: PermissionMode): string {
+  private computePolicyVersion(paths: Array<{ root: string; file: string }>, sessionMode?: PermissionMode, sessionContext?: string): string {
     const hash = createHash('sha256');
     if (sessionMode) hash.update(`session-mode\0${sessionMode}\0`);
     if (this.options.settings) hash.update(JSON.stringify(this.options.settings));
+    if (sessionContext) hash.update(sessionContext);
     for (const { file } of [...paths].sort((a, b) => a.file.localeCompare(b.file))) {
       try {
         const info = fs.lstatSync(file);
@@ -301,49 +480,4 @@ export class PermissionPolicy {
       return 'invalid';
     }
   }
-}
-
-type SettingsDestination = 'userSettings' | 'projectSettings' | 'localSettings';
-
-function parseHookUpdate(value: unknown): {
-  destination: SettingsDestination;
-  apply: (settings: PermissionSettings) => PermissionSettings;
-} {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid hook permission update.');
-  const { destination, behavior, type, rules, mode } = value as Record<string, unknown>;
-  if (destination !== 'userSettings' && destination !== 'projectSettings' && destination !== 'localSettings') {
-    throw new Error('Unsupported hook permission update destination.');
-  }
-  if (type === 'setMode') {
-    const parsed = parsePermissionSettings({ mode });
-    if (!parsed?.mode) throw new Error('Invalid hook permission mode.');
-    return { destination, apply: settings => ({ ...settings, mode: parsed.mode }) };
-  }
-  if ((type !== 'addRules' && type !== 'replaceRules' && type !== 'removeRules')
-    || (behavior !== 'allow' && behavior !== 'deny' && behavior !== 'ask') || !Array.isArray(rules)) {
-    throw new Error('Unsupported hook permission update.');
-  }
-  const patterns = rules.map(rule => {
-    if (!rule || typeof rule.toolName !== 'string' || !rule.toolName.trim()
-      || (rule.ruleContent !== undefined && typeof rule.ruleContent !== 'string')) {
-      throw new Error('Invalid hook permission rule.');
-    }
-    return rule.ruleContent ? `${rule.toolName}(${rule.ruleContent})` : rule.toolName;
-  });
-  if (!parsePermissionSettings({ [behavior]: patterns })) throw new Error('Invalid hook permission rule.');
-  return {
-    destination,
-    apply: settings => {
-      if (type === 'addRules') {
-        return { ...settings, [behavior]: [...new Set([...(settings[behavior] ?? []), ...patterns])] };
-      }
-      const keep = (pattern: string) => type === 'removeRules' && !patterns.includes(pattern);
-      return {
-        ...settings,
-        [behavior]: type === 'replaceRules' ? [...new Set(patterns)] : settings[behavior]?.filter(keep),
-        ...(settings.rules && { rules: settings.rules.filter(rule => rule.action !== behavior || keep(rule.pattern)) }),
-        ...(settings.permissions && { permissions: { ...settings.permissions, [behavior]: settings.permissions[behavior]?.filter(keep) } }),
-      };
-    },
-  };
 }

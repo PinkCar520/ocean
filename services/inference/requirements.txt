@@ -5,3 +5,6 @@ openai
 python-multipart
 python-dotenv
 httpx
+# FastAPI native telemetry calls get_logger positionally; OpenTelemetry API 1.46.0 does not accept that form.
+# Recheck against the Inference HTTP contract before lifting this pin.
+opentelemetry-api==1.45.3

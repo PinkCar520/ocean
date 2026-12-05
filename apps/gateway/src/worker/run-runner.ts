@@ -1,3 +1,5 @@
+import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
+import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
 import { policyForRun, permitsSubagentTool, type SubagentPolicy } from '../run/subagent-policy';
@@ -8,7 +10,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { GatewayCoreLifecycle, markInterruptedPreparedTool } from './core-lifecycle';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
-import { AgentExecutionDriver, AgentExecutionEngine, countTextTokens, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from '@ocean/core';
+import { AgentExecutionDriver, AgentExecutionEngine, hasModelTurnBudget, countTextTokens, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from '@ocean/core';
 import {
   reasoningEffortSchema,
   runEventSchema,
@@ -96,6 +98,7 @@ export class RunRunner {
     private readonly metrics: MetricsService,
     private readonly hooks: GatewayHooks = GatewayHooks.load(),
     @Optional() private readonly core?: GatewayCoreLifecycle,
+    @Optional() private readonly permissions: PermissionService = new PermissionService(),
   ) {}
 
   private readonly executionDriver = new AgentExecutionDriver();
@@ -212,6 +215,9 @@ export class RunRunner {
         const metadata = run.metadata && typeof run.metadata === 'object' && !Array.isArray(run.metadata)
           ? run.metadata
           : undefined;
+        assertSelectedSkillBindings(metadata);
+        const activationVerified = await assertSelectedSkillActivationApproved(tx, metadata, runId, userId);
+        selectedSkillCommandScopes(metadata, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }), activationVerified);
         const settings = run.parentRunId ? undefined : metadata;
         const modelId = typeof settings?.modelId === 'string' ? settings.modelId : policy?.modelId;
         const reasoningEffort = reasoningEffortSchema.safeParse(settings?.reasoningEffort).data;
@@ -922,7 +928,7 @@ export class RunRunner {
     const requestedLimit = typeof maxRequestedTurns === 'number' && Number.isSafeInteger(maxRequestedTurns) && maxRequestedTurns > 0
       ? maxRequestedTurns : configuredLimit;
     const maxTurns = Math.min(configuredLimit, requestedLimit, policy?.maxTurns ?? configuredLimit);
-    if (modelTurns >= maxTurns) {
+    if (!hasModelTurnBudget(modelTurns, maxTurns)) {
       throw new Error(
         `max_turns_exceeded: run ${runId} used ${modelTurns} model turns (limit ${maxTurns})`,
       );

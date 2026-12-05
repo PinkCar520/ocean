@@ -42,7 +42,78 @@ describe('InkApprovalCoordinator', () => {
     expect(coord.decide('call-1', { kind: 'approved', scope: 'session' })).toBe(true);
     const decision = await p;
     expect(decision.kind).toBe('approved');
-    expect(grant).toHaveBeenCalledWith('file_write', { path: 'a.txt', content: 'x' });
+    expect(grant).toHaveBeenCalledWith('file_write', { path: 'a.txt', content: 'x' }, expect.objectContaining({ sessionId: 's1', policyVersion: 'v1' }));
+  });
+
+  it('applies only the Host-suggested session updates after explicit consent and only once', async () => {
+    const apply = vi.fn();
+    const coord = new InkApprovalCoordinator({ applyPermissionSuggestions: apply, validateRequest: () => true });
+    const suggestions = [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] as const;
+    const pending = coord.request(makeRequest({ permissionSuggestions: suggestions }));
+    coord.decide('call-1', { kind: 'approved', scope: 'permissionUpdates', updatedPermissions: [{ type: 'setMode', mode: 'bypassPermissions', destination: 'session' }] });
+    const decision = await pending;
+    expect(decision).toMatchObject({ kind: 'approved', scope: 'permissionUpdates', updatedPermissions: suggestions });
+    expect(apply).not.toHaveBeenCalled();
+    await decision.persistUpdates!();
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1', policyVersion: 'v1' }), suggestions);
+    await expect(decision.persistUpdates!()).rejects.toThrow('consumed');
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not apply permission suggestions after policy drift, cancellation, or scoped Skill approval', async () => {
+    const apply = vi.fn();
+    let valid = true;
+    const coord = new InkApprovalCoordinator({ applyPermissionSuggestions: apply, validateRequest: () => valid });
+    const permissionSuggestions = [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] as const;
+    const pending = coord.request(makeRequest({ permissionSuggestions }));
+    coord.decide('call-1', { kind: 'approved', scope: 'permissionUpdates' });
+    const decision = await pending;
+    valid = false;
+    await expect(decision.persistUpdates!()).rejects.toThrow('stale');
+    valid = true;
+    const scoped = coord.request(makeRequest({ permissionSuggestions, skillApprovalContext: 'skill' }));
+    coord.decide('call-1', { kind: 'approved', scope: 'permissionUpdates' });
+    expect(await scoped).toMatchObject({ kind: 'unavailable' });
+    const cancelled = new AbortController();
+    const aborted = coord.request(makeRequest({ permissionSuggestions, signal: cancelled.signal }));
+    coord.decide('call-1', { kind: 'approved', scope: 'permissionUpdates' });
+    const approved = await aborted;
+    cancelled.abort();
+    await expect(approved.persistUpdates!()).rejects.toThrow('stale');
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('does not turn a scoped Skill approval into a generic session grant', async () => {
+    const grant = vi.fn();
+    const coord = new InkApprovalCoordinator({ grantSession: grant });
+    const pending = coord.request(makeRequest({ skillApprovalContext: 'a'.repeat(64) }));
+    coord.decide('call-1', { kind: 'approved', scope: 'session' });
+    expect(await pending).toMatchObject({ kind: 'approved', scope: 'once' });
+    expect(grant).not.toHaveBeenCalled();
+  });
+
+  it('preserves command scope only for an eligible Skill approval without writing a session grant', async () => {
+    const grant = vi.fn();
+    const coord = new InkApprovalCoordinator({ grantSession: grant });
+    for (const eligible of [true, false]) {
+      const pending = coord.request(makeRequest({ skillApprovalContext: 'a'.repeat(64), commandGrantEligible: eligible }));
+      coord.decide('call-1', { kind: 'approved', scope: 'command' });
+      expect(await pending).toMatchObject({ kind: 'approved', scope: eligible ? 'command' : 'once' });
+    }
+    expect(grant).not.toHaveBeenCalled();
+  });
+
+  it('allows Skill activation scope only with a Host-provided revision and never writes a generic session grant', async () => {
+    const grant = vi.fn();
+    const coord = new InkApprovalCoordinator({ grantSession: grant });
+    const target = { skillId: 'review', revision: 'a'.repeat(64), allowedTools: ['Bash(git diff:*)'], policyVersion: 'v1' };
+    const pending = coord.request(makeRequest({ toolName: 'activate_skill', skillActivationApproval: target }));
+    coord.decide('call-1', { kind: 'approved', scope: 'skill' });
+    expect(await pending).toMatchObject({ kind: 'approved', scope: 'skill' });
+    const ordinary = coord.request(makeRequest({ toolName: 'activate_skill' }));
+    coord.decide('call-1', { kind: 'approved', scope: 'skill' });
+    expect(await ordinary).toMatchObject({ kind: 'approved', scope: 'once' });
+    expect(grant).not.toHaveBeenCalled();
   });
 
   it('resolves with rejected on Deny', async () => {
@@ -95,6 +166,30 @@ describe('InkApprovalCoordinator', () => {
     expect(d2.kind).toBe('cancelled');
     coord.decide('dup', { kind: 'approved', scope: 'once' });
     expect(await p1).toMatchObject({ kind: 'approved' });
+  });
+
+  it('does not create a grant or approve after session or policy drift', async () => {
+    const grant = vi.fn();
+    let sessionId = 's1';
+    let policyVersion = 'v1';
+    const coord = new InkApprovalCoordinator({
+      grantSession: grant,
+      validateRequest: request => request.sessionId === sessionId && request.policyVersion === policyVersion,
+    });
+    const pending = coord.request(makeRequest());
+    sessionId = 's2';
+    coord.decide('call-1', { kind: 'approved', scope: 'session' });
+    expect(await pending).toMatchObject({ kind: 'policy_changed' });
+    sessionId = 's1';
+    const second = coord.request(makeRequest({ toolCallId: 'call-2' }));
+    policyVersion = 'v2';
+    coord.decide('call-2', { kind: 'approved', scope: 'once' });
+    expect(await second).toMatchObject({ kind: 'policy_changed' });
+    expect(grant).not.toHaveBeenCalled();
+    const controller = new AbortController();
+    controller.abort();
+    expect(await coord.request(makeRequest({ signal: controller.signal }))).toMatchObject({ kind: 'cancelled' });
+    expect(coord.getPending()).toHaveLength(0);
   });
 
   it('cancelAll resolves every pending request as cancelled', async () => {

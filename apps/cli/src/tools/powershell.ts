@@ -3,6 +3,11 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { ToolContext, ToolResult } from '../types.js';
 import { SecurityEngine } from '../utils/security.js';
+import { PermissionPolicy } from '../utils/permission-policy.js';
+import { shellQuote, wrapWithSandbox } from '../utils/sandbox/sandboxAdapter.js';
+import { collectPowerShellGuardDecisions, collectPowerShellFallbackDecisions, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, reducePowerShellDecisions, parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, checkPowerShellPathEvidence, type PowerShellReadOnlySegment } from '@ocean/core';
+import * as path from 'node:path';
+import * as fs from 'node:fs/promises';
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -12,6 +17,92 @@ const MAX_OUTPUT_BYTES = 5 * 1024 * 1024;
 export function resolvePowerShellExecutable(platform = process.platform): string {
   if (platform === 'win32') return process.env.OCEAN_POWERSHELL_BIN || 'powershell.exe';
   return process.env.OCEAN_POWERSHELL_BIN || 'pwsh';
+}
+
+/** Only the trusted Host may turn native parser/path evidence into a grant.
+ * Preserve the previous no-path literal subset if PowerShell is unavailable;
+ * failure or ambiguity never authorizes a new form. */
+export async function resolvePowerShellCommandSegments(input: { command?: unknown; cwd?: string }, workspace: string, signal?: AbortSignal, additionalRoots: readonly string[] = []): Promise<readonly PowerShellReadOnlySegment[] | undefined> {
+  if (typeof input?.command !== 'string' || signal?.aborted) return undefined;
+  const security = new SecurityEngine(workspace, additionalRoots);
+  if (!security.auditPowerShellCommand(input.command).allowed) return undefined;
+  try {
+    const cwd = await security.resolveReadablePath(input.cwd || '.');
+    if (isPowerShellCommandGrantEligible(input.command)) return [{
+      text: input.command.trim(), name: input.command.trim().split(/\s+/)[0].toLowerCase(), paths: [], outputOnly: false,
+    }];
+    const evidence = await parseNativePowerShell(input.command, resolvePowerShellExecutable(), cwd, signal);
+    if (!evidence || reducePowerShellDecisions(await collectPowerShellGuardDecisions(evidence, cwd))) return undefined;
+    const segments = nativePowerShellReadOnlySegments(evidence);
+    if (!segments) return undefined;
+    for (const segment of segments) for (const target of segment.paths) {
+      const lexical = path.resolve(cwd, target.replace(/[\\/]/g, path.sep));
+      const resolved = await security.resolveReadablePath(lexical);
+      const root = await security.resolveWorkspacePath('.');
+      for (const candidate of [lexical, resolved]) {
+        const relative = path.relative(root, candidate);
+        if (relative.split(path.sep).some(part => ['.git', '.ocean', '.claude', '.agents', '.vscode', '.ssh', '.aws', '.azure', '.gnupg'].includes(part.toLowerCase()))) return undefined;
+      }
+      const stat = await fs.stat(resolved);
+      if (!stat.isFile() && !stat.isDirectory()) return undefined;
+      if (segment.name === 'get-content' && !stat.isFile()) return undefined;
+    }
+    return signal?.aborted ? undefined : segments;
+  } catch { return undefined; }
+}
+
+export async function checkPowerShellCommandGrant(input: { command?: unknown; cwd?: string }, workspace: string, signal?: AbortSignal): Promise<boolean> {
+  return !!await resolvePowerShellCommandSegments(input, workspace, signal);
+}
+
+/** Inspect all native AST commands, including nested commands, before
+ * applying any whole-script allow. An unparseable input requires approval. */
+export async function checkPowerShellSubcommandPolicy(
+  input: { command?: unknown; cwd?: string }, workspace: string,
+  evaluate: (input: Record<string, unknown>) => { action: 'allow' | 'deny' | 'ask'; source: string },
+  signal?: AbortSignal,
+  evaluatePath?: (operation: 'read' | 'write', path: string) => { action: 'allow' | 'deny' | 'ask'; source: string },
+  additionalRoots: readonly string[] = [],
+): Promise<'deny' | 'ask' | undefined> {
+  if (typeof input?.command !== 'string' || signal?.aborted) return 'deny';
+  const security = new SecurityEngine(workspace, additionalRoots);
+  if (!security.auditPowerShellCommand(input.command).allowed) return 'deny';
+  const whole = evaluate(input);
+  if (whole.action === 'deny') return 'deny';
+  if (isPowerShellCommandGrantEligible(input.command)) return whole.action === 'ask' && whole.source !== 'default' ? 'ask' : undefined;
+  try {
+    const cwd = await security.resolveWorkspacePath(input.cwd || '.');
+    const evidence = await parseNativePowerShell(input.command, resolvePowerShellExecutable(), cwd, signal);
+    const commandInput = { ...input, command: input.command };
+    if (!evidence?.valid) {
+      return reducePowerShellDecisions(collectPowerShellFallbackDecisions(commandInput, evaluate))?.behavior === 'deny' ? 'deny' : 'ask';
+    }
+    // Native path restrictions must be settled before advisory classifiers.
+    // A later parsing/classification failure may ask but cannot downgrade a
+    // known explicit deny.
+    const pathDecision = await checkPowerShellPathEvidence(evidence, {
+      cwd, workspace, evaluatePath, additionalWorkingDirectories: new Map(additionalRoots.map(root => [root, {}])),
+      resolvePath: (operation, target) => operation === 'read'
+        ? security.resolveReadablePath(target)
+        : security.resolveWorkspacePath(target),
+    });
+    if (pathDecision.behavior === 'deny') return 'deny';
+    const segments = nativePowerShellReadOnlySegments(evidence);
+    const ruleDecisions = collectPowerShellRuleDecisions(commandInput, evidence, evaluate, segments);
+    if (ruleDecisions.some(decision => decision.behavior === 'deny')) return 'deny';
+    const decisions = [...ruleDecisions, ...await collectPowerShellGuardDecisions(evidence, cwd)];
+    if (pathDecision.behavior !== 'passthrough') decisions.push(pathDecision);
+    if (!segments) decisions.push({ behavior: 'ask' });
+    // Source positive candidate is an additional guard, not a new grant.
+    const candidate = referencePowerShellPermissionCandidate(commandInput, evidence, cwd, evaluate);
+    if (candidate.behavior === 'deny') decisions.push(candidate);
+    else if (candidate.behavior !== 'allow') decisions.push({ behavior: 'ask' });
+    const reduced = reducePowerShellDecisions(decisions);
+    if (reduced?.behavior === 'deny') return 'deny';
+    if (reduced?.behavior === 'ask') return 'ask';
+    // Apply identical path constraints to explicit allow and dynamic allow.
+    return await resolvePowerShellCommandSegments(input, workspace, signal, additionalRoots) ? undefined : 'ask';
+  } catch { return 'ask'; }
 }
 
 /** Execute a PowerShell command directly, without a second shell parser. */
@@ -26,7 +117,7 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
       timeout_ms: z.number().int().min(1_000).max(MAX_TIMEOUT_MS).optional(),
     }),
     async execute(input: { command: string; cwd?: string; timeout_ms?: number }, context: ToolContext): Promise<ToolResult> {
-      const security = new SecurityEngine(context.cwd);
+      const security = new SecurityEngine(context.cwd, context.getAdditionalWorkingRoots?.() ?? context.additionalWorkingRoots);
       const audit = security.auditPowerShellCommand(input.command);
       if (!audit.allowed) return { data: null, error: audit.reason ?? 'PowerShell command blocked by security policy', audit };
 
@@ -43,13 +134,16 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
       const executable = options.executable ?? resolvePowerShellExecutable();
       const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', input.command];
       try {
-        const result = await execFileAsync(executable, args, {
-          cwd,
-          timeout: input.timeout_ms ?? DEFAULT_TIMEOUT_MS,
-          maxBuffer: MAX_OUTPUT_BYTES,
-          windowsHide: true,
-          signal: context.signal,
-        });
+        context.verifyCheckpointPolicy?.();
+        if (await new SecurityEngine(context.cwd, context.getAdditionalWorkingRoots?.() ?? context.additionalWorkingRoots).resolveWorkspacePath(input.cwd || '.') !== cwd) throw new Error('PowerShell working directory changed.');
+        const sandbox = context.getSandboxPolicy?.(cwd) ?? new PermissionPolicy(context.cwd, undefined, {
+          settings: context.commandPermissionSettings, sources: context.permissionSources, additionalDirectories: context.commandAdditionalDirectories,
+          sessionId: context.getSessionId ?? context.sessionId, mode: context.getPermissionMode ?? context.permissionMode,
+        }).getSandboxPolicy(cwd);
+        const executionOptions = { cwd, timeout: input.timeout_ms ?? DEFAULT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, signal: context.signal };
+        const result = sandbox.enabled
+          ? await wrapWithSandbox([executable, ...args].map(shellQuote).join(' '), sandbox, executionOptions, context.verifyCheckpointPolicy)
+          : await execFileAsync(executable, args, { ...executionOptions, windowsHide: true });
         return {
           data: { stdout: result.stdout, stderr: result.stderr, exitCode: 0 },
           audit,

@@ -13,6 +13,17 @@ export interface ToolDefinition<TInput = any, TOutput = any> {
 }
 
 export interface ToolContext {
+  /** Canonical additional roots supplied by the trusted Host. */
+  additionalWorkingRoots?: readonly string[];
+  /** Host-only exact external Read authorization; never a working-root grant. */
+  authorizeExternalRead?: (lexical: string, resolved: string) => boolean;
+  /** Exact external mutation target, supplied only by the Host for this call. */
+  authorizeExternalEdit?: (lexical: string, resolved: string) => boolean;
+  commandAdditionalDirectories?: readonly string[];
+  getAdditionalWorkingRoots?: () => readonly string[];
+  verifyCheckpointPolicy?: () => void;
+  getSandboxPolicy?: (cwd: string) => import('./utils/sandbox/sandboxConfig.js').SandboxPolicy;
+  evaluateCheckpointPath?: (tool: 'file_read' | 'file_write', target: string) => import('@ocean/core/permission-policy').PermissionAction;
   permissionMode?: import('@ocean/core/permission-policy').PermissionMode;
   getPermissionMode?: () => import('@ocean/core/permission-policy').PermissionMode | undefined;
   commandPermissionSettings?: { value: import('@ocean/core/permission-policy').PermissionSettings; root: string };

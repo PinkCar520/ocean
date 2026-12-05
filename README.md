@@ -104,6 +104,7 @@ pnpm --filter gateway test:e2e      # Gateway E2E 测试
 ## 相关文档
 
 - [架构升级与迁移计划](./docs/architecture/v2/README.md)
+- [Core v2 研发与验收入口](./docs/architecture/v2/CORE_V2_DEVELOPMENT.md)
 - [Docker MCP 部署说明](./docs/deployment/DOCKER_MCP_DEPLOYMENT.md)
 - [CLI 实现](./apps/cli)
 - [Gateway 实现](./apps/gateway)

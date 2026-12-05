@@ -1,3 +1,5 @@
+import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
+import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalPolicyVersion, skillCommandAllows } from '@ocean/core';
 import { runUntilCancellation } from './run-cancellation';
 import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
@@ -179,6 +181,11 @@ export class ToolExecutor {
         };
       }
       if (!['queued', 'running'].includes(runCheck.status)) return { jobId: job.id, runId, status: 'succeeded' };
+      let activationVerified: boolean;
+      try {
+        assertSelectedSkillBindings(runCheck.metadata);
+        activationVerified = await assertSelectedSkillActivationApproved(this.prisma, runCheck.metadata, runId, userId);
+      } catch (error) { throw new TerminalToolError((error as Error).message); }
       if (!permitsSubagentTool(policyForRun(runCheck.parentRunId, runCheck.metadata), toolCall.name)) throw new TerminalToolError('Subagent policy denied tool');
       const tool = this.registry.get(toolCall.name);
       if (!tool) {
@@ -201,7 +208,7 @@ export class ToolExecutor {
       const decision = server === undefined
         ? this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input)
         : this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input, server);
-      const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown; selectedSkillApprovalTools?: unknown } | null;
+      const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown; selectedSkillApprovalTools?: unknown; selectedSkillBindings?: unknown; selectedSkillGuidance?: unknown } | null;
       const nonInteractive = metadata?.nonInteractive === true;
       let permissionDenial: string | undefined;
       if (Array.isArray(metadata?.toolNames) && !metadata.toolNames.includes(toolCall.name)) {
@@ -230,9 +237,37 @@ export class ToolExecutor {
         ? await this.prisma.runApproval.findFirst({ where: { runId, toolCallId: toolCall.id }, select: { id: true } })
         : null;
       const skillRequiresApproval = Array.isArray(metadata?.selectedSkillApprovalTools) &&
-        (metadata.selectedSkillApprovalTools.includes(toolCall.name) || metadata.selectedSkillApprovalTools.includes(permissionName));
-      const requiresApproval = tool.requiresApproval || skillRequiresApproval || decision.action === 'ask' || Boolean(priorSDKApproval);
-      const sessionId = !decision.managedRulesOnly && typeof metadata?.sessionId === 'string'
+        skillRequiresToolApproval([toolCall.name, permissionName], [metadata.selectedSkillApprovalTools]);
+      const commandScopes = () => selectedSkillCommandScopes(runCheck.metadata,
+        slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }), activationVerified);
+      let commandAllowed = false;
+      try {
+        commandAllowed = skillCommandAllows([toolCall.name], commandScopes(), decision,
+          Boolean(tool.requiresApproval || skillRequiresApproval || priorSDKApproval), toolCall.input, undefined, server);
+      } catch (error) { throw new TerminalToolError((error as Error).message); }
+      const requiresApproval = tool.requiresApproval || skillRequiresApproval ||
+        (decision.action === 'ask' && !commandAllowed) || Boolean(priorSDKApproval);
+      // Bind approval artifacts to the frozen, server-validated Skill selection.
+      // Keep the live host policy version separate for hook and replacement checks.
+      const hasSkillSelection = metadata?.selectedSkillBindings !== undefined ||
+        metadata?.selectedSkillGuidance !== undefined || metadata?.selectedSkillApprovalTools !== undefined;
+      // Registry binding has already been validated against frozen guidance.
+      const bindings = Array.isArray(metadata?.selectedSkillBindings)
+        ? metadata.selectedSkillBindings.map(binding => [
+          binding.id, binding.source, binding.revision, binding.allowedTools ?? null, binding.requiresApproval ?? null,
+        ]) : null;
+      const approvalDecision: PermissionDecision = hasSkillSelection ? {
+        ...decision,
+        policyVersion: skillApprovalPolicyVersion(decision.policyVersion, skillPermissionContextDigest(runId, [
+          bindings, metadata?.selectedSkillGuidance ?? null, metadata?.selectedSkillApprovalTools ?? null,
+          metadata?.toolNames ?? null, (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillCommandPolicyVersion ?? null,
+          (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillActivationPolicyVersion ?? null,
+          (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillActivationApprovalId ?? null,
+        ]), 'worker'),
+      } : decision;
+      // Like CLI scoped approval, Skill approvals are once-only until a dedicated
+      // Run-local command grant contract exists. Never borrow Session authority.
+      const sessionId = !hasSkillSelection && !decision.managedRulesOnly && typeof metadata?.sessionId === 'string'
         ? metadata.sessionId || undefined
         : undefined;
       const argsHash = createHash('sha256').update(canonicalPermissionInput(toolCall.input)).digest('hex');
@@ -241,7 +276,7 @@ export class ToolExecutor {
       let updatedInput: Record<string, unknown> | undefined;
       if (!permissionDenial && requiresApproval) {
         sessionGranted = Boolean(!priorSDKApproval && sessionId && decision.source !== 'rule'
-          && await this.hasSessionGrant(userId, sessionId, toolCall, argsHash, decision.policyVersion));
+          && await this.hasSessionGrant(userId, sessionId, toolCall, argsHash, approvalDecision.policyVersion));
         if (!sessionGranted && nonInteractive) {
           const verdict: HookRunResult | null = priorSDKApproval ? { blocked: false, reason: '' }
             : await this.runBeforeToolHook('PermissionRequest', runId, runCheck.spaceId, hookInput)
@@ -265,7 +300,7 @@ export class ToolExecutor {
           if (hookGranted) updatedInput = verdict.updatedInput;
           if (!hookGranted && !permissionDenial) {
             if (sdkApproval && !verdict.blocked && !verdict.permission) {
-              const gate = await this.ensureApproval(runId, userId, toolCall, decision, argsHash, sessionId);
+              const gate = await this.ensureApproval(runId, userId, toolCall, approvalDecision, argsHash, sessionId);
               if (gate.approvalId && (gate.executable || gate.rejected)) {
                 const step = await this.prisma.runStep.findUnique({
                   where: { id: gate.approvalId }, select: { runId: true, kind: true, checkpoint: true },
@@ -287,7 +322,7 @@ export class ToolExecutor {
             }
           }
         } else if (!sessionGranted) {
-          const gate = await this.ensureApproval(runId, userId, toolCall, decision, argsHash, sessionId);
+          const gate = await this.ensureApproval(runId, userId, toolCall, approvalDecision, argsHash, sessionId);
           if (!gate.executable) return { jobId: job.id, runId, status: 'succeeded' };
         }
       }
@@ -314,6 +349,17 @@ export class ToolExecutor {
             }
           }
         }
+      }
+
+      // Re-evaluate the live Host policy after asynchronous hooks and approval
+      // lookup, before claiming either a delegation or a tool side effect.
+      if (hasSkillSelection && !permissionDenial) {
+        const live = this.permissions.evaluateToolDecision(
+          tool.permissionName?.(executionInput) ?? toolCall.name, undefined, executionInput,
+          tool.permissionServer?.(executionInput),
+        );
+        if (live.action === 'deny' || live.policyVersion !== decision.policyVersion)
+          permissionDenial = 'Permission settings changed before Skill tool execution.';
       }
 
       if (permissionDenial) {
@@ -395,8 +441,19 @@ export class ToolExecutor {
           runId,
           toolName: toolCall.name,
           inputJson: executionInput,
-          authorization: sessionGranted ? `session:${decision.policyVersion}` : hookGranted ? 'hook:PermissionRequest' : requiresApproval ? 'approval' : `policy:${decision.source}:${decision.policyVersion}`,
+          authorization: commandAllowed ? `command:${approvalDecision.policyVersion}` : sessionGranted ? `session:${approvalDecision.policyVersion}` : hookGranted ? 'hook:PermissionRequest' : requiresApproval ? 'approval' : `policy:${decision.source}:${decision.policyVersion}`,
         });
+        if (hasSkillSelection) {
+          if (activationVerified) await assertSelectedSkillActivationApproved(this.prisma, runCheck.metadata, runId, userId);
+          if (commandAllowed && !skillCommandAllows([toolCall.name], commandScopes(), decision, false, executionInput, undefined, tool.permissionServer?.(executionInput)))
+            throw new TerminalToolError('Skill command authorization changed before execution.');
+          const live = this.permissions.evaluateToolDecision(
+            tool.permissionName?.(executionInput) ?? toolCall.name, undefined, executionInput,
+            tool.permissionServer?.(executionInput),
+          );
+          if (live.action === 'deny' || live.policyVersion !== decision.policyVersion)
+            throw new TerminalToolError('Permission settings changed before Skill tool execution.');
+        }
         invocationStarted = true;
         try {
           output = normalizeToolOutput(
@@ -610,7 +667,7 @@ export class ToolExecutor {
         throw new TerminalToolError('Approval does not match the requested argument digest.');
       }
       if (existing.status === 'rejected') return { executable: false, rejected: true, approvalId: existing.id };
-      if (existing.policyVersion && existing.policyVersion !== decision.policyVersion) {
+      if ((existing.policyVersion || decision.policyVersion.startsWith('skill-v1:')) && existing.policyVersion !== decision.policyVersion) {
         return this.supersedeApproval(existing, runId, userId, toolCall, decision, argsHash, sessionId);
       }
       return { executable: existing.status === 'approved', approvalId: existing.id };
@@ -626,7 +683,7 @@ export class ToolExecutor {
           || (fresh.argsHash && fresh.argsHash !== argsHash)) {
           throw new TerminalToolError('Approval does not match the requested tool and arguments.');
         }
-        if (fresh.policyVersion && fresh.policyVersion !== decision.policyVersion) {
+        if ((fresh.policyVersion || decision.policyVersion.startsWith('skill-v1:')) && fresh.policyVersion !== decision.policyVersion) {
           return { executable: false };
         }
         if (fresh.status === 'approved') {

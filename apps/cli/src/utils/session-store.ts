@@ -5,11 +5,66 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ModelMessage } from 'ai';
-import { atomicWriteFile } from './file-system.js';
+import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
+import { maybePersistLargeToolResult, toolResultResourceForPath } from './permissions/toolResultStorage.js';
+import { getSessionMemoryPath, persistSessionMemory, sessionMemoryResourceForPath } from './permissions/sessionMemory.js';
 
 const SESSION_VERSION = 1;
 const MAX_SESSION_BYTES = 20 * 1024 * 1024;
+
+export interface CoreFinalTextReceipt {
+  version: 1;
+  runId: string;
+  runtimeRevision: number;
+  messageIndex: number;
+  transcriptDigest: string;
+  checks: readonly string[];
+}
+type CoreFinalWrite = {
+  runId: string; runtimeRevision: number; checks: readonly string[];
+  previous: readonly ModelMessage[];
+};
+export type CoreStopFeedbackReceipt = Omit<CoreFinalTextReceipt, 'checks'>;
+type CoreStopFeedbackWrite = Omit<CoreFinalWrite, 'checks'>;
+const transcriptDigest = (messages: readonly ModelMessage[]) =>
+  createHash('sha256').update(JSON.stringify(messages)).digest('hex');
+
+export function readCoreFinalText(session: StoredSession, runId: string):
+  { text: string; receipt: CoreFinalTextReceipt } | undefined {
+  const receipt = session.coreTurn?.finalText;
+  if (receipt === undefined) return;
+  const invalid = () => new Error('Saved Core final reply receipt is inconsistent; manual recovery is required.');
+  if (!receipt || receipt.version !== 1 || receipt.runId !== runId || session.coreTurn?.runId !== runId ||
+      !Number.isSafeInteger(receipt.runtimeRevision) || receipt.runtimeRevision < 1 ||
+      !Number.isSafeInteger(receipt.messageIndex) || receipt.messageIndex !== session.messages.length - 1 ||
+      receipt.messageIndex <= (session.coreTurn.promptIndex ?? -1) ||
+      receipt.transcriptDigest !== transcriptDigest(session.messages) ||
+      !Array.isArray(receipt.checks) || !receipt.checks.length ||
+      receipt.checks.some(check => typeof check !== 'string' || !check.trim()))
+    throw invalid();
+  const item = session.messages[receipt.messageIndex];
+  if (item?.role !== 'assistant' || typeof item.content !== 'string') throw invalid();
+  return { text: item.content, receipt };
+}
+
+export function readCoreStopFeedback(session: StoredSession, runId: string, requireTail: boolean):
+  CoreStopFeedbackReceipt | undefined {
+  const receipt = session.coreTurn?.stopFeedback;
+  if (receipt === undefined) return;
+  const invalid = () => new Error('Saved Core Stop feedback receipt is inconsistent; manual recovery is required.');
+  if (!receipt || receipt.version !== 1 || receipt.runId !== runId || session.coreTurn?.runId !== runId ||
+      !Number.isSafeInteger(receipt.runtimeRevision) || receipt.runtimeRevision < 1 ||
+      !Number.isSafeInteger(receipt.messageIndex) || receipt.messageIndex <= (session.coreTurn.promptIndex ?? -1) ||
+      receipt.messageIndex > session.messages.length - 2 ||
+      (requireTail && receipt.messageIndex !== session.messages.length - 2) ||
+      session.messages[receipt.messageIndex]?.role !== 'assistant' ||
+      typeof session.messages[receipt.messageIndex].content !== 'string' ||
+      session.messages[receipt.messageIndex + 1]?.role !== 'user' ||
+      receipt.transcriptDigest !== transcriptDigest(session.messages.slice(0, receipt.messageIndex + 2)))
+    throw invalid();
+  return receipt;
+}
 
 export interface StoredSession {
   version: 1;
@@ -20,7 +75,7 @@ export interface StoredSession {
   createdAt: string;
   updatedAt: string;
   messages: ModelMessage[];
-  coreTurn?: { runId: string; ownerPid?: number; promptIndex?: number };
+  coreTurn?: { runId: string; ownerPid?: number; promptIndex?: number; finalText?: CoreFinalTextReceipt; stopFeedback?: CoreStopFeedbackReceipt };
   subagent?: { ownerPid?: number; updatedAt?: string; parentSessionId: string; toolCallId: string; agent: string; inputDigest: string; status: 'prepared' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'; result?: unknown; error?: string };
   plan?: TaskPlanSnapshot;
   compaction?: Compaction;
@@ -38,7 +93,24 @@ export class SessionStore {
     if (!Number.isSafeInteger(this.journalRetentionMs) || this.journalRetentionMs < 0) throw new Error('Invalid journal retention');
   }
 
-  async executeToolCall(id: string, workspace: string, toolCallId: string, toolName: string, input: unknown, execute: () => Promise<any>): Promise<any> {
+  /** Expose only the current validated summary, never the raw session record. */
+  sessionMemoryResource(id: string, workspace: string, lexical: string, resolved: string) {
+    return sessionMemoryResourceForPath(this.rootDir, id, workspace, lexical, resolved);
+  }
+
+  sessionMemoryPath(id: string, workspace: string): string | undefined {
+    try {
+      const file = getSessionMemoryPath(this.rootDir, id, workspace);
+      return this.sessionMemoryResource(id, workspace, file, file) ? file : undefined;
+    } catch { return undefined; }
+  }
+
+  /** Host-owned read-only binding for an existing terminal tool result. */
+  toolResultResource(id: string, workspace: string, lexical: string, resolved: string) {
+    return toolResultResourceForPath(this.rootDir, id, workspace, lexical, resolved);
+  }
+
+  async executeToolCall(id: string, workspace: string, toolCallId: string, toolName: string, input: unknown, execute: () => Promise<any>, normalizeResult?: (result: unknown) => unknown): Promise<any> {
     await this.load(id, workspace);
     if (!toolCallId) throw new Error('Persistent tool execution requires a toolCallId');
     const inputDigest = createHash('sha256').update(JSON.stringify(input)).digest('hex');
@@ -79,7 +151,11 @@ export class SessionStore {
     const save = () => atomicWriteFile(file, JSON.stringify(record), { defaultMode: 0o600 });
     record.state = 'executing'; await save();
     let output;
-    try { output = await execute(); }
+    try {
+      const result = await execute();
+      const persisted = await maybePersistLargeToolResult(this.rootDir, id, workspace, toolCallId, toolName, result);
+      output = normalizeResult ? normalizeResult(persisted) : persisted;
+    }
     catch (error) { record.state = 'unknown'; record.error = String(error); await save(); throw error; }
     record.state = output?.error ? 'failed' : 'succeeded'; record.output = output;
     await save();
@@ -93,7 +169,7 @@ export class SessionStore {
     const key = createHash('sha256').update(JSON.stringify([id, toolCallId])).digest('hex');
     const file = path.join(this.rootDir, `journal-${key}.json`);
     const lock = `${file}.reconcile-lock`;
-    await fs.mkdir(lock, { mode: 0o700 });
+    const release = await acquireProcessLock(lock);
     try {
       const info = await fs.lstat(file);
       if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_SESSION_BYTES) throw new Error('Unsafe tool journal');
@@ -107,7 +183,7 @@ export class SessionStore {
       if (!['succeeded', 'failed'].includes(result.state) || !Object.hasOwn(result, 'output')) throw new Error('Invalid reconciliation result');
       await atomicWriteFile(file, JSON.stringify({ ...record, state: result.state, output: result.output, reconciledAt: new Date().toISOString() }), { defaultMode: 0o600 });
       return true;
-    } finally { await fs.rmdir(lock); }
+    } finally { await release(); }
   }
 
   /**
@@ -278,7 +354,10 @@ export class SessionStore {
       if (session.title === 'New session') session.title = firstUserText(session.messages) || session.title;
     }
     session.updatedAt = new Date().toISOString();
-    session.coreTurn = { runId, ownerPid: process.pid, promptIndex };
+    const finalText = session.coreTurn?.runId === runId ? session.coreTurn.finalText : undefined;
+    const stopFeedback = session.coreTurn?.runId === runId ? session.coreTurn.stopFeedback : undefined;
+    session.coreTurn = { runId, ownerPid: process.pid, promptIndex,
+      ...(finalText !== undefined && { finalText }), ...(stopFeedback !== undefined && { stopFeedback }) };
     await this.write(session);
   }
 
@@ -384,22 +463,36 @@ export class SessionStore {
    * Unlike load() followed by save(), the expectation is checked under
    * SessionStore's cross-process writer lock.
    */
-  async appendMessages(id: string, workspace: string, expectedLength: number, messages: readonly ModelMessage[]): Promise<StoredSession> {
+  async appendMessages(id: string, workspace: string, expectedLength: number, messages: readonly ModelMessage[],
+    final?: CoreFinalWrite, stop?: CoreStopFeedbackWrite): Promise<StoredSession> {
     if (!Number.isSafeInteger(expectedLength) || expectedLength < 0)
       throw new Error('Invalid transcript expected length');
     await this.ensureDirectory();
     const filePath = this.filePath(id);
     const lock = `${filePath}.lock`;
-    try { await fs.mkdir(lock, { mode: 0o700 }); }
-    catch (error) {
+    const release = await acquireProcessLock(lock).catch(error => {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST')
         throw new Error('Agent transcript revision conflict: writer lock exists');
       throw error;
-    }
+    });
     try {
       const session = this.drafts.get(id) ?? await this.readFile(filePath);
       if (session.workspace !== path.resolve(workspace)) throw new Error('Session belongs to a different workspace.');
       if (session.messages.length !== expectedLength) throw new Error('Agent transcript revision conflict');
+      if (final && (session.coreTurn?.runId !== final.runId || session.coreTurn.ownerPid !== process.pid ||
+          session.coreTurn.finalText !== undefined ||
+          transcriptDigest(session.messages) !== transcriptDigest(final.previous) ||
+          !Number.isSafeInteger(final.runtimeRevision) || final.runtimeRevision < 1 ||
+          !final.checks.length || final.checks.some(check => typeof check !== 'string' || !check.trim()) ||
+          messages.length !== 1 || messages[0].role !== 'assistant' || typeof messages[0].content !== 'string'))
+        throw new Error('Agent final reply commit conflict');
+      if (stop && (final || session.coreTurn?.runId !== stop.runId || session.coreTurn.ownerPid !== process.pid ||
+          session.coreTurn.finalText !== undefined || expectedLength <= (session.coreTurn.promptIndex ?? -1) ||
+          transcriptDigest(session.messages) !== transcriptDigest(stop.previous) ||
+          !Number.isSafeInteger(stop.runtimeRevision) || stop.runtimeRevision < 1 ||
+          (session.coreTurn.stopFeedback && session.coreTurn.stopFeedback.runtimeRevision >= stop.runtimeRevision) ||
+          messages.length !== 2 || messages[0].role !== 'assistant' || messages[1].role !== 'user'))
+        throw new Error('Agent Stop feedback commit conflict');
       const nextMessages = [...session.messages, ...structuredClone(messages)];
       validateTranscript(nextMessages);
       const next: StoredSession = {
@@ -409,13 +502,25 @@ export class SessionStore {
         title: session.title === 'New session' ? firstUserText(nextMessages) || session.title : session.title,
         revision: (session.revision ?? 0) + 1,
       };
+      if (final && next.coreTurn) {
+        next.coreTurn = { ...next.coreTurn, finalText: {
+          version: 1, runId: final.runId, runtimeRevision: final.runtimeRevision,
+          messageIndex: expectedLength, transcriptDigest: transcriptDigest(nextMessages), checks: [...final.checks],
+        } };
+      }
+      if (stop && next.coreTurn) {
+        next.coreTurn = { ...next.coreTurn, stopFeedback: {
+          version: 1, runId: stop.runId, runtimeRevision: stop.runtimeRevision,
+          messageIndex: expectedLength, transcriptDigest: transcriptDigest(nextMessages),
+        } };
+      }
       const serialized = JSON.stringify(next);
       if (Buffer.byteLength(serialized, 'utf8') > MAX_SESSION_BYTES) throw new Error('Session exceeds local storage limit.');
       await atomicWriteFile(filePath, serialized, { defaultMode: 0o600 });
       this.drafts.delete(id);
       return next;
     } finally {
-      await fs.rmdir(lock);
+      await release();
     }
   }
 
@@ -464,6 +569,7 @@ export class SessionStore {
     const session = await this.load(id, workspace);
     session.compaction = compaction;
     await this.write(session);
+    await persistSessionMemory(this.rootDir, id, workspace);
     return session;
   }
 
@@ -486,6 +592,11 @@ export class SessionStore {
       throw new Error('Session storage path must be a real directory.');
     }
     await fs.chmod(this.rootDir, 0o700);
+  }
+
+  /** Host-bound identity for the plan field, not a grant to the raw session file. */
+  permissionPath(id: string): string {
+    return path.resolve(this.filePath(id));
   }
 
   private filePath(id: string): string {
@@ -526,11 +637,10 @@ export class SessionStore {
     await this.ensureDirectory();
     const filePath = this.filePath(session.id);
     const lock = `${filePath}.lock`;
-    try { await fs.mkdir(lock, { mode: 0o700 }); }
-    catch (error) {
+    const release = await acquireProcessLock(lock).catch(error => {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`Session conflict: writer lock exists at ${lock}; retry after the writer exits. An interrupted writer lock requires recovery.`);
       throw error;
-    }
+    });
     try {
       let current: StoredSession | undefined;
       try { current = await this.readFile(filePath); }
@@ -543,7 +653,7 @@ export class SessionStore {
       session.revision = next.revision;
       await fs.chmod(filePath, 0o600);
       this.drafts.delete(session.id);
-    } finally { await fs.rmdir(lock); }
+    } finally { await release(); }
   }
 }
 

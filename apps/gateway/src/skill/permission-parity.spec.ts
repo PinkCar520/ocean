@@ -95,6 +95,27 @@ describe('CLI/Gateway permission parity (Worker uses PermissionService)', () => 
     }
   });
 
+  it('uses reference-style Skill name rules in the shared policy across Hosts', () => {
+    const settings: PermissionSettings = {
+      mode: 'bypassPermissions',
+      allow: ['Skill'],
+      deny: ['Skill(/blocked)', 'Skill(private-:*)'],
+      ask: ['Skill(review)'],
+    };
+    fs.writeFileSync(path.join(root, '.ocean/settings.json'), JSON.stringify(settings));
+    const cli = new PermissionPolicy(root, root);
+    const gateway = new PermissionService(root);
+    for (const [name, expected] of [
+      ['blocked', 'deny'], ['private-review', 'deny'],
+      ['review', 'ask'], ['review-extra', 'allow'], ['blocked-extra', 'allow'],
+    ]) {
+      const input = { skill_name: name };
+      expect(cli.evaluate('activate_skill', input)).toBe(expected);
+      expect(gateway.evaluateTool('activate_skill', root, input)).toBe(expected);
+      expect(evaluatePermission('activate_skill', settings, normalizeRules(settings), input)).toBe(expected);
+    }
+  });
+
   it.each([
     [{}, 'unknown', 'ask'],
     [{}, 'local_bash', 'ask'],

@@ -16,6 +16,7 @@ export {
   getManagedPermissionPaths,
   permissionHookVerdict,
   isReadOnlyTool,
+  isPowerShellCommandGrantEligible,
   matchRule,
   normalizeRules,
   wildcardToRegex,
@@ -167,16 +168,42 @@ export { EgressPolicy, type EgressVerdict } from './network/egress-policy.js';
 export { fetchWebText, searchWeb } from './network/web-fetch.js';
 export { collectMcpTools, mcpToolPages } from './network/mcp-pagination.js';
 
-export { RUNTIME_STATES, canTransition, replayRuntime } from './runtime-contract.js';
+export { RUNTIME_STATES, canTransition, replayRuntime, countInlineModelTurns, hasModelTurnBudget } from './runtime-contract.js';
 export type { RuntimeIdentity, RuntimeState, RuntimeEvent, RuntimeSnapshot, RuntimeEventStore, RuntimeHost, ToolInvocation, ToolExecutionRecord } from './runtime-contract.js';
 export { MemoryRuntimeEventStore } from './runtime-memory-store.js';
 export { AgentRuntime } from './agent-runtime.js';
 export { ToolRuntime, normalizeToolOutput } from './tool-runtime.js';
-export type { ToolDescriptor, ToolAuthorization, ToolPolicyContext } from './tool-runtime.js';
+export type { ToolDescriptor, ToolAuthorization, ToolPolicyContext, SkillActivationApproval } from './tool-runtime.js';
 export { assembleContext, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from './context-engine.js';
 export type { ContextLayers, ContextBudgetEvidence } from './context-engine.js';
-export { resolveSkills, skillAllowedTools } from './skills-runtime.js';
-export type { SkillDescriptor, SkillActivation } from './skills-runtime.js';
+export { resolveSkills, skillAllowedTools, skillScopesAllowTool, skillRequiresToolApproval, skillRevisionDigest, skillPermissionContextDigest, skillApprovalPolicyVersion, skillActivationAuthorizesCommand, skillCommandAllows, parseSkillCommandRules, skillCommandRulesMatch } from './skills-runtime.js';
+export type { SkillDescriptor, SkillActivation, SkillBinding } from './skills-runtime.js';
 export { AgentExecutionDriver, AgentExecutionEngine, validateAgentModelDecision, nextDurableToolCall, planDurableModelDecision, nextAgentExecutionDirective, planAgentExecutionResume, planAgentCompletion, planAgentFailure, planAgentTurn } from './agent-execution-engine.js';
-export type { AgentModelDecision, AgentModelPort, AgentTranscriptPort, AgentCompletionPort, AgentExecutionPorts, AgentExecutionResult, AgentExecutionDirective, AgentTerminalDirective, AgentFailureDirective, AgentTurnReadiness, AgentTurnPlan } from './agent-execution-engine.js';
+export type { AgentModelDecision, AgentModelRequestPolicy, AgentModelPort, AgentTranscriptPort, AgentCompletionPort, AgentExecutionPorts, AgentExecutionResult, AgentExecutionDirective, AgentTerminalDirective, AgentFailureDirective, AgentTurnReadiness, AgentTurnPlan } from './agent-execution-engine.js';
 export { chatImageMiddleware } from './chat-image-middleware.js';
+
+export { parseNativePowerShell, decodePowerShellAst, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, isDangerousPowerShellRemovalPath, isDangerousPowerShellRemovalRawPath } from './powershell/ast.js';
+export { collectPowerShellGuardDecisions, collectPowerShellFallbackDecisions, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, reducePowerShellDecisions } from './powershell/permissions.js';
+export type { PowerShellPermissionDecision } from './powershell/permissions.js';
+export { referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo } from './powershell/gitSafety.js';
+export { getCommandPrefixStatic as getPowerShellCommandPrefixStatic, getCompoundCommandPrefixesStatic as getPowerShellCompoundCommandPrefixesStatic } from './powershell/staticPrefix.js';
+export type { CommandSpec, CommandSpecLoader } from './shell/commandSpec.js';
+export { referencePowerShellMode, isSymlinkCreatingCommand } from './powershell/modeValidation.js';
+export { referencePowerShellSecurity } from './powershell/security.js';
+export { referencePowerShellReadOnly } from './powershell/readOnlyValidation.js';
+export type { PowerShellAstEvidence, PowerShellAstElement, PowerShellReadOnlySegment, PowerShellLiteralEvidence, PowerShellPathAccess, PowerShellPathAnalysis } from './powershell/ast.js';
+
+export { powershellToolCheckExactMatchPermission, powershellToolCheckPermission } from './powershell/ruleMatching.js';
+
+export { transformRawOutput as transformPowerShellRawOutput, mapStatementType as mapPowerShellStatementType, mapElementType as mapPowerShellElementType } from './powershell/parser.js';
+
+export { checkPowerShellPathEvidence, extractPathsFromCommand } from './powershell/pathValidation.js';
+export type { PowerShellPathDecision, PowerShellPathHost } from './powershell/pathValidation.js';
+
+export { checkPathSafetyForAutoEdit, hasSuspiciousWindowsPathPattern, allWorkingDirectories, pathInWorkingPath, pathInAllowedWorkingPath, normalizePatternsToPath, checkEditableInternalPath, checkReadableInternalPath, checkReadPermissionForTool, checkWritePermissionForTool, generateSuggestions, createReadRuleSuggestion } from './permissions/filesystem.js';
+export type { FilesystemPermissionContext, InternalPathResource, FilesystemToolPermissionContext, FilesystemToolPermissionResult, FilesystemPermissionSuggestion } from './permissions/filesystem.js';
+
+export { getFileReadIgnorePatterns } from './permission-policy.js';
+
+export { parseSessionPermissionUpdate, applyPermissionUpdate, applyPermissionUpdates, extractRules, hasRules, supportsPersistence } from './permissions/permissionUpdate.js';
+export type { SessionPermissionUpdate, SessionPermissionContext } from './permissions/permissionUpdate.js';

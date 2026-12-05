@@ -21,4 +21,20 @@ describe('AI SDK portable Agent Core adapter', () => {
   expect(generate.mock.calls[0][0].tools.echo.execute).toBeUndefined();
   expect(execute).not.toHaveBeenCalled();
  });
+ it('narrows each request to the intersection of active Skill scopes, including empty', async () => {
+  generate.mockClear();
+  generate.mockResolvedValue({ text: 'done', toolCalls: [] });
+  const execute = vi.fn();
+  const port = createAiSdkModelPort({
+   model: {} as any, systemPrompt: 'system',
+   tools: { read: { inputSchema: {}, execute }, write: { inputSchema: {}, execute } },
+  });
+  const messages = [{ role: 'user' as const, content: 'hello' }];
+  await port.next(messages, undefined, { skillToolScopes: [null] });
+  await port.next(messages, undefined, { skillToolScopes: [['read', 'write'], ['read']] });
+  await port.next(messages, undefined, { skillToolScopes: [[]] });
+  expect(generate.mock.calls.map(call => call[0].activeTools)).toEqual([undefined, ['read'], []]);
+  expect(generate.mock.calls[2][0].tools.read.execute).toBeUndefined();
+  expect(execute).not.toHaveBeenCalled();
+ });
 });

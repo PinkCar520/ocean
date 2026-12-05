@@ -26,6 +26,13 @@ export async function startProviderContract() {
       const user = [...request.messages].reverse().find(message => message.role === 'user')?.content;
       const holdFirst = user?.includes('OCEAN_RESUME_FIRST_REQUEST') &&
         !requests.some(previous => previous.messages.some(message => message.role === 'user' && message.content === user));
+      const budgetRounds = user?.startsWith('OCEAN_BUDGET_ROUNDS:');
+      const budgetTool = request.tools?.some(tool => tool.function.name === 'file_read') ? 'file_read' : 'echo';
+      const budgetResults = request.messages.filter(message => message.role === 'tool' &&
+        /^budget-round-[12]$/.test(message.tool_call_id ?? '')).length;
+      const holdBudgetContinuation = budgetRounds && user?.includes('resume') && budgetTool === 'file_read' &&
+        budgetResults === 1 && !requests.some(previous => previous.messages.some(message => message.role === 'user' && message.content === user) &&
+          previous.messages.some(message => message.tool_call_id === 'budget-round-1'));
       requests.push(request);
       const parityStart = user?.includes('OCEAN_PARITY_START');
       const parityDeny = user?.includes('OCEAN_PARITY_DENY');
@@ -33,7 +40,7 @@ export async function startProviderContract() {
       const hasParityResult = request.messages.some(message => message.role === 'tool' && message.tool_call_id === 'parity-write');
       const parityResume = user?.includes('OCEAN_PARITY_RESUME');
       const parityTool = request.tools?.some(tool => tool.function.name === 'file_write') ? 'file_write' : 'echo';
-      if (holdFirst || user?.includes('Hold provider until interrupted') ||
+      if (holdFirst || holdBudgetContinuation || user?.includes('Hold provider until interrupted') ||
           (parityStart && hasParityResult)) {
         res.once('close', () => interruptedRequests.push(request));
         res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -62,15 +69,20 @@ export async function startProviderContract() {
         : JSON.stringify({ ok: !user?.includes('OCEAN_HOOK_BLOCK'), reason: 'fixture veto' });
       const batch = user?.includes('OCEAN_HISTORY_BATCH_START');
       const textOnly = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_STREAM'));
-      const complete = promptHook || summaryRequest || parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : (longTask || compactTask)
+      const complete = (budgetRounds && budgetResults >= 2) || promptHook || summaryRequest || parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : (longTask || compactTask)
         ? latestRound >= 3
-        : toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo'))));
+        : !budgetRounds && (toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo')))));
       const chunks = promptHook
         ? [{ role: 'assistant', content: hookVerdict }]
         : summaryRequest
         ? [{ role: 'assistant', content: 'Earlier echo rounds completed; preserve the remaining result.' }]
         : complete
         ? [{ role: 'assistant', content: 'OCEAN_PROVIDER_' }, { content: 'OK' }]
+        : budgetRounds ? [{ role: 'assistant', tool_calls: [{
+          index: 0, id: 'budget-round-' + (budgetResults + 1), type: 'function',
+          function: { name: budgetTool, arguments: JSON.stringify(budgetTool === 'file_read'
+            ? { path: 'note.txt' } : { text: 'budget-receipt' }) },
+        }] }]
         : parity ? [{ role: 'assistant', tool_calls: [{
           index: 0, id: 'parity-write', type: 'function',
           function: { name: parityTool, arguments: JSON.stringify(parityTool === 'file_write'

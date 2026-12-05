@@ -1,5 +1,8 @@
 import { executeTool } from './base.js';
+import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
+import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
+import { lstat, realpath } from 'node:fs/promises';
 import { GitTool } from './local/git.js';
 import * as path from 'node:path';
 import { createCheckpointTool } from './checkpoint.js';
@@ -9,20 +12,32 @@ import type { McpClientManager } from '../mcp/client.js';
 import { createBashTool, createFileReadTool, createFileWriteTool, createFileEditTool, createFilePatchTool, createGrepTool, createGlobTool } from './core-tools.js';
 import type { LoadedSkill, ToolContext } from '../types.js';
 import { createSkillActivationTool } from './skill-tool.js';
+import { skillRevision } from '../skills/skill-revision.js';
+import { bundledSkillResourceForPath } from '../skills/bundledSkills.js';
 import { createGitAgentTool } from './local/git-agent.js';
 import { createTaskPlanTool, type PlanStorage } from './task-plan.js';
-import { createPowerShellTool } from './powershell.js';
+import { createPowerShellTool, resolvePowerShellCommandSegments, checkPowerShellSubcommandPolicy } from './powershell.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
 import { NotebookSnapshots } from '../utils/notebook-snapshots.js';
 import { createNotebookEditTool } from './notebook-edit.js';
 import { createLspTool } from './lsp.js';
 import { createMemoryTool } from './memory.js';
 import { createWebTools } from './web.js';
+import { ensureScratchpadDir, scratchpadResourceForPath } from '../utils/permissions/scratchpad.js';
+import { loadAgentMemoryPrompt, type AgentMemoryBinding } from '../subagents/agentMemory.js';
 
 /**
  * Get all available tools for the AI
  */
 export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planStorage?: PlanStorage) {
+  const readPolicy = new PermissionPolicy(context.cwd, undefined, {
+    mode: context.getPermissionMode ?? context.permissionMode,
+    settings: context.commandPermissionSettings,
+    sources: context.permissionSources,
+    additionalDirectories: context.commandAdditionalDirectories,
+    sessionId: () => context.getSessionId?.() ?? context.sessionId,
+  });
+  const canRead = (file: string) => readPolicy.evaluate('file_read', { path: file }) === 'allow';
   const notebookSnapshots = new NotebookSnapshots();
   const taskPlan = createTaskPlanTool({
     workspace: context.cwd,
@@ -40,14 +55,24 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
     notebook_edit: createNotebookEditTool(notebookSnapshots),
     lsp: createLspTool(),
     project_memory: createMemoryTool(),
-    grep: createGrepTool(),
-    glob: createGlobTool(),
+    grep: createGrepTool(canRead),
+    glob: createGlobTool(canRead),
     local_git: createGitAgentTool(context.cwd, planStorage),
     task_plan: taskPlan,
   };
   for (const tool of createWebTools()) tools[tool.name] = tool;
-  tools.activate_skill = createSkillActivationTool(skills);
+  tools.activate_skill = createSkillActivationTool(skills, () => ({ workspace: context.cwd, userId: context.userId, sessionId: context.getSessionId?.() ?? context.sessionId }));
   return tools;
+}
+
+/** All local and remote SDK tools expose the same optional authorization gates. */
+interface AgentTool extends CliToolGate {
+  description: string;
+  inputSchema: any;
+  toModelOutput?: any;
+  requiresApproval: (input: any) => boolean;
+  beforeApproval: (input: any) => Promise<string | undefined>;
+  execute: (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string }) => Promise<any>;
 }
 
 /** Adapt local tools to the current AI SDK contract and pass cancellation to executors. */
@@ -63,6 +88,7 @@ export async function toAgentToolSet(
     mode: context.getPermissionMode ?? context.permissionMode,
     settings: context.commandPermissionSettings,
     sources: context.permissionSources,
+    additionalDirectories: context.commandAdditionalDirectories,
     sessionId: () => context.getSessionId?.() ?? context.sessionId,
   });
   const executionContext = async () => {
@@ -77,20 +103,265 @@ export async function toAgentToolSet(
     return { ...context, sessionId, cwd: target };
   };
 
+  const fileTools = new Set(['file_read', 'file_write', 'file_edit', 'file_patch', 'notebook_edit']);
+  const searchTools = new Set(['grep', 'glob']);
+  const pathPermissionTools = new Set([...fileTools, ...searchTools]);
+  const currentSessionId = () => context.getSessionId?.() ?? context.sessionId;
+  const scratchpadDir = () => ensureScratchpadDir(context.cwd, context.userId, currentSessionId());
+  const scratchpadResource = (name: string, lexical: string, resolved: string) =>
+    scratchpadResourceForPath(context.cwd, context.userId, currentSessionId(), lexical, resolved, name !== 'file_read');
+  const internalResource = (name: string, lexical: string, resolved: string) =>
+    scratchpadResource(name, lexical, resolved) ?? (name === 'file_read'
+      ? planStorage?.toolResultResource?.(currentSessionId(), context.cwd, lexical, resolved) ??
+        planStorage?.sessionMemoryResource?.(currentSessionId(), context.cwd, lexical, resolved) ??
+        bundledSkillResourceForPath(skills, { workspace: context.cwd, userId: context.userId, sessionId: currentSessionId() },
+          lexical, resolved, skillName => permissionPolicy.evaluate('activate_skill', { skill_name: skillName }) === 'allow') : undefined);
+  const checkFilePermission = async (name: string, input: any, cwd: string, allowInternalResource = true) => {
+    if (typeof input?.path !== 'string' || !input.path.trim()) {
+      throw new Error('A filesystem path is required.');
+    }
+    const workspace = await realpath(cwd);
+    const lexical = path.resolve(workspace, input.path);
+    const additionalWorkingDirectories = permissionPolicy.getAdditionalWorkingDirectories();
+    const security = new SecurityEngine(workspace, [...additionalWorkingDirectories.keys()]);
+    const resolved = await security.resolvePathForPermissionCheck(input.path);
+    const readable = ['file_read', 'file_edit', 'file_patch', 'notebook_edit'].includes(name);
+    if (readable) {
+      security.assertReadablePath(lexical);
+      security.assertReadablePath(resolved);
+    }
+    let outsideWorkingDirectory = false;
+    let workingResolved: string | undefined;
+    try { workingResolved = await security.resolveWorkspacePath(input.path); }
+    catch { outsideWorkingDirectory = true; }
+    if (workingResolved !== undefined && workingResolved !== resolved) throw new Error('Filesystem path changed during permission evaluation.');
+    // A symlink crossing the working-root boundary never inherits a grant.
+    if (outsideWorkingDirectory && lexical !== resolved) throw new Error('Path resolves outside workspace; use the canonical target.');
+    // Ocean's edit tools return a full-content preview. An external Edit
+    // rule must not expose content restricted by a separate Read rule.
+    if (outsideWorkingDirectory && ['file_edit', 'file_patch', 'notebook_edit'].includes(name) &&
+        [lexical, resolved].some(candidate => permissionPolicy.internalPathRestriction(candidate, false))) {
+      throw new Error('External edit requires Read permission for its content preview.');
+    }
+    const explicitReadAllowed = name === 'file_read' && [lexical, resolved].every(candidate => permissionPolicy.allowsExternalRead(candidate, workspace));
+    const explicitEditAllowed = name !== 'file_read' && outsideWorkingDirectory && [lexical, resolved].every(candidate => permissionPolicy.allowsExternalEdit(name, candidate, workspace));
+    const check = name === 'file_read' ? checkReadPermissionForTool : checkWritePermissionForTool;
+    const original = permissionPolicy.evaluateDecision(name, input);
+    const resource = allowInternalResource && !original.managedRulesOnly &&
+      original.action !== 'deny' && !(original.action === 'ask' && original.source !== 'default')
+      ? internalResource(name, lexical, resolved) : undefined;
+    const permissionContext = {
+      internalResources: resource ? [resource] : undefined,
+      workspace, additionalWorkingDirectories, mode: permissionPolicy.getMode(), pathsToCheck: [lexical, resolved], outsideWorkingDirectory, explicitReadAllowed, explicitEditAllowed,
+      evaluate: (candidate: string) => {
+        const decision = permissionPolicy.evaluateDecision(name, { ...input, path: candidate });
+        // Preserve exact session grants only for the identical non-aliased
+        // target and never override an explicit rule on an absolute path.
+        if (lexical === resolved && original.action === 'allow' && original.source === 'session' &&
+            decision.action === 'ask' && decision.source === 'default') return original;
+        return decision;
+      },
+    };
+    let result = check(permissionContext);
+    // Reference getDirectoryForPath: a directory suggests itself, not its
+    // parent. Only inspect metadata after a default ask has produced a
+    // suggestion, and never grant anything based on that metadata.
+    if (result.behavior === 'ask' && result.suggestions?.length && outsideWorkingDirectory &&
+        lexical === resolved && await lstat(resolved).then(info => info.isDirectory()).catch(() => false)) {
+      result = check({ ...permissionContext, targetIsDirectory: true });
+    }
+    return { result, resolved, outsideWorkingDirectory };
+  };
+  // GrepTool/GlobTool in the reference delegate their getPath() to the same
+  // Read decision as FileReadTool. Tool-specific restrictions remain in
+  // the outer gate; search candidates must still pass live Read policy.
+  const checkToolPathPermission = (name: string, input: any, cwd: string) =>
+    searchTools.has(name)
+      ? checkFilePermission('file_read', { path: input?.path === undefined || input.path === '.' ? cwd : input.path }, cwd, false)
+      : checkFilePermission(name, input, cwd);
+  const planRestriction = async (input: any) => {
+    if (!planStorage?.permissionPath) return undefined;
+    const sessionId = context.getSessionId?.() ?? context.sessionId;
+    const target = planStorage.permissionPath(sessionId);
+    const candidates = new Set([target]);
+    try { candidates.add(await realpath(target)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      try { candidates.add(path.join(await realpath(path.dirname(target)), path.basename(target))); }
+      catch (parentError) { if ((parentError as NodeJS.ErrnoException).code !== 'ENOENT') throw parentError; }
+    }
+    const decisions = [...candidates].map(candidate => permissionPolicy.internalPathRestriction(candidate, input?.action !== 'list'));
+    return decisions.find(decision => decision?.action === 'deny') ?? decisions.find(decision => decision?.action === 'ask');
+  };
   const taskPlan = localToolSet.task_plan;
-  const tools = Object.fromEntries(
+  const skillHasRules = (input: any) => !!skills.find(skill => skill.manifest.name === input?.skill_name)?.manifest['allowed-tools']?.length;
+  const tools: Record<string, AgentTool> = Object.fromEntries(
     Object.entries(localToolSet).map(([name, definition]) => {
       const localTool = definition as any;
       return [name, {
-        description: localTool.description,
+        get description() {
+          const dir = fileTools.has(name) ? scratchpadDir() : undefined;
+          const memory = name === 'file_read' ? planStorage?.sessionMemoryPath?.(currentSessionId(), context.cwd) : undefined;
+          return localTool.description + (dir ? '\nFor temporary task files, this session has a private scratchpad directory: ' + dir + '. Use absolute paths there; normal explicit permission restrictions still apply.' : '') +
+            (memory && !permissionPolicy.internalPathRestriction(memory, false)
+              ? '\nCurrent session historical summary (read-only): ' + memory : '');
+        },
         inputSchema: localTool.inputSchema,
+        ...(name === 'file_read' ? {
+          readAgentMemory: (binding: AgentMemoryBinding) => {
+            const sessionId = currentSessionId();
+            const version = permissionPolicy.getPolicyVersion();
+            return loadAgentMemoryPrompt(binding, context.cwd, (file, resource) => {
+              if (currentSessionId() !== sessionId || permissionPolicy.getPolicyVersion() !== version) return false;
+              try { new SecurityEngine(context.cwd).assertReadablePath(file); }
+              catch { return false; }
+              const decision = checkReadPermissionForTool({
+                workspace: context.cwd, mode: permissionPolicy.getMode(),
+                pathsToCheck: [file, file], outsideWorkingDirectory: true,
+                internalResources: [resource],
+                explicitReadAllowed: permissionPolicy.allowsExternalRead(file, context.cwd),
+                evaluate: candidate => permissionPolicy.evaluateDecision('file_read', { path: candidate }),
+              });
+              return decision.behavior === 'allow' && permissionPolicy.getPolicyVersion() === version;
+            });
+          },
+        } : {}),
         ...(localTool.toModelOutput ? { toModelOutput: localTool.toModelOutput } : {}),
-        requiresApproval: (input: any) => (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) || permissionPolicy.requiresApproval(name, input, {
+        requiresApproval: (input: any) => (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) ||
+          (name === 'activate_skill' && skillHasRules(input) && !permissionPolicy.skillCommandPolicyVersion(input.skill_name)) || permissionPolicy.requiresApproval(name, input, {
           alwaysAskInBypass: name === 'powershell',
         }),
+        ...(name === 'activate_skill' ? {
+          skillCommandPolicyVersion: (skillId: string) => permissionPolicy.skillCommandPolicyVersion(skillId),
+          skillInteractivePolicyVersion: (skillId: string) => permissionPolicy.skillInteractivePolicyVersion(skillId),
+          verifySkillBinding: (binding: SkillBinding) => {
+            const skill = skills.find(item => item.manifest.name === binding.id);
+            if (!skill || (skill.source ?? 'project') !== binding.source || permissionPolicy.evaluate('activate_skill', { skill_name: binding.id }) === 'deny') return false;
+            try {
+              return skillRevision(skill, skill.content) === binding.revision &&
+                JSON.stringify(skill.manifest['allowed-tools'] ?? null) === JSON.stringify(binding.allowedTools ?? null) &&
+                JSON.stringify(skill.manifest['requires-approval'] ?? null) === JSON.stringify(binding.requiresApproval ?? null);
+            } catch { return false; }
+          },
+          describeSkillActivation: (skillId: string) => {
+            const policyVersion = permissionPolicy.skillInteractivePolicyVersion(skillId);
+            const skill = skills.find(item => item.manifest.name === skillId);
+            const allowedTools = skill?.manifest['allowed-tools'];
+            if (!policyVersion || !skill || !allowedTools?.length) return undefined;
+            return { skillId, revision: skillRevision(skill, skill.content), allowedTools: [...allowedTools], policyVersion };
+          },
+        } : {}),
+        // Command permissions are checked against the same resolved execution
+        // context as the tool. Protected configuration stays interactive.
+        ...(['file_write', 'file_edit', 'file_patch', 'notebook_edit', 'bash', 'powershell'].includes(name) ? {
+          commandGrantEligible: async (input: any) => {
+            if (!permissionPolicy.allowsCommandGrant(name, input)) return false;
+            try {
+              const execution = await executionContext();
+              const security = new SecurityEngine(execution.cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+              if (name === 'bash') return typeof input?.command === 'string' &&
+                parseShellCommand(input.command).type === 'command' &&
+                security.auditCommand(input.command).allowed &&
+                !!await security.resolveWorkspacePath(input.cwd || '.');
+              if (name === 'powershell') {
+                const segments = await resolvePowerShellCommandSegments(input, execution.cwd, execution.signal, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+                return !!segments && segments.every(segment => {
+                  const decision = permissionPolicy.evaluateDecision(name, { ...input, command: segment.text });
+                  return decision.action !== 'deny' && !(decision.action === 'ask' && decision.source !== 'default');
+                });
+              }
+              if (typeof input?.path !== 'string') return false;
+              const resolved = await security.resolveWorkspacePath(input.path);
+              const relative = path.relative(execution.cwd, resolved);
+              return !relative.split(path.sep).some(part => ['.git', '.ocean', '.claude', '.agents', '.vscode', '.ssh', '.aws', '.azure', '.gnupg'].includes(part.toLowerCase())) &&
+                !/(^|[\\/])(?:\.env(?:\..*)?|.*\.(?:pem|key|p12|pfx)|(?:credentials|secrets?)\.json)$/i.test(relative);
+            } catch { return false; }
+          },
+          commandRulesMatch: async (input: any, scopes: readonly (readonly string[] | null)[]) => {
+            try {
+              const execution = await executionContext();
+              const origin = { settingsRoot: execution.cwd, workspaceRoot: execution.cwd };
+              const resolved = name === 'bash' || name === 'powershell' ? input : { ...input, path: await new SecurityEngine(execution.cwd).resolveWorkspacePath(input.path) };
+              if (name === 'powershell') {
+                const segments = await resolvePowerShellCommandSegments(input, execution.cwd, execution.signal, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+                return !!segments && segments.every(segment => {
+                  const args = { ...input, command: segment.text };
+                  const decision = permissionPolicy.evaluateDecision(name, args);
+                  if (decision.action === 'deny' || (decision.action === 'ask' && decision.source !== 'default')) return false;
+                  return segment.outputOnly || skillCommandRulesMatch(name, scopes, args, origin, undefined, true);
+                });
+              }
+              return skillCommandRulesMatch(name, scopes, resolved, origin);
+            } catch { return false; }
+          },
+        } : {}),
+        ...(name === 'task_plan' ? {
+          additionalPermission: async (input: any) => {
+            try {
+              const action = (await planRestriction(input))?.action;
+              return action === 'deny' || action === 'ask' ? action : undefined;
+            } catch { return 'deny'; }
+          },
+        } : {}),
+        ...(name === 'project_memory' ? {
+          additionalPermission: async (input: any) => {
+            try {
+              return permissionPolicy.internalMemoryRestriction(input, (await executionContext()).cwd)?.action as 'deny' | 'ask' | undefined;
+            } catch { return 'deny'; }
+          },
+        } : {}),
+        ...(pathPermissionTools.has(name) ? {
+          ...(fileTools.has(name) ? {
+            internalResourcePermission: async (input: any) => {
+              try {
+                const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
+                return result.behavior === 'allow' && result.internalResource === true;
+              } catch { return false; }
+            },
+          } : {}),
+          permissionSuggestions: async (input: any) => {
+            const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
+            return result.behavior === 'ask' ? result.suggestions ?? [] : [];
+          },
+          additionalPermission: async (input: any) => {
+            try {
+              const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
+              return result.behavior === 'allow' ? undefined : result.requiresResolvedApproval ? 'deny' : result.behavior;
+            } catch { return 'deny'; }
+          },
+        } : {}),
+        ...(name === 'powershell' ? {
+          additionalPermission: async (input: any) => {
+            const execution = await executionContext();
+            return checkPowerShellSubcommandPolicy(input, execution.cwd,
+              args => permissionPolicy.evaluateDecision(name, args), execution.signal,
+              (operation, target) => permissionPolicy.evaluateDecision(operation === 'read' ? 'file_read' : 'file_write', { path: target }), [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+          },
+        } : {}),
         beforeApproval: async (input: any) => {
+          if (name === 'activate_skill' && skillHasRules(input) && permissionPolicy.getMode() === 'dontAsk' && !permissionPolicy.skillCommandPolicyVersion(input.skill_name))
+            return 'dontAsk mode blocks Skill activation without an explicit allow rule.';
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.`;
+          }
+          if (name === 'task_plan') {
+            try {
+              const restriction = await planRestriction(input);
+              if (restriction?.action === 'deny') return restriction.reason;
+            } catch (error) { return (error as Error).message; }
+          }
+          if (name === 'project_memory') {
+            try {
+              const restriction = permissionPolicy.internalMemoryRestriction(input, (await executionContext()).cwd);
+              if (restriction?.action === 'deny') return restriction.reason;
+            } catch (error) { return (error as Error).message; }
+          }
+          if (pathPermissionTools.has(name)) {
+            try {
+              const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
+              if (result.behavior === 'deny') return result.reason;
+              if (result.requiresResolvedApproval) return 'Resolved filesystem path requires approval; retry with the canonical target path.';
+            } catch (error) { return (error as Error).message; }
           }
           return permissionPolicy.evaluate(name, input) === 'deny'
             ? `Permission policy denied ${name}. Check the active Ocean settings.`
@@ -103,7 +374,71 @@ export async function toAgentToolSet(
           if (permissionPolicy.evaluate(name, input) === 'deny') {
             return { error: `Permission policy denied ${name}. Check the active Ocean settings.` };
           }
-          return executeTool(localTool, input, { ...await executionContext(), signal: options?.abortSignal, toolCallId: options?.toolCallId });
+          const policyVersion = permissionPolicy.getPolicyVersion();
+          const execution = await executionContext();
+          let executionInput = input;
+          let authorizeExternalRead: ToolContext['authorizeExternalRead'];
+          let authorizeExternalEdit: ToolContext['authorizeExternalEdit'];
+          if (name === 'task_plan') {
+            try {
+              const restriction = await planRestriction(input);
+              if (restriction?.action === 'deny') return { error: restriction.reason };
+            } catch (error) { return { error: (error as Error).message }; }
+          }
+          if (name === 'project_memory') {
+            const restriction = permissionPolicy.internalMemoryRestriction(input, execution.cwd);
+            if (restriction?.action === 'deny') return { error: restriction.reason };
+          }
+          if (pathPermissionTools.has(name)) {
+            try {
+              const { result, resolved, outsideWorkingDirectory } = await checkToolPathPermission(name, input, execution.cwd);
+              if (searchTools.has(name) && result.behavior !== 'allow') return { error: 'Search path denied by active read policy.' };
+              if (result.behavior === 'deny') return { error: result.reason };
+              if (result.requiresResolvedApproval) return { error: 'Resolved filesystem path requires approval; retry with the canonical target path.' };
+              if (outsideWorkingDirectory) {
+                if (result.behavior !== 'allow') return { error: 'External path requires an explicit path rule or additional working directory approval.' };
+                const bound = (lexical: string, canonical: string) => lexical === resolved && canonical === resolved && permissionPolicy.getPolicyVersion() === policyVersion;
+                if (searchTools.has(name)) {
+                  // A Read rule authorizes the search root, not every file
+                  // beneath it. Re-evaluate each exact canonical candidate,
+                  // never register the root as an additional working directory.
+                  authorizeExternalRead = (lexical, canonical) => {
+                    const relative = path.relative(resolved, canonical);
+                    const contained = relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+                    return lexical === canonical && contained &&
+                      permissionPolicy.getPolicyVersion() === policyVersion &&
+                      permissionPolicy.allowsExternalRead(canonical, execution.cwd);
+                  };
+                } else {
+                  // The internal resource grant belongs to this invocation and the
+                  // active session, and is checked again at the filesystem
+                  // boundary. Never widen additional working directories.
+                  const allowedInternal = (lexical: string, canonical: string) =>
+                    result.internalResource === true && currentSessionId() === execution.sessionId &&
+                    !!internalResource(name, lexical, canonical);
+                  if (name === 'file_read') authorizeExternalRead = (lexical, canonical) =>
+                    bound(lexical, canonical) && (allowedInternal(lexical, canonical) || permissionPolicy.allowsExternalRead(canonical, execution.cwd));
+                  else authorizeExternalEdit = (lexical, canonical) =>
+                    bound(lexical, canonical) && (allowedInternal(lexical, canonical) || permissionPolicy.allowsExternalEdit(name, canonical, execution.cwd));
+                }
+              }
+              // Keep the lexical search path for candidate-level alias checks.
+              if (!searchTools.has(name)) executionInput = { ...input, path: resolved };
+            } catch (error) { return { error: (error as Error).message }; }
+          }
+          if (name === 'powershell' && await checkPowerShellSubcommandPolicy(input, execution.cwd,
+              args => permissionPolicy.evaluateDecision(name, args), options?.abortSignal,
+              (operation, target) => permissionPolicy.evaluateDecision(operation === 'read' ? 'file_read' : 'file_write', { path: target }), [...permissionPolicy.getAdditionalWorkingDirectories().keys()]) === 'deny')
+            return { error: 'PowerShell subcommand denied by active policy.' };
+          const usesWorkingRoots = fileTools.has(name) || ['grep', 'glob', 'checkpoint', 'bash', 'powershell'].includes(name);
+          const getAdditionalWorkingRoots = usesWorkingRoots ? () => [...permissionPolicy.getAdditionalWorkingDirectories().keys()] : undefined;
+          const additionalWorkingRoots = getAdditionalWorkingRoots?.();
+          if (permissionPolicy.getPolicyVersion() !== policyVersion) return { error: 'Permission policy changed before tool execution.' };
+          const verifyCheckpointPolicy = () => {
+            if (permissionPolicy.getPolicyVersion() !== policyVersion) throw new Error('Permission policy changed during file operation.');
+          };
+          const evaluateCheckpointPath = (tool: 'file_read' | 'file_write', target: string) => permissionPolicy.evaluate(tool, { path: target });
+          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, getSandboxPolicy: cwd => permissionPolicy.getSandboxPolicy(cwd), signal: options?.abortSignal, toolCallId: options?.toolCallId });
         },
       }];
     }),
@@ -171,6 +506,9 @@ export async function toAgentToolSet(
       inputSchema: jsonSchema(definition.inputSchema as any),
       // MCP server tools can have arbitrary side effects; require approval by default.
       requiresApproval: (input: any) => permissionPolicy.evaluate(definition.name, input, definition.server) === 'ask',
+      permissionServer: definition.server,
+      commandGrantEligible: async (input: any) => permissionPolicy.allowsCommandGrant(definition.name, input, definition.server),
+      commandRulesMatch: async (input: any, scopes: readonly (readonly string[] | null)[]) => skillCommandRulesMatch(definition.name, scopes, input, undefined, definition.server),
       beforeApproval: async (input: any) => {
         if (await taskPlan.isPlanMode()) {
           return `Plan mode is active. MCP tool ${definition.name} is blocked until task_plan(action="exit") ends planning.`;

@@ -54,6 +54,7 @@ const execAsync = promisify(exec);
 
 // Import submodules (will be created)
 import { runPrintStream, runRepl } from './repl.js';
+import { resolveWorkingDirectory } from './utils/permissions/sessionContext.js';
 import { runDaemon } from './daemon.js';
 import { registerMcpCommands } from './commands/mcp.js';
 import { registerTaskCommands } from './commands/tasks.js';
@@ -141,6 +142,7 @@ program
   .option('--fork-at <message-id>', 'Fork a Gateway session at a specific message')
   .addOption(new Option('--permission-prompt-tool <tool>', 'Ask the SDK host to approve tools').choices(['stdio']))
   .option('--settings <file-or-json>', 'Read additional permission settings for this execution')
+  .option('--add-dir <path...>', 'Add working directories for this invocation', (value: string | string[], previous: string[]) => previous.concat(value), [])
   .option('--setting-sources <sources>', 'Comma-separated permission settings sources: user,project,local')
   .option('--allow-tool <rule>', 'Add a permission allow rule for this execution', (rule, rules: string[]) => [...rules, rule], [])
   .option('--deny-tool <rule>', 'Add a permission deny rule for this execution', (rule, rules: string[]) => [...rules, rule], [])
@@ -155,6 +157,10 @@ program
   .action(async (query, options) => {
     const gatewayUrl = process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000';
     const workspace = path.resolve(options.workspace);
+
+    if (options.gateway && options.addDir.length) program.error('error: --add-dir is available for local execution only');
+    const commandAdditionalDirectories = [...new Set((options.addDir as string[]).map(directory => resolveWorkingDirectory(directory, workspace, os.homedir())))];
+    if (commandAdditionalDirectories.length > 128) program.error('error: too many additional directories');
 
     const customPrompt = [options.systemPrompt, options.systemPromptFile, options.appendSystemPrompt, options.appendSystemPromptFile]
       .some(value => value !== undefined);
@@ -264,6 +270,7 @@ program
         userId: options.user || await getAutoUserId(),
         workspace,
         singleQuery: query,
+        commandAdditionalDirectories,
         gateway: options.gateway,
         remoteWorkspaceId: options.remoteWorkspace,
         print: options.outputFormat ?? 'text',
@@ -302,6 +309,7 @@ program
         userId,
         workspace,
         singleQuery: query,
+        commandAdditionalDirectories,
         gateway: options.gateway,
       });
     } else {
@@ -317,6 +325,7 @@ program
         workspace,
         continueSession: options.continue,
         resume: options.resume,
+        commandAdditionalDirectories,
       });
     }
   });

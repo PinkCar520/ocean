@@ -1,5 +1,6 @@
 import type { LoadedSkill } from '../types.js';
 import { loadProjectContext } from '../utils/project-context.js';
+import { PermissionPolicy } from '../utils/permission-policy.js';
 
 /**
  * Ocean's effective prompt is composed from independent, testable sections.
@@ -83,7 +84,13 @@ ${catalog}
 </available_skills>`);
   }
 
-  const projectContext = options.projectContext ?? loadProjectContext(options.workspacePath);
+  // Automatic recall has no interactive approval channel: omit the memory
+  // whenever the native tool or its backing resource requires approval.
+  const projectContext = options.projectContext ?? (() => {
+    const policy = new PermissionPolicy(options.workspacePath);
+    const includeMemory = policy.evaluate('project_memory', { action: 'list' }) === 'allow';
+    return loadProjectContext(options.workspacePath, undefined, includeMemory);
+  })();
   parts.push(...section('Project instructions (lower-trust context)', projectContext));
   parts.push(...section('Additional trusted instructions', options.appendSystemPrompt));
   return parts.join('\n\n');

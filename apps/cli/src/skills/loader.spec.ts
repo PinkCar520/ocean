@@ -137,4 +137,15 @@ updated`);
     expect(loadSkillsFromDir(skillsDir)).toHaveLength(0);
   });
 
+  it('rejects a changed tool policy before loading a body with stale discovery metadata', async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'ocean-skill-policy-revision-'));
+    const dir = path.join(root, 'review');
+    await mkdir(dir, { recursive: true });
+    const file = path.join(dir, 'SKILL.md');
+    await writeFile(file, '---\nname: review\ndescription: Review\nallowed-tools: []\n---\nOriginal');
+    const [loaded] = loadSkillsFromDir(root);
+    await writeFile(file, '---\nname: review\ndescription: Review\nallowed-tools: [file_read]\n---\nChanged');
+    expect(() => loaded.content).toThrow('Skill metadata changed');
+    expect(loadSkillsFromDir(root)[0].manifest['allowed-tools']).toEqual(['file_read']);
+  });
 });

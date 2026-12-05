@@ -2,6 +2,8 @@
 
 以 `restored-src/src` 对应的 Claude Code 2.1.88 为只读参考。能力通过 Ocean 的命令、界面和运行时交付。权限行为冲突时按参考版本调整。各任务的已知缺口和已有证据见 [迁移账本](manifest.json)。参考源码模块、命令和工具的盘点入口见 [参考清单](reference-inventory.json)。
 
+能力迁移是 [01 · Ocean Agent Platform](../../docs/architecture/v2/OCEAN_AGENT_PLATFORM.md) 每个适用模块的一环，和内核收敛、可组合化同批交付。见 [15 个领域的覆盖盘点](coverage-audit.md)。
+
 | 任务 | 交付范围 | 验收条件 |
 |---|---|---|
 | 01 权限配置读取（基础实现已验证） | 权限规则与默认模式读取，覆盖嵌套配置与现有 Ocean 配置 | CLI/Gateway 配置读取和决策测试 |

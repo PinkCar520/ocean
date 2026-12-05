@@ -41,10 +41,12 @@ it('reuses persisted parent tool results without running the child again', async
   expect(run).not.toHaveBeenCalled();
 });
 
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, realpath, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadSubagents } from './delegate.js';
+import { getAgentMemoryDir, getAgentMemoryEntrypoint, loadAgentMemoryPrompt } from './agentMemory.js';
+import { toAgentToolSet } from '../tools/index.js';
 it('loads user/project markdown definitions with project precedence and bounded turns', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-agents-'));
   try {
@@ -140,3 +142,73 @@ it.skipIf(process.platform === 'win32')('does not restart a persisted child afte
   expect((await reopened.loadPersisted(parent.id, root)).messages).toEqual([{ role: 'user', content: 'inspect the fixture' }]);
  } finally { await rm(root, { recursive: true, force: true }); }
 }, 20000);
+
+
+it('loads opt-in agent memory through the real CLI read policy without adding child write tools', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'ocean-agent-memory-')));
+  try {
+    const workspace = join(root, 'project');
+    const home = join(root, 'home');
+    await mkdir(home);
+    await mkdir(join(workspace, '.ocean', 'agents'), { recursive: true });
+    const definitionPath = join(workspace, '.ocean', 'agents', 'review.md');
+    const definition = '---\nname: review\ndescription: Review source\ntools: file_read,file_write,bash\nmemory: project\n---\nReview source.';
+    await writeFile(definitionPath, definition);
+    const dir = getAgentMemoryDir('review', 'project', workspace, home);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const file = getAgentMemoryEntrypoint('review', 'project', workspace, home);
+    await writeFile(file, 'Remember the shared test convention.', { mode: 0o600 });
+    const defs = loadSubagents(workspace, home);
+    expect(defs).toMatchObject([{ name: 'review', memory: 'project', source: 'project' }]);
+    const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'agent-memory' });
+    const run = vi.fn().mockResolvedValue({ text: 'done', responseMessages: [] });
+    const parent = { model: {}, tools, systemPrompt: 'parent policy', run };
+    const input = { agent: 'review', task: 'review a.ts' };
+    const invoke = async (id: string) => createDelegationTool(defs, parent).execute(input, { toolCallId: id });
+    await invoke('first');
+    expect(run.mock.calls[0][0]).toEqual([
+      { role: 'user', content: expect.stringContaining('Remember the shared test convention.') },
+      { role: 'user', content: 'review a.ts' },
+    ]);
+    expect(Object.keys(run.mock.calls[0][1].tools)).toEqual(['file_read']);
+    const settings = join(workspace, '.ocean', 'settings.json');
+    await writeFile(settings, JSON.stringify({ deny: ['Read'] }));
+    await invoke('deny');
+    expect(run.mock.calls[1][0]).toEqual([{ role: 'user', content: 'review a.ts' }]);
+    await writeFile(settings, JSON.stringify({ ask: ['Read'] }));
+    await invoke('ask');
+    expect(run.mock.calls[2][0]).toEqual([{ role: 'user', content: 'review a.ts' }]);
+    await writeFile(settings, JSON.stringify({ mode: 'dontAsk' }));
+    await invoke('restricted');
+    expect(run.mock.calls[3][0]).toEqual([{ role: 'user', content: 'review a.ts' }]);
+    await writeFile(settings, '{}');
+    // A project definition cannot opt into an unrelated user agent's memory.
+    await writeFile(definitionPath, definition.replace('memory: project', 'memory: user'));
+    expect(loadSubagents(workspace, home)[0].memory).toBeUndefined();
+    if (process.platform !== 'win32') {
+      await rm(file);
+      const outside = join(root, 'unrelated.md');
+      await writeFile(outside, 'must not be recalled');
+      await symlink(outside, file);
+      await invoke('symlink');
+      expect(run.mock.calls[4][0]).toEqual([{ role: 'user', content: 'review a.ts' }]);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('resolves three agent memory scopes and rejects forged or unsafe identities', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'ocean-agent-memory-scopes-')));
+  try {
+    const home = join(root, 'home');
+    const workspace = join(root, 'project');
+    await mkdir(home); await mkdir(workspace);
+    expect(getAgentMemoryEntrypoint('review', 'user', workspace, home)).toBe(join(home, '.ocean', 'agent-memory', 'review', 'MEMORY.md'));
+    expect(getAgentMemoryEntrypoint('review', 'project', workspace, home)).toBe(join(workspace, '.ocean', 'agent-memory', 'review', 'MEMORY.md'));
+    expect(getAgentMemoryEntrypoint('review', 'local', workspace, home)).toBe(join(workspace, '.ocean', 'agent-memory-local', 'review', 'MEMORY.md'));
+    expect(() => getAgentMemoryDir('../review', 'user', workspace, home)).toThrow();
+    const authorize = vi.fn().mockReturnValue(true);
+    expect(loadAgentMemoryPrompt({ name: 'review', scope: 'user', source: 'project' }, workspace, authorize, home)).toBeUndefined();
+    expect(loadAgentMemoryPrompt({ name: 'review', scope: 'user', source: 'plugin' }, workspace, authorize, home)).toBeUndefined();
+    expect(authorize).not.toHaveBeenCalled();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

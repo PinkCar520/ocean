@@ -6,13 +6,14 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { SessionStore } from '../utils/session-store.js';
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
-import { AgentRuntime, replayRuntime } from '@ocean/core';
+import { AgentRuntime, countInlineModelTurns, replayRuntime } from '@ocean/core';
 
 const next = vi.hoisted(() => vi.fn());
 vi.mock('./core-model-adapter.js', () => ({
   createAiSdkModelPort: () => ({ next }),
 }));
 import { runOceanCoreLocal } from './core-local-runtime.js';
+import { createSkillActivationTool } from '../tools/skill-tool.js';
 
 const roots: string[] = [];
 beforeEach(() => next.mockReset());
@@ -55,6 +56,43 @@ describe('CLI shared Agent Core execution and side effects', () => {
 });
 
 describe('CLI Core interrupted-run recovery', () => {
+ it.each([1, 2])('retains a %i-turn budget after a persisted tool receipt and restart', async maxSteps => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-local-turn-budget-')); roots.push(root);
+  const sessions = new SessionStore(join(root, 'sessions'));
+  const session = await sessions.create(root);
+  const runtimeDirectory = join(root, 'events');
+  const execute = vi.fn(async () => ({ text: 'persisted' }));
+  next.mockResolvedValueOnce({ kind: 'tools', calls: [{ id: 'budget-1', name: 'echo', input: {} }] })
+   .mockResolvedValueOnce({ kind: 'complete', text: 'done' });
+  const append = vi.spyOn(sessions, 'appendMessages').mockRejectedValueOnce(new Error('transcript unavailable'));
+  const options = {
+   sessionStore: sessions, sessionId: session.id, prompt: 'run within budget',
+   workspace: root, runtimeDirectory, model: {} as any, systemPrompt: 'test', maxSteps,
+   tools: { echo: { inputSchema: z.object({}), execute } },
+   authorization: { evaluate: async () => 'allow' as const },
+   completion: { verify: async () => ['host validated'] },
+  };
+  await expect(runOceanCoreLocal(options)).rejects.toThrow('transcript unavailable');
+  append.mockRestore();
+  const fresh = new SessionStore(join(root, 'sessions'));
+  const runId = (await fresh.loadPersisted(session.id, root)).coreTurn!.runId;
+  const store = new FileRuntimeEventStore(runtimeDirectory);
+  const history = await store.read(runId);
+  expect(replayRuntime(runId, history)).toMatchObject({ modelTurnLimit: maxSteps, state: 'interrupted' });
+  expect(countInlineModelTurns(history)).toBe(1);
+  const retry = runOceanCoreLocal({ ...options, sessionStore: fresh, prompt: '', maxSteps: 10 });
+  if (maxSteps === 1) {
+   await expect(retry).rejects.toThrow('exceeded maximum steps');
+   expect(next).toHaveBeenCalledTimes(1);
+   expect(replayRuntime(runId, await store.read(runId)).state).toBe('failed');
+  } else {
+   expect((await retry).snapshot).toMatchObject({ runId, modelTurnLimit: 2, state: 'completed' });
+   expect(next).toHaveBeenCalledTimes(2);
+   expect(countInlineModelTurns(await store.read(runId))).toBe(2);
+  }
+  expect(execute).toHaveBeenCalledTimes(1);
+ });
+
  it('recovers a completed side effect after transcript persistence failure without re-executing it', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-local-recovery-')); roots.push(root);
   const sessions = new SessionStore(join(root, 'sessions'));
@@ -378,21 +416,22 @@ describe('CLI model decision fidelity', () => {
 });
 
 describe('CLI Skill activation and Session restoration', () => {
- it('applies activated Skill tool restrictions immediately and after a new Run restores the Session', async () => {
+ it.each([['nonempty', ['file_read']], ['empty', []]] as const)(
+  'applies a %s activated Skill scope immediately and after a new Run restores the Session',
+  async (_label, allowedTools) => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-skill-recovery-')); roots.push(root);
   const sessions = new SessionStore(join(root, 'sessions'));
   const session = await sessions.create(root);
   await sessions.save(session.id, root, [{ role: 'user', content: 'use review skill' }]);
   const skill = {
-   manifest: { name: 'review', description: 'Review code', 'allowed-tools': ['file_read'] },
+   manifest: { name: 'review', description: 'Review code', 'allowed-tools': [...allowedTools] },
    sourcePath: join(root, '.ocean', 'skills', 'review'),
    source: 'project' as const,
    content: 'Review instructions',
   };
   const executeRead = vi.fn(async () => ({ file: 'x' }));
   const tools = {
-   activate_skill: { inputSchema: z.object({ skill_name: z.string() }),
-    execute: async () => ({ skill: 'review', sourcePath: skill.sourcePath, instructions: 'Review instructions' }) },
+   activate_skill: createSkillActivationTool([skill]),
    shell: { inputSchema: z.object({ command: z.string() }), execute: executeRead },
   };
   const options = {
@@ -411,7 +450,9 @@ describe('CLI Skill activation and Session restoration', () => {
   expect(executeRead).not.toHaveBeenCalled();
   const runtime = new FileRuntimeEventStore(join(root, 'events'));
   const state = replayRuntime('activate-run', await runtime.read('activate-run'));
-  expect(state.skillToolConstraints.review).toEqual(['file_read']);
+  expect(state.skillToolConstraints.review).toEqual(allowedTools);
+  expect(next.mock.calls[0][2]).toEqual({ skillToolScopes: [] });
+  expect(next.mock.calls[1][2]).toEqual({ skillToolScopes: [allowedTools] });
   const transcript = await sessions.loadPersisted(session.id, root);
   expect(transcript.messages.map(m => m.role)).toEqual(['user', 'assistant', 'tool']);
   next.mockResolvedValueOnce({
@@ -422,6 +463,63 @@ describe('CLI Skill activation and Session restoration', () => {
   expect(executeRead).not.toHaveBeenCalled();
   const restored = replayRuntime('restored-run', await runtime.read('restored-run'));
   expect(restored.activeSkills).toEqual(['review']);
-  expect(restored.skillToolConstraints.review).toEqual(['file_read']);
+  expect(restored.skillToolConstraints.review).toEqual(allowedTools);
+  expect(next.mock.calls[2][2]).toEqual({ skillToolScopes: [allowedTools] });
+  expect((await runtime.read('restored-run')).find(event => event.type === 'skill.activated'))
+   .toMatchObject({ skillRevision: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  const changed = { ...skill, manifest: { ...skill.manifest, 'allowed-tools': ['shell'] } };
+  await expect(runOceanCoreLocal({ ...options, skills: [changed], runId: 'changed-skill-run' }))
+   .rejects.toThrow('version changed');
+  expect(next).toHaveBeenCalledTimes(3);
+  expect(executeRead).not.toHaveBeenCalled();
+ });
+});
+
+describe('CLI Skill additional approval enforcement', () => {
+ it.each(['approved', 'unavailable', 'denied'] as const)('enforces Skill approval with host outcome %s', async outcome => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-skill-approval-')); roots.push(root);
+  const sessions = new SessionStore(join(root, 'sessions'));
+  const session = await sessions.create(root);
+  await sessions.save(session.id, root, [{ role: 'user', content: 'use review skill' }]);
+  const skill = {
+   manifest: { name: 'review', description: 'Review code', 'allowed-tools': ['file_read'], 'requires-approval': ['file_read'] },
+   sourcePath: join(root, '.ocean', 'skills', 'review'), source: 'project' as const, content: 'Review instructions',
+  };
+  const execute = vi.fn(async () => ({ file: 'reviewed' }));
+  const approve = vi.fn(async () => true);
+  const options = {
+   sessionStore: sessions, sessionId: session.id, runId: 'approval-run', workspace: root,
+   runtimeDirectory: join(root, 'events'), model: {} as any, systemPrompt: 'test', skills: [skill],
+   tools: { activate_skill: createSkillActivationTool([skill]), file_read: { inputSchema: z.object({}), execute } },
+   authorization: {
+    evaluate: async (context: { toolName: string }) => outcome === 'denied' && context.toolName === 'file_read' ? 'deny' as const : 'allow' as const,
+    ...(outcome === 'unavailable' ? {} : { approve }),
+   },
+   completion: { verify: async () => ['verified'] },
+  };
+  next.mockResolvedValueOnce({ kind: 'tools', calls: [{ id: 'activate', name: 'activate_skill', input: { skill_name: 'review' } }] })
+   .mockResolvedValueOnce({ kind: 'tools', calls: [{ id: 'read', name: 'file_read', input: {} }] })
+   .mockResolvedValueOnce({ kind: 'complete', text: 'done' });
+  const result = runOceanCoreLocal(options);
+  if (outcome === 'approved') {
+   expect((await result).snapshot.state).toBe('completed');
+   expect(approve).toHaveBeenCalledTimes(1);
+   expect(approve).toHaveBeenCalledWith(expect.objectContaining({ invocationId: 'read', toolName: 'file_read' }));
+   expect(execute).toHaveBeenCalledTimes(1);
+  } else {
+   await expect(result).rejects.toThrow(outcome === 'denied' ? 'denied by policy' : 'approval required');
+   expect(execute).not.toHaveBeenCalled();
+   expect(approve).not.toHaveBeenCalled();
+  }
+  const store = new FileRuntimeEventStore(join(root, 'events'));
+  expect(replayRuntime('approval-run', await store.read('approval-run')).skillApprovalTools).toEqual({ review: ['file_read'] });
+  // Fresh Run in the same Session must reapply the persisted activation's approval requirement.
+  if (outcome === 'approved') {
+   next.mockResolvedValueOnce({ kind: 'tools', calls: [{ id: 'read-again', name: 'file_read', input: {} }] })
+    .mockResolvedValueOnce({ kind: 'complete', text: 'done again' });
+   expect((await runOceanCoreLocal({ ...options, runId: 'restored-approval-run' })).snapshot.state).toBe('completed');
+   expect(approve).toHaveBeenCalledTimes(2);
+   expect(execute).toHaveBeenCalledTimes(2);
+  }
  });
 });

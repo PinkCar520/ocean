@@ -90,6 +90,7 @@ export function createCliRuntimeRecovery(
     },
     verifyToolJournal: async (
       sessionId: string, runId: string, history: readonly RuntimeEvent[],
+      repairMissing = true,
     ): Promise<boolean> => {
       const state = replayRuntime(runId, history);
       const prepared = history.filter((event): event is ToolCall => event.type === 'tool.prepared');
@@ -123,6 +124,9 @@ export function createCliRuntimeRecovery(
           if (!isDeepStrictEqual(value, recorded.result)) return false;
           continue;
         }
+        // A committed final response binds the exact transcript. Verification
+        // of that response must not append missing evidence after its tail.
+        if (!repairMissing) return false;
         // Only append at the tail of the durable transcript. Never invent a
         // tool effect; the journal plus settled Core event prove its identity.
         const next: ModelMessage[] = [

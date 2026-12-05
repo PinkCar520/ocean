@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 
 import { RunService } from './run.service';
+import { assertSelectedSkillActivationApproved } from './selected-run-skills';
 
 describe('RunService', () => {
   const runs = new Map<string, any>();
@@ -118,6 +119,7 @@ describe('RunService', () => {
     $queryRaw: jest.fn().mockResolvedValue([]),
     agentRun,
     runEvent,
+    skill: { findMany: jest.fn() },
     outboxEvent: {
       findFirst: jest.fn().mockResolvedValue(null),
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -128,6 +130,10 @@ describe('RunService', () => {
       }),
       findFirst: jest.fn(async ({ where }: any) => {
         for (const row of approvals.values()) {
+          if (where.id && row.id !== where.id) continue;
+          if (where.runId && row.runId !== where.runId) continue;
+          if (where.toolCallId && row.toolCallId !== where.toolCallId) continue;
+          if (where.decidedBy && row.decidedBy !== where.decidedBy) continue;
           if (where.userId && row.userId !== where.userId) continue;
           if (where.sessionId && row.sessionId !== where.sessionId) continue;
           if (where.toolName && row.toolName !== where.toolName) continue;
@@ -141,7 +147,7 @@ describe('RunService', () => {
         return null;
       }),
       create: jest.fn(async ({ data }: any) => {
-        const row = { id: `appr_${nextRun++}`, ...data };
+        const row = { id: `appr_${nextRun++}`, status: 'pending', ...data };
         approvals.set(row.id, row);
         return row;
       }),
@@ -161,6 +167,7 @@ describe('RunService', () => {
       }),
     },
     runStep: {
+      create: jest.fn(async ({ data }: any) => { const row = { startedAt: new Date(), ...data }; steps.set(row.id, row); return row; }),
       findUnique: jest.fn(async ({ where }: any) => {
         return steps.get(where.id) ?? null;
       }),
@@ -204,6 +211,38 @@ describe('RunService', () => {
     steps.clear();
     nextRun = 1;
     jest.clearAllMocks();
+  });
+
+  it('approves a frozen Skill selection before the first model delivery, never as a generic tool or session grant', async () => {
+    const row = { id: 'skill-id', slug: 'review', name: 'review', content: 'Review guidance',
+      manifest: { 'allowed-tools': ['Bash(git diff:*)'] } };
+    prisma.skill.findMany.mockResolvedValue([row]);
+    const permission = jest.spyOn((service as any).permissions, 'evaluateToolDecision').mockReturnValue({
+      action: 'ask', source: 'rule', reason: 'review', policyVersion: 'v1',
+    });
+    try {
+      const created = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'review',
+        metadata: { selectedSkillRefs: ['skill-id'], selectedSkillActivationApprovalId: 'forged' } });
+      expect(created.run.status).toBe('waiting_for_approval');
+      expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
+      const metadata = created.run.metadata as Record<string, unknown>;
+      const id = metadata.selectedSkillActivationApprovalId as string;
+      expect(id).not.toBe('forged');
+      expect(approvals.get(id)).toMatchObject({ toolName: 'skill.activate_selection', scope: 'once',
+        args: { skills: [{ skill: 'review', allowedTools: ['Bash(git diff:*)'] }] } });
+      await expect(assertSelectedSkillActivationApproved(prisma as never, metadata, created.run.id, 'user_1')).rejects.toThrow('not approved');
+      await expect(service.decideApproval(created.run.id, id, 'user_1', 'approved', 'session')).rejects.toThrow('Invalid Skill activation');
+      permission.mockReturnValue({ action: 'ask', source: 'rule', reason: 'review', policyVersion: 'v2' });
+      await expect(service.decideApproval(created.run.id, id, 'user_1', 'approved')).rejects.toThrow('policy changed');
+      expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
+      permission.mockReturnValue({ action: 'ask', source: 'rule', reason: 'review', policyVersion: 'v1' });
+      await service.decideApproval(created.run.id, id, 'user_1', 'approved');
+      await expect(assertSelectedSkillActivationApproved(prisma as never, metadata, created.run.id, 'user_1')).resolves.toBe(true);
+      expect(outbox.enqueueRunRequested).toHaveBeenCalledTimes(1);
+      expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
+      await service.decideApproval(created.run.id, id, 'user_1', 'approved');
+      expect(outbox.enqueueRunRequested).toHaveBeenCalledTimes(1);
+    } finally { permission.mockRestore(); }
   });
 
   it('separates branch context from cumulative measured model and summary usage', async () => {

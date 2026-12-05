@@ -1,8 +1,12 @@
 import { it, expect } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionStore } from './session-store.js';
+import { toAgentToolSet } from '../tools/index.js';
+import { normalizeToolOutput } from '@ocean/core';
+import { historyDigest } from '../llm/compaction.js';
+import type { ModelMessage } from 'ai';
 it('persists identity before execution and refuses unknown replay after recovery', async () => {
  const root = await mkdtemp(join(tmpdir(), 'journal-'));
  try {
@@ -65,4 +69,101 @@ it('refuses replay after a real SIGKILL following an fsynced filesystem side eff
   expect(replay).not.toHaveBeenCalled();
   expect(await readFile(join(root,'effect'),'utf8')).toBe('once');
  } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+
+it('persists large text results before normalization and only grants the owning session read access', async () => {
+ const root = await realpath(await mkdtemp(join(tmpdir(), 'journal-results-')));
+ try {
+  const workspace = join(root, 'workspace');
+  const storage = join(root, 'sessions');
+  await mkdir(workspace);
+  const store = new SessionStore(storage);
+  const session = await store.create(workspace);
+  const other = await store.create(workspace);
+  const output = { data: { stdout: 'result line\n'.repeat(100_000), stderr: '' } };
+  const result = await store.executeToolCall(session.id, workspace, 'call', 'bash', {}, async () => output, normalizeToolOutput);
+  expect(result.data.message).toContain('<persisted-output>');
+  const file = result.persistedOutput.filepath as string;
+  expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(output);
+  const replay = vi.fn();
+  const restarted = new SessionStore(storage);
+  expect(await restarted.executeToolCall(session.id, workspace, 'call', 'bash', {}, replay, normalizeToolOutput)).toEqual(result);
+  expect(replay).not.toHaveBeenCalled();
+  const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: session.id }, undefined, [], restarted);
+  const otherTools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: other.id }, undefined, [], restarted);
+  expect(await tools.file_read.additionalPermission?.({ path: file })).toBeUndefined();
+  expect(await tools.file_read.execute({ path: file, offset: 0, limit: 1 }, {})).toMatchObject({ data: { path: file, content: expect.any(String) } });
+  expect(await otherTools.file_read.execute({ path: file, offset: 0, limit: 1 }, {})).toMatchObject({ error: expect.any(String) });
+  expect(await tools.file_write.execute({ path: file, content: 'changed' }, {})).toMatchObject({ error: expect.any(String) });
+  expect(await tools.file_read.execute({ path: restarted.permissionPath(session.id) }, {})).toMatchObject({ error: expect.any(String) });
+  if (process.platform !== 'win32') {
+    const alias = join(workspace, 'alias.json');
+    await symlink(file, alias);
+    expect(await tools.file_read.execute({ path: alias }, {})).toMatchObject({ error: expect.any(String) });
+  }
+  await mkdir(join(workspace, '.ocean'));
+  const settings = join(workspace, '.ocean', 'settings.json');
+  await writeFile(settings, JSON.stringify({ deny: ['Read'] }));
+  expect(await tools.file_read.execute({ path: file }, {})).toMatchObject({ error: expect.any(String) });
+  await writeFile(settings, '{}');
+  await writeFile(file, 'corrupted');
+  expect(await tools.file_read.execute({ path: file }, {})).toMatchObject({ error: expect.any(String) });
+ } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('preserves small and structured tool results without changing the journal contract', async () => {
+ const root = await mkdtemp(join(tmpdir(), 'journal-result-small-'));
+ try {
+  const store = new SessionStore(root);
+  const session = await store.create(root);
+  const small = { data: { stdout: 'small' } };
+  expect(await store.executeToolCall(session.id, root, 'small', 'bash', {}, async () => small)).toEqual(small);
+  const structured = { data: { checkpointId: 'checkpoint', content: 'x'.repeat(60_000) } };
+  expect(await store.executeToolCall(session.id, root, 'structured', 'file_edit', {}, async () => structured)).toEqual(structured);
+ } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+it('projects only a validated session summary and binds its read exemption to the active session', async () => {
+ const root = await realpath(await mkdtemp(join(tmpdir(), 'session-memory-')));
+ try {
+  const workspace = join(root, 'workspace');
+  const storage = join(root, 'sessions');
+  await mkdir(workspace);
+  const store = new SessionStore(storage);
+  const session = await store.create(workspace);
+  const other = await store.create(workspace);
+  const messages: ModelMessage[] = [{ role: 'user', content: 'raw private conversation text' }];
+  await store.save(session.id, workspace, messages);
+  await store.saveCompaction(session.id, workspace, { covered: 1, digest: historyDigest(messages), summary: 'Accepted task summary' });
+  const restarted = new SessionStore(storage);
+  const file = restarted.sessionMemoryPath(session.id, workspace);
+  if (!file) throw new Error('Missing validated session memory');
+  expect(await readFile(file, 'utf8')).toContain('Accepted task summary');
+  expect(await readFile(file, 'utf8')).not.toContain('raw private conversation text');
+  const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: session.id }, undefined, [], restarted);
+  const otherTools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: other.id }, undefined, [], restarted);
+  expect(tools.file_read.description).toContain(file);
+  expect(await tools.file_read.additionalPermission?.({ path: file })).toBeUndefined();
+  expect(await tools.file_read.execute({ path: file }, {})).toMatchObject({ data: { content: expect.stringContaining('Accepted task summary') } });
+  expect(await otherTools.file_read.execute({ path: file }, {})).toMatchObject({ error: expect.any(String) });
+  expect(await tools.file_write.execute({ path: file, content: 'changed' }, {})).toMatchObject({ error: expect.any(String) });
+  expect(await tools.file_read.execute({ path: restarted.permissionPath(session.id) }, {})).toMatchObject({ error: expect.any(String) });
+  await mkdir(join(workspace, '.ocean'));
+  const settings = join(workspace, '.ocean', 'settings.json');
+  await writeFile(settings, JSON.stringify({ deny: ['Read'] }));
+  expect(await tools.file_read.execute({ path: file }, {})).toMatchObject({ error: expect.any(String) });
+  await writeFile(settings, '{}');
+  if (process.platform !== 'win32') {
+    const alias = join(workspace, 'alias.md');
+    await symlink(file, alias);
+    expect(await tools.file_read.execute({ path: alias }, {})).toMatchObject({ error: expect.any(String) });
+  }
+  await writeFile(file, 'tampered summary');
+  expect(restarted.sessionMemoryPath(session.id, workspace)).toBeUndefined();
+  expect(await tools.file_read.execute({ path: file }, {})).toMatchObject({ error: expect.any(String) });
+  await restarted.saveCompaction(session.id, workspace, { covered: 1, digest: 'invalid', summary: 'invalid summary' });
+  expect(restarted.sessionMemoryPath(session.id, workspace)).toBeUndefined();
+ } finally { await rm(root, { recursive: true, force: true }); }
 });

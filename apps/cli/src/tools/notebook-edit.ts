@@ -49,7 +49,7 @@ export function createNotebookEditTool(snapshots: NotebookSnapshots) {
         if (input.mode !== 'insert' && !input.cell_id) throw new Error('cell_id is required for replace and delete.');
         if (input.mode !== 'delete' && input.new_source === undefined) throw new Error('new_source is required for replace and insert.');
         if (input.mode === 'insert' && !input.cell_type) throw new Error('cell_type is required for insert.');
-        const security = new SecurityEngine(ctx.cwd);
+        const security = new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots, ctx.authorizeExternalEdit);
         const filePath = await security.resolveReadablePath(input.path);
         return await snapshots.withLock(filePath, async () => {
           ctx.signal?.throwIfAborted();

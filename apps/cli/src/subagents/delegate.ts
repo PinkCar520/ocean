@@ -7,16 +7,22 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import type { ModelMessage } from 'ai';
 import type { runChatLoop } from '../llm/chat.js';
-export interface SubagentDefinition { name: string; description: string; prompt: string; tools: string[]; maxSteps: number }
+import { agentMemoryScopeAllowed, isAgentMemoryScope, type AgentMemoryScope, type AgentDefinitionSource } from './agentMemory.js';
+export interface SubagentDefinition {
+  name: string; description: string; prompt: string; tools: string[]; maxSteps: number;
+  memory?: AgentMemoryScope;
+  source?: AgentDefinitionSource;
+}
 const READ_ONLY = new Set(['file_read', 'grep', 'glob']);
 
 export function loadSubagents(workspace: string, home = homedir()): SubagentDefinition[] {
   const definitions = new Map<string, SubagentDefinition>();
-  const paths = [
-    ...pluginContributions('agents', home),
-    ...[home, workspace].flatMap((root) => ['.claude/agents', '.ocean/agents'].map((relative) => join(root, relative))),
+  const paths: Array<{ dir: string; source: AgentDefinitionSource }> = [
+    ...pluginContributions('agents', home).map(dir => ({ dir, source: 'plugin' as const })),
+    ...([['user', home], ['project', workspace]] as const).flatMap(([source, root]) =>
+      ['.claude/agents', '.ocean/agents'].map(relative => ({ dir: join(root, relative), source }))),
   ];
-  for (const dir of paths) {
+  for (const { dir, source } of paths) {
     let entries;
     try { if (!lstatSync(dir).isDirectory() || lstatSync(dir).isSymbolicLink()) continue; entries = readdirSync(dir, { withFileTypes: true }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
@@ -30,7 +36,8 @@ export function loadSubagents(workspace: string, home = homedir()): SubagentDefi
       if (!/^[\w-]{1,64}$/.test(fields.name ?? '') || !fields.description) continue;
       const maxSteps = Number(fields.maxTurns ?? 8);
       if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || maxSteps > 16) continue;
-      definitions.set(fields.name, { name: fields.name, description: fields.description, prompt: match[2], tools: (fields.tools ?? 'file_read,grep,glob').split(/[, ]+/).filter(Boolean), maxSteps });
+      const memory = isAgentMemoryScope(fields.memory) && agentMemoryScopeAllowed(fields.memory, source) ? fields.memory : undefined;
+      definitions.set(fields.name, { name: fields.name, description: fields.description, prompt: match[2], tools: (fields.tools ?? 'file_read,grep,glob').split(/[, ]+/).filter(Boolean), maxSteps, source, ...(memory ? { memory } : {}) });
     }
   }
   return [...definitions.values()];
@@ -107,7 +114,17 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
             }, 5_000);
           }
           const tools = Object.fromEntries(Object.entries(parent.tools).filter(([name]) => READ_ONLY.has(name) && definition.tools.includes(name)));
-          const result = await parent.run([{ role: 'user', content: input.task }], {
+          // Opt-in memory follows the discovered definition and the parent's
+          // live file-read policy. A child remains read-only; memory never
+          // adds a file-write, shell, or nested delegation tool.
+          const memory = definition.memory && definition.source && tools.file_read?.readAgentMemory
+            ? await tools.file_read.readAgentMemory({ name: definition.name, scope: definition.memory, source: definition.source })
+            : undefined;
+          const childMessages: ModelMessage[] = [
+            ...(typeof memory === 'string' && memory ? [{ role: 'user' as const, content: memory }] : []),
+            { role: 'user', content: input.task },
+          ];
+          const result = await parent.run(childMessages, {
             model: parent.model, tools,
             systemPrompt: `${parent.systemPrompt}\nYou are a read-only subagent. Complete only the delegated task.\n${definition.prompt}`,
             maxSteps: definition.maxSteps,

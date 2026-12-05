@@ -227,6 +227,128 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     }));
   });
 
+  it('binds once-only Gateway approvals to the frozen Skill revision without borrowing session grants', async () => {
+    const { skillRevisionDigest } = require('@ocean/core');
+    const metadata = (content: string) => ({
+      sessionId: 'session_1',
+      selectedSkillGuidance: JSON.stringify([{ skill: 'review', content }]),
+      selectedSkillApprovalTools: ['approval.tool'],
+      selectedSkillBindings: [{ id: 'skill_1', source: 'registry', slug: 'review',
+        revision: skillRevisionDigest(['ocean-registry-skill-v1', 'skill_1', 'review', content, null, ['approval.tool']]),
+        requiresApproval: ['approval.tool'] }],
+    });
+    const versions: string[] = [];
+    for (const content of ['original', 'original', 'revised']) {
+      const { executor, toolExecute, tx, prisma } = createExecutor({
+        run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: metadata(content) },
+        sessionGrant: { id: 'old-grant' },
+      });
+      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockReturnValue({
+        action: 'ask', reason: 'fixture', policyVersion: 'host-v1', source: 'default',
+      } as any);
+      expect(await executor.execute(toolJob({ name: 'approval.tool' }))).toMatchObject({ status: 'succeeded' });
+      expect(toolExecute).not.toHaveBeenCalled();
+      expect(prisma.runApproval.findFirst).not.toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ scope: 'session' }),
+      }));
+      expect(tx.runApproval.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ scope: 'once', sessionId: null, policyVersion: expect.stringMatching(/^skill-v1:[a-f0-9]{64}$/) }),
+      }));
+      versions.push((tx.runApproval.create.mock.calls[0] as any)[0].data.policyVersion);
+    }
+    expect(versions[0]).toBe(versions[1]);
+    expect(versions[0]).not.toBe(versions[2]);
+    // A matching one-time approval resumes the exact call, but policy drift
+    // between approval and execution must not cause a tool side effect.
+    for (const drift of [false, true]) {
+      const { executor, toolExecute } = createExecutor({
+        run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: metadata('original') },
+        approval: { status: 'approved', policyVersion: versions[0] },
+      });
+      const decision = { action: 'ask', reason: 'fixture', policyVersion: 'host-v1', source: 'default' };
+      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockReturnValueOnce(decision as any)
+        .mockReturnValue({ ...decision, policyVersion: drift ? 'host-v2' : 'host-v1' } as any);
+      expect(await executor.execute(toolJob({ name: 'approval.tool' }))).toMatchObject({ status: drift ? 'failed' : 'succeeded' });
+      expect(toolExecute).toHaveBeenCalledTimes(drift ? 0 : 1);
+    }
+  });
+
+  it('automatically reuses an authorized Skill command rule on different inputs and refuses policy drift', async () => {
+    const { skillRevisionDigest } = require('@ocean/core');
+    const metadata = {
+      selectedSkillCommandPolicyVersion: 'host-v1',
+      selectedSkillGuidance: JSON.stringify([{ skill: 'review', content: 'guidance' }]),
+      selectedSkillApprovalTools: [],
+      selectedSkillBindings: [{ id: 'skill_1', source: 'registry', slug: 'review',
+        revision: skillRevisionDigest(['ocean-registry-skill-v1', 'skill_1', 'review', 'guidance', ['command.tool'], null]),
+        allowedTools: ['command.tool'] }],
+    };
+    for (const scenario of ['first', 'different-args', 'explicit-ask', 'mandatory', 'revoked', 'managed', 'undeclared']) {
+      const { executor, toolExecute, registry, tx, audit } = createExecutor({
+        run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata },
+      });
+      const name = scenario === 'undeclared' ? 'other.tool' : 'command.tool';
+      registry.register({ name, description: 'test command tool', requiresApproval: scenario === 'mandatory', execute: toolExecute });
+      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockImplementation((tool: unknown) => ({
+        action: tool === 'activate_skill' ? (scenario === 'revoked' ? 'deny' : 'allow') : 'ask',
+        reason: 'fixture', policyVersion: 'host-v1',
+        source: tool === 'activate_skill' || scenario === 'explicit-ask' ? 'rule' : 'default',
+        managedRulesOnly: scenario === 'managed',
+      } as any));
+      const approved = scenario === 'first' || scenario === 'different-args';
+      const blocked = scenario === 'revoked' || scenario === 'managed';
+      expect(await executor.execute(toolJob({ name, input: { text: scenario } }))).toMatchObject({ status: blocked ? 'failed' : 'succeeded' });
+      expect(toolExecute).toHaveBeenCalledTimes(approved ? 1 : 0);
+      expect(tx.runApproval.create).toHaveBeenCalledTimes(approved || blocked ? 0 : 1);
+      if (approved) expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+        authorization: expect.stringMatching(/^command:skill-v1:/),
+      }));
+    }
+  });
+
+  it('matches a parameterized command rule against validated input before automatic authorization', async () => {
+    const { skillRevisionDigest } = require('@ocean/core');
+    const rules = ['Bash(git diff:*)'];
+    const metadata = {
+      selectedSkillCommandPolicyVersion: 'host-v1',
+      selectedSkillGuidance: JSON.stringify([{ skill: 'review', content: 'guidance' }]),
+      selectedSkillApprovalTools: [],
+      selectedSkillBindings: [{ id: 'skill_1', source: 'registry', slug: 'review',
+        revision: skillRevisionDigest(['ocean-registry-skill-v1', 'skill_1', 'review', 'guidance', rules, null]),
+        allowedTools: rules }],
+    };
+    for (const command of ['git diff --stat', 'git status', 'git diff; echo unexpected']) {
+      const { executor, registry, toolExecute, tx } = createExecutor({
+        run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata },
+      });
+      registry.register({ name: 'bash', description: 'test shell', execute: toolExecute });
+      jest.spyOn((executor as any).permissions, 'evaluateToolDecision').mockImplementation((tool: unknown) => ({
+        action: tool === 'activate_skill' ? 'allow' : 'ask', source: tool === 'activate_skill' ? 'rule' : 'default',
+        reason: 'fixture', policyVersion: 'host-v1',
+      } as any));
+      expect(await executor.execute(toolJob({ name: 'bash', input: { command } }))).toMatchObject({ status: 'succeeded' });
+      expect(toolExecute).toHaveBeenCalledTimes(command === 'git diff --stat' ? 1 : 0);
+      expect(tx.runApproval.create).toHaveBeenCalledTimes(command === 'git diff --stat' ? 0 : 1);
+    }
+  });
+
+  it('does not reuse a session grant for an unversioned historical Skill selection', async () => {
+    const { executor, toolExecute, tx, prisma } = createExecutor({
+      run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: {
+        sessionId: 'session_1', selectedSkillApprovalTools: ['approval.tool'],
+      } },
+      sessionGrant: { id: 'old-grant' },
+    });
+    expect(await executor.execute(toolJob({ name: 'approval.tool' }))).toMatchObject({ status: 'succeeded' });
+    expect(toolExecute).not.toHaveBeenCalled();
+    expect(prisma.runApproval.findFirst).not.toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ scope: 'session' }),
+    }));
+    expect(tx.runApproval.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ sessionId: null, policyVersion: expect.stringMatching(/^skill-v1:/) }),
+    }));
+  });
+
   it('invalidates an approved call when the policy version changed and requests a new approval', async () => {
     const { executor, toolExecute, tx } = createExecutor({
       approval: { status: 'approved', policyVersion: 'old-policy' },

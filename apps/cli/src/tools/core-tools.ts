@@ -9,6 +9,8 @@ import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 import { glob as globFn } from 'glob';
 import { SecurityEngine } from '../utils/security.js';
+import { PermissionPolicy } from '../utils/permission-policy.js';
+import { wrapWithSandbox } from '../utils/sandbox/sandboxAdapter.js';
 import { readLargeTextRange } from '../utils/read-large-text.js';
 import { imageMediaType } from '../utils/image-formats.js';
 import { readNotebook } from '../utils/read-notebook.js';
@@ -41,7 +43,7 @@ export function createBashTool() {
       cwd: z.string().optional().describe('Working directory (defaults to context cwd)'),
     }),
     async execute(input: { command: string; cwd?: string; timeout_ms?: number }, ctx: ToolContext): Promise<ToolResult> {
-      const security = new SecurityEngine(ctx.cwd);
+      const security = new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots);
       let workDir: string;
       try {
         workDir = await security.resolveWorkspacePath(input.cwd || '.');
@@ -52,12 +54,16 @@ export function createBashTool() {
       if (!verdict.allowed) return { data: null, error: verdict.reason ?? 'Command blocked by security policy' };
 
       try {
-        const { stdout, stderr } = await execAsync(input.command, {
-          cwd: workDir,
-          timeout: input.timeout_ms ?? 120000, // 2 min timeout
-          maxBuffer: 1024 * 1024 * 5, // 5MB
-          signal: ctx.signal,
-        });
+        ctx.verifyCheckpointPolicy?.();
+        if (await new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots).resolveWorkspacePath(input.cwd || '.') !== workDir) throw new Error('Shell working directory changed.');
+        const sandbox = ctx.getSandboxPolicy?.(workDir) ?? new PermissionPolicy(ctx.cwd, undefined, {
+          settings: ctx.commandPermissionSettings, sources: ctx.permissionSources, additionalDirectories: ctx.commandAdditionalDirectories,
+          sessionId: ctx.getSessionId ?? ctx.sessionId, mode: ctx.getPermissionMode ?? ctx.permissionMode,
+        }).getSandboxPolicy(workDir);
+        const options = { cwd: workDir, timeout: input.timeout_ms ?? 120000, maxBuffer: 1024 * 1024 * 5, signal: ctx.signal };
+        const { stdout, stderr } = sandbox.enabled
+          ? await wrapWithSandbox(input.command, sandbox, options, ctx.verifyCheckpointPolicy)
+          : await execAsync(input.command, options);
         
         const output = stderr ? `${stdout}\n[stderr]\n${stderr}` : stdout;
         
@@ -125,7 +131,17 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots) {
       let filePath = input.path;
       try {
         throwIfAborted(ctx);
-        filePath = await new SecurityEngine(ctx.cwd).resolveReadablePath(input.path);
+        const security = new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots);
+        try { filePath = await security.resolveReadablePath(input.path); }
+        catch (error) {
+          const lexical = path.resolve(await fs.realpath(ctx.cwd), input.path);
+          const resolved = await security.resolvePathForPermissionCheck(input.path);
+          if (!ctx.authorizeExternalRead?.(lexical, resolved)) throw error;
+          security.assertReadablePath(lexical);
+          security.assertReadablePath(resolved);
+          filePath = resolved;
+        }
+        ctx.verifyCheckpointPolicy?.();
         const handle = await fs.open(filePath, 'r');
         let bytes: Buffer;
         try {
@@ -235,15 +251,14 @@ export function createFileWriteTool() {
     async execute(input: { path: string; content: string }, ctx: ToolContext): Promise<ToolResult> {
       let filePath: string;
       try {
-        filePath = await new SecurityEngine(ctx.cwd).resolveWorkspacePath(input.path);
+        filePath = await new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots, ctx.authorizeExternalEdit).resolveWorkspacePath(input.path);
       } catch (err) {
         return { data: null, error: (err as Error).message };
       }
 
       try {
-        // Ensure parent directory exists
-        const dir = path.dirname(filePath);
-        await fs.mkdir(dir, { recursive: true });
+        // The checkpoint writer creates parents after its authorization and journal checks.
+        ctx.verifyCheckpointPolicy?.();
         throwIfAborted(ctx);
         const checkpointId = await new Checkpoints(ctx).change([{ path: filePath, content: input.content }]);
         
@@ -295,7 +310,7 @@ export function createFileEditTool() {
       let filePath: string;
       try {
         throwIfAborted(ctx);
-        filePath = await new SecurityEngine(ctx.cwd).resolveReadablePath(input.path);
+        filePath = await new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots, ctx.authorizeExternalEdit).resolveReadablePath(input.path);
       } catch (err) {
         return { data: null, error: (err as Error).message };
       }
@@ -382,7 +397,7 @@ export function createFilePatchTool() {
       let filePath: string;
       try {
         throwIfAborted(ctx);
-        filePath = await new SecurityEngine(ctx.cwd).resolveReadablePath(input.path);
+        filePath = await new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots, ctx.authorizeExternalEdit).resolveReadablePath(input.path);
       } catch (error) {
         return { data: null, error: (error as Error).message };
       }
@@ -431,9 +446,20 @@ export function createFilePatchTool() {
   };
 }
 
+// External search uses a call-bound Read rule, not a working directory.
+// Until the reference glob walker is ported, conservatively limit its
+// pattern grammar so a pattern cannot initiate a traversal above the
+// approved search root (including through brace expansion).
+function assertExternalSearchPattern(pattern: string, context: ToolContext): void {
+  if (!context.authorizeExternalRead) return;
+  if (path.isAbsolute(pattern) || /^[a-z]:/i.test(pattern) || pattern.includes('..') || /[{}\\\\]/.test(pattern)) {
+    throw new Error('External search requires a relative glob without parent traversal, braces or backslashes.');
+  }
+}
+
 // ─── Grep Tool ────────────────────────────────────────────────
 
-export function createGrepTool() {
+export function createGrepTool(canRead?: (file: string) => boolean) {
   return {
     name: 'grep',
     description: 'Search file contents using regex patterns. Similar to grep -r.',
@@ -444,10 +470,14 @@ export function createGrepTool() {
       limit: z.number().optional().describe('Limit number of results'),
     }),
     async execute(input: { pattern: string; path?: string; glob?: string; limit?: number }, ctx: ToolContext): Promise<ToolResult> {
-      const security = new SecurityEngine(ctx.cwd);
+      const security = new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots, ctx.authorizeExternalRead);
       const limit = Math.min(Math.max(input.limit ?? 100, 1), 500);
       try {
-        const searchPath = await security.resolveWorkspacePath(input.path || '.');
+        const lexicalSearchPath = path.resolve(await fs.realpath(ctx.cwd), input.path ?? '.');
+        security.assertReadablePath(lexicalSearchPath);
+        const searchPath = await security.resolveReadablePath(input.path ?? '.');
+        if (canRead && (!canRead(lexicalSearchPath) || !canRead(searchPath))) throw new Error('Search path denied by active read policy.');
+        assertExternalSearchPattern(input.glob || '**/*', ctx);
         const stat = await fs.stat(searchPath);
         const files = stat.isFile()
           ? [searchPath]
@@ -461,7 +491,12 @@ export function createGrepTool() {
         for (const file of files) {
           throwIfAborted(ctx);
           if (matches.length >= limit) break;
-          const safeFile = await security.resolveReadablePath(file);
+          const lexicalFile = path.join(lexicalSearchPath, path.relative(searchPath, file));
+          if (canRead && (!canRead(lexicalFile) || !canRead(file))) continue;
+          try { security.assertReadablePath(lexicalFile); } catch { continue; }
+          const safeFile = await security.resolveReadablePath(lexicalFile).catch(() => undefined);
+          if (!safeFile) continue;
+          if (canRead && !canRead(safeFile)) continue;
           const info = await fs.stat(safeFile);
           if (info.size > 1_000_000) continue;
           const text = await fs.readFile(safeFile, 'utf-8').catch(() => '');
@@ -506,7 +541,7 @@ export function createGrepTool() {
 
 // ─── Glob Tool ────────────────────────────────────────────────
 
-export function createGlobTool() {
+export function createGlobTool(canRead?: (file: string) => boolean) {
   return {
     name: 'glob',
     description: 'Fast file pattern matching. Similar to glob "*.ts" or "**/*.tsx".',
@@ -516,8 +551,12 @@ export function createGlobTool() {
     }),
     async execute(input: { pattern: string; path?: string }, ctx: ToolContext): Promise<ToolResult> {
       try {
-        const security = new SecurityEngine(ctx.cwd);
-        const searchPath = await security.resolveWorkspacePath(input.path || '.');
+        const security = new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots, ctx.authorizeExternalRead);
+        const lexicalSearchPath = path.resolve(await fs.realpath(ctx.cwd), input.path ?? '.');
+        security.assertReadablePath(lexicalSearchPath);
+        const searchPath = await security.resolveReadablePath(input.path ?? '.');
+        if (canRead && (!canRead(lexicalSearchPath) || !canRead(searchPath))) throw new Error('Search path denied by active read policy.');
+        assertExternalSearchPattern(input.pattern, ctx);
         const matches = await globFn(input.pattern, {
           cwd: searchPath,
           nodir: true,
@@ -526,7 +565,12 @@ export function createGlobTool() {
         const safeMatches: string[] = [];
         for (const match of matches) {
           try {
-            await security.resolveReadablePath(path.join(searchPath, match));
+            const file = path.join(searchPath, match);
+            const lexicalFile = path.join(lexicalSearchPath, match);
+            if (canRead && (!canRead(lexicalFile) || !canRead(file))) continue;
+            security.assertReadablePath(lexicalFile);
+            const safeFile = await security.resolveReadablePath(lexicalFile);
+            if (canRead && !canRead(safeFile)) continue;
             safeMatches.push(match);
           } catch {
             // Ignore symlinks that resolve outside the workspace.

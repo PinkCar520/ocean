@@ -19,8 +19,10 @@ const digest = (input: unknown) => createHash('sha256').update(JSON.stringify(in
 export class AgentRuntime {
   constructor(private readonly store: RuntimeEventStore, private readonly host: RuntimeHost) {}
 
-  async create(runId: string, sessionId?: string): Promise<RuntimeSnapshot> {
-    await this.store.append(runId, 0, [{ type: 'run.created', runId, sessionId, schemaVersion: 1, at: stamp() }]);
+  async create(runId: string, sessionId?: string, modelTurnLimit?: number): Promise<RuntimeSnapshot> {
+    await this.store.append(runId, 0, [{ type: 'run.created', runId, sessionId, schemaVersion: 1, at: stamp(),
+      ...(modelTurnLimit === undefined ? {} : { modelTurnLimit }),
+    }]);
     return this.snapshot(runId);
   }
 
@@ -28,8 +30,10 @@ export class AgentRuntime {
     return replayRuntime(runId, await this.store.read(runId));
   }
 
-  async transition(runId: string, to: RuntimeState): Promise<RuntimeSnapshot> {
+  async transition(runId: string, to: RuntimeState, expectedRevision?: number): Promise<RuntimeSnapshot> {
     const current = await this.snapshot(runId);
+    if (expectedRevision !== undefined && current.revision !== expectedRevision)
+      throw new Error('Runtime revision conflict');
     await this.store.append(runId, current.revision, [
       { type: 'run.transitioned', runId, at: stamp(), from: current.state, to },
     ]);
@@ -47,18 +51,24 @@ export class AgentRuntime {
 
   async activateSkill(
     runId: string, skillId: string, source: 'plugin' | 'user' | 'project',
-    allowedTools?: readonly string[],
+    allowedTools?: readonly string[], skillRevision?: string, requiresApproval?: readonly string[], commandPolicyVersion?: string, commandAuthorizationSource?: 'interactive',
   ): Promise<RuntimeSnapshot> {
     const current = await this.snapshot(runId);
     await this.store.append(runId, current.revision, [{
       type: 'skill.activated', runId, at: stamp(), skillId, source,
       ...(allowedTools === undefined ? {} : { allowedTools: [...allowedTools] }),
+      ...(skillRevision === undefined ? {} : { skillRevision }),
+      ...(requiresApproval === undefined ? {} : { requiresApproval: [...requiresApproval] }),
+      ...(commandPolicyVersion === undefined ? {} : { commandPolicyVersion }),
+      ...(commandAuthorizationSource === undefined ? {} : { commandAuthorizationSource }),
     }]);
     return this.snapshot(runId);
   }
 
-  async verifyCompletion(runId: string, checks: readonly string[]): Promise<RuntimeSnapshot> {
+  async verifyCompletion(runId: string, checks: readonly string[], expectedRevision?: number): Promise<RuntimeSnapshot> {
     const current = await this.snapshot(runId);
+    if (expectedRevision !== undefined && current.revision !== expectedRevision)
+      throw new Error('Runtime revision conflict');
     if (current.state !== 'calling_model' && current.state !== 'persisting_results')
       throw new Error('Completion verification requires a finishing runtime state');
     await this.store.append(runId, current.revision, [{ type: 'run.completion_verified', runId, at: stamp(), checks }]);

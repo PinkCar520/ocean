@@ -5,6 +5,8 @@
 - [目标架构](./ARCHITECTURE.md)：系统边界、领域模型、依赖方向和完成标准。
 - [架构决策](./ADR.md)：需要确认并长期保留的关键决策。
 - [迁移计划](./MIGRATION_PLAN.md)：可独立验收和回滚的实施阶段。
+- [Ocean Agent Platform](./OCEAN_AGENT_PLATFORM.md)：现行研发主线，含 32 个模块和同模块统一验收。
+- [Core v2 研发与验收](./CORE_V2_DEVELOPMENT.md)：当前执行内核的源码入口、已合并基线、验收证据与剩余缺口。
 
 ## 建议评审顺序
 

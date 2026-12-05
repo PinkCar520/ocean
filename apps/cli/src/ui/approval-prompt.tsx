@@ -28,6 +28,16 @@ function summarizeArgs(args: Record<string, unknown>): string {
 
 export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
   const [selected, setSelected] = useState(0);
+  const options = pending.request.skillActivationApproval
+    ? [{ label: 'Activate and allow declared tools in this Run', decision: { kind: 'approved', scope: 'skill' } as ApprovalDecision },
+      { label: 'Activate without automatic permissions', decision: { kind: 'approved', scope: 'once' } as ApprovalDecision }, OPTIONS[2]]
+    : pending.request.skillApprovalContext
+    ? pending.request.commandGrantEligible
+      ? [OPTIONS[0], { label: 'Allow identical calls in this Skill run', decision: { kind: 'approved', scope: 'command' } as ApprovalDecision }, OPTIONS[2]]
+      : OPTIONS.filter(option => option.decision.scope !== 'session')
+    : pending.request.permissionSuggestions?.length
+      ? [OPTIONS[0], OPTIONS[1], OPTIONS[2], { label: 'Allow and apply the listed session permission updates', decision: { kind: 'approved', scope: 'permissionUpdates' } as ApprovalDecision }]
+      : OPTIONS;
 
   // Reset selection when the pending request changes.
   useEffect(() => {
@@ -36,15 +46,15 @@ export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
 
   useInput((input, key) => {
     if (key.upArrow) {
-      setSelected((s) => (s - 1 + OPTIONS.length) % OPTIONS.length);
+      setSelected((s) => (s - 1 + options.length) % options.length);
       return;
     }
     if (key.downArrow) {
-      setSelected((s) => (s + 1) % OPTIONS.length);
+      setSelected((s) => (s + 1) % options.length);
       return;
     }
     if (key.return) {
-      onDecide(pending.id, OPTIONS[selected].decision);
+      onDecide(pending.id, (options[selected] ?? options[0]).decision);
       return;
     }
     if (key.escape) {
@@ -53,8 +63,8 @@ export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
     }
     // Number keys 1/2/3 for quick selection.
     const num = parseInt(input, 10);
-    if (num >= 1 && num <= OPTIONS.length) {
-      onDecide(pending.id, OPTIONS[num - 1].decision);
+    if (num >= 1 && num <= options.length) {
+      onDecide(pending.id, options[num - 1].decision);
     }
   });
 
@@ -77,10 +87,19 @@ export function ApprovalPrompt({ pending, onDecide }: ApprovalPromptProps) {
         <Text dimColor>Arguments:</Text>
         <Text>{summarizeArgs(request.args)}</Text>
       </Box>
+      {!request.skillApprovalContext && !request.skillActivationApproval && !!request.permissionSuggestions?.length && <Box flexDirection="column">
+        <Text dimColor>Suggested session permission updates:</Text>
+        {request.permissionSuggestions.map((update, index) => <Text key={index}>{JSON.stringify(update)}</Text>)}
+      </Box>}
+      {request.skillActivationApproval && <Box flexDirection="column">
+        <Text dimColor>Requested Skill command rules:</Text>
+        {request.skillActivationApproval.allowedTools.map((rule, index) => <Text key={index}>{JSON.stringify(rule)}</Text>)}
+        <Text dimColor>Revision: {request.skillActivationApproval.revision}</Text>
+      </Box>}
       <Box marginTop={1}>
         <Text dimColor>{cliHints.approval}</Text>
       </Box>
-      {OPTIONS.map((option, index) => (
+      {options.map((option, index) => (
         <Box key={option.label} paddingLeft={1}>
           <Text color={index === selected ? cliColors.accent : undefined} dimColor={index !== selected} bold={index === selected}>
             {index === selected ? cliSymbols.selection : ' '} [{index + 1}] {option.label}

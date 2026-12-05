@@ -1,5 +1,7 @@
 import { PermissionPolicy } from '../utils/permission-policy.js';
 import chalk from 'chalk';
+import { skillApprovalPolicyVersion, skillPermissionContextDigest, type SkillActivationApproval } from '@ocean/core';
+import type { ApprovalDecision } from './types.js';
 
 type GatewayDecision = 'approved' | 'rejected' | 'expired' | 'cancelled';
 
@@ -27,8 +29,8 @@ export function createGatewayApprovalHandler(options: {
 }): (
   toolName: string,
   args: any,
-  context?: { signal?: AbortSignal },
-) => Promise<GatewayDecision> {
+  context?: { signal?: AbortSignal; skillApprovalContext?: string; toolCallId?: string; skillActivationApproval?: SkillActivationApproval },
+) => Promise<GatewayDecision | ApprovalDecision> {
   const base = options.gatewayUrl.replace(/\/$/, '');
   const authHeaders = {
     'content-type': 'application/json',
@@ -37,15 +39,21 @@ export function createGatewayApprovalHandler(options: {
   };
   const hintText = options.hint ?? '请在对话窗口（Web 审批面板）批准或拒绝';
 
-  return async (toolName: string, args: any, context?: { signal?: AbortSignal }) => {
+  return async (toolName: string, args: any, context?: { signal?: AbortSignal; skillApprovalContext?: string; toolCallId?: string; skillActivationApproval?: SkillActivationApproval }) => {
     const signal = context?.signal;
-    const currentVersion = () => options.policyVersion?.() ?? new PermissionPolicy(options.workspacePath ?? process.cwd()).evaluateDecision(toolName, args).policyVersion;
+    const currentVersion = () => {
+      const host = options.policyVersion?.() ?? new PermissionPolicy(options.workspacePath ?? process.cwd()).getPolicyVersion();
+      const scoped = context?.skillActivationApproval
+        ? skillPermissionContextDigest(context.toolCallId ?? 'activation', [context.skillActivationApproval, context.skillApprovalContext ?? null])
+        : context?.skillApprovalContext;
+      return scoped ? skillApprovalPolicyVersion(host, scoped, 'cli') : host;
+    };
     const policyVersion = currentVersion();
     const sessionId = typeof options.sessionId === 'function'
       ? options.sessionId()
       : options.sessionId;
     // A prior "allow for session" decision covers this exact call without a new prompt.
-    try {
+    if (!context?.skillApprovalContext && !context?.skillActivationApproval) try {
       const lookup = await fetch(`${base}/api/approvals/session-grant/lookup`, {
         method: 'POST',
         headers: authHeaders,
@@ -67,7 +75,7 @@ export function createGatewayApprovalHandler(options: {
         headers: authHeaders,
         body: JSON.stringify({
           toolName,
-          args: args ?? {},
+          args: context?.skillActivationApproval ? { ...args, skillActivationApproval: context.skillActivationApproval } : args ?? {},
           sessionId,
           policyVersion,
         }),
@@ -113,7 +121,7 @@ export function createGatewayApprovalHandler(options: {
         if (st.status === 'superseded' || currentVersion() !== policyVersion) return 'rejected';
         if (st.status === 'approved') {
           console.error(chalk.green(`✓ [审批] ${toolName} 已批准，继续执行。`));
-          return 'approved';
+          return context?.skillActivationApproval ? { kind: 'approved', scope: 'skill' } : 'approved';
         }
         if (st.status === 'rejected') {
           console.error(chalk.red(`✗ [审批] ${toolName} 已拒绝。`));

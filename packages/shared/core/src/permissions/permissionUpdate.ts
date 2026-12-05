@@ -1,0 +1,97 @@
+import * as path from 'node:path';
+import { applyPermissionSettingsUpdate, parsePermissionSettingsUpdate, type PermissionSettings, type PermissionSettingsUpdate } from '../permission-policy.js';
+import { hasSuspiciousWindowsPathPattern } from './filesystem.js';
+
+/** Reference PermissionUpdate session destination. Persistent settings continue
+ * through the existing source-local permission-policy reducer.
+ */
+export type SessionPermissionUpdate =
+  | (Omit<Extract<PermissionSettingsUpdate, { type: 'setMode' }>, 'destination'> & { destination: 'session' })
+  | (Omit<Extract<PermissionSettingsUpdate, { behavior: unknown }>, 'destination'> & { destination: 'session' })
+  | { type: 'addDirectories' | 'removeDirectories'; directories: readonly string[]; destination: 'session' };
+
+export interface SessionPermissionContext {
+  settings: PermissionSettings;
+  additionalWorkingDirectories: ReadonlyMap<string, { path: string; source: 'session' }>;
+}
+
+export function parseSessionPermissionUpdate(value: unknown): SessionPermissionUpdate {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid session permission update.');
+  const update = value as Record<string, unknown>;
+  if (update.destination !== 'session') throw new Error('Expected session permission destination.');
+  if (update.type === 'addDirectories' || update.type === 'removeDirectories') {
+    if (!Array.isArray(update.directories) || update.directories.length > 128 ||
+        update.directories.some(directory => typeof directory !== 'string' || !path.isAbsolute(directory) ||
+          directory.includes('\0') || hasSuspiciousWindowsPathPattern(directory) ||
+          path.resolve(directory) === path.parse(path.resolve(directory)).root)) {
+      throw new Error('Invalid session working directory.');
+    }
+    return {
+      type: update.type,
+      destination: 'session',
+      directories: [...new Set((update.directories as string[]).map(directory => path.resolve(directory)))],
+    };
+  }
+  // Use the shared rule parser and serialization; no separate rule grammar.
+  const parsed = parsePermissionSettingsUpdate({ ...update, destination: 'localSettings' });
+  return { ...parsed, destination: 'session' };
+}
+
+/** A pure reference-style reducer. The Host must obtain consent and resolve
+ * directory identities before calling it; a returned state is not an OS grant.
+ */
+export function applyPermissionUpdate(
+  context: SessionPermissionContext,
+  update: SessionPermissionUpdate,
+): SessionPermissionContext {
+  switch (update.type) {
+    case 'addDirectories':
+    case 'removeDirectories': {
+      const directories = new Map(context.additionalWorkingDirectories);
+      for (const directory of update.directories) {
+        if (update.type === 'addDirectories') directories.set(directory, { path: directory, source: 'session' });
+        else directories.delete(directory);
+      }
+      return { ...context, additionalWorkingDirectories: directories };
+    }
+    case 'setMode':
+    case 'addRules':
+    case 'replaceRules':
+    case 'removeRules':
+      return { ...context, settings: applyPermissionSettingsUpdate(context.settings, { ...update, destination: 'localSettings' }) };
+  }
+}
+
+export function applyPermissionUpdates(
+  context: SessionPermissionContext,
+  updates: readonly SessionPermissionUpdate[],
+): SessionPermissionContext {
+  return updates.reduce(applyPermissionUpdate, context);
+}
+
+
+/** Reference helpers from PermissionUpdate.ts; operate on wire updates,
+ * before the Host normalizes rule contents into its settings grammar. */
+export function extractRules<T>(updates: readonly { type: string; rules?: readonly T[] }[] | undefined): T[] {
+  if (!updates) return []
+  return updates.flatMap(update => {
+    switch (update.type) {
+      case 'addRules':
+        return update.rules ?? []
+      default:
+        return []
+    }
+  })
+}
+
+export function hasRules(updates: readonly { type: string; rules?: readonly unknown[] }[] | undefined): boolean {
+  return extractRules(updates).length > 0
+}
+
+export function supportsPersistence(destination: string): destination is import('../permission-policy.js').PermissionSettingsDestination {
+  return (
+    destination === 'localSettings' ||
+    destination === 'userSettings' ||
+    destination === 'projectSettings'
+  )
+}

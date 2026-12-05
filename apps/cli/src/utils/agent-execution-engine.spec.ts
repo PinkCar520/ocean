@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AgentExecutionEngine, MemoryRuntimeEventStore, nextDurableToolCall, planDurableModelDecision, type AgentExecutionPorts } from '@ocean/core';
+import { AgentExecutionEngine, MemoryRuntimeEventStore, nextDurableToolCall, planDurableModelDecision, parseSkillCommandRules, skillCommandRulesMatch, type AgentExecutionPorts } from '@ocean/core';
 
 type Message = { role: string; content: string };
 function fixture(decisions: Array<{ kind: 'complete'; text: string } | { kind: 'tools'; calls: Array<{ id: string; name: string; input: unknown }> }>) {
@@ -33,6 +33,18 @@ function fixture(decisions: Array<{ kind: 'complete'; text: string } | { kind: '
 }
 
 describe('portable Agent execution engine', () => {
+ it('preserves parameterized Skill rules and rejects compound shell bypass', () => {
+  const rules = parseSkillCommandRules('Bash(git diff:*) Read(src/**), mcp__docs__search');
+  expect(rules).toEqual(['Bash(git diff:*)', 'Read(src/**)', 'mcp__docs__search']);
+  expect(skillCommandRulesMatch('bash', [rules], { command: 'git diff --stat' })).toBe(true);
+  expect(skillCommandRulesMatch('bash', [rules], { command: 'git diff; echo unexpected' })).toBe(false);
+  expect(skillCommandRulesMatch('bash', [rules], { command: 'git diff $(echo unexpected)' })).toBe(false);
+  expect(skillCommandRulesMatch('bash', [rules], { command: 'git status' })).toBe(false);
+  expect(skillCommandRulesMatch('mcp__docs__search', [rules], {}, undefined, 'docs')).toBe(true);
+  expect(skillCommandRulesMatch('mcp__other__search', [rules], {}, undefined, 'other')).toBe(false);
+  expect(() => parseSkillCommandRules('Bash(git diff:*')).toThrow('Invalid Skill tool policy');
+  expect(() => parseSkillCommandRules(['*'])).toThrow('Invalid Skill tool policy');
+ });
  it('executes model/tool/model steps through one event-sourced runtime', async () => {
   const { engine, events, transcript, calls } = fixture([
    { kind: 'tools', calls: [{ id: 'call-1', name: 'shell', input: { cmd: 'pwd' } }] },
@@ -383,6 +395,133 @@ describe('Skill scopes constrain shared ToolRuntime authorization', () => {
   expect(calls()).toBe(0);
   expect((await events.snapshot('restored-skill')).skillToolConstraints['read-only'])
    .toEqual(['file_read']);
+ });
+ it('passes a distinct revision-scoped authorization context to the approval Host', async () => {
+  const contexts: string[] = [];
+  for (const revision of ['a'.repeat(64), 'b'.repeat(64)]) {
+   const { engine } = fixture([
+    { kind: 'tools', calls: [{ id: 'approved', name: 'shell', input: {} }] },
+    { kind: 'complete', text: 'done' },
+   ]);
+   const ports = (engine as any).ports as AgentExecutionPorts<Message>;
+   ports.restoreSkills = async () => [{ id: 'review', source: 'project', revision, requiresApproval: ['shell'] }];
+   ports.authorization = { evaluate: async () => 'allow', approve: async context => {
+    contexts.push(context.skillApprovalContext ?? '');
+    return true;
+   } };
+   await engine.run('session', 'scoped');
+  }
+  expect(contexts).toHaveLength(2);
+  expect(contexts[0]).toMatch(/^[a-f0-9]{64}$/);
+  expect(contexts[0]).not.toBe(contexts[1]);
+ });
+ it('reuses a confirmed command grant only for identical inputs in the same execution', async () => {
+  const approvals: unknown[] = [];
+  const { engine, calls } = fixture([
+   { kind: 'tools', calls: [{ id: 'one', name: 'shell', input: { path: 'a' } }] },
+   { kind: 'tools', calls: [{ id: 'two', name: 'shell', input: { path: 'a' } }] },
+   { kind: 'tools', calls: [{ id: 'three', name: 'shell', input: { path: 'b' } }] },
+   { kind: 'complete', text: 'done' },
+  ]);
+  const ports = (engine as any).ports as AgentExecutionPorts<Message>;
+  ports.restoreSkills = async () => [{ id: 'review', source: 'project', revision: 'a'.repeat(64), allowedTools: ['shell'] }];
+  ports.authorization = {
+   evaluate: async () => 'ask', policyVersion: async () => 'v1',
+   canReuseCommandGrant: async () => true,
+   approve: async context => {
+    expect(context.commandGrantEligible).toBe(true);
+    approvals.push(context.input);
+    return { kind: 'command_allow' };
+   },
+  };
+  await engine.run('session', 'command-scope');
+  expect(calls()).toBe(3);
+  expect(approvals).toEqual([{ path: 'a' }, { path: 'b' }]);
+ });
+ it('binds live Skill activation to command rules and reuses them on different arguments', async () => {
+  const { engine, events, calls } = fixture([
+   { kind: 'tools', calls: [{ id: 'skill', name: 'activate_skill', input: { skill_name: 'review' } }] },
+   { kind: 'tools', calls: [{ id: 'a', name: 'shell', input: { path: 'a' } }] },
+   { kind: 'tools', calls: [{ id: 'b', name: 'shell', input: { path: 'b' } }] },
+   { kind: 'complete', text: 'done' },
+  ]);
+  const ports = (engine as any).ports as AgentExecutionPorts<Message>;
+  ports.resolveTool = name => ({ name, host: 'local', validate: x => x });
+  ports.activatedSkill = name => name === 'activate_skill'
+   ? { id: 'review', source: 'project', revision: 'a'.repeat(64), allowedTools: ['shell'] } : undefined;
+  ports.authorization = {
+   evaluate: async context => context.toolName === 'activate_skill' ? 'allow' : 'ask',
+   policyVersion: async () => 'v1',
+   skillCommandPolicyVersion: async id => id === 'review' ? 'v1' : undefined,
+   canReuseCommandGrant: async () => true,
+   approve: async () => { throw new Error('unexpected approval'); },
+  };
+  await engine.run('session', 'auto-command');
+  expect(calls()).toBe(3);
+  expect((await events.snapshot('auto-command')).skillCommandPolicyVersions?.review).toBe('v1');
+ });
+ it('binds an interactive activation to its exact revision before granting command rules', async () => {
+  for (const changed of [false, true]) {
+   const { engine, events, calls } = fixture([
+    { kind: 'tools', calls: [{ id: 'skill', name: 'activate_skill', input: { skill_name: 'review' } }] },
+    { kind: 'tools', calls: [{ id: 'first', name: 'shell', input: { path: 'a' } }] },
+    { kind: 'tools', calls: [{ id: 'second', name: 'shell', input: { path: 'b' } }] },
+    { kind: 'complete', text: 'done' },
+   ]);
+   const ports = (engine as any).ports as AgentExecutionPorts<Message>;
+   const target = { skillId: 'review', revision: 'a'.repeat(64), allowedTools: ['shell'], policyVersion: 'v1' };
+   ports.resolveTool = name => ({ name, host: 'local', validate: x => x });
+   ports.activatedSkill = name => name === 'activate_skill' ? {
+    id: 'review', source: 'project', revision: changed ? 'b'.repeat(64) : target.revision, allowedTools: ['shell'],
+   } : undefined;
+   ports.authorization = {
+    evaluate: async () => 'ask', policyVersion: async () => 'v1',
+    skillInteractivePolicyVersion: async () => 'v1',
+    describeSkillActivation: async () => target,
+    canReuseCommandGrant: async () => true,
+    approve: async context => {
+     expect(context.skillActivationApproval).toEqual(target);
+     return { kind: 'skill_activation_allow' };
+    },
+   };
+   if (changed) {
+    await expect(engine.run('session', 'interactive-command')).rejects.toThrow('Skill activation changed after approval');
+    expect(calls()).toBe(1);
+    expect((await events.snapshot('interactive-command')).activeSkills).toEqual([]);
+   } else {
+    await engine.run('session', 'interactive-command');
+    expect(calls()).toBe(3);
+    expect((await events.snapshot('interactive-command')).skillInteractiveCommandApprovals?.review).toBe(true);
+   }
+  }
+ });
+ it('revokes a live Skill command grant if the activated content changes between model and tool execution', async () => {
+  const { engine, events, calls } = fixture([
+   { kind: 'tools', calls: [{ id: 'skill', name: 'activate_skill', input: { skill_name: 'review' } }] },
+   { kind: 'tools', calls: [{ id: 'write', name: 'shell', input: { path: 'a' } }] },
+   { kind: 'complete', text: 'done' },
+  ]);
+  const ports = (engine as any).ports as AgentExecutionPorts<Message>;
+  const binding = { id: 'review', source: 'project' as const, revision: 'a'.repeat(64), allowedTools: ['shell'] };
+  let current = binding.revision;
+  const next = ports.model.next.bind(ports.model);
+  ports.model.next = async (...args) => {
+   const decision = await next(...args);
+   if (decision.kind === 'tools' && decision.calls[0]?.id === 'write') current = 'b'.repeat(64);
+   return decision;
+  };
+  ports.resolveTool = name => ({ name, host: 'local', validate: x => x });
+  ports.activatedSkill = name => name === 'activate_skill' ? binding : undefined;
+  ports.authorization = {
+   evaluate: async context => context.toolName === 'activate_skill' ? 'allow' : 'ask',
+   policyVersion: async () => 'v1',
+   skillCommandPolicyVersion: async () => 'v1',
+   verifySkillBinding: async saved => saved.revision === current,
+   canReuseCommandGrant: async () => true,
+  };
+  await expect(engine.run('session', 'drift-command')).rejects.toThrow('Skill command binding changed');
+  expect(calls()).toBe(1);
+  expect((await events.read('drift-command')).some(event => event.type === 'tool.prepared' && event.invocation.id === 'write')).toBe(false);
  });
  it('never elevates host permission even when an activated skill lists a tool', async () => {
   const { engine, calls } = fixture([

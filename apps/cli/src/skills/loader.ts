@@ -1,11 +1,12 @@
 import { homedir } from 'node:os';
 import * as yaml from 'js-yaml';
 import { z } from 'zod';
-import { resolveSkills, type SkillDescriptor } from '@ocean/core';
+import { resolveSkills, parseSkillCommandRules, type SkillDescriptor } from '@ocean/core';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pluginContributions } from '../plugins/registry.js';
 import type { SkillManifest, LoadedSkill } from '../types.js';
+import { discoverBundledSkills } from './bundled/index.js';
 
 const skillSchema = z.object({
   name: z.string().trim().min(1),
@@ -41,7 +42,7 @@ function parseFrontmatter(content: string): { manifest: SkillManifest | null; bo
       manifest: {
         name: parsed.data.name,
         description: parsed.data.description,
-        'allowed-tools': normalizeTools(parsed.data['allowed-tools']),
+        'allowed-tools': parseSkillCommandRules(parsed.data['allowed-tools']),
         'requires-approval': normalizeTools(parsed.data['requires-approval']),
         compatibility: parsed.data.compatibility,
         locales: parsed.data.locales,
@@ -85,7 +86,10 @@ function loadSkill(skillPath: string): LoadedSkill | null {
       const info = fs.lstatSync(skillMd);
       if (!info.isFile() || info.isSymbolicLink() || info.size > 256 * 1024 || fs.realpathSync(skillPath) !== canonicalPath) throw new Error('Unsafe skill path');
       const loaded = parseFrontmatter(fs.readFileSync(skillMd, 'utf8'));
-      if (loaded.manifest?.name !== manifest.name) throw new Error('Skill metadata changed; reload catalog');
+      // Body-only edits remain lazy. A changed policy cannot be paired with
+      // stale discovery metadata: rediscover before activating that version.
+      if (!loaded.manifest || JSON.stringify(loaded.manifest) !== JSON.stringify(manifest))
+        throw new Error('Skill metadata changed; reload catalog');
       return loaded.body;
     },
     sourcePath: skillPath,
@@ -161,6 +165,7 @@ export function getSkillByName(skills: LoadedSkill[], name: string): LoadedSkill
  */
 export function discoverSkills(workspace: string, home = homedir()): LoadedSkill[] {
   const entries: Array<{ descriptor: SkillDescriptor; skill: LoadedSkill; rank: number }> = [];
+  for (const skill of discoverBundledSkills()) entries.push({ descriptor: { id: skill.sourcePath, name: skill.manifest.name, source: 'plugin' }, skill, rank: -1 });
   const addDirectory = (directory: string, source: SkillDescriptor['source'], rank: number) => {
     for (const skill of loadSkillsFromDir(directory)) {
       const id = fs.realpathSync(skill.sourcePath);

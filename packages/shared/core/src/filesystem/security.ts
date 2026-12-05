@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
+import { hasSuspiciousWindowsPathPattern } from '../permissions/filesystem.js';
 
 export type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'DANGEROUS';
 
@@ -17,7 +18,8 @@ export interface SecurityAuditResult {
 export class SecurityEngine {
   private workspaceRoot: string;
 
-  constructor(workspaceRoot: string = process.cwd()) {
+  constructor(workspaceRoot: string = process.cwd(), private readonly additionalWorkingDirectories: readonly string[] = [],
+    private readonly authorizeExactExternalTarget?: (lexical: string, resolved: string) => boolean) {
     this.workspaceRoot = path.resolve(workspaceRoot);
   }
 
@@ -39,26 +41,54 @@ export class SecurityEngine {
   /** Resolve an existing path or a new file path while enforcing the real workspace boundary. */
   public async resolveWorkspacePath(targetPath: string): Promise<string> {
     if (!targetPath.trim()) throw new Error('Path must not be empty');
-    const root = await fs.realpath(this.workspaceRoot);
-    const lexical = path.resolve(root, targetPath);
-    const relative = path.relative(root, lexical);
-    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    const workspace = await fs.realpath(this.workspaceRoot);
+    const lexical = path.resolve(workspace, targetPath);
+    const inside = (root: string, candidate: string) => {
+      const relative = path.relative(root, candidate);
+      return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+    };
+    // Additional roots are already canonical, explicitly authorized by the
+    // Host. A root replaced by a symlink must not inherit its old grant.
+    const roots = [workspace];
+    for (const candidate of this.additionalWorkingDirectories) {
+      if (!path.isAbsolute(candidate) || candidate === path.parse(candidate).root) continue;
+      try {
+        if (await fs.realpath(candidate) === candidate && (await fs.lstat(candidate)).isDirectory()) roots.push(candidate);
+      } catch { /* Missing or inaccessible roots grant nothing. */ }
+    }
+    const root = roots.find(candidate => inside(candidate, lexical));
+    if (!root && !this.authorizeExactExternalTarget) throw new Error(`Access denied: path is outside workspace (${targetPath})`);
+
+    const resolved = await this.resolvePathForPermissionCheck(lexical);
+    if (!root) {
+      if (lexical === resolved && this.authorizeExactExternalTarget?.(lexical, resolved)) return resolved;
       throw new Error(`Access denied: path is outside workspace (${targetPath})`);
     }
+    if (!inside(root, resolved)) throw new Error(`Access denied: path resolves outside workspace (${targetPath})`);
+    return resolved;
+  }
 
+  /** Metadata-only path evidence; this is not permission to open or mutate it.
+   * Never probe UNC or ambiguous Windows paths while preparing an approval.
+   */
+  public async resolvePathForPermissionCheck(targetPath: string): Promise<string> {
+    if (!targetPath.trim() || targetPath.includes('\0') || hasSuspiciousWindowsPathPattern(targetPath) ||
+        targetPath.startsWith('//') || targetPath.startsWith('\\\\')) throw new Error('Unsafe filesystem path.');
+    const lexical = path.resolve(await fs.realpath(this.workspaceRoot), targetPath);
     let ancestor = lexical;
     const suffix: string[] = [];
     while (true) {
       try {
         const realAncestor = await fs.realpath(ancestor);
-        const resolved = path.resolve(realAncestor, ...suffix.reverse());
-        const realRelative = path.relative(root, resolved);
-        if (realRelative === '..' || realRelative.startsWith(`..${path.sep}`) || path.isAbsolute(realRelative)) {
-          throw new Error(`Access denied: path resolves outside workspace (${targetPath})`);
-        }
-        return resolved;
+        return path.resolve(realAncestor, ...suffix.reverse());
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        // A dangling symlink is not proof of a new file at the lexical path.
+        try {
+          if ((await fs.lstat(ancestor)).isSymbolicLink()) throw new Error('Cannot resolve dangling symlink.');
+        } catch (failure) {
+          if ((failure as NodeJS.ErrnoException).code !== 'ENOENT') throw failure;
+        }
         const parent = path.dirname(ancestor);
         if (parent === ancestor) throw error;
         suffix.push(path.basename(ancestor));
@@ -70,17 +100,21 @@ export class SecurityEngine {
   /** Keep common credential files out of model-visible file and search results. */
   public async resolveReadablePath(targetPath: string): Promise<string> {
     const resolved = await this.resolveWorkspacePath(targetPath);
-    const relative = path.relative(await fs.realpath(this.workspaceRoot), resolved);
-    const segments = relative.split(path.sep).map((part) => part.toLowerCase());
+    this.assertReadablePath(resolved);
+    return resolved;
+  }
+
+  /** Check credential exposure without reading file contents. */
+  public assertReadablePath(resolved: string): void {
+    const segments = resolved.split(path.sep).map((part) => part.toLowerCase());
     const base = segments.at(-1) ?? '';
     const sensitiveDirectory = segments.some((part) => ['.ssh', '.aws', '.azure', '.gnupg'].includes(part));
     const envSecret = /^\.env(?:\..+)?$/.test(base) && !/^\.env\.(?:example|sample|template)$/.test(base);
     const keyMaterial = /^(?:id_rsa|id_ed25519|id_ecdsa|credentials\.json|secrets?\.json|service-account.*\.json)$/.test(base)
       || /\.(?:pem|p12|pfx|key)$/.test(base);
     if (sensitiveDirectory || envSecret || keyMaterial) {
-      throw new Error(`Access denied: credential-like file is not exposed to the model (${targetPath})`);
+      throw new Error(`Access denied: credential-like file is not exposed to the model (${resolved})`);
     }
-    return resolved;
   }
 
   /**
