@@ -442,6 +442,17 @@ export function createFilePatchTool() {
   };
 }
 
+// External search uses a call-bound Read rule, not a working directory.
+// Until the reference glob walker is ported, conservatively limit its
+// pattern grammar so a pattern cannot initiate a traversal above the
+// approved search root (including through brace expansion).
+function assertExternalSearchPattern(pattern: string, context: ToolContext): void {
+  if (!context.authorizeExternalRead) return;
+  if (path.isAbsolute(pattern) || /^[a-z]:/i.test(pattern) || pattern.includes('..') || /[{}\\\\]/.test(pattern)) {
+    throw new Error('External search requires a relative glob without parent traversal, braces or backslashes.');
+  }
+}
+
 // ─── Grep Tool ────────────────────────────────────────────────
 
 export function createGrepTool(canRead?: (file: string) => boolean) {
@@ -455,12 +466,14 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
       limit: z.number().optional().describe('Limit number of results'),
     }),
     async execute(input: { pattern: string; path?: string; glob?: string; limit?: number }, ctx: ToolContext): Promise<ToolResult> {
-      const security = new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots);
+      const security = new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots, ctx.authorizeExternalRead);
       const limit = Math.min(Math.max(input.limit ?? 100, 1), 500);
       try {
-        const lexicalSearchPath = path.resolve(ctx.cwd, input.path || '.');
-        const searchPath = await security.resolveWorkspacePath(input.path || '.');
+        const lexicalSearchPath = path.resolve(await fs.realpath(ctx.cwd), input.path ?? '.');
+        security.assertReadablePath(lexicalSearchPath);
+        const searchPath = await security.resolveReadablePath(input.path ?? '.');
         if (canRead && (!canRead(lexicalSearchPath) || !canRead(searchPath))) throw new Error('Search path denied by active read policy.');
+        assertExternalSearchPattern(input.glob || '**/*', ctx);
         const stat = await fs.stat(searchPath);
         const files = stat.isFile()
           ? [searchPath]
@@ -476,7 +489,8 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
           if (matches.length >= limit) break;
           const lexicalFile = path.join(lexicalSearchPath, path.relative(searchPath, file));
           if (canRead && (!canRead(lexicalFile) || !canRead(file))) continue;
-          const safeFile = await security.resolveReadablePath(file).catch(() => undefined);
+          try { security.assertReadablePath(lexicalFile); } catch { continue; }
+          const safeFile = await security.resolveReadablePath(lexicalFile).catch(() => undefined);
           if (!safeFile) continue;
           if (canRead && !canRead(safeFile)) continue;
           const info = await fs.stat(safeFile);
@@ -533,10 +547,12 @@ export function createGlobTool(canRead?: (file: string) => boolean) {
     }),
     async execute(input: { pattern: string; path?: string }, ctx: ToolContext): Promise<ToolResult> {
       try {
-        const security = new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots);
-        const lexicalSearchPath = path.resolve(ctx.cwd, input.path || '.');
-        const searchPath = await security.resolveWorkspacePath(input.path || '.');
+        const security = new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots, ctx.authorizeExternalRead);
+        const lexicalSearchPath = path.resolve(await fs.realpath(ctx.cwd), input.path ?? '.');
+        security.assertReadablePath(lexicalSearchPath);
+        const searchPath = await security.resolveReadablePath(input.path ?? '.');
         if (canRead && (!canRead(lexicalSearchPath) || !canRead(searchPath))) throw new Error('Search path denied by active read policy.');
+        assertExternalSearchPattern(input.pattern, ctx);
         const matches = await globFn(input.pattern, {
           cwd: searchPath,
           nodir: true,
@@ -548,7 +564,8 @@ export function createGlobTool(canRead?: (file: string) => boolean) {
             const file = path.join(searchPath, match);
             const lexicalFile = path.join(lexicalSearchPath, match);
             if (canRead && (!canRead(lexicalFile) || !canRead(file))) continue;
-            const safeFile = await security.resolveReadablePath(file);
+            security.assertReadablePath(lexicalFile);
+            const safeFile = await security.resolveReadablePath(lexicalFile);
             if (canRead && !canRead(safeFile)) continue;
             safeMatches.push(match);
           } catch {

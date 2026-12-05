@@ -275,6 +275,48 @@ describe('CLI file_read tool', () => {
       .resolves.toMatchObject({ error: 'Search path denied by active read policy.' });
   });
 
+  it('uses shared Read decisions for external Grep and Glob without granting a working root', async () => {
+    const workspace = await realpath(await createWorkspace());
+    const outside = path.join(path.dirname(workspace), 'outside');
+    const sibling = path.join(path.dirname(workspace), 'sibling');
+    await mkdir(outside);
+    await mkdir(sibling);
+    await writeFile(path.join(outside, 'public.txt'), 'needle public');
+    await writeFile(path.join(outside, 'private.txt'), 'needle private');
+    await writeFile(path.join(outside, 'approval.txt'), 'needle approval');
+    await writeFile(path.join(sibling, 'hidden.txt'), 'needle sibling');
+    if (process.platform !== 'win32') await symlink(path.join(sibling, 'hidden.txt'), path.join(outside, 'alias.txt'));
+    const sessionId = 'external-search';
+    const policy = new PermissionPolicy(workspace, undefined, { sessionId });
+    const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId });
+    const other = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'external-search-other' });
+    const input = { path: outside, pattern: '**/*.txt' };
+    const suggested = createReadRuleSuggestion(outside);
+    if (suggested?.type !== 'addRules') throw new Error('Expected rooted suggestion');
+    const scoped = (name: string) => ({ toolName: 'Read', ruleContent: suggested.rules[0].ruleContent.replace(/\/\*\*$/, '/' + name) });
+    try {
+      expect(await tools.glob.additionalPermission?.(input)).toBe('ask');
+      await expect(tools.glob.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
+      policy.applySessionUpdates([suggested,
+        { type: 'addRules', rules: [scoped('private.txt')], behavior: 'deny', destination: 'session' },
+        { type: 'addRules', rules: [scoped('approval.txt')], behavior: 'ask', destination: 'session' },
+      ]);
+      expect(policy.getAdditionalWorkingDirectories().size).toBe(0);
+      expect(await tools.glob.additionalPermission?.(input)).toBeUndefined();
+      expect(await tools.grep.additionalPermission?.({ path: outside, pattern: 'needle' })).toBeUndefined();
+      await expect(tools.glob.execute(input, {})).resolves.toMatchObject({ data: { files: ['public.txt'] } });
+      await expect(tools.grep.execute({ path: outside, pattern: 'needle' }, {})).resolves.toMatchObject({
+        data: { matches: [path.relative(workspace, path.join(outside, 'public.txt')) + ':1:needle public'] },
+      });
+      await expect(tools.glob.execute({ path: outside, pattern: '../sibling/*.txt' }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      await expect(other.glob.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
+      await expect(tools.grep.execute({ path: sibling, pattern: 'needle' }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      await expect(tools.file_write.execute({ path: path.join(outside, 'public.txt'), content: 'changed' }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      policy.clearSessionUpdates();
+      await expect(tools.glob.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
+    } finally { policy.clearSessionUpdates(); }
+  });
+
   it('reads a bounded 0-based line range and reports omitted lines', async () => {
     const workspace = await createWorkspace();
     await writeFile(path.join(workspace, 'notes.txt'), 'first\r\nsecond\r\nthird', 'utf8');

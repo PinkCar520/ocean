@@ -101,6 +101,8 @@ export async function toAgentToolSet(
   };
 
   const fileTools = new Set(['file_read', 'file_write', 'file_edit', 'file_patch', 'notebook_edit']);
+  const searchTools = new Set(['grep', 'glob']);
+  const pathPermissionTools = new Set([...fileTools, ...searchTools]);
   const checkFilePermission = async (name: string, input: any, cwd: string) => {
     if (typeof input?.path !== 'string' || !input.path.trim()) {
       throw new Error('A filesystem path is required.');
@@ -145,6 +147,13 @@ export async function toAgentToolSet(
     });
     return { result, resolved, outsideWorkingDirectory };
   };
+  // GrepTool/GlobTool in the reference delegate their getPath() to the same
+  // Read decision as FileReadTool. Tool-specific restrictions remain in
+  // the outer gate; search candidates must still pass live Read policy.
+  const checkToolPathPermission = (name: string, input: any, cwd: string) =>
+    searchTools.has(name)
+      ? checkFilePermission('file_read', { path: input?.path ?? '.' }, cwd)
+      : checkFilePermission(name, input, cwd);
   const planRestriction = async (input: any) => {
     if (!planStorage?.permissionPath) return undefined;
     const sessionId = context.getSessionId?.() ?? context.sessionId;
@@ -251,14 +260,14 @@ export async function toAgentToolSet(
             } catch { return 'deny'; }
           },
         } : {}),
-        ...(fileTools.has(name) ? {
+        ...(pathPermissionTools.has(name) ? {
           permissionSuggestions: async (input: any) => {
-            const { result } = await checkFilePermission(name, input, (await executionContext()).cwd);
+            const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
             return result.behavior === 'ask' ? result.suggestions ?? [] : [];
           },
           additionalPermission: async (input: any) => {
             try {
-              const { result } = await checkFilePermission(name, input, (await executionContext()).cwd);
+              const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
               return result.behavior === 'allow' ? undefined : result.requiresResolvedApproval ? 'deny' : result.behavior;
             } catch { return 'deny'; }
           },
@@ -289,9 +298,9 @@ export async function toAgentToolSet(
               if (restriction?.action === 'deny') return restriction.reason;
             } catch (error) { return (error as Error).message; }
           }
-          if (fileTools.has(name)) {
+          if (pathPermissionTools.has(name)) {
             try {
-              const { result } = await checkFilePermission(name, input, (await executionContext()).cwd);
+              const { result } = await checkToolPathPermission(name, input, (await executionContext()).cwd);
               if (result.behavior === 'deny') return result.reason;
               if (result.requiresResolvedApproval) return 'Resolved filesystem path requires approval; retry with the canonical target path.';
             } catch (error) { return (error as Error).message; }
@@ -322,20 +331,33 @@ export async function toAgentToolSet(
             const restriction = permissionPolicy.internalMemoryRestriction(input, execution.cwd);
             if (restriction?.action === 'deny') return { error: restriction.reason };
           }
-          if (fileTools.has(name)) {
+          if (pathPermissionTools.has(name)) {
             try {
-              const { result, resolved, outsideWorkingDirectory } = await checkFilePermission(name, input, execution.cwd);
+              const { result, resolved, outsideWorkingDirectory } = await checkToolPathPermission(name, input, execution.cwd);
+              if (searchTools.has(name) && result.behavior !== 'allow') return { error: 'Search path denied by active read policy.' };
               if (result.behavior === 'deny') return { error: result.reason };
               if (result.requiresResolvedApproval) return { error: 'Resolved filesystem path requires approval; retry with the canonical target path.' };
               if (outsideWorkingDirectory) {
                 if (result.behavior !== 'allow') return { error: 'External path requires an explicit path rule or additional working directory approval.' };
                 const bound = (lexical: string, canonical: string) => lexical === resolved && canonical === resolved && permissionPolicy.getPolicyVersion() === policyVersion;
-                if (name === 'file_read') authorizeExternalRead = (lexical, canonical) =>
+                if (searchTools.has(name)) {
+                  // A Read rule authorizes the search root, not every file
+                  // beneath it. Re-evaluate each exact canonical candidate,
+                  // never register the root as an additional working directory.
+                  authorizeExternalRead = (lexical, canonical) => {
+                    const relative = path.relative(resolved, canonical);
+                    const contained = relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+                    return lexical === canonical && contained &&
+                      permissionPolicy.getPolicyVersion() === policyVersion &&
+                      permissionPolicy.allowsExternalRead(canonical, execution.cwd);
+                  };
+                } else if (name === 'file_read') authorizeExternalRead = (lexical, canonical) =>
                   bound(lexical, canonical) && permissionPolicy.allowsExternalRead(canonical, execution.cwd);
                 else authorizeExternalEdit = (lexical, canonical) =>
                   bound(lexical, canonical) && permissionPolicy.allowsExternalEdit(name, canonical, execution.cwd);
               }
-              executionInput = { ...input, path: resolved };
+              // Keep the lexical search path for candidate-level alias checks.
+              if (!searchTools.has(name)) executionInput = { ...input, path: resolved };
             } catch (error) { return { error: (error as Error).message }; }
           }
           if (name === 'powershell' && await checkPowerShellSubcommandPolicy(input, execution.cwd,
