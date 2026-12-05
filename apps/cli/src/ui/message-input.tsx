@@ -8,6 +8,8 @@ import { useOceanInput } from '../hooks/useOceanInput.js';
 import { resolveCommandEnter } from './command-enter.js';
 import { stringWidth } from './markdown/format.js';
 
+type InputSuggestion = { name: string; desc: string; path?: string };
+
 interface MessageInputProps {
   isWaiting: boolean;
   isThinking: boolean;
@@ -82,7 +84,7 @@ export function MessageInput({
     renderReferenceFiles(files);
   };
   // Real filtered suggestions logic
-  const getMatches = (val: string) => {
+  const getMatches = (val: string): InputSuggestion[] => {
     const reference = activeReference(val);
     if (reference) return rankReferences(referenceFilesRef.current, reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
     if (!val.startsWith('/') || val.includes(' ')) return [];
@@ -107,7 +109,7 @@ export function MessageInput({
       if (!isWaiting) return true;
       const matches = getMatches(val);
       const selected = matches[selectionRef.current.index] ?? matches[0];
-      if (activeReference(val) && selected && 'path' in selected) {
+      if (activeReference(val) && selected && typeof selected.path === 'string') {
         const completed = completeReference(val, selected.path);
         setValue(completed); setCursorOffset(completed.length);
         return true;
@@ -123,7 +125,7 @@ export function MessageInput({
       const ms = getMatches(val);
       if (ms.length > 0) {
         const selected = ms[selectionRef.current.index] || ms[0];
-        return 'path' in selected ? completeReference(val, selected.path) : selected.name + ' ';
+        return typeof selected.path === 'string' ? completeReference(val, selected.path) : selected.name + ' ';
       }
       return val;
     },
@@ -268,7 +270,7 @@ export function MessageInput({
             const isSelected = absoluteIndex === selectedIndex;
             return (
               <Box key={cmd.name} backgroundColor={isSelected ? cliColors.selection : undefined} paddingX={1}>
-                <Box width={'path' in cmd ? Math.max(8, Math.min(terminalColumns - 14, 60)) : Math.min(22, Math.max(16, terminalColumns - 10))} flexShrink={0}>
+                <Box width={typeof cmd.path === 'string' ? Math.max(8, Math.min(terminalColumns - 14, 60)) : Math.min(22, Math.max(16, terminalColumns - 10))} flexShrink={0}>
                   <Text wrap="truncate-end" color={isSelected ? cliColors.onAccent : cliColors.muted} bold={isSelected}>
                     {selectionMarker(isSelected)}
                     {cmd.name}
