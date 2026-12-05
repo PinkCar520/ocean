@@ -132,7 +132,8 @@ it.each([400, 429, 500])('provider faults after a settled tool preserve its rece
       authorization: { evaluate: async () => 'allow' }, completion: { verify },
     })).rejects.toThrow(new RegExp('HTTP ' + status + '.*' + errorMessage));
     expect(requests).toHaveLength(2);
-    expect(execute.mock.calls).toEqual([[{ step: 1 }]]);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0][0]).toEqual({ step: 1 });
     expect(verify).not.toHaveBeenCalled();
     const saved = await sessions.load(session.id, root);
     expect(saved.messages.map(message => message.role)).toEqual(['user', 'assistant', 'tool']);
