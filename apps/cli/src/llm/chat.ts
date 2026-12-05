@@ -133,7 +133,7 @@ export function applyApprovalGate(
               const blocked = await definition.beforeApproval(args);
               if (blocked) return { error: blocked };
             }
-            const additional = await definition.additionalPermission?.(args);
+            const additional = definition.additionalPermission ? await definition.additionalPermission(args) : undefined;
             if (additional === 'deny') return { error: 'Additional tool permission denied.' };
             if (additional !== 'ask' && !approvalRequired(args)) return definition.execute(args, toolOptions);
             if (!handler) {
@@ -148,7 +148,7 @@ export function applyApprovalGate(
               toolName: name,
               toolCallId: toolOptions?.toolCallId,
               args: structuredClone(snapshot),
-              permissionSuggestions: await Promise.resolve().then(() => definition.permissionSuggestions?.(snapshot)).catch(() => undefined),
+              permissionSuggestions: definition.permissionSuggestions ? await Promise.resolve().then(() => definition.permissionSuggestions(snapshot)).catch(() => undefined) : undefined,
               sessionId: sessionId(),
               workspace,
               policyVersion: policyVersionAtRequest,
