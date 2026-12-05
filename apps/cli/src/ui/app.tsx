@@ -20,6 +20,7 @@ import { McpPanel, type McpPanelInput } from './mcp-panel.js';
 import { SkillsPanel } from './skills-panel.js';
 import { ModelPicker } from './ModelPicker.js';
 import { PermissionRuleList } from './permissions/PermissionRuleList.js';
+import { RecentDenials } from '../utils/permissions/recentDenials.js';
 import { preferencePath, type ModelEffort } from '../llm/modelSelection.js';
 import { McpClientManager } from '../mcp/client.js';
 import { SessionStore, type StoredSession } from '../utils/session-store.js';
@@ -102,6 +103,7 @@ export function InkApp(props: InkAppProps) {
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
+  const recentDenials = useMemo(() => new RecentDenials(), [userId, props.workspace, props.activeSession.session.id]);
   const permissionsInput = useRef<OceanInputHandler | null>(null);
   const modelInput = useRef<OceanInputHandler | null>(null);
   const [, refreshSkills] = useState(0);
@@ -234,6 +236,7 @@ export function InkApp(props: InkAppProps) {
             permissionSuggestions: context.permissionSuggestions,
             signal: abortController.signal,
           });
+          if (decision.kind === 'rejected') recentDenials.record({ invocationId: context.invocationId, toolName: context.toolName, input: context.input, reason: decision.reason ?? 'Denied by user' });
           if (decision.kind === 'approved' && decision.scope === 'permissionUpdates' && decision.persistUpdates && !decision.interrupt && !decision.updatedInput) return { kind: 'permission_update_allow' as const, apply: decision.persistUpdates };
           if (decision.persistUpdates) await decision.persistUpdates();
           if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
@@ -241,6 +244,7 @@ export function InkApp(props: InkAppProps) {
           return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
         },
         props.tools,
+        event => recentDenials.record(event),
       );
       let stopFeedback: string | undefined;
       await runOceanCoreLocal({
@@ -309,7 +313,7 @@ export function InkApp(props: InkAppProps) {
       setIsThinking(false);
       setIsWaitingInput(true);
     }
-  }, [isThinking, messages, selectedModel, props, userId, promptHistory]);
+  }, [isThinking, messages, selectedModel, props, userId, promptHistory, recentDenials]);
 
   const handleCommand = useCallback(async (cmd: string) => {
     const parts = cmd.slice(1).trim().split(/\s+/);
@@ -584,7 +588,8 @@ export function InkApp(props: InkAppProps) {
         onSelect={(model, effort) => { commitModel(model, effort); setModelOpen(false); }}
         onCancel={() => { setCommandOutput('Kept model as ' + selectedModel); setCommandType('model'); setModelOpen(false); }} />}
       {permissionsOpen && <PermissionRuleList policy={permissionPolicy} workspace={props.workspace} sessionId={props.activeSession.session.id}
-        inputRouter={permissionsInput} onClose={() => setPermissionsOpen(false)}
+        inputRouter={permissionsInput} onClose={() => setPermissionsOpen(false)} denials={recentDenials.list()}
+        onRetry={entries => { setPermissionsOpen(false); void handleSubmit('Please reconsider these previously denied tool operations only if still necessary. Re-evaluate all current permissions and ask for approval where required. Do not bypass any restriction. Operations: ' + JSON.stringify(entries.map(entry => ({ tool: entry.toolName, command: entry.retryCommand })))); }}
         onChange={() => { props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]); refreshSkills(n => n + 1); }} />}
       <Box display={pendingApproval || skillsOpen || mcpOpen || modelOpen || permissionsOpen ? 'none' : 'flex'} flexDirection="column">
       <MessageInput

@@ -7,8 +7,10 @@ import { cliColors } from '../design/tokens.js';
 import { selectionMarker } from '../design/symbols.js';
 import { resolveWorkingDirectory } from '../../utils/permissions/sessionContext.js';
 import { homedir } from 'node:os';
+import type { RecentDenial } from '../../utils/permissions/recentDenials.js';
 
-const tabs = ['Allow', 'Ask', 'Deny', 'Workspace'] as const;
+const tabs = ['Allow', 'Ask', 'Deny', 'Workspace', 'Recently denied'] as const;
+const tabOrder = [4, 0, 1, 2, 3];
 const behavior = ['allow', 'ask', 'deny'] as const;
 const descriptions = [
   'Ocean will not ask before using allowed tools.',
@@ -21,14 +23,15 @@ const destinations: { value: PermissionSettingsDestination; label: string; descr
   { value: 'userSettings', label: 'User settings', description: '~/.ocean/settings.json' },
 ];
 
-type Stage = 'list' | 'input' | 'destination' | 'detail' | 'directory' | 'directoryConfirm';
-type State = { tab: number; index: number; query: string; stage: Stage; input: string; rule?: PanelRule; directory?: PanelDirectory; version?: string; error?: string };
+type Stage = 'list' | 'input' | 'destination' | 'detail' | 'directory' | 'directoryConfirm' | 'denialDetail' | 'retryConfirm';
+type State = { tab: number; index: number; query: string; stage: Stage; input: string; rule?: PanelRule; directory?: PanelDirectory; denial?: RecentDenial; version?: string; error?: string };
 
-export function PermissionRuleList({ policy, workspace, sessionId, onClose, onChange, inputRouter }: {
+export function PermissionRuleList({ policy, workspace, sessionId, onClose, onChange, inputRouter, denials = [], onRetry }: {
   policy: PermissionPolicy; workspace: string; sessionId: string; onClose: () => void; onChange?: () => void;
   inputRouter?: React.MutableRefObject<OceanInputHandler | null>;
+  denials?: readonly RecentDenial[]; onRetry?: (entries: readonly RecentDenial[]) => void;
 }) {
-  const [state, setState] = useState<State>({ tab: 0, index: 0, query: '', stage: 'list', input: '' });
+  const [state, setState] = useState<State>({ tab: denials.length ? 4 : 0, index: 0, query: '', stage: 'list', input: '' });
   const live = useRef(state);
   const busy = useRef(false);
   const done = useRef(false);
@@ -36,7 +39,8 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
   const displayedVersion = useRef('');
   const publish = (next: State) => { live.current = next; setState(next); };
   const back = (s: State, error?: string) => publish({ ...s, stage: 'list', input: '', index: 0, query: '', error });
-  function rows(s: State, snapshot: ReturnType<PermissionPolicy['getPermissionPanelSnapshot']>) {
+  function rows(s: State, snapshot: ReturnType<PermissionPolicy['getPermissionPanelSnapshot']>): { label: string; source: string; rule?: PanelRule; directory?: PanelDirectory; denial?: RecentDenial }[] {
+    if (s.tab === 4) return denials.map(denial => ({ label: '✗ ' + denial.display, source: denial.reason, denial }));
     if (s.tab === 3) return [
       ...(snapshot.editable ? [{ label: 'Add directory…', source: '', directory: undefined as PanelDirectory | undefined, rule: undefined as PanelRule | undefined }] : []),
       ...snapshot.directories.map(d => ({ label: d.path, source: d.source, directory: d, rule: undefined })),
@@ -62,6 +66,19 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
     if (cancel) {
       if (s.stage !== 'list' || s.query) back(s);
       else { done.current = true; onClose(); }
+      return;
+    }
+    if (s.stage === 'denialDetail') {
+      if (input === 'r' && s.denial?.retryCommand && onRetry) publish({ ...s, stage: 'retryConfirm', index: 0 });
+      else if (key.return) back(s);
+      return;
+    }
+    if (s.stage === 'retryConfirm') {
+      if (key.upArrow || key.downArrow) publish({ ...s, index: 1 - s.index });
+      else if (key.return) {
+        if (s.index === 1 && s.denial?.retryCommand && onRetry) { done.current = true; onRetry([s.denial]); }
+        else back(s);
+      }
       return;
     }
     if (s.stage === 'list' && displayedVersion.current !== snap.version) { back(s, 'Permissions changed; review the refreshed list.'); return; }
@@ -113,21 +130,25 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
     }
     if (key.leftArrow || key.rightArrow || key.tab) {
       const delta = key.leftArrow || key.shift ? -1 : 1;
-      publish({ ...s, tab: (s.tab + delta + tabs.length) % tabs.length, query: '', index: 0, error: undefined });
+      publish({ ...s, tab: tabOrder[(tabOrder.indexOf(s.tab) + delta + tabs.length) % tabs.length], query: '', index: 0, error: undefined });
       return;
     }
     const options = rows(s, snap);
     if (key.upArrow || key.downArrow) {
       publish({ ...s, index: options.length ? (s.index + (key.upArrow ? -1 : 1) + options.length) % options.length : 0 }); return;
     }
+    if (s.tab === 4 && input === 'r' && options[s.index]?.denial?.retryCommand && onRetry) {
+      publish({ ...s, stage: 'retryConfirm', index: 0, denial: options[s.index].denial }); return;
+    }
     if (key.return) {
       const option = options[s.index];
       if (!option) return;
-      if (option.rule || option.directory) publish({ ...s, stage: 'detail', index: 0, rule: option.rule, directory: option.directory, version: snap.version, error: undefined });
+      if (option.denial) publish({ ...s, stage: 'denialDetail', denial: option.denial, error: undefined });
+      else if (option.rule || option.directory) publish({ ...s, stage: 'detail', index: 0, rule: option.rule, directory: option.directory, version: snap.version, error: undefined });
       else if (snap.editable) publish({ ...s, stage: s.tab === 3 ? 'directory' : 'input', input: '', version: snap.version, error: undefined });
       return;
     }
-    if (s.tab !== 3) {
+    if (s.tab < 3) {
       if (key.backspace || key.delete) publish({ ...s, index: 0, query: [...s.query].slice(0, -1).join('') });
       else if (!key.ctrl && !key.meta && input && !/[\u0000-\u001f\u007f]/.test(input)) publish({ ...s, index: 0, query: s.query + input });
     }
@@ -156,16 +177,16 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
     <Box borderStyle="round" borderColor={cliColors.permission} flexDirection="column" paddingX={1}>
       <Text bold color={cliColors.permission}>Permissions:</Text>
       {state.stage === 'list' && <>
-        <Text>{tabs.map((tab, i) => <Text key={tab} color={i === state.tab ? cliColors.accent : undefined} bold={i === state.tab} dimColor={i !== state.tab}>{i ? '  ' : ''}{tab}</Text>)}</Text>
+        <Text>{tabOrder.map((i, position) => <Text key={tabs[i]} color={i === state.tab ? cliColors.accent : undefined} bold={i === state.tab} dimColor={i !== state.tab}>{position ? '  ' : ''}{tabs[i]}</Text>)}</Text>
         <Text dimColor>Permission mode: {snap.mode}</Text>
         <Box marginTop={1} flexDirection="column">
-          <Text>{state.tab === 3 ? 'Ocean can read files in the workspace and edit when permitted.' : descriptions[state.tab]}</Text>
+          <Text>{state.tab === 4 ? 'Tools recently denied by Ocean permission checks or the user.' : state.tab === 3 ? 'Ocean can read files in the workspace and edit when permitted.' : descriptions[state.tab]}</Text>
           {!snap.editable && <Text color={cliColors.warning}>Settings are managed or invalid. Rules are read-only.</Text>}
           {state.tab === 3 && <Text>-  {workspace} <Text dimColor>(Original working directory)</Text></Text>}
           {state.query && <Text>Filter: {state.query}</Text>}
           <Box marginTop={1} flexDirection="column">
             {options.slice(start, start + visible).map((row, i) => optionLine(row.label, start + i, row.source))}
-            {!options.length && <Text dimColor>{state.query ? 'No matching rules' : 'No configured entries'}</Text>}
+            {!options.length && <Text dimColor>{state.tab === 4 ? 'No recent denials.' : state.query ? 'No matching rules' : 'No configured entries'}</Text>}
           </Box>
         </Box>
       </>}
@@ -201,9 +222,22 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
         {canRemove ? <><Text>Are you sure you want to delete this {state.rule ? 'permission rule' : 'directory grant'}?</Text>
           {optionLine('Cancel', 0)}{optionLine('Delete', 1)}</> : <Text dimColor>This entry is read-only in Ocean. Esc to return.</Text>}
       </>}
+      {state.stage === 'denialDetail' && state.denial && <>
+        <Text bold>Denied tool details</Text>
+        <Text>{state.denial.display}</Text>
+        <Text dimColor>{state.denial.toolName} · {new Date(state.denial.timestamp).toLocaleString()}</Text>
+        <Text color={cliColors.warning}>{state.denial.reason}</Text>
+        <Text dimColor>{state.denial.retryCommand && onRetry ? 'r to request a retry · Enter to return' : 'Enter to return'}</Text>
+      </>}
+      {state.stage === 'retryConfirm' && state.denial && <>
+        <Text bold>Retry denied command?</Text>
+        <Text>{state.denial.retryCommand}</Text>
+        <Text dimColor>Retry through the agent with current permissions. No permission rule is added or bypassed.</Text>
+        {optionLine('Cancel', 0)}{optionLine('Request retry', 1)}
+      </>}
       {working && <Text dimColor>Saving…</Text>}
       {state.error && <Text color={cliColors.warning}>{state.error}</Text>}
     </Box>
-    <Text dimColor>{state.stage === 'list' ? '↑↓ navigate · Enter select · Type to search · ←/→ switch · Esc cancel' : 'Enter confirm · Esc cancel'}</Text>
+    <Text dimColor>{state.stage === 'list' ? state.tab === 4 ? '↑↓ navigate · Enter details · r retry · ←/→ switch · Esc cancel' : '↑↓ navigate · Enter select · Type to search · ←/→ switch · Esc cancel' : 'Enter confirm · Esc cancel'}</Text>
   </Box>;
 }
