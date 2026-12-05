@@ -37,6 +37,7 @@ def run():
         home, workspace = root / 'home', root / 'project'
         home.mkdir(mode=0o700)
         workspace.mkdir()
+        (workspace / 'reference-fixture.txt').write_text('REFERENCE_CONTENT_UNIQUE_9182')
         exchanges, requests = [], []
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -61,9 +62,14 @@ def run():
                 requests.append(messages)
                 user_index = max(i for i, m in enumerate(messages) if m['role'] == 'user')
                 user = messages[user_index]['content']
+                if 'REFERENCE_CASE' in json.dumps(user):
+                    assert 'REFERENCE_CONTENT_UNIQUE_9182' in json.dumps(user), 'missing actual file content in model request'
+                    delta, reason = {'role': 'assistant', 'content': 'REFERENCE_COMPLETE'}, 'stop'
                 denied = 'DENY_CASE' in json.dumps(user)
                 tool_result = any(m['role'] == 'tool' for m in messages[user_index + 1:])
-                if tool_result:
+                if 'REFERENCE_CASE' in json.dumps(user):
+                    pass
+                elif tool_result:
                     delta = {'role': 'assistant', 'content': 'DENY_COMPLETE' if denied else 'ALLOW_COMPLETE'}
                     reason = 'stop'
                 else:
@@ -186,6 +192,8 @@ def run():
             wait(lambda s: 'Available Commands:' in s and '/add-dir' in s and '/quit' in s, 'complete slash help')
             query('/whoami')
             wait(lambda s: 'Status: Logged In' in s and 'Identity:' in s, 'slash whoami')
+            query('REFERENCE_CASE @reference-fixture.txt ')
+            wait(lambda s: 'REFERENCE_COMPLETE' in s and 'Type your query' in s, 'reference delivered to model')
             query('ALLOW_CASE')
             wait(lambda s: 'Approval required' in s and 'Allow once' in s, 'allow prompt')
             assert not (workspace / 'allowed.txt').exists()
@@ -199,7 +207,7 @@ def run():
             # an explicit-denial receipt for a new model call. Preserve fail-closed behavior.
             wait(lambda s: 'Tool invocation approval required' in s and 'Type your query' in s, 'deny interrupts turn')
             assert not (workspace / 'denied.txt').exists()
-            assert len(requests) == 3, 'denied native turn must not call the model again'
+            assert len(requests) == 4, 'denied native turn must not call the model again'
             query('/exit')
             wait(lambda s: 'Resume this session with:' in s, 'session exit')
             deadline = time.monotonic() + 10

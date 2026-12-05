@@ -33,12 +33,7 @@ export function AuthUI({ onSelect }: AuthAppProps) {
     }
     if (input === '1' || input === '2' || input === '3' || input === '4') {
         const idx = parseInt(input) - 1;
-        if (options[idx].value === 'exit') {
-            exit();
-            process.exit(0);
-        } else {
-            onSelect(options[idx].value as any);
-        }
+        onSelect(options[idx].value as Parameters<AuthAppProps['onSelect']>[0]);
     }
   });
 

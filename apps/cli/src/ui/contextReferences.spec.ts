@@ -1,0 +1,35 @@
+import { expect, it, vi } from 'vitest';
+import { activeReference, attachReferences, completeReference, parseReferences, rankReferences, allowedReferenceTool } from './contextReferences.js';
+import type { PermissionPolicy } from '../utils/permission-policy.js';
+
+it('parses multiple quoted references, ignores email and ranks relative paths', () => {
+  expect(parseReferences('mail a@b.com read @src/a.ts @"space dir/a.txt" @src/ @src/a.ts')).toEqual(['src/a.ts','space dir/a.txt','src/']);
+  expect(activeReference('read @src/a')).toEqual({start:5,query:'src/a'});
+  expect(activeReference('a@b.com')).toBeUndefined();
+  expect(completeReference('read @sp', 'space dir/a.txt')).toBe('read @"space dir/a.txt" ');
+  expect(rankReferences(['src/app.ts','src/utils/foo.ts','README.md'],'app')).toContain('src/app.ts');
+  expect(rankReferences(['src/app.ts'],'src')).toContain('src/');
+});
+it('attaches actual text and directory listing and rejects oversized or nontext results', async () => {
+  const read = vi.fn(async (name: string) => name === 'glob' ? {files:['a.ts']} : {content:'FIXTURE_TEXT'});
+  expect(await attachReferences('read @a.ts @src/', read)).toContain('FIXTURE_TEXT');
+  expect(read).toHaveBeenCalledWith('glob',{path:'src/',pattern:'**/*'});
+  expect(await attachReferences('no reference', read)).toBe('no reference');
+  await expect(attachReferences('@a.png', async () => ({kind:'image'}))).rejects.toThrow('requires text');
+  await expect(attachReferences('@a', async () => ({content:'x'.repeat(50001)}))).rejects.toThrow('context budget');
+});
+it('never reads a denied or ask-gated path and respects hooks and policy drift', async () => {
+  const execute = vi.fn(async () => ({data:{content:'text'}}));
+  const gate = {execute, additionalPermission: vi.fn(async ():Promise<'ask'|undefined> => undefined)};
+  const policy = {evaluate:vi.fn(()=>'allow'),getPolicyVersion:vi.fn(()=>'v1')} as unknown as PermissionPolicy;
+  const hooks = {run:vi.fn(async ():Promise<{blocked:boolean}> => ({blocked:false}))};
+  vi.mocked(policy.evaluate).mockReturnValue('deny');
+  await expect(allowedReferenceTool('file_read',{path:'a'},{file_read:gate},policy,hooks)).rejects.toThrow('Read permission');
+  vi.mocked(policy.evaluate).mockReturnValue('allow');
+  gate.additionalPermission.mockResolvedValueOnce('ask');
+  await expect(allowedReferenceTool('file_read',{path:'a'},{file_read:gate},policy,hooks)).rejects.toThrow('Read permission');
+  hooks.run.mockResolvedValueOnce({blocked:true});
+  await expect(allowedReferenceTool('file_read',{path:'a'},{file_read:gate},policy,hooks)).rejects.toThrow('hook');
+  expect(execute).not.toHaveBeenCalled();
+  expect(await allowedReferenceTool('file_read',{path:'a'},{file_read:gate},policy,hooks)).toEqual({content:'text'});
+});

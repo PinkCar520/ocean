@@ -19,9 +19,11 @@ interface MessageInputProps {
   rowsBelowInput?: number;
   /** When false, the input ignores keystrokes (e.g. while an approval prompt is active). */
   isActive?: boolean;
+  listReferenceFiles?: () => Promise<string[]>;
 }
 
 import { COMMANDS } from './slashCommands.js';
+import { activeReference, completeReference, formatReference, rankReferences } from './contextReferences.js';
 
 
 export function MessageInput({
@@ -32,6 +34,7 @@ export function MessageInput({
   frameHeight = 0,
   rowsBelowInput = 0,
   isActive = true,
+  listReferenceFiles,
 }: MessageInputProps) {
   // Selection is updated synchronously before any subsequent key handler.
   // React state mirrors this model for rendering; callbacks never read a stale index.
@@ -70,8 +73,11 @@ export function MessageInput({
   // 输入内容区留 1 列余量（前缀 3 列），避免末行写满整行触发终端自动换行
   const inputWidth = Math.max(1, terminalColumns - 4);
 
+  const [referenceFiles, setReferenceFiles] = useState<string[]>([]);
   // Real filtered suggestions logic
   const getMatches = (val: string) => {
+    const reference = activeReference(val);
+    if (reference) return rankReferences(referenceFiles, reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
     if (!val.startsWith('/') || val.includes(' ')) return [];
     const search = val.toLowerCase();
     return COMMANDS.filter(cmd => cmd.name.toLowerCase().startsWith(search));
@@ -92,7 +98,14 @@ export function MessageInput({
     onChange: resetSelection,
     onEnter: (val) => {
       if (!isWaiting) return true;
-      const action = resolveCommandEnter(val, getMatches(val), selectionRef.current.index);
+      const matches = getMatches(val);
+      const selected = matches[selectionRef.current.index] ?? matches[0];
+      if (activeReference(val) && selected && 'path' in selected) {
+        const completed = completeReference(val, selected.path);
+        setValue(completed); setCursorOffset(completed.length);
+        return true;
+      }
+      const action = resolveCommandEnter(val, matches, selectionRef.current.index);
       if (action.value.trim()) {
         position.current = undefined;
         draft.current = '';
@@ -103,7 +116,7 @@ export function MessageInput({
       const ms = getMatches(val);
       if (ms.length > 0) {
         const selected = ms[selectionRef.current.index] || ms[0];
-        return selected.name + ' ';
+        return 'path' in selected ? completeReference(val, selected.path) : selected.name + ' ';
       }
       return val;
     },
@@ -139,7 +152,16 @@ export function MessageInput({
     }
   });
 
-  const activeMatches = useMemo(() => getMatches(value), [value]);
+  const referenceActive = !!activeReference(value);
+  useEffect(() => {
+    let cancelled = false;
+    setReferenceFiles([]);
+    if (referenceActive && isActive && listReferenceFiles) {
+      void listReferenceFiles().then(files => { if (!cancelled) setReferenceFiles(files); }).catch(() => {});
+    }
+    return () => { cancelled = true; };
+  }, [referenceActive, isActive, listReferenceFiles]);
+  const activeMatches = useMemo(() => getMatches(value), [value, referenceFiles]);
 
   // 2. Syntax Highlighting & Ghost Text Logic
   const renderedContent = useMemo(() => {

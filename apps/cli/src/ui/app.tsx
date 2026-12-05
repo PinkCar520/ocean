@@ -56,6 +56,7 @@ export interface InkAppProps {
 import { resolveApiKey, removeCredentials, getAutoUserId } from '../utils/auth.js';
 import { ensureAuth } from '../utils/interactiveAuth.js';
 import { builtinCommandName, commandHelp } from './slashCommands.js';
+import { allowedReferenceTool, attachReferences } from './contextReferences.js';
 import { CONFIG } from '../utils/config.js';
 import { InkApprovalCoordinator, type PendingApproval } from '../approval/ink-approval.js';
 import { ApprovalPrompt } from './approval-prompt.js';
@@ -130,6 +131,12 @@ export function InkApp(props: InkAppProps) {
     setSelectedModel(resolved.id);
   }, []);
 
+  const listReferenceFiles = useCallback(async () => {
+    const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
+    const data = await allowedReferenceTool('glob', { path: '.', pattern: '**/*' }, props.tools, permissionPolicy, hooks);
+    return Array.isArray(data.files) ? data.files.filter((file: unknown): file is string => typeof file === 'string') : [];
+  }, [props.workspace, props.tools, props.toolContext.verifyWorkspaceTrust, permissionPolicy]);
+
   const handleSubmit = useCallback(async (input: string) => {
     const trimmed = input.trim();
     if (!trimmed || isThinking) return;
@@ -164,6 +171,7 @@ export function InkApp(props: InkAppProps) {
       const systemPrompt = props.skillAvailability ? buildSystemPrompt(userId, props.skills, props.workspace) : props.systemPrompt;
       const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
       const sessionId = props.activeSession.session.id;
+      const prompt = await attachReferences(trimmed, (name, args) => allowedReferenceTool(name, args, props.tools, permissionPolicy, hooks, abortController.signal));
       const authorization = createCliToolAuthorization(
         permissionPolicy,
         async context => {
@@ -190,7 +198,7 @@ export function InkApp(props: InkAppProps) {
       let stopFeedback: string | undefined;
       await runOceanCoreLocal({
         sessionStore: props.sessionStore,
-        sessionId, prompt: trimmed, workspace: props.workspace,
+        sessionId, prompt, workspace: props.workspace,
         model, tools: props.tools, skills: props.skills, systemPrompt,
         authorization, streaming: true, signal: abortController.signal,
         delegation: { approvalHandler: props.approvalHandler },
@@ -524,6 +532,7 @@ export function InkApp(props: InkAppProps) {
         isWaiting={isWaitingInput}
         isThinking={isThinking}
         onSubmit={handleSubmit}
+        listReferenceFiles={listReferenceFiles}
         frameHeight={frameHeight}
         rowsBelowInput={showExitHint ? 1 : 0}
         isActive={!pendingApproval && !skillsOpen && !mcpOpen}
