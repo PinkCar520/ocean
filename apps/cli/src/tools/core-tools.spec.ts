@@ -6,7 +6,7 @@ import { createFileReadTool } from './core-tools.js';
 import { toAgentToolSet } from './index.js';
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, stepCountIs, wrapLanguageModel } from 'ai';
-import { chatImageMiddleware, getFileReadIgnorePatterns, normalizePatternsToPath } from '@ocean/core';
+import { chatImageMiddleware, getFileReadIgnorePatterns, normalizePatternsToPath, normalizeRules } from '@ocean/core';
 import { applyApprovalGate } from '../llm/chat.js';
 
 describe('CLI file_read tool', () => {
@@ -28,11 +28,11 @@ describe('CLI file_read tool', () => {
     const workspace = await createWorkspace();
     const nested = path.join(workspace, 'src');
     const origin = { settingsRoot: workspace, workspaceRoot: workspace };
-    const patterns = getFileReadIgnorePatterns([
-      { pattern: '/src/private/**', origin },
-      { pattern: '!private/**', origin },
-      { pattern: '/elsewhere/**', origin },
-    ], nested);
+    const rules = normalizeRules({
+      deny: ['Read(/src/private/**)', 'Read(!private/**)', 'Read(/elsewhere/**)', 'Edit(/src/edits/**)'],
+      allow: ['Read(/src/visible/**)'],
+    }, origin);
+    const patterns = getFileReadIgnorePatterns(rules, nested);
     expect(normalizePatternsToPath(patterns, nested)).toEqual(['/private/**']);
   });
 
