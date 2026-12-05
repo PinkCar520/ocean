@@ -61,7 +61,7 @@ import * as bcrypt from 'bcrypt';
 import { RunController } from '../src/run/run.controller';
 import { RunService } from '../src/run/run.service';
 import { PrismaRuntimeEventStore } from '../src/run/runtime-event-store';
-import { createRegistrySkillTool } from '../src/run/registry-skill-activation';
+import { createRegistrySkillTool, activeRegistrySkills } from '../src/run/registry-skill-activation';
 import { OutboxService } from '../src/run/outbox.service';
 import { SpaceService } from '../src/space/space.service';
 import { ArtifactStore } from '../src/artifact/artifact.store';
@@ -840,6 +840,14 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect.objectContaining({ type: 'tool.settled', outcome: 'succeeded', result: expect.objectContaining({ instructions: 'DYNAMIC_GUIDANCE two files' }) })]));
    expect(replayRuntime(runId, journal).activeSkills).toContain(owned.id);
    expect(await db.runApproval.count({ where: { runId } })).toBe(0);
+   // Restoring the durable binding must not consult a newer body or widen the
+   // original empty scope. Withdrawal still invalidates its visibility.
+   const policy = new PermissionService(policyHome);
+   const authorize = (name: string) => policy.evaluateToolDecision('activate_skill', undefined, { skill_name: name });
+   await db.skill.update({ where: { id: owned.id }, data: { content: 'NEW_UNBOUND_DYNAMIC_GUIDANCE', manifest: {} } });
+   expect(await activeRegistrySkills(db, runId, userId, authorize)).toMatchObject([{ id: owned.id, instructions: 'DYNAMIC_GUIDANCE two files', allowedTools: [] }]);
+   await db.skill.delete({ where: { id: owned.id } });
+   await expect(activeRegistrySkills(db, runId, userId, authorize)).rejects.toThrow('visibility changed');
   } finally {
    worker.stop(); restorePolicy();
    await db.skill.deleteMany({ where: { slug: { in: [slug, foreignSlug, manualSlug] } } });
