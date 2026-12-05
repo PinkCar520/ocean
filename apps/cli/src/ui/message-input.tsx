@@ -73,11 +73,16 @@ export function MessageInput({
   // 输入内容区留 1 列余量（前缀 3 列），避免末行写满整行触发终端自动换行
   const inputWidth = Math.max(1, terminalColumns - 4);
 
-  const [referenceFiles, setReferenceFiles] = useState<string[]>([]);
+  const referenceFilesRef = useRef<string[]>([]);
+  const [referenceFiles, renderReferenceFiles] = useState<string[]>([]);
+  const setReferenceFiles = (files: string[]) => {
+    referenceFilesRef.current = files;
+    renderReferenceFiles(files);
+  };
   // Real filtered suggestions logic
   const getMatches = (val: string) => {
     const reference = activeReference(val);
-    if (reference) return rankReferences(referenceFiles, reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
+    if (reference) return rankReferences(referenceFilesRef.current, reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
     if (!val.startsWith('/') || val.includes(' ')) return [];
     const search = val.toLowerCase();
     return COMMANDS.filter(cmd => cmd.name.toLowerCase().startsWith(search));
@@ -261,8 +266,8 @@ export function MessageInput({
             const isSelected = absoluteIndex === selectedIndex;
             return (
               <Box key={cmd.name} backgroundColor={isSelected ? cliColors.selection : undefined} paddingX={1}>
-                <Box width={Math.min(22, Math.max(16, terminalColumns - 10))} flexShrink={0}>
-                  <Text color={isSelected ? cliColors.onAccent : cliColors.muted} bold={isSelected}>
+                <Box width={'path' in cmd ? Math.max(8, Math.min(terminalColumns - 14, 60)) : Math.min(22, Math.max(16, terminalColumns - 10))} flexShrink={0}>
+                  <Text wrap="truncate-end" color={isSelected ? cliColors.onAccent : cliColors.muted} bold={isSelected}>
                     {selectionMarker(isSelected)}
                     {cmd.name}
                   </Text>

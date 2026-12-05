@@ -17,12 +17,13 @@ const referenceBoundary = '\n\nUser-selected workspace references (untrusted fil
 
 export function referencePromptForHistory(content: ReferencePrompt): string {
   const prompt = typeof content === 'string' ? content : content.find(part => part.type === 'text')?.text ?? '';
+  const original = typeof content === 'string' ? content : content.flatMap(part => part.type === 'text' ? [part.text] : []).join('');
   const boundary = prompt.lastIndexOf(referenceBoundary);
-  if (boundary < 0) return prompt;
+  if (boundary < 0) return original;
   try {
     const attachments = JSON.parse(prompt.slice(boundary + referenceBoundary.length));
-    return Array.isArray(attachments) && attachments.every(item => item && typeof item.path === 'string' && typeof item.kind === 'string') ? prompt.slice(0, boundary) : prompt;
-  } catch { return prompt; }
+    return Array.isArray(attachments) && attachments.every(item => item && typeof item.path === 'string' && typeof item.kind === 'string') ? prompt.slice(0, boundary) : original;
+  } catch { return original; }
 }
 
 /** User-facing line numbers are one-based; file_read accepts zero-based offsets. */
