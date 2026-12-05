@@ -15,6 +15,8 @@ import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { SessionController } from '../src/session/session.controller';
 import { SessionService } from '../src/session/session.service';
+import { ConversationShareController } from '../src/session/conversation-share.controller';
+import { ConversationShareService } from '../src/session/conversation-share.service';
 import { RunScheduleService } from '../src/run/run-schedule.service';
 import { RunScheduleController } from '../src/run/run-schedule.controller';
 import { GatewayCheckpointService } from '../src/tool/checkpoint.service';
@@ -157,7 +159,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const configuredModels: Record<string, string> = { LOCAL_MODEL: providerModelId, OPENAI_MODEL: 'catalog-fixture-model' };
   jest.spyOn(catalogConfig, 'get').mockImplementation(key => configuredModels[String(key)]);
   const modelRegistry = new ModelRegistry(catalogConfig);
-  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
+  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, ConversationShareController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
    { provide: ChatService, useValue: new ChatService(chatConfig, service) },
    { provide: SpaceService, useValue: spaces },
    { provide: SkillOrchestrator, useValue: {
@@ -175,6 +177,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    { provide: SubagentRunsService, useValue: subagents },
    { provide: RunScheduleService, useValue: schedules },
    { provide: SessionService, useValue: new SessionService(db, spaces) },
+   ConversationShareService,
    { provide: RunService, useValue: service }, { provide: ArtifactStore, useValue: artifacts },
    { provide: JwtService, useValue: jwt },
    { provide: UserService, useValue: new UserService(db) },
@@ -332,6 +335,12 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await db.membership.create({ data: { userId, spaceId: isolated } });
    const restored = await server.get(endpoint + '/messages').auth(auth(), { type: 'bearer' }).expect(200);
    expect(restored.body.data).toMatchObject([{ content: 'Private space history' }]);
+   const published = await server.post(endpoint + '/public-share').auth(auth(), { type: 'bearer' })
+    .send({ leafId: leaf.id }).expect(201);
+   expect(await db.publicConversationShare.findUniqueOrThrow({ where: { sessionId: session.id } }))
+    .toMatchObject({ id: published.body.data.id, messages: [{ role: 'user', text: 'Private space history' }] });
+   await server.delete(endpoint + '/public-share').auth(auth(), { type: 'bearer' }).expect(200);
+   expect(await db.publicConversationShare.count({ where: { sessionId: session.id } })).toBe(0);
   } finally {
    await db.session.deleteMany({ where: { spaceId: isolated } });
    await db.membership.deleteMany({ where: { spaceId: isolated } });
