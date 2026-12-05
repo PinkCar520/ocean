@@ -82,6 +82,15 @@ it('remembers and forgets an explicit project note without a permission grant, s
     const unrelated = await run(other, 'check isolated project context');
     expect(system(unrelated.requests[0])).not.toContain(note);
 
+    const settings = join(home, '.ocean', 'settings.json');
+    await writeFile(settings, JSON.stringify({ deny: ['Read(~/.ocean/memory/**)'] }));
+    const deniedRecall = await run(project, 'check project context with denied memory');
+    expect(system(deniedRecall.requests[0])).not.toContain(note);
+    await writeFile(settings, JSON.stringify({ ask: ['project_memory'] }));
+    const askRecall = await run(project, 'check project context requiring approval');
+    expect(system(askRecall.requests[0])).not.toContain(note);
+    await writeFile(settings, JSON.stringify({ mode: 'default' }));
+
     const removed = await run(project, 'forget the project note');
     expect(removed.requests).toHaveLength(2);
     expect(toolOutput(removed.requests[1])).toMatchObject({ key: 'runner', saved: false, count: 0 });
