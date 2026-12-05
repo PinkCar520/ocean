@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -37,7 +37,7 @@ describe('CLI file_read tool', () => {
   });
 
   it('filters denied and ask-only files from actual CLI Grep and Glob results', async () => {
-    const workspace = await createWorkspace();
+    const workspace = await realpath(await createWorkspace());
     await mkdir(path.join(workspace, '.ocean'));
     await mkdir(path.join(workspace, 'private'));
     await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
