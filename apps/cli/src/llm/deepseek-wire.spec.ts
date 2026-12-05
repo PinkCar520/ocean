@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { simulateReadableStream } from 'ai';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +10,8 @@ import { SessionStore, readCoreFinalText } from '../utils/session-store.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it.each([true, false])('continues native DeepSeek after two tools, without another user input (streaming=%s)', async streaming => {
+it.each(['json', 'sse', 'fragmented-sse'] as const)('continues native DeepSeek after two tools, without another user input (%s)', async mode => {
+  const streaming = mode !== 'json';
   const root = await mkdtemp(join(tmpdir(), 'ocean-deepseek-wire-'));
   const requests: any[] = [];
   const lifecycle: string[] = [];
@@ -19,11 +21,13 @@ it.each([true, false])('continues native DeepSeek after two tools, without anoth
     requests.push(body);
     const step = requests.length;
     const calls = step <= 2 ? [{ id: 'call-' + step, type: 'function', function: { name: 'echo', arguments: JSON.stringify({ step }) } }] : undefined;
-    const reasoning = 'fixture-reasoning-' + step;
+    const reasoning = 'fixture-reasoning-' + step + '-推理';
     if (step > 1) {
       const prior = body.messages.filter((m: any) => m.role === 'assistant');
-      expect(prior.map((m: any) => m.reasoning_content)).toEqual(Array.from({ length: step - 1 }, (_, i) => 'fixture-reasoning-' + (i + 1)));
-      expect(body.messages.filter((m: any) => m.role === 'tool')).toHaveLength(step - 1);
+      expect(prior.map((m: any) => m.reasoning_content)).toEqual(Array.from({ length: step - 1 }, (_, i) => 'fixture-reasoning-' + (i + 1) + '-推理'));
+      const receipts = body.messages.filter((m: any) => m.role === 'tool');
+      expect(receipts.map((m: any) => m.tool_call_id)).toEqual(Array.from({ length: step - 1 }, (_, i) => 'call-' + (i + 1)));
+      for (let i = 0; i < receipts.length; i++) expect(JSON.stringify(receipts[i].content)).toContain(String(i + 1));
     }
     const finish = calls ? 'tool_calls' : 'stop';
     const meta = { id: 'fixture-' + step, created: 1, model: 'deepseek-flash' };
@@ -32,7 +36,27 @@ it.each([true, false])('continues native DeepSeek after two tools, without anoth
     const response = chunk({ role: 'assistant', reasoning_content: reasoning }) +
       (calls ? chunk({ tool_calls: calls.map(call => ({ ...call, index: 0 })) }) : chunk({ content: 'FINAL_REPLY' })) +
       chunk({}, finish) + 'data: [DONE]\n\n';
-    return new Response(response, { headers: { 'content-type': 'text/event-stream' } });
+    if (mode !== 'fragmented-sse') return new Response(response, { headers: { 'content-type': 'text/event-stream' } });
+    // Split at two independent layers: provider delta boundaries and transport
+    // byte boundaries (including JSON, SSE delimiters and UTF-8 code points).
+    const parts = [chunk({ role: 'assistant', reasoning_content: 'fixture-reasoning-' }),
+      chunk({ reasoning_content: step + '-推理' })];
+    if (calls) {
+      const call = calls[0];
+      const args = call.function.arguments;
+      parts.push(chunk({ tool_calls: [{ index: 0, id: call.id, type: 'function',
+        function: { name: call.function.name, arguments: args.slice(0, 4) } }] }));
+      parts.push(chunk({ tool_calls: [{ index: 0, function: { arguments: args.slice(4) } }] }));
+    } else {
+      parts.push(chunk({ content: 'FINAL_' }), chunk({ content: 'REPLY' }));
+    }
+    parts.push(chunk({}, finish), 'data: [DONE]\n\n');
+    const bytes = new TextEncoder().encode(parts.join(''));
+    const fragments: Uint8Array[] = [];
+    // Single-byte chunks force the decoder to handle incomplete multibyte text.
+    for (let i = 0; i < bytes.length; i++) fragments.push(bytes.slice(i, i + 1));
+    return new Response(simulateReadableStream({ chunks: fragments, initialDelayInMs: null, chunkDelayInMs: null }),
+      { headers: { 'content-type': 'text/event-stream' } });
   });
   vi.stubGlobal('fetch', provider);
   const sessions = new SessionStore(join(root, 'sessions'));
@@ -51,6 +75,7 @@ it.each([true, false])('continues native DeepSeek after two tools, without anoth
     expect(result.text).toBe('FINAL_REPLY');
     expect(requests).toHaveLength(3);
     expect(execute).toHaveBeenCalledTimes(2);
+    expect(execute.mock.calls.map(call => call[0])).toEqual([{ step: 1 }, { step: 2 }]);
     const saved = await sessions.load(session.id, root);
     expect(JSON.stringify(saved.messages)).toContain('fixture-reasoning-1');
     expect(JSON.stringify(saved.messages)).toContain('fixture-reasoning-3');
