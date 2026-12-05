@@ -423,7 +423,7 @@ program
  * Enter CLI session after successful authentication
  */
 async function enterCliSession() {
-  const userId = process.env.OCEAN_WORK_ID || process.env.OCEAN_USER_ID || (await getAutoUserId());
+  const userId = await getAutoUserId();
   if (!process.stdin.isTTY) {
     console.log(chalk.bold('\nOcean Code'));
     console.log(chalk.gray(`User: ${userId} | Workspace: ${process.cwd()}\n`));

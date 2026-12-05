@@ -70,3 +70,7 @@ Eval oracle review: expected values and assertions now stay outside the candidat
 ## Real browser OAuth integration
 
 The isolated PostgreSQL browser acceptance builds the CLI and reuses the native PTY product scenario with real Gateway auth controllers and database. Chromium visits the CLI-generated headless authorization URL, checks bad-password rejection, signs in, follows the loopback redirect and confirms the callback page. The CLI verifies the issued credential against the protected Gateway API, executes the deterministic tool workflow and logs out. PostgreSQL assertions check code consumption, sequential replay and concurrent exchange (exactly one success). Fixture credentials and temporary traces are removed. Automatic OS browser launch and live production deployment remain separate checks.
+
+### Joint acceptance identity and soak follow-up
+
+The real Chromium test at `5eaed26` reached authenticated tool execution and then exposed incorrect `whoami` identity: the CLI ignored its saved Gateway work ID. The common identity resolver now reads the saved ID when its credential is active, preserves explicit environment identity overrides, and clears the old ID on direct key replacement. The executable integration suite checks credential association, override and logout. The reliability workflow also runs on PRs changing its runner or workflow, with no paid provider or external credentials; existing ordinary PR smoke and main scheduled soak remain unchanged. This provides bounded soak evidence before harness changes can merge.

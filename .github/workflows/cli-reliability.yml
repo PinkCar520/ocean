@@ -1,5 +1,9 @@
 name: Ocean CLI Reliability
 on:
+  pull_request:
+    paths:
+      - 'apps/cli/scripts/reliabilityCli.mjs'
+      - '.github/workflows/cli-reliability.yml'
   schedule:
     - cron: '30 2 * * *'
   workflow_dispatch:
@@ -10,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   soak:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
