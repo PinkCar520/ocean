@@ -570,6 +570,11 @@ export class SessionStore {
     await fs.chmod(this.rootDir, 0o700);
   }
 
+  /** Host-bound identity for the plan field, not a grant to the raw session file. */
+  permissionPath(id: string): string {
+    return path.resolve(this.filePath(id));
+  }
+
   private filePath(id: string): string {
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) throw new Error('Invalid session id.');
     return path.join(this.rootDir, `${id}.json`);
