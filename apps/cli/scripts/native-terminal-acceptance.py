@@ -58,7 +58,8 @@ def run(theme, columns):
         os.write(fd, value)
     try:
         wait(lambda b: 'Ocean Code' in plain(b) and 'Type your query' in plain(b), 'initial render')
-        wait(lambda b: '\u001b[?25h' in b.decode(errors='replace'), 'physical cursor visible')
+        wait(lambda b: b'\x1b[?25l' in b, 'native cursor hidden')
+        assert b'\x1b[?25h' not in trace, 'duplicate native cursor visible during editing'
         assert '─' * (columns - 1) in plain(trace), 'terminal width'
         if theme != 'terminal':
             rgb = b'168;61;9' if theme == 'light' else b'237;91;18'
@@ -101,6 +102,7 @@ def run(theme, columns):
         wait(lambda b: re.search(r'❯ /login\s+Sign in', plain(b)), 'command selection')
         send(b'\r')
         wait(lambda b: 'Accepted: /login' in plain(b), 'command submit')
+        assert b'\x1b[?25h' not in trace, 'native cursor must stay hidden throughout active input'
         print(f'PASS {theme} {columns} columns', flush=True)
     finally:
         (OUTPUT / f'{theme}-{columns}.ansi').write_bytes(trace)

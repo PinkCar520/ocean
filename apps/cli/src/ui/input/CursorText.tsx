@@ -4,7 +4,6 @@ import { Cursor } from '../../utils/input/Cursor.js';
 import { firstGrapheme, getGraphemeSegmenter } from '../../utils/input/intl.js';
 import { cursorWidth } from '../../utils/input/cursorWidth.js';
 import { cliColors } from '../design/tokens.js';
-import { useDeclaredCursor } from './DeclaredCursor.js';
 
 export function CursorText({ value, offset, columns, active, maxLines, ghost = '', placeholder, highlightEnd = 0 }: {
   value: string; offset: number; columns: number; active: boolean; maxLines?: number;
@@ -15,10 +14,11 @@ export function CursorText({ value, offset, columns, active, maxLines, ghost = '
   const start = cursor.getViewportStartLine(maxLines);
   const lines = cursor.measuredText.getWrappedLines();
   const visible = lines.slice(start, maxLines && maxLines > 0 ? start + maxLines : undefined);
-  const ref = useDeclaredCursor(line - start, column, active);
+  // The Ink renderer owns native cursor visibility. Draw exactly one Ocean caret;
+  // declaring a native cursor with useCursor also makes a second terminal block visible.
   const caret = (text: string) => <Text color={cliColors.onAccent} backgroundColor={cliColors.selection} inverse={cliColors.monochrome}>{text}</Text>;
-  if (!value && placeholder) return <Box ref={ref} width={columns}><Text>{active ? caret(' ') : ' '}<Text dimColor>{' ' + placeholder}</Text></Text></Box>;
-  return <Box ref={ref} width={columns} flexDirection="column">
+  if (!value && placeholder) return <Box width={columns}><Text>{active ? caret(' ') : ' '}<Text dimColor>{' ' + placeholder}</Text></Text></Box>;
+  return <Box width={columns} flexDirection="column">
     {visible.map((row, index) => {
       const current = index + start === line;
       const segments: React.ReactNode[] = [];
