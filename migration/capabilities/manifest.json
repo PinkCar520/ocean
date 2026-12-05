@@ -34,7 +34,8 @@
         "restored-src/src/types/permissions.ts:44",
         "restored-src/src/utils/permissions/permissions.ts",
         "restored-src/src/utils/permissions/permissionRuleParser.ts",
-        "restored-src/src/tools/PowerShellTool/pathValidation.ts"
+        "restored-src/src/tools/PowerShellTool/pathValidation.ts",
+        "restored-src/src/utils/permissions/filesystem.ts"
       ],
       "bEvidence": [
         "packages/shared/core/src/permission-policy.ts",
@@ -68,7 +69,8 @@
         "packages/shared/core/src/powershell/pathConfig.ts",
         "packages/shared/core/src/powershell/ast.ts:293-360",
         "apps/cli/src/tools/powershell.ts:92–110",
-        "packages/shared/core/src/powershell/permissions.ts:494"
+        "packages/shared/core/src/powershell/permissions.ts:494",
+        "packages/shared/core/src/permissions/filesystem.ts"
       ],
       "contractTests": [
         "apps/cli/src/utils/permission-policy.spec.ts",
@@ -81,14 +83,15 @@
         "apps/cli/src/llm/core-local-runtime.integration.spec.ts",
         "apps/cli/src/tools/powershell.spec.ts"
       ],
-      "testResult": "2026-11-17: all 22 migrations applied to isolated pgvector PG16; Gateway 49 suites / 303 tests, E2E 2 suites / 24 tests, CLI 28 files / 176 tests passed, zero skipped; CLI/Gateway tsc, Prisma validate, diff check passed. Real Bash parser AST replaces whitespace/operator heuristics. Only literal single-command safe forms are auto-read-only; expansions/redirects/compound syntax and traversal fail closed. Duplicate rule IDs are unique across layers and suffix-like literal pattern collisions. 2026-11-21: Gateway Jest resolves the CLI permission and session-grant subpaths through the shared core package. Permission parity and tool runtime targeted regression passed (2 suites / 16 tests). 2026-11-22: Ocean Core v2 PR #17 quality workflow 44938703238 passed (typecheck, unit, HTTP E2E, fault recovery, isolated PostgreSQL). Shared runtime adapters are additive; existing CLI/Gateway primary Agent Loops are not yet unified, so status remains partial. 2026-12-05 exact head 0ee69f952fa8ea81a1c17530300d2b01c8a7569d: CLI Native Terminal Acceptance #75 (47450752473) passed; Ocean Quality Gate #1175 (47450752474) failed, including TS2783 (duplicate valid property in powershell/permissions.ts). No independent PR approval at this head.",
+      "testResult": "2026-11-17: all 22 migrations applied to isolated pgvector PG16; Gateway 49 suites / 303 tests, E2E 2 suites / 24 tests, CLI 28 files / 176 tests passed, zero skipped; CLI/Gateway tsc, Prisma validate, diff check passed. Real Bash parser AST replaces whitespace/operator heuristics. Only literal single-command safe forms are auto-read-only; expansions/redirects/compound syntax and traversal fail closed. Duplicate rule IDs are unique across layers and suffix-like literal pattern collisions. 2026-11-21: Gateway Jest resolves the CLI permission and session-grant subpaths through the shared core package. Permission parity and tool runtime targeted regression passed (2 suites / 16 tests). 2026-11-22: Ocean Core v2 PR #17 quality workflow 44938703238 passed (typecheck, unit, HTTP E2E, fault recovery, isolated PostgreSQL). Shared runtime adapters are additive; existing CLI/Gateway primary Agent Loops are not yet unified, so status remains partial. 2026-12-05 exact head 0ee69f952fa8ea81a1c17530300d2b01c8a7569d: CLI Native Terminal Acceptance #75 (47450752473) passed; Ocean Quality Gate #1175 (47450752474) failed, including TS2783 (duplicate valid property in powershell/permissions.ts). No independent PR approval at this head. 2026-12-05 candidate 3f24928: new filesystem rule regression authored, not yet verified by CI.",
       "gaps": [
         "Complex Bash ASTs/expansions remain conservatively non-read-only rather than fully semantically classified.",
         "Lexical path classification does not replace runtime workspace/symlink validation.",
         "Generated duplicate IDs are stable for a given policy ordering, not permanent editor UUIDs.",
-        "Archive cmdlets require distinct source-read and destination-write authorization. Still open in static review of 0ee69f952fa8ea81a1c17530300d2b01c8a7569d: archive sources are classified as writes, and the current synthetic contract does not verify the read-policy boundary. No dynamic reproduction or equivalence claim."
+        "Archive cmdlets require distinct source-read and destination-write authorization. Still open in static review of 0ee69f952fa8ea81a1c17530300d2b01c8a7569d: archive sources are classified as writes, and the current synthetic contract does not verify the read-policy boundary. No dynamic reproduction or equivalence claim.",
+        "Reference normalizePatternsToPath/read-deny search projection and internal read/write resource authorization still require migration and trusted Host resource binding. Root grouping is adapted to Ocean independent rule decisions; full reference grouped-ignore semantics are not claimed."
       ],
-      "notes": "Permission decisions now expose stable reason/source/rule metadata, exact session grants and file-content policy versions. Approvals pin that version; a changed settings file supersedes an approved call and requests a fresh decision. 2026-11-22 PR #18: CLI print, readline, Ink and default one-shot dispatch portable AgentExecutionEngine. Gateway queued Worker uses shared AgentRuntime lifecycle in fenced Prisma transactions. Full model/tool proposal batches, restored restrictive Skill scopes and journal-backed CLI recovery added. Gateway queue side effects remain Host Adapter responsibilities; AgentExecutionEngine owns model planning and the durable lifecycle. No equivalent promotion without final verified CI and mainline parity."
+      "notes": "Permission decisions now expose stable reason/source/rule metadata, exact session grants and file-content policy versions. Approvals pin that version; a changed settings file supersedes an approved call and requests a fresh decision. 2026-11-22 PR #18: CLI print, readline, Ink and default one-shot dispatch portable AgentExecutionEngine. Gateway queued Worker uses shared AgentRuntime lifecycle in fenced Prisma transactions. Full model/tool proposal batches, restored restrictive Skill scopes and journal-backed CLI recovery added. Gateway queue side effects remain Host Adapter responsibilities; AgentExecutionEngine owns model planning and the durable lifecycle. No equivalent promotion without final verified CI and mainline parity. 2026-12-05 R02 PR #167: 3f24928 adds reference-derived patternWithRoot, getPatternsByRoot and matchingRuleForInput; production matchesFileRule delegates to the shared matcher. Independent rule evaluation and Windows drive anchoring are retained rather than importing cross-rule gitignore negation. Added CLI source-root/deny-identity regression; execution pending."
     },
     {
       "id": "CAP-APPROVAL-BINDING",
