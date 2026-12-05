@@ -1035,6 +1035,7 @@ async function handleCommand(
       console.log(chalk.cyan('  /resume <id>       ') + chalk.white('- Resume a saved session'));
       console.log(chalk.cyan('  /tasks             ') + chalk.white('- Show the current plan and task status'));
       console.log(chalk.cyan('  /permissions [mode|allow <tool> [json]|reset]') + chalk.white('- Show/set mode or manage session grants'));
+      console.log(chalk.cyan('  /add-dir <path> /remove-dir <path>') + chalk.white(' - Manage additional session read directories'));
       console.log(chalk.cyan('  /model [name]      ') + chalk.white('- Switch model'));
       console.log(chalk.cyan('  /skills            ') + chalk.white('- List available skills'));
       console.log(chalk.cyan('  /tools             ') + chalk.white('- List available tools'));
@@ -1091,6 +1092,21 @@ async function handleCommand(
       console.log(formatTaskPlan(session.plan));
       break;
     }
+    case 'add-dir':
+    case 'remove-dir': {
+      const policy = new PermissionPolicy(sessions.workspace, undefined, {
+        sessionId: sessions.activeSession.session.id,
+      });
+      try {
+        if (!args.trim()) throw new Error('Provide a directory path.');
+        const directory = path.resolve(sessions.workspace, args.trim());
+        policy.applySessionUpdates([{ type: command === 'add-dir' ? 'addDirectories' : 'removeDirectories', destination: 'session', directories: [directory] }]);
+        console.log(chalk.green('Session read directories: ' + ([...policy.getAdditionalWorkingDirectories().keys()].join(', ') || '(none)')));
+      } catch (error) {
+        console.log(chalk.red((error as Error).message));
+      }
+      break;
+    }
     case 'permissions':
     case 'mode': {
       const policy = new PermissionPolicy(sessions.workspace, undefined, {
@@ -1109,7 +1125,8 @@ async function handleCommand(
           console.log(chalk.red(`Could not add session grant: ${(error as Error).message}`));
         }
       } else if (args === 'reset' || args === 'clear') {
-        console.log(chalk.green(`Cleared ${policy.clearSessionGrants()} session grant(s).`));
+        policy.clearSessionUpdates();
+        console.log(chalk.green(`Cleared ${policy.clearSessionGrants()} session grant(s) and permission updates.`));
       } else if (!args) {
         console.log(chalk.bold('\n▤ Permission mode: ') + chalk.cyan(policy.getMode()));
         console.log(chalk.gray(`Available: ${modes.join(', ')}`));
