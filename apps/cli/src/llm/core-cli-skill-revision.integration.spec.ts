@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { it } from 'vitest';
+import { SessionStore } from '../utils/session-store.js';
 
 it.each(['unchanged', 'revised'] as const)('recovers an interrupted CLI Run with %s Skill guidance only when its revision matches', async scenario => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-guidance-resume-'));
@@ -115,8 +116,9 @@ it.each(['unchanged', 'revised'] as const)('recovers an interrupted CLI Run with
     // Construct old-format archives from this run's synthetic data, without
     // carrying over a modern Run identity or real user history.
     const sessionDir = join(home, '.ocean', 'sessions');
-    const archived = JSON.parse(await readFile(join(sessionDir, freshSessionId + '.json'), 'utf8'),
-      (key, value) => key === 'coreTurn' || key === 'skillRevision' ? undefined : value);
+    const archived = await new SessionStore(sessionDir).loadPersisted(freshSessionId, workspace);
+    delete archived.coreTurn; delete archived.transcript; delete archived.messageChain;
+    delete (archived as any).skillRevision;
     const fileFor = (id: string) => join(sessionDir, id + '.json');
     const oldActivatedId = randomUUID();
     await writeFile(fileFor(oldActivatedId), JSON.stringify({ ...archived, id: oldActivatedId }));

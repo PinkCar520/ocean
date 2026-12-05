@@ -109,7 +109,7 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     expect(prompt.slice(context, addendum)).toContain('HOME_CONTEXT_FIXTURE');
     expect(prompt.slice(context, addendum)).toContain('WORKSPACE_CONTEXT_FIXTURE');
     expect(prompt.slice(addendum)).toBe('TRUSTED_ADDENDUM_FIXTURE');
-    const session = JSON.parse(await readFile(join(ocean, 'sessions', `${saved.sessionId}.json`), 'utf8'));
+    const session = await historicalStore.loadPersisted(saved.sessionId, workspace);
     expect(session.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant']);
     expect(session.coreTurn).toMatchObject({ runId: expect.any(String), promptIndex: 0 });
     expect((await contents('runtime')).some(name => /^runtime-.*\.json$/.test(name))).toBe(true);
@@ -122,7 +122,7 @@ it('uses Core for ephemeral and durable print while preserving historical transc
       { role: 'assistant', content: 'PROMPT_OK' },
       { role: 'user', content: 'First Core prompt' },
     ]);
-    const migratedSession = JSON.parse(await readFile(sessionFile, 'utf8'));
+    const migratedSession = await historicalStore.loadPersisted(legacy.id, workspace);
     expect(migratedSession.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
     expect(migratedSession.coreTurn).toMatchObject({ runId: expect.any(String), promptIndex: 2 });
 
@@ -145,7 +145,7 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     expect(promptRequests).toHaveLength(4);
     expect(promptRequests[3].filter(message => message.role !== 'system').map(message => message.content))
       .toEqual(expect.arrayContaining(['Legacy transcript prompt', 'First Core prompt', 'Positional resume prompt']));
-    const positionalSession = JSON.parse(await readFile(sessionFile, 'utf8'));
+    const positionalSession = await historicalStore.loadPersisted(legacy.id, workspace);
     expect(positionalSession.messages.map((m: { role: string }) => m.role))
       .toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
 
@@ -168,14 +168,14 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     const interactiveId = '11aa0000-0000-4000-8000-000000000003';
     const interactive = await launchNonPrint('--resume', explicitId, '--fork-session', '--session-id', interactiveId);
     expect(interactive.stdout).toContain(`[Session] ${interactiveId}`);
-    expect(JSON.parse(await readFile(join(ocean, 'sessions', `${interactiveId}.json`), 'utf8')).messages)
-      .toEqual(JSON.parse(originalBytes).messages);
+    expect((await historicalStore.loadPersisted(interactiveId, workspace)).messages)
+      .toEqual((await historicalStore.loadPersisted(explicitId, workspace)).messages);
     expect(await readFile(explicitFile, 'utf8')).toBe(originalBytes);
     expect(promptRequests).toHaveLength(beforeInvalid);
     const forked = await execute('', '--resume', explicitId, '--fork-session', '--session-id', forkId, 'Fork prompt');
     expect(forked.sessionId).toBe(forkId);
     expect(await readFile(explicitFile, 'utf8')).toBe(originalBytes);
-    const forkSession = JSON.parse(await readFile(join(ocean, 'sessions', `${forkId}.json`), 'utf8'));
+    const forkSession = await historicalStore.loadPersisted(forkId, workspace);
     expect(forkSession.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
     expect(promptRequests.at(-1)?.filter(m => m.role === 'user').map(m => m.content))
       .toEqual(['Explicit session prompt', 'Fork prompt']);

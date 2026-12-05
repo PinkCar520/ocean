@@ -134,7 +134,11 @@ it.each(['missing legacy receipt', 'changed content', 'different Run', 'advanced
     const runId = record.coreTurn.runId;
     expect(record.coreTurn.finalText.runId).toBe(runId);
     if (damage === 'missing legacy receipt') delete record.coreTurn.finalText;
-    else if (damage === 'changed content') record.messages.at(-1).content = 'different reply with the same message count';
+    else if (damage === 'changed content') {
+      record.messages = (await sessions.loadPersisted(session.id, workspace)).messages;
+      delete record.transcript; delete record.messageChain;
+      record.messages.at(-1).content = 'different reply with the same message count';
+    }
     else if (damage === 'different Run') record.coreTurn.finalText.runId = 'different-run';
     if (damage !== 'advanced Runtime revision') await writeFile(file, JSON.stringify(record));
     const events = new FileRuntimeEventStore(runtimeDirectory);

@@ -77,7 +77,7 @@ it('reads a legacy session without mutation and materializes the chain on its fi
     const session = await store.create(root);
     const file = join(root, session.id + '.json');
     const legacy = JSON.parse(await readFile(file, 'utf8'));
-    delete legacy.messageChain;
+    delete legacy.messageChain; delete legacy.transcript;
     legacy.messages = [user('legacy')];
     await writeFile(file, JSON.stringify(legacy));
     const before = await readFile(file, 'utf8');

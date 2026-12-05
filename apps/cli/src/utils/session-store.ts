@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ModelMessage } from 'ai';
 import { advanceMessageChain, assertMessageChain, type MessageChain } from './messageChain.js';
+import { hydrateSessionTranscript, recordTranscript, type TranscriptPointer } from './sessionTranscript.js';
 import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
 import { maybePersistLargeToolResult, toolResultResourceForPath } from './permissions/toolResultStorage.js';
@@ -93,6 +94,8 @@ export interface StoredSession {
   messages: ModelMessage[];
   /** Stable identity for durable messages, outside the provider message schema. */
   messageChain?: MessageChain;
+  /** Committed JSONL boundary; messages are hydrated on load. */
+  transcript?: TranscriptPointer;
   coreTurn?: { runId: string; ownerPid?: number; promptIndex?: number; finalText?: CoreFinalTextReceipt; stopFeedback?: CoreStopFeedbackReceipt };
   subagent?: { ownerPid?: number; updatedAt?: string; parentSessionId: string; toolCallId: string; agent: string; inputDigest: string; status: 'prepared' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'; result?: unknown; error?: string };
   plan?: TaskPlanSnapshot;
@@ -506,7 +509,7 @@ export class SessionStore {
     await this.recoverCompletedToolCalls(session);
     // A legacy journal projection is not a committed transcript. Never
     // manufacture durable UUIDs for its synthesized tail on a read.
-    if (session.messages.length !== durableLength) delete session.messageChain;
+    if (session.messages.length !== durableLength) { delete session.messageChain; delete session.transcript; }
     return session;
   }
 
@@ -577,7 +580,7 @@ export class SessionStore {
       }
       const serialized = JSON.stringify(next);
       if (Buffer.byteLength(serialized, 'utf8') > MAX_SESSION_BYTES) throw new Error('Session exceeds local storage limit.');
-      await atomicWriteFile(filePath, serialized, { defaultMode: 0o600 });
+      await this.commitTranscript(filePath, session, next);
       this.drafts.delete(id);
       return next;
     } finally {
@@ -670,7 +673,7 @@ export class SessionStore {
     if (!stats.isFile() || stats.isSymbolicLink() || stats.size > MAX_SESSION_BYTES) {
       throw new Error('Session file is unsafe or too large.');
     }
-    const session = JSON.parse(await fs.readFile(filePath, 'utf-8')) as StoredSession;
+    const session = hydrateSessionTranscript(filePath, JSON.parse(await fs.readFile(filePath, 'utf-8')) as StoredSession);
     if (session.version !== SESSION_VERSION || typeof session.id !== 'string'
       || typeof session.workspace !== 'string' || !Array.isArray(session.messages)
       || session.id !== path.basename(filePath, '.json')) {
@@ -695,6 +698,14 @@ export class SessionStore {
     return session;
   }
 
+  /** Single commit authority. Sync the log before advancing the manifest,
+   * which never duplicates the conversation body. */
+  private async commitTranscript(file: string, current: StoredSession | undefined, next: StoredSession): Promise<void> {
+    next.transcript = await recordTranscript(file, current, next);
+    const { messages: _messages, messageChain: _chain, ...manifest } = next;
+    await atomicWriteFile(file, JSON.stringify(manifest), { defaultMode: 0o600 });
+  }
+
   private async write(session: StoredSession, createOnly = false): Promise<void> {
     await this.ensureDirectory();
     const filePath = this.filePath(session.id);
@@ -716,8 +727,9 @@ export class SessionStore {
       };
       const serialized = JSON.stringify(next);
       if (Buffer.byteLength(serialized, 'utf-8') > MAX_SESSION_BYTES) throw new Error('Session exceeds local storage limit.');
-      await atomicWriteFile(filePath, serialized, { defaultMode: 0o600 });
+      await this.commitTranscript(filePath, current, next);
       session.revision = next.revision;
+      session.transcript = next.transcript;
       session.messageChain = next.messageChain;
       await fs.chmod(filePath, 0o600);
       this.drafts.delete(session.id);

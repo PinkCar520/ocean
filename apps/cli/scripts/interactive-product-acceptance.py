@@ -36,6 +36,38 @@ CSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
 def plain(data):
     return CSI.sub(b'', data).decode('utf-8', errors='replace')
 
+def read_session(file):
+    # Walk the committed JSONL chain independently of the CLI reader.
+    session = json.loads(file.read_text())
+    pointer = session.get('transcript')
+    if pointer is None:
+        return session
+    assert 'messages' not in session
+    count = pointer['bytes']
+    if count:
+        with file.with_suffix('.jsonl').open('rb') as stream:
+            data = stream.read(count)
+        assert len(data) == count and data.endswith(b'\n')
+    else:
+        data = b''
+    entries = {}
+    for line in data.splitlines():
+        entry = json.loads(line)
+        assert entry['sessionId'] == session['id'] and entry['uuid'] not in entries
+        entries[entry['uuid']] = entry
+    messages = []
+    cursor = pointer['headUuid']
+    seen = set()
+    while cursor is not None:
+        assert cursor not in seen
+        seen.add(cursor)
+        entry = entries[cursor]
+        messages.append(entry['message'])
+        cursor = entry['parentUuid']
+    assert len(messages) == pointer['messageCount']
+    session['messages'] = list(reversed(messages))
+    return session
+
 def run():
     with tempfile.TemporaryDirectory(prefix='ocean-pty-product-') as tmp:
         root = pathlib.Path(tmp).resolve()
@@ -291,7 +323,7 @@ def run():
                 assert model_ids == ['pty-alternate', 'pty-alternate']
                 result = [m for m in requests[-1] if m['role'] == 'tool']
                 assert len(result) == 1 and 'ACCEPTANCE_ECHO_UNIQUE_73' in json.dumps(result[0]['content'])
-                persisted = [json.loads(file.read_text()) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
+                persisted = [read_session(file) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
                 assert any('STATE_MCP_CALL_COMPLETE' in json.dumps(session['messages']) and 'ACCEPTANCE_ECHO_UNIQUE_73' in json.dumps([m for m in session['messages'] if m['role'] == 'tool']) for session in persisted)
                 query('/exit')
                 wait(lambda s: 'Resume this session with:' in s, 'independent MCP session exit')
@@ -321,7 +353,7 @@ def run():
                     send(b'1')
                 wait(lambda s: 'STATE_PLAN_COMPLETE' in s and 'Type your query' in s, 'plan tool settled')
                 assert model_ids == ['pty-alternate', 'pty-alternate']
-                sessions = [json.loads(file.read_text()) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
+                sessions = [read_session(file) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
                 plan = next(session['plan'] for session in sessions if 'STATE_PLAN_CASE' in json.dumps(session.get('messages', [])))
                 assert [task['subject'] for task in plan['tasks']] == ['ACCEPTANCE_TASK_ALPHA', 'ACCEPTANCE_TASK_BETA']
                 assert all(task['status'] == 'todo' for task in plan['tasks'])
@@ -337,7 +369,7 @@ def run():
                         wait(lambda s: reply in s and 'Type your query' in s, prompt + ' settled')
                     assert len(requests) == before + 2, 'expected tool invocation and completion: ' + prompt
                 def read_plan():
-                    sessions = [json.loads(file.read_text()) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
+                    sessions = [read_session(file) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
                     return next(session['plan'] for session in sessions if 'STATE_PLAN_CASE' in json.dumps(session.get('messages', [])))
                 real_turn('STATE_UPDATE_CASE', 'STATE_UPDATE_COMPLETE')
                 assert [task['status'] for task in read_plan()['tasks']] == ['done', 'todo']
@@ -362,7 +394,7 @@ def run():
                 query('/manual-acceptance "two files"')
                 wait(lambda s: 'MANUAL_SKILL_COMPLETE' in s and 'Type your query' in s, 'manual-only Skill executes with arguments')
                 assert len(requests) == before + 1, 'manual activation must not require a provider tool-selection round'
-                sessions = [json.loads(file.read_text()) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
+                sessions = [read_session(file) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
                 assert any('MANUAL_GUIDANCE two files' in json.dumps([m for m in session['messages'] if m['role'] == 'tool']) for session in sessions)
                 query('/model-only-acceptance')
                 wait(lambda s: 'Skill is not user-invocable' in s and 'Type your query' in s, 'model-only Skill rejects direct user invocation')
@@ -466,14 +498,14 @@ def run():
                 wait(lambda s: 'SLASH_SESSION_REPLY' in s and 'Type your query' in s, 'real session seed')
                 assert len(requests) == 1
                 session_files = list((home / '.ocean/sessions').glob('*.json'))
-                saved = [(file, json.loads(file.read_text())) for file in session_files if not file.name.startswith('journal-')]
+                saved = [(file, read_session(file)) for file in session_files if not file.name.startswith('journal-')]
                 original_file, original = next((file, session) for file, session in saved if 'SLASH_SESSION_CASE' in json.dumps(session.get('messages', [])))
                 original_id = original['id']
                 check('/sessions', original_id)
                 query('/new')
                 match = wait(lambda s: re.search(r'Started session ([0-9a-f-]{36})', s), 'new session id')
                 assert match.group(1) != original_id
-                assert json.loads(original_file.read_text())['messages'] == original['messages'], 'new session mutated prior conversation'
+                assert read_session(original_file)['messages'] == original['messages'], 'new session mutated prior conversation'
                 wait(lambda s: 'Type your query' in s, 'new session composer')
                 send(b'\x12')
                 wait(lambda s: 'Search prompts' in s, 'cross-session history search')
@@ -489,7 +521,7 @@ def run():
                 check('/resume ' + original_id, 'Resumed ')
                 wait(lambda s: 'SLASH_SESSION_REPLY' in s, 'restored session content')
                 check('/clear', 'Conversation cleared')
-                assert json.loads(original_file.read_text())['messages'] == [], 'clear did not persist'
+                assert read_session(original_file)['messages'] == [], 'clear did not persist'
                 check('/logout', 'Successfully logged out. Credentials removed.')
                 assert not creds.exists(), 'slash logout left credentials'
                 check('/whoami', 'Status: Not Logged In')
@@ -548,7 +580,7 @@ def run():
                     break
             assert reaped, 'CLI failed to exit after authentication and interaction'
             sessions = list((home / '.ocean/sessions').glob('*.json'))
-            persisted = [json.loads(p.read_text()) for p in sessions if not p.name.startswith('journal-')]
+            persisted = [read_session(p) for p in sessions if not p.name.startswith('journal-')]
             assert any('ALLOW_CASE' in json.dumps(s.get('messages', [])) and 'DENY_CASE' in json.dumps(s.get('messages', [])) for s in persisted)
             identity = command('whoami')
             assert 'Logged In' in identity

@@ -33,7 +33,8 @@ describe('CLI local session store', () => {
     const original = await store.create(tempRoot, 'Original', 'fixed-session');
     await store.save(original.id, tempRoot, [{ role: 'user', content: 'preserve legacy history' }]);
     const file = path.join(root, original.id + '.json');
-    const legacy = JSON.parse(await readFile(file, 'utf8'));
+    const legacy = await store.loadPersisted(original.id, tempRoot);
+    delete legacy.transcript; delete legacy.messageChain;
     delete legacy.revision;
     await writeFile(file, JSON.stringify(legacy));
     const before = await readFile(file, 'utf8');
@@ -209,7 +210,7 @@ it('loads legacy snapshots and ignores interrupted temporary and corrupt records
  const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-recovery-'));
  try {
   const store = new SessionStore(root); const session = await store.create(root);
-  const legacy = { ...session }; delete legacy.revision;
+  const legacy = { ...session }; delete legacy.revision; delete legacy.transcript; delete legacy.messageChain;
   await writeFile(path.join(root, `${session.id}.json`), JSON.stringify(legacy));
   await writeFile(path.join(root, `${session.id}.json.crash.ocean-tmp`), '{');
   await writeFile(path.join(root, 'broken.json'), '{');

@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import * as path from 'node:path';
 import { checkReadableInternalPath, type InternalPathResource } from '@ocean/core';
 import { atomicWriteFile } from '../file-system.js';
+import { hydrateSessionTranscript } from '../sessionTranscript.js';
 import { internalDigest, privateDirectory, privateFile, storageRoot } from './internalStorage.js';
 
 const MAX_SESSION_BYTES = 20 * 1024 * 1024;
@@ -24,7 +25,7 @@ export function getSessionMemoryPath(rootDir: string, id: string, workspace: str
 function expectedMemory(rootDir: string, id: string, workspace: string): string | undefined {
   const file = path.join(storageRoot(rootDir), id + '.json');
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id) || !privateFile(file, MAX_SESSION_BYTES)) return undefined;
-  const session = JSON.parse(readFileSync(file, 'utf8'));
+  const session = hydrateSessionTranscript(file, JSON.parse(readFileSync(file, 'utf8')));
   const snapshot = session.compaction;
   if (session.version !== 1 || session.id !== id || session.workspace !== path.resolve(workspace) ||
       !Array.isArray(session.messages) || !snapshot ||
