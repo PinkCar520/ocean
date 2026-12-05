@@ -212,6 +212,7 @@ export function InkApp(props: InkAppProps) {
               permissionSuggestions: context.permissionSuggestions,
               signal: abortController.signal,
             });
+            if (decision.kind === 'approved' && decision.scope === 'permissionUpdates' && decision.persistUpdates && !decision.interrupt && !decision.updatedInput) return { kind: 'permission_update_allow' as const, apply: decision.persistUpdates };
             if (decision.persistUpdates) await decision.persistUpdates();
             if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
             if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'command') return { kind: 'command_allow' as const };
@@ -694,6 +695,7 @@ export async function runInkApp(options: { userId: string; workspace: string; co
     validateRequest: request => request.sessionId === activeSession.session.id &&
       request.policyVersion === approvalPolicy.getPolicyVersion(),
     grantSession: (toolName, args, request) => approvalPolicy.grantSession(toolName, args, undefined, request),
+    applyPermissionSuggestions: (request, updates) => approvalPolicy.applySessionUpdates(updates, request),
   });
   const approvalHandler: ApprovalHandler = (request: ApprovalRequest) => approvalCoordinator.request(request);
 
