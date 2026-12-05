@@ -513,7 +513,17 @@ export async function toAgentToolSet(
   for (const definition of mcpDefinitions) {
     tools[definition.name] = {
       description: definition.description || `Call ${definition.name} on MCP server ${definition.server}.`,
-      inputSchema: jsonSchema(definition.inputSchema as any),
+      inputSchema: jsonSchema<Record<string, unknown>>(definition.inputSchema as any, {
+        validate: async (value: unknown) => {
+          if (!value || typeof value !== 'object' || Array.isArray(value))
+            return { success: false as const, error: new Error('MCP tool arguments must be an object.') };
+          // Use the same compiled MCP schema that the transport validates.
+          const result = definition.validateInput(value);
+          return result.valid
+            ? { success: true as const, value: value as Record<string, unknown> }
+            : { success: false as const, error: new Error('Invalid MCP tool arguments.') };
+        },
+      }),
       // MCP server tools can have arbitrary side effects; require approval by default.
       requiresApproval: (input: any) => permissionPolicy.evaluate(definition.name, input, definition.server) === 'ask',
       permissionServer: definition.server,

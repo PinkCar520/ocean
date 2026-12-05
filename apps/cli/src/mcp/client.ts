@@ -33,6 +33,8 @@ export interface McpToolDefinition {
   description: string;
   server: string;
   inputSchema: Record<string, unknown>;
+  /** Compiled server schema, shared by model input validation and dispatch. */
+  validateInput: JsonSchemaValidator<unknown>;
 }
 
 /**
@@ -270,12 +272,14 @@ export class McpClientManager {
           if (!/^[a-zA-Z0-9_-]+$/.test(toolName) || tool.inputSchema?.type !== 'object') throw new Error('Invalid MCP tool schema or name');
           const publicName = `mcp__${serverId}__${toolName}`;
           if (this.toolRoutes.has(publicName)) throw new Error('Ambiguous MCP tool name');
-          this.validators.set(publicName, new AjvJsonSchemaValidator().getValidator(tool.inputSchema));
+          const validateInput = new AjvJsonSchemaValidator().getValidator(tool.inputSchema);
+          this.validators.set(publicName, validateInput);
           tools.push({
             name: `mcp__${serverId}__${toolName}`,
             description: tool.description || '',
             server: serverId,
             inputSchema: (tool.inputSchema ?? { type: 'object', properties: {} }) as Record<string, unknown>,
+            validateInput,
           });
           this.toolRoutes.set(`mcp__${serverId}__${toolName}`, { serverId, toolName });
         }
@@ -295,8 +299,10 @@ export class McpClientManager {
     options.signal?.throwIfAborted();
     const route = this.toolRoutes.get(toolName);
     if (!route) throw new Error(`Unknown MCP tool: ${toolName}`);
-    const validation = this.validators.get(toolName)?.(args);
-    if (validation && !validation.valid) throw new Error(`Invalid MCP tool arguments: ${validation.errorMessage}`);
+    const validate = this.validators.get(toolName);
+    if (!validate) throw new Error(`Missing MCP input validator: ${toolName}`);
+    const validation = validate(args);
+    if (!validation.valid) throw new Error(`Invalid MCP tool arguments: ${validation.errorMessage}`);
     const { serverId, toolName: remoteToolName } = route;
     const client = this.clients.get(serverId);
     if (!client) {
