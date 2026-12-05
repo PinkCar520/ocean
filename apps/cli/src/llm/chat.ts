@@ -136,7 +136,8 @@ export function applyApprovalGate(
             }
             const additional = definition.additionalPermission ? await definition.additionalPermission(args) : undefined;
             if (additional === 'deny') return { error: 'Additional tool permission denied.' };
-            if (additional !== 'ask' && (!approvalRequired(args) || await definition.internalResourcePermission?.(args))) return definition.execute(args, toolOptions);
+            if (additional !== 'ask' && (!approvalRequired(args) ||
+                (definition.internalResourcePermission && await definition.internalResourcePermission(args)))) return definition.execute(args, toolOptions);
             if (!handler) {
               return {
                 type: 'text',

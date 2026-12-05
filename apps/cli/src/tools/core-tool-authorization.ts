@@ -29,15 +29,18 @@ export function createCliToolAuthorization(
     evaluate: async context => {
       const input = context.input as Record<string, unknown>;
       const tool = tools[context.toolName];
-      const decision = policy.evaluateDecision(context.toolName, input, tool?.permissionServer);
-      const policyDecision = decision.action;
+      const policyDecision = policy.evaluate(context.toolName, input, tool?.permissionServer);
       if (policyDecision === 'deny') return 'deny';
       if (tool?.beforeApproval && await tool.beforeApproval(input)) return 'deny';
       const additional = await tool?.additionalPermission?.(input);
       if (additional === 'deny') return 'deny';
       if (additional === 'ask') return 'ask';
-      if (!decision.managedRulesOnly && (policyDecision === 'allow' || decision.source === 'default') &&
-          await tool?.internalResourcePermission?.(input)) return 'allow';
+      if (tool?.internalResourcePermission) {
+        const decision = policy.evaluateDecision(context.toolName, input, tool.permissionServer);
+        if (decision.action === 'deny') return 'deny';
+        if (!decision.managedRulesOnly && (decision.action === 'allow' || decision.source === 'default') &&
+            await tool.internalResourcePermission(input)) return 'allow';
+      }
       let requiresApproval = false;
       try {
         requiresApproval = typeof tool?.requiresApproval === 'function'
