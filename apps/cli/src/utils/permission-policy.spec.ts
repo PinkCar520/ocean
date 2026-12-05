@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PermissionPolicy } from './permission-policy.js';
-import { SessionPermissionGrants, skillCommandRulesMatch } from '@ocean/core';
+import { SessionPermissionGrants, skillCommandRulesMatch, checkEditableInternalPath, checkReadableInternalPath } from '@ocean/core';
 
 describe('CLI permission policy', () => {
   let tempRoot = '';
@@ -21,6 +21,43 @@ describe('CLI permission policy', () => {
     await mkdir(home);
     return { workspace, home };
   }
+
+  it('exempts scoped internal memory and plan tools without granting arbitrary file access', async () => {
+    const { workspace, home } = await createRoots();
+    const policy = new PermissionPolicy(workspace, home);
+    const input = { action: 'save', key: 'note', text: 'project fact' };
+    expect(policy.evaluateDecision('project_memory', input)).toMatchObject({
+      action: 'allow', ruleId: 'internal:projectMemory',
+    });
+    expect(policy.evaluateDecision('task_plan', { action: 'start', subjects: ['inspect'] })).toMatchObject({
+      action: 'allow', ruleId: 'internal:plan',
+    });
+    expect(policy.evaluate('project_memory', { ...input, path: '/unrelated' })).toBe('ask');
+    expect(policy.evaluate('file_write', { path: '.ocean/settings.json' })).toBe('ask');
+    await mkdir(path.join(workspace, '.ocean'));
+    const settings = path.join(workspace, '.ocean', 'settings.json');
+    await writeFile(settings, JSON.stringify({ deny: ['project_memory'] }));
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('deny');
+    await writeFile(settings, JSON.stringify({ ask: ['project_memory'] }));
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('ask');
+    await writeFile(settings, JSON.stringify({ mode: 'plan' }));
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('deny');
+    await writeFile(settings, JSON.stringify({ mode: 'dontAsk' }));
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('deny');
+  });
+
+  it('requires all internal path forms to match one Host-owned resource', async () => {
+    const { workspace } = await createRoots();
+    const notes = path.join(workspace, 'notes.json');
+    const other = path.join(workspace, 'other.json');
+    const resource = { kind: 'projectMemory', path: notes, scope: 'file', readable: true, editable: true } as const;
+    expect(checkEditableInternalPath([notes, notes], [resource]).behavior).toBe('allow');
+    expect(checkReadableInternalPath([notes, notes], [resource]).behavior).toBe('allow');
+    expect(checkEditableInternalPath([notes, other], [resource]).behavior).toBe('passthrough');
+    expect(checkReadableInternalPath([notes], [resource]).behavior).toBe('passthrough');
+    expect(checkEditableInternalPath([other, other], [resource]).behavior).toBe('passthrough');
+    expect(checkEditableInternalPath([notes, notes], [{ ...resource, editable: false }]).behavior).toBe('passthrough');
+  });
 
   it('returns reason, ruleId and a stable policyVersion for decisions', async () => {
     const { workspace, home } = await createRoots();
