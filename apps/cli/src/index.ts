@@ -142,7 +142,7 @@ program
   .option('--fork-at <message-id>', 'Fork a Gateway session at a specific message')
   .addOption(new Option('--permission-prompt-tool <tool>', 'Ask the SDK host to approve tools').choices(['stdio']))
   .option('--settings <file-or-json>', 'Read additional permission settings for this execution')
-  .option('--add-dir <path...>', 'Add working directories for this invocation', (values: string[], previous: string[]) => [...previous, ...values], [])
+  .option('--add-dir <path...>', 'Add working directories for this invocation', (value: string | string[], previous: string[]) => previous.concat(value), [])
   .option('--setting-sources <sources>', 'Comma-separated permission settings sources: user,project,local')
   .option('--allow-tool <rule>', 'Add a permission allow rule for this execution', (rule, rules: string[]) => [...rules, rule], [])
   .option('--deny-tool <rule>', 'Add a permission deny rule for this execution', (rule, rules: string[]) => [...rules, rule], [])
