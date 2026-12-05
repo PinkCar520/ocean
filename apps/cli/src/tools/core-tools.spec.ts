@@ -36,6 +36,26 @@ describe('CLI file_read tool', () => {
     expect(normalizePatternsToPath(patterns, nested)).toEqual(['/private/**']);
   });
 
+  it('enforces Read and Edit denies on resolved aliases in actual CLI file tools', async () => {
+    const workspace = await realpath(await createWorkspace());
+    if (process.platform === 'win32') return;
+    await mkdir(path.join(workspace, '.ocean'));
+    await mkdir(path.join(workspace, 'private'));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
+      mode: 'acceptEdits',
+      deny: ['Read(/private/**)', 'Edit(/private/**)'],
+    }));
+    await writeFile(path.join(workspace, 'private', 'hidden.txt'), 'private content');
+    await symlink(path.join(workspace, 'private', 'hidden.txt'), path.join(workspace, 'alias.txt'));
+    const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'file-policy-test' });
+    expect(await tools.file_read.additionalPermission?.({ path: 'alias.txt' })).toBe('deny');
+    expect(await tools.file_write.additionalPermission?.({ path: 'alias.txt', content: 'changed' })).toBe('deny');
+    await expect(tools.file_read.execute({ path: 'alias.txt' }, {})).resolves.toMatchObject({ error: expect.any(String) });
+    await expect(tools.file_write.execute({ path: 'alias.txt', content: 'changed' }, {})).resolves.toMatchObject({ error: expect.any(String) });
+    expect(await tools.file_write.additionalPermission?.({ path: '.gitconfig', content: 'config' })).toBe('ask');
+    expect(await tools.file_write.additionalPermission?.({ path: 'public.txt', content: 'ok' })).toBeUndefined();
+  });
+
   it('filters denied and ask-only files from actual CLI Grep and Glob results', async () => {
     const workspace = await realpath(await createWorkspace());
     await mkdir(path.join(workspace, '.ocean'));
