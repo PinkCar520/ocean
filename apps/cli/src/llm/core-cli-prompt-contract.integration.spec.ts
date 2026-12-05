@@ -161,6 +161,13 @@ it('separates ephemeral, legacy transcript and durable Core print execution', as
     });
     expect(promptRequests).toHaveLength(beforeInvalid);
     expect(await readFile(explicitFile, 'utf8')).toBe(originalBytes);
+    const interactiveId = '11aa0000-0000-4000-8000-000000000003';
+    const interactive = await launchNonPrint('--resume', explicitId, '--fork-session', '--session-id', interactiveId);
+    expect(interactive.stdout).toContain(`[Session] ${interactiveId}`);
+    expect(JSON.parse(await readFile(join(ocean, 'sessions', `${interactiveId}.json`), 'utf8')).messages)
+      .toEqual(JSON.parse(originalBytes).messages);
+    expect(await readFile(explicitFile, 'utf8')).toBe(originalBytes);
+    expect(promptRequests).toHaveLength(beforeInvalid);
     const forked = await execute('', '--resume', explicitId, '--fork-session', '--session-id', forkId, 'Fork prompt');
     expect(forked.sessionId).toBe(forkId);
     expect(await readFile(explicitFile, 'utf8')).toBe(originalBytes);

@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import { SpaceService } from '../space/space.service';
 
 const inviteSelect = {
   id: true,
@@ -26,14 +27,15 @@ function sharedSnapshot({ session, ...snapshot }: {
 
 @Injectable()
 export class ConversationShareService {
-  constructor(@Inject('PRISMA_CLIENT') private readonly prisma: PrismaClient) {}
+  constructor(@Inject('PRISMA_CLIENT') private readonly prisma: PrismaClient, private readonly spaceService: SpaceService) {}
 
-  private async ownedSession(sessionId: string, userId: string) {
+  private async ownedSession(sessionId: string, userId: string, requireMembership = false) {
     const session = await this.prisma.session.findFirst({
       where: { id: sessionId, userId },
-      select: { title: true },
+      select: { title: true, spaceId: true },
     });
     if (!session) throw new NotFoundException('Conversation not found.');
+    if (requireMembership) await this.spaceService.assertAccess(userId, session.spaceId);
     return session;
   }
 
@@ -54,7 +56,7 @@ export class ConversationShareService {
   }
 
   async findRecipient(sessionId: string, ownerId: string, identifier: string) {
-    await this.ownedSession(sessionId, ownerId);
+    await this.ownedSession(sessionId, ownerId, true);
     const recipients = await this.prisma.user.findMany({
       where: { OR: [
         { workId: { equals: identifier, mode: 'insensitive' } },
@@ -71,7 +73,7 @@ export class ConversationShareService {
   }
 
   async invite(sessionId: string, ownerId: string, recipientId: string, leafId: string) {
-    const session = await this.ownedSession(sessionId, ownerId);
+    const session = await this.ownedSession(sessionId, ownerId, true);
     if (recipientId === ownerId || !await this.prisma.user.findUnique({
       where: { id: recipientId },
       select: { id: true },
@@ -131,7 +133,7 @@ export class ConversationShareService {
   }
 
   async publish(sessionId: string, ownerId: string, leafId: string) {
-    const { title } = await this.ownedSession(sessionId, ownerId);
+    const { title } = await this.ownedSession(sessionId, ownerId, true);
     const messages = await this.snapshotMessages(sessionId, leafId);
     return this.prisma.publicConversationShare.upsert({
       where: { sessionId },

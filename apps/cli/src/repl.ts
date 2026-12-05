@@ -102,6 +102,7 @@ export async function runRepl(options: ReplOptions) {
       continueSession: options.continueSession,
       resume: options.resume,
       newSessionId: options.newSessionId,
+      forkSession: options.forkSession,
       commandAdditionalDirectories: options.commandAdditionalDirectories,
     });
   } else {
@@ -516,7 +517,7 @@ async function runSingleQuery(
   // Default local execution uses a durable session regardless of output mode.
   // --no-persist/legacy remains available for explicitly ephemeral scripting.
   const sessionStore = options.persistSession !== false &&
-    (options.print || process.env.OCEAN_AGENT_CORE !== 'legacy') ? new SessionStore() : undefined;
+    (options.print || options.resume || options.continueSession || options.newSessionId || options.forkSession || process.env.OCEAN_AGENT_CORE !== 'legacy') ? new SessionStore() : undefined;
   let session = sessionStore && (
     options.continueSession
       ? options.forkSession
@@ -829,11 +830,7 @@ async function runReadlineRepl(options: ReplOptions) {
   // Match the Ink entrypoint: explicit resume/continue takes precedence over
   // a fresh draft, including when stdin is not a TTY.
   const activeSession: { session: StoredSession } = {
-    session: options.resume
-      ? await sessionStore.load(options.resume, options.workspace)
-      : options.continueSession
-        ? await sessionStore.latestOrCreate(options.workspace)
-        : sessionStore.createDraft(options.workspace, 'New session', options.newSessionId),
+    session: await sessionStore.openInteractive(options.workspace, options),
   };
   console.log(chalk.gray(`[Session] ${activeSession.session.id} · ${activeSession.session.title}`));
 

@@ -276,6 +276,20 @@ export class SessionStore {
     return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
+  /** Select the same startup identity for both interactive hosts. */
+  async openInteractive(workspace: string, options: {
+    resume?: string; continueSession?: boolean; forkSession?: boolean; newSessionId?: string;
+  }): Promise<StoredSession> {
+    if (options.forkSession) {
+      const sourceId = options.resume ?? (options.continueSession ? (await this.list(workspace))[0]?.id : undefined);
+      if (!sourceId) throw new Error('No saved session is available to fork.');
+      return this.fork(sourceId, workspace, options.newSessionId);
+    }
+    if (options.resume) return this.load(options.resume, workspace);
+    if (options.continueSession) return this.latestOrCreate(workspace);
+    return this.createDraft(workspace, 'New session', options.newSessionId);
+  }
+
   async latestOrCreate(workspace: string): Promise<StoredSession> {
     await this.pruneJournal().catch(() => undefined);
     const latest = (await this.list(workspace))[0];

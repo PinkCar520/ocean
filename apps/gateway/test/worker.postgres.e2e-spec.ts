@@ -311,7 +311,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   try {
    await db.membership.create({ data: { userId, spaceId: isolated } });
    const session = await db.session.create({ data: { userId, spaceId: isolated, channel: 'cli', title: 'Isolated history' } });
-   await db.message.create({ data: { sessionId: session.id, role: 'user', content: 'Private space history' } });
+   const leaf = await db.message.create({ data: { sessionId: session.id, role: 'user', content: 'Private space history' } });
    const endpoint = '/api/sessions/' + session.id;
    const server = request(app.getHttpServer());
    await server.get(endpoint).auth(auth(), { type: 'bearer' }).expect(200);
@@ -322,6 +322,10 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await server.patch(endpoint).auth(auth(), { type: 'bearer' }).send({ title: 'Unauthorized' }).expect(403);
    await server.post(endpoint + '/fork').auth(auth(), { type: 'bearer' }).expect(403);
    await server.delete(endpoint).auth(auth(), { type: 'bearer' }).expect(403);
+   await server.post(endpoint + '/public-share').auth(auth(), { type: 'bearer' }).send({ leafId: leaf.id }).expect(403);
+   await server.post('/api/chat').auth(auth(), { type: 'bearer' })
+    .send({ sessionId: session.id, messages: [{ role: 'user', content: 'Forbidden resume' }] }).expect(403);
+   expect(await db.publicConversationShare.count({ where: { sessionId: session.id } })).toBe(0);
    expect(await db.session.findUniqueOrThrow({ where: { id: session.id } })).toMatchObject({ title: 'Isolated history' });
    expect(await db.message.count({ where: { sessionId: session.id } })).toBe(1);
    expect(await db.session.count({ where: { spaceId: isolated } })).toBe(1);
