@@ -1,5 +1,5 @@
 import { streamText, type ModelMessage } from 'ai';
-import { skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
+import { assertModelResponseComplete, skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
 
 /** Streaming AI SDK adapter. No tool execute callbacks are exposed to the model. */
 export function createAiSdkStreamingModelPort(options: {
@@ -37,6 +37,7 @@ export function createAiSdkStreamingModelPort(options: {
       // Drain the provider stream before reading its final tool calls.
       await result.consumeStream();
       const calls = await result.toolCalls;
+      assertModelResponseComplete(await result.finishReason, calls.length);
       if (calls.length) {
         return {
           kind: 'tools',

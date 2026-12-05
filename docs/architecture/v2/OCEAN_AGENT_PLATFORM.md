@@ -144,3 +144,9 @@ A01 只在正常回复、工具多回合、轮次预算、Stop 反馈、拒绝�
 ### A01 · Model cancellation boundary (candidate, 2026-12-05)
 
 Reference `restored-src/src/query.ts:1011–1051` checks streaming abort before processing Stop hooks or continuing tool execution. Ocean Gateway `run-runner.ts:364–381` already checks cancellation after provider return; inline `agent-execution-engine.ts:650–665` previously accepted a late model result if its provider resolved despite abort. Reuse the existing Core cancellation state and error path: check the signal before model dispatch after context preparation, and after provider return before decision validation/dispatch. No new loop, event schema, authorization mechanism or retry protocol. Add shared-engine and file-backed CLI adapter regressions for late text/tool responses and cancelled context preparation (mock model boundary, real runtime state and transcript). Candidate tests authored, not locally executed; exact-head CI and independent acceptance required. Reference's streaming synthetic tool results and provider-specific recovery are separate behaviors; no equivalence or whole-A01 closure claimed.
+
+### A01 · 有界交付范围复核（2026-12-05）
+
+参考 query.ts:553–558（实际工具块决定续轮）、1011–1051（取消）、1065–1182（上下文溢出与媒体恢复）、1185–1265（输出截断恢复及不将模型错误交给 Stop）、1267–1357（Stop/终止）、1382–1520（工具结果与取消）、1705–1728（轮次限制）。共享 Core 与默认 CLI/Gateway 已具备正常模型/工具/结果循环、序列化多工具、预算、Stop 反馈、终态、同 Run 恢复；复用既有集成及 PostgreSQL 证据。不同 Host 的持久化/调度不要求照抄本地 while loop。剩余 A01 交付聚焦模型终止状态和有界截断恢复，以及精确候选验收；不扩张到 B01 压缩、B04 并行工具、C01 provider 特有 fallback、A05 兼容退役。引用源码中的实验开关和内部产品能力不作为必做清单。
+
+本候选接入共享 assertModelResponseComplete，CLI 单轮/流式及 Gateway 拒绝非成功结束状态及无工具的 tool-calls，允许 stop 带实际工具调用（符合参考的工具块信号）；Gateway 明确不把该错误当网络重试。拒绝截断是第一道正确性边界，不等于参考有界续写已实现。新增 adapter 回归未运行；还需真实入口验证拒绝不产生成功终态及受控续写（使用既有持久化边界，避免重放工具）。不宣称完整 A01 已验收。

@@ -70,6 +70,20 @@ export interface AgentExecutionResult {
  * worker executes tools. The same decision validation is shared with the
  * synchronous CLI loop, so both hosts reject malformed tool batches alike.
  */
+/** Provider terminal status is not a substitute for a valid model decision.
+ * Reference query.ts treats actual tool blocks as the continuation signal,
+ * but output truncation and explicit errors cannot complete a Run. */
+export class IncompleteModelResponseError extends Error {
+  constructor(readonly finishReason: string) {
+    super('Model response incomplete (finishReason: ' + finishReason + ')');
+    this.name = 'IncompleteModelResponseError';
+  }
+}
+export function assertModelResponseComplete(finishReason: string | undefined, toolCount: number): void {
+  if (finishReason === 'stop' || (finishReason === 'tool-calls' && toolCount > 0)) return;
+  throw new IncompleteModelResponseError(finishReason ?? 'missing');
+}
+
 export function validateAgentModelDecision(decision: AgentModelDecision): AgentModelDecision {
   if (!decision || (decision.kind !== 'complete' && decision.kind !== 'tools'))
     throw new Error('Model returned an invalid decision kind');

@@ -10,7 +10,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { GatewayCoreLifecycle, markInterruptedPreparedTool } from './core-lifecycle';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
-import { AgentExecutionDriver, AgentExecutionEngine, hasModelTurnBudget, countTextTokens, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from '@ocean/core';
+import { AgentExecutionDriver, AgentExecutionEngine, IncompleteModelResponseError, hasModelTurnBudget, countTextTokens, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from '@ocean/core';
 import {
   reasoningEffortSchema,
   runEventSchema,
@@ -355,7 +355,7 @@ export class RunRunner {
         contextBreakdown = result.contextBreakdown;
       } catch (error) {
         if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
-        if (!modelPhaseStarted || error instanceof ModelRequestRejectedError || error instanceof ContextBudgetError) throw error;
+        if (!modelPhaseStarted || error instanceof ModelRequestRejectedError || error instanceof ContextBudgetError || error instanceof IncompleteModelResponseError) throw error;
         // 模型调用多为网络/上游瞬时问题，放回队列退避重试（第 4 项再细化失败分类）
         throw new RetryableError(
           `model call failed: ${error instanceof Error ? error.message : String(error)}`,

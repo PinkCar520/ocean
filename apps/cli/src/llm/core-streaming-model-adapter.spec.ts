@@ -4,11 +4,16 @@ vi.mock('ai', () => ({ streamText: stream }));
 import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js';
 
 describe('streaming Agent Core model adapter', () => {
+ it.each(['length', 'error', 'content-filter', 'other', 'unknown', 'tool-calls'])('rejects incomplete stream finish %s', async finishReason => {
+  stream.mockReturnValueOnce({ consumeStream: async () => undefined, toolCalls: Promise.resolve([]), finishReason: Promise.resolve(finishReason) });
+  const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: 'system', tools: {} });
+  await expect(port.next([{ role: 'user', content: 'hello' }])).rejects.toThrow('Model response incomplete');
+ });
  it('streams text while keeping tool execution outside the provider', async () => {
   const execute = vi.fn();
   stream.mockReturnValueOnce({
    consumeStream: async () => undefined,
-   toolCalls: Promise.resolve([]),
+   toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop'),
   });
   const onText = vi.fn();
   const port = createAiSdkStreamingModelPort({
@@ -24,7 +29,7 @@ describe('streaming Agent Core model adapter', () => {
  });
  it('narrows each request to the intersection of active Skill scopes, including empty', async () => {
   stream.mockClear();
-  stream.mockReturnValue({ consumeStream: async () => undefined, toolCalls: Promise.resolve([]) });
+  stream.mockReturnValue({ consumeStream: async () => undefined, toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop') });
   const execute = vi.fn();
   const port = createAiSdkStreamingModelPort({
    model: {} as any, systemPrompt: 'system',

@@ -1,5 +1,5 @@
 import { generateText, type ModelMessage } from 'ai';
-import { skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
+import { assertModelResponseComplete, skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
 
 /** AI SDK adapter for the portable Agent Core. The model never executes tools.
  * Tool effects are exclusively dispatched by the host ToolRuntime.
@@ -30,6 +30,7 @@ export function createAiSdkModelPort(options: {
         maxRetries: 0,
         abortSignal: signal,
       });
+      assertModelResponseComplete(result.finishReason, result.toolCalls.length);
       if (result.toolCalls.length) {
         return {
           kind: 'tools',

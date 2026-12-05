@@ -6,10 +6,20 @@ vi.mock('ai', () => ({ generateText: generate }));
 import { createAiSdkModelPort } from './core-model-adapter.js';
 
 describe('AI SDK portable Agent Core adapter', () => {
+ it.each(['length', 'error', 'content-filter', 'other', 'unknown', 'tool-calls'])('rejects incomplete model finish %s instead of completion', async finishReason => {
+  generate.mockResolvedValueOnce({ finishReason, text: 'partial', toolCalls: [] });
+  const port = createAiSdkModelPort({ model: {} as any, systemPrompt: 'system', tools: {} });
+  await expect(port.next([{ role: 'user', content: 'hello' }])).rejects.toThrow('Model response incomplete');
+ });
+ it('uses actual tool calls even if the provider reports stop', async () => {
+  generate.mockResolvedValueOnce({ finishReason: 'stop', text: '', toolCalls: [{ toolCallId: 'one', toolName: 'echo', input: {} }] });
+  const port = createAiSdkModelPort({ model: {} as any, systemPrompt: 'system', tools: {} });
+  expect(await port.next([{ role: 'user', content: 'hello' }])).toMatchObject({ kind: 'tools' });
+ });
  it('passes tool schemas to the model but never exposes executors', async () => {
   const execute = vi.fn();
   generate.mockResolvedValueOnce({
-   text: 'Preparing echo.', toolCalls: [{ toolCallId: 'call', toolName: 'echo', input: { message: 'hi' } }],
+   finishReason: 'tool-calls', text: 'Preparing echo.', toolCalls: [{ toolCallId: 'call', toolName: 'echo', input: { message: 'hi' } }],
   });
   const port = createAiSdkModelPort({
    model: {} as any,
@@ -23,7 +33,7 @@ describe('AI SDK portable Agent Core adapter', () => {
  });
  it('narrows each request to the intersection of active Skill scopes, including empty', async () => {
   generate.mockClear();
-  generate.mockResolvedValue({ text: 'done', toolCalls: [] });
+  generate.mockResolvedValue({ finishReason: 'stop', text: 'done', toolCalls: [] });
   const execute = vi.fn();
   const port = createAiSdkModelPort({
    model: {} as any, systemPrompt: 'system',
