@@ -124,8 +124,11 @@ def run():
             offset = len(trace)
             os.write(fd, data)
         def query(value):
+            # Initial Ink render can precede raw-mode activation. Do not accept
+            # kernel echo as evidence that the input component received text.
+            wait(lambda s: not (termios.tcgetattr(fd)[3] & (termios.ICANON | termios.ECHO)), 'terminal raw input ready')
             send(value.encode())
-            wait(lambda s: value in s, 'typed prompt')
+            wait(lambda s: re.search(r'❯\s+' + re.escape(value), s), 'rendered input')
             send(b'\r')
         def call(url):
             try:

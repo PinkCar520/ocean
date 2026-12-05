@@ -1,0 +1,110 @@
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, readdir, lstat, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+import { cases, limits, prepareRequest, usageFromSse } from './agentEvalCases.mjs';
+
+const exec = promisify(execFile);
+const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+const key = process.env.OCEAN_EVAL_API_KEY;
+const model = process.env.OCEAN_EVAL_MODEL;
+const endpoint = new URL(process.env.OCEAN_EVAL_BASE_URL ?? 'https://api.openai.com/v1/');
+if (!key || !model || endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
+  throw Error('Real-model evaluation requires OCEAN_EVAL_API_KEY, OCEAN_EVAL_MODEL and an HTTPS OpenAI-compatible endpoint');
+const upstream = endpoint.href.replace(/\/$/, '') + '/chat/completions';
+const output = resolve(process.argv[2] ?? 'agent-eval.json');
+const image = 'node:24-bookworm-slim';
+const cleanEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' };
+const revision = (await exec('git', ['rev-parse', 'HEAD'], { env: cleanEnv })).stdout.trim();
+const imageInfo = JSON.parse((await exec('docker', ['image', 'inspect', image], { env: cleanEnv })).stdout)[0];
+const results = [];
+for (const task of cases) {
+  const started = performance.now();
+  const root = await mkdtemp(join(tmpdir(), 'ocean-agent-eval-'));
+  const home = join(root, 'home'), project = join(root, 'project'), oracle = join(root, 'oracle');
+  const stats = { requests: 0, inputTokens: 0, outputTokens: 0, usageComplete: true };
+  let passed = false, reason = 'evaluation failed', name;
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.method !== 'POST' || req.url !== '/v1/chat/completions') { res.writeHead(404).end(); return; }
+      let raw = '';
+      for await (const part of req) {
+        raw += part;
+        if (Buffer.byteLength(raw) > limits.requestBytes) throw Error('Request too large');
+      }
+      const body = prepareRequest(raw, model, stats.requests);
+      stats.requests++;
+      const response = await fetch(upstream, { method: 'POST', redirect: 'error',
+        headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(60000) });
+      if (!response.ok || !response.body) { res.writeHead(502).end('Upstream rejected evaluation request'); return; }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of response.body) {
+        size += chunk.length;
+        if (size > limits.responseBytes) throw Error('Response too large');
+        chunks.push(Buffer.from(chunk));
+      }
+      const data = Buffer.concat(chunks);
+      const usage = usageFromSse(data.toString('utf8'));
+      if (usage) { stats.inputTokens += usage.input; stats.outputTokens += usage.output; }
+      else stats.usageComplete = false;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(data);
+    } catch {
+      if (!res.headersSent) res.writeHead(502);
+      res.end('Evaluation proxy rejected request');
+    }
+  });
+  try {
+    for (const dir of [home, project, oracle]) await mkdir(dir);
+    await writeFile(join(project, 'solution.cjs'), task.source);
+    await writeFile(join(oracle, 'test.cjs'), task.oracle);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address();
+    const env = { ...cleanEnv, HOME: home, USERPROFILE: home, OCEAN_API_KEY: 'eval-local-only',
+      OCEAN_GATEWAY_URL: 'http://127.0.0.1:1', DEFAULT_AI_PROVIDER: 'local',
+      LOCAL_MODEL: model, LOCAL_API_KEY: 'eval-local-only', LOCAL_BASE_URL: 'http://127.0.0.1:' + addr.port + '/v1' };
+    const run = exec(process.execPath, [entry, '-p', '--output-format', 'json', '--workspace', project,
+      '--user', 'agent-eval', '--model', model, '--tools', 'file_read,file_edit,file_write',
+      '--setting-sources', '', '--allow-tool', 'file_edit', '--allow-tool', 'file_write',
+      '--max-turns', String(limits.requests), task.prompt], { cwd: project, env, timeout: limits.milliseconds, maxBuffer: 2 * 1024 * 1024 });
+    run.child.stdin.end();
+    const result = JSON.parse((await run).stdout);
+    if (result.status !== 'succeeded' || stats.requests < 1) throw Error('CLI execution failed');
+    if (!stats.usageComplete) throw Error('Provider did not report token usage');
+    const files = await readdir(project);
+    if (files.length !== 1 || files[0] !== 'solution.cjs') throw Error('Unexpected workspace changes');
+    const candidate = join(project, 'solution.cjs');
+    const stat = await lstat(candidate);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536 || await readFile(candidate, 'utf8') === task.source)
+      throw Error('No valid source change');
+    name = 'ocean-eval-' + randomUUID();
+    const check = await exec('docker', ['run', '--rm', '--name', name, '--network', 'none', '--read-only',
+      '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '128m', '--cpus', '1',
+      '--user', '65534:65534', '--mount', 'type=bind,source=' + project + ',target=/project,readonly',
+      '--mount', 'type=bind,source=' + oracle + ',target=/oracle,readonly', imageInfo.Id,
+      'node', '/oracle/test.cjs'], { env: cleanEnv, timeout: 15000, maxBuffer: 65536 });
+    if (check.stdout.trim() !== 'OCEAN_ORACLE_PASS') throw Error('Independent oracle failed');
+    passed = true; reason = 'independent oracle passed';
+  } catch {
+    // Never persist provider errors, prompts, model text, or credentials.
+    reason = 'execution, usage, workspace integrity or oracle check failed';
+  } finally {
+    if (name) await exec('docker', ['rm', '-f', name], { env: cleanEnv, timeout: 10000 }).catch(() => {});
+    if (server.listening) { server.closeAllConnections(); await new Promise(done => server.close(done)); }
+    await rm(root, { recursive: true, force: true });
+    results.push({ id: task.id, passed, reason, elapsedMs: Math.round(performance.now() - started), ...stats });
+    console.log(task.id + ': ' + (passed ? 'PASS' : 'FAIL'));
+  }
+}
+const report = { revision, model, image: imageInfo.Id, limits, passed: results.filter(x => x.passed).length, total: results.length, results };
+await writeFile(output, JSON.stringify(report, null, 2) + '\n');
+if (report.passed !== report.total) process.exitCode = 1;

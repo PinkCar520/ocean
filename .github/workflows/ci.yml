@@ -45,6 +45,8 @@ jobs:
         env:
           OCEAN_CLI_TEST_TARGET: dist
         run: pnpm run ci:unit
+      - name: Verify Agent Eval budget and usage contracts
+        run: node --test apps/cli/scripts/agentEvalCases.test.mjs
       - name: Portable CLI packaging and relocated executable acceptance
         run: |
           node apps/cli/scripts/packageCli.mjs "$RUNNER_TEMP/ocean-cli.tar.gz"
