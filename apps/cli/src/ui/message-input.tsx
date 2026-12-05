@@ -35,6 +35,7 @@ interface MessageInputProps {
   listReferenceFiles?: (onProgress?: (files: string[]) => void, signal?: AbortSignal) => Promise<string[]>;
   listReferenceExtras?: (onProgress?: (items: ReferenceExtra[]) => void, signal?: AbortSignal) => Promise<ReferenceExtra[]>;
   skillCommands?: readonly CommandDescriptor[];
+  listMcpCommands?: (signal?: AbortSignal)=>Promise<CommandDescriptor[]>;
 }
 
 import { commandSuggestions, type CommandDescriptor } from './slashCommands.js';
@@ -55,6 +56,7 @@ export function MessageInput({
   listReferenceFiles,
   listReferenceExtras,
   skillCommands = [],
+  listMcpCommands,
 }: MessageInputProps) {
   // Selection is updated synchronously before any subsequent key handler.
   // React state mirrors this model for rendering; callbacks never read a stale index.
@@ -114,6 +116,8 @@ export function MessageInput({
   const extraReferencesRef = useRef<ReferenceExtra[]>([]);
   const [extraReferences, renderExtraReferences] = useState<ReferenceExtra[]>([]);
   const setExtraReferences = (items: ReferenceExtra[]) => { extraReferencesRef.current = items; renderExtraReferences(items); };
+  const mcpCommandsRef = useRef<CommandDescriptor[]>([]);
+  const [mcpCommands, setMcpCommands] = useState<CommandDescriptor[]>([]);
   // Real filtered suggestions logic
   const getMatches = (val: string, offset: number): InputSuggestion[] => {
     if (historyNav.isActive() || searchRecall.current || dismissedRef.current === val) return [];
@@ -126,7 +130,7 @@ export function MessageInput({
     const midCommand = findMidInputSlashCommand(val, offset);
     if (!midCommand && (!val.startsWith('/') || val.includes(' ') || offset !== val.length)) return [];
     const search = midCommand ? '/' + midCommand.partialCommand : val;
-    return commandSuggestions(search, skillCommands, !!midCommand);
+    return commandSuggestions(search, [...skillCommands,...mcpCommandsRef.current], !!midCommand);
   };
 
   const updateScroll = (newIndex: number, items: readonly InputSuggestion[]) => {
@@ -253,7 +257,15 @@ export function MessageInput({
     }
     return () => controller.abort();
   }, [referenceActive, isActive, listReferenceExtras]);
-  const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, extraReferences, skillCommands, historyNav.active, dismissed]);
+  const commandActive = !historyNav.active && !searchRecall.current && (value.startsWith('/') && !/\s/.test(value) || !!findMidInputSlashCommand(value,cursorOffset));
+  useEffect(()=>{
+    const controller=new AbortController();
+    const publish=(items:CommandDescriptor[])=>{if(!controller.signal.aborted){mcpCommandsRef.current=items;setMcpCommands(items);}};
+    publish([]);
+    if (commandActive && isActive && listMcpCommands) void listMcpCommands(controller.signal).then(publish).catch(()=>publish([]));
+    return ()=>controller.abort();
+  },[commandActive,isActive,listMcpCommands]);
+  const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, extraReferences, skillCommands, mcpCommands, historyNav.active, dismissed]);
 
   const selectedIndex = selectedFor(activeMatches, selection);
   const startIndex = Math.max(0, Math.min(selection.start, selectedIndex, Math.max(0, activeMatches.length - MAX_VISIBLE)));

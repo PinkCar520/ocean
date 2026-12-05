@@ -282,3 +282,20 @@ it('quarantines both servers when namespaced tool names collide', async () => {
     { serverId: 'a', state: 'discovery_failed' }, { serverId: 'a__b', state: 'discovery_failed' },
   ]);
 });
+
+it('discovers prompt-only servers and fetches a paginated prompt over real stdio',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ocean-mcp-prompts-'));
+  const manager=new McpClientManager({workspacePath:process.cwd()} as any);
+  try {
+    const config=join(root,'mcp.json');
+    await writeFile(config,JSON.stringify({mcpServers:{docs:{command:process.execPath,args:[resolve('src/mcp/fixtures/prompts.mjs')],enabled:true}}}));
+    await manager.loadConfig(config);
+    await manager.connectAll();
+    expect(await manager.getAllTools()).toEqual([]);
+    expect(manager.listPromptServers()).toEqual(['docs']);
+    const first=await manager.listPrompts('docs');
+    expect(first).toMatchObject({nextCursor:'next',prompts:[{name:'review'}]});
+    expect(await manager.listPrompts('docs',first.nextCursor)).toMatchObject({prompts:[{name:'second'}]});
+    expect(await manager.getPrompt('docs','review',{target:'README.md'})).toMatchObject({messages:[{role:'user',content:{type:'text',text:'Review README.md'}}]});
+  } finally {await manager.disconnectAll();await rm(root,{recursive:true,force:true});}
+});

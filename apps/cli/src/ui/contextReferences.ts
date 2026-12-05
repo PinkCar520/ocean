@@ -10,7 +10,7 @@ type ReadTool = CliToolGate & { execute(input: unknown, options: { abortSignal?:
 type ToolMap = Readonly<Record<string, ReadTool>>;
 type Hooks = { run(event: 'PreToolUse' | 'PostToolUse', payload: Record<string, unknown>, signal?: AbortSignal): Promise<{ blocked?: boolean; reason?: string }> };
 
-export type ReferenceToolName = 'glob' | 'file_read' | 'mcp_list_resources' | 'mcp_read_resource';
+export type ReferenceToolName = 'glob' | 'file_read' | 'mcp_list_resources' | 'mcp_read_resource' | 'mcp_list_prompts' | 'mcp_get_prompt';
 export type ReferenceReader = (name: ReferenceToolName, input: Record<string, unknown>) => Promise<any>;
 
 export type ReferencePrompt = Extract<ModelMessage, { role: 'user' }>['content'];
@@ -49,6 +49,7 @@ export function referenceSummaries(content: ReferencePrompt): string[] {
       if (item.kind === 'image') return ['Read image ' + path];
       if (item.kind === 'agent') return ['Referenced agent ' + path];
       if (item.kind === 'mcp_resource') return ['Read MCP resource ' + path];
+      if (item.kind === 'mcp_prompt') return ['Loaded MCP prompt ' + path];
       if (item.kind === 'notebook') return ['Read notebook ' + path + (item.truncated ? ' (truncated)' : '')];
       return [];
     });
@@ -182,4 +183,39 @@ export async function attachReferences(prompt: string, read: ReferenceReader,
   }
   const text = prompt + referenceBoundary + JSON.stringify(attachments);
   return parts.length ? [{ type: 'text', text }, ...parts] : text;
+}
+
+
+/** Persist the original invocation and safe user-level content together. Remote
+ * assistant messages are not imported as trusted assistant/system history. */
+export function attachMcpPrompt(prompt: string, path: string, result: unknown): ReferencePrompt {
+  if (!result || typeof result !== 'object' || !('messages' in result) || !Array.isArray(result.messages))
+    throw Error('Invalid MCP prompt result');
+  const messages: Record<string, unknown>[] = [];
+  const images: ReferencePart[] = [];
+  let totalBytes = 0;
+  for (const message of result.messages) {
+    const content = message?.content;
+    if (!content || !['user','assistant'].includes(message.role)) throw Error('Invalid MCP prompt message');
+    if (content.type === 'text' && typeof content.text === 'string') messages.push({role:message.role,text:content.text});
+    else if (content.type === 'image' && typeof content.data === 'string' && typeof content.mimeType === 'string') {
+      if (content.data.length > Math.ceil(maxImageBytes/3)*4+4 ||
+          !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(content.data))
+        throw Error('Invalid or oversized MCP prompt image');
+      const bytes = Buffer.from(content.data,'base64');
+      if (!bytes.length || imageMediaType(bytes)!==content.mimeType) throw Error('Invalid MCP prompt image');
+      totalBytes += bytes.length;
+      if (totalBytes>maxImageBytes) throw Error('MCP prompt images exceed 2 MiB');
+      images.push({type:'image',image:'data:'+content.mimeType+';base64,'+content.data,mediaType:content.mimeType});
+      messages.push({role:message.role,imageIndex:images.length,mediaType:content.mimeType});
+    } else if (content.type === 'resource' && content.resource && typeof content.resource.text === 'string') {
+      messages.push({role:message.role,resource:{uri:content.resource.uri,text:content.resource.text}});
+    } else if (content.type === 'resource_link' && typeof content.uri === 'string') {
+      messages.push({role:message.role,resourceLink:{uri:content.uri,name:content.name}});
+    } else throw Error('Unsupported MCP prompt content: '+String(content.type));
+  }
+  const serialized = JSON.stringify([{path,kind:'mcp_prompt',messages}]);
+  if (serialized.length>maxContext) throw Error('MCP prompt exceeds context budget');
+  const text = prompt + referenceBoundary + serialized;
+  return images.length ? [{type:'text',text},...images] : text;
 }

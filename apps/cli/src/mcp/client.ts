@@ -371,6 +371,33 @@ export class McpClientManager {
     }
   }
 
+  listPromptServers(): string[] {
+    return [...this.clients.entries()].filter(([,client]) => client.getServerCapabilities()?.prompts).map(([id])=>id);
+  }
+
+  private promptClient(serverId: string): Client {
+    this.verifyWorkspaceTrust?.();
+    const client = this.clients.get(serverId);
+    if (!client?.getServerCapabilities()?.prompts) throw Error('MCP server does not expose prompts: ' + serverId);
+    return client;
+  }
+
+  async listPrompts(serverId: string, cursor?: string, signal?: AbortSignal) {
+    const client = this.promptClient(serverId);
+    const result = await client.listPrompts(cursor ? {cursor} : {}, {signal,timeout:10_000});
+    if (this.promptClient(serverId) !== client) throw Error('MCP prompt connection changed');
+    signal?.throwIfAborted();
+    return result;
+  }
+
+  async getPrompt(serverId: string, name: string, args: Record<string,string>, signal?: AbortSignal) {
+    const client = this.promptClient(serverId);
+    const result = await client.getPrompt({name,arguments:args},{signal,timeout:10_000});
+    if (this.promptClient(serverId) !== client) throw Error('MCP prompt connection changed');
+    signal?.throwIfAborted();
+    return result;
+  }
+
   listResourceServers(): string[] {
     return [...this.clients.entries()]
       .filter(([, client]) => client.getServerCapabilities()?.resources)

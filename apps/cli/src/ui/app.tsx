@@ -68,6 +68,7 @@ import { allowedReferenceTool, attachReferences, referencePromptForHistory } fro
 import { filterReferenceFiles } from './contextReferenceIndex.js';
 import { loadSubagents } from '../subagents/delegate.js';
 import { agentReferenceSuggestions, mcpReferenceSuggestions, resolveExtraReference, type ReferenceExtra } from './referenceExtras.js';
+import { createMcpPromptReader, discoverMcpPromptCommands, isMcpPromptCommand, resolveMcpPromptCommand } from './mcpPromptCommands.js';
 import { CONFIG } from '../utils/config.js';
 import { InkApprovalCoordinator, type PendingApproval } from '../approval/ink-approval.js';
 import { ApprovalPrompt, type ApprovalPromptInput } from './approval-prompt.js';
@@ -190,6 +191,14 @@ export function InkApp(props: InkAppProps) {
     return !signal?.aborted && permissionPolicy.getPolicyVersion() === version ? [...agents, ...resources] : [];
   }, [props.workspace, props.tools, props.mcpManager, props.toolContext.verifyWorkspaceTrust, permissionPolicy]);
 
+  const listMcpCommands = useCallback(async (signal?:AbortSignal) => {
+    const servers=props.mcpManager.listPromptServers?.() ?? [];
+    if (!servers.length) return [];
+    props.toolContext.verifyWorkspaceTrust?.();
+    const hooks=LifecycleHooks.load(props.workspace,undefined,props.toolContext.verifyWorkspaceTrust);
+    return discoverMcpPromptCommands(servers,createMcpPromptReader(props.mcpManager,permissionPolicy,hooks,signal));
+  },[props.workspace,props.mcpManager,props.toolContext.verifyWorkspaceTrust,permissionPolicy]);
+
   const handleSubmit = useCallback(async (input: string) => {
     const trimmed = input.trim();
     if (!trimmed || isThinking) return;
@@ -209,7 +218,9 @@ export function InkApp(props: InkAppProps) {
 
     if (trimmed.toLowerCase() === '/mcp') { setMcpOpen(true); return; }
     if (trimmed.toLowerCase() === '/skills') { setSkillsOpen(true); return; }
-    if (trimmed.startsWith('/') && (builtinCommandName(trimmed) || !props.skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0]))) {
+    const manualSkill = manualSkillInput(trimmed,props.skills);
+    const mcpPrompt = !manualSkill && isMcpPromptCommand(trimmed);
+    if (trimmed.startsWith('/') && !mcpPrompt && (builtinCommandName(trimmed) || !manualSkill)) {
       try { await handleCommand(trimmed); }
       catch (err) { setCommandOutput(err instanceof Error ? err.message : String(err)); setCommandType('error'); }
       return;
@@ -235,7 +246,9 @@ export function InkApp(props: InkAppProps) {
         if (permissionPolicy.getPolicyVersion() !== referencePolicyVersion) throw Error('Permission policy changed during reference resolution.');
         return allowedReferenceTool(name, args, props.tools, permissionPolicy, hooks, abortController.signal);
       };
-      const prompt = manualSkillInput(trimmed, props.skills) ? trimmed : await attachReferences(trimmed, readReference,
+      const prompt = manualSkill ? trimmed : mcpPrompt
+        ? await resolveMcpPromptCommand(trimmed,props.mcpManager.listPromptServers?.() ?? [],createMcpPromptReader(props.mcpManager,permissionPolicy,hooks,abortController.signal))
+        : await attachReferences(trimmed, readReference,
         path => resolveExtraReference(path, () => loadSubagents(props.workspace), (props.mcpManager.listResourceServers?.() ?? []), readReference));
       if (permissionPolicy.getPolicyVersion() !== referencePolicyVersion) throw Error('Permission policy changed during reference resolution.');
       // Show only the resolved attachment summaries. The actual content is
@@ -342,7 +355,7 @@ export function InkApp(props: InkAppProps) {
 
     switch (command) {
       case 'help':
-        setCommandOutput(commandHelp(userSkillCommands(props.skills)));
+        setCommandOutput(commandHelp([...userSkillCommands(props.skills),...await listMcpCommands()]));
         setCommandType('help');
         break;
 
@@ -628,6 +641,7 @@ export function InkApp(props: InkAppProps) {
         listReferenceFiles={listReferenceFiles}
         listReferenceExtras={listReferenceExtras}
         skillCommands={userSkillCommands(props.skills)}
+        listMcpCommands={listMcpCommands}
         frameHeight={frameHeight}
         rowsBelowInput={showExitHint ? 1 : 0}
         isActive={!pendingApproval && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen}
