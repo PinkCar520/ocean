@@ -7,6 +7,7 @@ export interface CliToolGate {
   commandGrantEligible?: (input: unknown) => boolean | Promise<boolean>;
   commandRulesMatch?: (input: unknown, scopes: readonly (readonly string[] | null)[]) => boolean | Promise<boolean>;
   permissionServer?: string;
+  permissionSuggestions?: (input: unknown) => Promise<readonly import('@ocean/core').FilesystemPermissionSuggestion[]>;
   additionalPermission?: (input: unknown) => Promise<'deny' | 'ask' | undefined>;
   skillCommandPolicyVersion?: (skillId: string) => string | undefined;
   skillInteractivePolicyVersion?: (skillId: string) => string | undefined;
@@ -72,6 +73,11 @@ export function createCliToolAuthorization(
     },
     verifySkillBinding: async binding => !!tools.activate_skill?.verifySkillBinding?.(binding),
     policyVersion: async () => policy.getPolicyVersion(),
-    approve,
+    approve: approve ? async context => {
+      let permissionSuggestions: readonly import('@ocean/core').FilesystemPermissionSuggestion[] = [];
+      try { permissionSuggestions = await tools[context.toolName]?.permissionSuggestions?.(context.input) ?? []; }
+      catch { /* Suggestions are advisory; an error cannot grant permission. */ }
+      return approve({ ...context, permissionSuggestions });
+    } : undefined,
   };
 }
