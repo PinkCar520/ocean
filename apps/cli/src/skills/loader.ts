@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import * as yaml from 'js-yaml';
 import { z } from 'zod';
-import { resolveSkills, parseSkillCommandRules, parseBooleanFrontmatter, type SkillDescriptor } from '@ocean/core';
+import { resolveSkills, parseSkillCommandRules, parseBooleanFrontmatter, parseArgumentNames, type SkillDescriptor } from '@ocean/core';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pluginContributions } from '../plugins/registry.js';
@@ -15,6 +15,8 @@ const skillSchema = z.object({
   'requires-approval': z.union([z.array(z.string()), z.string()]).optional(),
   'disable-model-invocation': z.unknown().optional(),
   'user-invocable': z.unknown().optional(),
+  'argument-hint': z.string().optional(),
+  arguments: z.union([z.string(), z.array(z.string())]).optional(),
   compatibility: z.string().optional(),
   locales: z.record(z.string(), z.object({
     displayName: z.string(),
@@ -48,6 +50,8 @@ function parseFrontmatter(content: string): { manifest: SkillManifest | null; bo
         'requires-approval': normalizeTools(parsed.data['requires-approval']),
         ...(parsed.data['disable-model-invocation'] !== undefined && { 'disable-model-invocation': parseBooleanFrontmatter(parsed.data['disable-model-invocation']) }),
         ...(parsed.data['user-invocable'] !== undefined && { 'user-invocable': parseBooleanFrontmatter(parsed.data['user-invocable']) }),
+        ...(parsed.data['argument-hint'] !== undefined && { 'argument-hint': parsed.data['argument-hint'] }),
+        ...(parsed.data.arguments !== undefined && { arguments: parseArgumentNames(parsed.data.arguments) }),
         compatibility: parsed.data.compatibility,
         locales: parsed.data.locales,
       },
@@ -147,6 +151,7 @@ export function buildCatalogXml(skills: LoadedSkill[]): string {
     xml += `  <skill>\n`;
     xml += `    <name>${escapeCatalogXml(skill.manifest.name)}</name>\n`;
     xml += `    <description>${escapeCatalogXml(skill.manifest.description)}</description>\n`;
+    if (skill.manifest['argument-hint']) xml += `    <argument-hint>${escapeCatalogXml(skill.manifest['argument-hint'])}</argument-hint>\n`;
     if (skill.manifest['allowed-tools']) {
       xml += `    <allowed-tools>${escapeCatalogXml(skill.manifest['allowed-tools'].join(', '))}</allowed-tools>\n`;
     }

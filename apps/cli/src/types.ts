@@ -59,6 +59,8 @@ export interface SkillManifest {
   'requires-approval'?: string[];
   'disable-model-invocation'?: boolean;
   'user-invocable'?: boolean;
+  'argument-hint'?: string;
+  arguments?: string[];
   compatibility?: string;
   locales?: Record<string, {
     displayName: string;

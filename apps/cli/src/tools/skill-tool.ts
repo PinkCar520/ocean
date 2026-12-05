@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { substituteArguments } from '@ocean/core';
 import type { LoadedSkill } from '../types.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import { activateBundledSkill, type BundledSkillSession } from '../skills/bundledSkills.js';
@@ -10,19 +11,22 @@ export function createSkillActivationTool(skills: LoadedSkill[], session?: () =>
     description: 'Load the full instructions for one of the listed Ocean skills.',
     inputSchema: z.object({
       skill_name: z.string().min(1).describe('Name from the available skills list'),
+      args: z.string().max(16000).optional().describe('Optional raw Skill arguments'),
     }),
-    async execute(input: { skill_name: string }) {
+    async execute(input: { skill_name: string; args?: string }) {
       const skill = skills.find((item) => item.manifest.name === input.skill_name);
       if (!skill) return { error: `Skill "${input.skill_name}" is not available in this workspace.` };
       if (skill.manifest['disable-model-invocation']) return { error: `Skill "${input.skill_name}" cannot be used with activate_skill due to disable-model-invocation.` };
-      const instructions = skill.content;
+      const body = skill.content;
+      const instructions = substituteArguments(body, input.args, true, skill.manifest.arguments);
       const resourceDirectory = session ? await activateBundledSkill(skill, session()) : undefined;
       return {
         skill: skill.manifest.name,
         instructions,
         sourcePath: skill.sourcePath,
         ...(resourceDirectory ? { resourceDirectory } : {}),
-        skillRevision: skillRevision(skill, instructions),
+        ...(input.args !== undefined && { args: input.args }),
+        skillRevision: skillRevision(skill, body),
       };
     },
   };

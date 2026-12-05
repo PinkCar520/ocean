@@ -209,3 +209,5 @@ export { getFileReadIgnorePatterns } from './permission-policy.js';
 
 export { parseSessionPermissionUpdate, applyPermissionUpdate, applyPermissionUpdates, extractRules, hasRules, supportsPersistence } from './permissions/permissionUpdate.js';
 export type { SessionPermissionUpdate, SessionPermissionContext } from './permissions/permissionUpdate.js';
+
+export { parseArguments, parseArgumentNames, generateProgressiveArgumentHint, substituteArguments } from './skills/argumentSubstitution.js';

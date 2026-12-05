@@ -1,5 +1,5 @@
 import type { ModelMessage } from 'ai';
-import type { SkillBinding } from '@ocean/core';
+import { substituteArguments, type SkillBinding } from '@ocean/core';
 import type { LoadedSkill } from '../types.js';
 import { skillRevision } from './skill-revision.js';
 
@@ -45,23 +45,25 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
       if (restoring) throw new Error('Previously activated Skill has no version evidence; start a new session.');
       return describe(result.skill);
     }
+    const body = skill.content;
     if (typeof result.skillRevision !== 'string' || typeof result.instructions !== 'string' ||
-        skillRevision(skill, result.instructions) !== result.skillRevision ||
-        skillRevision(skill, skill.content) !== result.skillRevision)
+        (result.args !== undefined && typeof result.args !== 'string') ||
+        substituteArguments(body, result.args as string | undefined, true, skill.manifest.arguments) !== result.instructions ||
+        skillRevision(skill, body) !== result.skillRevision)
       throw new Error('Previously activated Skill version changed; start a new session.');
     return describe(result.skill, result.skillRevision);
   };
   const restoreSkills = (messages: readonly ModelMessage[]): SessionSkillActivation[] => {
-    const calls = new Map<string, string>();
+    const calls = new Map<string, { name: string; args?: string }>();
     const active = new Map<string, SessionSkillActivation>();
     for (const message of messages) {
       if (!Array.isArray(message.content)) continue;
       for (const part of message.content) {
         if (part.type === 'tool-call' && part.toolName === 'activate_skill' &&
             part.input && typeof part.input === 'object' && !Array.isArray(part.input)) {
-          const name = (part.input as Record<string, unknown>).skill_name;
-          if (typeof name === 'string' && !calls.has(part.toolCallId))
-            calls.set(part.toolCallId, name);
+          const { skill_name: name, args } = part.input as Record<string, unknown>;
+          if (typeof name === 'string' && (args === undefined || typeof args === 'string') && !calls.has(part.toolCallId))
+            calls.set(part.toolCallId, { name, args });
         } else if (part.type === 'tool-result') {
           const requested = calls.get(part.toolCallId);
           if (!requested) continue;
@@ -70,7 +72,9 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
             output.type === 'json' && 'value' in output ? output.value : output;
           // Only a correctly paired successful receipt can create a binding.
           if (part.toolName === 'activate_skill' && value && typeof value === 'object' &&
-              'skill' in value && value.skill === requested) {
+              'skill' in value && value.skill === requested.name) {
+            const receiptArgs = 'args' in value ? value.args : undefined;
+            if (receiptArgs !== requested.args) throw new Error('Previously activated Skill arguments changed; start a new session.');
             const skill = activatedSkill('activate_skill', value, true);
             if (skill) active.set(skill.id, skill);
           }
