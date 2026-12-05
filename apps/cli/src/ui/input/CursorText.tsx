@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useContext } from 'react';
+import { useDeclaredCursor, NativeCaretContext } from './DeclaredCursor.js';
 import { Box, Text } from 'ink';
 import { Cursor } from '../../utils/input/Cursor.js';
 import { firstGrapheme, getGraphemeSegmenter } from '../../utils/input/intl.js';
@@ -14,18 +15,19 @@ export function CursorText({ value, offset, columns, active, maxLines, ghost = '
   const start = cursor.getViewportStartLine(maxLines);
   const lines = cursor.measuredText.getWrappedLines();
   const visible = lines.slice(start, maxLines && maxLines > 0 ? start + maxLines : undefined);
-  // The Ink renderer owns native cursor visibility. Draw exactly one Ocean caret;
-  // declaring a native cursor with useCursor also makes a second terminal block visible.
+  const nativeVisible = useContext(NativeCaretContext);
+  const ref = useDeclaredCursor({ line: line - start, column, active });
+  const drawCaret = active && !nativeVisible;
   const caret = (text: string) => <Text color={cliColors.onAccent} backgroundColor={cliColors.selection} inverse={cliColors.monochrome}>{text}</Text>;
-  if (!value && placeholder) return <Box width={columns}><Text>{active ? caret(' ') : ' '}<Text dimColor>{' ' + placeholder}</Text></Text></Box>;
-  return <Box width={columns} flexDirection="column">
+  if (!value && placeholder) return <Box ref={ref} width={columns}><Text>{drawCaret ? caret(' ') : ' '}<Text dimColor>{' ' + placeholder}</Text></Text></Box>;
+  return <Box ref={ref} width={columns} flexDirection="column">
     {visible.map((row, index) => {
       const current = index + start === line;
       const segments: React.ReactNode[] = [];
       let found = false;
       for (const { segment, index: local } of getGraphemeSegmenter().segment(row.text)) {
         const absolute = row.startOffset + local;
-        const selected = active && current && absolute === cursor.offset;
+        const selected = drawCaret && current && absolute === cursor.offset;
         if (selected) found = true;
         segments.push(<Text key={absolute} color={selected ? cliColors.onAccent : absolute < highlightEnd ? cliColors.accent : cliColors.foreground}
           backgroundColor={selected ? cliColors.selection : undefined} inverse={selected && cliColors.monochrome}>{segment}</Text>);
@@ -33,7 +35,7 @@ export function CursorText({ value, offset, columns, active, maxLines, ghost = '
       if (current && !found && active) {
         const suffix = cursor.isAtEnd() ? ghost : '';
         const first = firstGrapheme(suffix);
-        segments.push(<React.Fragment key="cursor">{caret(first || ' ')}</React.Fragment>);
+        segments.push(<React.Fragment key="cursor">{drawCaret ? caret(first || ' ') : <Text>{first || ' '}</Text>}</React.Fragment>);
         if (first) {
           let remaining = Math.max(0, columns - column - cursorWidth(first));
           let rest = '';

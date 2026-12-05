@@ -4,7 +4,8 @@ import type { PermissionMode } from '@ocean/core/permission-policy';
 import { LifecycleHooks } from '../utils/lifecycle-hooks.js';
 import { ensureWorkspaceTrust, confirmWorkspaceTrust } from '../utils/permissions/workspaceTrust.js';
 import React, { useState, useCallback, useEffect, useRef, useMemo, useLayoutEffect } from 'react';
-import { render, Box, Text, useInput, useApp, useStdin, measureElement, type DOMElement } from 'ink';
+import { Box, Text, useInput, useApp, useStdin, measureElement, type DOMElement } from 'ink';
+import { renderTerminal } from './input/renderTerminal.js';
 import TextInput from 'ink-text-input';
 import type { ModelMessage } from 'ai';
 import type { CliConfig, LoadedSkill, ModelProvider, ToolContext } from '../types.js';
@@ -744,7 +745,7 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
   const displayName = await resolveDisplayName(apiKey);
 
   let action: 'login' | 'exit' = 'exit';
-  const { waitUntilExit } = render(
+  const { waitUntilExit } = await renderTerminal(
     <InkApp
       userId={options.userId}
       displayName={displayName}

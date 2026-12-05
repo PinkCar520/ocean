@@ -215,7 +215,7 @@ export function MessageInput({
   const highlightEnd = value.startsWith('/') ? (firstSpace === -1 ? value.length : firstSpace) : 0;
   const maxLines = Math.max(1, Math.floor(terminalRows / 2) - 3);
 
-  if (historySearch.state) return <HistorySearchDialog {...historySearch.state} />;
+  if (historySearch.state) return <HistorySearchDialog {...historySearch.state} active={isActive && !isThinking} />;
 
   return (
     <Box flexDirection="column" marginTop={1}>

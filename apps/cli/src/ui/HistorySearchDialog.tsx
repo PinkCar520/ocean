@@ -6,8 +6,8 @@ import { searchPrompts } from '../hooks/useHistorySearch.js';
 import wrapAnsi from 'wrap-ansi';
 import { CursorText } from './input/CursorText.js';
 
-export function HistorySearchDialog({ query, offset = query.length, entries, index }: {
-  query: string; offset?: number; entries: readonly string[]; index: number;
+export function HistorySearchDialog({ query, offset = query.length, entries, index, active = true }: {
+  query: string; offset?: number; active?: boolean; entries: readonly string[]; index: number;
 }) {
   const { stdout } = useStdout();
   const matches = searchPrompts(entries, query);
@@ -18,7 +18,7 @@ export function HistorySearchDialog({ query, offset = query.length, entries, ind
   const preview = matches[index] ? wrapAnsi(matches[index], previewWidth, { hard: true, trim: false }).split('\n') : [];
   return <Box flexDirection="column">
     <Text bold color={cliColors.permission}>Search prompts</Text>
-    <Box><Text>Filter history: </Text><CursorText value={query} offset={offset} columns={Math.max(2, (stdout.columns || 80) - 17)} active maxLines={3} /></Box>
+    <Box><Text>Filter history: </Text><CursorText value={query} offset={offset} columns={Math.max(2, (stdout.columns || 80) - 17)} active={active} maxLines={3} /></Box>
     <Box flexDirection={wide ? 'row' : 'column'} marginY={1}>
     <Box flexDirection="column" width={wide ? '50%' : '100%'} flexShrink={0}>
       {matches.slice(start, start + count).map((value, i) => <Text key={start + i} wrap="truncate-end" color={start + i === index ? cliColors.accent : undefined}>{selectionMarker(start + i === index)}{value.replace(/\s+/g, ' ')}</Text>)}
