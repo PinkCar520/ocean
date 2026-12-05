@@ -17,6 +17,8 @@ export interface ToolPolicyContext {
   invocationId: string;
   toolName: string;
   input: unknown;
+  /** Host-computed advisory permission updates, never implicit consent. */
+  permissionSuggestions?: readonly import('./permissions/filesystem.js').FilesystemPermissionSuggestion[];
   /** Runtime-derived Skill authorization context; never provided by model input. */
   skillApprovalContext?: string;
   /** Host-certified eligibility for exact, Run-local command grants. */
