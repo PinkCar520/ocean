@@ -284,6 +284,9 @@ importers:
       '@ai-sdk/anthropic':
         specifier: ^4.0.106
         version: 4.0.106(zod@4.6.7)
+      '@ai-sdk/deepseek':
+        specifier: ^3.0.88
+        version: 3.0.88(zod@4.6.7)
       '@ai-sdk/google':
         specifier: ^4.0.122
         version: 4.0.122(zod@4.6.7)

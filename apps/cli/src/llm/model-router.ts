@@ -1,6 +1,7 @@
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
+import { createDeepSeek } from '@ai-sdk/deepseek';
 import { wrapLanguageModel } from 'ai';
 import { chatImageMiddleware } from '@ocean/core';
 import type { ModelConfig, ModelProvider, CliConfig } from '../types.js';
@@ -106,30 +107,36 @@ export function createModelRouter(config: CliConfig): ModelRouter {
       return createGoogleGenerativeAI({ apiKey: resolved.apiKey })(resolved.id);
     }
 
-    const isDeepseekCompatible = resolved.provider === 'dashscope' || resolved.provider === 'deepseek';
-    // Reasoning effort is configurable; defaults to 'medium' to leave enough
-    // output-token budget for tool-call arguments. 'high' can truncate JSON.
-    const reasoningEffort = config.deepseekReasoningEffort ?? 'medium';
-    const thinkingEnabled = config.deepseekThinking !== false;
+    // Use the provider-native adapter already used by Gateway. OpenAI Chat
+    // drops DeepSeek's reasoning_content on both input and output.
+    if (resolved.provider === 'deepseek') {
+      const thinkingEnabled = config.deepseekThinking !== false;
+      const reasoningEffort = config.deepseekReasoningEffort ?? 'medium';
+      const deepseek = createDeepSeek({
+        baseURL: resolved.baseURL, apiKey: resolved.apiKey,
+        fetch: async (input, init) => {
+          if (typeof init?.body === 'string') {
+            const body = JSON.parse(init.body);
+            body.thinking = { type: thinkingEnabled ? 'enabled' : 'disabled' };
+            if (thinkingEnabled) body.reasoning_effort = reasoningEffort;
+            else delete body.reasoning_effort;
+            return globalThis.fetch(input, { ...init, body: JSON.stringify(body) });
+          }
+          return globalThis.fetch(input, init);
+        },
+      });
+      return wrapLanguageModel({ model: deepseek(resolved.id), middleware: chatImageMiddleware });
+    }
 
     const model = createOpenAI({
       baseURL: resolved.baseURL,
       apiKey: resolved.apiKey || 'empty',
-      ...(isDeepseekCompatible && resolved.id.includes('deepseek') ? {
+      ...(resolved.provider === 'dashscope' && resolved.id.includes('deepseek') ? {
         fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-          if (init?.body && typeof init.body === 'string') {
-            try {
-              const body = JSON.parse(init.body);
-              if (resolved.provider === 'deepseek') {
-                if (thinkingEnabled) {
-                  body.thinking = { type: 'enabled' };
-                  body.reasoning_effort = reasoningEffort;
-                }
-              } else {
-                body.enable_thinking = true;
-              }
-              init.body = JSON.stringify(body);
-            } catch { /* ignore */ }
+          if (typeof init?.body === 'string') {
+            const body = JSON.parse(init.body);
+            body.enable_thinking = true;
+            return globalThis.fetch(input, { ...init, body: JSON.stringify(body) });
           }
           return globalThis.fetch(input, init);
         },

@@ -1,4 +1,5 @@
 import { generateText, type ModelMessage } from 'ai';
+import { isNativeDeepSeek, providerMessages } from './provider-continuation.js';
 import { assertModelResponseComplete, skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
 
 /** AI SDK adapter for the portable Agent Core. The model never executes tools.
@@ -20,7 +21,7 @@ export function createAiSdkModelPort(options: {
       const result = await generateText({
         model: options.model,
         system: options.systemPrompt,
-        messages: [...messages],
+        messages: providerMessages(options.model, messages),
         tools: definitions,
         // Keep definitions for historical tool results and response validation;
         // activeTools narrows only the current provider request. [] means none.
@@ -31,9 +32,11 @@ export function createAiSdkModelPort(options: {
         abortSignal: signal,
       });
       assertModelResponseComplete(result.finishReason, result.toolCalls.length);
+      const continuation = isNativeDeepSeek(options.model) && result.reasoningText ? { deepseekReasoning: result.reasoningText } : {};
       if (result.toolCalls.length) {
         return {
           kind: 'tools',
+          ...continuation,
           text: result.text,
           calls: result.toolCalls.map(call => ({
             id: call.toolCallId,
@@ -42,7 +45,7 @@ export function createAiSdkModelPort(options: {
           })),
         };
       }
-      return { kind: 'complete', text: result.text };
+      return { kind: 'complete', text: result.text, ...continuation };
     },
   };
 }

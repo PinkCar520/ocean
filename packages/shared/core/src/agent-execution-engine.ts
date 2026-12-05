@@ -5,8 +5,8 @@ import { countInlineModelTurns, hasModelTurnBudget, type RuntimeEventStore, type
 import { createHash } from 'node:crypto';
 
 export type AgentModelDecision =
-  | { kind: 'complete'; text: string }
-  | { kind: 'tools'; calls: readonly { id: string; name: string; input: unknown }[]; text?: string };
+  | { kind: 'complete'; text: string; deepseekReasoning?: string }
+  | { kind: 'tools'; calls: readonly { id: string; name: string; input: unknown }[]; text?: string; deepseekReasoning?: string };
 /** A model-facing restriction derived from durable Runtime state, never authorization. */
 export interface AgentModelRequestPolicy {
   skillToolScopes: readonly (readonly string[] | null)[];
@@ -87,6 +87,8 @@ export function assertModelResponseComplete(finishReason: string | undefined, to
 export function validateAgentModelDecision(decision: AgentModelDecision): AgentModelDecision {
   if (!decision || (decision.kind !== 'complete' && decision.kind !== 'tools'))
     throw new Error('Model returned an invalid decision kind');
+  if (decision.deepseekReasoning !== undefined && typeof decision.deepseekReasoning !== 'string')
+    throw new Error('Invalid provider reasoning continuation');
   if (decision.kind === 'complete') {
     if (typeof decision.text !== 'string') throw new Error('Model returned invalid completion text');
     return decision;
@@ -813,6 +815,7 @@ export class AgentExecutionEngine<Message> {
           const toolDecision: AgentModelDecision = {
             kind: 'tools', calls: [call],
             text: callIndex === 0 ? decision.text : undefined,
+            ...(callIndex === 0 && decision.deepseekReasoning !== undefined ? { deepseekReasoning: decision.deepseekReasoning } : {}),
           };
           const next = ports.toMessages?.(toolDecision, result) ?? [ports.toMessage(toolDecision, result)];
           await ports.transcript.append(sessionId, messages.length, next);

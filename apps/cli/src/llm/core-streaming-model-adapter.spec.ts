@@ -44,3 +44,27 @@ describe('streaming Agent Core model adapter', () => {
   expect(execute).not.toHaveBeenCalled();
  });
 });
+
+
+it('surfaces the actual provider failure rather than the secondary no-output exception', async () => {
+  stream.mockImplementationOnce(options => ({
+    consumeStream: async () => { options.onError({ error: { statusCode: 400, message: 'Missing reasoning_content' } }); },
+    get toolCalls() { throw new Error('No output generated. Check the stream for errors.'); },
+  }));
+  const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: 'system', tools: {} });
+  await expect(port.next([{ role: 'user', content: 'inspect' }])).rejects.toThrow('HTTP 400): Missing reasoning_content');
+});
+it('retains native DeepSeek reasoning deltas as continuation data, not visible text', async () => {
+  stream.mockImplementationOnce(options => ({
+    consumeStream: async () => {
+      options.onChunk({ chunk: { type: 'reasoning-delta', text: 'opaque-' } });
+      options.onChunk({ chunk: { type: 'reasoning-delta', text: 'continuation' } });
+    },
+    toolCalls: Promise.resolve([{ toolCallId: 'one', toolName: 'echo', input: {} }]),
+    finishReason: Promise.resolve('tool-calls'),
+  }));
+  const onText = vi.fn();
+  const port = createAiSdkStreamingModelPort({ model: { provider: 'deepseek.chat' } as any, systemPrompt: 'system', tools: {}, onText });
+  expect(await port.next([{ role: 'user', content: 'inspect' }])).toMatchObject({ kind: 'tools', deepseekReasoning: 'opaque-continuation' });
+  expect(onText).not.toHaveBeenCalled();
+});

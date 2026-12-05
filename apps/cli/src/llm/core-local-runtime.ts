@@ -460,10 +460,12 @@ async function executeCoreLocal(
     onToolResult: options.onToolResult,
     toMessage: decision => ({ role: 'assistant', content: decision.kind === 'complete' ? decision.text : '' }),
     toMessages: (decision, result) => {
-      if (decision.kind === 'complete') return [{ role: 'assistant', content: decision.text }];
+      const reasoning = decision.deepseekReasoning === undefined ? [] : [{ type: 'reasoning' as const, text: decision.deepseekReasoning }];
+      if (decision.kind === 'complete') return [{ role: 'assistant', content: reasoning.length ? [...reasoning, { type: 'text', text: decision.text }] : decision.text }];
       const call = decision.calls[0];
       return [
         { role: 'assistant', content: [
+          ...reasoning,
           ...(decision.text ? [{ type: 'text', text: decision.text }] : []),
           { type: 'tool-call', toolCallId: call.id, toolName: call.name, input: call.input },
         ] },

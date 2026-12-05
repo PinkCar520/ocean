@@ -29,7 +29,7 @@ function extractText(content: unknown): string {
     return content;
   }
   if (Array.isArray(content)) return content.map(extractText).join('');
-  if (content && typeof content === 'object' && typeof (content as { text?: unknown }).text === 'string') {
+  if (content && typeof content === 'object' && (content as { type?: unknown }).type === 'text' && typeof (content as { text?: unknown }).text === 'string') {
     return (content as { text: string }).text;
   }
   return '';
