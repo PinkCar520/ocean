@@ -443,7 +443,7 @@ async function runSingleQuery(
       console.log(chalk.cyan(`[Ocean] Gateway: ${gatewayUrl} (Run API)\n`));
     }
     try {
-      const sessionId = options.print && options.persistSession !== false
+      const sessionId = (options.print || options.resume || options.continueSession) && options.persistSession !== false
         ? await gatewayPrintSession({
           gatewayUrl, apiKey, continueSession: options.continueSession, resume: options.resume, forkSession: options.forkSession, forkAt: options.forkAt, workspaceId: options.remoteWorkspaceId, signal,
         })
@@ -821,11 +821,14 @@ async function runReadlineRepl(options: ReplOptions) {
   } catch { /* skip */ }
 
   const sessionStore = new SessionStore();
-  // Interactive launches always start a new conversation; earlier sessions stay
-  // on disk and can be reopened explicitly via /resume or -r <id>. The new
-  // conversation stays in memory until it gets its first message.
+  // Match the Ink entrypoint: explicit resume/continue takes precedence over
+  // a fresh draft, including when stdin is not a TTY.
   const activeSession: { session: StoredSession } = {
-    session: sessionStore.createDraft(options.workspace),
+    session: options.resume
+      ? await sessionStore.load(options.resume, options.workspace)
+      : options.continueSession
+        ? await sessionStore.latestOrCreate(options.workspace)
+        : sessionStore.createDraft(options.workspace),
   };
   console.log(chalk.gray(`[Session] ${activeSession.session.id} · ${activeSession.session.title}`));
 

@@ -121,9 +121,32 @@ it('separates ephemeral, legacy transcript and durable Core print execution', as
     const migratedSession = JSON.parse(await readFile(sessionFile, 'utf8'));
     expect(migratedSession.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
     expect(migratedSession.coreTurn).toMatchObject({ runId: expect.any(String), promptIndex: 2 });
+
+    const launchNonPrint = (...args: string[]) => {
+      const proc = promisify(execFile)(process.execPath, [
+        '--import', tsx, cli, '--workspace', workspace, '--user', 'prompt-fixture', ...args,
+      ], { cwd: workspace, env: { ...env, OCEAN_AGENT_CORE: '' }, timeout: 12000 });
+      proc.child.stdin?.end();
+      return proc;
+    };
+    const resumedReadline = await launchNonPrint('--resume', legacy.sessionId);
+    expect(resumedReadline.stdout).toContain(`[Session] ${legacy.sessionId}`);
+    const continuedReadline = await launchNonPrint('--continue');
+    expect(continuedReadline.stdout).toContain(`[Session] ${legacy.sessionId}`);
+    expect(promptRequests).toHaveLength(4);
+    expect((await contents('sessions')).filter(name => name.endsWith('.json') && !name.startsWith('journal-')).sort())
+      .toEqual([`${legacy.sessionId}.json`, `${saved.sessionId}.json`].sort());
+    const positional = await launchNonPrint('--resume', legacy.sessionId, 'Positional resume prompt');
+    expect(positional.stdout).toContain('PROMPT_OK');
+    expect(promptRequests).toHaveLength(5);
+    expect(promptRequests[4].filter(message => message.role !== 'system').map(message => message.content))
+      .toEqual(expect.arrayContaining(['Legacy transcript prompt', 'First Core prompt', 'Positional resume prompt']));
+    const positionalSession = JSON.parse(await readFile(sessionFile, 'utf8'));
+    expect(positionalSession.messages.map((m: { role: string }) => m.role))
+      .toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
   } finally {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   }
-}, 35000);
+}, 60000);

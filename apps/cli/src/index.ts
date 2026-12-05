@@ -309,6 +309,8 @@ program
         userId,
         workspace,
         singleQuery: query,
+        continueSession: options.continue,
+        resume: options.resume,
         commandAdditionalDirectories,
         gateway: options.gateway,
       });
