@@ -12,8 +12,10 @@ type HookConfig = Partial<Record<HookEvent, Array<{ matcher?: string; hooks: Arr
 export class LifecycleHooks {
   constructor(private readonly config: HookConfig, private readonly cwd: string, private readonly options: {
     evaluatePrompt?: (prompt: string, input: Record<string, unknown>, signal: AbortSignal) => Promise<Record<string, unknown>>;
+    verifyWorkspaceTrust?: () => void;
   } = {}) {}
-  static load(cwd: string, home = homedir()): LifecycleHooks {
+  static load(cwd: string, home = homedir(), verifyWorkspaceTrust?: () => void): LifecycleHooks {
+    verifyWorkspaceTrust?.();
     const hooks: HookConfig = {};
     const merge = (source: HookConfig) => {
       for (const event of Object.keys(source) as HookEvent[]) hooks[event] = [...(hooks[event] ?? []), ...(source[event] ?? [])];
@@ -43,13 +45,15 @@ export class LifecycleHooks {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    return new LifecycleHooks(hooks, cwd);
+    return new LifecycleHooks(hooks, cwd, { verifyWorkspaceTrust });
   }
   async run(event: HookEvent, input: Record<string, unknown>, signal?: AbortSignal): Promise<PermissionHookOutcome> {
     signal?.throwIfAborted();
+    this.options.verifyWorkspaceTrust?.();
     for (const group of this.config[event] ?? []) {
       if (group.matcher && group.matcher !== '*' && !new RegExp(group.matcher).test(String(input.tool_name ?? ''))) continue;
       for (const hook of group.hooks) {
+        this.options.verifyWorkspaceTrust?.();
         if (!['command', 'prompt'].includes(hook.type)) throw new Error('Unsupported hook');
         const seconds = hook.timeout ?? 10;
         if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 120) throw new Error('Invalid hook timeout');

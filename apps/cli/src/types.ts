@@ -13,6 +13,8 @@ export interface ToolDefinition<TInput = any, TOutput = any> {
 }
 
 export interface ToolContext {
+  /** Native interactive Host trust guard, never supplied by model arguments. */
+  verifyWorkspaceTrust?: () => void;
   /** Canonical additional roots supplied by the trusted Host. */
   additionalWorkingRoots?: readonly string[];
   /** Host-only exact external Read authorization; never a working-root grant. */

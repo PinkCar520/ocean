@@ -58,6 +58,7 @@ export class PermissionPolicy {
     private readonly homePath: string = os.homedir(),
     private readonly options: {
       grants?: SessionPermissionGrants;
+      verifyWorkspaceTrust?: () => void;
       mode?: PermissionMode | (() => PermissionMode | undefined);
       settings?: { value: PermissionSettings; root: string };
       sources?: ReadonlySet<'user' | 'project' | 'local'>;
@@ -286,6 +287,7 @@ export class PermissionPolicy {
     update: (settings: PermissionSettings) => PermissionSettings,
     signal?: AbortSignal,
   ): Promise<void> {
+    this.options.verifyWorkspaceTrust?.();
     const root = fs.realpathSync(destination === 'userSettings' ? this.homePath : this.workspacePath);
     const configDir = path.join(root, '.ocean');
     try {
@@ -310,6 +312,7 @@ export class PermissionPolicy {
         defaultMode: 0o600,
         beforeCommit: async () => {
           signal?.throwIfAborted();
+          this.options.verifyWorkspaceTrust?.();
           verifyDirectory();
         },
       });
@@ -321,6 +324,9 @@ export class PermissionPolicy {
 
   private load(fresh = false): ResolvedPolicy {
     const now = Date.now();
+    // Check consent before even a cached project configuration can be used.
+    try { this.options.verifyWorkspaceTrust?.(); }
+    catch { return this.cacheInvalid(now); }
     const sessionMode = typeof this.options.mode === 'function' ? this.options.mode() : this.options.mode;
     const sessionKey = this.activeSessionId();
     const revision = PermissionPolicy.revision;

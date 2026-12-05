@@ -89,18 +89,28 @@ export async function ensureWorkspaceTrust(
   dir: string,
   confirm: (canonicalPath: string) => Promise<boolean>,
   home = homedir(),
-): Promise<void> {
+): Promise<() => void> {
   const canonical = fs.realpathSync(dir);
   const identity = directoryIdentity(canonical);
-  if (isPathTrusted(canonical, home)) return;
-  if (!await confirm(canonical)) throw new Error('Workspace trust declined.');
   const verifyWorkspace = () => {
     if (fs.realpathSync(dir) !== canonical || !sameIdentity(identity, directoryIdentity(canonical)))
-      throw new Error('Workspace changed during trust confirmation');
+      throw new Error('Workspace changed during trust confirmation or execution');
   };
+  // Ocean rechecks persisted consent at dispatch instead of latching a global
+  // boolean across different workspaces. A failed check invalidates this Host.
+  let revoked = false;
+  const verifyActiveTrust = () => {
+    if (revoked) throw new Error('Workspace trust was revoked; restart Ocean.');
+    try {
+      verifyWorkspace();
+      if (!isPathTrusted(canonical, home)) throw new Error('Workspace trust was revoked; restart Ocean.');
+    } catch (error) { revoked = true; throw error; }
+  };
+  if (isPathTrusted(canonical, home)) return verifyActiveTrust;
+  if (!await confirm(canonical)) throw new Error('Workspace trust declined.');
   verifyWorkspace();
   // Like the reference home-directory exception, broad roots are session-only.
-  if (contains(canonical, fs.realpathSync(home))) return;
+  if (contains(canonical, fs.realpathSync(home))) return verifyWorkspace;
   const { dir: configDir, file } = trustLocation(home);
   try { fs.mkdirSync(configDir, { mode: 0o700 }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
@@ -118,6 +128,8 @@ export async function ensureWorkspaceTrust(
       beforeCommit: async () => { verifyStorage(); verifyWorkspace(); },
     });
   });
+  verifyActiveTrust();
+  return verifyActiveTrust;
 }
 
 /** Use stderr for the pre-Ink prompt and make empty input, EOF and Ctrl-C

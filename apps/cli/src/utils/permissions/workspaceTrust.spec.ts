@@ -61,3 +61,41 @@ it('does not treat malformed or symlinked trust storage as consent', async () =>
     expect(() => isPathTrusted(workspace, home)).toThrow('Unsafe');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+it('invalidates a running Host after persisted trust is removed, even if restored', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-trust-revoke-')));
+  try {
+    const home = path.join(root, 'home'), workspace = path.join(root, 'project');
+    await mkdir(home); await mkdir(workspace);
+    const verify = await ensureWorkspaceTrust(workspace, async () => true, home);
+    expect(() => verify()).not.toThrow();
+    const file = path.join(home, '.ocean', 'workspace-trust.json');
+    const original = await readFile(file, 'utf8');
+    await rm(file);
+    expect(() => verify()).toThrow('revoked');
+    await writeFile(file, original, { mode: 0o600 });
+    expect(() => verify()).toThrow('revoked');
+    const next = await ensureWorkspaceTrust(workspace, async () => false, home);
+    expect(() => next()).not.toThrow();
+    await rename(workspace, workspace + '-old'); await mkdir(workspace);
+    expect(() => next()).toThrow('changed');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('denies live project configuration decisions when the Host trust is revoked', async () => {
+  const { PermissionPolicy } = await import('../permission-policy.js');
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-trust-policy-')));
+  try {
+    const home = path.join(root, 'home'), workspace = path.join(root, 'project');
+    await mkdir(home); await mkdir(path.join(workspace, '.ocean'), { recursive: true });
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({ allow: ['file_write'] }));
+    const verifyWorkspaceTrust = await ensureWorkspaceTrust(workspace, async () => true, home);
+    const policy = new PermissionPolicy(workspace, home, { verifyWorkspaceTrust });
+    expect(policy.evaluate('file_write', {})).toBe('allow');
+    await rm(path.join(home, '.ocean', 'workspace-trust.json'));
+    expect(policy.evaluateDecision('file_write', {})).toMatchObject({ action: 'deny', source: 'invalid' });
+    expect(policy.getPolicyVersion()).toBe('invalid');
+    expect(() => policy.getSandboxPolicy(workspace)).toThrow();
+    await expect(policy.setWorkspaceMode('bypassPermissions')).rejects.toThrow();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

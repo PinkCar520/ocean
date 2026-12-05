@@ -32,6 +32,7 @@ import { loadAgentMemoryPrompt, type AgentMemoryBinding } from '../subagents/age
 export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planStorage?: PlanStorage) {
   const readPolicy = new PermissionPolicy(context.cwd, undefined, {
     mode: context.getPermissionMode ?? context.permissionMode,
+    verifyWorkspaceTrust: context.verifyWorkspaceTrust,
     settings: context.commandPermissionSettings,
     sources: context.permissionSources,
     additionalDirectories: context.commandAdditionalDirectories,
@@ -86,6 +87,7 @@ export async function toAgentToolSet(
   const permissionPolicy = new PermissionPolicy(context.cwd, undefined, {
     grants: defaultSessionPermissionGrants,
     mode: context.getPermissionMode ?? context.permissionMode,
+    verifyWorkspaceTrust: context.verifyWorkspaceTrust,
     settings: context.commandPermissionSettings,
     sources: context.permissionSources,
     additionalDirectories: context.commandAdditionalDirectories,
