@@ -21,7 +21,7 @@ import {
 import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
-import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext } from './permissions/sessionContext.js';
+import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory } from './permissions/sessionContext.js';
 
 const DEFAULT_SETTINGS: PermissionSettings = { mode: 'default' };
 
@@ -55,6 +55,7 @@ export class PermissionPolicy {
       mode?: PermissionMode | (() => PermissionMode | undefined);
       settings?: { value: PermissionSettings; root: string };
       sources?: ReadonlySet<'user' | 'project' | 'local'>;
+      additionalDirectories?: readonly string[];
       sessionId?: string | (() => string | undefined);
     } = {},
   ) {}
@@ -219,7 +220,11 @@ export class PermissionPolicy {
   async applyHookUpdates(updates: readonly unknown[], signal?: AbortSignal): Promise<void> {
     if (this.load().settings.allowManagedPermissionRulesOnly) throw new Error('Permission updates are disabled by managed settings.');
     // Validate the entire batch before changing any files.
-    const changes = updates.map(parsePermissionSettingsUpdate);
+    const changes = updates.map(parsePermissionSettingsUpdate).map(change => {
+      if (change.type !== 'addDirectories') return change;
+      const root = change.destination === 'userSettings' ? this.homePath : this.workspacePath;
+      return { ...change, directories: change.directories.map(directory => resolveWorkingDirectory(directory, root, this.homePath)) };
+    });
     const destinations = new Set(changes.map(change => change.destination));
     for (const destination of destinations) {
       const matching = changes.filter(change => change.destination === destination);
@@ -319,6 +324,27 @@ export class PermissionPolicy {
     const session = readSessionPermissionContext(workspaceRoot, sessionKey);
     if (!managed.allowManagedPermissionRulesOnly) layers.push({ settings: session.settings, sourceRoot: workspaceRoot });
     layers.push(...managedLayers);
+    const additionalWorkingDirectories = new Map<string, unknown>();
+    const allowedLayers = managed.allowManagedPermissionRulesOnly ? managedLayers : layers;
+    for (const layer of allowedLayers) {
+      for (const directory of layer.settings.permissions?.additionalDirectories ?? []) {
+        try {
+          const canonical = resolveWorkingDirectory(directory, layer.sourceRoot, homeRoot);
+          // Persisted canonical absolute grants must not follow a replaced symlink.
+          if (path.isAbsolute(directory) && path.resolve(directory) !== canonical) continue;
+          additionalWorkingDirectories.set(canonical, { path: canonical, source: 'settings' });
+        } catch { /* Unavailable configured directories grant nothing. */ }
+      }
+    }
+    if (!managed.allowManagedPermissionRulesOnly) {
+      for (const directory of this.options.additionalDirectories ?? []) {
+        try {
+          const canonical = resolveWorkingDirectory(directory, workspaceRoot, homeRoot);
+          if (path.resolve(directory) === canonical) additionalWorkingDirectories.set(canonical, { path: canonical, source: 'cliArg' });
+        } catch { /* Startup validation reports invalid flags; stale roots grant nothing. */ }
+      }
+      for (const [directory, value] of session.additionalWorkingDirectories) additionalWorkingDirectories.set(directory, value);
+    }
     let settings: PermissionSettings = { ...DEFAULT_SETTINGS };
     for (const { settings: layer } of layers) {
       settings = {
@@ -346,8 +372,8 @@ export class PermissionPolicy {
       revision,
       sessionMode,
       sessionKey,
-      additionalWorkingDirectories: invalid || managed.allowManagedPermissionRulesOnly ? new Map() : session.additionalWorkingDirectories,
-      policyVersion: invalid ? 'invalid' : this.computePolicyVersion([...paths, ...managedPaths], sessionMode, managed.allowManagedPermissionRulesOnly ? undefined : JSON.stringify([session.settings, [...session.additionalWorkingDirectories.keys()].sort()])),
+      additionalWorkingDirectories: invalid ? new Map() : additionalWorkingDirectories,
+      policyVersion: invalid ? 'invalid' : this.computePolicyVersion([...paths, ...managedPaths], sessionMode, JSON.stringify([managed.allowManagedPermissionRulesOnly ? {} : session.settings, [...additionalWorkingDirectories.keys()].sort()])),
     };
     return this.cached;
   }
