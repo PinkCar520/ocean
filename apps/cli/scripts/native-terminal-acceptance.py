@@ -73,9 +73,15 @@ def run(theme, columns):
         send(b'\r')
         wait(lambda b: 'Accepted: 你好世' in plain(b), 'Chinese submit')
         send(b'/')
-        wait(lambda b: 'Showing 1-10 of 19' in plain(b), 'command menu')
+        wait(lambda b: re.search(r'/new\s+Start a new', plain(b)), 'command menu')
+        menu = bytes(trace[offset:])
+        assert '/sessions' not in plain(menu), 'reference six-row window'
+        assert 'Showing 1-10' not in plain(menu), 'legacy count row'
+        if theme != 'terminal':
+            suggestion = b'87;105;247' if theme == 'light' else b'177;185;249'
+            assert b'\x1b[38;2;' + suggestion + b'm' in menu, 'selected suggestion foreground'
         send(b'\x1b[B')
-        wait(lambda b: '❯ /login' in plain(b), 'command selection')
+        wait(lambda b: re.search(r'❯\s+/\s*login', plain(b)), 'command selection')
         send(b'\r')
         wait(lambda b: 'Accepted: /login' in plain(b), 'command submit')
         print(f'PASS {theme} {columns} columns', flush=True)

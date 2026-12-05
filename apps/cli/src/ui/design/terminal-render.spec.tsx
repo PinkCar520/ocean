@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import stripAnsi from 'strip-ansi';
 import { StatusBar } from '../status-bar.js';
 import { MessageInput } from '../message-input.js';
+import { commandSuggestionColumns, commandSuggestionWindow, formatCommandSuggestion } from '../PromptInputFooterSuggestions.js';
 import { AuthUI } from '../auth.js';
 import { ApprovalPrompt, permissionOptions, type ApprovalPromptInput } from '../approval-prompt.js';
 import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
@@ -74,17 +75,20 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toContain('─'.repeat(columns - 1));
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
       t.reset(); await t.key('/');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10 of 19'));
-      expect(t.read()).not.toContain('/exit');
+      await vi.waitFor(() => expect(t.read()).toMatch(/\/new\s+Start a new/));
+      expect(t.read()).not.toContain('/sessions');
+      expect(t.read()).not.toContain('Showing 1-10');
+      expect(t.read()).not.toMatch(/❯\s+\/help\s+Show/);
+      for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
     });
   });
   it('uses the selected command when navigating and submitting', async () => {
     const submit = vi.fn();
     await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
-      await t.key('/'); await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10'));
+      await t.key('/'); await vi.waitFor(() => expect(t.read()).toMatch(/\/new\s+Start a new/));
       t.reset(); await t.key('\x1b[B');
-      await vi.waitFor(() => expect(t.read()).toMatch(/❯ \/login/));
+      await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+\/\s*login/));
       await t.key('\r'); await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('/login'));
     });
   });
@@ -508,4 +512,22 @@ it('searches history with Ctrl+R and fills the composer without auto-submission'
     await t.key('\r');
     await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('find me'));
   });
+});
+
+
+it('matches reference slash column widths, padding, Unicode truncation and centered window', () => {
+  const items = [{ name: '/help', desc: 'Show   available\ncommands' }, { name: '/permissions', desc: 'Permission mode' }];
+  expect(commandSuggestionColumns(items, 80)).toBe(17);
+  expect(commandSuggestionColumns(items, 40)).toBe(16);
+  const row = formatCommandSuggestion(items[0], 17, 80);
+  expect(row.name).toBe('/help' + ' '.repeat(12));
+  expect(row.description).toBe('Show available commands');
+  const narrow = formatCommandSuggestion({ name: '/超长命令名称', desc: '中文中文中文中文' }, 8, 20);
+  expect(stringWidth(narrow.name)).toBe(8);
+  expect(stringWidth(narrow.description)).toBeLessThanOrEqual(8);
+  expect(narrow.name).toContain('…');
+  expect(narrow.description).toContain('…');
+  expect(commandSuggestionWindow(19, 0, 40)).toEqual({ start: 0, end: 6 });
+  expect(commandSuggestionWindow(19, 8, 40)).toEqual({ start: 5, end: 11 });
+  expect(commandSuggestionWindow(19, 18, 40)).toEqual({ start: 13, end: 19 });
 });

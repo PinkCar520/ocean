@@ -11,6 +11,7 @@ export function resolveCliColors(env: NodeJS.ProcessEnv = process.env) {
     brand: color(light ? '#A83D09' : OCEAN_BRAND),
     accent: color(light ? '#A83D09' : OCEAN_BRAND),
     selection: color(OCEAN_BRAND),
+    suggestion: color(light ? '#5769F7' : theme === 'dark' ? '#B1B9F9' : 'blueBright'),
     onAccent: color('black'),
     muted: color(light ? '#666666' : theme === 'dark' ? '#A3A3A3' : 'gray'),
     success: color(light ? '#047857' : theme === 'dark' ? '#34D399' : 'green'),

@@ -7,6 +7,7 @@ import chalk from 'chalk';
 import { useOceanInput, type OceanInputHandler } from '../hooks/useOceanInput.js';
 import { resolveCommandEnter } from './command-enter.js';
 import { stringWidth } from './markdown/format.js';
+import { PromptInputFooterSuggestions, commandSuggestionWindow } from './PromptInputFooterSuggestions.js';
 import { useArrowKeyHistory } from '../hooks/useArrowKeyHistory.js';
 import { useHistorySearch } from '../hooks/useHistorySearch.js';
 import { HistorySearchDialog } from './HistorySearchDialog.js';
@@ -74,9 +75,10 @@ export function MessageInput({
     return columns && columns > 0 ? columns : 80;
   };
   const [terminalColumns, setTerminalColumns] = useState(readColumns);
+  const [terminalRows, setTerminalRows] = useState(() => stdout?.rows || 24);
   useEffect(() => {
     if (!stdout) return;
-    const handleResize = () => setTerminalColumns(readColumns());
+    const handleResize = () => { setTerminalColumns(readColumns()); setTerminalRows(stdout.rows || 24); };
     handleResize();
     stdout.on('resize', handleResize);
     return () => {
@@ -259,7 +261,9 @@ export function MessageInput({
   // 3. Input method (IME) support: place the real terminal cursor at the input cell
   // so the preedit text and candidate window appear inline instead of at the frame bottom.
   const { setCursorPosition } = useCursor();
-  const suggestionRows = activeMatches.length > 0
+  const slashSuggestions = activeMatches.length > 0 && value.startsWith('/') && !activeReference(value);
+  const slashWindow = commandSuggestionWindow(activeMatches.length, selectedIndex, terminalRows);
+  const suggestionRows = slashSuggestions ? slashWindow.end - slashWindow.start : activeMatches.length > 0
     ? 1 + Math.min(MAX_VISIBLE, activeMatches.length - startIndex) + (activeMatches.length > MAX_VISIBLE ? 1 : 0)
     : 0;
 
@@ -292,7 +296,8 @@ export function MessageInput({
       </Box>
 
       {/* Suggestions List - Interactive & Scrolling */}
-      {activeMatches.length > 0 && (
+      {slashSuggestions && <PromptInputFooterSuggestions items={activeMatches} selected={selectedIndex} columns={terminalColumns} rows={terminalRows} />}
+      {!slashSuggestions && activeMatches.length > 0 && (
         <Box flexDirection="column" marginTop={1} paddingLeft={2}>
           {activeMatches.slice(startIndex, startIndex + MAX_VISIBLE).map((cmd, relativeIndex) => {
             const absoluteIndex = startIndex + relativeIndex;
