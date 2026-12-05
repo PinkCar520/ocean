@@ -75,6 +75,7 @@ export function InkApp(props: InkAppProps) {
   const permissionPolicy = useMemo(
     () => new PermissionPolicy(props.workspace, undefined, {
       mode: props.toolContext.getPermissionMode,
+      additionalDirectories: props.toolContext.commandAdditionalDirectories,
       grants: defaultSessionPermissionGrants,
       sessionId: () => props.activeSession.session.id,
     }),
@@ -618,7 +619,7 @@ async function resolveDisplayName(apiKey: string | null): Promise<string | undef
 /**
  * Initialize and render the Ink app
  */
-export async function runInkApp(options: { userId: string; workspace: string; continueSession?: boolean; resume?: string }) {
+export async function runInkApp(options: { userId: string; workspace: string; continueSession?: boolean; resume?: string; commandAdditionalDirectories?: readonly string[] }) {
   const cliConfig: CliConfig = {
     defaultAiProvider: process.env.DEFAULT_AI_PROVIDER,
     deepseekApiKey: process.env.DEEPSEEK_API_KEY,
@@ -673,6 +674,7 @@ export async function runInkApp(options: { userId: string; workspace: string; co
     sessionId: activeSession.session.id,
     getSessionId: () => activeSession.session.id,
     getPermissionMode: () => modes.get(activeSession.session.id),
+    commandAdditionalDirectories: options.commandAdditionalDirectories,
   };
 
   const tools: Record<string, any> = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
@@ -685,6 +687,7 @@ export async function runInkApp(options: { userId: string; workspace: string; co
   const approvalPolicy = new PermissionPolicy(options.workspace, undefined, {
     grants: defaultSessionPermissionGrants,
     mode: () => modes.get(activeSession.session.id),
+    additionalDirectories: options.commandAdditionalDirectories,
     sessionId: () => activeSession.session.id,
   });
   const approvalCoordinator = new InkApprovalCoordinator({
