@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,7 +6,7 @@ import { createFileReadTool } from './core-tools.js';
 import { toAgentToolSet } from './index.js';
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, stepCountIs, wrapLanguageModel } from 'ai';
-import { chatImageMiddleware } from '@ocean/core';
+import { chatImageMiddleware, getFileReadIgnorePatterns, normalizePatternsToPath } from '@ocean/core';
 import { applyApprovalGate } from '../llm/chat.js';
 
 describe('CLI file_read tool', () => {
@@ -23,6 +23,41 @@ describe('CLI file_read tool', () => {
     await mkdir(workspace);
     return workspace;
   }
+
+  it('projects rooted Read deny patterns without allowing negation to cancel a deny', async () => {
+    const workspace = await createWorkspace();
+    const nested = path.join(workspace, 'src');
+    const origin = { settingsRoot: workspace, workspaceRoot: workspace };
+    const patterns = getFileReadIgnorePatterns([
+      { pattern: '/src/private/**', origin },
+      { pattern: '!private/**', origin },
+      { pattern: '/elsewhere/**', origin },
+    ], nested);
+    expect(normalizePatternsToPath(patterns, nested)).toEqual(['/private/**']);
+  });
+
+  it('filters denied and ask-only files from actual CLI Grep and Glob results', async () => {
+    const workspace = await createWorkspace();
+    await mkdir(path.join(workspace, '.ocean'));
+    await mkdir(path.join(workspace, 'private'));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
+      deny: ['Read(/private/**)'],
+      ask: ['Read(/approval.txt)'],
+    }));
+    await writeFile(path.join(workspace, 'private', 'hidden.txt'), 'needle forbidden');
+    await writeFile(path.join(workspace, 'approval.txt'), 'needle approval');
+    await writeFile(path.join(workspace, 'public.txt'), 'needle public');
+    if (process.platform !== 'win32') {
+      await symlink(path.join(workspace, 'private', 'hidden.txt'), path.join(workspace, 'alias.txt'));
+    }
+    const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'read-policy-test' });
+    const listed = await tools.glob.execute({ pattern: '**/*.txt' }, {});
+    expect(listed.data.files).toEqual(['public.txt']);
+    const searched = await tools.grep.execute({ pattern: 'needle', glob: '**/*.txt' }, {});
+    expect(searched.data.matches).toEqual(['public.txt:1:needle public']);
+    await expect(tools.grep.execute({ pattern: 'needle', path: 'private' }, {}))
+      .resolves.toMatchObject({ error: 'Search path denied by active read policy.' });
+  });
 
   it('reads a bounded 0-based line range and reports omitted lines', async () => {
     const workspace = await createWorkspace();
