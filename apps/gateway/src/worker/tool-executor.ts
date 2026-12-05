@@ -212,8 +212,8 @@ export class ToolExecutor {
       const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown; selectedSkillApprovalTools?: unknown; selectedSkillBindings?: unknown; selectedSkillGuidance?: unknown } | null;
       const nonInteractive = metadata?.nonInteractive === true;
       const authorizeSkill = (slug: string) => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug });
-      const dynamicSkills = this.core && this.registry.get(REGISTRY_SKILL_TOOL)
-        ? await activeRegistrySkills(this.prisma, runId, userId, authorizeSkill) : [];
+      const dynamicSkills = this.core
+        ? await activeRegistrySkills(this.prisma, runId, userId, authorizeSkill).catch(error => { throw new TerminalToolError((error as Error).message); }) : [];
       let dynamicReceipt: ReturnType<typeof validateRegistryActivation> | undefined;
       let permissionDenial: string | undefined;
       if (Array.isArray(metadata?.toolNames) && !metadata.toolNames.includes(toolCall.name)) {

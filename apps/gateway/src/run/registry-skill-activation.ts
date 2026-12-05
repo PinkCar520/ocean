@@ -20,7 +20,9 @@ const MAX_GUIDANCE_TOKENS = 2048;
 const MAX_ACTIVE = 8;
 function visible(userId: string) { return { OR: [{ userId }, { isPublic: true }] }; }
 function candidate(row: SkillRow) {
-  const fm = row.manifest && typeof row.manifest === 'object' && !Array.isArray(row.manifest) ? row.manifest : {};
+  if (row.manifest !== null && (typeof row.manifest !== 'object' || Array.isArray(row.manifest))) return;
+  const fm = (row.manifest ?? {}) as Record<string, unknown>;
+  if (fm.paths !== undefined && typeof fm.paths !== 'string' && (!Array.isArray(fm.paths) || fm.paths.some(path => typeof path !== 'string'))) return;
   if (!row.content?.trim() || row.content.length > 16000 || countTextTokens(row.content) > MAX_GUIDANCE_TOKENS ||
       !row.slug || row.slug.length > 128 || /[\u0000-\u001f\u007f]/.test(row.slug) ||
       parseBooleanFrontmatter(fm['disable-model-invocation'])) return;
@@ -99,17 +101,17 @@ export async function activeRegistrySkills(
 ): Promise<ActiveRegistrySkill[]> {
   const events = await new PrismaRuntimeEventStore(db).read(runId);
   const active = new Map<string, ActiveRegistrySkill>();
-  for (const event of events) {
+  for (const [index, event] of events.entries()) {
     if (event.type !== 'skill.activated' || event.source !== 'registry') continue;
-    const settled = [...events].reverse().find(receipt => receipt.type === 'tool.settled' && receipt.outcome === 'succeeded' &&
-      receipt.result && typeof receipt.result === 'object' && 'id' in receipt.result && receipt.result.id === event.skillId &&
-      'skillRevision' in receipt.result && receipt.result.skillRevision === event.skillRevision);
-    if (!settled || settled.type !== 'tool.settled') throw new Error('Missing durable registry Skill receipt.');
+    // The activation and immediately following settlement commit atomically.
+    const settled = events[index + 1];
+    if (settled?.type !== 'tool.settled' || settled.outcome !== 'succeeded' || !settled.result || typeof settled.result !== 'object' || Array.isArray(settled.result))
+      throw new Error('Missing durable registry Skill receipt.');
     const result = settled.result as Record<string, unknown>;
     const prepared = events.find(item => item.type === 'tool.prepared' && item.invocation.id === settled.invocationId);
     const input = prepared?.type === 'tool.prepared' && prepared.invocation.toolName === REGISTRY_SKILL_TOOL
       ? registrySkillInput.safeParse(prepared.invocation.input) : undefined;
-    if (!input?.success || result.source !== 'registry' || typeof result.skill !== 'string' ||
+    if (!input?.success || result.id !== event.skillId || result.skillRevision !== event.skillRevision || result.source !== 'registry' || typeof result.skill !== 'string' ||
         result.skill !== input.data.skill_name || result.skillRevision !== input.data.revision ||
         result.args !== input.data.args || typeof result.instructions !== 'string' ||
         typeof result.activationPolicyVersion !== 'string' ||

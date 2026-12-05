@@ -61,6 +61,7 @@ import * as bcrypt from 'bcrypt';
 import { RunController } from '../src/run/run.controller';
 import { RunService } from '../src/run/run.service';
 import { PrismaRuntimeEventStore } from '../src/run/runtime-event-store';
+import { createRegistrySkillTool } from '../src/run/registry-skill-activation';
 import { OutboxService } from '../src/run/outbox.service';
 import { SpaceService } from '../src/space/space.service';
 import { ArtifactStore } from '../src/artifact/artifact.store';
@@ -802,6 +803,49 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await db.user.delete({ where: { id: foreign } });
   }
  }, 15000);
+ it('discovers and activates an owned registry Skill in the production Worker, persisting its restrictive scope', async () => {
+  const slug = `dynamic-skill-${randomUUID()}`;
+  const foreign = randomUUID();
+  const foreignSlug = `${slug}-foreign`;
+  const manualSlug = `${slug}-manual`;
+  await db.user.create({ data: { id: foreign, workId: foreign } });
+  const owned = await db.skill.create({ data: { slug, name: slug, description: 'Dynamic fixture', userId, isPublic: false,
+   content: 'DYNAMIC_GUIDANCE $target', manifest: { arguments: ['target'], 'allowed-tools': [] }, tags: [], triggerKws: [] } });
+  await db.skill.create({ data: { slug: foreignSlug, name: foreignSlug, description: 'FOREIGN_CATALOG_SECRET', userId: foreign, isPublic: false,
+   content: 'FOREIGN_BODY_SECRET', tags: [], triggerKws: [] } });
+  await db.skill.create({ data: { slug: manualSlug, name: manualSlug, description: 'MANUAL_CATALOG_SECRET', userId, isPublic: false,
+   content: 'MANUAL_BODY_SECRET', manifest: { 'disable-model-invocation': true }, tags: [], triggerKws: [] } });
+  registry.register(createRegistrySkillTool(db));
+  const restorePolicy = restrictFixtureSkillsToManagedPolicy([slug, foreignSlug, manualSlug]);
+  const before = providerContract.requests.length;
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' }).send({
+    space: { id: spaceId, type: 'work' }, input: 'OCEAN_DYNAMIC_SKILL: ' + slug,
+    metadata: { modelId: providerModelId, nonInteractive: true, toolNames: ['activate_skill', 'echo'] },
+   }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await waitFor(runId, 'succeeded');
+   const requests = providerContract.requests.slice(before);
+   expect(requests).toHaveLength(2);
+   expect(requests[0].tools?.map(tool => tool.function.name)).toContain('activate_skill');
+   expect(JSON.stringify(requests[0].messages)).toContain('Dynamic fixture');
+   expect(JSON.stringify(requests[0].messages)).not.toContain('DYNAMIC_GUIDANCE');
+   expect(JSON.stringify(requests)).not.toContain('FOREIGN_CATALOG_SECRET');
+   expect(JSON.stringify(requests)).not.toContain('MANUAL_CATALOG_SECRET');
+   expect(JSON.stringify(requests[1].messages)).toContain('DYNAMIC_GUIDANCE two files');
+   expect(requests[1].tools?.map(tool => tool.function.name) ?? []).toEqual([]);
+   const journal = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(journal).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'skill.activated', source: 'registry', skillId: owned.id, allowedTools: [] }),
+    expect.objectContaining({ type: 'tool.settled', outcome: 'succeeded', result: expect.objectContaining({ instructions: 'DYNAMIC_GUIDANCE two files' }) })]));
+   expect(replayRuntime(runId, journal).activeSkills).toContain(owned.id);
+   expect(await db.runApproval.count({ where: { runId } })).toBe(0);
+  } finally {
+   worker.stop(); restorePolicy();
+   await db.skill.deleteMany({ where: { slug: { in: [slug, foreignSlug, manualSlug] } } });
+   await db.user.delete({ where: { id: foreign } });
+  }
+ }, 20000);
  it('preserves a local YAML import tool policy when the selected Skill reaches Worker', async () => {
   const slug = `yaml-policy-${randomUUID()}`;
   const guidance = 'Imported YAML policy fixture guidance';

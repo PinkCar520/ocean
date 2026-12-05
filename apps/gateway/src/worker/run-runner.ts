@@ -220,7 +220,7 @@ export class RunRunner {
         assertSelectedSkillBindings(metadata);
         const activationVerified = await assertSelectedSkillActivationApproved(tx, metadata, runId, userId);
         selectedSkillCommandScopes(metadata, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }), activationVerified);
-        const registrySkills = this.core && this.registry.get(REGISTRY_SKILL_TOOL)
+        const registrySkills = this.core
           ? await activeRegistrySkills(tx, runId, userId, slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug })) : [];
         const settings = run.parentRunId ? undefined : metadata;
         const modelId = typeof settings?.modelId === 'string' ? settings.modelId : policy?.modelId;
