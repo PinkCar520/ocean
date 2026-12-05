@@ -69,7 +69,7 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toContain('─'.repeat(columns - 1));
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
       t.reset(); await t.key('/');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10 of 15'));
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10 of 19'));
       expect(t.read()).not.toContain('/exit');
     });
   });
@@ -161,5 +161,19 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => expect(t.read()).toContain('✗ failed'));
       expect(t.read()).not.toContain('✓');
     });
+  });
+});
+
+it('accepts a newly rendered async reference candidate on the first Tab without submitting', async () => {
+  const submit = vi.fn();
+  const listReferenceFiles = async () => ['reference-fixture.txt'];
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} listReferenceFiles={listReferenceFiles} />, 120, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
+    await t.key('inspect @reference-');
+    await vi.waitFor(() => expect(t.read()).toContain('@reference-fixture.txt'));
+    await t.key('\t');
+    await t.key('\r');
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('inspect @reference-fixture.txt '));
+    expect(submit).toHaveBeenCalledTimes(1);
   });
 });

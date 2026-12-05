@@ -3,6 +3,7 @@ import { cliColors } from './design/tokens.js';
 import React, { useState, useEffect } from 'react';
 import { Box, Text } from 'ink';
 import type { ModelMessage } from 'ai';
+import { referencePromptForHistory } from './contextReferences.js';
 import { ToolCallDisplay } from './tool-call-display.js';
 import { Markdown, StreamingMarkdown } from './markdown/markdown.js';
 
@@ -91,7 +92,7 @@ export function MessageList({
                   {cliSymbols.selection + ' '}
                 </Text>
                 <Text bold>
-                  {extractText(msg.content)}
+                  {referencePromptForHistory(msg.content)}
                 </Text>
               </Box>
             </Box>
