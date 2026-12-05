@@ -24,10 +24,5 @@
   "devDependencies": {
     "typescript": "^5.9.0",
     "vitest": "^3.0.0"
-  },
-  "files": [
-    "dist",
-    "!dist/**/*.spec.*",
-    "!dist/**/cliTestArgs.*"
-  ]
+  }
 }

@@ -138,10 +138,6 @@ export async function ensureWorkspaceTrust(
 export async function confirmWorkspaceTrust(canonicalPath: string): Promise<boolean> {
   const safePath = JSON.stringify(canonicalPath);
   const input = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
-  // Ink releases its stdin reference when the login menu unmounts. Readline
-  // must own a live terminal handle while awaiting explicit consent.
-  if (process.stdin.isTTY) process.stdin.ref();
-  process.stdin.resume();
   try {
     return await new Promise<boolean>(resolve => {
       input.once('close', () => resolve(false));

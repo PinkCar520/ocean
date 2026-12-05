@@ -62,10 +62,5 @@
     "typescript": "^5.4.0",
     "vitest": "^3.2.6",
     "@types/js-yaml": "^4.0.9"
-  },
-  "files": [
-    "dist",
-    "!dist/**/*.spec.*",
-    "!dist/**/cliTestArgs.*"
-  ]
+  }
 }

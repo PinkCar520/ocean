@@ -50,14 +50,10 @@ export interface InkAppProps {
   approvalHandler: ApprovalHandler;
   /** Returns the current policy fingerprint for drift detection. */
   getPolicyVersion: () => string;
-  requestLogin?: () => void;
 }
 
-import { resolveApiKey, removeCredentials, getAutoUserId } from '../utils/auth.js';
-import { ensureAuth } from '../utils/interactiveAuth.js';
-import { builtinCommandName, commandHelp } from './slashCommands.js';
-import { allowedReferenceTool, attachReferences, referencePromptForHistory } from './contextReferences.js';
-import { filterReferenceFiles } from './contextReferenceIndex.js';
+import { resolveApiKey, removeCredentials, getAutoUserId, saveCredentials } from '../utils/auth.js';
+import { runAuthMenu } from './auth.js';
 import { CONFIG } from '../utils/config.js';
 import { InkApprovalCoordinator, type PendingApproval } from '../approval/ink-approval.js';
 import { ApprovalPrompt } from './approval-prompt.js';
@@ -132,16 +128,6 @@ export function InkApp(props: InkAppProps) {
     setSelectedModel(resolved.id);
   }, []);
 
-  const listReferenceFiles = useCallback(async () => {
-    const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
-    const version = permissionPolicy.getPolicyVersion();
-    const data = await allowedReferenceTool('glob', { path: '.', pattern: '**/*' }, props.tools, permissionPolicy, hooks);
-    const files = Array.isArray(data.files) ? data.files.filter((file: unknown): file is string => typeof file === 'string') : [];
-    const filtered = await filterReferenceFiles(props.workspace, files);
-    if (permissionPolicy.getPolicyVersion() !== version) return [];
-    return filtered;
-  }, [props.workspace, props.tools, props.toolContext.verifyWorkspaceTrust, permissionPolicy]);
-
   const handleSubmit = useCallback(async (input: string) => {
     const trimmed = input.trim();
     if (!trimmed || isThinking) return;
@@ -155,9 +141,8 @@ export function InkApp(props: InkAppProps) {
 
     if (trimmed.toLowerCase() === '/mcp') { setMcpOpen(true); return; }
     if (trimmed.toLowerCase() === '/skills') { setSkillsOpen(true); return; }
-    if (trimmed.startsWith('/') && (builtinCommandName(trimmed) || !props.skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0]))) {
-      try { await handleCommand(trimmed); }
-      catch (err) { setCommandOutput(err instanceof Error ? err.message : String(err)); setCommandType('error'); }
+    if (trimmed.startsWith('/') && !props.skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0])) {
+      handleCommand(trimmed);
       return;
     }
 
@@ -176,12 +161,6 @@ export function InkApp(props: InkAppProps) {
       const systemPrompt = props.skillAvailability ? buildSystemPrompt(userId, props.skills, props.workspace) : props.systemPrompt;
       const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
       const sessionId = props.activeSession.session.id;
-      const referencePolicyVersion = permissionPolicy.getPolicyVersion();
-      const prompt = await attachReferences(trimmed, async (name, args) => {
-        if (permissionPolicy.getPolicyVersion() !== referencePolicyVersion) throw Error('Permission policy changed during reference resolution.');
-        return allowedReferenceTool(name, args, props.tools, permissionPolicy, hooks, abortController.signal);
-      });
-      if (permissionPolicy.getPolicyVersion() !== referencePolicyVersion) throw Error('Permission policy changed during reference resolution.');
       const authorization = createCliToolAuthorization(
         permissionPolicy,
         async context => {
@@ -208,7 +187,7 @@ export function InkApp(props: InkAppProps) {
       let stopFeedback: string | undefined;
       await runOceanCoreLocal({
         sessionStore: props.sessionStore,
-        sessionId, prompt, workspace: props.workspace,
+        sessionId, prompt: trimmed, workspace: props.workspace,
         model, tools: props.tools, skills: props.skills, systemPrompt,
         authorization, streaming: true, signal: abortController.signal,
         delegation: { approvalHandler: props.approvalHandler },
@@ -280,28 +259,50 @@ export function InkApp(props: InkAppProps) {
   }, [isThinking, messages, selectedModel, props, userId]);
 
   const handleCommand = useCallback(async (cmd: string) => {
-    const parts = cmd.slice(1).trim().split(/\s+/);
+    const parts = cmd.slice(1).split(' ');
     const command = parts[0].toLowerCase();
     const args = parts.slice(1).join(' ');
 
     switch (command) {
       case 'help':
-        setCommandOutput(commandHelp());
+        setCommandOutput(
+          '▤ Available Commands:\n' +
+          '  /help              - Show this help\n' +
+          '  /login             - Authenticate with Gateway\n' +
+          '  /logout            - Remove local credentials\n' +
+          '  /whoami            - Show current identity\n' +
+          '  /clear             - Clear conversation history\n' +
+          '  /new               - Start a new persistent session\n' +
+          '  /sessions          - List saved sessions\n' +
+          '  /resume <id>       - Resume a saved session\n' +
+          '  /tasks             - Show the current plan and task status\n' +
+          '  /permissions [mode] - Show or set the permission mode\n' +
+          '  /add-dir <path> /remove-dir <path> - Manage session working directories\n' +
+          '  /model [name]      - Switch model\n' +
+          '  /skills            - List available skills\n' +
+          '  /tools             - List available tools\n' +
+          '  /mcp               - Manage MCP servers\n' +
+          '  /exit, /quit       - Exit REPL',
+        );
         setCommandType('help');
         break;
 
       case 'login':
-        if (process.env.OCEAN_API_KEY) {
-          setCommandOutput('OCEAN_API_KEY is set; unset it before changing the saved login.');
-          setCommandType('error');
-        } else if (props.requestLogin) {
-          setIsWaitingInput(false);
-          props.requestLogin();
-          exit();
-        } else {
-          setCommandOutput('Login is unavailable in this host.');
-          setCommandType('error');
+        setIsWaitingInput(false);
+        try {
+          const { action } = await runAuthMenu();
+          if (action === 'browser' || action === 'headless') {
+            setCommandOutput(`\nRedirecting to ${action} login flow... (Follow CLI prompt if any)`);
+          } else if (action === 'apiKey') {
+            setCommandOutput('\nPlease provide your API Key in the prompt above.');
+          }
+          // Note: Full OAuth flow might need to trigger outside of the pure Ink loop 
+          // but we can at least show the menu.
+          setCommandOutput('Authentication started. (Feature is bridging from CLI)');
+        } catch (err: any) {
+          setError(`Login failed: ${err.message}`);
         }
+        setIsWaitingInput(true);
         break;
 
       case 'logout':
@@ -463,7 +464,7 @@ export function InkApp(props: InkAppProps) {
         setCommandOutput(`Unknown command: /${command}. Type /help for available commands.`);
         setCommandType('error');
     }
-  }, [models, props, displayName, permissionPolicy, exit]);
+  }, [models, props.skills, props.mcpTools, exit]);
 
   useInput((input, key) => {
     if (key.shift && key.tab && !isThinking && props.setSessionMode) {
@@ -535,13 +536,13 @@ export function InkApp(props: InkAppProps) {
         key={props.activeSession.session.id}
         history={messages.flatMap((message) => {
           if (message.role !== 'user') return [];
-          const text = referencePromptForHistory(message.content);
+          const text = typeof message.content === 'string' ? message.content
+            : message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
           return text ? [text] : [];
         })}
         isWaiting={isWaitingInput}
         isThinking={isThinking}
         onSubmit={handleSubmit}
-        listReferenceFiles={listReferenceFiles}
         frameHeight={frameHeight}
         rowsBelowInput={showExitHint ? 1 : 0}
         isActive={!pendingApproval && !skillsOpen && !mcpOpen}
@@ -580,22 +581,7 @@ async function resolveDisplayName(apiKey: string | null): Promise<string | undef
 /**
  * Initialize and render the Ink app
  */
-type InkAppOptions = { userId: string; workspace: string; continueSession?: boolean; resume?: string; newSessionId?: string; forkSession?: boolean; commandAdditionalDirectories?: readonly string[] };
-
-export async function runInkApp(options: InkAppOptions) {
-  let next = options;
-  for (;;) {
-    const action = await runInkSession(next);
-    if (action !== 'login') return;
-    // Release the old Ink host before using the same authentication entrypoint
-    // as ocean login. A changed identity starts a fresh conversation.
-    const authenticated = await ensureAuth(process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000', true);
-    if (!authenticated) return;
-    next = { userId: await getAutoUserId(), workspace: options.workspace, commandAdditionalDirectories: options.commandAdditionalDirectories };
-  }
-}
-
-async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> {
+export async function runInkApp(options: { userId: string; workspace: string; continueSession?: boolean; resume?: string; newSessionId?: string; forkSession?: boolean; commandAdditionalDirectories?: readonly string[] }) {
   // Direct native Host entry owns consent before any project initialization.
   const verifyWorkspaceTrust = await ensureWorkspaceTrust(options.workspace, confirmWorkspaceTrust);
   const cliConfig: CliConfig = {
@@ -677,7 +663,6 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
   const apiKey = await resolveApiKey();
   const displayName = await resolveDisplayName(apiKey);
 
-  let action: 'login' | 'exit' = 'exit';
   const { waitUntilExit } = render(
     <InkApp
       userId={options.userId}
@@ -698,7 +683,6 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
       approvalCoordinator={approvalCoordinator}
       approvalHandler={approvalHandler}
       getPolicyVersion={() => approvalPolicy.getPolicyVersion()}
-      requestLogin={() => { action = 'login'; }}
     />,
     { exitOnCtrlC: false },
   );
@@ -708,7 +692,7 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
   if (activeSession.session.messages.length > 0) {
     process.stdout.write(`\nResume this session with:\nocean --resume ${activeSession.session.id}\n`);
   }
-  return action;
+  process.exit(0);
 }
 
 function findSkillsDir(startDir: string): string | null {

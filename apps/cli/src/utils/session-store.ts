@@ -365,7 +365,7 @@ export class SessionStore {
   }
 
   /** Commit a turn reservation and its input against the same session revision. */
-  async claimCoreTurn(session: StoredSession, runId: string, prompt?: Extract<ModelMessage, { role: 'user' }>['content']): Promise<void> {
+  async claimCoreTurn(session: StoredSession, runId: string, prompt?: string): Promise<void> {
     const ownerPid = session.coreTurn?.ownerPid;
     if (ownerPid !== undefined) {
       try {

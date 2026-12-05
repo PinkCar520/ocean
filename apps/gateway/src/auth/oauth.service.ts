@@ -62,12 +62,11 @@ export class OAuthService {
       return null;
     }
 
-    // Compare-and-set: concurrent exchanges must not both mint API keys.
-    const claimed = await this.prisma.authCode.updateMany({
-      where: { id: record.id, consumed: false, expiresAt: { gt: new Date() } },
+    // Mark as consumed (atomic update)
+    await this.prisma.authCode.update({
+      where: { id: record.id },
       data: { consumed: true },
     });
-    if (claimed.count !== 1) return null;
 
     return { userId: record.userId, workId: record.workId };
   }

@@ -79,10 +79,5 @@
         "dist/filesystem/notebook-snapshots.d.ts"
       ]
     }
-  },
-  "files": [
-    "dist",
-    "!dist/**/*.spec.*",
-    "!dist/**/cliTestArgs.*"
-  ]
+  }
 }
