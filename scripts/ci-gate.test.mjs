@@ -153,7 +153,8 @@ test('PostgreSQL CI owns all explicitly database-gated suites while standalone k
 test('real-model evaluation is isolated from production credentials and untrusted PRs', () => {
  const wf = read('.github/workflows/cli-agent-eval.yml');
  assert.match(wf, /on:\n  workflow_dispatch:\npermissions:\n  contents: read/);
- assert.match(wf, /if: github.ref == 'refs\/heads\/main'/);
+ assert.equal(wf.match(/^    if: (.+)$/m)?.[1], "github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-harness-b06')");
+ assert.match(wf, /ref: \$\{\{ github\.sha \}\}/);
  assert.match(wf, /environment:\n      name: ocean-cli-eval\n      deployment: false/);
  assert.doesNotMatch(wf, /pull_request|schedule:|contents: write|secrets\.(?!OCEAN_EVAL_API_KEY\b)/);
  assert.match(wf, /OCEAN_EVAL_API_KEY: \$\{\{ secrets.OCEAN_EVAL_API_KEY \}\}/);

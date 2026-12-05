@@ -132,3 +132,8 @@ The required isolated PostgreSQL acceptance now launches the compiled CLI `tasks
 ### Public Remote enrollment acceptance
 
 Reuse isolated Gateway/PostgreSQL E2E with actual WorkspaceHostController/WorkspaceController and services. Compiled CLI pair/add-workspace/list-workspaces tests private credential file, stored credential hash, read-only root binding, owner isolation, rejected foreign host takeover, credential rotation and prior credential invalidation, archive/revoke visibility. HTTP cleanup and service authentication checks complement CLI assertions. Real WebSocket `remote serve`, remote RPC execution, read/write behavior and reconnect remain unverified in this harness (RpcGateway is stubbed); no claim of complete Remote delivery. CI pending.
+
+
+### Protected development-branch real-model evaluation
+
+Manual Eval is allowed on main and the explicitly allowlisted refactor/agent-harness-b06 branch (#175); this supersedes earlier main-only notes. Checkout is pinned to the dispatch commit SHA. Keep ocean-cli-eval environment branch rules restricted to these exact branches, required reviewer approval, separate scoped credentials and provider spend limits. Never expose credentials to arbitrary branches or fork PRs. Existing two-task Eval is only a baseline; S01–S08 full project evaluation remains open. Dispatch and environment configuration require authorized GitHub access.

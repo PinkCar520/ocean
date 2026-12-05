@@ -5,7 +5,7 @@ permissions:
   contents: read
 jobs:
   real-model:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-harness-b06')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
@@ -16,6 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: pnpm/action-setup@v5
         with:
