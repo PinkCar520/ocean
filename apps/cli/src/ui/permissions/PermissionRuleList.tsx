@@ -136,7 +136,7 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
           } catch (err) { publish({ ...s, error: err instanceof Error ? err.message : String(err) }); }
         }
       } else if (!key.tab && !key.upArrow && !key.downArrow) {
-        const next = editCursor(Cursor.fromText(s.input, columns, offset), input, key, { maxLength: 4096 });
+        const next = editCursor(Cursor.fromText(s.input, Math.max(2, columns - (s.stage === 'directory' ? 17 : 23)), offset), input, key, { maxLength: 4096 });
         if (next) publish({ ...s, input: next.text, cursor: next.offset, completionIndex: 0, error: undefined });
       }
       return;
@@ -177,7 +177,7 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
       if (key.return || key.downArrow) { publish({ ...s, searchFocused: false, index: 0 }); return; }
       if (key.upArrow) { publish({ ...s, searchFocused: false, headerFocused: true }); return; }
       if (!key.tab) {
-        const next = editCursor(Cursor.fromText(s.query, columns, cursor), input, key, { maxLength: 512 });
+        const next = editCursor(Cursor.fromText(s.query, Math.max(2, columns - 8), cursor), input, key, { maxLength: 512 });
         if (next) publish({ ...s, query: next.text, searchCursor: next.offset, index: 0 });
         return;
       }

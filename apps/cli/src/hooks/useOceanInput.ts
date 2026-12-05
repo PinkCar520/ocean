@@ -1,6 +1,6 @@
 import { useState, useRef, useLayoutEffect, type MutableRefObject } from 'react';
 import { useInput } from 'ink';
-import { Cursor } from '../utils/input/Cursor.js';
+import { Cursor, clearKillRing } from '../utils/input/Cursor.js';
 import { editCursor } from '../utils/input/editCursor.js';
 
 export type OceanInputHandler = Parameters<typeof useInput>[0];
@@ -16,6 +16,7 @@ interface UseOceanInputProps {
   onDown?: (value: string, offset: number) => void;
   onKey?: (input: string, key: Parameters<OceanInputHandler>[1], value: string, offset: number) => boolean;
   onChange?: (value: string) => void;
+  onEmptyCtrlD?: () => void;
   isActive?: boolean;
 }
 
@@ -24,7 +25,7 @@ interface UseOceanInputProps {
  * Manages text state, cursor position, and keyboard events manually.
  * Fixed: Proper Unicode/Chinese character support and stable cursor tracking.
  */
-export function useOceanInput({ initialValue = '', columns = 80, multiline = true, onEnter, onTab, onUp, onDown, onChange, onKey, isActive = true, inputRouter }: UseOceanInputProps) {
+export function useOceanInput({ initialValue = '', columns = 80, multiline = true, onEnter, onTab, onUp, onDown, onChange, onKey, onEmptyCtrlD, isActive = true, inputRouter }: UseOceanInputProps) {
   const [value, renderValue] = useState(initialValue);
   const [cursorOffset, renderCursorOffset] = useState(initialValue.length);
   const valueRef = useRef(value);
@@ -67,6 +68,7 @@ export function useOceanInput({ initialValue = '', columns = 80, multiline = tru
       return;
     }
     if (key.escape) return;
+    if (key.ctrl && input === 'd' && !cursor.text) { onEmptyCtrlD?.(); return; }
     const next = editCursor(cursor, input, key, { multiline, killRing: true });
     if (next) apply(next);
   };
@@ -76,6 +78,7 @@ export function useOceanInput({ initialValue = '', columns = 80, multiline = tru
     return () => { if (inputRouter.current === handleInput) inputRouter.current = null; };
   }, [inputRouter, handleInput]);
   useInput(handleInput, { isActive: isActive && !inputRouter });
+  useLayoutEffect(() => () => clearKillRing(), []);
 
   return {
     value,

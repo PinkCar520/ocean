@@ -3,6 +3,7 @@ import { cliColors } from './design/tokens.js';
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { Box, Text, useStdout } from 'ink';
 import { Cursor } from '../utils/input/Cursor.js';
+import { editCursor } from '../utils/input/editCursor.js';
 import { CursorText } from './input/CursorText.js';
 import { useOceanInput, type OceanInputHandler } from '../hooks/useOceanInput.js';
 import { resolveCommandEnter } from './command-enter.js';
@@ -17,6 +18,7 @@ interface MessageInputProps {
   isWaiting: boolean;
   isThinking: boolean;
   onSubmit: (input: string) => void;
+  onEmptyCtrlD?: () => void;
   history?: string[];
   loadHistory?: () => readonly string[];
   loadSearchHistory?: () => readonly string[];
@@ -39,6 +41,7 @@ export function MessageInput({
   isWaiting,
   isThinking,
   onSubmit,
+  onEmptyCtrlD,
   history = [],
   loadHistory,
   loadSearchHistory,
@@ -119,6 +122,7 @@ export function MessageInput({
   const { value, cursorOffset, setValue, setCursorOffset } = useOceanInput({
     isActive,
     columns: inputWidth,
+    onEmptyCtrlD,
     inputRouter,
     onChange: resetSelection,
     onKey: (input, key) => {
@@ -128,10 +132,12 @@ export function MessageInput({
         else if (key.return) {
           const match = historySearch.accept();
           if (match !== undefined) { historyNav.reset(); searchRecall.current = true; setValue(match); setCursorOffset(match.length); }
-        } else if (key.upArrow) historySearch.move(-1);
-        else if (key.downArrow || (key.ctrl && input === 'r')) historySearch.move(1);
-        else if (key.backspace || key.delete) historySearch.query([...search.query].slice(0, -1).join(''));
-        else if (!key.ctrl && !key.meta && !key.tab && input) historySearch.query(search.query + input);
+        } else if (key.upArrow || (key.ctrl && input === 'p')) historySearch.move(-1);
+        else if (key.downArrow || (key.ctrl && ['r', 'n'].includes(input))) historySearch.move(1);
+        else if (!key.tab) {
+          const next = editCursor(Cursor.fromText(search.query, Math.max(2, terminalColumns - 17), search.offset), input, key, { maxLength: 4096 });
+          if (next) historySearch.query(next.text, next.offset);
+        }
         return true;
       }
       if (isWaiting && key.ctrl && input === 'r') { historySearch.open(); return true; }

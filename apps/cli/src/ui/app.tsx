@@ -533,7 +533,6 @@ export function InkApp(props: InkAppProps) {
       }, 2000);
       return;
     }
-    if (input === 'd' && key.ctrl) { exit(); return; }
     composerInput.current?.(input, key);
   };
   // Stable subscription; modal and composer never receive the same event.
@@ -605,6 +604,7 @@ export function InkApp(props: InkAppProps) {
         isWaiting={isWaitingInput}
         isThinking={isThinking}
         onSubmit={handleSubmit}
+        onEmptyCtrlD={exit}
         listReferenceFiles={listReferenceFiles}
         skillCommands={userSkillCommands(props.skills)}
         frameHeight={frameHeight}

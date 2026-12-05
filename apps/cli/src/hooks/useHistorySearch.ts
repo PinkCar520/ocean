@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 
-type State = { query: string; index: number; entries: readonly string[] };
+type State = { query: string; offset: number; index: number; entries: readonly string[] };
 export function searchPrompts(entries: readonly string[], query: string): string[] {
   const needle = query.trim().toLocaleLowerCase();
   const exact: string[] = [], fuzzy: string[] = [];
@@ -21,8 +21,8 @@ export function useHistorySearch(load: () => readonly string[]) {
   const live = useRef<State | null>(null);
   const [state, setState] = useState<State | null>(null);
   function publish(next: State | null) { live.current = next; setState(next); }
-  function open() { publish({ query: '', index: 0, entries: load() }); }
-  function query(value: string) { if (live.current) publish({ ...live.current, query: value, index: 0 }); }
+  function open() { publish({ query: '', offset: 0, index: 0, entries: load() }); }
+  function query(value: string, offset = value.length) { if (live.current) publish({ ...live.current, query: value, offset, index: value === live.current.query ? live.current.index : 0 }); }
   function move(delta: number) {
     const current = live.current;
     if (!current) return;
