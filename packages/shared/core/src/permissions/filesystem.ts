@@ -407,3 +407,56 @@ export function matchingRuleForInput<T extends FilePatternRule>(candidate: strin
 export function matchesFileRule(pattern: string, candidate: string, origin?: PermissionRuleOrigin): boolean {
   return matchingRuleForInput(candidate, [{ pattern, origin }]) !== null;
 }
+
+/** Reference projection of rooted ignore patterns onto a search root.
+ * Projection is a search optimization, not an authorization decision:
+ * the original rule and all resolved path forms remain authoritative.
+ */
+function prependDirSep(pattern: string): string {
+  return posix.join('/', pattern);
+}
+
+function normalizePatternToPath({ patternRoot, pattern, rootPath }: {
+  patternRoot: string;
+  pattern: string;
+  rootPath: string;
+}): string | null {
+  const fullPattern = posix.join(patternRoot, pattern);
+  if (patternRoot === rootPath) {
+    return prependDirSep(pattern);
+  } else if (fullPattern.startsWith(rootPath.endsWith('/') ? rootPath : rootPath + '/')) {
+    return prependDirSep(fullPattern.slice(rootPath.length));
+  } else {
+    const relative = posix.relative(rootPath, patternRoot);
+    if (!relative || relative.startsWith('../') || relative === '..' || posix.isAbsolute(relative)) return null;
+    return prependDirSep(posix.join(relative, pattern));
+  }
+}
+
+export function normalizePatternsToPath(patternsByRoot: ReadonlyMap<string | null, readonly string[]>, root: string): string[] {
+  const toPosix = (value: string) => path.resolve(value).split(sep).join('/');
+  const rootPath = toPosix(root);
+  const result = new Set(patternsByRoot.get(null) ?? []);
+  for (const [patternRoot, patterns] of patternsByRoot) {
+    if (patternRoot === null) continue;
+    // Different Windows drives have no meaningful relative pattern.
+    if (path.parse(path.resolve(patternRoot)).root.toLowerCase() !== path.parse(path.resolve(root)).root.toLowerCase()) continue;
+    for (const pattern of patterns) {
+      // Negations must never cancel an independent explicit deny.
+      if (pattern.startsWith('!')) continue;
+      const normalizedPattern = normalizePatternToPath({ patternRoot: toPosix(patternRoot), pattern, rootPath });
+      if (normalizedPattern) result.add(normalizedPattern);
+    }
+  }
+  return [...result];
+}
+
+/** Collect already selected Read deny path rules without dropping their roots. */
+export function getFileReadIgnorePatterns(rules: readonly FilePatternRule[], target: string): Map<string | null, string[]> {
+  const patternsByRoot = getPatternsByRoot(rules, target);
+  const result = new Map<string | null, string[]>();
+  for (const [root, patternMap] of patternsByRoot) {
+    result.set(root, [...patternMap.keys()].filter(pattern => !pattern.startsWith('!')));
+  }
+  return result;
+}
