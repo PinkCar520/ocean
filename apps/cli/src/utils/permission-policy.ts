@@ -86,7 +86,7 @@ export class PermissionPolicy {
       const restriction = this.internalMemoryRestriction(args);
       if (restriction) return restriction;
     }
-    return result;
+    return { ...result, managedRulesOnly: policy.settings.allowManagedPermissionRulesOnly === true };
   }
 
   /** Read/Write restrictions on the actual backing resource also constrain
@@ -99,7 +99,14 @@ export class PermissionPolicy {
     let target: string;
     try { target = projectMemoryFilePath(workspace, this.homePath); }
     catch { return { action: 'deny', reason: 'Cannot resolve project memory resource.', policyVersion: policy.policyVersion, source: 'invalid' }; }
-    const operations = args.action === 'list' ? ['file_read'] : ['file_read', 'file_write'];
+    return this.internalPathRestriction(target, args.action !== 'list');
+  }
+
+  /** Evaluate explicit backing-file restrictions without default file asks. */
+  internalPathRestriction(target: string, write: boolean): PermissionDecision | undefined {
+    const policy = this.load(true);
+    if (policy.invalid) return { action: 'deny', reason: 'Invalid permission settings.', policyVersion: 'invalid', source: 'invalid' };
+    const operations = write ? ['file_read', 'file_write'] : ['file_read'];
     const restricted = operations.map(name => evaluateToolDecision(name, policy.rules, { path: target }, 'default', policy.policyVersion))
       .filter(result => result.action === 'deny' || (result.action === 'ask' && result.source === 'rule'));
     const denied = restricted.find(result => result.action === 'deny');
