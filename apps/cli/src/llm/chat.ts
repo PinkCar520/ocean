@@ -122,6 +122,7 @@ export function applyApprovalGate(
       delete toolDefinition.requiresApproval;
       delete toolDefinition.beforeApproval;
       delete toolDefinition.additionalPermission;
+      delete toolDefinition.permissionSuggestions;
       return [
         name,
         {
@@ -147,6 +148,7 @@ export function applyApprovalGate(
               toolName: name,
               toolCallId: toolOptions?.toolCallId,
               args: structuredClone(snapshot),
+              permissionSuggestions: await Promise.resolve().then(() => definition.permissionSuggestions?.(snapshot)).catch(() => undefined),
               sessionId: sessionId(),
               workspace,
               policyVersion: policyVersionAtRequest,
