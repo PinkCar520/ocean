@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +22,12 @@ try {
   if (!existsSync(join(root, 'apps/cli/dist/index.js'))) throw Error('Build CLI and dependencies before packaging');
   // pnpm 12 deploy produces a portable workspace dependency tree.
   run('pnpm', ['--filter', '@ocean/cli', '--prod', 'deploy', stage]);
+  const manifest = JSON.parse(readFileSync(join(stage, 'package.json'), 'utf8'));
+  const revision = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
+  if (revision.status !== 0 || !/^[a-f0-9]{40}$/.test(revision.stdout.trim())) throw Error('Missing source revision');
+  writeFileSync(join(stage, 'ocean-release.json'), JSON.stringify({
+    version: manifest.version, revision: revision.stdout.trim(), platform: process.platform, arch: process.arch, nodeMajor: 24,
+  }, null, 2) + '\n');
   chmodSync(join(stage, 'dist/index.js'), 0o755);
   run('tar', ['-czf', archive, '-C', stage, '.']);
   console.log('Ocean CLI archive: ' + archive);

@@ -41,10 +41,10 @@ test('existing Ruleset check aggregates every quality dependency and fails close
  assert.ok(gate);
  assert.ok(gate.includes('name: '+name));
  assert.match(gate,/if: \$\{\{ always\(\) \}\}/);
- assert.match(gate,/needs: \[quality, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios\]/);
+ assert.match(gate,/needs: \[quality, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios, cli-native\]/);
  assert.match(gate,/permissions: \{\}/);
  assert.doesNotMatch(gate,/continue-on-error|actions\/checkout/);
- const pairs={QUALITY:'quality',POSTGRES:'postgres',GOVERNANCE:'engineering-governance',INFRASTRUCTURE:'infrastructure',ANALYSIS:'engineering-analysis',CODEMOD:'engineering-codemod',WORKSPACE:'workspace-verification',BROWSER:'engineering-browser',SCOPE:'product-scope',WEBSITE:'website',IOS:'olo-ios'};
+ const pairs={QUALITY:'quality',POSTGRES:'postgres',GOVERNANCE:'engineering-governance',INFRASTRUCTURE:'infrastructure',ANALYSIS:'engineering-analysis',CODEMOD:'engineering-codemod',WORKSPACE:'workspace-verification',BROWSER:'engineering-browser',SCOPE:'product-scope',WEBSITE:'website',IOS:'olo-ios',CLI_NATIVE:'cli-native'};
  const actualJobs=[...ci.matchAll(/^  ([\w-]+):\n(?=    (?:name|uses|needs):)/gm)].map(match=>match[1]).filter(job=>job!=='required-quality');
  assert.deepEqual(actualJobs.sort(),Object.values(pairs).sort());
  for(const [key,job] of Object.entries(pairs)){
@@ -202,9 +202,14 @@ test('required quality gate exercises compiled CLI through existing process inte
 });
 
 
-test('required quality gate verifies the relocated portable CLI archive',()=>{
+test('required quality gate reuses native CLI product and release candidate checks',()=>{
  const ci=read('.github/workflows/ci.yml');
- const quality=ci.split('\n  quality:\n')[1].split('\n  postgres:')[0];
- assert.match(quality,/node apps\/cli\/scripts\/packageCli\.mjs "\$RUNNER_TEMP\/ocean-cli\.tar\.gz"/);
- assert.match(quality,/node apps\/cli\/scripts\/verifyPortableCli\.mjs "\$RUNNER_TEMP\/ocean-cli\.tar\.gz"/);
+ const native=read('.github/workflows/cli-native-terminal.yml');
+ assert.match(ci,/cli-native:\n    uses: \.\/\.github\/workflows\/cli-native-terminal.yml/);
+ assert.match(native,/workflow_call:/);
+ assert.doesNotMatch(native,/^  pull_request:/m);
+ assert.match(native,/matrix:\n        os: \[ubuntu-24\.04, macos-15\]/);
+ for(const script of ['packageCli.mjs','verifyPortableCli.mjs','verifyCliLifecycle.py']) assert.ok(native.includes(script));
+ assert.match(ci,/CLI_NATIVE: \$\{\{ needs.cli-native.result \}\}/);
+ assert.match(ci,/WORKSPACE SCOPE CLI_NATIVE; do/);
 });
