@@ -26,6 +26,12 @@ import { createWebTools } from './web.js';
  * Get all available tools for the AI
  */
 export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planStorage?: PlanStorage) {
+  const readPolicy = new PermissionPolicy(context.cwd, undefined, {
+    mode: context.getPermissionMode ?? context.permissionMode,
+    settings: context.commandPermissionSettings,
+    sources: context.permissionSources,
+  });
+  const canRead = (file: string) => readPolicy.evaluate('file_read', { path: file }) === 'allow';
   const notebookSnapshots = new NotebookSnapshots();
   const taskPlan = createTaskPlanTool({
     workspace: context.cwd,
@@ -43,8 +49,8 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
     notebook_edit: createNotebookEditTool(notebookSnapshots),
     lsp: createLspTool(),
     project_memory: createMemoryTool(),
-    grep: createGrepTool(),
-    glob: createGlobTool(),
+    grep: createGrepTool(canRead),
+    glob: createGlobTool(canRead),
     local_git: createGitAgentTool(context.cwd, planStorage),
     task_plan: taskPlan,
   };
