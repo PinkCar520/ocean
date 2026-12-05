@@ -474,3 +474,38 @@ it('model picker scrolls and cancels without committing', async () => {
     expect(select).not.toHaveBeenCalled();
   });
 });
+
+
+it('recalls older prompts and restores the original draft without sending', async () => {
+  const submit = vi.fn();
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} loadHistory={() => ['latest prompt', 'older prompt']} />, 80, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
+    await t.key('my draft');
+    await vi.waitFor(() => expect(t.read()).toContain('my draft'));
+    t.reset(); await t.key('\x1b[A');
+    await vi.waitFor(() => expect(t.read()).toContain('latest prompt'));
+    t.reset(); await t.key('\x1b[A');
+    await vi.waitFor(() => expect(t.read()).toContain('older prompt'));
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toContain('latest prompt'));
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toContain('my draft'));
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+it('searches history with Ctrl+R and fills the composer without auto-submission', async () => {
+  const submit = vi.fn();
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} loadHistory={() => ['first prompt', 'find me', 'last prompt']} />, 80, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
+    await t.key('\x12');
+    await vi.waitFor(() => expect(t.read()).toContain('Search prompts'));
+    t.reset(); await t.key('find');
+    await vi.waitFor(() => { expect(t.read()).toContain('find me'); expect(t.read()).not.toContain('first prompt'); });
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => { expect(t.read()).toContain('find me'); expect(t.read()).not.toContain('Search prompts'); });
+    expect(submit).not.toHaveBeenCalled();
+    await t.key('\r');
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('find me'));
+  });
+});

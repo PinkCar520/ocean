@@ -28,6 +28,7 @@ import { StatusBar } from './status-bar.js';
 import { MessageList, RunStatus } from './message-list.js';
 import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView } from './message-view.js';
 import { MessageInput } from './message-input.js';
+import { PromptHistory } from '../history.js';
 import type { OceanInputHandler } from '../hooks/useOceanInput.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
@@ -75,6 +76,7 @@ export function InkApp(props: InkAppProps) {
 
   const [userId, setUserId] = useState(props.userId);
   const [displayName, setDisplayName] = useState(props.displayName);
+  const promptHistory = useMemo(() => new PromptHistory(userId, props.workspace), [userId, props.workspace]);
   const [messageView, setMessageView] = useState(() => createMessageView(props.activeSession.session.messages));
   const { messages, streamingText, pendingAssistant, toolCalls: currentToolCalls, toolResults: currentToolResults, uncommittedReply } = messageView;
   const setMessages = (next: ModelMessage[] | ((previous: ModelMessage[]) => ModelMessage[])) =>
@@ -178,6 +180,8 @@ export function InkApp(props: InkAppProps) {
     setCommandOutput(null);
     setCommandType(null);
     setError(null);
+    try { promptHistory.append(input, props.activeSession.session.id); }
+    catch { /* history is optional; do not block the submitted command */ }
     setMessageView(previous => createMessageView(previous.messages));
 
     if (trimmed.toLowerCase() === '/mcp') { setMcpOpen(true); return; }
@@ -302,7 +306,7 @@ export function InkApp(props: InkAppProps) {
       setIsThinking(false);
       setIsWaitingInput(true);
     }
-  }, [isThinking, messages, selectedModel, props, userId]);
+  }, [isThinking, messages, selectedModel, props, userId, promptHistory]);
 
   const handleCommand = useCallback(async (cmd: string) => {
     const parts = cmd.slice(1).trim().split(/\s+/);
@@ -575,7 +579,13 @@ export function InkApp(props: InkAppProps) {
         onCancel={() => { setCommandOutput('Kept model as ' + selectedModel); setCommandType('model'); setModelOpen(false); }} />}
       <Box display={pendingApproval || skillsOpen || mcpOpen || modelOpen ? 'none' : 'flex'} flexDirection="column">
       <MessageInput
-        key={props.activeSession.session.id}
+        key={userId + ':' + props.activeSession.session.id}
+        loadHistory={() => promptHistory.forSession(props.activeSession.session.id, messages.flatMap(message => {
+          if (message.role !== 'user') return [];
+          const text = referencePromptForHistory(message.content);
+          return text ? [text] : [];
+        }))}
+        loadSearchHistory={() => [...promptHistory.recent().map(entry => entry.display), ...messages.flatMap(message => message.role === 'user' ? [referencePromptForHistory(message.content)] : []).reverse()].filter(Boolean)}
         history={messages.flatMap((message) => {
           if (message.role !== 'user') return [];
           const text = referencePromptForHistory(message.content);

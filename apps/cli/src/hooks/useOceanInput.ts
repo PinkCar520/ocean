@@ -8,8 +8,9 @@ interface UseOceanInputProps {
   initialValue?: string;
   onEnter?: (value: string) => boolean | void; // Return true to keep value (completion)
   onTab?: (value: string) => string | void; // Return new value if completed
-  onUp?: (value: string) => void;
-  onDown?: (value: string) => void;
+  onUp?: (value: string, offset: number) => void;
+  onDown?: (value: string, offset: number) => void;
+  onKey?: (input: string, key: Parameters<OceanInputHandler>[1], value: string, offset: number) => boolean;
   onChange?: (value: string) => void;
   isActive?: boolean;
 }
@@ -19,7 +20,7 @@ interface UseOceanInputProps {
  * Manages text state, cursor position, and keyboard events manually.
  * Fixed: Proper Unicode/Chinese character support and stable cursor tracking.
  */
-export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown, onChange, isActive = true, inputRouter }: UseOceanInputProps) {
+export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown, onChange, onKey, isActive = true, inputRouter }: UseOceanInputProps) {
   const [value, renderValue] = useState(initialValue);
   const [cursorOffset, renderCursorOffset] = useState(initialValue.length);
   const valueRef = useRef(value);
@@ -43,13 +44,14 @@ export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown,
     if (!isActive) return;
     // Skip if processing a pending batch
     if (pendingInput.current !== null) return;
+    if (onKey?.(input, key, valueRef.current, cursorRef.current)) return;
     // 1. Handle Vertical Navigation (for suggestions)
     if (key.upArrow) {
-      if (onUp) onUp(valueRef.current);
+      if (onUp) onUp(valueRef.current, cursorRef.current);
       return;
     }
     if (key.downArrow) {
-      if (onDown) onDown(valueRef.current);
+      if (onDown) onDown(valueRef.current, cursorRef.current);
       return;
     }
 

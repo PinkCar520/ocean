@@ -452,6 +452,16 @@ def run():
                 wait(lambda s: 'Manage MCP servers' in s and 'No MCP servers configured' in s, 'MCP panel opened')
                 close_panel('MCP panel closed')
                 assert not requests, 'slash commands or panels called the model'
+                send(b'\x1b[A')
+                wait(lambda s: re.search(r'❯\s+/mcp', s), 'recall latest slash command')
+                send(b'\x1b[B')
+                wait(lambda s: 'Type your query' in s, 'restore empty draft')
+                send(b'\x12')
+                wait(lambda s: 'Search prompts' in s, 'Ctrl-R history search')
+                send(b'missing-fixture-model')
+                wait(lambda s: '/model missing-fixture-model' in s and 'Preview' in s, 'history search match')
+                close_panel('cancel history search')
+                assert not requests, 'history navigation dispatched a model request'
                 query('SLASH_SESSION_CASE')
                 wait(lambda s: 'SLASH_SESSION_REPLY' in s and 'Type your query' in s, 'real session seed')
                 assert len(requests) == 1

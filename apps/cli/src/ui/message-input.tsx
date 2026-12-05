@@ -7,6 +7,9 @@ import chalk from 'chalk';
 import { useOceanInput, type OceanInputHandler } from '../hooks/useOceanInput.js';
 import { resolveCommandEnter } from './command-enter.js';
 import { stringWidth } from './markdown/format.js';
+import { useArrowKeyHistory } from '../hooks/useArrowKeyHistory.js';
+import { useHistorySearch } from '../hooks/useHistorySearch.js';
+import { HistorySearchDialog } from './HistorySearchDialog.js';
 
 type InputSuggestion = { name: string; desc: string; path?: string };
 
@@ -15,6 +18,8 @@ interface MessageInputProps {
   isThinking: boolean;
   onSubmit: (input: string) => void;
   history?: string[];
+  loadHistory?: () => readonly string[];
+  loadSearchHistory?: () => readonly string[];
   /** 整个 Ink 帧的高度（由 App 通过 measureElement 传入），用于给输入法定位光标 */
   frameHeight?: number;
   /** 输入行之下、除输入框自带底部边框外的行数（如 Ctrl-C 提示） */
@@ -35,6 +40,8 @@ export function MessageInput({
   isThinking,
   onSubmit,
   history = [],
+  loadHistory,
+  loadSearchHistory,
   frameHeight = 0,
   rowsBelowInput = 0,
   isActive = true,
@@ -55,8 +62,9 @@ export function MessageInput({
     setSelection(next);
   };
   const MAX_VISIBLE = 10;
-  const position = useRef<number | undefined>(undefined);
-  const draft = useRef('');
+  const historyNav = useArrowKeyHistory(() => loadHistory?.() ?? [...history].reverse());
+  const historySearch = useHistorySearch(() => loadSearchHistory?.() ?? loadHistory?.() ?? [...history].reverse());
+  const searchRecall = useRef(false);
 
   // 分隔线宽度必须小于终端总宽：写满整行会触发终端自动换行，
   // Ink 按估算行数回退光标时就会错位，表现为每次按键界面整体跳动。
@@ -87,6 +95,7 @@ export function MessageInput({
   };
   // Real filtered suggestions logic
   const getMatches = (val: string): InputSuggestion[] => {
+    if (historyNav.isActive() || searchRecall.current) return [];
     const reference = activeReference(val);
     if (reference) return rankReferences(referenceFilesRef.current, reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
     if (!val.startsWith('/') || val.includes(' ')) return [];
@@ -108,6 +117,22 @@ export function MessageInput({
     isActive,
     inputRouter,
     onChange: resetSelection,
+    onKey: (input, key) => {
+      const search = historySearch.current();
+      if (search) {
+        if (key.escape || (key.ctrl && input === 'c')) historySearch.cancel();
+        else if (key.return) {
+          const match = historySearch.accept();
+          if (match !== undefined) { historyNav.reset(); searchRecall.current = true; setValue(match); setCursorOffset(match.length); }
+        } else if (key.upArrow) historySearch.move(-1);
+        else if (key.downArrow || (key.ctrl && input === 'r')) historySearch.move(1);
+        else if (key.backspace || key.delete) historySearch.query([...search.query].slice(0, -1).join(''));
+        else if (!key.ctrl && !key.meta && !key.tab && input) historySearch.query(search.query + input);
+        return true;
+      }
+      if (isWaiting && key.ctrl && input === 'r') { historySearch.open(); return true; }
+      return false;
+    },
     onEnter: (val) => {
       if (!isWaiting) return true;
       const matches = getMatches(val);
@@ -119,8 +144,8 @@ export function MessageInput({
       }
       const action = resolveCommandEnter(val, matches, selectionRef.current.index);
       if (action.value.trim()) {
-        position.current = undefined;
-        draft.current = '';
+        historyNav.reset();
+        searchRecall.current = false;
         onSubmit(action.value);
       }
     },
@@ -132,7 +157,7 @@ export function MessageInput({
       }
       return val;
     },
-    onUp: (currentValue) => {
+    onUp: (currentValue, offset) => {
       const ms = getMatches(currentValue);
       if (ms.length > 0) {
         const index = selectionRef.current.index;
@@ -140,14 +165,13 @@ export function MessageInput({
         updateScroll(nextIndex);
         return;
       }
-      if (!history.length || !isWaiting) return;
-      if (position.current === undefined) draft.current = currentValue;
-      position.current = Math.max(0, (position.current ?? history.length) - 1);
-      const previous = history[position.current];
-      setValue(previous);
-      setCursorOffset(previous.length);
+      if (!isWaiting) return;
+      const moved = verticalOffset(currentValue, offset, inputWidth, -1);
+      if (moved !== undefined) { setCursorOffset(moved); return; }
+      const previous = historyNav.up(currentValue, offset);
+      if (previous) { setValue(previous.value); setCursorOffset(previous.offset); }
     },
-    onDown: (currentValue) => {
+    onDown: (currentValue, offset) => {
       const ms = getMatches(currentValue);
       if (ms.length > 0) {
         const index = selectionRef.current.index;
@@ -155,12 +179,11 @@ export function MessageInput({
         updateScroll(nextIndex);
         return;
       }
-      if (position.current === undefined || !isWaiting) return;
-      const nextIndex = position.current + 1;
-      position.current = nextIndex >= history.length ? undefined : nextIndex;
-      const next = position.current === undefined ? draft.current : history[position.current];
-      setValue(next);
-      setCursorOffset(next.length);
+      if (!isWaiting) return;
+      const moved = verticalOffset(currentValue, offset, inputWidth, 1);
+      if (moved !== undefined) { setCursorOffset(moved); return; }
+      const next = historyNav.down();
+      if (next) { setValue(next.value); setCursorOffset(next.offset); }
     }
   });
 
@@ -173,7 +196,7 @@ export function MessageInput({
     }
     return () => { cancelled = true; };
   }, [referenceActive, isActive, listReferenceFiles]);
-  const activeMatches = useMemo(() => getMatches(value), [value, referenceFiles, skillCommands]);
+  const activeMatches = useMemo(() => getMatches(value), [value, referenceFiles, skillCommands, historyNav.active]);
 
   // 2. Syntax Highlighting & Ghost Text Logic
   const renderedContent = useMemo(() => {
@@ -240,7 +263,7 @@ export function MessageInput({
     ? 1 + Math.min(MAX_VISIBLE, activeMatches.length - startIndex) + (activeMatches.length > MAX_VISIBLE ? 1 : 0)
     : 0;
 
-  if (isActive && frameHeight > 0 && !isThinking) {
+  if (isActive && frameHeight > 0 && !isThinking && !historySearch.state) {
     const { line, col, totalLines } = locateCursor(value, cursorOffset, inputWidth);
     // 输入行之下：底部边框 + 候选列表 + 外部提示（如 Ctrl-C 提示）
     const rowsBelow = 1 + suggestionRows + rowsBelowInput;
@@ -250,6 +273,8 @@ export function MessageInput({
   } else {
     setCursorPosition(undefined);
   }
+
+  if (historySearch.state) return <HistorySearchDialog {...historySearch.state} />;
 
   return (
     <Box flexDirection="column" marginTop={1}>
@@ -320,4 +345,29 @@ function locateCursor(value: string, cursorOffset: number, width: number) {
   }
   const totalLines = Math.max(wrapToWidth(value, width).length, 1);
   return { line, col, totalLines };
+}
+
+
+/** Map terminal-wrapped and explicit lines back to UTF-16 input offsets. */
+export function verticalOffset(value: string, offset: number, width: number, delta: -1 | 1): number | undefined {
+  const rows: Array<{ start: number; text: string }> = [];
+  let start = 0;
+  for (const logical of value.split('\n')) {
+    const wrapped = wrapToWidth(logical, width);
+    const segments = wrapped.join('') === logical ? wrapped : [logical];
+    for (const text of segments) { rows.push({ start, text }); start += text.length; }
+    start++; // explicit newline, if present
+  }
+  let row = 0;
+  for (let i = 1; i < rows.length && rows[i].start <= offset; i++) row = i;
+  const target = rows[row + delta];
+  if (!target) return;
+  const column = stringWidth(rows[row].text.slice(0, offset - rows[row].start));
+  let pos = 0, cells = 0;
+  for (const char of target.text) {
+    const w = stringWidth(char);
+    if (cells + w > column) break;
+    pos += char.length; cells += w;
+  }
+  return target.start + pos;
 }
