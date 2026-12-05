@@ -23,7 +23,7 @@ import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
 import { checkPathSafetyForAutoEdit } from '@ocean/core';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
-import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
+import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, getSandboxExcludedCommands, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory } from './permissions/sessionContext.js';
 import { getWorktreeSandboxProtectedPaths } from './sandbox/worktreeSandbox.js';
 
@@ -122,7 +122,7 @@ export class PermissionPolicy {
     const workspace = fs.realpathSync(this.workspacePath), executionCwd = fs.realpathSync(cwd);
     const roots = [...(resolved.additionalWorkingDirectories?.keys() ?? [])];
     const worktreeProtection = getWorktreeSandboxProtectedPaths([workspace, executionCwd, ...roots]);
-    return { enabled: true, enabledPlatforms: getEnabledSandboxPlatforms(resolved.sandboxLayers ?? []), config: convertToSandboxRuntimeConfig(
+    return { enabled: true, enabledPlatforms: getEnabledSandboxPlatforms(resolved.sandboxLayers ?? []), excludedCommands: getSandboxExcludedCommands(resolved.sandboxLayers ?? []), config: convertToSandboxRuntimeConfig(
       workspace, executionCwd, fs.realpathSync(this.homePath),
       roots, resolved.rules, [...(resolved.sandboxProtectedSettings ?? []), ...worktreeProtection],
       resolved.sandboxLayers ?? [], resolved.settings.allowManagedPermissionRulesOnly === true,

@@ -18,6 +18,7 @@ import { createGitAgentTool } from './local/git-agent.js';
 import { createTaskPlanTool, type PlanStorage } from './task-plan.js';
 import { createPowerShellTool, resolvePowerShellCommandSegments, checkPowerShellSubcommandPolicy } from './powershell.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
+import { shouldUseSandbox } from '../utils/sandbox/shouldUseSandbox.js';
 import { NotebookSnapshots } from '../utils/notebook-snapshots.js';
 import { createNotebookEditTool } from './notebook-edit.js';
 import { createLspTool } from './lsp.js';
@@ -341,6 +342,13 @@ export async function toAgentToolSet(
           },
         } : {}),
         beforeApproval: async (input: any) => {
+          if (name === 'bash') {
+            try {
+              const execution = await executionContext();
+              const cwd = await new SecurityEngine(execution.cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]).resolveWorkspacePath(input.cwd || '.');
+              shouldUseSandbox(input, permissionPolicy.getSandboxPolicy(cwd));
+            } catch (error) { return (error as Error).message; }
+          }
           if (name === 'activate_skill' && skillHasRules(input) && permissionPolicy.getMode() === 'dontAsk' && !permissionPolicy.skillCommandPolicyVersion(input.skill_name))
             return 'dontAsk mode blocks Skill activation without an explicit allow rule.';
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {

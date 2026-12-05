@@ -86,7 +86,7 @@ export function projectSandboxSettings(
 ): SandboxProjection {
   const parsed = layers.map(layer => {
     const sandbox = object(layer.settings.sandbox,
-      ['enabled', 'enabledPlatforms', 'failIfUnavailable', 'autoAllowBashIfSandboxed', 'allowUnsandboxedCommands', 'network', 'filesystem'],
+      ['enabled', 'enabledPlatforms', 'excludedCommands', 'failIfUnavailable', 'autoAllowBashIfSandboxed', 'allowUnsandboxedCommands', 'network', 'filesystem'],
       'sandbox');
     if (sandbox.failIfUnavailable !== undefined && !boolean(sandbox.failIfUnavailable, 'failIfUnavailable') ||
         boolean(sandbox.autoAllowBashIfSandboxed, 'autoAllowBashIfSandboxed') ||
@@ -159,8 +159,18 @@ export function getEnabledSandboxPlatforms(layers: readonly SandboxSettingsLayer
   return result;
 }
 
+/** Reference excludes are advisory. Ocean records them only to refuse a
+ * requested sandbox exception until exact one-shot approval is bound. */
+export function getSandboxExcludedCommands(layers: readonly SandboxSettingsLayer[]): string[] {
+  const patterns = unique(layers.flatMap(layer => strings(layer.settings.sandbox?.excludedCommands, 'excludedCommands')));
+  if (patterns.length > 128 || patterns.some(pattern => pattern.length > 256 || (pattern.match(/\*/g) ?? []).length > 3))
+    throw new Error('Unsupported sandbox.excludedCommands pattern complexity');
+  return patterns;
+}
+
 export interface SandboxPolicy {
   enabled: boolean;
+  excludedCommands?: readonly string[];
   enabledPlatforms?: readonly SandboxPlatform[];
   config?: SandboxRuntimeConfig;
 }

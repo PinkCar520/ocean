@@ -260,3 +260,33 @@ it('rejects changed sandbox policy before starting an otherwise unsandboxed shel
     await expect(access(path.join(root, 'marker.txt'))).rejects.toThrow();
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+import { containsExcludedCommand } from './excludedCommands.js';
+
+it('matches reference exact, prefix, wildcard, compound and wrapper exclusion candidates', () => {
+  expect(containsExcludedCommand('docker ps', ['docker:*'])).toBe(true);
+  expect(containsExcludedCommand('docker ps', ['docker'])).toBe(false);
+  expect(containsExcludedCommand('docker ps', ['docker *'])).toBe(true);
+  expect(containsExcludedCommand('echo ok && docker ps', ['docker:*'])).toBe(true);
+  expect(containsExcludedCommand('timeout 30 FOO=bar docker ps', ['docker:*'])).toBe(true);
+  expect(containsExcludedCommand('PATH=/tmp docker ps', ['docker:*'])).toBe(false);
+  expect(containsExcludedCommand('echo "ok && docker ps"', ['docker:*'])).toBe(false);
+});
+
+it('reads exclusion settings and refuses the exception without running outside the sandbox', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-exclusion-')));
+  try {
+    const workspace = path.join(root, 'project'), home = path.join(root, 'home');
+    await mkdir(workspace); await mkdir(path.join(home, '.ocean'), { recursive: true });
+    await writeFile(path.join(home, '.ocean', 'settings.json'), JSON.stringify({ sandbox: { enabled: true, excludedCommands: ['echo:*'] } }));
+    const policy = new PermissionPolicy(workspace, home);
+    const sandbox = policy.getSandboxPolicy(workspace);
+    expect(sandbox.excludedCommands).toEqual(['echo:*']);
+    expect(() => shouldUseSandbox({ command: 'echo ok' }, sandbox, { platform: 'linux' })).toThrow('dedicated unsandboxed approval');
+    expect(shouldUseSandbox({ command: 'pwd' }, sandbox, { platform: 'linux' })).toBe(true);
+    expect(() => shouldUseSandbox({ command: 'pwd', dangerouslyDisableSandbox: true }, sandbox, { platform: 'linux' })).toThrow('dedicated unsandboxed approval');
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'excluded', getSandboxPolicy: (cwd: string) => policy.getSandboxPolicy(cwd) };
+    expect((await createBashTool().execute({ command: 'echo unsafe > marker.txt' }, context)).error).toMatch(/sandbox exception/i);
+    await expect(access(path.join(workspace, 'marker.txt'))).rejects.toThrow();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
