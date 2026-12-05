@@ -14,7 +14,9 @@ it('filters actual Git tracked and untracked entries without widening read permi
     await mkdir(join(root,'src'));
     for (const name of ['tracked.txt','ignored.txt','public.txt','private.txt','src/nested.txt']) await writeFile(join(root,name),'fixture');
     git('add','tracked.txt');
-    expect((await filterReferenceFiles(root,['tracked.txt','public.txt','ignored.txt','src/nested.txt'])).sort()).toEqual(['public.txt','src/nested.txt','tracked.txt']);
+    const stages: string[][] = [];
+    expect((await filterReferenceFiles(root,['tracked.txt','public.txt','ignored.txt','src/nested.txt'],undefined,files=>stages.push(files))).sort()).toEqual(['public.txt','src/nested.txt','tracked.txt']);
+    expect(stages).toEqual([['tracked.txt']]);
     expect(await filterReferenceFiles(join(root,'src'),['nested.txt'])).toEqual(['nested.txt']);
     await writeFile(join(root,'new.txt'),'fresh');
     expect(await filterReferenceFiles(root,['new.txt'])).toEqual(['new.txt']);

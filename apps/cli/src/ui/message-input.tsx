@@ -13,6 +13,7 @@ import { useHistorySearch } from '../hooks/useHistorySearch.js';
 import { HistorySearchDialog } from './HistorySearchDialog.js';
 
 import { rankExtraReferences, type ReferenceExtra } from './referenceExtras.js';
+import { FileSuggestionIndex } from './fileSuggestionIndex.js';
 
 type InputSuggestion = SuggestionItem;
 
@@ -31,13 +32,13 @@ interface MessageInputProps {
   /** When false, the input ignores keystrokes (e.g. while an approval prompt is active). */
   isActive?: boolean;
   inputRouter?: React.MutableRefObject<OceanInputHandler | null>;
-  listReferenceFiles?: () => Promise<string[]>;
-  listReferenceExtras?: () => Promise<ReferenceExtra[]>;
+  listReferenceFiles?: (onProgress?: (files: string[]) => void, signal?: AbortSignal) => Promise<string[]>;
+  listReferenceExtras?: (onProgress?: (items: ReferenceExtra[]) => void, signal?: AbortSignal) => Promise<ReferenceExtra[]>;
   skillCommands?: readonly CommandDescriptor[];
 }
 
 import { commandSuggestions, type CommandDescriptor } from './slashCommands.js';
-import { activeReference, completeReferenceAt, formatReference, rankReferences } from './contextReferences.js';
+import { activeReference, completeReferenceAt, formatReference } from './contextReferences.js';
 import { findMidInputSlashCommand, replaceCompletionToken } from './typeaheadTokens.js';
 
 
@@ -101,9 +102,13 @@ export function MessageInput({
   const inputWidth = Math.max(1, terminalColumns - 4);
 
   const referenceFilesRef = useRef<string[]>([]);
+  const fileSuggestionIndex = useRef(new FileSuggestionIndex([]));
   const [referenceFiles, renderReferenceFiles] = useState<string[]>([]);
   const setReferenceFiles = (files: string[]) => {
+    const previous = referenceFilesRef.current;
+    if (previous.length === files.length && previous.every((file,i)=>file===files[i])) return;
     referenceFilesRef.current = files;
+    fileSuggestionIndex.current = new FileSuggestionIndex(files);
     renderReferenceFiles(files);
   };
   const extraReferencesRef = useRef<ReferenceExtra[]>([]);
@@ -114,7 +119,7 @@ export function MessageInput({
     if (historyNav.isActive() || searchRecall.current || dismissedRef.current === val) return [];
     const reference = activeReference(val, offset);
     if (reference) {
-      const files = rankReferences(referenceFilesRef.current, reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
+      const files = fileSuggestionIndex.current.search(reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
       const extras = rankExtraReferences(extraReferencesRef.current, reference.query).map(item => ({ name: formatReference(item.path), desc: item.description, path: item.path }));
       return [...files, ...extras.filter(item => !files.some(file => file.path === item.path))];
     }
@@ -231,20 +236,22 @@ export function MessageInput({
 
   const referenceActive = !historyNav.active && !searchRecall.current && !!activeReference(value, cursorOffset);
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const publish = (files: string[]) => { if (!controller.signal.aborted) setReferenceFiles(files); };
     setReferenceFiles([]);
     if (referenceActive && isActive && listReferenceFiles) {
-      void listReferenceFiles().then(files => { if (!cancelled) setReferenceFiles(files); }).catch(() => {});
+      void listReferenceFiles(publish, controller.signal).then(publish).catch(() => publish([]));
     }
-    return () => { cancelled = true; };
+    return () => controller.abort();
   }, [referenceActive, isActive, listReferenceFiles]);
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const publish = (items: ReferenceExtra[]) => { if (!controller.signal.aborted) setExtraReferences(items); };
     setExtraReferences([]);
     if (referenceActive && isActive && listReferenceExtras) {
-      void listReferenceExtras().then(items => { if (!cancelled) setExtraReferences(items); }).catch(() => {});
+      void listReferenceExtras(publish, controller.signal).then(publish).catch(() => publish([]));
     }
-    return () => { cancelled = true; };
+    return () => controller.abort();
   }, [referenceActive, isActive, listReferenceExtras]);
   const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, extraReferences, skillCommands, historyNav.active, dismissed]);
 

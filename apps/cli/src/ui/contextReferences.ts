@@ -4,6 +4,7 @@ import type { PermissionPolicy } from '../utils/permission-policy.js';
 import type { CliToolGate } from '../tools/core-tool-authorization.js';
 import { randomUUID } from 'node:crypto';
 import { extractReferenceToken, replaceCompletionToken } from './typeaheadTokens.js';
+import { FileSuggestionIndex } from './fileSuggestionIndex.js';
 
 type ReadTool = CliToolGate & { execute(input: unknown, options: { abortSignal?: AbortSignal; toolCallId?: string }): Promise<any> };
 type ToolMap = Readonly<Record<string, ReadTool>>;
@@ -90,26 +91,7 @@ export function parseReferences(prompt: string): string[] {
 }
 
 export function rankReferences(files: readonly string[], query: string): string[] {
-  const candidates = new Set<string>();
-  for (const name of files) {
-    if (!name || /[\x00-\x1f\x7f"]/.test(name)) continue;
-    candidates.add(name);
-    const parts = name.split('/');
-    for (let n = 1; n < parts.length; n++) candidates.add(parts.slice(0, n).join('/') + '/');
-  }
-  const search = query.toLowerCase();
-  const score = (path: string) => {
-    const lower = path.toLowerCase();
-    if (lower === search) return 0;
-    if (lower.startsWith(search)) return 1;
-    if (lower.includes(search)) return 2;
-    let cursor = 0;
-    for (const char of lower) if (char === search[cursor]) cursor++;
-    return cursor === search.length ? 3 : 4;
-  };
-  return [...candidates].map(path => ({ path, rank: score(path) }))
-    .filter(x => x.rank < 4).sort((a,b) => a.rank - b.rank || a.path.localeCompare(b.path))
-    .slice(0, 20).map(x => x.path);
+  return new FileSuggestionIndex(files).search(query);
 }
 
 // Explicit @ is not a permission grant. Reuse the live tool gates and

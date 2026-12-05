@@ -67,7 +67,7 @@ import { builtinCommandName, commandHelp } from './slashCommands.js';
 import { allowedReferenceTool, attachReferences, referencePromptForHistory } from './contextReferences.js';
 import { filterReferenceFiles } from './contextReferenceIndex.js';
 import { loadSubagents } from '../subagents/delegate.js';
-import { agentReferenceSuggestions, mcpReferenceSuggestions, resolveExtraReference } from './referenceExtras.js';
+import { agentReferenceSuggestions, mcpReferenceSuggestions, resolveExtraReference, type ReferenceExtra } from './referenceExtras.js';
 import { CONFIG } from '../utils/config.js';
 import { InkApprovalCoordinator, type PendingApproval } from '../approval/ink-approval.js';
 import { ApprovalPrompt, type ApprovalPromptInput } from './approval-prompt.js';
@@ -165,26 +165,29 @@ export function InkApp(props: InkAppProps) {
     }
   };
 
-  const listReferenceFiles = useCallback(async () => {
+  const listReferenceFiles = useCallback(async (onProgress?: (files: string[]) => void, signal?: AbortSignal) => {
     const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
     const version = permissionPolicy.getPolicyVersion();
-    const data = await allowedReferenceTool('glob', { path: '.', pattern: '**/*' }, props.tools, permissionPolicy, hooks);
+    const data = await allowedReferenceTool('glob', { path: '.', pattern: '**/*' }, props.tools, permissionPolicy, hooks, signal);
     const files = Array.isArray(data.files) ? data.files.filter((file: unknown): file is string => typeof file === 'string') : [];
-    const filtered = await filterReferenceFiles(props.workspace, files);
+    const filtered = await filterReferenceFiles(props.workspace, files, signal, stage => {
+      if (!signal?.aborted && permissionPolicy.getPolicyVersion() === version) onProgress?.(stage);
+    });
     if (permissionPolicy.getPolicyVersion() !== version) return [];
     return filtered;
   }, [props.workspace, props.tools, props.toolContext.verifyWorkspaceTrust, permissionPolicy]);
 
-  const listReferenceExtras = useCallback(async () => {
+  const listReferenceExtras = useCallback(async (onProgress?: (items: ReferenceExtra[]) => void, signal?: AbortSignal) => {
     props.toolContext.verifyWorkspaceTrust?.();
     const version = permissionPolicy.getPolicyVersion();
     const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
     const agents = agentReferenceSuggestions(loadSubagents(props.workspace));
+    if (!signal?.aborted && permissionPolicy.getPolicyVersion() === version) onProgress?.(agents);
     const resources = await mcpReferenceSuggestions((props.mcpManager.listResourceServers?.() ?? []), async (name, args) => {
       if (permissionPolicy.getPolicyVersion() !== version) throw Error('Permission policy changed during reference discovery.');
-      return allowedReferenceTool(name, args, props.tools, permissionPolicy, hooks);
+      return allowedReferenceTool(name, args, props.tools, permissionPolicy, hooks, signal);
     });
-    return permissionPolicy.getPolicyVersion() === version ? [...agents, ...resources] : [];
+    return !signal?.aborted && permissionPolicy.getPolicyVersion() === version ? [...agents, ...resources] : [];
   }, [props.workspace, props.tools, props.mcpManager, props.toolContext.verifyWorkspaceTrust, permissionPolicy]);
 
   const handleSubmit = useCallback(async (input: string) => {

@@ -11,7 +11,7 @@ const normalize = (name: string) => name.split(sep).join('/');
  * discovery path. Git is a filter, never an authority for Read permissions.
  * Do not publish raw index entries: only intersect with live safe glob output.
  */
-export async function filterReferenceFiles(workspace: string, permittedFiles: readonly string[], signal?: AbortSignal): Promise<string[]> {
+export async function filterReferenceFiles(workspace: string, permittedFiles: readonly string[], signal?: AbortSignal, onProgress?: (files: string[]) => void): Promise<string[]> {
   const cwd = await realpath(workspace);
   const options = { cwd, signal, timeout: 5000, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8' as const };
   let root: string;
@@ -28,7 +28,14 @@ export async function filterReferenceFiles(workspace: string, permittedFiles: re
   }
   const scope = relative(root, cwd);
   if (isAbsolute(scope) || scope === '..' || scope.startsWith('..' + sep)) throw Error('Invalid Git workspace.');
-  const { stdout } = await exec('git', ['-c', 'core.fsmonitor=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.'], options);
-  const indexed = new Set(stdout.split('\0').filter(Boolean).map(normalize));
+  // Reference fileSuggestions.ts exposes tracked paths first, then merges
+  // nonignored untracked paths. Both stages intersect the live guarded glob.
+  const tracked = await exec('git', ['-c', 'core.fsmonitor=false', 'ls-files', '-z', '--cached', '--', '.'], options);
+  const indexed = new Set(tracked.stdout.split('\0').filter(Boolean).map(normalize));
+  signal?.throwIfAborted();
+  onProgress?.(permittedFiles.filter(file => indexed.has(normalize(file))));
+  const untracked = await exec('git', ['-c', 'core.fsmonitor=false', 'ls-files', '-z', '--others', '--exclude-standard', '--', '.'], options);
+  for (const file of untracked.stdout.split('\0').filter(Boolean)) indexed.add(normalize(file));
+  signal?.throwIfAborted();
   return permittedFiles.filter(file => indexed.has(normalize(file)));
 }
