@@ -31,6 +31,7 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
     mode: context.getPermissionMode ?? context.permissionMode,
     settings: context.commandPermissionSettings,
     sources: context.permissionSources,
+    sessionId: () => context.getSessionId?.() ?? context.sessionId,
   });
   const canRead = (file: string) => readPolicy.evaluate('file_read', { path: file }) === 'allow';
   const notebookSnapshots = new NotebookSnapshots();
@@ -104,14 +105,15 @@ export async function toAgentToolSet(
     }
     const workspace = await realpath(cwd);
     const lexical = path.resolve(workspace, input.path);
-    const security = new SecurityEngine(workspace);
+    const additionalWorkingDirectories = name === 'file_read' ? permissionPolicy.getAdditionalWorkingDirectories() : new Map<string, unknown>();
+    const security = new SecurityEngine(workspace, [...additionalWorkingDirectories.keys()]);
     const resolved = ['file_read', 'file_edit', 'notebook_edit'].includes(name)
       ? await security.resolveReadablePath(input.path)
       : await security.resolveWorkspacePath(input.path);
     const check = name === 'file_read' ? checkReadPermissionForTool : checkWritePermissionForTool;
     const original = permissionPolicy.evaluateDecision(name, input);
     const result = check({
-      workspace, mode: permissionPolicy.getMode(), pathsToCheck: [lexical, resolved],
+      workspace, additionalWorkingDirectories, mode: permissionPolicy.getMode(), pathsToCheck: [lexical, resolved],
       evaluate: candidate => {
         const decision = permissionPolicy.evaluateDecision(name, { ...input, path: candidate });
         // Preserve exact session grants only for the identical non-aliased
@@ -309,7 +311,8 @@ export async function toAgentToolSet(
               args => permissionPolicy.evaluateDecision(name, args), options?.abortSignal,
               (operation, target) => permissionPolicy.evaluateDecision(operation === 'read' ? 'file_read' : 'file_write', { path: target })) === 'deny')
             return { error: 'PowerShell subcommand denied by active policy.' };
-          return executeTool(localTool, executionInput, { ...execution, signal: options?.abortSignal, toolCallId: options?.toolCallId });
+          const additionalReadRoots = ['file_read', 'grep', 'glob'].includes(name) ? [...permissionPolicy.getAdditionalWorkingDirectories().keys()] : undefined;
+          return executeTool(localTool, executionInput, { ...execution, additionalReadRoots, signal: options?.abortSignal, toolCallId: options?.toolCallId });
         },
       }];
     }),
