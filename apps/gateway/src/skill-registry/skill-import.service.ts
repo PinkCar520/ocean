@@ -3,7 +3,8 @@ import { Inject } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
+import { tmpdir } from 'node:os';
 import { parseSkillAllowedToolRules, parseSkillPolicyToolList } from '../skill/policy-tool-list';
 
 export interface ImportSkillDto {
@@ -153,12 +154,17 @@ export class SkillImportService {
       throw new Error('url is required for Git import');
     }
 
-    const tempDir = path.join(process.cwd(), `.tmp/skill-import-${Date.now()}`);
+    let remote: URL;
+    try { remote = new URL(dto.url); }
+    catch { throw new Error('Git Skill import requires an HTTPS repository URL'); }
+    if (remote.protocol !== 'https:' || !remote.hostname || remote.username || remote.password || remote.hash)
+      throw new Error('Git Skill import requires an HTTPS repository URL without credentials');
+    const tempDir = fs.mkdtempSync(path.join(tmpdir(), 'ocean-skill-import-'));
 
     try {
       // Clone repository
-      this.logger.log(`Cloning ${dto.url} to ${tempDir}`);
-      execSync(`git clone --depth 1 ${dto.url} ${tempDir}`, { stdio: 'pipe' });
+      this.logger.log('Cloning HTTPS Skill repository');
+      execFileSync('git', ['-c', 'protocol.file.allow=never', '-c', 'protocol.ext.allow=never', 'clone', '--depth', '1', '--', remote.href, tempDir], { stdio: 'pipe', timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
 
       // Find SKILL.md in the cloned repo
       const skillMdPath = this.findSkillMd(tempDir);

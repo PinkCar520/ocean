@@ -30,6 +30,12 @@ describe('local Skill manifest import', () => {
   }));
  });
 
+ it.each(['file:///tmp/skill', 'ssh://example.test/repo', 'https://user:password@example.test/repo', 'not-a-url'])('rejects unsupported Git import URL before registry access (%s)', async (url) => {
+  const { importer, create } = testImporter();
+  await expect(importer.importSkill({ source: 'git', url })).rejects.toThrow('HTTPS repository URL');
+  expect(create).not.toHaveBeenCalled();
+ });
+
  it('keeps absent policy distinct from an empty restriction', async () => {
   const { importer, create } = testImporter();
   await importer.importSkill({ source: 'local', fileContent: fixture('compatibility: fixture') });
