@@ -31,6 +31,7 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
     mode: context.getPermissionMode ?? context.permissionMode,
     settings: context.commandPermissionSettings,
     sources: context.permissionSources,
+    additionalDirectories: context.commandAdditionalDirectories,
     sessionId: () => context.getSessionId?.() ?? context.sessionId,
   });
   const canRead = (file: string) => readPolicy.evaluate('file_read', { path: file }) === 'allow';
@@ -84,6 +85,7 @@ export async function toAgentToolSet(
     mode: context.getPermissionMode ?? context.permissionMode,
     settings: context.commandPermissionSettings,
     sources: context.permissionSources,
+    additionalDirectories: context.commandAdditionalDirectories,
     sessionId: () => context.getSessionId?.() ?? context.sessionId,
   });
   const executionContext = async () => {
