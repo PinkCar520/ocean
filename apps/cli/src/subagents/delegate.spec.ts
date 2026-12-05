@@ -234,3 +234,19 @@ it('resolves three agent memory scopes and rejects forged or unsafe identities',
     expect(authorize).not.toHaveBeenCalled();
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+it('passes only parent Skill-restricted tools to the child and does not read memory around mandatory approval', async () => {
+  const run = vi.fn().mockResolvedValue({ text: 'done' });
+  const readAgentMemory = vi.fn(async () => 'private memory');
+  const inheritedSkills = [{ id: 'restricted', source: 'project' as const, revision: 'a'.repeat(64),
+    allowedTools: ['file_read'], requiresApproval: ['file_read'] }];
+  const tool = createDelegationTool([{ name: 'review', description: 'Review', prompt: '', tools: ['file_read', 'grep'],
+    maxSteps: 2, memory: 'project', source: 'project' }], {
+    model: {}, tools: { file_read: { readAgentMemory }, grep: {} }, systemPrompt: 'parent',
+    inheritSkills: async () => inheritedSkills, run,
+  });
+  await tool.execute({ agent: 'review', task: 'review' }, { toolCallId: 'restricted-child' });
+  expect(Object.keys(run.mock.calls[0][1].tools)).toEqual(['file_read']);
+  expect(run.mock.calls[0][1].inheritedSkills).toEqual(inheritedSkills);
+  expect(readAgentMemory).not.toHaveBeenCalled();
+});

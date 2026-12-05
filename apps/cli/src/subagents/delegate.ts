@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { skillScopesAllowTool, skillRequiresToolApproval } from '@ocean/core';
+import type { SessionSkillActivation } from '../skills/core-session-skills.js';
 import { pluginContributions } from '../plugins/registry.js';
 import type { SessionStore, StoredSession } from '../utils/session-store.js';
 import { z } from 'zod';
@@ -76,7 +78,10 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
   // The caller supplies its authoritative query engine, like runAgent.ts.
   run: (messages: ModelMessage[], options: Parameters<typeof runChatLoop>[1] & {
     serializeSessionWrite?: <T>(write: () => Promise<T>) => Promise<T>;
+    inheritedSkills?: readonly SessionSkillActivation[];
   }) => Promise<{ text: string }>;
+  /** Derived only from the authoritative parent's Core journal. */
+  inheritSkills?: () => Promise<readonly SessionSkillActivation[]>;
   history?: ModelMessage[];
   persistence?: { store: SessionStore; sessionId: string; workspace: string };
   /** Future writers must supply a separate authorization boundary; currently no write tools are exposed. */
@@ -149,13 +154,17 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
               void persistTask().catch(() => undefined);
             }, 5_000);
           }
+          const inheritedSkills = await parent.inheritSkills?.() ?? [];
+          const scopes = inheritedSkills.map(skill => skill.allowedTools);
           const tools = Object.fromEntries(Object.entries(parent.tools).filter(([name]) => READ_ONLY.has(name) &&
+            skillScopesAllowTool(name, scopes) &&
             (definition.tools.includes('*') || definition.tools.includes(name)) &&
             !definition.disallowedTools?.includes('*') && !definition.disallowedTools?.includes(name)));
           // Opt-in memory follows the discovered definition and the parent's
           // live file-read policy. A child remains read-only; memory never
           // adds a file-write, shell, or nested delegation tool.
-          const memory = definition.memory && definition.source && tools.file_read?.readAgentMemory
+          const memory = definition.memory && definition.source && tools.file_read?.readAgentMemory &&
+            !skillRequiresToolApproval(['file_read'], inheritedSkills.map(skill => skill.requiresApproval))
             ? await tools.file_read.readAgentMemory({ name: definition.name, scope: definition.memory, source: definition.source })
             : undefined;
           const childMessages: ModelMessage[] = [
@@ -163,7 +172,7 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
             { role: 'user', content: input.task },
           ];
           const result = await parent.run(childMessages, {
-            model: parent.model, tools,
+            model: parent.model, tools, inheritedSkills,
             systemPrompt: `${parent.systemPrompt}\nYou are a read-only subagent. Complete only the delegated task.\n${definition.prompt}`,
             maxSteps: definition.maxSteps,
             ...(persistence && childId ? { journal: { store: persistence.store, sessionId: childId, workspace: persistence.workspace }, serializeSessionWrite } : {}),

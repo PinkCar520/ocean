@@ -9,6 +9,7 @@ import {
   type RuntimeEventStore,
   normalizeToolOutput,
   replayRuntime,
+  skillRevisionDigest,
   type AgentCompletionPort,
   type AgentExecutionResult,
   type ToolAuthorization,
@@ -18,7 +19,7 @@ import { SessionTranscriptPort } from '../utils/agent-transcript-port.js';
 import { createCliRuntimeRecovery } from '../utils/core-runtime-recovery.js';
 import { readCoreFinalText, readCoreStopFeedback, type SessionStore } from '../utils/session-store.js';
 import type { LoadedSkill } from '../types.js';
-import { createSessionSkillPort } from '../skills/core-session-skills.js';
+import { createSessionSkillPort, type SessionSkillActivation } from '../skills/core-session-skills.js';
 import { buildCatalogXml } from '../skills/loader.js';
 import { conditionalSkillNames } from '../skills/conditionalSkills.js';
 import { manualSkillInput } from '../skills/manualInvocation.js';
@@ -229,6 +230,7 @@ export async function runOceanCoreEphemeral(
 async function executeCoreLocal(
   options: Omit<CoreLocalOptions, 'sessionStore'> & {
     sessionStore?: SessionStore; initialMessages?: readonly ModelMessage[];
+    inheritedSkills?: readonly SessionSkillActivation[];
     serializeSessionWrite?: <T>(write: () => Promise<T>) => Promise<T>;
   },
   events: RuntimeEventStore,
@@ -263,6 +265,25 @@ async function executeCoreLocal(
       systemPrompt,
       signal: options.signal,
       approvalHandler: options.delegation?.approvalHandler,
+      inheritSkills: async () => {
+        const history = await events.read(options.runId);
+        const snapshot = replayRuntime(options.runId, history);
+        const bindings = new Map<string, SessionSkillActivation>();
+        for (const event of history) {
+          if (event.type !== 'skill.activated') continue;
+          if (event.source === 'registry') throw new Error('Invalid local Skill source');
+          // An authorized parent command is not a child grant. Carry only
+          // effective restrictions and mandatory approval requirements.
+          const allowedTools = snapshot.skillCommandPolicyVersions?.[event.skillId] === undefined
+            ? snapshot.skillToolConstraints[event.skillId] ?? undefined : undefined;
+          const requiresApproval = snapshot.skillApprovalTools?.[event.skillId];
+          if (allowedTools === undefined && requiresApproval === undefined) continue;
+          bindings.set(event.skillId, { id: event.skillId, source: event.source,
+            revision: skillRevisionDigest(['inherited-skill-v1', options.runId, event.skillRevision ?? null,
+              allowedTools ?? null, requiresApproval ?? null]), allowedTools, requiresApproval });
+        }
+        return [...bindings.values()];
+      },
       run: async (initialMessages, child) => {
         const sessionId = child.journal?.sessionId ?? randomUUID();
         const sessionStore = child.journal?.store;
@@ -274,7 +295,7 @@ async function executeCoreLocal(
         }
         return executeCoreLocal({
           sessionStore, sessionId, runId: randomUUID(), workspace: options.workspace,
-          initialMessages, serializeSessionWrite: child.serializeSessionWrite,
+          initialMessages, serializeSessionWrite: child.serializeSessionWrite, inheritedSkills: child.inheritedSkills,
           model: child.model, systemPrompt: child.systemPrompt, tools: child.tools,
           authorization: options.authorization, streaming: true,
           maxSteps: child.maxSteps, signal: child.signal,
@@ -419,7 +440,7 @@ async function executeCoreLocal(
     },
     authorization: options.authorization,
     restoreSkills: async sessionId => {
-      return skillPort.restoreSkills(await transcript.load(sessionId));
+      return [...(options.inheritedSkills ?? []), ...skillPort.restoreSkills(await transcript.load(sessionId))];
     },
     activatedSkill: (name, result) => {
       const isManual = !!manual && manualDispatched && !manualSucceeded && name === 'activate_skill';
