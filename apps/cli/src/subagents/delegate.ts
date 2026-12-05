@@ -20,7 +20,7 @@ export interface SubagentDefinition {
 const READ_ONLY = new Set(['file_read', 'grep', 'glob']);
 const REFERENCE_TOOL_NAMES: Readonly<Record<string, string>> = { Read: 'file_read', Grep: 'grep', Glob: 'glob' };
 const agentFrontmatter = z.object({
-  name: z.string().regex(/^[\\w-]{1,64}$/),
+  name: z.string().regex(/^[\w-]{1,64}$/),
   description: z.string().trim().min(1),
   tools: z.union([z.string(), z.array(z.string())]).optional(),
   disallowedTools: z.union([z.string(), z.array(z.string())]).optional(),
@@ -32,7 +32,7 @@ const agentFrontmatter = z.object({
  * bounded, read-only child tool pool. Omitted tools never expands Host access. */
 function agentTools(value: string | string[] | undefined, fallback: string[]): string[] {
   if (value === undefined) return fallback;
-  const entries = typeof value === 'string' ? value.split(/[,\\s]+/) : value;
+  const entries = typeof value === 'string' ? value.split(/[,\s]+/) : value;
   const names = entries.map(entry => entry.trim()).filter(Boolean);
   if (names.length > 128 || names.some(name => name !== '*' && !/^[a-zA-Z0-9_-]{1,128}$/.test(name)))
     throw new Error('Unsupported agent tool list');
