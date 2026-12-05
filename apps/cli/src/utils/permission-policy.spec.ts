@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -336,6 +336,27 @@ describe('CLI permission policy', () => {
     expect(policy.evaluate('file_read', { path: path.join(home, 'credentials/a.txt') })).toBe('deny');
     expect(policy.evaluate('file_read', { path: 'credentials/a.txt' })).toBe('allow');
     expect(policy.evaluate('file_read', { path: 'private-other/a.txt' })).toBe('allow');
+  });
+
+  it('persists source-local working directories and keeps CLI roots invocation scoped', async () => {
+    const { workspace, home } = await createRoots();
+    const external = await realpath(home);
+    const active = new PermissionPolicy(workspace, home);
+    const flagPolicy = new PermissionPolicy(workspace, home, { additionalDirectories: [external] });
+    expect(flagPolicy.getAdditionalWorkingDirectories().has(external)).toBe(true);
+    expect(active.getAdditionalWorkingDirectories().has(external)).toBe(false);
+    const before = active.getPolicyVersion();
+    await active.applyHookUpdates([{ type: 'addDirectories', destination: 'localSettings', directories: [external] }]);
+    expect(active.getAdditionalWorkingDirectories().has(external)).toBe(true);
+    expect(active.getPolicyVersion()).not.toBe(before);
+    const file = path.join(workspace, '.ocean', 'settings.local.json');
+    expect(JSON.parse(await readFile(file, 'utf8')).permissions.additionalDirectories).toEqual([external]);
+    expect(new PermissionPolicy(workspace, home).getAdditionalWorkingDirectories().has(external)).toBe(true);
+    await active.applyHookUpdates([{ type: 'removeDirectories', destination: 'localSettings', directories: [external] }]);
+    expect(active.getAdditionalWorkingDirectories().has(external)).toBe(false);
+    expect(flagPolicy.getAdditionalWorkingDirectories().has(external)).toBe(true);
+    await expect(active.applyHookUpdates([{ type: 'addDirectories', destination: 'localSettings', directories: [path.parse(external).root] }])).rejects.toThrow();
+    expect(JSON.parse(await readFile(file, 'utf8')).permissions.additionalDirectories).toEqual([]);
   });
 
   it('persists a workspace permission mode and invalidates active policy readers', async () => {
