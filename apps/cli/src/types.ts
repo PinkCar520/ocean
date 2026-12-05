@@ -17,6 +17,8 @@ export interface ToolContext {
   additionalWorkingRoots?: readonly string[];
   /** Host-only exact external Read authorization; never a working-root grant. */
   authorizeExternalRead?: (lexical: string, resolved: string) => boolean;
+  /** Exact external mutation target, supplied only by the Host for this call. */
+  authorizeExternalEdit?: (lexical: string, resolved: string) => boolean;
   commandAdditionalDirectories?: readonly string[];
   getAdditionalWorkingRoots?: () => readonly string[];
   verifyCheckpointPolicy?: () => void;
