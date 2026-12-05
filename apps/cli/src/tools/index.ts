@@ -109,13 +109,22 @@ export async function toAgentToolSet(
     const lexical = path.resolve(workspace, input.path);
     const additionalWorkingDirectories = permissionPolicy.getAdditionalWorkingDirectories();
     const security = new SecurityEngine(workspace, [...additionalWorkingDirectories.keys()]);
-    const resolved = ['file_read', 'file_edit', 'notebook_edit'].includes(name)
-      ? await security.resolveReadablePath(input.path)
-      : await security.resolveWorkspacePath(input.path);
+    const resolved = await security.resolvePathForPermissionCheck(input.path);
+    const readable = ['file_read', 'file_edit', 'file_patch', 'notebook_edit'].includes(name);
+    if (readable) {
+      security.assertReadablePath(lexical);
+      security.assertReadablePath(resolved);
+    }
+    let outsideWorkingDirectory = false;
+    try { await security.resolveWorkspacePath(input.path); }
+    catch { outsideWorkingDirectory = true; }
+    // A symlink crossing the working-root boundary never inherits a grant.
+    if (outsideWorkingDirectory && lexical !== resolved) throw new Error('Path resolves outside workspace; use the canonical target.');
+    const explicitReadAllowed = name === 'file_read' && [lexical, resolved].every(candidate => permissionPolicy.allowsExternalRead(candidate));
     const check = name === 'file_read' ? checkReadPermissionForTool : checkWritePermissionForTool;
     const original = permissionPolicy.evaluateDecision(name, input);
     const result = check({
-      workspace, additionalWorkingDirectories, mode: permissionPolicy.getMode(), pathsToCheck: [lexical, resolved],
+      workspace, additionalWorkingDirectories, mode: permissionPolicy.getMode(), pathsToCheck: [lexical, resolved], outsideWorkingDirectory, explicitReadAllowed,
       evaluate: candidate => {
         const decision = permissionPolicy.evaluateDecision(name, { ...input, path: candidate });
         // Preserve exact session grants only for the identical non-aliased
@@ -125,7 +134,7 @@ export async function toAgentToolSet(
         return decision;
       },
     });
-    return { result, resolved };
+    return { result, resolved, outsideWorkingDirectory };
   };
   const planRestriction = async (input: any) => {
     if (!planStorage?.permissionPath) return undefined;
@@ -292,6 +301,7 @@ export async function toAgentToolSet(
           const policyVersion = permissionPolicy.getPolicyVersion();
           const execution = await executionContext();
           let executionInput = input;
+          let authorizeExternalRead: ToolContext['authorizeExternalRead'];
           if (name === 'task_plan') {
             try {
               const restriction = await planRestriction(input);
@@ -304,9 +314,15 @@ export async function toAgentToolSet(
           }
           if (fileTools.has(name)) {
             try {
-              const { result, resolved } = await checkFilePermission(name, input, execution.cwd);
+              const { result, resolved, outsideWorkingDirectory } = await checkFilePermission(name, input, execution.cwd);
               if (result.behavior === 'deny') return { error: result.reason };
               if (result.requiresResolvedApproval) return { error: 'Resolved filesystem path requires approval; retry with the canonical target path.' };
+              if (outsideWorkingDirectory) {
+                if (name !== 'file_read' || result.behavior !== 'allow') return { error: 'External path requires an explicit Read rule or additional working directory approval.' };
+                authorizeExternalRead = (lexical, canonical) =>
+                  lexical === resolved && canonical === resolved &&
+                  permissionPolicy.getPolicyVersion() === policyVersion && permissionPolicy.allowsExternalRead(canonical);
+              }
               executionInput = { ...input, path: resolved };
             } catch (error) { return { error: (error as Error).message }; }
           }
@@ -322,7 +338,7 @@ export async function toAgentToolSet(
             if (permissionPolicy.getPolicyVersion() !== policyVersion) throw new Error('Permission policy changed during file operation.');
           };
           const evaluateCheckpointPath = (tool: 'file_read' | 'file_write', target: string) => permissionPolicy.evaluate(tool, { path: target });
-          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, signal: options?.abortSignal, toolCallId: options?.toolCallId });
+          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, signal: options?.abortSignal, toolCallId: options?.toolCallId });
         },
       }];
     }),
