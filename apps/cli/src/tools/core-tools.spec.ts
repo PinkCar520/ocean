@@ -6,8 +6,10 @@ import { createFileReadTool } from './core-tools.js';
 import { toAgentToolSet } from './index.js';
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, stepCountIs, wrapLanguageModel } from 'ai';
-import { chatImageMiddleware, getFileReadIgnorePatterns, normalizePatternsToPath, normalizeRules } from '@ocean/core';
+import { chatImageMiddleware, getFileReadIgnorePatterns, normalizePatternsToPath, normalizeRules, generateSuggestions } from '@ocean/core';
 import { applyApprovalGate } from '../llm/chat.js';
+import { SessionStore } from '../utils/session-store.js';
+import { PermissionPolicy } from '../utils/permission-policy.js';
 
 describe('CLI file_read tool', () => {
   let tempRoot = '';
@@ -23,6 +25,35 @@ describe('CLI file_read tool', () => {
     await mkdir(workspace);
     return workspace;
   }
+
+  it('suggests session acceptEdits only for ordinary default-mode file approvals', async () => {
+    const workspace = await realpath(await createWorkspace());
+    const policy = new PermissionPolicy(workspace);
+    const context = (target: string) => ({
+      workspace, mode: 'default' as const, pathsToCheck: [target, target],
+      evaluate: (candidate: string) => policy.evaluateDecision('file_write', { path: candidate }),
+    });
+    expect(generateSuggestions(context(path.join(workspace, 'notes.txt')), 'write')).toEqual([
+      { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+    ]);
+    expect(generateSuggestions(context(path.join(workspace, '.gitconfig')), 'write')).toEqual([]);
+    expect(generateSuggestions(context(path.join(workspace, 'notes.txt')), 'read')).toEqual([]);
+    expect(generateSuggestions({ ...context(path.join(workspace, 'notes.txt')), mode: 'plan' }, 'write')).toEqual([]);
+  });
+
+  it('checks current session plan backing file rules through the native tool adapter', async () => {
+    const workspace = await realpath(await createWorkspace());
+    const store = new SessionStore(path.join(workspace, 'session-store'));
+    const session = await store.create(workspace);
+    await mkdir(path.join(workspace, '.ocean'));
+    const settings = path.join(workspace, '.ocean', 'settings.json');
+    await writeFile(settings, JSON.stringify({ deny: ['Edit(/session-store/**)'] }));
+    const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: session.id }, undefined, [], store);
+    const input = { action: 'start', subjects: ['inspect'] };
+    expect(await tools.task_plan.additionalPermission?.(input)).toBe('deny');
+    await expect(tools.task_plan.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
+    expect(await tools.task_plan.additionalPermission?.({ action: 'list' })).toBeUndefined();
+  });
 
   it('projects rooted Read deny patterns without allowing negation to cancel a deny', async () => {
     const workspace = await createWorkspace();
