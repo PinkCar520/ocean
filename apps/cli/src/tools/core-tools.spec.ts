@@ -6,7 +6,7 @@ import { createFileReadTool } from './core-tools.js';
 import { toAgentToolSet } from './index.js';
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, stepCountIs, wrapLanguageModel } from 'ai';
-import { chatImageMiddleware, getFileReadIgnorePatterns, normalizePatternsToPath, normalizeRules, generateSuggestions } from '@ocean/core';
+import { chatImageMiddleware, getFileReadIgnorePatterns, normalizePatternsToPath, normalizeRules, generateSuggestions, createReadRuleSuggestion, parseSessionPermissionUpdate, applyPermissionUpdates } from '@ocean/core';
 import { applyApprovalGate } from '../llm/chat.js';
 import { SessionStore } from '../utils/session-store.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
@@ -26,7 +26,7 @@ describe('CLI file_read tool', () => {
     return workspace;
   }
 
-  it('suggests session acceptEdits only for ordinary default-mode file approvals', async () => {
+  it('generates reference Read, directory and mode suggestions without mutating policy', async () => {
     const workspace = await realpath(await createWorkspace());
     const policy = new PermissionPolicy(workspace);
     const context = (target: string) => ({
@@ -37,8 +37,37 @@ describe('CLI file_read tool', () => {
       { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
     ]);
     expect(generateSuggestions(context(path.join(workspace, '.gitconfig')), 'write')).toEqual([]);
-    expect(generateSuggestions(context(path.join(workspace, 'notes.txt')), 'read')).toEqual([]);
-    expect(generateSuggestions({ ...context(path.join(workspace, 'notes.txt')), mode: 'plan' }, 'write')).toEqual([]);
+    expect(generateSuggestions(context(path.join(workspace, 'notes.txt')), 'read')).toEqual([
+      { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+    ]);
+    expect(generateSuggestions({ ...context(path.join(workspace, 'notes.txt')), mode: 'plan' }, 'write')).toEqual([
+      { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+    ]);
+    const external = path.join(path.dirname(workspace), 'external');
+    const target = path.join(external, 'notes.txt');
+    const read = generateSuggestions(context(target), 'read');
+    expect(read).toEqual([createReadRuleSuggestion(external)]);
+    expect(read[0]).toMatchObject({ type: 'addRules', destination: 'session', behavior: 'allow', rules: [{ toolName: 'Read' }] });
+    expect(generateSuggestions(context(target), 'write')).toEqual([
+      { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+      { type: 'addDirectories', directories: [external], destination: 'session' },
+    ]);
+    expect(createReadRuleSuggestion(path.parse(workspace).root)).toBeUndefined();
+    const initial = { settings: {}, additionalWorkingDirectories: new Map<string, { path: string; source: 'session' }>() };
+    const updates = [...read, ...generateSuggestions(context(target), 'write')].map(parseSessionPermissionUpdate);
+    const next = applyPermissionUpdates(initial, updates);
+    expect(next.settings.mode).toBe('acceptEdits');
+    expect(next.settings.allow).toHaveLength(1);
+    expect(next.additionalWorkingDirectories.get(external)).toEqual({ path: external, source: 'session' });
+    expect(initial.additionalWorkingDirectories.size).toBe(0);
+    expect(policy.getMode()).toBe('default');
+    const cleared = applyPermissionUpdates(next, [
+      parseSessionPermissionUpdate({ type: 'removeDirectories', directories: [external], destination: 'session' }),
+      parseSessionPermissionUpdate({ type: 'replaceRules', rules: [], behavior: 'allow', destination: 'session' }),
+    ]);
+    expect(cleared.additionalWorkingDirectories.size).toBe(0);
+    expect(cleared.settings.allow).toEqual([]);
+    expect(() => parseSessionPermissionUpdate({ type: 'addDirectories', directories: [path.parse(workspace).root], destination: 'session' })).toThrow();
   });
 
   it('checks current session plan backing file rules through the native tool adapter', async () => {
