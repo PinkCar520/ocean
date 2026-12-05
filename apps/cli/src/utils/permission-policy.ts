@@ -305,7 +305,7 @@ export class PermissionPolicy {
     const layers: typeof managedLayers = [];
     let invalid = false;
 
-    for (const { source, root, file } of paths) {
+    for (const { root, file } of paths) {
       const value = this.readSettings(root, file);
       if (value === 'invalid') {
         invalid = true;
