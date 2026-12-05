@@ -252,6 +252,28 @@ describe('CLI permission policy', () => {
     expect(policy.evaluate('bash', { command: 'git push origin main' })).toBe('deny');
   });
 
+  it('anchors filesystem rules to their source and retains explicit deny across rules', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(home, '.ocean'));
+    await mkdir(path.join(workspace, '.ocean'));
+    await writeFile(path.join(home, '.ocean', 'settings.json'), JSON.stringify({
+      deny: ['Read(/private/**)', 'Read(~/credentials/**)'],
+    }));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
+      mode: 'bypassPermissions',
+      deny: ['Read(./secrets/**)', 'Read(!secrets/**)', 'Read(/private/**)'],
+    }));
+    const policy = new PermissionPolicy(workspace, home);
+    expect(policy.evaluateDecision('file_read', { path: 'secrets/token.txt' })).toMatchObject({
+      action: 'deny', ruleId: 'rule:deny:Read(./secrets/**)',
+    });
+    expect(policy.evaluate('file_read', { path: 'private/a.txt' })).toBe('deny');
+    expect(policy.evaluate('file_read', { path: path.join(home, 'private/a.txt') })).toBe('deny');
+    expect(policy.evaluate('file_read', { path: path.join(home, 'credentials/a.txt') })).toBe('deny');
+    expect(policy.evaluate('file_read', { path: 'credentials/a.txt' })).toBe('allow');
+    expect(policy.evaluate('file_read', { path: 'private-other/a.txt' })).toBe('allow');
+  });
+
   it('persists a workspace permission mode and invalidates active policy readers', async () => {
     const { workspace, home } = await createRoots();
     const activePolicy = new PermissionPolicy(workspace, home);
