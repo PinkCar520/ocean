@@ -21,6 +21,7 @@ import type { LoadedSkill } from '../types.js';
 import { createSessionSkillPort } from '../skills/core-session-skills.js';
 import { buildCatalogXml } from '../skills/loader.js';
 import { conditionalSkillNames } from '../skills/conditionalSkills.js';
+import { manualSkillInput } from '../skills/manualInvocation.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
 import type { AnyApprovalHandler } from './chat.js';
@@ -283,7 +284,22 @@ async function executeCoreLocal(
       ...(sessions && { persistence: { store: sessions, sessionId: options.sessionId, workspace: options.workspace } }),
     }),
   } : options.tools;
-  const { host: rawHost, resolveTool: resolveRawTool } = createCliToolHost(tools);
+  // The reserved user prompt (or the explicit ephemeral user message) is
+  // the only manual command authority. A model cannot supply this channel.
+  const promptMessage = reserved && saved?.coreTurn?.promptIndex !== undefined
+    ? saved.messages[saved.coreTurn.promptIndex]
+    : !sessions ? options.initialMessages?.[0] : undefined;
+  const manual = promptMessage?.role === 'user' ? manualSkillInput(promptMessage.content, options.skills ?? []) : undefined;
+  const manualId = 'manual-skill-' + options.runId;
+  let manualIssued = false;
+  let manualDispatched = false;
+  let manualSucceeded = false;
+  const { host: rawHost, resolveTool: resolveRawTool } = createCliToolHost(tools, invocation => {
+    if (!manual || !manualIssued || manualDispatched || invocation.id !== manualId ||
+        invocation.toolName !== 'activate_skill' || JSON.stringify(invocation.input) !== JSON.stringify(manual)) return false;
+    manualDispatched = true;
+    return true;
+  });
   const conditionalSkills = (options.skills ?? []).filter(skill => skill.manifest.paths?.length);
   let conditionalNames = new Set<string>();
   let requestSystemPrompt = systemPrompt;
@@ -344,7 +360,23 @@ async function executeCoreLocal(
     events,
     host,
     model: {
-      next: (messages, signal, policy) => {
+      next: async (messages, signal, policy) => {
+        if (manual && !manualIssued) {
+          const persisted = await transcript.load(options.sessionId);
+          const hasCall = persisted.some(message => message.role === 'assistant' && Array.isArray(message.content) &&
+            message.content.some(part => part.type === 'tool-call' && part.toolCallId === manualId && part.toolName === 'activate_skill'));
+          manualIssued = true;
+          if (hasCall) {
+            manualSucceeded = skillPort.restoreSkills(persisted).some(skill => skill.id === manual.skill_name);
+            manualDispatched = true;
+          } else {
+            if (!tools.activate_skill) throw new Error('Skill activation tool is unavailable.');
+            const skill = options.skills?.find(item => item.manifest.name === manual.skill_name);
+            if (skill?.manifest['user-invocable'] === false) throw new Error('Skill is not user-invocable.');
+            return { kind: 'tools' as const, calls: [{ id: manualId, name: 'activate_skill', input: manual }] };
+          }
+        }
+        if (manual && !manualSucceeded) throw new Error('User Skill activation failed.');
         const modelPort = options.streaming
           ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onText: options.onText })
           : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools });
@@ -387,8 +419,12 @@ async function executeCoreLocal(
     restoreSkills: async sessionId => {
       return skillPort.restoreSkills(await transcript.load(sessionId));
     },
-    activatedSkill: (name, result) =>
-      skillPort.activatedSkill(name, result) ?? options.activatedSkill?.(name, result),
+    activatedSkill: (name, result) => {
+      const isManual = !!manual && manualDispatched && !manualSucceeded && name === 'activate_skill';
+      const binding = skillPort.activatedSkill(name, result, false, isManual);
+      if (isManual && binding?.id === manual.skill_name) manualSucceeded = true;
+      return binding ?? options.activatedSkill?.(name, result);
+    },
     resolveTool,
     onToolCall: options.onToolCall,
     onToolResult: options.onToolResult,

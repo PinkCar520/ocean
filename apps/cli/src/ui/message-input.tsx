@@ -20,6 +20,7 @@ interface MessageInputProps {
   /** When false, the input ignores keystrokes (e.g. while an approval prompt is active). */
   isActive?: boolean;
   listReferenceFiles?: () => Promise<string[]>;
+  skillCommands?: readonly { name: string; desc: string }[];
 }
 
 import { COMMANDS } from './slashCommands.js';
@@ -35,6 +36,7 @@ export function MessageInput({
   rowsBelowInput = 0,
   isActive = true,
   listReferenceFiles,
+  skillCommands = [],
 }: MessageInputProps) {
   // Selection is updated synchronously before any subsequent key handler.
   // React state mirrors this model for rendering; callbacks never read a stale index.
@@ -85,7 +87,7 @@ export function MessageInput({
     if (reference) return rankReferences(referenceFilesRef.current, reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
     if (!val.startsWith('/') || val.includes(' ')) return [];
     const search = val.toLowerCase();
-    return COMMANDS.filter(cmd => cmd.name.toLowerCase().startsWith(search));
+    return [...COMMANDS, ...skillCommands].filter(cmd => cmd.name.toLowerCase().startsWith(search));
   };
 
   const updateScroll = (newIndex: number) => {
@@ -166,7 +168,7 @@ export function MessageInput({
     }
     return () => { cancelled = true; };
   }, [referenceActive, isActive, listReferenceFiles]);
-  const activeMatches = useMemo(() => getMatches(value), [value, referenceFiles]);
+  const activeMatches = useMemo(() => getMatches(value), [value, referenceFiles, skillCommands]);
 
   // 2. Syntax Highlighting & Ghost Text Logic
   const renderedContent = useMemo(() => {

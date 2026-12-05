@@ -13,10 +13,12 @@ export function createSkillActivationTool(skills: LoadedSkill[], session?: () =>
       skill_name: z.string().min(1).describe('Name from the available skills list'),
       args: z.string().max(16000).optional().describe('Optional raw Skill arguments'),
     }),
-    async execute(input: { skill_name: string; args?: string }) {
+    async execute(input: { skill_name: string; args?: string }, context?: { skillInvocation?: 'user' }) {
       const skill = skills.find((item) => item.manifest.name === input.skill_name);
       if (!skill) return { error: `Skill "${input.skill_name}" is not available in this workspace.` };
-      if (skill.manifest['disable-model-invocation']) return { error: `Skill "${input.skill_name}" cannot be used with activate_skill due to disable-model-invocation.` };
+      const manual = context?.skillInvocation === 'user';
+      if (manual && skill.manifest['user-invocable'] === false) return { error: 'Skill is not user-invocable.' };
+      if (!manual && skill.manifest['disable-model-invocation']) return { error: `Skill "${input.skill_name}" cannot be used with activate_skill due to disable-model-invocation.` };
       const body = skill.content;
       const instructions = substituteArguments(body, input.args, true, skill.manifest.arguments);
       const resourceDirectory = session ? await activateBundledSkill(skill, session()) : undefined;
@@ -26,6 +28,7 @@ export function createSkillActivationTool(skills: LoadedSkill[], session?: () =>
         sourcePath: skill.sourcePath,
         ...(resourceDirectory ? { resourceDirectory } : {}),
         ...(input.args !== undefined && { args: input.args }),
+        ...(manual && { invocation: 'user' as const }),
         skillRevision: skillRevision(skill, body),
       };
     },

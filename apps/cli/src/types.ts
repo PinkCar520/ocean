@@ -37,6 +37,8 @@ export interface ToolContext {
   getSessionId?: () => string;
   runId?: string;
   toolCallId?: string;
+  /** Host-only invocation channel, never part of a tool input schema. */
+  skillInvocation?: 'user';
   signal?: AbortSignal;
 }
 

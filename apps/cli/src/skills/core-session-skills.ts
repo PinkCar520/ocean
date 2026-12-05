@@ -2,6 +2,7 @@ import type { ModelMessage } from 'ai';
 import { substituteArguments, type SkillBinding } from '@ocean/core';
 import type { LoadedSkill } from '../types.js';
 import { skillRevision } from './skill-revision.js';
+import { manualSkillInput } from './manualInvocation.js';
 
 export interface SessionSkillActivation extends Omit<SkillBinding, 'source' | 'revision'> {
   source: 'plugin' | 'user' | 'project';
@@ -27,14 +28,15 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
       ...(approval === undefined ? {} : { requiresApproval: [...approval] }),
     };
   };
-  const activatedSkill = (toolName: string, output: unknown, restoring = false): SessionSkillActivation | undefined => {
+  const activatedSkill = (toolName: string, output: unknown, restoring = false, manual = false): SessionSkillActivation | undefined => {
     if (toolName !== 'activate_skill' || !output || typeof output !== 'object' || Array.isArray(output))
       return undefined;
     const result = output as Record<string, unknown>;
     if (typeof result.skill !== 'string' || typeof result.sourcePath !== 'string' || result.error)
       return undefined;
     const skill = catalog.get(result.skill);
-    if (!skill || skill.sourcePath !== result.sourcePath || skill.manifest['disable-model-invocation']) {
+    if (!skill || skill.sourcePath !== result.sourcePath ||
+        (manual ? result.invocation !== 'user' || skill.manifest['user-invocable'] === false : result.invocation === 'user' || skill.manifest['disable-model-invocation'])) {
       if (restoring) throw new Error('Previously activated Skill source is unavailable; start a new session.');
       return undefined;
     }
@@ -54,17 +56,19 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
     return describe(result.skill, result.skillRevision);
   };
   const restoreSkills = (messages: readonly ModelMessage[]): SessionSkillActivation[] => {
-    const calls = new Map<string, { name: string; args?: string }>();
+    const calls = new Map<string, { name: string; args?: string; manual: boolean }>();
+    let userInput: ReturnType<typeof manualSkillInput>;
     const active = new Map<string, SessionSkillActivation>();
     for (const message of messages) {
+      if (message.role === 'user') userInput = manualSkillInput(message.content, skills);
       if (!Array.isArray(message.content)) continue;
       for (const part of message.content) {
-        if (part.type === 'tool-call' && part.toolName === 'activate_skill' &&
+        if (message.role === 'assistant' && part.type === 'tool-call' && part.toolName === 'activate_skill' &&
             part.input && typeof part.input === 'object' && !Array.isArray(part.input)) {
           const { skill_name: name, args } = part.input as Record<string, unknown>;
           if (typeof name === 'string' && (args === undefined || typeof args === 'string') && !calls.has(part.toolCallId))
-            calls.set(part.toolCallId, { name, args });
-        } else if (part.type === 'tool-result') {
+            calls.set(part.toolCallId, { name, args, manual: part.toolCallId.startsWith('manual-skill-') && userInput?.skill_name === name && userInput.args === args });
+        } else if (message.role === 'tool' && part.type === 'tool-result') {
           const requested = calls.get(part.toolCallId);
           if (!requested) continue;
           const output = part.output as unknown;
@@ -75,7 +79,7 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
               'skill' in value && value.skill === requested.name) {
             const receiptArgs = 'args' in value ? value.args : undefined;
             if (receiptArgs !== requested.args) throw new Error('Previously activated Skill arguments changed; start a new session.');
-            const skill = activatedSkill('activate_skill', value, true);
+            const skill = activatedSkill('activate_skill', value, true, requested.manual);
             if (skill) active.set(skill.id, skill);
           }
           calls.delete(part.toolCallId);

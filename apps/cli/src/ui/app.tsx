@@ -1,3 +1,4 @@
+import { manualSkillInput, userSkillCommands } from '../skills/manualInvocation.js';
 import { cliColors } from './design/tokens.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
 import { LifecycleHooks } from '../utils/lifecycle-hooks.js';
@@ -177,7 +178,7 @@ export function InkApp(props: InkAppProps) {
       const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
       const sessionId = props.activeSession.session.id;
       const referencePolicyVersion = permissionPolicy.getPolicyVersion();
-      const prompt = await attachReferences(trimmed, async (name, args) => {
+      const prompt = manualSkillInput(trimmed, props.skills) ? trimmed : await attachReferences(trimmed, async (name, args) => {
         if (permissionPolicy.getPolicyVersion() !== referencePolicyVersion) throw Error('Permission policy changed during reference resolution.');
         return allowedReferenceTool(name, args, props.tools, permissionPolicy, hooks, abortController.signal);
       });
@@ -542,6 +543,7 @@ export function InkApp(props: InkAppProps) {
         isThinking={isThinking}
         onSubmit={handleSubmit}
         listReferenceFiles={listReferenceFiles}
+        skillCommands={userSkillCommands(props.skills)}
         frameHeight={frameHeight}
         rowsBelowInput={showExitHint ? 1 : 0}
         isActive={!pendingApproval && !skillsOpen && !mcpOpen}
