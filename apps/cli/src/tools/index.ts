@@ -181,13 +181,13 @@ export async function toAgentToolSet(
             if (!permissionPolicy.allowsCommandGrant(name, input)) return false;
             try {
               const execution = await executionContext();
-              const security = new SecurityEngine(execution.cwd);
+              const security = new SecurityEngine(execution.cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
               if (name === 'bash') return typeof input?.command === 'string' &&
                 parseShellCommand(input.command).type === 'command' &&
                 security.auditCommand(input.command).allowed &&
                 !!await security.resolveWorkspacePath(input.cwd || '.');
               if (name === 'powershell') {
-                const segments = await resolvePowerShellCommandSegments(input, execution.cwd, execution.signal);
+                const segments = await resolvePowerShellCommandSegments(input, execution.cwd, execution.signal, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
                 return !!segments && segments.every(segment => {
                   const decision = permissionPolicy.evaluateDecision(name, { ...input, command: segment.text });
                   return decision.action !== 'deny' && !(decision.action === 'ask' && decision.source !== 'default');
@@ -206,7 +206,7 @@ export async function toAgentToolSet(
               const origin = { settingsRoot: execution.cwd, workspaceRoot: execution.cwd };
               const resolved = name === 'bash' || name === 'powershell' ? input : { ...input, path: await new SecurityEngine(execution.cwd).resolveWorkspacePath(input.path) };
               if (name === 'powershell') {
-                const segments = await resolvePowerShellCommandSegments(input, execution.cwd, execution.signal);
+                const segments = await resolvePowerShellCommandSegments(input, execution.cwd, execution.signal, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
                 return !!segments && segments.every(segment => {
                   const args = { ...input, command: segment.text };
                   const decision = permissionPolicy.evaluateDecision(name, args);
@@ -250,7 +250,7 @@ export async function toAgentToolSet(
             const execution = await executionContext();
             return checkPowerShellSubcommandPolicy(input, execution.cwd,
               args => permissionPolicy.evaluateDecision(name, args), execution.signal,
-              (operation, target) => permissionPolicy.evaluateDecision(operation === 'read' ? 'file_read' : 'file_write', { path: target }));
+              (operation, target) => permissionPolicy.evaluateDecision(operation === 'read' ? 'file_read' : 'file_write', { path: target }), [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
           },
         } : {}),
         beforeApproval: async (input: any) => {
@@ -312,9 +312,9 @@ export async function toAgentToolSet(
           }
           if (name === 'powershell' && await checkPowerShellSubcommandPolicy(input, execution.cwd,
               args => permissionPolicy.evaluateDecision(name, args), options?.abortSignal,
-              (operation, target) => permissionPolicy.evaluateDecision(operation === 'read' ? 'file_read' : 'file_write', { path: target })) === 'deny')
+              (operation, target) => permissionPolicy.evaluateDecision(operation === 'read' ? 'file_read' : 'file_write', { path: target }), [...permissionPolicy.getAdditionalWorkingDirectories().keys()]) === 'deny')
             return { error: 'PowerShell subcommand denied by active policy.' };
-          const usesWorkingRoots = fileTools.has(name) || ['grep', 'glob', 'checkpoint'].includes(name);
+          const usesWorkingRoots = fileTools.has(name) || ['grep', 'glob', 'checkpoint', 'bash', 'powershell'].includes(name);
           const getAdditionalWorkingRoots = usesWorkingRoots ? () => [...permissionPolicy.getAdditionalWorkingDirectories().keys()] : undefined;
           const additionalWorkingRoots = getAdditionalWorkingRoots?.();
           if (permissionPolicy.getPolicyVersion() !== policyVersion) return { error: 'Permission policy changed before tool execution.' };
