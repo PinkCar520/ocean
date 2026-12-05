@@ -13,6 +13,7 @@ it.each([true, false])('continues native DeepSeek after two tools, without anoth
   const root = await mkdtemp(join(tmpdir(), 'ocean-deepseek-wire-'));
   const requests: any[] = [];
   const lifecycle: string[] = [];
+  const streamEvents: string[] = [];
   const provider = vi.fn(async (_url, init) => {
     const body = JSON.parse(String(init.body));
     requests.push(body);
@@ -45,6 +46,7 @@ it.each([true, false])('continues native DeepSeek after two tools, without anoth
       authorization: { evaluate: async () => 'allow' }, completion: { verify: async (_, text) => text ? ['verified'] : [] },
       onAssistantMessage: message => lifecycle.push('assistant:' + (Array.isArray(message.content) && message.content.some(part => part.type === 'tool-call') ? 'tool' : 'final')),
       onTranscript: messages => lifecycle.push('saved:' + messages.length),
+      onStreamEvent: event => streamEvents.push(event.type + ('kind' in event ? ':' + event.kind : '')),
     });
     expect(result.text).toBe('FINAL_REPLY');
     expect(requests).toHaveLength(3);
@@ -55,5 +57,11 @@ it.each([true, false])('continues native DeepSeek after two tools, without anoth
     expect(readCoreFinalText(saved, result.snapshot.runId)?.text).toBe('FINAL_REPLY');
     expect(result.snapshot.state).toBe('completed');
     expect(lifecycle).toEqual(['saved:1', 'assistant:tool', 'saved:3', 'assistant:tool', 'saved:5', 'assistant:final', 'saved:6']);
+    if (streaming) {
+      expect(streamEvents.filter(event => event === 'request-start')).toHaveLength(3);
+      expect(streamEvents.filter(event => event === 'request-end')).toHaveLength(3);
+      expect(streamEvents).toContain('block-start:thinking');
+      expect(streamEvents).toContain('block-stop:text');
+    } else expect(streamEvents).toEqual([]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

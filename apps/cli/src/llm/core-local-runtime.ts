@@ -31,6 +31,7 @@ import { contextBudget, contextTokens, ContextCompactionError } from './compacti
 import { createAiSdkModelPort } from './core-model-adapter.js';
 import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js';
 import { assistantMessageFromDecision, messagesFromDecision } from './messages.js';
+import type { ContentStreamEvent } from './contentStream.js';
 
 /**
  * Programmatic local execution entrypoint for Ocean Core v2.
@@ -70,6 +71,7 @@ type CoreLocalOptions = {
   maxSteps?: number;
   streaming?: boolean;
   onText?: (delta: string) => void;
+  onStreamEvent?: (event: ContentStreamEvent) => void;
   onAssistantMessage?: (message: ModelMessage) => void;
   onTranscript?: (messages: readonly ModelMessage[]) => void;
   onToolCall?: (name: string, input: unknown, toolCallId: string) => void;
@@ -411,7 +413,7 @@ async function executeCoreLocal(
         }
         if (manual && !manualSucceeded) throw new Error('User Skill activation failed.');
         const modelPort = options.streaming
-          ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onText: options.onText })
+          ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onText: options.onText, onStreamEvent: options.onStreamEvent })
           : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools });
         return modelPort.next(messages, signal, policy);
       },

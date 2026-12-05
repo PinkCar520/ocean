@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { ModelMessage } from 'ai';
-import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView } from './message-view.js';
+import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent } from './message-view.js';
 import { assistantMessageFromDecision, visibleAssistantText } from '../llm/messages.js';
 
 it('replaces streaming text atomically with the structured assistant message, then the durable receipt', () => {
@@ -36,4 +36,28 @@ it('does not duplicate a reply when a post-write failure leaves a durable receip
   const pending = acceptAssistantMessage(createMessageView([user]), answer);
   expect(failMessageView(pending, [user, answer]).uncommittedReply).toBe('');
   expect(failMessageView(pending, [user]).uncommittedReply).toBe('saved answer');
+});
+
+
+it('keeps completed text visible across subsequent content blocks and clears it only on assistant arrival', () => {
+  let view = createMessageView([{ role: 'user', content: 'inspect' }]);
+  const apply = (event: Parameters<typeof applyContentStreamEvent>[1]) => { view = applyContentStreamEvent(view, event); };
+  apply({ type: 'request-start' });
+  apply({ type: 'block-start', id: 'a', kind: 'text' });
+  apply({ type: 'block-delta', id: 'a', kind: 'text', text: 'first' });
+  apply({ type: 'block-stop', id: 'a', kind: 'text' });
+  apply({ type: 'block-start', id: 'r', kind: 'thinking' });
+  expect(view.streamMode).toBe('thinking');
+  expect(view.streamingText).toBe('first');
+  apply({ type: 'block-stop', id: 'r', kind: 'thinking' });
+  apply({ type: 'block-start', id: 'b', kind: 'text' });
+  apply({ type: 'block-delta', id: 'b', kind: 'text', text: ' second' });
+  apply({ type: 'block-stop', id: 'b', kind: 'text' });
+  apply({ type: 'request-end' });
+  expect(view.streamingText).toBe('first second');
+  expect(failMessageView(view).uncommittedReply).toBe('first second');
+  view = acceptAssistantMessage(view, assistantMessageFromDecision({ kind: 'complete', text: 'first second' }));
+  expect(view.streamingText).toBe('');
+  expect(view.streamBlocks).toEqual([]);
+  expect(visibleAssistantText(view.pendingAssistant)).toBe('first second');
 });

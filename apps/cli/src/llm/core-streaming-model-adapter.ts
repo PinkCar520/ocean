@@ -1,5 +1,6 @@
 import { streamText, type ModelMessage } from 'ai';
 import { isNativeDeepSeek, providerMessages, modelStreamError } from './provider-continuation.js';
+import { observeContentStream, type ContentStreamEvent, type ContentBlockKind } from './contentStream.js';
 import { assertModelResponseComplete, skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
 
 /** Streaming AI SDK adapter. No tool execute callbacks are exposed to the model. */
@@ -8,6 +9,7 @@ export function createAiSdkStreamingModelPort(options: {
   systemPrompt: string;
   tools: Record<string, any>;
   onText?: (delta: string) => void;
+  onStreamEvent?: (event: ContentStreamEvent) => void;
 }): AgentModelPort<ModelMessage> {
   const definitions = Object.fromEntries(Object.entries(options.tools).map(([name, tool]) => {
     const { execute: _execute, ...definition } = tool;
@@ -15,8 +17,32 @@ export function createAiSdkStreamingModelPort(options: {
   }));
   return {
     async next(messages, signal, policy): Promise<AgentModelDecision> {
-      let text = '';
-      let reasoning = '';
+      const blocks = new Map<string, { kind: ContentBlockKind; text: string; ended: boolean }>();
+      const emit = (event: ContentStreamEvent) => observeContentStream(options.onStreamEvent, event);
+      const key = (kind: ContentBlockKind, id: string) => kind + ':' + id;
+      const start = (kind: ContentBlockKind, id: string, toolName?: string) => {
+        const k = key(kind, id);
+        if (blocks.has(k)) throw new Error('Duplicate provider content block');
+        blocks.set(k, { kind, text: '', ended: false });
+        emit({ type: 'block-start', id: k, kind, ...(toolName && { toolName }) });
+      };
+      const delta = (kind: ContentBlockKind, id: string, value: string) => {
+        const k = key(kind, id);
+        const block = blocks.get(k);
+        if (!block || block.ended) throw new Error('Provider content delta outside an open block');
+        // Tool arguments are parsed by the SDK, not independently reconstructed here.
+        if (kind !== 'tool-input') block.text += value;
+        emit({ type: 'block-delta', id: k, kind, ...(kind === 'text' && { text: value }) });
+        if (kind === 'text') { try { options.onText?.(value); } catch { /* observer only */ } }
+      };
+      const stop = (kind: ContentBlockKind, id: string) => {
+        const k = key(kind, id);
+        const block = blocks.get(k);
+        if (!block || block.ended) throw new Error('Provider content block ended without an open block');
+        block.ended = true;
+        emit({ type: 'block-stop', id: k, kind });
+      };
+      emit({ type: 'request-start' });
       let failure: unknown;
       const deepseek = isNativeDeepSeek(options.model);
       const captureError = (error: unknown) => { failure ??= error; };
@@ -33,28 +59,41 @@ export function createAiSdkStreamingModelPort(options: {
         abortSignal: signal,
         maxRetries: 0,
         onError: ({ error }) => captureError(error),
-        onChunk: ({ chunk }) => {
-          if (chunk.type === 'text-delta') {
-            text += chunk.text;
-            options.onText?.(chunk.text);
-          } else if (deepseek && chunk.type === 'reasoning-delta') {
-            reasoning += chunk.text;
-          }
-        },
+
       });
       // Drain the provider stream before reading its final tool calls.
       let calls: Awaited<typeof result.toolCalls>;
       try {
-        await result.consumeStream({ onError: captureError });
+        for await (const part of result.fullStream) {
+          signal?.throwIfAborted();
+          switch (part.type) {
+            case 'text-start': start('text', part.id); break;
+            case 'text-delta': delta('text', part.id, part.text); break;
+            case 'text-end': stop('text', part.id); break;
+            case 'reasoning-start': start('thinking', part.id); break;
+            case 'reasoning-delta': delta('thinking', part.id, part.text); break;
+            case 'reasoning-end': stop('thinking', part.id); break;
+            case 'tool-input-start': start('tool-input', part.id, part.toolName); break;
+            case 'tool-input-delta': delta('tool-input', part.id, part.delta); break;
+            case 'tool-input-end': stop('tool-input', part.id); break;
+            case 'error': captureError(part.error); break;
+            case 'abort': throw new Error('Model stream aborted');
+          }
+          if (failure !== undefined) throw modelStreamError(failure);
+        }
         signal?.throwIfAborted();
         if (failure !== undefined) throw modelStreamError(failure);
         calls = await result.toolCalls;
         assertModelResponseComplete(await result.finishReason, calls.length);
+        if ([...blocks.values()].some(block => !block.ended)) throw new Error('Model response incomplete: unfinished content block');
       } catch (error) {
         signal?.throwIfAborted();
         if (failure !== undefined) throw modelStreamError(failure);
         throw error;
       }
+      const text = [...blocks.values()].filter(block => block.kind === 'text').map(block => block.text).join('');
+      const reasoning = [...blocks.values()].filter(block => block.kind === 'thinking').map(block => block.text).join('');
+      emit({ type: 'request-end' });
       const continuation = deepseek && reasoning ? { deepseekReasoning: reasoning } : {};
       if (calls.length) {
         return {

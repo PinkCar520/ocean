@@ -2,18 +2,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const stream = vi.hoisted(() => vi.fn());
 vi.mock('ai', () => ({ streamText: stream }));
 import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js';
+import type { ContentStreamEvent } from './contentStream.js';
+async function* chunks(...parts: unknown[]) { yield* parts; }
 
 describe('streaming Agent Core model adapter', () => {
  beforeEach(() => stream.mockReset());
  it.each(['length', 'error', 'content-filter', 'other', 'unknown', 'tool-calls'])('rejects incomplete stream finish %s', async finishReason => {
-  stream.mockReturnValueOnce({ consumeStream: async () => undefined, toolCalls: Promise.resolve([]), finishReason: Promise.resolve(finishReason) });
+  stream.mockReturnValueOnce({ fullStream: chunks(), toolCalls: Promise.resolve([]), finishReason: Promise.resolve(finishReason) });
   const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: 'system', tools: {} });
   await expect(port.next([{ role: 'user', content: 'hello' }])).rejects.toThrow('Model response incomplete');
  });
  it('streams text while keeping tool execution outside the provider', async () => {
   const execute = vi.fn();
   stream.mockReturnValueOnce({
-   consumeStream: async () => undefined,
+   fullStream: chunks(),
    toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop'),
   });
   const onText = vi.fn();
@@ -29,7 +31,7 @@ describe('streaming Agent Core model adapter', () => {
   expect(execute).not.toHaveBeenCalled();
  });
  it('narrows each request to the intersection of active Skill scopes, including empty', async () => {
-  stream.mockReturnValue({ consumeStream: async () => undefined, toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop') });
+  stream.mockReturnValue({ fullStream: chunks(), toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop') });
   const execute = vi.fn();
   const port = createAiSdkStreamingModelPort({
    model: {} as any, systemPrompt: 'system',
@@ -48,18 +50,17 @@ describe('streaming Agent Core model adapter', () => {
 
 it('surfaces the actual provider failure rather than the secondary no-output exception', async () => {
   stream.mockImplementationOnce(options => ({
-    consumeStream: async () => { options.onError({ error: { statusCode: 400, message: 'Missing reasoning_content' } }); },
+    fullStream: chunks({ type: 'error', error: { statusCode: 400, message: 'Missing reasoning_content' } }),
     get toolCalls() { throw new Error('No output generated. Check the stream for errors.'); },
   }));
   const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: 'system', tools: {} });
   await expect(port.next([{ role: 'user', content: 'inspect' }])).rejects.toThrow('HTTP 400): Missing reasoning_content');
 });
 it('retains native DeepSeek reasoning deltas as continuation data, not visible text', async () => {
-  stream.mockImplementationOnce(options => ({
-    consumeStream: async () => {
-      options.onChunk({ chunk: { type: 'reasoning-delta', text: 'opaque-' } });
-      options.onChunk({ chunk: { type: 'reasoning-delta', text: 'continuation' } });
-    },
+  stream.mockImplementationOnce(() => ({
+    fullStream: chunks({ type: 'reasoning-start', id: 'r' },
+      { type: 'reasoning-delta', id: 'r', text: 'opaque-' },
+      { type: 'reasoning-delta', id: 'r', text: 'continuation' }, { type: 'reasoning-end', id: 'r' }),
     toolCalls: Promise.resolve([{ toolCallId: 'one', toolName: 'echo', input: {} }]),
     finishReason: Promise.resolve('tool-calls'),
   }));
@@ -67,4 +68,39 @@ it('retains native DeepSeek reasoning deltas as continuation data, not visible t
   const port = createAiSdkStreamingModelPort({ model: { provider: 'deepseek.chat' } as any, systemPrompt: 'system', tools: {}, onText });
   expect(await port.next([{ role: 'user', content: 'inspect' }])).toMatchObject({ kind: 'tools', deepseekReasoning: 'opaque-continuation' });
   expect(onText).not.toHaveBeenCalled();
+});
+
+
+it('publishes ordered content block events, with no reasoning or partial tool arguments in the UI', async () => {
+  stream.mockReturnValueOnce({
+    fullStream: chunks(
+      { type: 'text-start', id: 'a' }, { type: 'text-delta', id: 'a', text: 'First' },
+      { type: 'text-end', id: 'a' },
+      { type: 'reasoning-start', id: 'r' }, { type: 'reasoning-delta', id: 'r', text: 'OPAQUE' },
+      { type: 'reasoning-end', id: 'r' },
+      { type: 'tool-input-start', id: 't', toolName: 'echo' },
+      { type: 'tool-input-delta', id: 't', delta: '{"private":true}' }, { type: 'tool-input-end', id: 't' },
+      { type: 'text-start', id: 'b' }, { type: 'text-delta', id: 'b', text: ' second' }, { type: 'text-end', id: 'b' }),
+    toolCalls: Promise.resolve([{ toolCallId: 't', toolName: 'echo', input: { private: true } }]),
+    finishReason: Promise.resolve('tool-calls'),
+  });
+  const seen: ContentStreamEvent[] = [];
+  const onText = vi.fn();
+  const execute = vi.fn();
+  const port = createAiSdkStreamingModelPort({ model: { provider: 'deepseek.chat' } as any, systemPrompt: '', tools: { echo: { execute } }, onText, onStreamEvent: event => seen.push(event) });
+  expect(await port.next([])).toMatchObject({ kind: 'tools', text: 'First second', deepseekReasoning: 'OPAQUE' });
+  expect(seen.map(event => event.type)).toEqual(['request-start', 'block-start', 'block-delta', 'block-stop', 'block-start', 'block-delta', 'block-stop', 'block-start', 'block-delta', 'block-stop', 'block-start', 'block-delta', 'block-stop', 'request-end']);
+  expect(JSON.stringify(seen)).not.toContain('OPAQUE');
+  expect(JSON.stringify(seen)).not.toContain('private');
+  expect(onText.mock.calls.flat()).toEqual(['First', ' second']);
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it.each([
+  { parts: [{ type: 'text-delta', id: 'missing', text: 'orphan' }] },
+  { parts: [{ type: 'text-start', id: 'open' }, { type: 'text-delta', id: 'open', text: 'partial' }] },
+])('rejects malformed or unfinished content blocks', async ({ parts }) => {
+  stream.mockReturnValueOnce({ fullStream: chunks(...parts), toolCalls: Promise.resolve([]), finishReason: Promise.resolve('stop') });
+  const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: '', tools: {} });
+  await expect(port.next([])).rejects.toThrow(/content (delta|block)|unfinished content block/);
 });

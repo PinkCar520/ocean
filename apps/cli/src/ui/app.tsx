@@ -26,7 +26,7 @@ import { formatTaskPlan } from '../utils/task-manager.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
 import { StatusBar } from './status-bar.js';
 import { MessageList, RunStatus } from './message-list.js';
-import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView } from './message-view.js';
+import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent } from './message-view.js';
 import { MessageInput } from './message-input.js';
 import { PromptHistory } from '../history.js';
 import type { OceanInputHandler } from '../hooks/useOceanInput.js';
@@ -286,7 +286,7 @@ export function InkApp(props: InkAppProps) {
             tool_name: name, tool_input: input, tool_use_id: callId, error: String(error),
           }, abortController.signal);
         },
-        onText: text => setMessageView(previous => ({ ...previous, streamingText: previous.streamingText + text })),
+        onStreamEvent: event => setMessageView(previous => applyContentStreamEvent(previous, event)),
         onAssistantMessage: message => setMessageView(previous => acceptAssistantMessage(previous, message)),
         onTranscript: transcript => setMessageView(previous => acceptTranscript(previous, transcript)),
         onToolCall: (toolName, args, id) => setMessageView(previous => ({ ...previous, toolCalls: [...previous.toolCalls, { id, name: toolName, args }] })),
@@ -556,7 +556,7 @@ export function InkApp(props: InkAppProps) {
         error={error}
       />}
 
-      <RunStatus active={isThinking && !pendingApproval && !skillsOpen && !mcpOpen && !modelOpen} />
+      <RunStatus active={isThinking && !pendingApproval && !skillsOpen && !mcpOpen && !modelOpen} mode={messageView.streamMode} />
 
       {pendingApproval && (
         <ApprovalPrompt

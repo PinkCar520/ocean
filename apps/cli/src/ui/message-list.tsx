@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { Box, Text } from 'ink';
 import type { ModelMessage } from 'ai';
 import { visibleAssistantText } from '../llm/messages.js';
+import type { StreamMode } from '../llm/contentStream.js';
 import { referencePromptForHistory, referenceSummaries } from './contextReferences.js';
 import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './tool-call-display.js';
 import { Markdown, StreamingMarkdown } from './markdown/markdown.js';
@@ -189,12 +190,13 @@ export function MessageList({
 
 
 /** REPL-owned run status, independent of transcript and composer. */
-export function RunStatus({ active }: { active: boolean }) {
+export function RunStatus({ active, mode }: { active: boolean; mode?: StreamMode }) {
   const [frame, setFrame] = useState(0);
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => setFrame(value => (value + 1) % SPINNERS.length), 100);
     return () => clearInterval(timer);
   }, [active]);
-  return active ? <Box marginBottom={1}><Text color={cliColors.accent}>{SPINNERS[frame]} Working...</Text><Text dimColor> · Esc to interrupt</Text></Box> : null;
+  const label = mode === 'thinking' ? 'Thinking...' : mode === 'responding' ? 'Responding...' : mode === 'tool-input' ? 'Preparing tool...' : 'Working...';
+  return active ? <Box marginBottom={1}><Text color={cliColors.accent}>{SPINNERS[frame]} {label}</Text><Text dimColor> · Esc to interrupt</Text></Box> : null;
 }
