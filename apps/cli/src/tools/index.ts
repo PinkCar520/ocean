@@ -230,6 +230,10 @@ export async function toAgentToolSet(
           },
         } : {}),
         ...(fileTools.has(name) ? {
+          permissionSuggestions: async (input: any) => {
+            const { result } = await checkFilePermission(name, input, (await executionContext()).cwd);
+            return result.behavior === 'ask' ? result.suggestions ?? [] : [];
+          },
           additionalPermission: async (input: any) => {
             try {
               const { result } = await checkFilePermission(name, input, (await executionContext()).cwd);
