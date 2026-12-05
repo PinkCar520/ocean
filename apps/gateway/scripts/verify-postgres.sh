@@ -46,12 +46,8 @@ fi
 # In the shared CI gate, quality already requires the full ordinary suites and
 # typechecks on the same checkout. Retain the standalone full acceptance mode.
 if [ "${1:-}" = '--ci' ]; then
-  pnpm --filter gateway exec jest --runInBand --testPathPatterns='\.postgres\.integration\.spec\.tspnpm --filter gateway exec prisma validate
-git diff --check
-
-  pnpm --filter gateway exec jest --config ./test/jest-e2e.json --runInBand --testPathPatterns='\.postgres\.e2e-spec\.tspnpm --filter gateway exec prisma validate
-git diff --check
-
+  pnpm --filter gateway exec jest --runInBand --testPathPatterns='\.postgres\.integration\.spec\.ts$'
+  pnpm --filter gateway exec jest --config ./test/jest-e2e.json --runInBand --testPathPatterns='\.postgres\.e2e-spec\.ts$'
 else
   pnpm --filter gateway exec jest --runInBand
   pnpm --filter gateway exec jest --config ./test/jest-e2e.json --runInBand
