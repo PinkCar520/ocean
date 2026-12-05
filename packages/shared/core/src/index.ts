@@ -200,5 +200,7 @@ export { transformRawOutput as transformPowerShellRawOutput, mapStatementType as
 export { checkPowerShellPathEvidence, extractPathsFromCommand } from './powershell/pathValidation.js';
 export type { PowerShellPathDecision, PowerShellPathHost } from './powershell/pathValidation.js';
 
-export { checkPathSafetyForAutoEdit, hasSuspiciousWindowsPathPattern, allWorkingDirectories, pathInWorkingPath, pathInAllowedWorkingPath, normalizePatternsToPath, getFileReadIgnorePatterns } from './permissions/filesystem.js';
+export { checkPathSafetyForAutoEdit, hasSuspiciousWindowsPathPattern, allWorkingDirectories, pathInWorkingPath, pathInAllowedWorkingPath, normalizePatternsToPath } from './permissions/filesystem.js';
 export type { FilesystemPermissionContext } from './permissions/filesystem.js';
+
+export { getFileReadIgnorePatterns } from './permission-policy.js';
