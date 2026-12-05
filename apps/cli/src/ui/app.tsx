@@ -425,9 +425,9 @@ export function InkApp(props: InkAppProps) {
         break;
       }
       case 'permissions':
-        if (!args) { setPermissionsOpen(true); break; }
-        // Keep existing explicit /permissions <mode> compatibility.
       case 'mode': {
+        // Keep existing explicit /permissions <mode> compatibility.
+        if (command === 'permissions' && !args) { setPermissionsOpen(true); break; }
         const policy = new PermissionPolicy(props.workspace, undefined, { mode: props.toolContext.getPermissionMode, verifyWorkspaceTrust: props.toolContext.verifyWorkspaceTrust });
         const modes = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'] as const;
         if (!args) {

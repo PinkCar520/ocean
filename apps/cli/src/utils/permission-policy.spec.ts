@@ -26,7 +26,11 @@ describe('CLI permission policy', () => {
   it('manages real source-local permission rules with explicit policy version and read-only sources', async () => {
     const { workspace, home } = await createRoots();
     const policy = new PermissionPolicy(workspace, home);
+    await mkdir(path.join(workspace, '.claude'));
+    await writeFile(path.join(workspace, '.claude', 'settings.json'), JSON.stringify({ deny: ['Bash(rm:*)'] }));
     const initial = policy.getPermissionPanelSnapshot();
+    expect(initial.rules).toContainEqual(expect.objectContaining({ pattern: 'Bash(rm:*)', destination: undefined }));
+    await expect(policy.editPanelRule('removeRules', 'deny', 'Bash(rm:*)', 'projectSettings', initial.version)).rejects.toThrow();
     await policy.editPanelRule('addRules', 'ask', 'Bash(echo panel-fixture)', 'localSettings', initial.version);
     const next = policy.getPermissionPanelSnapshot();
     expect(next.rules).toContainEqual(expect.objectContaining({ pattern: 'Bash(echo panel-fixture)', action: 'ask', destination: 'localSettings' }));
@@ -34,6 +38,13 @@ describe('CLI permission policy', () => {
     await expect(policy.editPanelRule('removeRules', 'ask', 'Bash(echo panel-fixture)', 'localSettings', initial.version)).rejects.toThrow();
     await policy.editPanelRule('removeRules', 'ask', 'Bash(echo panel-fixture)', 'localSettings', next.version);
     expect(policy.getPermissionPanelSnapshot().rules.some(r => r.pattern === 'Bash(echo panel-fixture)')).toBe(false);
+    const directory = await realpath(home);
+    await policy.editPanelDirectory('addDirectories', directory, 'localSettings', policy.getPolicyVersion());
+    const grant = policy.getPermissionPanelSnapshot().directories.find(d => d.path === directory);
+    expect(grant?.destination).toBe('localSettings');
+    expect(new PermissionPolicy(workspace, home).getAdditionalWorkingDirectories().has(directory)).toBe(true);
+    await policy.editPanelDirectory('removeDirectories', directory, 'localSettings', policy.getPolicyVersion(), grant?.configuredValue);
+    expect(policy.getAdditionalWorkingDirectories().has(directory)).toBe(false);
   });
 
 

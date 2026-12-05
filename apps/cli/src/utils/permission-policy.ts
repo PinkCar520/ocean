@@ -36,12 +36,13 @@ const CACHE_TTL_MS = 1_000;
 
 type PermissionLayer = SandboxSettingsLayer & { file?: string; destination?: SettingsDestination };
 export type PanelRule = { action: PermissionAction; pattern: string; source: string; destination?: SettingsDestination };
+export type PanelDirectory = { path: string; source: string; destination?: SettingsDestination; configuredValue?: string };
 export interface PermissionPanelSnapshot {
   mode: PermissionMode;
   version: string;
   editable: boolean;
   rules: PanelRule[];
-  directories: { path: string; source: string }[];
+  directories: PanelDirectory[];
 }
 
 interface ResolvedPolicy {
@@ -251,12 +252,23 @@ export class PermissionPolicy {
       action: rule.action, pattern: rule.pattern, source: layer.file ?? layer.source,
       destination: editable ? layer.destination : undefined,
     })));
-    return {
-      mode: p.settings.mode ?? 'default', version: p.policyVersion, editable, rules,
-      directories: [...(p.additionalWorkingDirectories ?? [])].map(([directory, value]) => ({
-        path: directory, source: (value as { source?: string } | undefined)?.source ?? 'settings',
-      })),
-    };
+    const directories: PanelDirectory[] = [];
+    for (const layer of layers) {
+      for (const configuredValue of layer.settings.permissions?.additionalDirectories ?? []) {
+        try {
+          const canonical = resolveWorkingDirectory(configuredValue, layer.sourceRoot, this.homePath);
+          if (path.isAbsolute(configuredValue) && path.resolve(configuredValue) !== canonical) continue;
+          if (!p.additionalWorkingDirectories?.has(canonical)) continue;
+          directories.push({ path: canonical, source: layer.file ?? layer.source,
+            destination: editable ? layer.destination : undefined, configuredValue });
+        } catch { /* invalid configured grants are not active */ }
+      }
+    }
+    for (const [directory, value] of p.additionalWorkingDirectories ?? []) {
+      const source = (value as { source?: string } | undefined)?.source ?? 'settings';
+      if (source !== 'settings' || !directories.some(d => d.path === directory)) directories.push({ path: directory, source });
+    }
+    return { mode: p.settings.mode ?? 'default', version: p.policyVersion, editable, rules, directories };
   }
 
   /** Only the trusted interactive host calls this method after explicit confirmation.
@@ -280,6 +292,21 @@ export class PermissionPolicy {
       const latest = this.getPermissionPanelSnapshot();
       if (!latest.editable || latest.version !== expectedVersion) throw new Error('Permission policy changed; review the rule again.');
       return applyPermissionSettingsUpdate(settings, { type, destination, behavior, patterns: [pattern] });
+    });
+  }
+
+  async editPanelDirectory(type: 'addDirectories' | 'removeDirectories', directory: string,
+    destination: SettingsDestination, expectedVersion: string, configuredValue?: string): Promise<void> {
+    const snap = this.getPermissionPanelSnapshot();
+    if (!snap.editable || snap.version !== expectedVersion) throw new Error('Permission policy changed or is managed; review the directory again.');
+    if (!['userSettings', 'projectSettings', 'localSettings'].includes(destination)) throw new Error('Invalid settings destination.');
+    const canonical = type === 'addDirectories'
+      ? resolveWorkingDirectory(directory, this.workspacePath, this.homePath) : directory;
+    if (type === 'removeDirectories' && !snap.directories.some(d => d.path === canonical && d.destination === destination && d.configuredValue === configuredValue)) throw new Error('This directory is read-only or no longer configured.');
+    await this.updateSettings(destination, settings => {
+      const latest = this.getPermissionPanelSnapshot();
+      if (!latest.editable || latest.version !== expectedVersion) throw new Error('Permission policy changed; review the directory again.');
+      return applyPermissionSettingsUpdate(settings, { type, destination, directories: [type === 'addDirectories' ? canonical : configuredValue!] });
     });
   }
 
