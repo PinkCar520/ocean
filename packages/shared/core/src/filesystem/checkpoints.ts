@@ -7,6 +7,7 @@ import { NotebookSnapshots } from './notebook-snapshots.js';
 export interface ToolContext {
   cwd: string; userId: string; sessionId: string; runId?: string; toolCallId?: string; signal?: AbortSignal;
   additionalWorkingRoots?: readonly string[];
+  authorizeExternalEdit?: (lexical: string, resolved: string) => boolean;
   /** Re-read Host authorization at each journal target/commit boundary. */
   getAdditionalWorkingRoots?: () => readonly string[];
   verifyCheckpointPolicy?: () => void;
@@ -42,19 +43,21 @@ export class Checkpoints {
     const lexical = path.resolve(this.context.cwd, value);
     this.context.verifyCheckpointPolicy?.();
     const extra = this.context.getAdditionalWorkingRoots?.() ?? this.context.additionalWorkingRoots ?? [];
-    const security = new SecurityEngine(this.context.cwd, extra);
+    const security = new SecurityEngine(this.context.cwd, extra, this.context.authorizeExternalEdit);
     const file = await security.resolveWorkspacePath(value);
     const workspace = await fs.realpath(this.context.cwd);
     const roots = [workspace, ...extra];
-    const root = roots.find(candidate => {
+    const matchedRoot = roots.find(candidate => {
       const relative = path.relative(candidate, file);
       return relative === '' || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
     });
+    // External rule access is an exact file grant, never a parent-root grant.
+    const root = matchedRoot ?? (this.context.authorizeExternalEdit?.(lexical, file) && lexical === file ? path.dirname(file) : undefined);
     if (!root || file === root || path.relative(root, file).split(path.sep).some(segment => ['.ocean', '.git'].includes(segment.toLowerCase())) ||
         (root !== workspace && file.split(path.sep).some(segment => ['.ocean', '.git'].includes(segment.toLowerCase()))))
       throw new Error('Checkpoint target is protected');
     let ancestor = lexical;
-    const lexicalRoot = root;
+    const lexicalRoot = matchedRoot ?? path.parse(file).root;
     while (ancestor !== lexicalRoot && ancestor !== path.dirname(ancestor)) {
       try { if ((await fs.lstat(ancestor)).isSymbolicLink()) throw new Error('Checkpoint target contains a symlink'); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
