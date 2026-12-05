@@ -1,5 +1,5 @@
 import { claimRun, verifyRun } from '../src/worker/run-ownership';
-import { countTextTokens } from '@ocean/core';
+import { countTextTokens, replayRuntime } from '@ocean/core';
 import { SkillController as RegistrySkillController } from '../src/skill-registry/skill.controller';
 import { SkillService } from '../src/skill-registry/skill.service';
 import { SkillImportService } from '../src/skill-registry/skill-import.service';
@@ -2144,6 +2144,39 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    writeFileSync(hookFile, previous);
   }
  }, 20000);
+ it('atomically terminates the existing Core stream when a continuation prompt is rejected', async () => {
+  const hookFile = resolve(policyHome, 'hooks.json');
+  const previous = readFileSync(hookFile, 'utf8');
+  const marker = resolve(policyHome, 'a02-prompt-' + randomUUID());
+  const prompt = 'A02 lifecycle termination fixture';
+  const before = providerContract.requests.length;
+  const promptScript = `const fs=require('node:fs');const input=JSON.parse(fs.readFileSync(0,'utf8'));if(input.prompt===${JSON.stringify(prompt)}){const p=${JSON.stringify(marker)};if(fs.existsSync(p)){console.log(JSON.stringify({decision:'block',reason:'continuation rejected'}));}else{fs.writeFileSync(p,'1');}}`;
+  const stopScript = "console.log(JSON.stringify({decision:'block',reason:'continue once'}))";
+  try {
+   writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {
+    UserPromptSubmit: [{ hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(promptScript)}` }] }],
+    Stop: [{ hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(stopScript)}` }] }],
+   } }));
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: prompt,
+     metadata: { modelId: providerModelId, maxTurns: 3, toolNames: [] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await waitFor(runId, 'failed');
+   expect(providerContract.requests.slice(before)).toHaveLength(1);
+   const history = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(replayRuntime(runId, history)).toMatchObject({ state: 'failed', completionVerified: false });
+   expect(history.filter(e => e.type === 'run.transitioned' && e.to === 'failed')).toHaveLength(1);
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call' } })).toBe(1);
+   expect((await db.runEvent.findFirstOrThrow({ where: { runId, type: 'run.failed' } })).payload)
+    .toMatchObject({ code: 'hook_blocked', message: expect.stringContaining('continuation rejected') });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`).auth(auth(), { type: 'bearer' }).send({}).expect(409);
+  } finally {
+   worker.stop();
+   writeFileSync(hookFile, previous);
+   rmSync(marker, { force: true });
+  }
+ }, 20000);
  it('closes a pending prompt hook provider stream when its Run is cancelled', async () => {
   const marker = 'Hold provider until interrupted: selected prompt hook';
   const hookFile = resolve(policyHome, 'hooks.json');
@@ -2210,6 +2243,72 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    writeFileSync(hookFile, previous);
   }
  }, 12000);
+ it('finalizes an existing Core proposal when a pre-dispatch tool hook rejects it', async () => {
+  const hookFile = resolve(policyHome, 'hooks.json');
+  const previous = readFileSync(hookFile, 'utf8');
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: false, execute });
+  const script = "console.log(JSON.stringify({decision:'block',reason:'A02 terminal denial'}))";
+  try {
+   writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {
+    PreToolUse: [{ matcher: '^echo$', hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}` }] }],
+   } }));
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'A02 terminal tool refusal',
+     metadata: { modelId: providerModelId, nonInteractive: true, toolNames: ['echo'] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start(); await waitFor(runId, 'failed');
+   expect(execute).not.toHaveBeenCalled();
+   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
+   const history = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(history.some(e => e.type === 'tool.proposed')).toBe(true);
+   expect(history.some(e => e.type === 'tool.prepared' || e.type === 'tool.settled')).toBe(false);
+   expect(replayRuntime(runId, history).state).toBe('failed');
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`).auth(auth(), { type: 'bearer' }).send({}).expect(409);
+  } finally {
+   worker.stop(); registry.register(echo); writeFileSync(hookFile, previous);
+  }
+ }, 20000);
+ it('atomically records an uncertain thrown write in both Runtime journals', async () => {
+  const counter = registry.get('counter.increment')!;
+  const effectFile = resolve(policyHome, 'a02-unknown-' + randomUUID());
+  const key = 'a02-' + randomUUID();
+  const execute = jest.fn(async () => {
+   writeFileSync(effectFile, 'effect');
+   throw new Error('provider receipt lost');
+  });
+  registry.register({ ...counter, requiresApproval: true, execute });
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'A02 uncertain write' }).expect(201);
+   const runId = response.body.run.id;
+   await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
+   await db.$transaction(tx => new OutboxService(db).enqueueToolRequested(tx, {
+    version: 1, runId, userId, toolCall: { id: 'a02-write', name: 'counter.increment', input: { key }, idempotencyKey: key },
+   }));
+   worker.start(); await waitFor(runId, 'waiting_for_approval');
+   const approval = await db.runApproval.findFirstOrThrow({ where: { runId, status: 'pending' } });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/approvals/${approval.id}/decide`)
+    .auth(auth(), { type: 'bearer' }).send({ decision: 'approved' }).expect(201);
+   await waitFor(runId, 'failed');
+   expect(execute).toHaveBeenCalledTimes(1);
+   expect(readFileSync(effectFile, 'utf8')).toBe('effect');
+   const step = await db.runStep.findFirstOrThrow({ where: { runId, kind: 'tool_call' } });
+   expect(step.status).toBe('unknown');
+   const stream = new PrismaRuntimeEventStore(db);
+   expect(replayRuntime(runId, await stream.read(runId))).toMatchObject({ state: 'failed', pendingTools: { 'a02-write': 'unknown' } });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`).auth(auth(), { type: 'bearer' }).send({}).expect(409);
+   const receipt = jest.fn().mockResolvedValue({ status: 'succeeded', idempotencyKey: key, output: { receipt: 'fixture-proof' } });
+   const reconciler = new ToolOutcomeReconciler(db, new Map([['counter.increment', { query: receipt }]]));
+   await expect(reconciler.reconcile(step.id)).resolves.toBe('succeeded');
+   expect(replayRuntime(runId, await stream.read(runId))).toMatchObject({ state: 'failed', pendingTools: { 'a02-write': 'succeeded' } });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`).auth(auth(), { type: 'bearer' }).send({}).expect(409);
+   expect(execute).toHaveBeenCalledTimes(1);
+  } finally {
+   worker.stop(); registry.register(counter); rmSync(effectFile, { force: true });
+  }
+ }, 20000);
  it('closes a pending PreToolUse hook when cancelled before execution', async () => {
   const hookMarker = 'Hold provider until interrupted: pending synthetic PreToolUse hook';
   const hookFile = resolve(policyHome, 'hooks.json');

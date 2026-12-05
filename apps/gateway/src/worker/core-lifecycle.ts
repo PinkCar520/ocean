@@ -81,14 +81,25 @@ export class GatewayCoreLifecycle {
   async modelFailed(tx: Prisma.TransactionClient, runId: string, retryable: boolean): Promise<void> {
     return this.engine(tx).failDurableModel(runId, retryable);
   }
+
+  /** A terminal ToolExecutor failure must retire the same durable claim as
+   * its RunStep, without treating an unexecuted proposal as a tool receipt. */
+  async toolFailed(
+    tx: Prisma.TransactionClient, runId: string,
+    call: { id: string; name: string }, outcome: 'failed' | 'unknown',
+  ): Promise<void> {
+    await markInterruptedPreparedTool(tx, runId, call, outcome);
+    await this.modelFailed(tx, runId, false);
+  }
 }
 
 
 /** Caller must hold the same Run lock used when retiring Host execution.
- * Only a matching durable claim is uncertain; provisioned legacy jobs may
- * have a Host step but no corresponding Core stream yet. */
+ * Only a matching durable claim can be settled; recovery defaults to unknown.
+ * Legacy jobs may have a Host step but no corresponding Core stream yet. */
 export async function markInterruptedPreparedTool(
   tx: Prisma.TransactionClient, runId: string, storedInput: Prisma.JsonValue,
+  outcome: 'failed' | 'unknown' = 'unknown',
 ): Promise<void> {
   const outer = storedInput && typeof storedInput === 'object' && !Array.isArray(storedInput) ? storedInput : undefined;
   const nested = outer?.toolCall;
@@ -104,7 +115,7 @@ export async function markInterruptedPreparedTool(
     throw new Error('Interrupted tool identity does not match the Core preparation');
   const at = new Date().toISOString();
   await journal.append(runId, runtime.revision, [
-    { type: 'tool.settled', runId, at, invocationId: call.id, outcome: 'unknown' },
+    { type: 'tool.settled', runId, at, invocationId: call.id, outcome },
     { type: 'run.transitioned', runId, at, from: runtime.state, to: 'failed' },
   ]);
 }

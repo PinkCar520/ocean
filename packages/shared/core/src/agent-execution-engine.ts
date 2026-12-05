@@ -681,15 +681,29 @@ export class AgentExecutionEngine<Message> {
       }
       if (decision.kind === 'complete') {
         let checks: readonly string[];
-        try { checks = await ports.completion.verify(messages, decision.text); }
-        catch (error) { await runtime.transition(runId, 'failed'); throw error; }
+        let feedback: Awaited<ReturnType<NonNullable<typeof ports.completion.onIncomplete>>> | undefined;
+        try {
+          signal?.throwIfAborted();
+          checks = await ports.completion.verify(messages, decision.text);
+          signal?.throwIfAborted();
+          if (!checks.length) {
+            feedback = await ports.completion.onIncomplete?.(decision.text);
+            signal?.throwIfAborted();
+          }
+        } catch (error) {
+          await runtime.transition(runId, signal?.aborted ? 'cancelled' : 'failed');
+          throw error;
+        }
         if (!checks.length) {
-          const feedback = await ports.completion.onIncomplete?.(decision.text);
           const completion = driver.completion(false, typeof feedback === 'string' ? feedback : feedback === undefined ? undefined : 'host-feedback');
           if (completion.kind === 'continue_model' && feedback !== undefined) {
             const assistant = ports.toMessages?.(decision) ?? [ports.toMessage(decision)];
             const batch = [...assistant, feedback];
             const revision = (await runtime.snapshot(runId)).revision;
+            if (signal?.aborted) {
+              await runtime.transition(runId, 'cancelled', revision);
+              signal.throwIfAborted();
+            }
             if (ports.transcript.commitStopFeedback) {
               // An error may follow a successful atomic append. Leave the
               // model revision available so the Host can prove the receipt.
@@ -717,8 +731,16 @@ export class AgentExecutionEngine<Message> {
           // A failed return can follow a successful atomic append. Preserve
           // the runtime revision so the host can validate the durable receipt.
           finalRevision = (await runtime.snapshot(runId)).revision;
+          if (signal?.aborted) {
+            await runtime.transition(runId, 'cancelled', finalRevision);
+            signal.throwIfAborted();
+          }
           await ports.transcript.commitFinal(sessionId, runId, messages, next, checks, finalRevision);
         } else {
+          if (signal?.aborted) {
+            await runtime.transition(runId, 'cancelled');
+            signal.throwIfAborted();
+          }
           try {
             await ports.transcript.append(sessionId, messages.length, next);
           } catch (error) {

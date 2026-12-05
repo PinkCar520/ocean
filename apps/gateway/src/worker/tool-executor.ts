@@ -910,7 +910,10 @@ export class ToolExecutor {
         cancelled = !active.count;
         if (cancelled) return;
         const latest = await tx.runStep.findFirst({
-          where: { runId, kind: 'tool_call' },
+          where: { runId, kind: 'tool_call', OR: [
+            { input: { path: ['id'], equals: toolCall.id } },
+            { input: { path: ['toolCall', 'id'], equals: toolCall.id } },
+          ] },
           orderBy: { seq: 'desc' },
         });
         if (latest && latest.status === 'started') {
@@ -921,6 +924,9 @@ export class ToolExecutor {
         }
 
         if (terminal) {
+          if (this.core) await this.core.toolFailed(
+            tx, runId, toolCall, error instanceof UnknownToolResult ? 'unknown' : 'failed',
+          );
           await tx.agentRun.update({
             where: { id: runId },
             data: { status: 'failed' },

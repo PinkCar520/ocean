@@ -256,6 +256,9 @@ export class RunRunner {
       if (promptHook.blocked) {
         const message = `Hook blocked prompt: ${promptHook.reason}`;
         await this.fencedTransaction(async (tx) => {
+          // A continuation can already have a durable Core stream. Keep its
+          // terminal state atomic with the Host's rejection and failure event.
+          if (this.core) await this.core.modelFailed(tx, runId, false);
           await tx.agentRun.update({ where: { id: runId }, data: { status: 'failed' } });
           await this.appendEvent(tx, runId, {
             id: randomUUID(),

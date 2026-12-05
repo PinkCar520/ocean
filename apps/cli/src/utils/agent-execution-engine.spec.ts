@@ -147,6 +147,28 @@ describe('agent cancellation', () => {
   expect(transcript).toEqual([{ role: 'user', content: 'run a tool' }]);
   expect((await events.read('run')).some(event => event.type === 'tool.proposed' || event.type === 'run.completion_verified')).toBe(false);
  });
+ it.each(['reject', 'late-accept', 'late-feedback'] as const)('cancels Stop verification before committing a %s result', async mode => {
+  const { engine, events, transcript } = fixture([{ kind: 'complete', text: 'not committed' }]);
+  const ports = (engine as any).ports as AgentExecutionPorts<Message>;
+  const controller = new AbortController();
+  const reason = new Error('stop interrupted');
+  ports.completion = {
+   verify: async () => {
+    if (mode === 'late-feedback') return [];
+    controller.abort(reason);
+    if (mode === 'reject') throw reason;
+    return ['late verification'];
+   },
+   onIncomplete: async () => {
+    controller.abort(reason);
+    return { role: 'user', content: 'late feedback' };
+   },
+  };
+  await expect(engine.run('session', 'run', 3, controller.signal)).rejects.toThrow('stop interrupted');
+  expect((await events.snapshot('run')).state).toBe('cancelled');
+  expect(transcript).toEqual([{ role: 'user', content: 'run a tool' }]);
+  expect((await events.read('run')).some(e => e.type === 'run.completion_verified')).toBe(false);
+ });
  it('does not request the model after context preparation is cancelled', async () => {
   const { engine, events } = fixture([]);
   const ports = (engine as any).ports as AgentExecutionPorts<Message>;
