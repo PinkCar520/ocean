@@ -247,7 +247,7 @@ export function createFileWriteTool() {
     async execute(input: { path: string; content: string }, ctx: ToolContext): Promise<ToolResult> {
       let filePath: string;
       try {
-        filePath = await new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots).resolveWorkspacePath(input.path);
+        filePath = await new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots, ctx.authorizeExternalEdit).resolveWorkspacePath(input.path);
       } catch (err) {
         return { data: null, error: (err as Error).message };
       }
@@ -307,7 +307,7 @@ export function createFileEditTool() {
       let filePath: string;
       try {
         throwIfAborted(ctx);
-        filePath = await new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots).resolveReadablePath(input.path);
+        filePath = await new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots, ctx.authorizeExternalEdit).resolveReadablePath(input.path);
       } catch (err) {
         return { data: null, error: (err as Error).message };
       }
@@ -394,7 +394,7 @@ export function createFilePatchTool() {
       let filePath: string;
       try {
         throwIfAborted(ctx);
-        filePath = await new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots).resolveReadablePath(input.path);
+        filePath = await new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots, ctx.authorizeExternalEdit).resolveReadablePath(input.path);
       } catch (error) {
         return { data: null, error: (error as Error).message };
       }
