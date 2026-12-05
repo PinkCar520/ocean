@@ -20,6 +20,7 @@ describe('prompt history', () => {
       expect(restored.forSession('s1')).toEqual(['/model', 'first\n中文', 'other session']);
       expect(restored.recent().map(e => e.display)).toEqual(['other session', '/model', 'first\n中文']);
       expect(searchPrompts(restored.forSession('s1'), 'MODEL')).toEqual(['/model']);
+      expect(searchPrompts(['model settings', 'mse', 'other'], 'mse')).toEqual(['mse', 'model settings']);
       expect(restored.forSession('s1', ['legacy', '/model'])).toEqual(['/model', 'first\n中文', 'legacy', 'other session']);
     } finally { fs.rmSync(home, { recursive: true, force: true }); }
   });
@@ -40,5 +41,6 @@ describe('prompt history', () => {
     expect(verticalOffset('abc\ndef', 2, 80, 1)).toBe(6);
     expect(verticalOffset('abc\ndef', 2, 80, -1)).toBeUndefined();
     expect(verticalOffset('中文\nabc', 2, 80, 1)).toBe(6);
+    expect(verticalOffset('ab cd ef', 7, 5, -1)).toBeDefined();
   });
 });

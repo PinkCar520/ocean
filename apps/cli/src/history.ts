@@ -30,18 +30,19 @@ export class PromptHistory {
     const dir = path.dirname(this.file);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     if (!fs.lstatSync(dir).isDirectory()) throw new Error('Unsafe prompt history directory');
-    const fd = fs.openSync(this.file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
+    const fd = fs.openSync(this.file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0), 0o600);
     try {
       const info = fs.fstatSync(fd);
       if (!info.isFile() || (process.platform !== 'win32' && (info.mode & 0o077))) throw new Error('Unsafe prompt history file');
-      fs.appendFileSync(fd, line, 'utf8');
+      const bytes = Buffer.from(line, 'utf8');
+      if (fs.writeSync(fd, bytes) !== bytes.length) throw new Error('Incomplete prompt history append');
     } finally { fs.closeSync(fd); }
   }
 
   /** Newest first, current project only. Bounded reverse reads avoid loading the entire log. */
   recent(): HistoryEntry[] {
     let fd: number;
-    try { fd = fs.openSync(this.file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)); }
+    try { fd = fs.openSync(this.file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)); }
     catch { return []; }
     try {
       const info = fs.fstatSync(fd);
@@ -49,7 +50,7 @@ export class PromptHistory {
       const entries: HistoryEntry[] = [];
       let end = info.size;
       const lower = Math.max(0, end - MAX_SCAN_BYTES);
-      let carry = Buffer.alloc(0);
+      let carry: Buffer = Buffer.alloc(0);
       const consume = (line: Buffer) => {
         if (!line.length || line.length > MAX_ENTRY_BYTES || entries.length >= MAX_HISTORY_ITEMS) return;
         try {

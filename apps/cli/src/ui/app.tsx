@@ -580,17 +580,14 @@ export function InkApp(props: InkAppProps) {
       <Box display={pendingApproval || skillsOpen || mcpOpen || modelOpen ? 'none' : 'flex'} flexDirection="column">
       <MessageInput
         key={userId + ':' + props.activeSession.session.id}
-        loadHistory={() => promptHistory.forSession(props.activeSession.session.id, messages.flatMap(message => {
-          if (message.role !== 'user') return [];
-          const text = referencePromptForHistory(message.content);
-          return text ? [text] : [];
-        }))}
-        loadSearchHistory={() => [...promptHistory.recent().map(entry => entry.display), ...messages.flatMap(message => message.role === 'user' ? [referencePromptForHistory(message.content)] : []).reverse()].filter(Boolean)}
-        history={messages.flatMap((message) => {
-          if (message.role !== 'user') return [];
-          const text = referencePromptForHistory(message.content);
-          return text ? [text] : [];
-        })}
+        loadHistory={() => promptHistory.forSession(props.activeSession.session.id, userId === props.userId
+          ? messages.flatMap(message => {
+            if (message.role !== 'user') return [];
+            const text = referencePromptForHistory(message.content);
+            return text ? [text] : [];
+          }) : [])}
+        loadSearchHistory={() => [...promptHistory.recent().map(entry => entry.display), ...(userId === props.userId
+          ? messages.flatMap(message => message.role === 'user' ? [referencePromptForHistory(message.content)] : []).reverse() : [])].filter(Boolean)}
         isWaiting={isWaitingInput}
         isThinking={isThinking}
         onSubmit={handleSubmit}

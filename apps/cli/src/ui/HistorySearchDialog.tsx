@@ -3,6 +3,7 @@ import { Box, Text, useStdout } from 'ink';
 import { cliColors } from './design/tokens.js';
 import { selectionMarker } from './design/symbols.js';
 import { searchPrompts } from '../hooks/useHistorySearch.js';
+import wrapAnsi from 'wrap-ansi';
 
 export function HistorySearchDialog({ query, entries, index }: {
   query: string; entries: readonly string[]; index: number;
@@ -11,18 +12,24 @@ export function HistorySearchDialog({ query, entries, index }: {
   const matches = searchPrompts(entries, query);
   const count = Math.max(1, Math.min(10, (stdout.rows || 24) - 12));
   const start = Math.max(0, index - count + 1);
+  const wide = (stdout.columns || 80) >= 100;
+  const previewWidth = Math.max(12, wide ? Math.floor((stdout.columns || 80) / 2) - 6 : (stdout.columns || 80) - 6);
+  const preview = matches[index] ? wrapAnsi(matches[index], previewWidth, { hard: true, trim: false }).split('\n') : [];
   return <Box flexDirection="column">
     <Text bold color={cliColors.permission}>Search prompts</Text>
     <Text>Filter history: {query}<Text inverse> </Text></Text>
-    <Box marginY={1} flexDirection="column">
+    <Box flexDirection={wide ? 'row' : 'column'} marginY={1}>
+    <Box flexDirection="column" width={wide ? '50%' : '100%'} flexShrink={0}>
       {matches.slice(start, start + count).map((value, i) => <Text key={start + i} wrap="truncate-end" color={start + i === index ? cliColors.accent : undefined}>{selectionMarker(start + i === index)}{value.replace(/\s+/g, ' ')}</Text>)}
       {!matches.length && <Text dimColor>{query ? 'No matching prompts' : 'No history yet'}</Text>}
       {matches.length > count && <Text dimColor>Showing {start + 1}-{Math.min(start + count, matches.length)} of {matches.length}</Text>}
     </Box>
-    {matches[index] && <Box flexDirection="column" marginBottom={1}>
+    {matches[index] && <Box flexDirection="column" width={wide ? '50%' : '100%'} borderStyle="round" borderDimColor paddingX={1}>
       <Text dimColor>Preview</Text>
-      <Text>{matches[index].split('\n').slice(0, 6).join('\n').slice(0, 800)}</Text>
+      {preview.slice(0, 6).map((line, i) => <Text key={i} dimColor>{line}</Text>)}
+      {preview.length > 6 && <Text dimColor>… +{preview.length - 6} more lines</Text>}
     </Box>}
+    </Box>
     <Text dimColor italic>↑/↓ or Ctrl+R to navigate · Enter to use · Esc to cancel</Text>
   </Box>;
 }

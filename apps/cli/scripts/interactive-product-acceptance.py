@@ -474,6 +474,18 @@ def run():
                 match = wait(lambda s: re.search(r'Started session ([0-9a-f-]{36})', s), 'new session id')
                 assert match.group(1) != original_id
                 assert json.loads(original_file.read_text())['messages'] == original['messages'], 'new session mutated prior conversation'
+                wait(lambda s: 'Type your query' in s, 'new session composer')
+                send(b'\x12')
+                wait(lambda s: 'Search prompts' in s, 'cross-session history search')
+                send(b'SLASH_SESSION_CASE')
+                wait(lambda s: 'SLASH_SESSION_CASE' in s and 'Preview' in s, 'old session prompt visible')
+                close_panel('cross-session history search cancelled')
+                assert len(requests) == 1, 'cross-session history search called model'
+                history_files = list((home / '.ocean').glob('history-*.jsonl'))
+                assert len(history_files) == 1
+                records = [json.loads(line) for line in history_files[0].read_text().splitlines()]
+                assert any(r['display'] == 'SLASH_SESSION_CASE' and r['sessionId'] == original_id for r in records)
+                assert any(r['display'] == '/mcp' for r in records)
                 check('/resume ' + original_id, 'Resumed ')
                 wait(lambda s: 'SLASH_SESSION_REPLY' in s, 'restored session content')
                 check('/clear', 'Conversation cleared')

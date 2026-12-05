@@ -2,8 +2,20 @@ import { useRef, useState } from 'react';
 
 type State = { query: string; index: number; entries: readonly string[] };
 export function searchPrompts(entries: readonly string[], query: string): string[] {
-  const needle = query.toLocaleLowerCase();
-  return [...new Set(entries)].filter(value => value.toLocaleLowerCase().includes(needle));
+  const needle = query.trim().toLocaleLowerCase();
+  const exact: string[] = [], fuzzy: string[] = [];
+  for (const value of new Set(entries)) {
+    const text = value.toLocaleLowerCase();
+    if (text.includes(needle)) { exact.push(value); continue; }
+    let offset = 0;
+    for (const char of needle) {
+      const found = text.indexOf(char, offset);
+      if (found < 0) { offset = -1; break; }
+      offset = found + char.length;
+    }
+    if (offset >= 0) fuzzy.push(value);
+  }
+  return [...exact, ...fuzzy];
 }
 export function useHistorySearch(load: () => readonly string[]) {
   const live = useRef<State | null>(null);

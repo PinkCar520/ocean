@@ -187,7 +187,7 @@ export function MessageInput({
     }
   });
 
-  const referenceActive = !!activeReference(value);
+  const referenceActive = !historyNav.active && !searchRecall.current && !!activeReference(value);
   useEffect(() => {
     let cancelled = false;
     setReferenceFiles([]);
