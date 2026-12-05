@@ -583,60 +583,42 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    else process.env.WORKER_CHAT_CONTEXT_TOKENS = previousLimit;
   }
  }, 45000);
- it('routes legacy Gateway plain chat separately from an already queued durable Run', async () => {
-  const config = jest.spyOn(chatConfig, 'get').mockReturnValue('true');
-  const fallback = jest.spyOn(legacyChat, 'streamResponse').mockImplementation(async (_messages, _ctx, _model, _session, write) => {
-   write?.({ type: 'start' });
-   write?.({ type: 'text-start', id: 'legacy-fixture' });
-   write?.({ type: 'text-delta', id: 'legacy-fixture', delta: 'Plain legacy reply' });
-   write?.({ type: 'text-end', id: 'legacy-fixture' });
-   write?.({ type: 'finish', finishReason: 'stop' });
-  });
-  const post = () => request(app.getHttpServer()).post('/api/chat')
-   .auth(auth(), { type: 'bearer' }).timeout({ deadline: 10000 });
-  const base = { text: 'Plain legacy request', stream: true };
+ it('routes plain Gateway chat and an existing queued Run through Core even with legacy configuration', async () => {
+  const config = jest.spyOn(chatConfig, 'get').mockReturnValue('false');
+  const fallback = jest.spyOn(legacyChat, 'streamResponse');
+  const input = 'Gateway ingress switch queued Run fixture';
+  const chatInput = 'OCEAN_BROWSER_STREAM: former legacy plain chat request';
+  const before = providerContract.requests.length;
   try {
-   const input = 'Gateway ingress switch queued Run fixture';
-   const before = providerContract.requests.length;
    const created = await request(app.getHttpServer()).post('/api/runs')
     .auth(auth(), { type: 'bearer' }).send({ space: { id: spaceId, type: 'work' },
      input, metadata: { modelId: providerModelId, maxTurns: 1, toolNames: [] } }).expect(201);
-   expect(created.body.run.status).toBe('queued');
    const runId = created.body.run.id;
-   const delivery = await db.outboxEvent.findFirstOrThrow({
-    where: { aggregateId: runId, topic: 'run.requested', status: 'pending' },
-   });
-   config.mockReturnValue('false');
+   expect(created.body.run.status).toBe('queued');
    const runsBefore = await db.agentRun.count({ where: { userId } });
-   for (const options of [{ nonInteractive: true }, { sdkApproval: true },
-    { toolNames: [] }, { systemPrompt: 'Replacement fixture' }, { appendSystemPrompt: 'Addendum fixture' }]) {
-    const response = await post().send({ ...base, ...options }).expect(400);
-    expect(response.body.message).toBe('Non-interactive execution requires Gateway Run mode.');
-   }
-   expect(fallback).not.toHaveBeenCalled();
-   const response = await post().send(base).expect(200);
-   expect(response.headers['content-type']).toContain('text/event-stream');
-   expect(response.text).toContain('Plain legacy reply');
-   expect(fallback).toHaveBeenCalledTimes(1);
-   expect(fallback.mock.calls[0][0]).toEqual([{ role: 'user', content: 'Plain legacy request' }]);
-   expect(await db.agentRun.count({ where: { userId } })).toBe(runsBefore);
-   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'queued' });
-   expect(providerContract.requests.slice(before)).toHaveLength(0);
-
    worker.start();
+   const response = await request(app.getHttpServer()).post('/api/chat')
+    .auth(auth(), { type: 'bearer' }).timeout({ deadline: 10000 })
+    .send({ text: chatInput, stream: true, spaceId, modelId: providerModelId }).expect(200);
+   expect(response.headers['content-type']).toContain('text/event-stream');
+   expect(response.text).toContain('OCEAN_PROVIDER_');
    await waitFor(runId, 'succeeded');
-   const deadline = Date.now() + 4000;
-   while ((await db.outboxEvent.findUniqueOrThrow({ where: { id: delivery.id } })).status !== 'processed') {
-    if (Date.now() > deadline) throw new Error('Worker did not settle the original durable delivery');
-    await new Promise(resolve => setTimeout(resolve, 25));
+   const chatRun = await db.agentRun.findFirstOrThrow({ where: { userId, input: { contains: chatInput } } });
+   await waitFor(chatRun.id, 'succeeded');
+   expect(await db.agentRun.count({ where: { userId } })).toBe(runsBefore + 1);
+   const store = new PrismaRuntimeEventStore(db);
+   for (const id of [runId, chatRun.id]) {
+    const history = await store.read(id);
+    expect(history.at(-1)).toMatchObject({ type: 'run.transitioned', to: 'completed' });
+    expect(await db.runStep.count({ where: { runId: id, kind: 'model_call', status: 'succeeded' } })).toBe(1);
+    expect(await db.runStep.count({ where: { runId: id, kind: 'tool_call' } })).toBe(0);
    }
    const calls = providerContract.requests.slice(before);
-   expect(calls).toHaveLength(1);
-   expect(calls[0].messages.some(message => message.role === 'user' && message.content?.includes(input))).toBe(true);
-   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(1);
-   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
-   expect(await db.agentRun.count({ where: { userId } })).toBe(runsBefore);
-   expect(fallback).toHaveBeenCalledTimes(1);
+   expect(calls).toHaveLength(2);
+   for (const prompt of [input, chatInput]) {
+    expect(calls.filter(call => call.messages.some(message => message.role === 'user' && message.content?.includes(prompt)))).toHaveLength(1);
+   }
+   expect(fallback).not.toHaveBeenCalled();
   } finally {
    worker.stop();
    config.mockRestore();
@@ -1208,6 +1190,51 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(1);
  }, 15000);
 
+ it('recovers an orphan after startup through the real PostgreSQL worker and projects one event identity', async () => {
+  const previousStale = process.env.WORKER_STALE_MS;
+  const previousPoll = process.env.WORKER_POLL_MS;
+  process.env.WORKER_STALE_MS = '1000';
+  process.env.WORKER_POLL_MS = '50';
+  const runner = { execute: jest.fn() };
+  // Disable dispatch only in this fixture so we can inspect the committed
+  // recovery transaction without racing the subsequent model delivery.
+  const recoveryWorker = new WorkerService(runner as never, {} as never,
+   { claimRunRequests: jest.fn().mockResolvedValue([]) } as never, db);
+  let runId: string | undefined;
+  try {
+   await recoveryWorker.onModuleInit();
+   const row = await db.agentRun.create({ data: { userId, spaceId, spaceType: 'work',
+    input: 'orphan after startup', status: 'running', executionToken: 'lost-owner',
+    executionJobId: 'missing-delivery', executionAttempt: 1 } });
+   runId = row.id;
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId } })).toBe(0);
+   await waitFor(runId, 'queued');
+   const events = await db.runEvent.findMany({ where: { runId } });
+   expect(events).toHaveLength(1);
+   const [event] = events;
+   expect(event.payload).toMatchObject({ id: event.id, runId, sequence: event.sequence,
+    type: 'run.status_changed', status: 'queued', occurredAt: event.occurredAt.toISOString() });
+   expect(await runService.listEvents(runId, userId)).toEqual([event.payload]);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested', status: 'pending' } })).toBe(1);
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ executionToken: null });
+   // A repeat scan must not create another delivery or recovery event.
+   await recoveryWorker['recoverStaleRuns']();
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId } })).toBe(1);
+   expect(await db.runEvent.count({ where: { runId } })).toBe(1);
+   expect(runner.execute).not.toHaveBeenCalled();
+  } finally {
+   recoveryWorker.stop();
+   if (previousStale === undefined) delete process.env.WORKER_STALE_MS;
+   else process.env.WORKER_STALE_MS = previousStale;
+   if (previousPoll === undefined) delete process.env.WORKER_POLL_MS;
+   else process.env.WORKER_POLL_MS = previousPoll;
+   if (runId) {
+    await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
+    await db.agentRun.delete({ where: { id: runId } });
+   }
+  }
+ }, 15000);
+
  it('keeps a stale-looking active Run until its actual Worker lease expires', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'Recovery lease fixture', metadata: { toolNames: [] } }).expect(201);
@@ -1235,6 +1262,9 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'failed', executionToken: null });
    expect(await db.runStep.findUniqueOrThrow({ where: { id: started.id } })).toMatchObject({ status: 'unknown' });
    expect(await db.runEvent.count({ where: { runId } })).toBe(priorEvents + 1);
+   const failure = await db.runEvent.findFirstOrThrow({ where: { runId, type: 'run.failed' }, orderBy: { sequence: 'desc' } });
+   expect(failure.payload).toMatchObject({ id: failure.id, runId, sequence: failure.sequence, occurredAt: failure.occurredAt.toISOString() });
+   expect((await runService.listEvents(runId, userId)).at(-1)).toEqual(failure.payload);
    expect(providerContract.requests.slice(before)).toHaveLength(0);
   } finally {
    await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });

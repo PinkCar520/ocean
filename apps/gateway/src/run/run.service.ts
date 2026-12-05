@@ -190,7 +190,7 @@ export class RunService {
 
     return runSnapshotSchema.parse({
       run: this.toContract(run),
-      events: run.events.map(event => this.decodeRunEvent(event)),
+      events: run.events.map(event => this.decodeRunEvent(run.id, event)),
     });
   }
 
@@ -596,13 +596,20 @@ export class RunService {
       },
       orderBy: { sequence: 'asc' },
     });
-    return events.map(event => this.decodeRunEvent(event));
+    return events.map(event => this.decodeRunEvent(run.id, event));
   }
 
-  private decodeRunEvent(event: { sequence: number; payload: Prisma.JsonValue }): RunEvent {
+  private decodeRunEvent(runId: string, event: { sequence: number; payload: Prisma.JsonValue }): RunEvent {
     // Historic approval payloads sometimes used zero regardless of their
     // stored sequence. Use the same cursor in SQL and on the wire.
-    return runEventSchema.parse({ ...(event.payload as Prisma.JsonObject), sequence: event.sequence });
+    const decoded = runEventSchema.parse({ ...(event.payload as Prisma.JsonObject), sequence: event.sequence });
+    if (decoded.runId !== runId) throw new Error('Run event identity mismatch');
+    // Nested public entities must belong to the same Run as their envelope.
+    const entity = decoded.type === 'run.step_started' || decoded.type === 'run.step_completed' ? decoded.step
+      : decoded.type === 'approval.requested' ? decoded.approval
+      : decoded.type === 'artifact.created' ? decoded.artifact : undefined;
+    if (entity && entity.runId !== runId) throw new Error('Run event identity mismatch');
+    return decoded;
   }
 
   async getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[]) {

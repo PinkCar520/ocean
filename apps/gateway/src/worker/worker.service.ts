@@ -9,10 +9,10 @@ import {
   OnModuleInit,
   Optional,
 } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { hostname } from 'os';
-import { runRequestedMessageSchema } from '@ocean/contracts';
+import { runEventSchema, runRequestedMessageSchema, type RunEvent } from '@ocean/contracts';
 
 import { OutboxService } from '../run/outbox.service';
 import { RunRunner, type RunExecutionResult } from './run-runner';
@@ -36,6 +36,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   private running = false;
   private ready = false;
   private timer: NodeJS.Timeout | null = null;
+  private nextStaleRecoveryAt = 0;
 
   constructor(
     private readonly runner: RunRunner,
@@ -83,6 +84,9 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
     const leaseMs = this.intEnv('WORKER_LEASE_MS', 30_000);
 
     try {
+      // The startup scan may precede a dead owner's lease/age cutoff.
+      // Revisit orphaned Runs even when no surviving Outbox delivery exists.
+      if (Date.now() >= this.nextStaleRecoveryAt) await this.recoverStaleRuns();
       await this.subagents?.reconcilePending();
       await this.reconcileUnknownTools();
       const jobs = await this.outbox.claimRunRequests(
@@ -197,7 +201,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * 启动恢复：僵尸 Run（running 且超过 WORKER_STALE_MS 无更新）重置为 queued，
+   * 启动及周期恢复：僵尸 Run（running 且超过 WORKER_STALE_MS 无更新）重置为 queued，
    * 并确保存在对应的 run.requested outbox 消息（丢失则补投），等待重新取件。
    * 骨架版阈值基于 updatedAt；RunStep 阶段引入 agent_run 执行租约后由租约控制。
    */
@@ -211,6 +215,9 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
       where: { status: 'running', updatedAt: { lt: cutoff } },
       select: { id: true, userId: true },
     });
+    // Reuse the same fenced recovery path; cap scan frequency independently
+    // of the fast Outbox poll and keep the interval bounded by the stale age.
+    this.nextStaleRecoveryAt = Date.now() + Math.max(1_000, Math.min(staleMs, 60_000));
     if (staleRuns.length === 0) return;
 
     this.logger.warn(
@@ -249,20 +256,8 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
           where: { id: run.id },
           data: { status: 'failed', executionToken: null, executionJobId: null, executionAttempt: null },
         });
-        const lastEvent = await tx.runEvent.findFirst({
-          where: { runId: run.id }, orderBy: { sequence: 'desc' },
-        });
-        const sequence = lastEvent ? lastEvent.sequence + 1 : 0;
-        await tx.runEvent.create({
-          data: {
-            id: randomUUID(), runId: run.id, sequence,
-            type: 'run.failed', occurredAt: new Date(),
-            payload: {
-              id: randomUUID(), runId: run.id, sequence,
-              occurredAt: new Date().toISOString(), type: 'run.failed',
-              code: 'tool_execution_failed', message,
-            },
-          },
+        await this.appendRecoveryEvent(tx, run.id, {
+          type: 'run.failed', code: 'tool_execution_failed', message,
         });
         return;
       }
@@ -295,28 +290,29 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
         data: { status: 'queued', executionToken: null, executionJobId: null, executionAttempt: null },
       });
 
-      const lastEvent = await tx.runEvent.findFirst({
-        where: { runId: run.id },
-        orderBy: { sequence: 'desc' },
-      });
-      await tx.runEvent.create({
-        data: {
-          id: randomUUID(),
-          runId: run.id,
-          sequence: lastEvent ? lastEvent.sequence + 1 : 0,
-          type: 'run.status_changed',
-          payload: {
-            id: randomUUID(),
-            runId: run.id,
-            sequence: lastEvent ? lastEvent.sequence + 1 : 0,
-            occurredAt: new Date().toISOString(),
-            type: 'run.status_changed',
-            status: 'queued',
-          },
-          occurredAt: new Date(),
-        },
-      });
+      await this.appendRecoveryEvent(tx, run.id, { type: 'run.status_changed', status: 'queued' });
     });
+  }
+
+  /** Called under the Run row lock. Persist the same validated identity on
+   * both the storage row and the public event stream. */
+  private async appendRecoveryEvent(
+    tx: Prisma.TransactionClient,
+    runId: string,
+    detail: Pick<Extract<RunEvent, { type: 'run.failed' }>, 'type' | 'code' | 'message'> |
+      Pick<Extract<RunEvent, { type: 'run.status_changed' }>, 'type' | 'status'>,
+  ): Promise<void> {
+    const last = await tx.runEvent.findFirst({
+      where: { runId }, orderBy: { sequence: 'desc' },
+    });
+    const event = runEventSchema.parse({
+      ...detail, id: randomUUID(), runId, sequence: last ? last.sequence + 1 : 0,
+      occurredAt: new Date().toISOString(),
+    });
+    await tx.runEvent.create({ data: {
+      id: event.id, runId: event.runId, sequence: event.sequence,
+      type: event.type, occurredAt: new Date(event.occurredAt), payload: event as Prisma.InputJsonValue,
+    } });
   }
 
   private retryDelayMs(): number {

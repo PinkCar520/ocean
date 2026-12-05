@@ -8,7 +8,7 @@ import TextInput from 'ink-text-input';
 import type { ModelMessage } from 'ai';
 import type { CliConfig, LoadedSkill, ModelProvider, ToolContext } from '../types.js';
 import { createModelRouter } from '../llm/model-router.js';
-import { buildSystemPrompt, runChatLoop } from '../llm/chat.js';
+import { buildSystemPrompt } from '../llm/chat.js';
 import { runOceanCoreLocal } from '../llm/core-local-runtime.js';
 import { createCliToolAuthorization } from '../tools/core-tool-authorization.js';
 import { compactContext } from '../llm/compaction.js';
@@ -159,137 +159,94 @@ export function InkApp(props: InkAppProps) {
       Object.assign(props.tools, refreshed);
       const model = props.modelRouter.getModel(selectedModel);
       const systemPrompt = props.skillAvailability ? buildSystemPrompt(userId, props.skills, props.workspace) : props.systemPrompt;
-      const allMessages = [...messages, userMsg];
-
-      let nextMessages: ModelMessage[];
-      if (process.env.OCEAN_AGENT_CORE === 'legacy') {
-        await props.sessionStore.save(props.activeSession.session.id, props.workspace, allMessages);
-        const result = await runChatLoop(allMessages, {
-          journal: { store: props.sessionStore, sessionId: props.activeSession.session.id, workspace: props.workspace },
-          delegation: { workspace: props.workspace, permissions: { mode: props.toolContext.getPermissionMode } },
-          hooks: LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust),
-          model,
-          compaction: {
-            previous: props.activeSession.session.compaction,
-            usage: props.activeSession.session.usage,
-            persist: async snapshot => {
-              props.activeSession.session = await props.sessionStore.saveCompaction(props.activeSession.session.id, props.workspace, snapshot);
-            },
+      const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
+      const sessionId = props.activeSession.session.id;
+      const authorization = createCliToolAuthorization(
+        permissionPolicy,
+        async context => {
+          const decision = await props.approvalHandler({
+            toolName: context.toolName,
+            toolCallId: context.invocationId,
+            args: context.input as Record<string, unknown>,
+            sessionId, workspace: props.workspace,
+            policyVersion: props.getPolicyVersion(),
+            skillApprovalContext: context.skillApprovalContext,
+            commandGrantEligible: context.commandGrantEligible,
+            skillActivationApproval: context.skillActivationApproval,
+            permissionSuggestions: context.permissionSuggestions,
+            signal: abortController.signal,
+          });
+          if (decision.kind === 'approved' && decision.scope === 'permissionUpdates' && decision.persistUpdates && !decision.interrupt && !decision.updatedInput) return { kind: 'permission_update_allow' as const, apply: decision.persistUpdates };
+          if (decision.persistUpdates) await decision.persistUpdates();
+          if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
+          if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'command') return { kind: 'command_allow' as const };
+          return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
+        },
+        props.tools,
+      );
+      let stopFeedback: string | undefined;
+      await runOceanCoreLocal({
+        sessionStore: props.sessionStore,
+        sessionId, prompt: trimmed, workspace: props.workspace,
+        model, tools: props.tools, skills: props.skills, systemPrompt,
+        authorization, streaming: true, signal: abortController.signal,
+        delegation: { approvalHandler: props.approvalHandler },
+        completion: {
+          verify: async (_, text) => {
+            if (!text.trim()) return [];
+            const stop = await hooks.run('Stop', { last_assistant_message: text }, abortController.signal);
+            if (stop.blocked) {
+              stopFeedback = stop.reason || 'Continue working before stopping.';
+              return [];
+            }
+            return ['Stop hook accepted'];
           },
-          systemPrompt,
-          tools: props.tools,
-          approvalHandler: props.approvalHandler,
-          approvalOptions: {
-            getPolicyVersion: props.getPolicyVersion,
-            sessionId: () => props.activeSession.session.id,
-            workspace: props.workspace,
+          onIncomplete: async () => stopFeedback
+            ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
+            : undefined,
+        },
+        prepareContext: async (request, _signal, reservation) => compactContext([...request], {
+          boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
+          model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal: abortController.signal,
+          reservedMessages: reservation?.historicalData, scope: sessionId, previous: props.activeSession.session.compaction,
+          usage: props.activeSession.session.usage,
+          persist: async snapshot => {
+            props.activeSession.session = await props.sessionStore.saveCompaction(sessionId, props.workspace, snapshot);
           },
-          signal: abortController.signal,
-          onText: text => setStreamingText(prev => prev + text),
-          onToolCall: (toolName, args) => setCurrentToolCalls(prev => [...prev, { name: toolName, args }]),
-          onToolResult: (toolName, toolResult) => setCurrentToolResults(prev => [...prev, { name: toolName, result: toolResult }]),
-        });
-        nextMessages = [...allMessages, ...result.responseMessages];
-        props.activeSession.session = await props.sessionStore.save(
-          props.activeSession.session.id, props.workspace, nextMessages,
-        );
-        if (result.usage) {
-          props.activeSession.session = await props.sessionStore.saveUsage(
-            props.activeSession.session.id, props.workspace, result.usage,
-          );
-        }
-      } else {
-        const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
-        const sessionId = props.activeSession.session.id;
-        const authorization = createCliToolAuthorization(
-          permissionPolicy,
-          async context => {
-            const decision = await props.approvalHandler({
-              toolName: context.toolName,
-              toolCallId: context.invocationId,
-              args: context.input as Record<string, unknown>,
-              sessionId, workspace: props.workspace,
-              policyVersion: props.getPolicyVersion(),
-              skillApprovalContext: context.skillApprovalContext,
-              commandGrantEligible: context.commandGrantEligible,
-              skillActivationApproval: context.skillActivationApproval,
-              permissionSuggestions: context.permissionSuggestions,
-              signal: abortController.signal,
-            });
-            if (decision.kind === 'approved' && decision.scope === 'permissionUpdates' && decision.persistUpdates && !decision.interrupt && !decision.updatedInput) return { kind: 'permission_update_allow' as const, apply: decision.persistUpdates };
-            if (decision.persistUpdates) await decision.persistUpdates();
-            if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
-            if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'command') return { kind: 'command_allow' as const };
-            return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
-          },
-          props.tools,
-        );
-        let stopFeedback: string | undefined;
-        await runOceanCoreLocal({
-          sessionStore: props.sessionStore,
-          sessionId, prompt: trimmed, workspace: props.workspace,
-          model, tools: props.tools, skills: props.skills, systemPrompt,
-          authorization, streaming: true, signal: abortController.signal,
-          delegation: { approvalHandler: props.approvalHandler },
-          completion: {
-            verify: async (_, text) => {
-              if (!text.trim()) return [];
-              const stop = await hooks.run('Stop', { last_assistant_message: text }, abortController.signal);
-              if (stop.blocked) {
-                stopFeedback = stop.reason || 'Continue working before stopping.';
-                return [];
-              }
-              return ['Stop hook accepted'];
-            },
-            onIncomplete: async () => stopFeedback
-              ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
-              : undefined,
-          },
-          prepareContext: async (request, _signal, reservation) => compactContext([...request], {
-            boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
-            model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal: abortController.signal,
-            reservedMessages: reservation?.historicalData, scope: sessionId, previous: props.activeSession.session.compaction,
-            usage: props.activeSession.session.usage,
-            persist: async snapshot => {
-              props.activeSession.session = await props.sessionStore.saveCompaction(sessionId, props.workspace, snapshot);
-            },
-          }),
-          beforeToolUse: async (name, input, callId) => {
-            const verdict = await hooks.run('PreToolUse', {
-              tool_name: name, tool_input: input, tool_use_id: callId,
-            }, abortController.signal);
-            return verdict.blocked ? verdict.reason || 'PreToolUse hook blocked execution.' : undefined;
-          },
-          afterToolUse: async (name, input, callId, output) => {
-            const verdict = await hooks.run('PostToolUse', {
-              tool_name: name, tool_input: input, tool_use_id: callId, tool_response: output,
-            }, abortController.signal);
-            return verdict.blocked ? { result: output, hookFeedback: verdict.reason } : output;
-          },
-          onToolFailure: async (name, input, callId, error) => {
-            await hooks.run('ToolUseFailure', {
-              tool_name: name, tool_input: input, tool_use_id: callId, error: String(error),
-            }, abortController.signal);
-          },
-          onText: text => setStreamingText(prev => prev + text),
-          onToolCall: (toolName, args) => setCurrentToolCalls(prev => [...prev, { name: toolName, args }]),
-          onToolResult: (toolName, toolResult) => setCurrentToolResults(prev => [...prev, { name: toolName, result: toolResult }]),
-        });
-        const persisted = await props.sessionStore.load(sessionId, props.workspace);
-        if (!persisted) throw new Error('Shared Agent Core completed without a persisted session');
-        props.activeSession.session = persisted;
-        nextMessages = persisted.messages;
-      }
+        }),
+        beforeToolUse: async (name, input, callId) => {
+          const verdict = await hooks.run('PreToolUse', {
+            tool_name: name, tool_input: input, tool_use_id: callId,
+          }, abortController.signal);
+          return verdict.blocked ? verdict.reason || 'PreToolUse hook blocked execution.' : undefined;
+        },
+        afterToolUse: async (name, input, callId, output) => {
+          const verdict = await hooks.run('PostToolUse', {
+            tool_name: name, tool_input: input, tool_use_id: callId, tool_response: output,
+          }, abortController.signal);
+          return verdict.blocked ? { result: output, hookFeedback: verdict.reason } : output;
+        },
+        onToolFailure: async (name, input, callId, error) => {
+          await hooks.run('ToolUseFailure', {
+            tool_name: name, tool_input: input, tool_use_id: callId, error: String(error),
+          }, abortController.signal);
+        },
+        onText: text => setStreamingText(prev => prev + text),
+        onToolCall: (toolName, args) => setCurrentToolCalls(prev => [...prev, { name: toolName, args }]),
+        onToolResult: (toolName, toolResult) => setCurrentToolResults(prev => [...prev, { name: toolName, result: toolResult }]),
+      });
+      const persisted = await props.sessionStore.load(sessionId, props.workspace);
+      if (!persisted) throw new Error('Shared Agent Core completed without a persisted session');
+      props.activeSession.session = persisted;
+      const nextMessages = persisted.messages;
       // Commit the view after the durable transcript has been loaded.
       setMessages(nextMessages);
       setStreamingText('');
       setCurrentToolCalls([]);
       setCurrentToolResults([]);
     } catch (err: any) {
-      if (process.env.OCEAN_AGENT_CORE !== 'legacy') {
-        const saved = await props.sessionStore.loadPersisted(props.activeSession.session.id, props.workspace).catch(() => undefined);
-        if (saved) setMessages(saved.messages);
-      }
+      const saved = await props.sessionStore.loadPersisted(props.activeSession.session.id, props.workspace).catch(() => undefined);
+      if (saved) setMessages(saved.messages);
       setError(abortController.signal.aborted ? 'Stopped current turn.' : (err.message || 'Unknown error occurred'));
       setStreamingText('');
       setCurrentToolCalls([]);

@@ -9,9 +9,9 @@ import { LifecycleHooks } from './utils/lifecycle-hooks.js';
 import type { ModelMessage } from 'ai';
 import type { CliConfig, LoadedSkill, ToolContext } from './types.js';
 import { createModelRouter } from './llm/model-router.js';
-import { runOceanCoreLocal } from './llm/core-local-runtime.js';
+import { runOceanCoreLocal, runOceanCoreEphemeral } from './llm/core-local-runtime.js';
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
-import { compactContext } from './llm/compaction.js';
+import { compactContext, type Compaction } from './llm/compaction.js';
 import {
   buildSystemPrompt,
   TurnInterruptedError,
@@ -514,10 +514,8 @@ async function runSingleQuery(
   // Load skills
   const skills: LoadedSkill[] = new SkillAvailability(discoverSkills(options.workspace), options.workspace).enabled;
 
-  // Default local execution uses a durable session regardless of output mode.
-  // --no-persist/legacy remains available for explicitly ephemeral scripting.
-  const sessionStore = options.persistSession !== false &&
-    (options.print || options.resume || options.continueSession || options.newSessionId || options.forkSession || process.env.OCEAN_AGENT_CORE !== 'legacy') ? new SessionStore() : undefined;
+  // Persistence selects a storage port, not a different Agent Loop.
+  const sessionStore = options.persistSession !== false ? new SessionStore() : undefined;
   let session = sessionStore && (
     options.continueSession
       ? options.forkSession
@@ -533,7 +531,6 @@ async function runSingleQuery(
   }
   const sessionId = session?.id;
   if (sessionId) onEvent?.({ type: 'session', sessionId });
-  const messages: ModelMessage[] = [...(session?.messages ?? []), { role: 'user', content: query }];
 
   // MCP tools
   const mcpManager = options.mcpManager ?? new McpClientManager(cliConfig);
@@ -628,9 +625,10 @@ async function runSingleQuery(
       : gatewayApproval;
     let streamedText = '';
 
-    // Local CLI requests use the shared portable Agent ExecutionEngine.
-    // Ephemeral and explicitly opted-out legacy requests retain compatibility.
-    if (sessionStore && sessionId && process.env.OCEAN_AGENT_CORE !== 'legacy') {
+    // Both durable and ephemeral execution use the portable Core.
+    {
+      const executionId = toolContext.sessionId;
+      let ephemeralCompaction: Compaction | undefined;
       const handler = approvalHandler ? normalizeApprovalHandler(approvalHandler) : undefined;
       const authorization = createCliToolAuthorization(approvalPolicy,
         handler ? async context => {
@@ -638,7 +636,7 @@ async function runSingleQuery(
             toolName: context.toolName,
             toolCallId: context.invocationId,
             args: context.input as Record<string, unknown>,
-            sessionId,
+            sessionId: executionId,
             workspace: options.workspace,
             policyVersion: approvalPolicy.getPolicyVersion(),
             skillApprovalContext: context.skillApprovalContext,
@@ -663,8 +661,11 @@ async function runSingleQuery(
         tools,
       );
       let stopFeedback: string | undefined;
-      await runOceanCoreLocal({
-        sessionStore, sessionId, prompt: query, workspace: options.workspace,
+      const execute = sessionStore && sessionId
+        ? (request: Parameters<typeof runOceanCoreEphemeral>[0]) => runOceanCoreLocal({ ...request, sessionStore })
+        : runOceanCoreEphemeral;
+      await execute({
+        sessionId: executionId, prompt: query, workspace: options.workspace,
         model, tools, skills, systemPrompt, authorization, streaming: true, signal,
         ...(!options.toolNames || options.toolNames.has('delegate_task') ? { delegation: { approvalHandler } } : {}),
         maxSteps: options.maxTurns,
@@ -685,11 +686,12 @@ async function runSingleQuery(
         prepareContext: async (request, _signal, reservation) => compactContext([...request], {
           boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
           model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal,
-          reservedMessages: reservation?.historicalData, scope: sessionId,
-          previous: session?.compaction,
+          reservedMessages: reservation?.historicalData, scope: executionId,
+          previous: session?.compaction ?? ephemeralCompaction,
           usage: session?.usage,
           persist: async snapshot => {
-            session = await sessionStore.saveCompaction(sessionId, options.workspace, snapshot);
+            if (sessionStore && sessionId) session = await sessionStore.saveCompaction(sessionId, options.workspace, snapshot);
+            else ephemeralCompaction = snapshot;
           },
         }),
         beforeToolUse: async (name, input, callId) => {
@@ -721,56 +723,6 @@ async function runSingleQuery(
       return sessionId;
     }
 
-    if (sessionStore && sessionId) session = await sessionStore.save(sessionId, options.workspace, messages);
-    const result = await runChatLoop(messages, {
-      ...(options.toolNames && !options.toolNames.has('delegate_task') ? {} : {
-        delegation: {
-          workspace: options.workspace,
-          permissions: {
-            mode: options.permissionMode,
-            settings: options.commandPermissionSettings,
-            sources: options.permissionSources,
-          },
-        },
-      }),
-      hooks,
-      maxSteps: options.maxTurns,
-      failAtStepLimit: options.maxTurns !== undefined,
-      model,
-      systemPrompt,
-      tools,
-      approvalHandler,
-      approvalOptions: {
-        getPolicyVersion: () => approvalPolicy.getPolicyVersion(),
-        sessionId: () => toolContext.sessionId,
-        workspace: options.workspace,
-      },
-      signal,
-      ...(sessionStore && sessionId && {
-        journal: { store: sessionStore, sessionId, workspace: options.workspace },
-        compaction: {
-          previous: session?.compaction,
-          usage: session?.usage,
-          persist: async (snapshot) => {
-            session = await sessionStore.saveCompaction(sessionId, options.workspace, snapshot);
-          },
-        },
-      }),
-      onToolCall: onEvent && ((name, input) => onEvent({ type: 'tool_call', name, input })),
-      onToolResult: onEvent && ((name, result) => onEvent({ type: 'tool_result', name, result })),
-      onText: (text: string) => {
-        if (streamedText.length === 0) spinner?.stop();
-        onText(text);
-        streamedText += text;
-      },
-    });
-
-    if (sessionStore && sessionId) {
-      await sessionStore.save(sessionId, options.workspace, [...messages, ...result.responseMessages]);
-      if (result.usage) await sessionStore.saveUsage(sessionId, options.workspace, result.usage);
-    }
-    if (!options.print && streamedText.length > 0) process.stdout.write('\n');
-    return sessionId;
   } catch (err: any) {
     if (options.print) throw err;
     console.error(chalk.red(`\n✗ Error: ${err.message}`));
@@ -896,117 +848,85 @@ async function runReadlineRepl(options: ReplOptions) {
       try {
         const model = modelRouter.getModel();
         let streamedText = '';
-        if (process.env.OCEAN_AGENT_CORE === 'legacy') {
-          messages.push({ role: 'user', content: trimmed });
-          await sessionStore.save(activeSession.session.id, options.workspace, messages);
-          const result = await runChatLoop(messages, {
-            delegation: { workspace: options.workspace },
-            hooks: LifecycleHooks.load(options.workspace),
-            model, systemPrompt, tools, approvalHandler,
-            approvalOptions: {
-              getPolicyVersion: () => approvalPolicy.getPolicyVersion(),
-              sessionId: () => activeSession.session.id,
+        const hooks = LifecycleHooks.load(options.workspace);
+        const handler = approvalHandler ? normalizeApprovalHandler(approvalHandler) : undefined;
+        const authorization = createCliToolAuthorization(
+          approvalPolicy,
+          handler ? async context => {
+            const decision = await handler({
+              toolName: context.toolName,
+              toolCallId: context.invocationId,
+              args: context.input as Record<string, unknown>,
+              sessionId: activeSession.session.id,
               workspace: options.workspace,
+              policyVersion: approvalPolicy.getPolicyVersion(),
+              skillApprovalContext: context.skillApprovalContext,
+              skillActivationApproval: context.skillActivationApproval,
+          permissionSuggestions: context.permissionSuggestions,
+            });
+            if (decision.persistUpdates) await decision.persistUpdates();
+            if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
+            return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
+          } : undefined,
+          tools,
+        );
+        let stopFeedback: string | undefined;
+        await runOceanCoreLocal({
+          sessionStore,
+          sessionId: activeSession.session.id,
+          prompt: trimmed,
+          workspace: options.workspace,
+          model, tools, skills, systemPrompt, authorization, streaming: true,
+          delegation: { approvalHandler },
+          completion: {
+            verify: async (_, text) => {
+              if (!text.trim()) return [];
+              const stop = await hooks.run('Stop', { last_assistant_message: text });
+              if (stop.blocked) {
+                stopFeedback = stop.reason || 'Continue working before stopping.';
+                return [];
+              }
+              return ['Stop hook accepted'];
             },
-            compaction: {
-              previous: activeSession.session.compaction,
-              usage: activeSession.session.usage,
-              persist: async (snapshot) => {
-                activeSession.session = await sessionStore.saveCompaction(activeSession.session.id, options.workspace, snapshot);
-              },
+            onIncomplete: async () => stopFeedback
+              ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
+              : undefined,
+          },
+          prepareContext: async (request, _signal, reservation) => compactContext([...request], {
+            boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
+            model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, scope: activeSession.session.id,
+            reservedMessages: reservation?.historicalData,
+            previous: activeSession.session.compaction,
+            usage: activeSession.session.usage,
+            persist: async snapshot => {
+              activeSession.session = await sessionStore.saveCompaction(activeSession.session.id, options.workspace, snapshot);
             },
-            onText: (text: string) => {
-              if (!streamedText) spinner.stop();
-              process.stdout.write(text);
-              streamedText += text;
-            },
-          });
-          messages.push(...result.responseMessages);
-          activeSession.session = await sessionStore.save(activeSession.session.id, options.workspace, messages);
-          if (result.usage) {
-            activeSession.session = await sessionStore.saveUsage(activeSession.session.id, options.workspace, result.usage);
-          }
-        } else {
-          const hooks = LifecycleHooks.load(options.workspace);
-          const handler = approvalHandler ? normalizeApprovalHandler(approvalHandler) : undefined;
-          const authorization = createCliToolAuthorization(
-            approvalPolicy,
-            handler ? async context => {
-              const decision = await handler({
-                toolName: context.toolName,
-                toolCallId: context.invocationId,
-                args: context.input as Record<string, unknown>,
-                sessionId: activeSession.session.id,
-                workspace: options.workspace,
-                policyVersion: approvalPolicy.getPolicyVersion(),
-                skillApprovalContext: context.skillApprovalContext,
-                skillActivationApproval: context.skillActivationApproval,
-            permissionSuggestions: context.permissionSuggestions,
-              });
-              if (decision.persistUpdates) await decision.persistUpdates();
-              if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'skill') return { kind: 'skill_activation_allow' as const };
-              return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
-            } : undefined,
-            tools,
-          );
-          let stopFeedback: string | undefined;
-          await runOceanCoreLocal({
-            sessionStore,
-            sessionId: activeSession.session.id,
-            prompt: trimmed,
-            workspace: options.workspace,
-            model, tools, skills, systemPrompt, authorization, streaming: true,
-            delegation: { approvalHandler },
-            completion: {
-              verify: async (_, text) => {
-                if (!text.trim()) return [];
-                const stop = await hooks.run('Stop', { last_assistant_message: text });
-                if (stop.blocked) {
-                  stopFeedback = stop.reason || 'Continue working before stopping.';
-                  return [];
-                }
-                return ['Stop hook accepted'];
-              },
-              onIncomplete: async () => stopFeedback
-                ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
-                : undefined,
-            },
-            prepareContext: async (request, _signal, reservation) => compactContext([...request], {
-              boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
-              model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, scope: activeSession.session.id,
-              reservedMessages: reservation?.historicalData,
-              previous: activeSession.session.compaction,
-              usage: activeSession.session.usage,
-              persist: async snapshot => {
-                activeSession.session = await sessionStore.saveCompaction(activeSession.session.id, options.workspace, snapshot);
-              },
-            }),
-            beforeToolUse: async (name, input, callId) => {
-              const verdict = await hooks.run('PreToolUse', {
-                tool_name: name, tool_input: input, tool_use_id: callId,
-              });
-              return verdict.blocked ? verdict.reason || 'PreToolUse hook blocked execution.' : undefined;
-            },
-            afterToolUse: async (name, input, callId, output) => {
-              const verdict = await hooks.run('PostToolUse', {
-                tool_name: name, tool_input: input, tool_use_id: callId, tool_response: output,
-              });
-              return verdict.blocked ? { result: output, hookFeedback: verdict.reason } : output;
-            },
-            onToolFailure: async (name, input, callId, error) => {
-              await hooks.run('ToolUseFailure', {
-                tool_name: name, tool_input: input, tool_use_id: callId, error: String(error),
-              });
-            },
-            onText: text => {
-              if (!streamedText) spinner.stop();
-              process.stdout.write(text);
-              streamedText += text;
-            },
-          });
-          activeSession.session = await sessionStore.load(activeSession.session.id, options.workspace) ?? activeSession.session;
-          messages.splice(0, messages.length, ...activeSession.session.messages);
-        }
+          }),
+          beforeToolUse: async (name, input, callId) => {
+            const verdict = await hooks.run('PreToolUse', {
+              tool_name: name, tool_input: input, tool_use_id: callId,
+            });
+            return verdict.blocked ? verdict.reason || 'PreToolUse hook blocked execution.' : undefined;
+          },
+          afterToolUse: async (name, input, callId, output) => {
+            const verdict = await hooks.run('PostToolUse', {
+              tool_name: name, tool_input: input, tool_use_id: callId, tool_response: output,
+            });
+            return verdict.blocked ? { result: output, hookFeedback: verdict.reason } : output;
+          },
+          onToolFailure: async (name, input, callId, error) => {
+            await hooks.run('ToolUseFailure', {
+              tool_name: name, tool_input: input, tool_use_id: callId, error: String(error),
+            });
+          },
+          onText: text => {
+            if (!streamedText) spinner.stop();
+            process.stdout.write(text);
+            streamedText += text;
+          },
+        });
+        activeSession.session = await sessionStore.load(activeSession.session.id, options.workspace) ?? activeSession.session;
+        messages.splice(0, messages.length, ...activeSession.session.messages);
         if (streamedText) process.stdout.write('\\n');
       } catch (err: any) {
         spinner.stop();

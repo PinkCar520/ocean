@@ -497,6 +497,43 @@ describe('RunService', () => {
     );
   });
 
+  it('preserves historic event ids and normalizes stored sequence in both projections', async () => {
+    const created = await service.create('user_1', {
+      space: { id: 'space_1', type: 'work' }, input: 'hi',
+    });
+    const runId = created.run.id;
+    const payload = { id: 'historic-payload-id', runId, sequence: 0,
+      type: 'approval.requested', occurredAt: '2026-09-15T03:00:00.000Z',
+      approval: { id: 'approval-history', runId, toolCallId: 'tc-history', status: 'pending' } };
+    await runEvent.create({ data: { id: 'historic-row-id', runId, sequence: 1,
+      type: payload.type, occurredAt: new Date(payload.occurredAt), payload } });
+    const expected = { ...payload, sequence: 1 };
+    expect(await service.listEvents(runId, 'user_1', 0)).toEqual([expected]);
+    expect((await service.get(runId, 'user_1')).events.at(-1)).toEqual(expected);
+  });
+
+  it.each(['envelope', 'approval', 'step', 'artifact'])('rejects cross-Run %s identity in snapshot and event replay', async (kind) => {
+    const created = await service.create('user_1', {
+      space: { id: 'space_1', type: 'work' }, input: 'hi',
+    });
+    const runId = created.run.id;
+    const other = await service.create('user_2', {
+      space: { id: 'space_1', type: 'work' }, input: 'other',
+    });
+    const base = { id: 'mismatched-event', runId, sequence: 1, occurredAt: '2026-09-15T03:00:00.000Z' };
+    const payload = kind === 'approval' ? { ...base, type: 'approval.requested',
+      approval: { id: 'foreign-approval', runId: other.run.id, toolCallId: 'tc', status: 'pending' } }
+      : kind === 'step' ? { ...base, type: 'run.step_started',
+        step: { id: 'foreign-step', runId: other.run.id, seq: 0, kind: 'tool_call', status: 'started', startedAt: base.occurredAt } }
+      : kind === 'artifact' ? { ...base, type: 'artifact.created',
+        artifact: { id: 'foreign-artifact', runId: other.run.id, kind: 'file', name: 'private.txt', contentType: 'text/plain', uri: 'fixture://private' } }
+      : { ...base, runId: other.run.id, type: 'run.output_delta', delta: 'foreign output' };
+    await runEvent.create({ data: { id: base.id, runId, sequence: 1,
+      type: payload.type, occurredAt: new Date(base.occurredAt), payload } });
+    await expect(service.listEvents(runId, 'user_1', 0)).rejects.toThrow('Run event identity mismatch');
+    await expect(service.get(runId, 'user_1')).rejects.toThrow('Run event identity mismatch');
+  });
+
   it('enqueues a tool call request for an owned run (Phase 4.4)', async () => {
     const created = await service.create('user_1', {
       space: { id: 'space_1', type: 'work' },

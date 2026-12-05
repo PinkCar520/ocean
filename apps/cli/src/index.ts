@@ -212,7 +212,7 @@ program
         for await (const chunk of process.stdin) query += chunk;
       }
       const resumeLocalTurn = !options.gateway && !options.forkSession && options.sessionPersistence !== false &&
-        process.env.OCEAN_AGENT_CORE !== 'legacy' && (options.resume || options.continue);
+        (options.resume || options.continue);
       if (!streamInput && !query?.trim() && !resumeLocalTurn) {
         program.error('error: provide a prompt as an argument or on stdin with --print');
       }

@@ -51,7 +51,7 @@
 | CV2-044 | 保留 Gateway 已带会话与分支约束的 pending-interaction 查询，在 ChatSession 的恢复 effect 补齐首次获取失败的重试与取消。 | 同一套 Web、Desktop 验收覆盖短时断网、重连、切换分支及卸载；核对仅当前分支显示并可完成审批或询问。 |
 | CV2-045 | 将 CLI、Gateway 的 chat-image-middleware.ts 收敛为一份现有的 transformParams，实现归共享 Provider 适配层。 | 保留各 Host 模型工厂。两厂使用同一语料验证请求字段及工具结果顺序后删除 Host 副本。 |
 | CV2-046 | RunRunner、ToolExecutor、RunService 共用事务内 RunEvent 写入，沿用现有 runEventSchema 和各调用方状态事务。 | 与 CV2-010 一并验收。现有历史事件兼容、并行写入及 SSE 重连均在隔离 PostgreSQL 验证。 |
-| CV2-047 | MCPClientManager 保留 Sampling 协议入口，撤出 SkillOrchestrator.textResponse 的独立工具循环。按实际产品需要复用受控模型调用或 Core 子 Run。 | 验收父 Run 身份、预算、取消与工具授权，测试接真实生产装配的隔离协议替身。 |
+| CV2-047 | A05 源码对照修订：Claude Code MCP Client 未声明 Sampling；现有 Gateway 反向调用缺失父 Run 身份、预算、取消和工具授权。撤出 Sampling capability、独立工具循环及其唯一调用入口；未建立受控父 Run 绑定前不宣称支持 Sampling。 | 真实 stdio 协议替身确认不协商 Sampling、请求拒绝、正常工具发现仍可用；未来若启用须另行验证父 Run 绑定、预算、取消与工具授权。 |
 | CV2-048 | 合并 skill-import.service.ts 与 skill-sync.service.ts 的图标、标签规则，锁定分类来源参数与默认值。 | 依赖 CV2-006 的解析契约。对同一份 SKILL.md 分别通过导入、启动同步，核对目录元数据。 |
 | CV2-049 | 保留 Gateway MCPClientPool 的用户隔离与凭据轮换，统一 MCPConfigLoader、ClientManager 和传输层的变量解析责任，stdio 使用限定环境。 | 依赖 CV2-018 的配置合并规则。隔离 Worker 测试连接初始化、用户凭据轮换和子进程环境边界。 |
 | CV2-050 | 保留 MCP 凭据接口、身份绑定与 OAuth 加密存储，提供 Gateway 和 Worker 的私有持久存储装配。 | 两服务下验证写入后即读、更新和撤销跨服务、容器重建及不同用户凭据隔离。 |

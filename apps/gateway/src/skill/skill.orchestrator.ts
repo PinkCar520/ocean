@@ -384,31 +384,6 @@ export class SkillOrchestrator {
     );
   }
 
-  async textResponse(
-    userId: string,
-    content: string,
-    source: 'im' | 'cli' = 'im',
-  ): Promise<string> {
-    try {
-      const ctx: SkillContext = { userId, source, userMessage: content };
-      const [systemPrompt, tools] = await Promise.all([
-        this.buildSystemPrompt(ctx),
-        this.buildTools(ctx),
-      ]);
-      const { text } = await generateText({
-        model: this.modelRegistry.getModel(),
-        providerOptions: this.modelRegistry.getProviderOptions(),
-        messages: [{ role: 'user', content }],
-        system: systemPrompt,
-        tools,
-        stopWhen: stepCountIs(10),
-      });
-      return text;
-    } catch (err: any) {
-      return `Error: ${err.message}`;
-    }
-  }
-
   /**
    * 为会话生成简短摘要标题
    */

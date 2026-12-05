@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 import { SessionStore } from '../utils/session-store.js';
+import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
+import { replayRuntime } from '@ocean/core';
 
 const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
 const tsx = createRequire(import.meta.url).resolve('tsx');
@@ -86,6 +88,16 @@ it('uses the delegated child on the default Core CLI path without privilege esca
     expect(session.filter(record => record.subagent)).toMatchObject([
       { subagent: { agent: 'review', status: 'succeeded', toolCallId: 'delegate-fixture' } },
     ]);
+
+    const childSession = session.find(record => record.subagent?.toolCallId === 'delegate-fixture')!;
+    expect(childSession.messages.map(message => message.role)).toEqual(['user', 'assistant']);
+    expect(childSession.messages.at(-1)?.content).toBe('child-proof');
+    const runtime = new FileRuntimeEventStore(join(root, '.ocean', 'runtime'));
+    const childRuns = await runtime.findSessionRuns(childSession.id);
+    expect(childRuns).toHaveLength(1);
+    expect(replayRuntime(childRuns[0], await runtime.read(childRuns[0]))).toMatchObject({
+      sessionId: childSession.id, state: 'completed', completionVerified: true,
+    });
 
     const omitted = await invoke('--tools', '');
     expect(JSON.parse(omitted.stdout)).toMatchObject({ status: 'succeeded', text: 'no-delegation' });

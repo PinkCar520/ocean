@@ -88,3 +88,22 @@ it('refreshes the Gateway catalog after an actual stdio tools/list_changed notif
     await manager.dispose();
   }
 });
+
+it('does not negotiate MCP sampling or expose an unbound model callback on a real stdio connection', async () => {
+  const get = jest.fn(() => { throw new Error('unexpected orchestrator lookup'); });
+  const manager = new MCPClientManager({ get: () => undefined } as any, { get } as any, {} as any);
+  try {
+    await manager.initialize({ mcpServers: [{
+      id: 'echo', name: 'Echo', enabled: true, command: process.execPath,
+      args: [resolve('../cli/src/mcp/fixtures/echo.mjs'), '--probe-sampling'],
+    }] });
+    expect(Object.keys(await manager.getAITools())).toEqual(['mcp__echo:echo']);
+    const result = await manager.callServerTool('echo', 'echo', { text: 'probe sampling' });
+    expect(result).toMatchObject({ content: [{ type: 'text', text: JSON.stringify({
+      samplingAdvertised: false, samplingRejected: true,
+    }) }] });
+    expect(get).not.toHaveBeenCalled();
+  } finally {
+    await manager.dispose();
+  }
+});

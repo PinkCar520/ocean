@@ -46,7 +46,10 @@ export function loadSubagents(workspace: string, home = homedir()): SubagentDefi
 export function createDelegationTool(definitions: SubagentDefinition[], parent: {
   model: any; tools: Record<string, any>; systemPrompt: string;
   signal?: AbortSignal; approvalHandler?: Parameters<typeof runChatLoop>[1]['approvalHandler'];
-  run: typeof runChatLoop;
+  // The caller supplies its authoritative query engine, like runAgent.ts.
+  run: (messages: ModelMessage[], options: Parameters<typeof runChatLoop>[1] & {
+    serializeSessionWrite?: <T>(write: () => Promise<T>) => Promise<T>;
+  }) => Promise<{ text: string }>;
   history?: ModelMessage[];
   persistence?: { store: SessionStore; sessionId: string; workspace: string };
   /** Future writers must supply a separate authorization boundary; currently no write tools are exposed. */
@@ -88,11 +91,17 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
         let heartbeat: ReturnType<typeof setInterval> | undefined;
         const persistence = parent.persistence;
         let persistChain: Promise<void> = Promise.resolve();
+        // Sidechain transcript commits and heartbeat metadata share a writer
+        // queue; otherwise a heartbeat can race the transcript's revision CAS.
+        const serializeSessionWrite = <T>(write: () => Promise<T>): Promise<T> => {
+          const next = persistChain.then(write);
+          persistChain = next.then(() => undefined, () => undefined);
+          return next;
+        };
         const persistTask = (): Promise<void> => {
           if (!persistence || !childId || !task) return Promise.resolve();
-          const next = persistChain.then(() => persistence.store.saveSubagent(childId!, persistence.workspace, task!));
-          persistChain = next.catch(() => undefined);
-          return next;
+          const snapshot = { ...task };
+          return serializeSessionWrite(() => persistence.store.saveSubagent(childId!, persistence.workspace, snapshot));
         };
         try {
           if (persistence) {
@@ -128,7 +137,7 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
             model: parent.model, tools,
             systemPrompt: `${parent.systemPrompt}\nYou are a read-only subagent. Complete only the delegated task.\n${definition.prompt}`,
             maxSteps: definition.maxSteps,
-            ...(persistence && childId ? { journal: { store: persistence.store, sessionId: childId, workspace: persistence.workspace } } : {}),
+            ...(persistence && childId ? { journal: { store: persistence.store, sessionId: childId, workspace: persistence.workspace }, serializeSessionWrite } : {}),
             approvalHandler: parent.approvalHandler,
             signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
             // No delegation context: nesting is disabled.
