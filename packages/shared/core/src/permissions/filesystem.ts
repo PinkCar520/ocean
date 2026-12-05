@@ -460,3 +460,72 @@ export function getFileReadIgnorePatterns(rules: readonly FilePatternRule[], tar
   }
   return result;
 }
+
+/** Host-owned internal resource binding. This is not a model-supplied path
+ * allowlist. A structured tool may access only its specific resource, never
+ * the surrounding session store, journal, settings or memory directory.
+ */
+export interface InternalPathResource {
+  kind: 'plan' | 'projectMemory' | 'scratchpad' | 'toolResult';
+  path: string;
+  scope: 'file' | 'directory';
+  readable: boolean;
+  editable: boolean;
+}
+
+type InternalPathDecision =
+  | { behavior: 'allow'; reason: string }
+  | { behavior: 'passthrough'; message: '' };
+
+function checkInternalPath(pathsToCheck: readonly string[], resources: readonly InternalPathResource[], access: 'readable' | 'editable'): InternalPathDecision {
+  // Require fresh Host-resolved evidence for both the lexical and resolved
+  // path; every form must belong to the same resource, not a union of roots.
+  if (pathsToCheck.length < 2 || pathsToCheck.some(candidate =>
+    !path.isAbsolute(candidate) || hasSuspiciousWindowsPathPattern(candidate))) {
+    return { behavior: 'passthrough', message: '' };
+  }
+  for (const resource of resources) {
+    if (!resource[access] || !path.isAbsolute(resource.path) || hasSuspiciousWindowsPathPattern(resource.path)) continue;
+    if (pathsToCheck.every(candidate => {
+      const local = path.relative(resource.path, candidate);
+      return local === '' || (resource.scope === 'directory' && local !== '..' &&
+        !local.startsWith('..' + sep) && !path.isAbsolute(local));
+    })) return { behavior: 'allow', reason: 'Host-bound internal ' + resource.kind + ' resource permits ' + access };
+  }
+  return { behavior: 'passthrough', message: '' };
+}
+
+export function checkEditableInternalPath(pathsToCheck: readonly string[], resources: readonly InternalPathResource[]): InternalPathDecision {
+  return checkInternalPath(pathsToCheck, resources, 'editable');
+}
+
+export function checkReadableInternalPath(pathsToCheck: readonly string[], resources: readonly InternalPathResource[]): InternalPathDecision {
+  return checkInternalPath(pathsToCheck, resources, 'readable');
+}
+
+/** Reference internal-resource exemption adapted to Ocean structured tools.
+ * Only the native Host may enable this branch; arbitrary file/shell/MCP tools
+ * cannot obtain internal authority by supplying a path or resource name.
+ */
+export function internalResourceToolGrant(toolName: string, input: unknown): 'projectMemory' | 'plan' | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const args = input as Record<string, unknown>;
+  const only = (...keys: string[]) => Object.keys(args).every(key => keys.includes(key));
+  if (toolName === 'project_memory') {
+    const validKey = typeof args.key === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(args.key);
+    if (args.action === 'list' && only('action')) return 'projectMemory';
+    if (args.action === 'forget' && validKey && only('action', 'key')) return 'projectMemory';
+    if (args.action === 'save' && validKey && typeof args.text === 'string' &&
+        args.text.trim().length > 0 && args.text.length <= 4096 && only('action', 'key', 'text')) return 'projectMemory';
+  }
+  if (toolName === 'task_plan') {
+    const validSubject = (value: unknown) => typeof value === 'string' && value.trim().length > 0 && value.length <= 500;
+    if ((args.action === 'list' || args.action === 'exit') && only('action')) return 'plan';
+    if (args.action === 'start' && Array.isArray(args.subjects) && args.subjects.length > 0 &&
+        args.subjects.length <= 100 && args.subjects.every(validSubject) && only('action', 'subjects')) return 'plan';
+    if (args.action === 'add' && validSubject(args.subject) && only('action', 'subject')) return 'plan';
+    if (args.action === 'update' && typeof args.id === 'string' && args.id.length > 0 && args.id.length <= 32 &&
+        ['todo', 'doing', 'done', 'failed'].includes(String(args.status)) && only('action', 'id', 'status')) return 'plan';
+  }
+  return undefined;
+}
