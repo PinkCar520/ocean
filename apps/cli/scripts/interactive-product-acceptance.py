@@ -61,6 +61,7 @@ def run():
             (skill_dir / 'SKILL.md').write_text('---\nname: acceptance-fixture\ndescription: Independent fixture skill\n---\nFixture guidance.\n')
             mcp_file = home / '.ocean/mcp.json'
             mcp_file.write_text(json.dumps({'mcpServers': {'fixture': {'command': 'node', 'args': [str(ROOT / 'apps/cli/src/mcp/fixtures/echo.mjs')], 'enabled': True}}}))
+            mcp_file.chmod(0o600)
         exchanges, requests, model_ids = [], [], []
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -111,6 +112,20 @@ def run():
                         delta, reason = {'role': 'assistant', 'content': 'STATE_PLAN_COMPLETE'}, 'stop'
                     else:
                         delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'plan-fixture', 'type': 'function', 'function': {'name': 'task_plan', 'arguments': json.dumps({'action': 'start', 'subjects': ['ACCEPTANCE_TASK_ALPHA', 'ACCEPTANCE_TASK_BETA']})}}]}, 'tool_calls'
+                elif any(marker in json.dumps(user) for marker in ('STATE_UPDATE_CASE', 'STATE_EXIT_PLAN_CASE', 'STATE_SKILL_CALL_CASE', 'STATE_MCP_CALL_CASE')):
+                    marker, tool_name, arguments, expected, reply = next(row for row in [
+                        ('STATE_UPDATE_CASE', 'task_plan', {'action': 'update', 'id': '1', 'status': 'done'}, 'done', 'STATE_UPDATE_COMPLETE'),
+                        ('STATE_EXIT_PLAN_CASE', 'task_plan', {'action': 'exit'}, 'Plan mode ended', 'STATE_EXIT_PLAN_COMPLETE'),
+                        ('STATE_SKILL_CALL_CASE', 'activate_skill', {'skill_name': 'acceptance-fixture'}, 'Fixture guidance.', 'STATE_SKILL_CALL_COMPLETE'),
+                        ('STATE_MCP_CALL_CASE', 'mcp__fixture__echo', {'text': 'ACCEPTANCE_ECHO_UNIQUE_73'}, 'ACCEPTANCE_ECHO_UNIQUE_73', 'STATE_MCP_CALL_COMPLETE'),
+                    ] if row[0] in json.dumps(user))
+                    assert body['model'] == 'pty-alternate', 'selected model changed unexpectedly'
+                    if tool_result:
+                        assert expected in json.dumps(messages[user_index + 1:]), 'expected real tool output missing: ' + marker
+                        delta, reason = {'role': 'assistant', 'content': reply}, 'stop'
+                    else:
+                        assert any(tool.get('function', {}).get('name') == tool_name for tool in body.get('tools', [])), 'tool not exposed: ' + tool_name
+                        delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': marker.lower(), 'type': 'function', 'function': {'name': tool_name, 'arguments': json.dumps(arguments)}}]}, 'tool_calls'
                 elif 'SLASH_SESSION_CASE' in json.dumps(user):
                     delta, reason = {'role': 'assistant', 'content': 'SLASH_SESSION_REPLY'}, 'stop'
                 elif tool_result:
@@ -263,6 +278,26 @@ def run():
                 assert all(task['status'] == 'todo' for task in plan['tasks'])
                 query('/tasks')
                 wait(lambda s: 'Plan mode: plan' in s and 'ACCEPTANCE_TASK_ALPHA' in s and 'ACCEPTANCE_TASK_BETA' in s and 'Type your query' in s, 'persisted task list displayed')
+                def real_turn(prompt, reply):
+                    before = len(requests)
+                    query(prompt)
+                    outcome = wait(lambda s: 'approval' if 'Approval required' in s else 'done' if reply in s and 'Type your query' in s else None, prompt)
+                    if outcome == 'approval':
+                        raw_ready()
+                        send(b'1')
+                        wait(lambda s: reply in s and 'Type your query' in s, prompt + ' settled')
+                    assert len(requests) == before + 2, 'expected tool invocation and completion: ' + prompt
+                def read_plan():
+                    sessions = [json.loads(file.read_text()) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
+                    return next(session['plan'] for session in sessions if 'STATE_PLAN_CASE' in json.dumps(session.get('messages', [])))
+                real_turn('STATE_UPDATE_CASE', 'STATE_UPDATE_COMPLETE')
+                assert [task['status'] for task in read_plan()['tasks']] == ['done', 'todo']
+                query('/tasks')
+                wait(lambda s: re.search(r'✓\s+1\.\s+ACCEPTANCE_TASK_ALPHA', s) and 'Type your query' in s, 'updated task displayed')
+                real_turn('STATE_EXIT_PLAN_CASE', 'STATE_EXIT_PLAN_COMPLETE')
+                assert read_plan()['mode'] == 'auto' and read_plan()['tasks'] == []
+                query('/tasks')
+                wait(lambda s: 'No task plan in this session.' in s and 'Type your query' in s, 'cleared plan displayed')
                 query('/skills')
                 wait(lambda s: re.search(r'✓\s+acceptance-fixture', s) and 'Esc to close' in s, 'real skill discovered and enabled')
                 send(b'\r')
@@ -273,6 +308,7 @@ def run():
                 wait(lambda s: re.search(r'✓\s+acceptance-fixture', s), 'skill enabled again')
                 assert json.loads(availability[0].read_text()) == []
                 close_panel('populated skills panel closed')
+                real_turn('STATE_SKILL_CALL_CASE', 'STATE_SKILL_CALL_COMPLETE')
                 query('/mcp')
                 wait(lambda s: 'Manage MCP servers' in s and 'fixture' in s and '1 tools' in s, 'real connected MCP server')
                 send(b'\r')
@@ -294,7 +330,8 @@ def run():
                 send(b'\x1b')
                 wait(lambda s: 'Manage MCP servers' in s and '1 tools' in s, 'MCP list restored')
                 close_panel('populated MCP panel closed')
-                assert len(requests) == 2, 'local state commands dispatched extra model requests'
+                real_turn('STATE_MCP_CALL_CASE', 'STATE_MCP_CALL_COMPLETE')
+                assert len(requests) == 10 and model_ids == ['pty-alternate'] * 10, 'local state commands dispatched extra model requests or selected model drifted'
                 query('/exit')
                 wait(lambda s: 'Resume this session with:' in s, 'state suite session exit')
                 deadline = time.monotonic() + 10
@@ -306,7 +343,7 @@ def run():
                         assert os.waitstatus_to_exitcode(status) == 0
                         break
                 assert reaped, 'state suite did not exit'
-                print('PASS compiled CLI model routing, persisted plan, skill availability and MCP connection state', flush=True)
+                print('PASS compiled CLI model routing, task plan lifecycle, skill activation and real MCP tool call', flush=True)
                 return
 
             if SLASH_ONLY:
