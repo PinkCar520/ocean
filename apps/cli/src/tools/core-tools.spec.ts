@@ -107,6 +107,50 @@ describe('CLI file_read tool', () => {
     } finally { policy.clearSessionUpdates(); }
   });
 
+  it('applies Edit-implies-Read without expanding the authorized working directory', async () => {
+    const workspace = await realpath(await createWorkspace());
+    const outside = path.join(path.dirname(workspace), 'outside');
+    await mkdir(outside);
+    const target = path.join(outside, 'notes.txt');
+    const sibling = path.join(outside, 'other.txt');
+    await writeFile(target, 'original');
+    await writeFile(sibling, 'unrelated');
+    const sessionId = 'explicit-edit-target';
+    const policy = new PermissionPolicy(workspace, undefined, { sessionId });
+    const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId });
+    const other = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'other-edit-target' });
+    const suggested = createReadRuleSuggestion(outside);
+    if (suggested?.type !== 'addRules') throw new Error('Expected rooted suggestion');
+    const ruleContent = suggested.rules[0].ruleContent.replace(/\/\*\*$/, '/notes.txt');
+    const rule = { toolName: 'Edit', ruleContent };
+    const update = (behavior: 'allow' | 'deny' | 'ask', rules: readonly {toolName: string; ruleContent: string}[]) =>
+      ({ type: 'replaceRules', behavior, rules, destination: 'session' });
+    try {
+      policy.applySessionUpdates([update('allow', [rule])]);
+      expect(policy.getAdditionalWorkingDirectories().size).toBe(0);
+      expect(await tools.file_read.additionalPermission?.({ path: target })).toBeUndefined();
+      await expect(tools.file_read.execute({ path: target }, {})).resolves.toMatchObject({ data: { content: 'original' } });
+      expect(await tools.file_write.additionalPermission?.({ path: target, content: 'modified' })).toBeUndefined();
+      await expect(tools.file_edit.execute({ path: target, old_string: 'original', new_string: 'modified' }, {})).resolves.toMatchObject({ data: { checkpointId: expect.any(String) } });
+      expect(await readFile(target, 'utf8')).toBe('modified');
+      await expect(tools.file_read.execute({ path: sibling }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      await expect(other.file_read.execute({ path: target }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      await expect(tools.file_write.execute({ path: sibling, content: 'no' }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      expect(await readFile(sibling, 'utf8')).toBe('unrelated');
+      policy.applySessionUpdates([update('deny', [{ toolName: 'Read', ruleContent }])]);
+      expect(await tools.file_read.additionalPermission?.({ path: target })).toBe('deny');
+      await expect(tools.file_read.execute({ path: target }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      await expect(tools.file_edit.execute({ path: target, old_string: 'modified', new_string: 'no' }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      policy.applySessionUpdates([update('deny', []), update('ask', [{ toolName: 'Read', ruleContent }])]);
+      expect(await tools.file_read.additionalPermission?.({ path: target })).toBe('ask');
+      await expect(tools.file_read.execute({ path: target }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      policy.clearSessionUpdates();
+      expect(await tools.file_write.additionalPermission?.({ path: target, content: 'revoked' })).toBe('ask');
+      await expect(tools.file_write.execute({ path: target, content: 'revoked' }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      expect(await readFile(target, 'utf8')).toBe('modified');
+    } finally { policy.clearSessionUpdates(); }
+  });
+
   it('shares explicit additional roots with file tools but not another session or workspace', async () => {
     const workspace = await realpath(await createWorkspace());
     const external = path.join(path.dirname(workspace), 'external');
