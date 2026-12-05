@@ -169,7 +169,7 @@ export async function toAgentToolSet(
   // the outer gate; search candidates must still pass live Read policy.
   const checkToolPathPermission = (name: string, input: any, cwd: string) =>
     searchTools.has(name)
-      ? checkFilePermission('file_read', { path: input?.path ?? '.' }, cwd, false)
+      ? checkFilePermission('file_read', { path: input?.path === undefined || input.path === '.' ? cwd : input.path }, cwd, false)
       : checkFilePermission(name, input, cwd);
   const planRestriction = async (input: any) => {
     if (!planStorage?.permissionPath) return undefined;

@@ -270,9 +270,13 @@ describe('CLI file_read tool', () => {
     }
     const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'read-policy-test' });
     const listed = await tools.glob.execute({ pattern: '**/*.txt' }, {});
-    expect(listed.data.files).toEqual(['public.txt']);
+    expect(listed).toMatchObject({ data: { files: ['public.txt'] } });
+    await expect(tools.glob.execute({ pattern: '**/*.txt', path: '.' }, {}))
+      .resolves.toMatchObject({ data: { files: ['public.txt'] } });
     const searched = await tools.grep.execute({ pattern: 'needle', glob: '**/*.txt' }, {});
-    expect(searched.data.matches).toEqual(['public.txt:1:needle public']);
+    expect(searched).toMatchObject({ data: { matches: ['public.txt:1:needle public'] } });
+    await expect(tools.grep.execute({ pattern: 'needle', path: '.', glob: '**/*.txt' }, {}))
+      .resolves.toMatchObject({ data: { matches: ['public.txt:1:needle public'] } });
     await expect(tools.grep.execute({ pattern: 'needle', path: 'private' }, {}))
       .resolves.toMatchObject({ error: 'Search path denied by active read policy.' });
   });
