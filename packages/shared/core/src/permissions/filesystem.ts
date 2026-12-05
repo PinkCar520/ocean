@@ -544,7 +544,35 @@ export type FilesystemToolPermissionResult = {
   behavior: 'allow' | 'ask' | 'deny';
   reason: string;
   requiresResolvedApproval?: boolean;
+  suggestions?: readonly FilesystemPermissionSuggestion[];
 };
+
+/** Session-only advisory update. Ocean does not auto-expand working roots
+ * or persist broader grants as a side effect of approving a single file.
+ */
+export type FilesystemPermissionSuggestion = {
+  type: 'setMode';
+  mode: 'acceptEdits';
+  destination: 'session';
+};
+
+export function generateSuggestions(
+  context: FilesystemToolPermissionContext,
+  operation: 'read' | 'write' | 'create',
+): FilesystemPermissionSuggestion[] {
+  if (operation === 'read' || context.mode !== 'default' ||
+      context.pathsToCheck.length < 2 ||
+      !pathInAllowedWorkingPath(context.pathsToCheck, [...allWorkingDirectories(context)])) return [];
+  const [original, ...resolved] = context.pathsToCheck;
+  if (resolved.some(candidate => candidate !== original) ||
+      !checkPathSafetyForAutoEdit(original, resolved, context).safe) return [];
+  const decisions = context.pathsToCheck.map(context.evaluate);
+  if (decisions.some(result => result.managedRulesOnly || result.action === 'deny' ||
+      (result.action === 'ask' && result.source !== 'default'))) return [];
+  return decisions.some(result => result.action === 'ask')
+    ? [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }]
+    : [];
+}
 
 function checkFilesystemToolPermission(context: FilesystemToolPermissionContext, operation: 'read' | 'write'): FilesystemToolPermissionResult {
   const { pathsToCheck, evaluate, mode } = context;
@@ -574,7 +602,7 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
     };
   }
   const ask = decisions.find(result => result.action === 'ask');
-  if (ask) return { behavior: 'ask', reason: ask.reason, requiresResolvedApproval: request !== resolved[0] };
+  if (ask) return { behavior: 'ask', reason: ask.reason, requiresResolvedApproval: request !== resolved[0], suggestions: generateSuggestions(context, operation) };
   return { behavior: 'allow', reason: 'All checked filesystem paths are allowed.' };
 }
 
