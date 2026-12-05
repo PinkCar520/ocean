@@ -105,3 +105,160 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     await rm(root, { recursive: true, force: true });
   }
 }, 80000);
+
+
+// An independent outcome oracle: a scripted provider selects actions but may
+// not declare success unless the real project and every preceding tool receipt
+// meet the contract. The second process must continue the same saved session.
+it.skipIf(process.platform === 'win32')('repairs a cross-layer project across two CLI processes, including failed verification and resumed delivery', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'ocean-project-e2e-')));
+  const home = join(root, 'home'), workspace = join(root, 'project');
+  const original = {
+    'AGENTS.md': 'ENGINEERING_POLICY_FIXTURE: preserve all tests and change only the affected application source.\n',
+    'backend/price.cjs': 'exports.total = (price, count) => price + count;\n',
+    'frontend/cart.cjs': "const { total } = require('../backend/price.cjs');\nexports.label = (price, count) => '$' + total(price, count + 1);\n",
+    'tests/cart.test.cjs': "const { test } = require('node:test');\nconst assert = require('node:assert/strict');\nconst { total } = require('../backend/price.cjs');\nconst { label } = require('../frontend/cart.cjs');\ntest('backend calculates extended price', () => assert.equal(total(8, 3), 24));\ntest('frontend displays exact quantity', () => assert.equal(label(8, 3), '$24'));\n",
+  };
+  const fixedBackend = original['backend/price.cjs'].replace('price + count', 'price * count');
+  const fixedFrontend = original['frontend/cart.cjs'].replace('count + 1', 'count');
+  const firstPrompt = 'Inspect the cart project, plan the repair, fix the backend and run the existing tests.';
+  const secondPrompt = 'Continue the saved repair: address the remaining frontend failure, verify tests and review the diff.';
+  type Request = { messages: Array<{ role: string; content: unknown; tool_call_id?: string }>; tools?: Array<{ function?: { name?: string } }>; model: string; stream?: boolean };
+  type Step = { name: string; args: Record<string, unknown>; receipt: RegExp };
+  const first: Step[] = [
+    { name: 'file_read', args: { path: 'AGENTS.md' }, receipt: /ENGINEERING_POLICY_FIXTURE/ },
+    { name: 'glob', args: { pattern: '**/*.cjs', path: '.' }, receipt: /backend\/price\.cjs/ },
+    { name: 'grep', args: { pattern: 'price \\+ count', path: 'backend' }, receipt: /price \+ count/ },
+    { name: 'task_plan', args: { action: 'start', subjects: ['Repair price calculation', 'Verify cart integration'] }, receipt: /Repair price calculation/ },
+    { name: 'file_read', args: { path: 'backend/price.cjs' }, receipt: /price \+ count/ },
+    { name: 'task_plan', args: { action: 'update', id: '1', status: 'done' }, receipt: /done/ },
+    { name: 'task_plan', args: { action: 'exit' }, receipt: /Plan mode ended/ },
+    { name: 'file_edit', args: { path: 'backend/price.cjs', old_string: 'price + count', new_string: 'price * count' }, receipt: /price \* count|checkpointId/ },
+    { name: 'bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /Command exited with code 1/ },
+  ];
+  const second: Step[] = [
+    { name: 'file_read', args: { path: 'frontend/cart.cjs' }, receipt: /count \+ 1/ },
+    { name: 'file_edit', args: { path: 'frontend/cart.cjs', old_string: 'count + 1', new_string: 'count' }, receipt: /checkpointId|total/ },
+    { name: 'bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /pass 2|ok 2/ },
+    { name: 'local_git', args: { action: 'diff', paths: ['backend/price.cjs', 'frontend/cart.cjs'] }, receipt: /price\.cjs|cart\.cjs/ },
+  ];
+  const requests: Request[] = [];
+  const providerErrors: string[] = [];
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
+        res.writeHead(404).end(); return;
+      }
+      let raw = '';
+      for await (const part of req) raw += part;
+      const body: Request = JSON.parse(raw);
+      requests.push(body);
+      const lastUser = body.messages.findLastIndex(message => message.role === 'user');
+      const user = body.messages[lastUser]?.content;
+      const resumed = user === secondPrompt;
+      expect(user).toBe(resumed ? secondPrompt : firstPrompt);
+      expect(body.model).toBe('project-fixture');
+      const steps = resumed ? second : first;
+      const phase = resumed ? 'resume' : 'initial';
+      const receipts = body.messages.slice(lastUser + 1).filter(message => message.role === 'tool');
+      expect(receipts.length).toBeLessThanOrEqual(steps.length);
+      for (let i = 0; i < receipts.length; i++) {
+        expect(receipts[i].tool_call_id).toBe(phase + '-' + i);
+        expect(JSON.stringify(receipts[i].content)).toMatch(steps[i].receipt);
+      }
+      if (resumed) {
+        expect(body.messages.some(message => message.role === 'user' && message.content === firstPrompt)).toBe(true);
+        expect(body.messages.some(message => message.role === 'assistant' && JSON.stringify(message.content).includes('PROJECT_PARTIAL'))).toBe(true);
+        expect(body.messages.some(message => message.role === 'tool' && JSON.stringify(message.content).includes('Command exited with code 1'))).toBe(true);
+      }
+      const step = steps[receipts.length];
+      if (step) expect(body.tools?.map(tool => tool.function?.name)).toContain(step.name);
+      const call = step && { id: phase + '-' + receipts.length, type: 'function', function: { name: step.name, arguments: JSON.stringify(step.args) } };
+      const text = resumed ? 'PROJECT_DELIVERED' : 'PROJECT_PARTIAL';
+      const meta = { id: 'project-' + requests.length, created: 1, model: body.model };
+      const finish = call ? 'tool_calls' : 'stop';
+      if (!body.stream) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ...meta, object: 'chat.completion', choices: [{ index: 0, message: {
+          role: 'assistant', content: call ? null : text, ...(call && { tool_calls: [call] }),
+        }, finish_reason: finish }], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } }));
+        return;
+      }
+      const event = (delta: object, finish_reason: string | null = null) => 'data: ' + JSON.stringify({
+        ...meta, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }],
+      }) + '\n\n';
+      const frames = call
+        ? [event({ role: 'assistant', tool_calls: [{ index: 0, ...call, function: { name: call.function.name, arguments: call.function.arguments.slice(0, 5) } }] }),
+          event({ tool_calls: [{ index: 0, function: { arguments: call.function.arguments.slice(5) } }] })]
+        : [event({ role: 'assistant', content: text.slice(0, 8) }), event({ content: text.slice(8) })];
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(frames.join('') + event({}, finish) + 'data: [DONE]\n\n');
+    } catch (error) {
+      providerErrors.push(String(error));
+      if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'Project acceptance fixture rejected request' } }));
+    }
+  });
+  try {
+    await mkdir(home);
+    for (const dir of ['backend', 'frontend', 'tests']) await mkdir(join(workspace, dir), { recursive: true });
+    for (const [file, content] of Object.entries(original)) await writeFile(join(workspace, file), content);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: workspace, encoding: 'utf8' });
+    git('init', '-q');
+    git('add', ...Object.keys(original));
+    const verify = () => execFileSync(process.execPath, ['--test', 'tests/cart.test.cjs'], { cwd: workspace, encoding: 'utf8', stdio: 'pipe' });
+    expect(verify).toThrow();
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw Error('Expected loopback provider');
+    // Do not inherit real provider credentials from a developer machine.
+    const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
+      OCEAN_API_KEY: 'project-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
+      DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture', LOCAL_MODEL: 'project-fixture',
+      LOCAL_BASE_URL: 'http://127.0.0.1:' + addr.port + '/v1' };
+    const run = async (...args: string[]) => {
+      const child = promisify(execFile)(process.execPath, [
+        ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
+        '--user', 'project-fixture', '--model', 'project-fixture',
+        '--tools', 'file_read,glob,grep,task_plan,file_edit,bash,local_git', '--setting-sources', '',
+        '--allow-tool', 'file_edit', '--allow-tool', 'bash', '--allow-tool', 'task_plan',
+        '--max-turns', '16', ...args,
+      ], { cwd: workspace, env, timeout: 35000, encoding: 'utf8' });
+      child.child.stdin?.end();
+      try { return JSON.parse((await child).stdout); }
+      catch (error) { throw new Error('Project scenario failed: ' + providerErrors.join('; ') + '\n' + String(error)); }
+    };
+    const partial = await run(firstPrompt);
+    expect(providerErrors).toEqual([]);
+    expect(partial).toMatchObject({ status: 'succeeded', text: 'PROJECT_PARTIAL', sessionId: expect.any(String) });
+    expect(requests).toHaveLength(first.length + 1);
+    expect(await readFile(join(workspace, 'backend/price.cjs'), 'utf8')).toBe(fixedBackend);
+    expect(await readFile(join(workspace, 'frontend/cart.cjs'), 'utf8')).toBe(original['frontend/cart.cjs']);
+    expect(verify).toThrow();
+    const store = new SessionStore(join(home, '.ocean', 'sessions'));
+    const saved = await store.loadPersisted(partial.sessionId, workspace);
+    expect(saved.plan).toMatchObject({ mode: 'auto', tasks: [] });
+    expect(saved.messages.filter(message => message.role === 'tool')).toHaveLength(first.length);
+    const delivered = await run('--resume', partial.sessionId, secondPrompt);
+    expect(providerErrors).toEqual([]);
+    expect(delivered).toMatchObject({ status: 'succeeded', text: 'PROJECT_DELIVERED', sessionId: partial.sessionId });
+    expect(requests).toHaveLength(first.length + second.length + 2);
+    expect(await readFile(join(workspace, 'backend/price.cjs'), 'utf8')).toBe(fixedBackend);
+    expect(await readFile(join(workspace, 'frontend/cart.cjs'), 'utf8')).toBe(fixedFrontend);
+    for (const file of ['AGENTS.md', 'tests/cart.test.cjs'] as const)
+      expect(await readFile(join(workspace, file), 'utf8')).toBe(original[file]);
+    expect(git('diff', '--name-only').trim().split('\n').sort()).toEqual(['backend/price.cjs', 'frontend/cart.cjs']);
+    expect(verify()).toMatch(/pass 2/);
+    const restored = await store.loadPersisted(partial.sessionId, workspace);
+    expect(restored.messages.filter(message => message.role === 'tool')).toHaveLength(first.length + second.length);
+    expect(restored.messages.slice(0, saved.messages.length)).toEqual(saved.messages);
+    expect(JSON.stringify(restored.messages.at(-1))).toContain('PROJECT_DELIVERED');
+  } finally {
+    if (server.listening) {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+    await rm(root, { recursive: true, force: true });
+  }
+}, 100000);
