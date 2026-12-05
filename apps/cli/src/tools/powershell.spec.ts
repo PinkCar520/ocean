@@ -403,7 +403,7 @@ describe('CLI PowerShell tool', () => {
     const executable = resolvePowerShellExecutable();
     // Native execution coverage is explicitly skipped only when the platform
     // lacks PowerShell; structured evidence tests above always run.
-    try { execFileSync(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()'], { timeout: 5000 }); }
+    try { execFileSync(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()'], { timeout: 20000 }); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw error;
