@@ -1208,6 +1208,51 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(1);
  }, 15000);
 
+ it('recovers an orphan after startup through the real PostgreSQL worker and projects one event identity', async () => {
+  const previousStale = process.env.WORKER_STALE_MS;
+  const previousPoll = process.env.WORKER_POLL_MS;
+  process.env.WORKER_STALE_MS = '1000';
+  process.env.WORKER_POLL_MS = '50';
+  const runner = { execute: jest.fn() };
+  // Disable dispatch only in this fixture so we can inspect the committed
+  // recovery transaction without racing the subsequent model delivery.
+  const recoveryWorker = new WorkerService(runner as never, {} as never,
+   { claimRunRequests: jest.fn().mockResolvedValue([]) } as never, db);
+  let runId: string | undefined;
+  try {
+   await recoveryWorker.onModuleInit();
+   const row = await db.agentRun.create({ data: { userId, spaceId, spaceType: 'work',
+    input: 'orphan after startup', status: 'running', executionToken: 'lost-owner',
+    executionJobId: 'missing-delivery', executionAttempt: 1 } });
+   runId = row.id;
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId } })).toBe(0);
+   await waitFor(runId, 'queued');
+   const events = await db.runEvent.findMany({ where: { runId } });
+   expect(events).toHaveLength(1);
+   const [event] = events;
+   expect(event.payload).toMatchObject({ id: event.id, runId, sequence: event.sequence,
+    type: 'run.status_changed', status: 'queued', occurredAt: event.occurredAt.toISOString() });
+   expect(await runService.listEvents(runId, userId)).toEqual([event.payload]);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested', status: 'pending' } })).toBe(1);
+   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ executionToken: null });
+   // A repeat scan must not create another delivery or recovery event.
+   await recoveryWorker['recoverStaleRuns']();
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId } })).toBe(1);
+   expect(await db.runEvent.count({ where: { runId } })).toBe(1);
+   expect(runner.execute).not.toHaveBeenCalled();
+  } finally {
+   recoveryWorker.stop();
+   if (previousStale === undefined) delete process.env.WORKER_STALE_MS;
+   else process.env.WORKER_STALE_MS = previousStale;
+   if (previousPoll === undefined) delete process.env.WORKER_POLL_MS;
+   else process.env.WORKER_POLL_MS = previousPoll;
+   if (runId) {
+    await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
+    await db.agentRun.delete({ where: { id: runId } });
+   }
+  }
+ }, 15000);
+
  it('keeps a stale-looking active Run until its actual Worker lease expires', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'Recovery lease fixture', metadata: { toolNames: [] } }).expect(201);
@@ -1235,6 +1280,9 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'failed', executionToken: null });
    expect(await db.runStep.findUniqueOrThrow({ where: { id: started.id } })).toMatchObject({ status: 'unknown' });
    expect(await db.runEvent.count({ where: { runId } })).toBe(priorEvents + 1);
+   const failure = await db.runEvent.findFirstOrThrow({ where: { runId, type: 'run.failed' }, orderBy: { sequence: 'desc' } });
+   expect(failure.payload).toMatchObject({ id: failure.id, runId, sequence: failure.sequence, occurredAt: failure.occurredAt.toISOString() });
+   expect((await runService.listEvents(runId, userId)).at(-1)).toEqual(failure.payload);
    expect(providerContract.requests.slice(before)).toHaveLength(0);
   } finally {
    await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });

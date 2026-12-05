@@ -9,10 +9,10 @@ import {
   OnModuleInit,
   Optional,
 } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { hostname } from 'os';
-import { runRequestedMessageSchema } from '@ocean/contracts';
+import { runEventSchema, runRequestedMessageSchema, type RunEvent } from '@ocean/contracts';
 
 import { OutboxService } from '../run/outbox.service';
 import { RunRunner, type RunExecutionResult } from './run-runner';
@@ -256,20 +256,8 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
           where: { id: run.id },
           data: { status: 'failed', executionToken: null, executionJobId: null, executionAttempt: null },
         });
-        const lastEvent = await tx.runEvent.findFirst({
-          where: { runId: run.id }, orderBy: { sequence: 'desc' },
-        });
-        const sequence = lastEvent ? lastEvent.sequence + 1 : 0;
-        await tx.runEvent.create({
-          data: {
-            id: randomUUID(), runId: run.id, sequence,
-            type: 'run.failed', occurredAt: new Date(),
-            payload: {
-              id: randomUUID(), runId: run.id, sequence,
-              occurredAt: new Date().toISOString(), type: 'run.failed',
-              code: 'tool_execution_failed', message,
-            },
-          },
+        await this.appendRecoveryEvent(tx, run.id, {
+          type: 'run.failed', code: 'tool_execution_failed', message,
         });
         return;
       }
@@ -302,28 +290,29 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
         data: { status: 'queued', executionToken: null, executionJobId: null, executionAttempt: null },
       });
 
-      const lastEvent = await tx.runEvent.findFirst({
-        where: { runId: run.id },
-        orderBy: { sequence: 'desc' },
-      });
-      await tx.runEvent.create({
-        data: {
-          id: randomUUID(),
-          runId: run.id,
-          sequence: lastEvent ? lastEvent.sequence + 1 : 0,
-          type: 'run.status_changed',
-          payload: {
-            id: randomUUID(),
-            runId: run.id,
-            sequence: lastEvent ? lastEvent.sequence + 1 : 0,
-            occurredAt: new Date().toISOString(),
-            type: 'run.status_changed',
-            status: 'queued',
-          },
-          occurredAt: new Date(),
-        },
-      });
+      await this.appendRecoveryEvent(tx, run.id, { type: 'run.status_changed', status: 'queued' });
     });
+  }
+
+  /** Called under the Run row lock. Persist the same validated identity on
+   * both the storage row and the public event stream. */
+  private async appendRecoveryEvent(
+    tx: Prisma.TransactionClient,
+    runId: string,
+    detail: Pick<Extract<RunEvent, { type: 'run.failed' }>, 'type' | 'code' | 'message'> |
+      Pick<Extract<RunEvent, { type: 'run.status_changed' }>, 'type' | 'status'>,
+  ): Promise<void> {
+    const last = await tx.runEvent.findFirst({
+      where: { runId }, orderBy: { sequence: 'desc' },
+    });
+    const event = runEventSchema.parse({
+      ...detail, id: randomUUID(), runId, sequence: last ? last.sequence + 1 : 0,
+      occurredAt: new Date().toISOString(),
+    });
+    await tx.runEvent.create({ data: {
+      id: event.id, runId: event.runId, sequence: event.sequence,
+      type: event.type, occurredAt: new Date(event.occurredAt), payload: event,
+    } });
   }
 
   private retryDelayMs(): number {
