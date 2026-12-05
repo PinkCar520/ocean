@@ -78,6 +78,7 @@ export class PermissionPolicy {
     return evaluatePermissionDecision(toolName, policy.settings, policy.rules, args, mcpServer, {
       sessionGrant,
       policyVersion: policy.policyVersion,
+      internalResources: true,
     });
   }
 
