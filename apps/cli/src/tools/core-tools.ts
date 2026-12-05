@@ -41,7 +41,7 @@ export function createBashTool() {
       cwd: z.string().optional().describe('Working directory (defaults to context cwd)'),
     }),
     async execute(input: { command: string; cwd?: string; timeout_ms?: number }, ctx: ToolContext): Promise<ToolResult> {
-      const security = new SecurityEngine(ctx.cwd);
+      const security = new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots);
       let workDir: string;
       try {
         workDir = await security.resolveWorkspacePath(input.cwd || '.');
@@ -52,6 +52,8 @@ export function createBashTool() {
       if (!verdict.allowed) return { data: null, error: verdict.reason ?? 'Command blocked by security policy' };
 
       try {
+        ctx.verifyCheckpointPolicy?.();
+        if (await new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots).resolveWorkspacePath(input.cwd || '.') !== workDir) throw new Error('Shell working directory changed.');
         const { stdout, stderr } = await execAsync(input.command, {
           cwd: workDir,
           timeout: input.timeout_ms ?? 120000, // 2 min timeout
