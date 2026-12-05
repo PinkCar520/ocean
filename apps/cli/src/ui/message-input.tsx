@@ -4,7 +4,7 @@ import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { Box, Text, useCursor, useStdout } from 'ink';
 import wrapAnsiNpm from 'wrap-ansi';
 import chalk from 'chalk';
-import { useOceanInput } from '../hooks/useOceanInput.js';
+import { useOceanInput, type OceanInputHandler } from '../hooks/useOceanInput.js';
 import { resolveCommandEnter } from './command-enter.js';
 import { stringWidth } from './markdown/format.js';
 
@@ -21,6 +21,7 @@ interface MessageInputProps {
   rowsBelowInput?: number;
   /** When false, the input ignores keystrokes (e.g. while an approval prompt is active). */
   isActive?: boolean;
+  inputRouter?: React.MutableRefObject<OceanInputHandler | null>;
   listReferenceFiles?: () => Promise<string[]>;
   skillCommands?: readonly { name: string; desc: string }[];
 }
@@ -37,6 +38,7 @@ export function MessageInput({
   frameHeight = 0,
   rowsBelowInput = 0,
   isActive = true,
+  inputRouter,
   listReferenceFiles,
   skillCommands = [],
 }: MessageInputProps) {
@@ -104,6 +106,7 @@ export function MessageInput({
   // 1. Core State & Logic using our Hook
   const { value, cursorOffset, setValue, setCursorOffset } = useOceanInput({
     isActive,
+    inputRouter,
     onChange: resetSelection,
     onEnter: (val) => {
       if (!isWaiting) return true;

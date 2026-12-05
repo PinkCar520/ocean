@@ -3,7 +3,7 @@ import { cliColors } from './design/tokens.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
 import { LifecycleHooks } from '../utils/lifecycle-hooks.js';
 import { ensureWorkspaceTrust, confirmWorkspaceTrust } from '../utils/permissions/workspaceTrust.js';
-import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useCallback, useEffect, useRef, useMemo, useLayoutEffect } from 'react';
 import { render, Box, Text, useInput, useApp, useStdin, measureElement, type DOMElement } from 'ink';
 import TextInput from 'ink-text-input';
 import type { ModelMessage } from 'ai';
@@ -26,6 +26,7 @@ import { StatusBar } from './status-bar.js';
 import { MessageList, RunStatus } from './message-list.js';
 import type { DisplayToolCall, DisplayToolResult } from './tool-call-display.js';
 import { MessageInput } from './message-input.js';
+import type { OceanInputHandler } from '../hooks/useOceanInput.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 
@@ -113,6 +114,8 @@ export function InkApp(props: InkAppProps) {
   }, [props.approvalCoordinator]);
   const pendingApproval = pendingApprovals[0];
   const approvalInput = useRef<ApprovalPromptInput | null>(null);
+  const composerInput = useRef<OceanInputHandler | null>(null);
+  const appInput = useRef<OceanInputHandler>(() => {});
 
   // 测量整帧高度：输入框据此把真实终端光标放到输入行，
   // 否则中文输入法的预编辑文本和候选词会画在整帧最底部。
@@ -483,14 +486,14 @@ export function InkApp(props: InkAppProps) {
     }
   }, [models, props, displayName, permissionPolicy, exit]);
 
-  useInput((input, key) => {
+  const handleAppInput: OceanInputHandler = (input, key) => {
     if (approvalInput.current || props.approvalCoordinator.getPending().length) {
       if (key.ctrl && input === 'c') activeAbortController.current?.abort(new Error('Stopped by user'));
       else approvalInput.current?.(input, key);
       return;
     }
     if (mcpInput.current) { mcpInput.current(input, key); return; }
-    if (mcpOpen) return;
+    if (mcpOpen || skillsOpen) return;
     if (key.ctrl && input === 'o') { setExpandToolResults(value => !value); return; }
     if (key.shift && key.tab && !isThinking && props.setSessionMode) {
       const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
@@ -515,10 +518,12 @@ export function InkApp(props: InkAppProps) {
       }, 2000);
       return;
     }
-    if (input === 'd' && key.ctrl) {
-      exit();
-    }
-  }, { isActive: !skillsOpen });
+    if (input === 'd' && key.ctrl) { exit(); return; }
+    composerInput.current?.(input, key);
+  };
+  // Stable subscription; modal and composer never receive the same event.
+  useLayoutEffect(() => { appInput.current = handleAppInput; }, [handleAppInput]);
+  useInput(useCallback<OceanInputHandler>((input, key) => appInput.current(input, key), []));
 
   return (
     <Box ref={rootRef} flexDirection="column" width="100%">
@@ -577,6 +582,7 @@ export function InkApp(props: InkAppProps) {
         frameHeight={frameHeight}
         rowsBelowInput={showExitHint ? 1 : 0}
         isActive={!pendingApproval && !skillsOpen && !mcpOpen}
+        inputRouter={composerInput}
       />
 
       </Box>

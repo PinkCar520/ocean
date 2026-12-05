@@ -6,7 +6,8 @@ import stripAnsi from 'strip-ansi';
 import { StatusBar } from '../status-bar.js';
 import { MessageInput } from '../message-input.js';
 import { AuthUI } from '../auth.js';
-import { ApprovalPrompt } from '../approval-prompt.js';
+import { ApprovalPrompt, type ApprovalPromptInput } from '../approval-prompt.js';
+import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { SkillsPanel } from '../skills-panel.js';
 import { McpPanel, type McpPanelInput } from '../mcp-panel.js';
 import { MessageList, RunStatus } from '../message-list.js';
@@ -303,8 +304,11 @@ it('approval uses the last keyboard selection and consumes a decision once', asy
   const pending = { id: 'test', request: { toolName: 'bash', args: { command: 'pwd' }, sessionId: 's', workspace: '/workspace', policyVersion: 'p' }, resolve: vi.fn() };
   await withTerminal(<ApprovalPrompt pending={pending} onDecide={decide} />, 80, async terminal => {
     await vi.waitFor(() => expect(terminal.read()).toContain('Allow for this session'));
-    await terminal.burst('\x1b[B', '\r', '\r');
+    await terminal.key('\x1b[B');
+    await vi.waitFor(() => expect(terminal.read()).toMatch(/❯ \[2\] Allow for this session/));
+    await terminal.key('\r');
     await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('test', { kind: 'approved', scope: 'session' }));
+    await terminal.key('\r');
     expect(decide).toHaveBeenCalledOnce();
   });
 });
@@ -345,5 +349,33 @@ it('projects persisted tool messages, including reused IDs across turns, and exp
   await withTerminal(<MessageList messages={messages} streamingText="" isThinking={false} expandToolResults
     toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} />, 120, async terminal => {
     await vi.waitFor(() => expect(terminal.read()).toContain('FIRST_BODY'));
+  });
+});
+
+
+it('routes modal approval keys exclusively and keeps the composer draft unchanged', async () => {
+  const decide = vi.fn();
+  const pending = { id: 'test', request: { toolName: 'bash', args: { command: 'pwd' }, sessionId: 's', workspace: '/workspace', policyVersion: 'p' }, resolve: vi.fn() };
+  function App() {
+    const [open, setOpen] = React.useState(false);
+    const composer = React.useRef<OceanInputHandler | null>(null);
+    const approval = React.useRef<ApprovalPromptInput | null>(null);
+    useInput((input, key) => {
+      if (approval.current) { approval.current(input, key); return; }
+      if (input === 'm') { setOpen(true); return; }
+      composer.current?.(input, key);
+    });
+    return <><MessageInput isWaiting isThinking={false} isActive={!open} inputRouter={composer} onSubmit={() => {}} />
+      {open && <ApprovalPrompt pending={pending} inputRouter={approval} onDecide={(id, decision) => { decide(id, decision); setOpen(false); }} />}</>;
+  }
+  await withTerminal(<App />, 120, async terminal => {
+    await terminal.key('draft');
+    await vi.waitFor(() => expect(terminal.read()).toContain('draft'));
+    terminal.reset(); await terminal.key('m');
+    await vi.waitFor(() => expect(terminal.read()).toContain('Approval required'));
+    terminal.reset(); await terminal.key('1');
+    await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('test', { kind: 'approved', scope: 'once' }));
+    await vi.waitFor(() => expect(terminal.read()).toContain('draft'));
+    expect(terminal.read()).not.toContain('draft1');
   });
 });

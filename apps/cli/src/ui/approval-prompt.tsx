@@ -1,7 +1,8 @@
-import { cliSymbols, cliHints } from './design/symbols.js';
+import { cliSymbols, cliHints, terminalRule } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useInput, useStdout } from 'ink';
+import { toolTitle } from './tool-call-display.js';
 import type { ApprovalDecision } from '../approval/types.js';
 import type { PendingApproval } from '../approval/ink-approval.js';
 
@@ -76,24 +77,27 @@ export function ApprovalPrompt({ pending, onDecide, inputRouter }: ApprovalPromp
   useInput(handleInput, { isActive: !inputRouter });
 
   const { request } = pending;
+  const { stdout } = useStdout();
+  const shell = request.toolName === 'bash' || request.toolName === 'powershell';
+  const read = request.toolName === 'file_read';
+  const heading = shell ? 'Run command' : read ? 'Read file' : toolTitle(request.toolName);
 
   return (
     <Box flexDirection="column" marginTop={1} marginBottom={1}>
-      <Box>
-        <Text color={cliColors.warning} bold>{cliSymbols.warning} Approval required</Text>
+      <Text color={cliColors.info}>{terminalRule(stdout.columns || 80)}</Text>
+      <Text bold color={cliColors.info}>{heading}</Text>
+      <Box paddingLeft={2} flexDirection="column">
+        {shell && typeof request.args.command === 'string'
+          ? <><Text>{JSON.stringify(request.args.command)}</Text>
+              <Text dimColor>Directory: {JSON.stringify(request.args.cwd ?? request.workspace)}</Text>
+              {request.args.timeout_ms !== undefined && <Text dimColor>Timeout: {String(request.args.timeout_ms)} ms</Text>}</>
+          : read && typeof request.args.path === 'string'
+            ? <><Text>Read({JSON.stringify(request.args.path)})</Text>
+                {request.args.offset !== undefined && <Text dimColor>Offset: {String(request.args.offset)}</Text>}
+                {request.args.limit !== undefined && <Text dimColor>Limit: {String(request.args.limit)}</Text>}</>
+            : <><Text dimColor>Workspace: {request.workspace}</Text><Text>{summarizeArgs(request.args)}</Text></>}
       </Box>
-      <Box>
-        <Text>Tool: </Text>
-        <Text bold color={cliColors.info}>{request.toolName}</Text>
-      </Box>
-      <Box>
-        <Text dimColor>Workspace: </Text>
-        <Text>{request.workspace}</Text>
-      </Box>
-      <Box flexDirection="column">
-        <Text dimColor>Arguments:</Text>
-        <Text>{summarizeArgs(request.args)}</Text>
-      </Box>
+      <Box marginTop={1}><Text color={cliColors.warning}>{cliSymbols.warning} Approval required — Do you want to proceed?</Text></Box>
       {!request.skillApprovalContext && !request.skillActivationApproval && !!request.permissionSuggestions?.length && <Box flexDirection="column">
         <Text dimColor>Suggested session permission updates:</Text>
         {request.permissionSuggestions.map((update, index) => <Text key={index}>{JSON.stringify(update)}</Text>)}

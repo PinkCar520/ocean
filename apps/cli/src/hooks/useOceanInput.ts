@@ -1,7 +1,10 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useLayoutEffect, type MutableRefObject } from 'react';
 import { useInput } from 'ink';
 
+export type OceanInputHandler = Parameters<typeof useInput>[0];
+
 interface UseOceanInputProps {
+  inputRouter?: MutableRefObject<OceanInputHandler | null>;
   initialValue?: string;
   onEnter?: (value: string) => boolean | void; // Return true to keep value (completion)
   onTab?: (value: string) => string | void; // Return new value if completed
@@ -16,7 +19,7 @@ interface UseOceanInputProps {
  * Manages text state, cursor position, and keyboard events manually.
  * Fixed: Proper Unicode/Chinese character support and stable cursor tracking.
  */
-export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown, onChange, isActive = true }: UseOceanInputProps) {
+export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown, onChange, isActive = true, inputRouter }: UseOceanInputProps) {
   const [value, renderValue] = useState(initialValue);
   const [cursorOffset, renderCursorOffset] = useState(initialValue.length);
   const valueRef = useRef(value);
@@ -36,7 +39,8 @@ export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown,
     renderCursorOffset(next);
   };
 
-  useInput((input, key) => {
+  const handleInput: OceanInputHandler = (input, key) => {
+    if (!isActive) return;
     // Skip if processing a pending batch
     if (pendingInput.current !== null) return;
     // 1. Handle Vertical Navigation (for suggestions)
@@ -137,7 +141,13 @@ export function useOceanInput({ initialValue = '', onEnter, onTab, onUp, onDown,
       setValue(newValue);
       setCursorOffset(currentOffset + inputLength);
     }
-  }, { isActive });
+  };
+  useLayoutEffect(() => {
+    if (!inputRouter) return;
+    inputRouter.current = handleInput;
+    return () => { if (inputRouter.current === handleInput) inputRouter.current = null; };
+  }, [inputRouter, handleInput]);
+  useInput(handleInput, { isActive: isActive && !inputRouter });
 
   return {
     value,
