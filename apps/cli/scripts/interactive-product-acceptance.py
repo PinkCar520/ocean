@@ -1,5 +1,5 @@
 """Exercise the actual built CLI over a native kernel PTY, with a loopback provider.
-No real credentials or external model calls; browser navigation itself is not tested.
+Default mode uses a deterministic OAuth fixture; --gateway-browser exercises an isolated Gateway and Chromium. No external model calls.
 """
 import errno
 import fcntl
@@ -26,6 +26,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 OUTPUT = pathlib.Path(sys.argv[1]).resolve()
 OUTPUT.mkdir(parents=True, exist_ok=True)
 ENTRY = ROOT / 'apps/cli/dist/index.js'
+BROWSER = '--gateway-browser' in sys.argv[2:]
 CSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
 def plain(data):
     return CSI.sub(b'', data).decode('utf-8', errors='replace')
@@ -89,6 +90,11 @@ def run():
                    LANG='en_US.UTF-8', OCEAN_GATEWAY_URL=url, OCEAN_USER_ID='pty-test',
                    DEFAULT_AI_PROVIDER='local', LOCAL_API_KEY='fixture', LOCAL_MODEL='pty-fixture',
                    LOCAL_BASE_URL=url + '/v1')
+        if BROWSER:
+            gateway = os.environ['OCEAN_BROWSER_AUTH_GATEWAY']
+            assert urllib.parse.urlsplit(gateway).hostname == '127.0.0.1'
+            env['OCEAN_GATEWAY_URL'] = gateway
+            del env['OCEAN_USER_ID']
         trace = bytearray()
         offset = 0
         pid, fd = pty.fork()
@@ -147,11 +153,23 @@ def run():
             callback, state = params['redirect_uri'][0], params['state'][0]
             assert call(callback + '?' + urllib.parse.urlencode({'code': 'bad', 'state': 'wrong'})) == 400
             assert not exchanges
-            assert call(callback + '?' + urllib.parse.urlencode({'code': 'good', 'state': state})) == 200
+            if BROWSER:
+                browser_env = {**os.environ, 'OCEAN_BROWSER_AUTH_URL': match.group()}
+                subprocess.run(['node', str(ROOT / 'scripts/engineering/browser/cliOAuthBrowser.mjs')], env=browser_env, cwd=ROOT, timeout=45, check=True)
+            else:
+                assert call(callback + '?' + urllib.parse.urlencode({'code': 'good', 'state': state})) == 200
             wait(lambda s: 'Trust this folder?' in s, 'workspace trust')
-            assert len(exchanges) == 1 and exchanges[0]['code'] == 'good'
             creds = home / '.ocean/credentials.json'
-            assert json.loads(creds.read_text())['apiKey'] == 'pty-fixture-key'
+            credential = json.loads(creds.read_text())
+            if BROWSER:
+                assert credential['userId'] == os.environ['OCEAN_BROWSER_AUTH_WORK_ID']
+                assert credential['apiKey'].startswith('ocean_sk_')
+                request = urllib.request.Request(gateway + '/api/auth/api-keys', headers={'Authorization': 'Bearer ' + credential['apiKey']})
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    assert response.status == 200 and len(json.load(response)) == 1
+            else:
+                assert len(exchanges) == 1 and exchanges[0]['code'] == 'good'
+                assert credential['apiKey'] == 'pty-fixture-key'
             assert creds.stat().st_mode & 0o777 == 0o600
             send(b'y\r')
             wait(lambda s: 'Type your query' in s, 'interactive startup')
@@ -183,11 +201,14 @@ def run():
             sessions = list((home / '.ocean/sessions').glob('*.json'))
             persisted = [json.loads(p.read_text()) for p in sessions if not p.name.startswith('journal-')]
             assert any('ALLOW_CASE' in json.dumps(s.get('messages', [])) and 'DENY_CASE' in json.dumps(s.get('messages', [])) for s in persisted)
-            assert 'Logged In' in command('whoami')
+            identity = command('whoami')
+            assert 'Logged In' in identity
+            if BROWSER:
+                assert os.environ['OCEAN_BROWSER_AUTH_WORK_ID'] in identity
             command('logout')
             assert not creds.exists()
             assert 'Not logged in' in command('whoami')
-            print('PASS compiled CLI headless OAuth, trust, approval/denial, tool effects, session exit and logout')
+            print('PASS compiled CLI ' + ('Chromium and real Gateway OAuth' if BROWSER else 'fixture OAuth') + ', trust, approval/denial, tool effects, session exit and logout')
         finally:
             (OUTPUT / 'interactive-product.ansi').write_bytes(trace)
             (OUTPUT / 'interactive-product.txt').write_text(plain(trace), encoding='utf-8')

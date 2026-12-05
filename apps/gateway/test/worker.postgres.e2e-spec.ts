@@ -49,6 +49,11 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { SsoAuthGuard } from '../src/auth/sso.guard';
 import { UserService } from '../src/auth/user.service';
 import { ApiKeyService } from '../src/auth/api-key.service';
+import { AuthController } from '../src/auth/auth.controller';
+import { AuthService } from '../src/auth/auth.service';
+import { OAuthController } from '../src/auth/oauth.controller';
+import { OAuthService } from '../src/auth/oauth.service';
+import * as bcrypt from 'bcrypt';
 import { RunController } from '../src/run/run.controller';
 import { RunService } from '../src/run/run.service';
 import { PrismaRuntimeEventStore } from '../src/run/runtime-event-store';
@@ -159,7 +164,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const configuredModels: Record<string, string> = { LOCAL_MODEL: providerModelId, OPENAI_MODEL: 'catalog-fixture-model' };
   jest.spyOn(catalogConfig, 'get').mockImplementation(key => configuredModels[String(key)]);
   const modelRegistry = new ModelRegistry(catalogConfig);
-  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, ConversationShareController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
+  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, ConversationShareController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController, AuthController, OAuthController], providers: [
    { provide: ChatService, useValue: new ChatService(chatConfig, service) },
    { provide: SpaceService, useValue: spaces },
    { provide: SkillOrchestrator, useValue: {
@@ -182,6 +187,8 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    { provide: JwtService, useValue: jwt },
    { provide: UserService, useValue: new UserService(db) },
    { provide: ApiKeyService, useValue: new ApiKeyService(db) },
+   { provide: AuthService, useValue: new AuthService(db, jwt) },
+   { provide: OAuthService, useValue: new OAuthService(db) },
    { provide: APP_GUARD, useClass: SsoAuthGuard },
   ] }).compile();
   app = module.createNestApplication();
@@ -997,6 +1004,39 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(1);
   } finally { worker.stop(); registry.register(echo); }
  }, 15000);
+  (process.env.OCEAN_BROWSER_GATEWAY_TEST === '1' ? it : it.skip)('signs in through real Chromium Gateway OAuth and compiled CLI', async () => {
+   const password = randomBytes(24).toString('hex');
+   const email = userId + '@example.invalid';
+   await db.user.update({ where: { id: userId }, data: { email, password: await bcrypt.hash(password, 10) } });
+   const root = resolve(__dirname, '../../..');
+   const output = mkdtempSync(resolve(tmpdir(), 'ocean-browser-cli-'));
+   const gateway = await app.getUrl();
+   try {
+    const result = await promisify(execFile)('python3', ['apps/cli/scripts/interactive-product-acceptance.py', output, '--gateway-browser'], {
+     cwd: root, timeout: 100000, env: { ...process.env,
+      OCEAN_BROWSER_AUTH_GATEWAY: gateway, OCEAN_BROWSER_AUTH_EMAIL: email,
+      OCEAN_BROWSER_AUTH_PASSWORD: password, OCEAN_BROWSER_AUTH_WORK_ID: userId },
+    });
+    expect(result.stdout).toContain('PASS compiled CLI Chromium and real Gateway OAuth');
+    expect(await db.apiKey.count({ where: { userId } })).toBe(1);
+    const codes = await db.authCode.findMany({ where: { userId } });
+    expect(codes).toHaveLength(1);
+    expect(codes[0].consumed).toBe(true);
+    await request(app.getHttpServer()).post('/api/auth/oauth/token').send({ code: codes[0].code }).expect(401);
+    expect(await db.apiKey.count({ where: { userId } })).toBe(1);
+    const code = await new OAuthService(db).generateAuthCode(userId, userId);
+    const attempts = await Promise.all(Array.from({ length: 8 }, () =>
+     request(app.getHttpServer()).post('/api/auth/oauth/token').send({ code })));
+    expect(attempts.filter(r => r.status === 201)).toHaveLength(1);
+    expect(attempts.filter(r => r.status === 401)).toHaveLength(7);
+    expect(await db.apiKey.count({ where: { userId } })).toBe(2);
+   } finally {
+    await db.authCode.deleteMany({ where: { userId } });
+    await db.apiKey.deleteMany({ where: { userId } });
+    await db.loginSession.deleteMany({ where: { userId } });
+    rmSync(output, { recursive: true, force: true });
+   }
+  }, 120000);
  (process.env.OCEAN_BROWSER_GATEWAY_TEST === '1' ? it : it.skip)('recovers real persisted approvals through Web and Electron ChatSession', async () => {
   const echo = registry.get('echo')!;
   registry.register({ ...echo, requiresApproval: true });

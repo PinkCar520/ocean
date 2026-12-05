@@ -29,7 +29,8 @@ pnpm --filter gateway run prebuild
 pnpm --filter gateway exec prisma migrate deploy
 if [ "${1:-}" = '--browser' ]; then
   export OCEAN_BROWSER_GATEWAY_TEST=1
-  pnpm --filter gateway exec jest --config ./test/jest-e2e.json --runInBand worker.postgres.e2e-spec.ts -t 'recovers real persisted approvals through Web and Electron ChatSession'
+  pnpm --filter @ocean/cli build
+  pnpm --filter gateway exec jest --config ./test/jest-e2e.json --runInBand worker.postgres.e2e-spec.ts -t 'recovers real persisted approvals through Web and Electron ChatSession|signs in through real Chromium Gateway OAuth and compiled CLI'
   git diff --check
   exit 0
 fi
