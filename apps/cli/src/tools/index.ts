@@ -200,6 +200,13 @@ export async function toAgentToolSet(
             } catch { return false; }
           },
         } : {}),
+        ...(name === 'project_memory' ? {
+          additionalPermission: async (input: any) => {
+            try {
+              return permissionPolicy.internalMemoryRestriction(input, (await executionContext()).cwd)?.action as 'deny' | 'ask' | undefined;
+            } catch { return 'deny'; }
+          },
+        } : {}),
         ...(fileTools.has(name) ? {
           additionalPermission: async (input: any) => {
             try {
@@ -222,6 +229,12 @@ export async function toAgentToolSet(
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.`;
           }
+          if (name === 'project_memory') {
+            try {
+              const restriction = permissionPolicy.internalMemoryRestriction(input, (await executionContext()).cwd);
+              if (restriction?.action === 'deny') return restriction.reason;
+            } catch (error) { return (error as Error).message; }
+          }
           if (fileTools.has(name)) {
             try {
               const { result } = await checkFilePermission(name, input, (await executionContext()).cwd);
@@ -242,6 +255,10 @@ export async function toAgentToolSet(
           }
           const execution = await executionContext();
           let executionInput = input;
+          if (name === 'project_memory') {
+            const restriction = permissionPolicy.internalMemoryRestriction(input, execution.cwd);
+            if (restriction?.action === 'deny') return { error: restriction.reason };
+          }
           if (fileTools.has(name)) {
             try {
               const { result, resolved } = await checkFilePermission(name, input, execution.cwd);
