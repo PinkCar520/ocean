@@ -17,6 +17,7 @@ export interface ToolContext {
   additionalWorkingRoots?: readonly string[];
   getAdditionalWorkingRoots?: () => readonly string[];
   verifyCheckpointPolicy?: () => void;
+  evaluateCheckpointPath?: (tool: 'file_read' | 'file_write', target: string) => import('@ocean/core/permission-policy').PermissionAction;
   permissionMode?: import('@ocean/core/permission-policy').PermissionMode;
   getPermissionMode?: () => import('@ocean/core/permission-policy').PermissionMode | undefined;
   commandPermissionSettings?: { value: import('@ocean/core/permission-policy').PermissionSettings; root: string };
