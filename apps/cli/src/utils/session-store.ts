@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ModelMessage } from 'ai';
+import { advanceMessageChain, assertMessageChain, type MessageChain } from './messageChain.js';
 import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
 import { maybePersistLargeToolResult, toolResultResourceForPath } from './permissions/toolResultStorage.js';
@@ -90,6 +91,8 @@ export interface StoredSession {
   createdAt: string;
   updatedAt: string;
   messages: ModelMessage[];
+  /** Stable identity for durable messages, outside the provider message schema. */
+  messageChain?: MessageChain;
   coreTurn?: { runId: string; ownerPid?: number; promptIndex?: number; finalText?: CoreFinalTextReceipt; stopFeedback?: CoreStopFeedbackReceipt };
   subagent?: { ownerPid?: number; updatedAt?: string; parentSessionId: string; toolCallId: string; agent: string; inputDigest: string; status: 'prepared' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'; result?: unknown; error?: string };
   plan?: TaskPlanSnapshot;
@@ -499,7 +502,11 @@ export class SessionStore {
       if (Number.isFinite(heartbeat) && Date.now() - heartbeat > 30_000) stale = true;
       if (stale) session.subagent.status = 'unknown';
     }
+    const durableLength = session.messages.length;
     await this.recoverCompletedToolCalls(session);
+    // A legacy journal projection is not a committed transcript. Never
+    // manufacture durable UUIDs for its synthesized tail on a read.
+    if (session.messages.length !== durableLength) delete session.messageChain;
     return session;
   }
 
@@ -551,6 +558,7 @@ export class SessionStore {
       const next: StoredSession = {
         ...session,
         messages: nextMessages,
+        messageChain: advanceMessageChain(id, session.messageChain, nextMessages),
         updatedAt: new Date().toISOString(),
         title: session.title === 'New session' ? firstUserText(nextMessages) || session.title : session.title,
         revision: (session.revision ?? 0) + 1,
@@ -677,6 +685,7 @@ export class SessionStore {
       throw new Error('Invalid session Core turn identity.');
     }
     validateTranscript(session.messages);
+    if (session.messageChain !== undefined) assertMessageChain(session.id, session.messages, session.messageChain);
     if (session.plan !== undefined && !isTaskPlanSnapshot(session.plan)) {
       throw new Error('Invalid session task plan.');
     }
@@ -700,11 +709,16 @@ export class SessionStore {
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       if (current && (createOnly || this.drafts.has(session.id))) throw new Error('Session ID is already in use.');
       if (current && (current.revision ?? 0) !== (session.revision ?? 0)) throw new Error('Session conflict: snapshot revision changed; reload before saving.');
-      const next = { ...session, revision: (current?.revision ?? 0) + 1 };
+      // Derive identities from the last committed snapshot, not from mutable
+      // caller state, and commit the chain with the transcript under one lock.
+      const next: StoredSession = { ...session, revision: (current?.revision ?? 0) + 1,
+        messageChain: advanceMessageChain(session.id, current?.messageChain, session.messages),
+      };
       const serialized = JSON.stringify(next);
       if (Buffer.byteLength(serialized, 'utf-8') > MAX_SESSION_BYTES) throw new Error('Session exceeds local storage limit.');
       await atomicWriteFile(filePath, serialized, { defaultMode: 0o600 });
       session.revision = next.revision;
+      session.messageChain = next.messageChain;
       await fs.chmod(filePath, 0o600);
       this.drafts.delete(session.id);
     } finally { await release(); }
