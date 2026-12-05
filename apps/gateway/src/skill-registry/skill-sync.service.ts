@@ -77,7 +77,7 @@ export class SkillSyncService implements OnModuleInit {
         } else {
           const bodyChanged = existing.content !== skill.content;
           if (!bodyChanged && existing.name === skill.name && existing.description === skill.description &&
-              existing.compatibility === (skill.compatibility ?? null) && isDeepStrictEqual(existing.manifest, manifestData)) {
+              (existing.compatibility ?? null) === (skill.compatibility ?? null) && isDeepStrictEqual(existing.manifest, manifestData)) {
             continue;
           }
           await this.skillService.updateSkill(existing.id, {
