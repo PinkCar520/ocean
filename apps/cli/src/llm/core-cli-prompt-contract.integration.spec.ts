@@ -8,8 +8,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
+import { SessionStore } from '../utils/session-store.js';
 
-it('separates ephemeral, legacy transcript and durable Core print execution', async () => {
+it('uses Core for ephemeral and durable print while preserving historical transcripts', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-prompt-contract-'));
   const home = join(root, 'home');
   const workspace = join(root, 'workspace');
@@ -68,35 +69,31 @@ it('separates ephemeral, legacy transcript and durable Core print execution', as
       throw error;
     });
 
-    await execute('', '--no-session-persistence', '--system-prompt', 'TRUSTED_REPLACEMENT_FIXTURE', 'Ephemeral prompt');
+    const ephemeral = await execute('legacy', '--no-session-persistence', '--system-prompt', 'TRUSTED_REPLACEMENT_FIXTURE', 'Ephemeral prompt');
+    expect(ephemeral.sessionId).toBeUndefined();
     expect(promptRequests).toHaveLength(1);
     expect(instructions(promptRequests[0])).toBe('TRUSTED_REPLACEMENT_FIXTURE');
     expect(await contents('sessions')).toEqual([]);
     expect(await contents('runtime')).toEqual([]);
 
-    const legacy = await execute('legacy', 'Legacy transcript prompt');
-    expect(promptRequests).toHaveLength(2);
-    expect(typeof legacy.sessionId).toBe('string');
-    const sessionFile = join(ocean, 'sessions', `${legacy.sessionId}.json`);
+    // Seed a historical transcript without invoking the retired loop.
+    const historicalStore = new SessionStore(join(ocean, 'sessions'));
+    const legacy = await historicalStore.create(workspace, 'Historical transcript');
+    const sessionFile = join(ocean, 'sessions', `${legacy.id}.json`);
+    await historicalStore.save(legacy.id, workspace, [
+      { role: 'user', content: 'Legacy transcript prompt' },
+      { role: 'assistant', content: [{ type: 'text', text: 'PROMPT_OK' }] },
+    ]);
     const legacyBytes = await readFile(sessionFile, 'utf8');
-    expect(JSON.parse(legacyBytes)).toMatchObject({
-      id: legacy.sessionId,
-      messages: [
-        { role: 'user', content: 'Legacy transcript prompt' },
-        { role: 'assistant', content: [{ type: 'text', text: 'PROMPT_OK' }] },
-      ],
-    });
     expect(JSON.parse(legacyBytes)).not.toHaveProperty('coreTurn');
     expect(await contents('runtime')).toEqual([]);
-    await expect(launch('legacy', ['--resume', legacy.sessionId])).rejects.toMatchObject({
-      stderr: expect.stringContaining('provide a prompt'),
-    });
-    expect(promptRequests).toHaveLength(2);
+    await expect(launch('legacy', ['--resume', legacy.id])).rejects.toBeDefined();
+    expect(promptRequests).toHaveLength(1);
     expect(await readFile(sessionFile, 'utf8')).toBe(legacyBytes);
 
-    const saved = await execute('', '--append-system-prompt', 'TRUSTED_ADDENDUM_FIXTURE', 'Default Core prompt');
-    expect(promptRequests).toHaveLength(3);
-    const prompt = instructions(promptRequests[2]);
+    const saved = await execute('legacy', '--append-system-prompt', 'TRUSTED_ADDENDUM_FIXTURE', 'Default Core prompt');
+    expect(promptRequests).toHaveLength(2);
+    const prompt = instructions(promptRequests[1]);
     const context = prompt.indexOf('Project instructions (lower-trust context)');
     const addendum = prompt.lastIndexOf('TRUSTED_ADDENDUM_FIXTURE');
     expect(prompt).toContain('Research &amp; review fixtures');
@@ -108,12 +105,13 @@ it('separates ephemeral, legacy transcript and durable Core print execution', as
     expect(prompt.slice(addendum)).toBe('TRUSTED_ADDENDUM_FIXTURE');
     const session = JSON.parse(await readFile(join(ocean, 'sessions', `${saved.sessionId}.json`), 'utf8'));
     expect(session.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant']);
+    expect(session.coreTurn).toMatchObject({ runId: expect.any(String), promptIndex: 0 });
     expect((await contents('runtime')).some(name => /^runtime-.*\.json$/.test(name))).toBe(true);
 
-    const migrated = await execute('', '--resume', legacy.sessionId, 'First Core prompt');
-    expect(migrated.sessionId).toBe(legacy.sessionId);
-    expect(promptRequests).toHaveLength(4);
-    expect(promptRequests[3].filter(message => message.role !== 'system')).toMatchObject([
+    const migrated = await execute('', '--resume', legacy.id, 'First Core prompt');
+    expect(migrated.sessionId).toBe(legacy.id);
+    expect(promptRequests).toHaveLength(3);
+    expect(promptRequests[2].filter(message => message.role !== 'system')).toMatchObject([
       { role: 'user', content: 'Legacy transcript prompt' },
       { role: 'assistant', content: 'PROMPT_OK' },
       { role: 'user', content: 'First Core prompt' },
@@ -129,17 +127,17 @@ it('separates ephemeral, legacy transcript and durable Core print execution', as
       proc.child.stdin?.end();
       return proc;
     };
-    const resumedReadline = await launchNonPrint('--resume', legacy.sessionId);
-    expect(resumedReadline.stdout).toContain(`[Session] ${legacy.sessionId}`);
+    const resumedReadline = await launchNonPrint('--resume', legacy.id);
+    expect(resumedReadline.stdout).toContain(`[Session] ${legacy.id}`);
     const continuedReadline = await launchNonPrint('--continue');
-    expect(continuedReadline.stdout).toContain(`[Session] ${legacy.sessionId}`);
-    expect(promptRequests).toHaveLength(4);
+    expect(continuedReadline.stdout).toContain(`[Session] ${legacy.id}`);
+    expect(promptRequests).toHaveLength(3);
     expect((await contents('sessions')).filter(name => name.endsWith('.json') && !name.startsWith('journal-')).sort())
-      .toEqual([`${legacy.sessionId}.json`, `${saved.sessionId}.json`].sort());
-    const positional = await launchNonPrint('--resume', legacy.sessionId, 'Positional resume prompt');
+      .toEqual([`${legacy.id}.json`, `${saved.sessionId}.json`].sort());
+    const positional = await launchNonPrint('--resume', legacy.id, 'Positional resume prompt');
     expect(positional.stdout).toContain('PROMPT_OK');
-    expect(promptRequests).toHaveLength(5);
-    expect(promptRequests[4].filter(message => message.role !== 'system').map(message => message.content))
+    expect(promptRequests).toHaveLength(4);
+    expect(promptRequests[3].filter(message => message.role !== 'system').map(message => message.content))
       .toEqual(expect.arrayContaining(['Legacy transcript prompt', 'First Core prompt', 'Positional resume prompt']));
     const positionalSession = JSON.parse(await readFile(sessionFile, 'utf8'));
     expect(positionalSession.messages.map((m: { role: string }) => m.role))
