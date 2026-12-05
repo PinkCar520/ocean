@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildCatalogXml, discoverSkills, loadSkillsFromDir } from './loader.js';
+import { buildCatalogXml, discoverSkills, loadSkillsFromDir, loadPluginCommands } from './loader.js';
 import { createSkillActivationTool } from '../tools/skill-tool.js';
 
 describe('CLI skill loader', () => {
@@ -185,4 +185,27 @@ updated`);
     expect(() => loaded.content).toThrow('Skill metadata changed');
     expect(loadSkillsFromDir(root)[0].manifest['allowed-tools']).toEqual(['file_read']);
   });
+});
+
+it('loads standalone plugin Markdown commands through the versioned skill activation path', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(),'ocean-plugin-commands-'));
+  try {
+    const commands = path.join(root,'commands');
+    await mkdir(path.join(commands,'review'),{recursive:true});
+    await mkdir(path.join(commands,'nested','check'),{recursive:true});
+    await writeFile(path.join(commands,'review','diff.md'),'---\ndescription: Review a diff\ndisable-model-invocation: true\n---\nReview $ARGUMENTS');
+    await writeFile(path.join(commands,'nested','check','SKILL.md'),'---\ndescription: Check\n---\nCheck content');
+    await writeFile(path.join(commands,'nested','check','helper.md'),'Not a command');
+    await writeFile(path.join(root,'outside.md'),'Private data');
+    await symlink(path.join(root,'outside.md'),path.join(commands,'escape.md'));
+    const skills = loadPluginCommands(commands,'demo');
+    expect(skills.map(skill=>skill.manifest.name)).toEqual(['demo:nested:check','demo:review:diff']);
+    const target = skills.find(skill=>skill.manifest.name==='demo:review:diff')!;
+    expect(target.manifest['disable-model-invocation']).toBe(true);
+    const tool = createSkillActivationTool(skills);
+    expect(await tool.execute({skill_name:target.manifest.name})).toMatchObject({error:expect.any(String)});
+    expect(await tool.execute({skill_name:target.manifest.name,args:'HEAD'},{skillInvocation:'user'})).toMatchObject({instructions:'Review HEAD',invocation:'user',skillRevision:expect.any(String)});
+    await writeFile(path.join(commands,'review','diff.md'),'---\ndescription: Changed\n---\nNew content');
+    expect(()=>target.content).toThrow('metadata changed');
+  } finally { await rm(root,{recursive:true,force:true}); }
 });
