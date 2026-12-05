@@ -1,7 +1,8 @@
 import { executeTool } from './base.js';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
-import { parseShellCommand, skillCommandRulesMatch, type SkillBinding } from '@ocean/core';
+import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
+import { realpath } from 'node:fs/promises';
 import { GitTool } from './local/git.js';
 import * as path from 'node:path';
 import { createCheckpointTool } from './checkpoint.js';
@@ -96,6 +97,24 @@ export async function toAgentToolSet(
     return { ...context, sessionId, cwd: target };
   };
 
+  const fileTools = new Set(['file_read', 'file_write', 'file_edit', 'file_patch', 'notebook_edit']);
+  const checkFilePermission = async (name: string, input: any, cwd: string) => {
+    if (typeof input?.path !== 'string' || !input.path.trim()) {
+      throw new Error('A filesystem path is required.');
+    }
+    const workspace = await realpath(cwd);
+    const lexical = path.resolve(workspace, input.path);
+    const security = new SecurityEngine(workspace);
+    const resolved = ['file_read', 'file_edit', 'notebook_edit'].includes(name)
+      ? await security.resolveReadablePath(input.path)
+      : await security.resolveWorkspacePath(input.path);
+    const check = name === 'file_read' ? checkReadPermissionForTool : checkWritePermissionForTool;
+    const result = check({
+      workspace, mode: permissionPolicy.getMode(), pathsToCheck: [lexical, resolved],
+      evaluate: candidate => permissionPolicy.evaluateDecision(name, { ...input, path: candidate }),
+    });
+    return { result, resolved };
+  };
   const taskPlan = localToolSet.task_plan;
   const skillHasRules = (input: any) => !!skills.find(skill => skill.manifest.name === input?.skill_name)?.manifest['allowed-tools']?.length;
   const tools: Record<string, AgentTool> = Object.fromEntries(
@@ -173,6 +192,14 @@ export async function toAgentToolSet(
             } catch { return false; }
           },
         } : {}),
+        ...(fileTools.has(name) ? {
+          additionalPermission: async (input: any) => {
+            try {
+              const { result } = await checkFilePermission(name, input, (await executionContext()).cwd);
+              return result.behavior === 'allow' ? undefined : result.requiresResolvedApproval ? 'deny' : result.behavior;
+            } catch { return 'deny'; }
+          },
+        } : {}),
         ...(name === 'powershell' ? {
           additionalPermission: async (input: any) => {
             const execution = await executionContext();
@@ -187,6 +214,13 @@ export async function toAgentToolSet(
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.`;
           }
+          if (fileTools.has(name)) {
+            try {
+              const { result } = await checkFilePermission(name, input, (await executionContext()).cwd);
+              if (result.behavior === 'deny') return result.reason;
+              if (result.requiresResolvedApproval) return 'Resolved filesystem path requires approval; retry with the canonical target path.';
+            } catch (error) { return (error as Error).message; }
+          }
           return permissionPolicy.evaluate(name, input) === 'deny'
             ? `Permission policy denied ${name}. Check the active Ocean settings.`
             : undefined;
@@ -199,11 +233,20 @@ export async function toAgentToolSet(
             return { error: `Permission policy denied ${name}. Check the active Ocean settings.` };
           }
           const execution = await executionContext();
+          let executionInput = input;
+          if (fileTools.has(name)) {
+            try {
+              const { result, resolved } = await checkFilePermission(name, input, execution.cwd);
+              if (result.behavior === 'deny') return { error: result.reason };
+              if (result.requiresResolvedApproval) return { error: 'Resolved filesystem path requires approval; retry with the canonical target path.' };
+              executionInput = { ...input, path: resolved };
+            } catch (error) { return { error: (error as Error).message }; }
+          }
           if (name === 'powershell' && await checkPowerShellSubcommandPolicy(input, execution.cwd,
               args => permissionPolicy.evaluateDecision(name, args), options?.abortSignal,
               (operation, target) => permissionPolicy.evaluateDecision(operation === 'read' ? 'file_read' : 'file_write', { path: target })) === 'deny')
             return { error: 'PowerShell subcommand denied by active policy.' };
-          return executeTool(localTool, input, { ...execution, signal: options?.abortSignal, toolCallId: options?.toolCallId });
+          return executeTool(localTool, executionInput, { ...execution, signal: options?.abortSignal, toolCallId: options?.toolCallId });
         },
       }];
     }),
