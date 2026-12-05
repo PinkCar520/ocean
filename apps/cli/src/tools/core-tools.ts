@@ -125,7 +125,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots) {
       let filePath = input.path;
       try {
         throwIfAborted(ctx);
-        filePath = await new SecurityEngine(ctx.cwd).resolveReadablePath(input.path);
+        filePath = await new SecurityEngine(ctx.cwd, ctx.additionalReadRoots).resolveReadablePath(input.path);
         const handle = await fs.open(filePath, 'r');
         let bytes: Buffer;
         try {
@@ -522,7 +522,7 @@ export function createGlobTool(canRead?: (file: string) => boolean) {
     }),
     async execute(input: { pattern: string; path?: string }, ctx: ToolContext): Promise<ToolResult> {
       try {
-        const security = new SecurityEngine(ctx.cwd);
+        const security = new SecurityEngine(ctx.cwd, ctx.additionalReadRoots);
         const lexicalSearchPath = path.resolve(ctx.cwd, input.path || '.');
         const searchPath = await security.resolveWorkspacePath(input.path || '.');
         if (canRead && (!canRead(lexicalSearchPath) || !canRead(searchPath))) throw new Error('Search path denied by active read policy.');
