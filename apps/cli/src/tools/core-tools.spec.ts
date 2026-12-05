@@ -70,6 +70,43 @@ describe('CLI file_read tool', () => {
     expect(() => parseSessionPermissionUpdate({ type: 'addDirectories', directories: [path.parse(workspace).root], destination: 'session' })).toThrow();
   });
 
+  it('applies external Read suggestions without granting writes or another session', async () => {
+    const workspace = await realpath(await createWorkspace());
+    const external = path.join(path.dirname(workspace), 'outside');
+    await mkdir(external);
+    const file = path.join(external, 'notes.txt');
+    await writeFile(file, 'external note');
+    const sessionId = 'external-suggestion';
+    const policy = new PermissionPolicy(workspace, undefined, { sessionId });
+    const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId });
+    const other = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'external-other' });
+    const input = { path: file };
+    try {
+      expect(await tools.file_read.additionalPermission?.(input)).toBe('ask');
+      const read = await tools.file_read.permissionSuggestions?.(input);
+      expect(read).toEqual([createReadRuleSuggestion(external)]);
+      await expect(tools.file_read.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
+      policy.applySessionUpdates(read!);
+      expect(policy.getAdditionalWorkingDirectories().size).toBe(0);
+      expect(await tools.file_read.additionalPermission?.(input)).toBeUndefined();
+      await expect(tools.file_read.execute(input, {})).resolves.toMatchObject({ data: { content: 'external note' } });
+      await expect(other.file_read.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
+      const write = { path: file, content: 'changed' };
+      expect(await tools.file_write.additionalPermission?.(write)).toBe('ask');
+      await expect(tools.file_write.execute(write, {})).resolves.toMatchObject({ error: expect.any(String) });
+      const updates = await tools.file_write.permissionSuggestions?.(write);
+      expect(updates).toEqual([
+        { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+        { type: 'addDirectories', directories: [external], destination: 'session' },
+      ]);
+      policy.applySessionUpdates(updates!);
+      expect(await tools.file_write.additionalPermission?.(write)).toBeUndefined();
+      await expect(tools.file_write.execute(write, {})).resolves.toMatchObject({ data: { checkpointId: expect.any(String) } });
+      policy.clearSessionUpdates();
+      await expect(tools.file_read.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
+    } finally { policy.clearSessionUpdates(); }
+  });
+
   it('shares explicit additional roots with file tools but not another session or workspace', async () => {
     const workspace = await realpath(await createWorkspace());
     const external = path.join(path.dirname(workspace), 'external');
