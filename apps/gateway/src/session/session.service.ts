@@ -84,6 +84,27 @@ export class SessionService {
     workspaceSnapshot?: unknown,
   ) {
     await this.spaceService.requireAccessibleSpace(userId, spaceId);
+    const binding = await this.resolveWorkspaceBinding(this.prisma, userId, spaceId, workspacePath, workspaceSnapshot);
+    return this.prisma.session.create({
+      data: {
+        userId,
+        channel,
+        title,
+        status: 'active',
+        activeSkillId,
+        spaceId,
+        ...binding,
+      },
+    });
+  }
+
+  private async resolveWorkspaceBinding(
+    db: Pick<PrismaClient, 'workspace'>,
+    userId: string,
+    spaceId: string,
+    workspacePath?: string,
+    workspaceSnapshot?: unknown,
+  ) {
     let parsedWorkspaceSnapshot:
       | ReturnType<typeof workspaceSnapshotSchema.parse>
       | undefined;
@@ -116,7 +137,7 @@ export class SessionService {
         );
       }
       parsedWorkspaceSnapshot = parsed.data;
-      const workspace = await this.prisma.workspace.findFirst({
+      const workspace = await db.workspace.findFirst({
         where: {
           id: parsed.data.workspaceId,
           userId,
@@ -163,19 +184,7 @@ export class SessionService {
       }
       workspacePath = primaryRoot?.path;
     }
-    return this.prisma.session.create({
-      data: {
-        userId,
-        channel,
-        title,
-        status: 'active',
-        activeSkillId,
-        spaceId,
-        workspacePath,
-        workspaceId,
-        workspaceSnapshot: parsedWorkspaceSnapshot,
-      },
-    });
+    return { workspacePath, workspaceId, workspaceSnapshot: parsedWorkspaceSnapshot };
   }
 
   async getSessionById(id: string, userId: string, spaceId?: string) {
@@ -212,8 +221,17 @@ export class SessionService {
         message = parent;
       }
 
+      // A fork keeps the project binding, not the source's execution ownership.
+      // Revalidate the saved configuration exactly as a newly attached session;
+      // never silently fall back to an unbound session or upgrade a stale snapshot.
+      const binding = await this.resolveWorkspaceBinding(
+        tx, userId, source.spaceId, source.workspacePath ?? undefined, source.workspaceSnapshot ?? undefined,
+      );
+      if (source.workspaceId && binding.workspaceId !== source.workspaceId) {
+        throw new ConflictException('Session Workspace binding is inconsistent.');
+      }
       const fork = await tx.session.create({ data: {
-        userId, spaceId: source.spaceId, title: source.title, channel: 'cli',
+        userId, spaceId: source.spaceId, title: source.title, channel: 'cli', ...binding,
       } });
       let parentId: string | null = null;
       const messages = branch.reverse().map(row => {
