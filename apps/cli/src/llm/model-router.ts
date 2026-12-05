@@ -6,18 +6,22 @@ import { wrapLanguageModel } from 'ai';
 import { chatImageMiddleware } from '@ocean/core';
 import type { ModelConfig, ModelProvider, CliConfig } from '../types.js';
 import type { LanguageModel } from 'ai';
+import { type ModelSelection, type ModelEffort, effortLevels, readModelSelection, writeModelSelection } from './modelSelection.js';
 
 interface ModelRouter {
   getModel(modelId?: string): LanguageModel;
   resolveModel(modelId?: string): ModelConfig;
   listModels(): Array<{ id: string; provider: ModelProvider }>;
+  getSelection(): ModelSelection;
+  selectModel(model: string | null, effort?: ModelEffort): void;
+  getEffort(model: string | null): ModelEffort | undefined;
 }
 
 /**
  * Model router - mirrors Gateway's getModel() logic
  * Supports VLLM (local), DashScope (cloud), and oMLX (local)
  */
-export function createModelRouter(config: CliConfig): ModelRouter {
+export function createModelRouter(config: CliConfig, options: { preferenceFile?: string; initialModel?: string } = {}): ModelRouter {
   const defaultProvider = config.defaultAiProvider || 'deepseek';
   
   const allModels: Array<{ id: string; provider: ModelProvider }> = [];
@@ -96,8 +100,27 @@ export function createModelRouter(config: CliConfig): ModelRouter {
     };
   }
 
+  const saved = options.preferenceFile ? readModelSelection(options.preferenceFile) : undefined;
+  let selection: ModelSelection = saved && (saved.model === null || allModels.some(m => m.id === saved.model))
+    ? saved : { model: null };
+  if (options.initialModel) selection = { ...selection, model: options.initialModel };
+
+  function getEffort(model: string | null): ModelEffort | undefined {
+    if (resolveModel(model ?? undefined).provider !== 'deepseek' || config.deepseekThinking === false) return;
+    return selection.effort ?? config.deepseekReasoningEffort ?? 'medium';
+  }
+
+  function selectModel(model: string | null, effort?: ModelEffort) {
+    if (model !== null && !allModels.some(m => m.id === model)) throw new Error('Model not found: ' + model);
+    resolveModel(model ?? undefined);
+    if (effort !== undefined && (!getEffort(model) || !effortLevels.includes(effort))) throw new Error('Effort not supported for this model');
+    const next: ModelSelection = { model, effort: effort ?? selection.effort };
+    if (options.preferenceFile) writeModelSelection(options.preferenceFile, next);
+    selection = next;
+  }
+
   function getModel(modelId?: string) {
-    const resolved = resolveModel(modelId);
+    const resolved = resolveModel(modelId ?? selection.model ?? undefined);
     
     if (resolved.provider === 'anthropic') {
       return createAnthropic({ apiKey: resolved.apiKey })(resolved.id);
@@ -111,7 +134,7 @@ export function createModelRouter(config: CliConfig): ModelRouter {
     // drops DeepSeek's reasoning_content on both input and output.
     if (resolved.provider === 'deepseek') {
       const thinkingEnabled = config.deepseekThinking !== false;
-      const reasoningEffort = config.deepseekReasoningEffort ?? 'medium';
+      const reasoningEffort = selection.effort ?? config.deepseekReasoningEffort ?? 'medium';
       const deepseek = createDeepSeek({
         baseURL: resolved.baseURL, apiKey: resolved.apiKey,
         fetch: async (input, init) => {
@@ -149,5 +172,8 @@ export function createModelRouter(config: CliConfig): ModelRouter {
     getModel,
     resolveModel,
     listModels: () => allModels,
+    getSelection: () => ({ ...selection }),
+    selectModel,
+    getEffort,
   };
 }

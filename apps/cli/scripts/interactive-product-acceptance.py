@@ -308,7 +308,12 @@ def run():
                 return
 
             if STATE_ONLY:
-                query('/model pty-alternate')
+                query('/model')
+                wait(lambda s: 'Select model' in s and 'pty-alternate' in s, 'model picker opened')
+                raw_ready()
+                send(b'\x1b[A')
+                wait(lambda s: re.search(r'❯\s+3\. pty-alternate', s), 'alternate model focused')
+                send(b'\r')
                 wait(lambda s: 'Selected model: pty-alternate' in s and 'Type your query' in s, 'alternate model selected')
                 query('STATE_PLAN_CASE')
                 outcome = wait(lambda s: 'approval' if 'Do you want to proceed?' in s else 'done' if 'STATE_PLAN_COMPLETE' in s else None, 'plan tool execution')
@@ -417,7 +422,10 @@ def run():
                 check('/permissions', 'Permission mode: plan')
                 check('/mode invalid-fixture-mode', 'Unknown mode: invalid-fixture-mode')
                 check('/permissions default', 'Permission mode: default')
-                check('/model', 'pty-fixture (local)')
+                query('/model')
+                wait(lambda s: 'Select model' in s and 'pty-fixture' in s and '(local)' in s and 'Default (recommended)' in s, 'model picker')
+                close_panel('model picker cancelled')
+                assert not requests, 'model picker dispatched a request'
                 check('/model missing-fixture-model', 'Model not found: missing-fixture-model')
                 check('/model pty-fixture', 'Selected model: pty-fixture')
                 check('/add-dir', 'Provide a directory path.')

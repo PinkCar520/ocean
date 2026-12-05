@@ -9,7 +9,7 @@ export const COMMANDS = [
   { name: '/resume', desc: 'Resume a saved session' },
   { name: '/tasks', desc: 'Show the current plan and task status' },
   { name: '/permissions', desc: 'Show or set the permission mode' },
-  { name: '/model', desc: 'Switch or list models' },
+  { name: '/model', desc: 'Select or switch models' },
   { name: '/skills', desc: 'List active skills' },
   { name: '/tools', desc: 'List built-in tools' },
   { name: '/mcp', desc: 'List MCP servers' },

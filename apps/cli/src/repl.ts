@@ -10,6 +10,7 @@ import { LifecycleHooks } from './utils/lifecycle-hooks.js';
 import type { ModelMessage } from 'ai';
 import type { CliConfig, LoadedSkill, ToolContext } from './types.js';
 import { createModelRouter } from './llm/model-router.js';
+import { preferencePath } from './llm/modelSelection.js';
 import { runOceanCoreLocal, runOceanCoreEphemeral } from './llm/core-local-runtime.js';
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
 import { compactContext, type Compaction } from './llm/compaction.js';
@@ -99,6 +100,7 @@ export async function runRepl(options: ReplOptions) {
     // Use Ink UI for interactive terminal
     await runInkApp({
       userId: options.userId,
+      modelId: options.modelId,
       workspace: options.workspace,
       continueSession: options.continueSession,
       resume: options.resume,
@@ -763,7 +765,7 @@ async function runReadlineRepl(options: ReplOptions) {
 
   console.log(chalk.gray(`[Config] Default Provider: ${cliConfig.defaultAiProvider || '(none)'}`));
 
-  const modelRouter = createModelRouter(cliConfig);
+  const modelRouter = createModelRouter(cliConfig, { preferenceFile: preferencePath(options.userId), initialModel: options.modelId });
   const models = modelRouter.listModels();
   console.log(chalk.gray(`[LLM] Available models: ${models.map((m: any) => m.id).join(', ')}`));
 
@@ -1023,7 +1025,12 @@ async function handleCommand(
     }
     case 'model': {
       const models = modelRouter.listModels();
-      if (args) console.log(chalk.gray(`Selected model: ${args}`));
+      if (args) {
+        try {
+          modelRouter.selectModel(args === 'default' ? null : args);
+          console.log(chalk.gray('Selected model: ' + modelRouter.resolveModel(modelRouter.getSelection().model ?? undefined).id));
+        } catch (error) { console.log(chalk.red(error instanceof Error ? error.message : String(error))); }
+      }
       else {
         console.log(chalk.bold('\n▸ Available Models:'));
         for (const m of models) console.log(`  ${m.id} (${m.provider})`);

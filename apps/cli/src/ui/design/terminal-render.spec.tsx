@@ -9,6 +9,8 @@ import { AuthUI } from '../auth.js';
 import { ApprovalPrompt, permissionOptions, type ApprovalPromptInput } from '../approval-prompt.js';
 import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { SkillsPanel } from '../skills-panel.js';
+import { ModelPicker } from '../ModelPicker.js';
+import { createModelRouter } from '../../llm/model-router.js';
 import { McpPanel, type McpPanelInput } from '../mcp-panel.js';
 import { MessageList, RunStatus } from '../message-list.js';
 import { attachReferences } from '../contextReferences.js';
@@ -443,5 +445,32 @@ it('retains a generated but uncommitted reply with an explicit warning after a p
     await vi.waitFor(() => expect(terminal.read()).toContain('Generated answer survives'));
     expect(terminal.read()).toContain('not committed to the session');
     expect(terminal.read()).toContain('Agent final reply commit conflict');
+  });
+});
+
+it('model picker separates focus from selection and commits only once', async () => {
+  const router = createModelRouter({ defaultAiProvider: 'local', localModel: 'alpha,beta' });
+  const select = vi.fn();
+  await withTerminal(<ModelPicker router={router} onSelect={select} onCancel={() => {}} />, 80, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Select model'));
+    expect(t.read()).toMatch(/❯ 1\. Default \(recommended\) ✓/);
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯ 2\. alpha/));
+    expect(select).not.toHaveBeenCalled();
+    await t.key('\r');
+    await vi.waitFor(() => expect(select).toHaveBeenCalledWith('alpha', undefined));
+    expect(select).toHaveBeenCalledTimes(1);
+  });
+});
+it('model picker scrolls and cancels without committing', async () => {
+  const router = createModelRouter({ defaultAiProvider: 'local', localModel: Array.from({length: 15}, (_, i) => 'model-' + i).join(',') });
+  const select = vi.fn(), cancel = vi.fn();
+  await withTerminal(<ModelPicker router={router} onSelect={select} onCancel={cancel} />, 80, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10 of 16'));
+    t.reset(); await t.key('\x1b[A');
+    await vi.waitFor(() => expect(t.read()).toContain('Showing 7-16 of 16'));
+    await t.key('\x1b');
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    expect(select).not.toHaveBeenCalled();
   });
 });

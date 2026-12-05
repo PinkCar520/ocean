@@ -18,6 +18,8 @@ import { discoverSkills } from '../skills/loader.js';
 import { SkillAvailability } from '../skills/availability.js';
 import { McpPanel, type McpPanelInput } from './mcp-panel.js';
 import { SkillsPanel } from './skills-panel.js';
+import { ModelPicker } from './ModelPicker.js';
+import { preferencePath, type ModelEffort } from '../llm/modelSelection.js';
 import { McpClientManager } from '../mcp/client.js';
 import { coreReplyText, SessionStore, type StoredSession } from '../utils/session-store.js';
 import { formatTaskPlan } from '../utils/task-manager.js';
@@ -94,6 +96,8 @@ export function InkApp(props: InkAppProps) {
   const [mcpOpen, setMcpOpen] = useState(false);
   const mcpInput = useRef<McpPanelInput | null>(null);
   const [skillsOpen, setSkillsOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  const modelInput = useRef<OceanInputHandler | null>(null);
   const [, refreshSkills] = useState(0);
   const [commandOutput, setCommandOutput] = useState<string | null>(null);
   const [commandType, setCommandType] = useState<'help' | 'model' | 'skills' | 'tools' | 'mcp' | 'tasks' | 'error' | null>(null);
@@ -134,12 +138,23 @@ export function InkApp(props: InkAppProps) {
     if (exitHintTimer.current) clearTimeout(exitHintTimer.current);
   }, []);
 
-  const models = props.modelRouter.listModels();
-
   useEffect(() => {
-    const resolved = props.modelRouter.resolveModel();
+    const resolved = props.modelRouter.resolveModel(props.modelRouter.getSelection().model ?? undefined);
     setSelectedModel(resolved.id);
   }, []);
+
+  const commitModel = (model: string | null, effort?: ModelEffort) => {
+    try {
+      props.modelRouter.selectModel(model, effort);
+      const resolved = props.modelRouter.resolveModel(model ?? undefined);
+      setSelectedModel(resolved.id);
+      setCommandOutput('✓ Selected model: ' + resolved.id + (effort ? ' · ' + effort + ' effort' : ''));
+      setCommandType('model');
+    } catch (err) {
+      setCommandOutput('✗ ' + (err instanceof Error ? err.message : String(err)));
+      setCommandType('error');
+    }
+  };
 
   const listReferenceFiles = useCallback(async () => {
     const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
@@ -187,7 +202,7 @@ export function InkApp(props: InkAppProps) {
       const refreshed = await toAgentToolSet(props.toolContext, props.mcpManager, props.skills, props.sessionStore);
       for (const name of Object.keys(props.tools)) delete props.tools[name];
       Object.assign(props.tools, refreshed);
-      const model = props.modelRouter.getModel(selectedModel);
+      const model = props.modelRouter.getModel();
       const systemPrompt = props.skillAvailability ? buildSystemPrompt(userId, props.skills, props.workspace) : props.systemPrompt;
       const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
       const sessionId = props.activeSession.session.id;
@@ -443,20 +458,8 @@ export function InkApp(props: InkAppProps) {
       }
 
       case 'model':
-        if (args) {
-          const exists = models.some(m => m.id === args);
-          if (exists) {
-            setSelectedModel(args);
-            setCommandOutput(`✓ Selected model: ${args}`);
-          } else {
-            setCommandOutput(`✗ Model not found: ${args}`);
-            setCommandType('error');
-          }
-        } else {
-          const modelList = models.map(m => `  ${m.id} (${m.provider})`).join('\n');
-          setCommandOutput(`▸ Available Models:\n${modelList}`);
-        }
-        setCommandType('model');
+        if (args) commitModel(args === 'default' ? null : args);
+        else setModelOpen(true);
         break;
 
       case 'skills':
@@ -495,7 +498,7 @@ export function InkApp(props: InkAppProps) {
         setCommandOutput(`Unknown command: /${command}. Type /help for available commands.`);
         setCommandType('error');
     }
-  }, [models, props, displayName, permissionPolicy, exit]);
+  }, [props, displayName, permissionPolicy, exit]);
 
   const handleAppInput: OceanInputHandler = (input, key) => {
     if (approvalInput.current || props.approvalCoordinator.getPending().length) {
@@ -505,7 +508,8 @@ export function InkApp(props: InkAppProps) {
     }
     if (mcpInput.current) { mcpInput.current(input, key); return; }
     if (skillsInput.current) { skillsInput.current(input, key); return; }
-    if (mcpOpen || skillsOpen) return;
+    if (modelInput.current) { modelInput.current(input, key); return; }
+    if (mcpOpen || skillsOpen || modelOpen) return;
     if (key.ctrl && input === 'o') { setExpandToolResults(value => !value); return; }
     if (key.shift && key.tab && !isThinking && props.setSessionMode) {
       const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
@@ -548,7 +552,7 @@ export function InkApp(props: InkAppProps) {
         skills={props.skills}
       />
 
-      {!mcpOpen && !skillsOpen && <MessageList
+      {!mcpOpen && !skillsOpen && !modelOpen && <MessageList
         messages={messages}
         streamingText={streamingText}
         uncommittedReply={uncommittedReply}
@@ -562,7 +566,7 @@ export function InkApp(props: InkAppProps) {
         error={error}
       />}
 
-      <RunStatus active={isThinking && !pendingApproval && !skillsOpen && !mcpOpen} />
+      <RunStatus active={isThinking && !pendingApproval && !skillsOpen && !mcpOpen && !modelOpen} />
 
       {pendingApproval && (
         <ApprovalPrompt
@@ -580,7 +584,10 @@ export function InkApp(props: InkAppProps) {
           try { props.toolContext.verifyWorkspaceTrust?.(); props.skillAvailability?.toggle(skill); refreshSkills(n => n + 1); }
           catch (err) { setError(String(err)); }
         }} onClose={() => setSkillsOpen(false)} />}
-      <Box display={pendingApproval || skillsOpen || mcpOpen ? 'none' : 'flex'} flexDirection="column">
+      {modelOpen && <ModelPicker router={props.modelRouter} inputRouter={modelInput}
+        onSelect={(model, effort) => { commitModel(model, effort); setModelOpen(false); }}
+        onCancel={() => { setCommandOutput('Kept model as ' + selectedModel); setCommandType('model'); setModelOpen(false); }} />}
+      <Box display={pendingApproval || skillsOpen || mcpOpen || modelOpen ? 'none' : 'flex'} flexDirection="column">
       <MessageInput
         key={props.activeSession.session.id}
         history={messages.flatMap((message) => {
@@ -595,7 +602,7 @@ export function InkApp(props: InkAppProps) {
         skillCommands={userSkillCommands(props.skills)}
         frameHeight={frameHeight}
         rowsBelowInput={showExitHint ? 1 : 0}
-        isActive={!pendingApproval && !skillsOpen && !mcpOpen}
+        isActive={!pendingApproval && !skillsOpen && !mcpOpen && !modelOpen}
         inputRouter={composerInput}
       />
 
@@ -632,7 +639,7 @@ async function resolveDisplayName(apiKey: string | null): Promise<string | undef
 /**
  * Initialize and render the Ink app
  */
-type InkAppOptions = { userId: string; workspace: string; continueSession?: boolean; resume?: string; newSessionId?: string; forkSession?: boolean; commandAdditionalDirectories?: readonly string[] };
+type InkAppOptions = { modelId?: string; userId: string; workspace: string; continueSession?: boolean; resume?: string; newSessionId?: string; forkSession?: boolean; commandAdditionalDirectories?: readonly string[] };
 
 export async function runInkApp(options: InkAppOptions) {
   let next = options;
@@ -672,7 +679,7 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
     workspacePath: options.workspace,
   };
 
-  const modelRouter = createModelRouter(cliConfig);
+  const modelRouter = createModelRouter(cliConfig, { preferenceFile: preferencePath(options.userId), initialModel: options.modelId });
 
   const skillAvailability = new SkillAvailability(discoverSkills(options.workspace, undefined, options.commandAdditionalDirectories), options.workspace);
   const skills = skillAvailability.enabled;
