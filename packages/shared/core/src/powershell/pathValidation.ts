@@ -7,6 +7,7 @@ import { CMDLET_PATH_CONFIG, COMMON_SWITCHES, COMMON_VALUE_PARAMS, matchesParam,
 import { adaptPowerShellSecurityEvidence, isCwdChangingCmdlet, resolveToCanonical, isPowerShellParameter, isNullRedirectionTarget, type ParsedCommandElement, type ParsedPowerShellCommand } from './readOnlyValidation.js';
 import { analyzePowerShellPaths, classifyPowerShellPath, hasComplexColonValue, isDangerousPowerShellRemovalPath as isDangerousRemovalPath, isDangerousPowerShellRemovalRawPath as isDangerousRemovalRawPath, type PowerShellAstEvidence, type PowerShellPathAccess } from './ast.js';
 import type { PermissionMode } from '../permission-policy.js';
+import { allWorkingDirectories, checkPathSafetyForAutoEdit } from '../permissions/filesystem.js';
 
 const MAX_DIRS_TO_LIST = 5;
 type PermissionRule = { path: string; operation: 'read' | 'write' };
@@ -27,7 +28,6 @@ export interface PowerShellPathHost {
 }
 type ToolPermissionContext = PowerShellPathHost & { nativeAccesses: readonly PowerShellPathAccess[] };
 
-function allWorkingDirectories(context: ToolPermissionContext): string[] { return [context.workspace]; }
 function getDirectoryForPath(target: string): string { return dirname(target); }
 // Suggestion shape is a candidate only. Host remains responsible for user
 // confirmation, scoping, and persistence; do not synthesize read-rule grants.
@@ -83,13 +83,20 @@ async function validatePath(filePath: string, cwd: string, context: ToolPermissi
   };
   if (native?.removal && isDangerousRemovalPath(lexical)) return { allowed: false, resolvedPath: lexical, decisionReason: { type: 'rule', rule: { path: lexical, operation } } };
   const raw = decision(lexical);
-  if (raw) return raw;
+  if (raw?.decisionReason?.type === 'rule') return raw;
   const proof = native ?? context.nativeAccesses.find(a => a.operation === operation && a.target === target && !a.denyOnly);
   if (!proof || proof.denyOnly || classification.kind !== 'filesystem') return fail(lexical, 'Path evidence is incomplete or ambiguous');
   try {
     const resolvedPath = await context.resolvePath(operation, lexical);
     if (proof.removal && isDangerousRemovalPath(resolvedPath)) return { allowed: false, resolvedPath, decisionReason: { type: 'rule', rule: { path: resolvedPath, operation } } };
-    return decision(resolvedPath) ?? { allowed: true, resolvedPath };
+    const resolvedDecision = decision(resolvedPath);
+    if (resolvedDecision?.decisionReason?.type === 'rule') return resolvedDecision;
+    if (raw || resolvedDecision) return raw ?? resolvedDecision!;
+    if (operation === 'write') {
+      const safety = checkPathSafetyForAutoEdit(lexical, [resolvedPath], context);
+      if (!safety.safe) return { allowed: false, resolvedPath, decisionReason: { type: 'safetyCheck', reason: safety.message } };
+    }
+    return { allowed: true, resolvedPath };
   } catch { return fail(lexical, 'Path is outside the permitted filesystem boundary or cannot be resolved'); }
 }
 

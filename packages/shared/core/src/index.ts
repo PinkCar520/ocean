@@ -199,3 +199,6 @@ export { transformRawOutput as transformPowerShellRawOutput, mapStatementType as
 
 export { checkPowerShellPathEvidence, extractPathsFromCommand } from './powershell/pathValidation.js';
 export type { PowerShellPathDecision, PowerShellPathHost } from './powershell/pathValidation.js';
+
+export { checkPathSafetyForAutoEdit, hasSuspiciousWindowsPathPattern, allWorkingDirectories, pathInWorkingPath, pathInAllowedWorkingPath } from './permissions/filesystem.js';
+export type { FilesystemPermissionContext } from './permissions/filesystem.js';

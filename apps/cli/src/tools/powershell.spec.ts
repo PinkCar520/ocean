@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from './powershell.js';
-import { decodePowerShellAst, checkPowerShellPathEvidence, collectPowerShellGuardDecisions, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, powershellToolCheckExactMatchPermission, powershellToolCheckPermission, collectPowerShellFallbackDecisions, reducePowerShellDecisions, referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo, getPowerShellCommandPrefixStatic, getPowerShellCompoundCommandPrefixesStatic, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
+import { decodePowerShellAst, checkPathSafetyForAutoEdit, hasSuspiciousWindowsPathPattern, allWorkingDirectories, pathInAllowedWorkingPath, checkPowerShellPathEvidence, collectPowerShellGuardDecisions, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, powershellToolCheckExactMatchPermission, powershellToolCheckPermission, collectPowerShellFallbackDecisions, reducePowerShellDecisions, referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo, getPowerShellCommandPrefixStatic, getPowerShellCompoundCommandPrefixesStatic, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
 import { execFileSync } from 'node:child_process';
 import { SecurityEngine } from '../utils/security.js';
 import { toAgentToolSet } from './index.js';
@@ -43,6 +43,22 @@ describe('CLI PowerShell tool', () => {
       changed.commands[0].elements[2].text = "'" + target + "'";
       expect(nativePowerShellReadOnlyPaths(changed), target).toBeUndefined();
     }
+  });
+
+  it('ports reference filesystem auto-edit checks for lexical and resolved paths', () => {
+    const cwd = process.cwd();
+    const context = { workspace: cwd, settingsPaths: [path.join(cwd, 'managed.json')] };
+    const ordinary = path.join(cwd, 'notes.txt');
+    expect(checkPathSafetyForAutoEdit(ordinary, [ordinary], context)).toEqual({ safe: true });
+    for (const relative of ['.GIT/config', '.claude/settings.local.json', '.ocean/config.json', '.bashrc', 'managed.json']) {
+      expect(checkPathSafetyForAutoEdit(ordinary, [path.join(cwd, relative)], context).safe, relative).toBe(false);
+    }
+    expect(hasSuspiciousWindowsPathPattern('GIT~1/config')).toBe(true);
+    expect(hasSuspiciousWindowsPathPattern('notes.txt.')).toBe(true);
+    expect(hasSuspiciousWindowsPathPattern('notes.txt')).toBe(false);
+    expect(allWorkingDirectories(context)).toEqual(new Set([cwd]));
+    expect(pathInAllowedWorkingPath([ordinary], [cwd])).toBe(true);
+    expect(pathInAllowedWorkingPath([ordinary, path.resolve(cwd, '../outside.txt')], [cwd])).toBe(false);
   });
 
   it('uses reference statement path constraints with the existing native Host boundary', async () => {

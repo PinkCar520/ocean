@@ -16,6 +16,7 @@ export type ParsedCommandElement = {
   text: string;
   elementTypes: string[];
   children: ({ type: string; text: string }[] | undefined)[];
+  redirections?: { target: string; isMerging: boolean }[];
 };
 export type ParsedStatement = {
   statementType: string;

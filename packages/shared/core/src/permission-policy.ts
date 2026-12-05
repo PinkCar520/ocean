@@ -1,6 +1,4 @@
-import ignore from 'ignore';
-import * as path from 'node:path';
-import { homedir } from 'node:os';
+import { matchesFileRule } from './permissions/filesystem.js';
 export { getManagedPermissionPaths } from './managed-permission-settings.js';
 import { parseShellCommand } from './shell-ast.js';
 import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
@@ -350,33 +348,7 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
   });
 }
 
-function matchesFileRule(pattern: string, candidate: string, origin?: PermissionRuleOrigin): boolean {
-  const workspace = origin?.workspaceRoot ?? process.cwd();
-  const home = origin?.homeRoot ?? homedir();
-  const target = candidate.startsWith('~/')
-    ? path.resolve(home, candidate.slice(2))
-    : path.resolve(workspace, candidate);
-  let root = workspace;
-  if (pattern.startsWith('//')) {
-    root = path.parse(target).root;
-    pattern = pattern.slice(1);
-    if (process.platform === 'win32' && /^\/[a-z]\//i.test(pattern)) {
-      if (root[0].toLowerCase() !== pattern[1].toLowerCase()) return false;
-      pattern = pattern.slice(2);
-    }
-  } else if (pattern.startsWith('~/')) {
-    root = home;
-    pattern = pattern.slice(1);
-  } else if (pattern.startsWith('/')) {
-    root = origin?.settingsRoot ?? workspace;
-  } else if (pattern.startsWith('./')) {
-    pattern = pattern.slice(2);
-  }
-  const local = path.relative(root, target);
-  if (!local || local === '..' || local.startsWith(`..${path.sep}`) || path.isAbsolute(local)) return false;
-  if (pattern.endsWith('/**')) pattern = pattern.slice(0, -3);
-  return ignore().add(pattern).ignores(local.split(path.sep).join('/'));
-}
+
 
 /** Narrow literal cmdlet subset for dynamic grants until native AST/path
  * validation is available. No variables, scripts, pipes, paths or aliases. */
