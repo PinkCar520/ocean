@@ -278,3 +278,7 @@ ReminderTool 和 ReminderExecutor 已有在系统授权、写入与读回之间�
 ### R02 验收修正 · Claude Code 原始授权派发语义（2026-12-05）
 
 复查同一基线 `a79afe052a55c6f37309f6695781d96d20c882c4` 的 `restored-src/src/services/tools/toolExecution.ts:918–931,1128–1207`：PreToolUse 后 resolveHookPermissionDecision，处理 Allow/Deny，采用已授权输入，然后直接 tool.call；此段没有统一 policyVersion 末端复核。`hooks/toolPermission/PermissionContext.ts:291–335` 保存用户/Hook 的权限更新后返回 Allow；`handlers/interactiveHandler.ts:204–230` 的 recheckPermission 针对尚未解决的审批提示，不是全工具派发门禁。原 P0 候选不能仅凭额外复核缺失定性为参考迁移缺陷；撤销其作为必做优化项的判定，不改变历史观察。Ocean Gateway `tool-executor.ts:626–696` 已绑定持久审批/Session grant 的身份、参数摘要、有效期及策略版本，Skill 特有复核保留。Gateway 先初始决策再 PreToolUse 与参考顺序不同，分布式异步窗口也不同；未执行故障注入，不宣称严格等价或已经证明无风险。Ocean 自身设计 §4（实时权限变更需重新授权）仍有效，若有实际违约证据按安全缺陷处理。本轮按所有者指示不为参考一致行为新增检查，不修改生产代码。R02 仍 partial，真实 OS sandbox、跨 Host 和独立外部评审边界不变。
+
+### R02 所有者交付验收决定（2026-12-05）
+
+所有者确认本轮 R02 研发交付验收成功并要求标记完成。记录任务状态 Accepted / Closed，保留前述独立安全复核的证据和限制，不改写为独立完整安全通过，不新增测试结果或删除未验证项。能力账本仍为 partial。后续不重新开启无边界源码迁移。

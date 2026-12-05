@@ -133,6 +133,10 @@ A01 只在正常回复、工具多回合、轮次预算、Stop 反馈、拒绝�
 
 ## 治理与后续路线
 
-- 能力迁移状态以[唯一账本](../../../migration/capabilities/manifest.json)为准。参考源码与审计覆盖见[能力覆盖盘点](../../../migration/capabilities/coverage-audit.md)、[独立审计](../../audit/core-v2/00-AUDIT-SUMMARY.md)。设计在 `docs/architecture/`，研发唯一入口为 [Issue #168](https://github.com/PinkCar520/ocean/issues/168)，[PR #167](https://github.com/PinkCar520/ocean/pull/167) 已合并；[PR #169](https://github.com/PinkCar520/ocean/pull/169) 已合并，R02 完整安全验收仍有阻断，下一交付为 A01，保持 Issue #168 唯一入口。旧 #146 和 #111 已作为重复关闭，既有证据和决策仍有效，不视为验收完成。GitHub Actions 负责自动验收。
+- 能力迁移状态以[唯一账本](../../../migration/capabilities/manifest.json)为准。参考源码与审计覆盖见[能力覆盖盘点](../../../migration/capabilities/coverage-audit.md)、[独立审计](../../audit/core-v2/00-AUDIT-SUMMARY.md)。设计在 `docs/architecture/`，研发唯一入口为 [Issue #168](https://github.com/PinkCar520/ocean/issues/168)，[PR #167](https://github.com/PinkCar520/ocean/pull/167) 已合并；[PR #169](https://github.com/PinkCar520/ocean/pull/169) 已合并，R02 本轮限定范围交付经所有者接受并关闭，完整安全认证仍未完成，下一交付为 A01，保持 Issue #168 唯一入口。旧 #146 和 #111 已作为重复关闭，既有证据和决策仍有效，不视为验收完成。GitHub Actions 负责自动验收。
 - **02 · Personal Context**：个人上下文和长期记忆。**03 · Proactive Agent**：主动式智能体。**04 · Ambient AI**：环境式智能体。三者依赖 01 的通用能力，不在此处重复建设。
 - Engineering Harness 与 UI Architecture Governance 保持独立治理专项，不算 01 下的新功能模块。
+
+### R02 交付关闭（2026-12-05）
+
+所有者确认 R02 本轮限定范围验收成果成功，研发交付状态 Accepted / Closed。PR #169 已合并，精确树 CI 与参考授权派发语义已复核。不再扩张权限迁移。此关闭不等于 CAP-PERMISSION-DECISION equivalent，不代表独立完整动态安全认证；真实 OS Sandbox、跨 Host 验收及已记录差异仍由现有账本跟踪。下一完整交付为 A01，保留 Phase 0/P0 安全门禁。
