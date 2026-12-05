@@ -3150,6 +3150,74 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  }, 30000);
 
  const cli = process.env.OCEAN_E2E_CLI_ENTRY;
+ (cli ? it : it.skip)('executes public CLI background tasks and schedule commands through real PostgreSQL and Worker', async () => {
+  const workspace = mkdtempSync(resolve(tmpdir(), 'ocean-cli-tasks-'));
+  const env = { ...process.env, HOME: workspace, USERPROFILE: workspace, OCEAN_API_KEY: auth(),
+   OCEAN_GATEWAY_URL: await app.getUrl(), OCEAN_AGENT_CORE: '' };
+  const execute = async (...args: string[]) => (await promisify(execFile)(process.execPath,
+   [cli!, 'tasks', ...args], { env, cwd: workspace, timeout: 20000, encoding: 'utf8' })).stdout;
+  const command = async (...args: string[]) => JSON.parse(await execute(...args));
+  const key = randomUUID();
+  const prompt = 'OCEAN_BROWSER_STREAM background CLI acceptance ' + key;
+  let runId: string | undefined;
+  let scheduleId: string | undefined;
+  let cancelledScheduleId: string | undefined;
+  let scheduledRunId: string | undefined;
+  try {
+   const started = await command('start', prompt, '--space', spaceId, '--model', providerModelId, '--request-id', key);
+   runId = started.id;
+   expect(started).toMatchObject({ status: 'queued', priority: 'background', idempotencyKey: key });
+   expect((await command('start', prompt, '--space', spaceId, '--model', providerModelId, '--request-id', key)).id).toBe(runId);
+   expect(await db.agentRun.count({ where: { userId, idempotencyKey: key } })).toBe(1);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested', status: 'pending' } })).toBe(1);
+   expect(await command('list', '--space', spaceId)).toEqual(expect.arrayContaining([expect.objectContaining({ id: runId, priority: 'background' })]));
+   expect(await command('status', runId!)).toMatchObject({ id: runId, status: 'queued' });
+   expect(await command('cancel', runId!)).toMatchObject({ id: runId, status: 'cancelled' });
+   expect(await db.runStep.count({ where: { runId } })).toBe(0);
+   expect(await command('retry', runId!)).toMatchObject({ id: runId, status: 'queued' });
+   worker.start();
+   try { await waitFor(runId!, 'succeeded'); } finally { worker.stop(); }
+   expect(await command('status', runId!)).toMatchObject({ status: 'succeeded' });
+   expect(await execute('output', runId!)).toContain('OCEAN_PROVIDER_OK');
+   const events = (await execute('output', runId!, '--events')).trim().split('\n').map(line => JSON.parse(line));
+   expect(events.some(event => event.type === 'run.output_delta')).toBe(true);
+   expect(events.map(event => event.sequence)).toEqual([...new Set(events.map(event => event.sequence))].sort((a,b) => a-b));
+   const cursor = events[0].sequence;
+   const suffix = (await execute('output', runId!, '--events', '--after', String(cursor))).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+   expect(suffix).toEqual(events.filter(event => event.sequence > cursor));
+   const replay = (await execute('output', runId!, '--events', '--follow', '--after', String(cursor))).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+   expect(replay).toEqual(suffix);
+   await expect(execute('output', runId!, '--after', '-1')).rejects.toMatchObject({ code: 1 });
+   await expect(execute('status', randomUUID())).rejects.toMatchObject({ code: 1 });
+   const schedule = await command('schedule', 'create', '* * * * *', 'CLI one-time schedule ' + key, '--space', spaceId, '--once');
+   scheduleId = schedule.id;
+   expect(schedule).toMatchObject({ active: true, recurring: false, spaceId });
+   expect(await command('schedule', 'list')).toEqual(expect.arrayContaining([expect.objectContaining({ id: scheduleId, active: true })]));
+   const cancelled = await command('schedule', 'create', '* * * * *', 'CLI cancelled schedule ' + key, '--space', spaceId);
+   cancelledScheduleId = cancelled.id;
+   expect(await command('schedule', 'cancel', cancelledScheduleId!)).toMatchObject({ id: cancelledScheduleId, active: false });
+   expect(await db.runSchedule.findUniqueOrThrow({ where: { id: cancelledScheduleId } })).toMatchObject({ active: false, nextRunAt: null });
+   const due = new Date(schedule.nextRunAt);
+   await Promise.all([schedules.dispatchDue(due), schedules.dispatchDue(due)]);
+   const persisted = await db.runSchedule.findUniqueOrThrow({ where: { id: scheduleId } });
+   scheduledRunId = persisted.lastRunId ?? undefined;
+   expect(typeof scheduledRunId).toBe('string');
+   expect(persisted).toMatchObject({ active: false, nextRunAt: null });
+   expect(await db.agentRun.count({ where: { userId, metadata: { path: ['scheduleId'], equals: scheduleId! } } })).toBe(1);
+   expect(await db.agentRun.count({ where: { userId, metadata: { path: ['scheduleId'], equals: cancelledScheduleId! } } })).toBe(0);
+   expect(await command('status', scheduledRunId!)).toMatchObject({ priority: 'background', status: 'queued' });
+   await command('cancel', scheduledRunId!);
+  } finally {
+   worker.stop();
+   for (const id of [scheduleId, cancelledScheduleId]) if (id) await db.runSchedule.updateMany({ where: { id }, data: { active: false, nextRunAt: null } });
+   for (const id of [runId, scheduledRunId]) if (id) {
+    const row = await db.agentRun.findUnique({ where: { id } });
+    if (row && ['queued','running','waiting_approval','waiting_input'].includes(row.status)) await runService.cancel(id, userId);
+   }
+   rmSync(workspace, { recursive: true, force: true });
+  }
+ }, 120000);
+
  (cli ? it : it.skip)('stops fresh CLI and Gateway Runs at the explicit model-turn boundary', async () => {
   const workspace = mkdtempSync(resolve(tmpdir(), 'ocean-turn-limit-'));
   const echo = registry.get('echo')!;
