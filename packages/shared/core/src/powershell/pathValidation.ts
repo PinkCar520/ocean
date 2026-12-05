@@ -22,6 +22,7 @@ type ResolvedPathCheckResult = { allowed: boolean; resolvedPath: string; decisio
 export interface PowerShellPathHost {
   cwd: string;
   workspace: string;
+  additionalWorkingDirectories?: ReadonlyMap<string, unknown>;
   mode?: PermissionMode;
   evaluatePath?: (operation: 'read' | 'write', target: string) => { action: 'allow' | 'deny' | 'ask'; source: string };
   resolvePath: (operation: 'read' | 'write', target: string) => Promise<string>;
