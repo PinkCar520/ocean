@@ -20,7 +20,7 @@ import type { LoadedSkill } from '../types.js';
 import { createSessionSkillPort } from '../skills/core-session-skills.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
-import { runChatLoop, type AnyApprovalHandler } from './chat.js';
+import type { AnyApprovalHandler } from './chat.js';
 import { recoveryStatePrompt } from './recovery-state.js';
 import { contextBudget, contextTokens, ContextCompactionError } from './compaction.js';
 import { createAiSdkModelPort } from './core-model-adapter.js';
@@ -221,11 +221,13 @@ export async function runOceanCoreEphemeral(
 async function executeCoreLocal(
   options: Omit<CoreLocalOptions, 'sessionStore'> & {
     sessionStore?: SessionStore; initialMessages?: readonly ModelMessage[];
+    serializeSessionWrite?: <T>(write: () => Promise<T>) => Promise<T>;
   },
   events: RuntimeEventStore,
   reserved = false,
 ) {
   const sessions = options.sessionStore;
+  const serializeSessionWrite = options.serializeSessionWrite ?? (async <T>(write: () => Promise<T>) => write());
   if (!sessions && (reserved || options.resume)) throw new Error('Ephemeral turns cannot resume.');
   const unresolved = sessions && await sessions.hasUnresolvedToolOutcome(options.sessionId, options.workspace);
   const saved = sessions && await sessions.loadPersisted(options.sessionId, options.workspace);
@@ -242,8 +244,9 @@ async function executeCoreLocal(
   const definitions = options.delegation && !Object.hasOwn(options.tools, 'delegate_task')
     ? loadSubagents(options.workspace)
     : [];
-  // Register the existing bounded read-only child runner as a Core tool.
-  // The parent still owns authorization, stable invocation IDs and journaling.
+  // Reference: restored-src/src/tools/AgentTool/runAgent.ts calls the same
+  // query() as QueryEngine. Ocean children likewise use the same execution
+  // entrypoint, with independent context and the parent's live authorization.
   const tools = definitions.length ? {
     ...options.tools,
     delegate_task: createDelegationTool(definitions, {
@@ -252,7 +255,24 @@ async function executeCoreLocal(
       systemPrompt,
       signal: options.signal,
       approvalHandler: options.delegation?.approvalHandler,
-      run: runChatLoop,
+      run: async (initialMessages, child) => {
+        const sessionId = child.journal?.sessionId ?? randomUUID();
+        const sessionStore = child.journal?.store;
+        // The reference records initial sidechain messages before query().
+        // Persist through the existing CAS transcript port, not a new log.
+        if (sessionStore) {
+          const seed = () => sessionStore.appendMessages(sessionId, options.workspace, 0, initialMessages);
+          await (child.serializeSessionWrite ? child.serializeSessionWrite(seed) : seed());
+        }
+        return executeCoreLocal({
+          sessionStore, sessionId, runId: randomUUID(), workspace: options.workspace,
+          initialMessages, serializeSessionWrite: child.serializeSessionWrite,
+          model: child.model, systemPrompt: child.systemPrompt, tools: child.tools,
+          authorization: options.authorization, streaming: true,
+          maxSteps: child.maxSteps, signal: child.signal,
+          completion: { verify: async (_, text) => text.trim() ? ['Child reply verified'] : [] },
+        }, sessionStore ? events : new MemoryRuntimeEventStore());
+      },
       ...(sessions && { persistence: { store: sessions, sessionId: options.sessionId, workspace: options.workspace } }),
     }),
   } : options.tools;
@@ -313,7 +333,7 @@ async function executeCoreLocal(
         }),
     transcript: {
       load: id => transcript.load(id),
-      append: (id, length, messages) => transcript.append(id, length, messages),
+      append: (id, length, messages) => serializeSessionWrite(() => transcript.append(id, length, messages)),
       ...(reserved && durableTranscript && { commitFinal: durableTranscript.commitFinal, commitStopFeedback: durableTranscript.commitStopFeedback }),
     },
     ...(recovery && {
