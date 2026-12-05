@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import type { LoadedSkill } from '../types.js';
 import { skillRevision } from '../skills/skill-revision.js';
+import { activateBundledSkill, type BundledSkillSession } from '../skills/bundledSkills.js';
 
 /** Expose loaded, versioned workspace skills through an explicit model tool. */
-export function createSkillActivationTool(skills: LoadedSkill[]) {
+export function createSkillActivationTool(skills: LoadedSkill[], session?: () => BundledSkillSession) {
   return {
     name: 'activate_skill',
     description: 'Load the full instructions for one of the listed Ocean skills.',
@@ -14,10 +15,12 @@ export function createSkillActivationTool(skills: LoadedSkill[]) {
       const skill = skills.find((item) => item.manifest.name === input.skill_name);
       if (!skill) return { error: `Skill "${input.skill_name}" is not available in this workspace.` };
       const instructions = skill.content;
+      const resourceDirectory = session ? await activateBundledSkill(skill, session()) : undefined;
       return {
         skill: skill.manifest.name,
         instructions,
         sourcePath: skill.sourcePath,
+        ...(resourceDirectory ? { resourceDirectory } : {}),
         skillRevision: skillRevision(skill, instructions),
       };
     },

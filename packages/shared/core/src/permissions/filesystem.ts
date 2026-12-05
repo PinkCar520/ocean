@@ -466,7 +466,7 @@ export function getFileReadIgnorePatterns(rules: readonly FilePatternRule[], tar
  * the surrounding session store, journal, settings or memory directory.
  */
 export interface InternalPathResource {
-  kind: 'plan' | 'projectMemory' | 'scratchpad' | 'toolResult' | 'sessionMemory' | 'agentMemory';
+  kind: 'plan' | 'projectMemory' | 'scratchpad' | 'toolResult' | 'sessionMemory' | 'agentMemory' | 'bundledSkill';
   path: string;
   scope: 'file' | 'directory';
   readable: boolean;

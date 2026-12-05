@@ -13,6 +13,7 @@ import { createBashTool, createFileReadTool, createFileWriteTool, createFileEdit
 import type { LoadedSkill, ToolContext } from '../types.js';
 import { createSkillActivationTool } from './skill-tool.js';
 import { skillRevision } from '../skills/skill-revision.js';
+import { bundledSkillResourceForPath } from '../skills/bundledSkills.js';
 import { createGitAgentTool } from './local/git-agent.js';
 import { createTaskPlanTool, type PlanStorage } from './task-plan.js';
 import { createPowerShellTool, resolvePowerShellCommandSegments, checkPowerShellSubcommandPolicy } from './powershell.js';
@@ -60,7 +61,7 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
     task_plan: taskPlan,
   };
   for (const tool of createWebTools()) tools[tool.name] = tool;
-  tools.activate_skill = createSkillActivationTool(skills);
+  tools.activate_skill = createSkillActivationTool(skills, () => ({ workspace: context.cwd, userId: context.userId, sessionId: context.getSessionId?.() ?? context.sessionId }));
   return tools;
 }
 
@@ -112,7 +113,9 @@ export async function toAgentToolSet(
   const internalResource = (name: string, lexical: string, resolved: string) =>
     scratchpadResource(name, lexical, resolved) ?? (name === 'file_read'
       ? planStorage?.toolResultResource?.(currentSessionId(), context.cwd, lexical, resolved) ??
-        planStorage?.sessionMemoryResource?.(currentSessionId(), context.cwd, lexical, resolved) : undefined);
+        planStorage?.sessionMemoryResource?.(currentSessionId(), context.cwd, lexical, resolved) ??
+        bundledSkillResourceForPath(skills, { workspace: context.cwd, userId: context.userId, sessionId: currentSessionId() },
+          lexical, resolved, skillName => permissionPolicy.evaluate('activate_skill', { skill_name: skillName }) === 'allow') : undefined);
   const checkFilePermission = async (name: string, input: any, cwd: string, allowInternalResource = true) => {
     if (typeof input?.path !== 'string' || !input.path.trim()) {
       throw new Error('A filesystem path is required.');

@@ -6,6 +6,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pluginContributions } from '../plugins/registry.js';
 import type { SkillManifest, LoadedSkill } from '../types.js';
+import { discoverBundledSkills } from './bundled/index.js';
 
 const skillSchema = z.object({
   name: z.string().trim().min(1),
@@ -164,6 +165,7 @@ export function getSkillByName(skills: LoadedSkill[], name: string): LoadedSkill
  */
 export function discoverSkills(workspace: string, home = homedir()): LoadedSkill[] {
   const entries: Array<{ descriptor: SkillDescriptor; skill: LoadedSkill; rank: number }> = [];
+  for (const skill of discoverBundledSkills()) entries.push({ descriptor: { id: skill.sourcePath, name: skill.manifest.name, source: 'plugin' }, skill, rank: -1 });
   const addDirectory = (directory: string, source: SkillDescriptor['source'], rank: number) => {
     for (const skill of loadSkillsFromDir(directory)) {
       const id = fs.realpathSync(skill.sourcePath);

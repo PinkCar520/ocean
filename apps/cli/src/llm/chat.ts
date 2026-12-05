@@ -439,7 +439,7 @@ export async function runChatLoop(
   const explicit = !options.stopHookActive && last?.role === 'user' && typeof last.content === 'string' ? last.content.match(/^\/([\w-]+)(?:\s|$)/)?.[1] : undefined;
   if (explicit && options.tools.activate_skill) {
     const activated = await applyApprovalGate({ activate_skill: options.tools.activate_skill }, options.approvalHandler, options.approvalOptions).activate_skill.execute({ skill_name: explicit }, { abortSignal: options.signal });
-    if (activated?.instructions) activationMessages.push({ role: 'user', content: `[Activated Skill: ${explicit}]\n${activated.instructions}\nResource directory: ${activated.sourcePath}` });
+    if (activated?.instructions) activationMessages.push({ role: 'user', content: `[Activated Skill: ${explicit}]\n${activated.instructions}\nResource directory: ${activated.resourceDirectory ?? activated.sourcePath}` });
   }
   messages = [...messages, ...activationMessages];
   if (options.delegation) {
@@ -728,7 +728,7 @@ export function activeSkillInstructions(messages: ModelMessage[]): string {
       if (part.type !== 'tool-result' || part.toolName !== 'activate_skill') continue;
       const output = part.output as any;
       const value = output?.value ?? output;
-      if (value && typeof value.skill === 'string' && typeof value.instructions === 'string') active.set(value.skill, `[Activated Skill: ${value.skill}]\n${value.instructions}\nResource directory: ${value.sourcePath}`);
+      if (value && typeof value.skill === 'string' && typeof value.instructions === 'string') active.set(value.skill, `[Activated Skill: ${value.skill}]\n${value.instructions}\nResource directory: ${value.resourceDirectory ?? value.sourcePath}`);
     }
   }
   return active.size ? '\nActivated skill guidance (subject to user instructions and tool permissions):\n' + [...active.values()].join('\n') : '';
