@@ -106,11 +106,15 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
   const skillInteractiveCommandApprovals: Record<string, true> = Object.create(null);
   const skillApprovalTools: Record<string, readonly string[]> = Object.create(null);
   for (const event of events) {
+    if (!event || typeof event !== 'object' || Array.isArray(event) ||
+        typeof event.runId !== 'string' || !event.runId.trim() ||
+        typeof event.at !== 'string' || !event.at.trim())
+      throw new Error('Malformed runtime event envelope');
     if (event.runId !== runId) throw new Error('Runtime event belongs to another run');
     if (event.schemaVersion !== undefined && event.schemaVersion !== 1) throw new Error('Unsupported runtime event schema');
     if (event.type === 'run.created') {
       if (created || revision !== 0) throw new Error('Duplicate run creation');
-      if (event.sessionId !== undefined && !event.sessionId.trim()) throw new Error('Invalid runtime session identity');
+      if (event.sessionId !== undefined && (typeof event.sessionId !== 'string' || !event.sessionId.trim())) throw new Error('Invalid runtime session identity');
       sessionId = event.sessionId;
       if (event.modelTurnLimit !== undefined &&
           (!Number.isSafeInteger(event.modelTurnLimit) || event.modelTurnLimit < 1))
@@ -161,7 +165,11 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
       completionVerified = false;
       pendingTools[invocation.id] = 'prepared';
     } else if (event.type === 'tool.rejected') {
-      if (!event.invocationId.trim() || !event.toolName.trim()) throw new Error('Invalid tool rejection event');
+      if (typeof event.invocationId !== 'string' || !event.invocationId.trim() ||
+          typeof event.toolName !== 'string' || !event.toolName.trim() ||
+          !['policy', 'approval', 'input'].includes(event.reason) ||
+          (event.transcriptRecorded !== undefined && event.transcriptRecorded !== true))
+        throw new Error('Invalid tool rejection event');
       if (event.transcriptRecorded === true) {
         if (event.reason !== 'approval' || state !== 'executing_tools' ||
             !Object.hasOwn(queuedTools, event.invocationId) ||
@@ -171,7 +179,9 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
         pendingTools[event.invocationId] = 'failed';
       }
     } else if (event.type === 'skill.activated') {
-      if (!event.skillId.trim() || state === 'completed' || state === 'failed' || state === 'cancelled')
+      if (typeof event.skillId !== 'string' || !event.skillId.trim() ||
+          !['plugin', 'user', 'project'].includes(event.source) ||
+          state === 'completed' || state === 'failed' || state === 'cancelled')
         throw new Error('Invalid skill activation identity');
       if (event.allowedTools !== undefined &&
           (!Array.isArray(event.allowedTools) ||
@@ -211,17 +221,20 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
       else delete skillApprovalTools[event.skillId];
     } else if (event.type === 'run.completion_verified') {
       if ((state !== 'calling_model' && state !== 'persisting_results') ||
-          completionVerified || !event.checks.length || event.checks.some(check => !check.trim()) ||
+          completionVerified || !Array.isArray(event.checks) || !event.checks.length ||
+          event.checks.some(check => typeof check !== 'string' || !check.trim()) ||
           (Object.keys(queuedTools).some(id => !Object.hasOwn(pendingTools, id)) || Object.values(pendingTools).some(value => value === 'prepared' || value === 'unknown')))
         throw new Error('Invalid completion verification');
       completionVerified = true;
     } else if (event.type === 'tool.settled') {
       if (event.outcome !== 'succeeded' && event.outcome !== 'failed' && event.outcome !== 'unknown')
         throw new Error('Invalid tool settlement outcome');
-      if (pendingTools[event.invocationId] !== 'prepared') throw new Error('Tool settlement without preparation');
+      if (typeof event.invocationId !== 'string' || !event.invocationId.trim() ||
+          pendingTools[event.invocationId] !== 'prepared') throw new Error('Tool settlement without preparation');
       pendingTools[event.invocationId] = event.outcome;
     } else if (event.type === 'tool.reconciled') {
-      if (pendingTools[event.invocationId] !== 'unknown' || (event.outcome !== 'succeeded' && event.outcome !== 'failed'))
+      if (typeof event.invocationId !== 'string' || !event.invocationId.trim() ||
+          pendingTools[event.invocationId] !== 'unknown' || (event.outcome !== 'succeeded' && event.outcome !== 'failed'))
         throw new Error('Only unknown tool outcomes can be reconciled');
       pendingTools[event.invocationId] = event.outcome;
       if (state === 'cancelled') reconciledSinceCancellation = true;

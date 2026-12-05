@@ -311,7 +311,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
     });
     await tx.runEvent.create({ data: {
       id: event.id, runId: event.runId, sequence: event.sequence,
-      type: event.type, occurredAt: new Date(event.occurredAt), payload: event,
+      type: event.type, occurredAt: new Date(event.occurredAt), payload: event as Prisma.InputJsonValue,
     } });
   }
 

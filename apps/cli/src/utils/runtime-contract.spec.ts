@@ -130,6 +130,21 @@ describe('host-neutral agent runtime', () => {
 });
 
 describe('runtime replay input validation', () => {
+ it('rejects malformed persisted envelopes, rejection discriminators and Skill sources', async () => {
+  const store = new MemoryRuntimeEventStore();
+  const created: RuntimeEvent = { type: 'run.created', runId: 'r', at: '2026-01-01T00:00:00Z' };
+  await expect(store.append('r', 0, [{ ...created, at: 1 } as unknown as RuntimeEvent]))
+   .rejects.toThrow('Malformed runtime event envelope');
+  await store.append('r', 0, [created]); // Historical unversioned events remain supported.
+  for (const event of [
+   { type: 'tool.rejected', runId: 'r', at: created.at, invocationId: 'call', toolName: 'echo', reason: 'unknown' },
+   { type: 'tool.rejected', runId: 'r', at: created.at, invocationId: 'call', toolName: 'echo', reason: 'approval', transcriptRecorded: 'true' },
+   { type: 'skill.activated', runId: 'r', at: created.at, skillId: 'skill', source: 'unknown' },
+  ]) {
+   await expect(store.append('r', 1, [event as unknown as RuntimeEvent])).rejects.toThrow(/Invalid (tool rejection event|skill activation identity)/);
+   expect(await store.read('r')).toEqual([created]);
+  }
+ });
  it('rejects transitions without a creation event', () => {
   expect(() => replayRuntime('r', [{
    type: 'run.transitioned', runId: 'r', at: '2026-01-01T00:00:00Z',

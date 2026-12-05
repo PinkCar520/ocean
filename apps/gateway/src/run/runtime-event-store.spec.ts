@@ -2,6 +2,15 @@ import { PrismaRuntimeEventStore } from './runtime-event-store';
 import type { PrismaClient } from '@prisma/client';
 
 describe('Gateway portable runtime event persistence', () => {
+ it('rejects malformed historical JSON rather than replaying an invalid rejection discriminator', async () => {
+  const at = '2026-01-01T00:00:00Z';
+  const rows = [
+   { sequence: 1, payload: { type: 'run.created', runId: 'r', at } },
+   { sequence: 2, payload: { type: 'tool.rejected', runId: 'r', at, invocationId: 'call', toolName: 'echo', reason: 'unknown' } },
+  ];
+  const prisma = { runtimeCoreEvent: { findMany: async () => rows } } as unknown as PrismaClient;
+  await expect(new PrismaRuntimeEventStore(prisma).read('r')).rejects.toThrow('Invalid tool rejection event');
+ });
  it('replays committed events and rejects stale append revisions', async () => {
   const rows: Array<{ sequence: number; payload: unknown }> = [];
   const prisma = {
