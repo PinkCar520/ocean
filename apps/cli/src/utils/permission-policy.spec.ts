@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PermissionPolicy } from './permission-policy.js';
+import { readProjectMemory, updateProjectMemory } from './project-context.js';
 import { SessionPermissionGrants, skillCommandRulesMatch, checkEditableInternalPath, checkReadableInternalPath } from '@ocean/core';
 
 describe('CLI permission policy', () => {
@@ -44,6 +45,19 @@ describe('CLI permission policy', () => {
     expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('deny');
     await writeFile(settings, JSON.stringify({ mode: 'dontAsk' }));
     expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('deny');
+  });
+
+  it('does not read or create project memory through a redirected internal directory', async () => {
+    const { workspace, home } = await createRoots();
+    if (process.platform === 'win32') return;
+    const external = path.join(tempRoot, 'external');
+    await mkdir(external);
+    await symlink(external, path.join(home, '.ocean'));
+    await expect(updateProjectMemory(workspace, 'note', 'project fact', home))
+      .rejects.toThrow('Unsafe Ocean project memory directory.');
+    // A missing memory subtree must not be created through the symlink.
+    await expect(readFile(path.join(external, 'memory', 'notes.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(readProjectMemory(workspace, home)).toEqual([]);
   });
 
   it('requires all internal path forms to match one Host-owned resource', async () => {
