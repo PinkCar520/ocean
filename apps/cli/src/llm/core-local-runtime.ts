@@ -17,7 +17,7 @@ import {
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
 import { SessionTranscriptPort } from '../utils/agent-transcript-port.js';
 import { createCliRuntimeRecovery } from '../utils/core-runtime-recovery.js';
-import { readCoreFinalText, readCoreStopFeedback, type SessionStore } from '../utils/session-store.js';
+import { coreReplyText, readCoreFinalText, readCoreStopFeedback, type SessionStore } from '../utils/session-store.js';
 import type { LoadedSkill } from '../types.js';
 import { createSessionSkillPort, type SessionSkillActivation } from '../skills/core-session-skills.js';
 import { buildCatalogXml } from '../skills/loader.js';
@@ -201,11 +201,10 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
       // It may be from a previous committed round or the failed write window.
       // Refuse ambiguity rather than granting an extra model request.
       const feedbackIndex = persisted.messages.length - 2;
-      if (last?.role === 'user' && previous?.role === 'assistant' &&
-          typeof previous.content === 'string' && feedbackIndex > (persisted.coreTurn?.promptIndex ?? -1) &&
+      if (last?.role === 'user' && coreReplyText(previous) !== undefined && feedbackIndex > (persisted.coreTurn?.promptIndex ?? -1) &&
           stop?.messageIndex !== feedbackIndex)
         throw new Error('Previous Stop feedback has no matching Run receipt; manual recovery is required.');
-      if (snapshot.completionVerified || (last?.role === 'assistant' && typeof last.content === 'string' &&
+      if (snapshot.completionVerified || (coreReplyText(last) !== undefined &&
           persisted.messages.length - 1 > (persisted.coreTurn?.promptIndex ?? -1)))
         throw new Error('Previous final reply has no matching Run receipt; manual recovery is required.');
       await runtime.markInterrupted(runId);

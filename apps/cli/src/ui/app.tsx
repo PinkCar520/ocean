@@ -19,7 +19,7 @@ import { SkillAvailability } from '../skills/availability.js';
 import { McpPanel, type McpPanelInput } from './mcp-panel.js';
 import { SkillsPanel } from './skills-panel.js';
 import { McpClientManager } from '../mcp/client.js';
-import { SessionStore, type StoredSession } from '../utils/session-store.js';
+import { coreReplyText, SessionStore, type StoredSession } from '../utils/session-store.js';
 import { formatTaskPlan } from '../utils/task-manager.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
 import { StatusBar } from './status-bar.js';
@@ -99,6 +99,7 @@ export function InkApp(props: InkAppProps) {
   const [commandType, setCommandType] = useState<'help' | 'model' | 'skills' | 'tools' | 'mcp' | 'tasks' | 'error' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [streamingText, setStreamingText] = useState<string>('');
+  const [uncommittedReply, setUncommittedReply] = useState<string>('');
   const [showExitHint, setShowExitHint] = useState(false);
   const exitHintArmed = useRef(false);
   const exitHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -164,6 +165,7 @@ export function InkApp(props: InkAppProps) {
     setCommandType(null);
     setError(null);
     setStreamingText('');
+    setUncommittedReply('');
 
     if (trimmed.toLowerCase() === '/mcp') { setMcpOpen(true); return; }
     if (trimmed.toLowerCase() === '/skills') { setSkillsOpen(true); return; }
@@ -179,6 +181,7 @@ export function InkApp(props: InkAppProps) {
     setIsWaitingInput(false);
     const abortController = new AbortController();
     activeAbortController.current = abortController;
+    let finalCandidate = '';
 
     try {
       const refreshed = await toAgentToolSet(props.toolContext, props.mcpManager, props.skills, props.sessionStore);
@@ -229,6 +232,7 @@ export function InkApp(props: InkAppProps) {
         delegation: { approvalHandler: props.approvalHandler },
         completion: {
           verify: async (_, text) => {
+            finalCandidate = text;
             if (!text.trim()) return [];
             const stop = await hooks.run('Stop', { last_assistant_message: text }, abortController.signal);
             if (stop.blocked) {
@@ -282,7 +286,13 @@ export function InkApp(props: InkAppProps) {
       setCurrentToolResults([]);
     } catch (err: any) {
       const saved = await props.sessionStore.loadPersisted(props.activeSession.session.id, props.workspace).catch(() => undefined);
-      if (saved) setMessages(saved.messages);
+      if (saved) {
+        props.activeSession.session = saved;
+        setMessages(saved.messages);
+      }
+      // Do not promote an uncommitted candidate to conversation history.
+      // Keep it visible for the user instead of erasing their generated reply.
+      if (finalCandidate && coreReplyText(saved?.messages.at(-1)) !== finalCandidate) setUncommittedReply(finalCandidate);
       setError(abortController.signal.aborted ? 'Stopped current turn.' : (err.message || 'Unknown error occurred'));
       setStreamingText('');
       setCurrentToolCalls([]);
@@ -541,6 +551,7 @@ export function InkApp(props: InkAppProps) {
       {!mcpOpen && !skillsOpen && <MessageList
         messages={messages}
         streamingText={streamingText}
+        uncommittedReply={uncommittedReply}
         isThinking={isThinking && !pendingApproval}
         toolCalls={currentToolCalls}
         toolResults={currentToolResults}

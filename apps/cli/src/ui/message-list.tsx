@@ -38,6 +38,7 @@ function extractText(content: unknown): string {
 interface MessageListProps {
   messages: ModelMessage[];
   streamingText: string;
+  uncommittedReply?: string;
   isThinking: boolean;
   toolCalls: DisplayToolCall[];
   toolResults: DisplayToolResult[];
@@ -51,6 +52,7 @@ interface MessageListProps {
 export function MessageList({
   messages,
   streamingText,
+  uncommittedReply,
   isThinking,
   toolCalls,
   toolResults,
@@ -156,6 +158,11 @@ export function MessageList({
           </Box>
         </Box>
       )}
+
+      {uncommittedReply && <Box flexDirection="column" marginBottom={1}>
+        <Text color={cliColors.warning}>Generated reply — not committed to the session</Text>
+        <Markdown>{uncommittedReply}</Markdown>
+      </Box>}
 
       {/* Error */}
       {error && (

@@ -4,7 +4,7 @@ import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { countInlineModelTurns, replayRuntime } from '@ocean/core';
-import { readCoreFinalText, SessionStore } from '../utils/session-store.js';
+import { coreReplyText, readCoreFinalText, SessionStore } from '../utils/session-store.js';
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
 
 const next = vi.hoisted(() => vi.fn());
@@ -231,4 +231,51 @@ it.each([1, 2])('charges an accepted Stop continuation within a %i-turn CLI budg
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
+});
+
+
+it.each(['final receipt', 'Stop feedback receipt'] as const)('recovers structured provider reasoning at the %s without replaying tools', async boundary => {
+  const workspace = await mkdtemp(join(tmpdir(), 'ocean-reasoning-recovery-'));
+  try {
+    const sessions = new SessionStore(join(workspace, 'sessions'));
+    const session = await sessions.create(workspace);
+    const execute = vi.fn(async () => ({ value: 'evidence' }));
+    const options = {
+      sessionStore: sessions, sessionId: session.id, workspace, runtimeDirectory: join(workspace, 'events'),
+      prompt: 'Inspect and reply.', maxSteps: 4, model: {} as any, systemPrompt: 'Fixture.',
+      tools: { peek: { inputSchema: z.object({}), execute } },
+      authorization: { evaluate: async () => 'allow' as const },
+      completion: {
+        verify: async (_messages: readonly unknown[], text: string) => boundary === 'Stop feedback receipt' && text === 'draft' ? [] : ['verified'],
+        onIncomplete: async () => ({ role: 'user' as const, content: 'Improve the reply.' }),
+      },
+    };
+    next.mockResolvedValueOnce({ kind: 'tools', calls: [{ id: 'peek', name: 'peek', input: {} }], deepseekReasoning: 'tool continuation' })
+      .mockResolvedValueOnce({ kind: 'complete', text: boundary === 'Stop feedback receipt' ? 'draft' : 'final reply', deepseekReasoning: 'opaque reasoning' })
+      .mockResolvedValueOnce({ kind: 'complete', text: 'final reply', deepseekReasoning: 'revised reasoning' });
+    const original = sessions.appendMessages.bind(sessions);
+    const injected = vi.spyOn(sessions, 'appendMessages').mockImplementation(async (...args) => {
+      const saved = await original(...args);
+      if (boundary === 'final receipt' ? !!args[4] : !!args[5]) throw new Error('fixture post-commit failure');
+      return saved;
+    });
+    await expect(runOceanCoreLocal(options)).rejects.toThrow('fixture post-commit failure');
+    injected.mockRestore();
+    const persisted = await sessions.loadPersisted(session.id, workspace);
+    const runId = persisted.coreTurn!.runId;
+    expect(JSON.stringify(persisted.messages)).toContain('opaque reasoning');
+    const resumed = await runOceanCoreLocal({ ...options, sessionStore: new SessionStore(join(workspace, 'sessions')), prompt: '' });
+    expect(resumed).toMatchObject({ text: 'final reply', snapshot: { runId, state: 'completed' } });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(next).toHaveBeenCalledTimes(boundary === 'final receipt' ? 2 : 3);
+    const saved = await sessions.loadPersisted(session.id, workspace);
+    expect(readCoreFinalText(saved, runId)?.text).toBe('final reply');
+    expect(coreReplyText(saved.messages.at(-1))).toBe('final reply');
+  } finally { await rm(workspace, { recursive: true, force: true }); }
+});
+
+it('rejects non-final structured messages rather than weakening the receipt guard', () => {
+  expect(coreReplyText({ role: 'assistant', content: [{ type: 'reasoning', text: 'opaque' }] })).toBeUndefined();
+  expect(coreReplyText({ role: 'assistant', content: [{ type: 'text', text: 'reply' }, { type: 'tool-call', toolCallId: 'id', toolName: 'peek', input: {} }] })).toBeUndefined();
+  expect(coreReplyText({ role: 'assistant', content: [{ type: 'reasoning', text: 'opaque' }, { type: 'text', text: 'visible' }] })).toBe('visible');
 });

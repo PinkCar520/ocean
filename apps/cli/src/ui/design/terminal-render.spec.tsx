@@ -434,3 +434,14 @@ it('uses the reference Read permission dialog layout and only the trusted read-d
     await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('read', { kind: 'approved', scope: 'permissionUpdates' }));
   });
 });
+
+
+it('retains a generated but uncommitted reply with an explicit warning after a persistence failure', async () => {
+  await withTerminal(<MessageList messages={[]} streamingText="" isThinking={false}
+    uncommittedReply="Generated answer survives" toolCalls={[]} toolResults={[]}
+    commandOutput={null} commandType={null} error="Agent final reply commit conflict" />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Generated answer survives'));
+    expect(terminal.read()).toContain('not committed to the session');
+    expect(terminal.read()).toContain('Agent final reply commit conflict');
+  });
+});

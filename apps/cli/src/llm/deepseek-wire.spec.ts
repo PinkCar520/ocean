@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createModelRouter } from './model-router.js';
 import { runOceanCoreLocal } from './core-local-runtime.js';
-import { SessionStore } from '../utils/session-store.js';
+import { SessionStore, readCoreFinalText } from '../utils/session-store.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -49,5 +49,7 @@ it.each([true, false])('continues native DeepSeek after two tools, without anoth
     const saved = await sessions.load(session.id, root);
     expect(JSON.stringify(saved.messages)).toContain('fixture-reasoning-1');
     expect(JSON.stringify(saved.messages)).toContain('fixture-reasoning-3');
+    expect(readCoreFinalText(saved, result.snapshot.runId)?.text).toBe('FINAL_REPLY');
+    expect(result.snapshot.state).toBe('completed');
   } finally { await rm(root, { recursive: true, force: true }); }
 });

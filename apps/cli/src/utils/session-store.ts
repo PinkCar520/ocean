@@ -30,6 +30,21 @@ type CoreStopFeedbackWrite = Omit<CoreFinalWrite, 'checks'>;
 const transcriptDigest = (messages: readonly ModelMessage[]) =>
   createHash('sha256').update(JSON.stringify(messages)).digest('hex');
 
+/** Final/Stop assistant messages contain visible text and optionally opaque
+ * provider reasoning. Tool calls, results and other content are not final
+ * replies. Keep the exact full message under the existing transcript digest. */
+export function coreReplyText(message: ModelMessage | undefined): string | undefined {
+  if (message?.role !== 'assistant') return undefined;
+  if (typeof message.content === 'string') return message.content;
+  if (!Array.isArray(message.content)) return undefined;
+  let text = '', hasText = false;
+  for (const part of message.content) {
+    if (!part || (part.type !== 'text' && part.type !== 'reasoning') || typeof part.text !== 'string') return undefined;
+    if (part.type === 'text') { hasText = true; text += part.text; }
+  }
+  return hasText ? text : undefined;
+}
+
 export function readCoreFinalText(session: StoredSession, runId: string):
   { text: string; receipt: CoreFinalTextReceipt } | undefined {
   const receipt = session.coreTurn?.finalText;
@@ -44,8 +59,9 @@ export function readCoreFinalText(session: StoredSession, runId: string):
       receipt.checks.some(check => typeof check !== 'string' || !check.trim()))
     throw invalid();
   const item = session.messages[receipt.messageIndex];
-  if (item?.role !== 'assistant' || typeof item.content !== 'string') throw invalid();
-  return { text: item.content, receipt };
+  const text = coreReplyText(item);
+  if (text === undefined) throw invalid();
+  return { text, receipt };
 }
 
 export function readCoreStopFeedback(session: StoredSession, runId: string, requireTail: boolean):
@@ -58,8 +74,7 @@ export function readCoreStopFeedback(session: StoredSession, runId: string, requ
       !Number.isSafeInteger(receipt.messageIndex) || receipt.messageIndex <= (session.coreTurn.promptIndex ?? -1) ||
       receipt.messageIndex > session.messages.length - 2 ||
       (requireTail && receipt.messageIndex !== session.messages.length - 2) ||
-      session.messages[receipt.messageIndex]?.role !== 'assistant' ||
-      typeof session.messages[receipt.messageIndex].content !== 'string' ||
+      coreReplyText(session.messages[receipt.messageIndex]) === undefined ||
       session.messages[receipt.messageIndex + 1]?.role !== 'user' ||
       receipt.transcriptDigest !== transcriptDigest(session.messages.slice(0, receipt.messageIndex + 2)))
     throw invalid();
@@ -522,14 +537,14 @@ export class SessionStore {
           transcriptDigest(session.messages) !== transcriptDigest(final.previous) ||
           !Number.isSafeInteger(final.runtimeRevision) || final.runtimeRevision < 1 ||
           !final.checks.length || final.checks.some(check => typeof check !== 'string' || !check.trim()) ||
-          messages.length !== 1 || messages[0].role !== 'assistant' || typeof messages[0].content !== 'string'))
+          messages.length !== 1 || coreReplyText(messages[0]) === undefined))
         throw new Error('Agent final reply commit conflict');
       if (stop && (final || session.coreTurn?.runId !== stop.runId || session.coreTurn.ownerPid !== process.pid ||
           session.coreTurn.finalText !== undefined || expectedLength <= (session.coreTurn.promptIndex ?? -1) ||
           transcriptDigest(session.messages) !== transcriptDigest(stop.previous) ||
           !Number.isSafeInteger(stop.runtimeRevision) || stop.runtimeRevision < 1 ||
           (session.coreTurn.stopFeedback && session.coreTurn.stopFeedback.runtimeRevision >= stop.runtimeRevision) ||
-          messages.length !== 2 || messages[0].role !== 'assistant' || messages[1].role !== 'user'))
+          messages.length !== 2 || coreReplyText(messages[0]) === undefined || messages[1].role !== 'user'))
         throw new Error('Agent Stop feedback commit conflict');
       const nextMessages = [...session.messages, ...structuredClone(messages)];
       validateTranscript(nextMessages);
