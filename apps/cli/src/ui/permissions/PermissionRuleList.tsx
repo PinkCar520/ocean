@@ -9,6 +9,7 @@ import { getDirectoryCompletions, validateNewWorkspaceDirectory, type DirectoryS
 import { PromptInputFooterSuggestions } from '../PromptInputFooterSuggestions.js';
 import type { RecentDenial } from '../../utils/permissions/recentDenials.js';
 import { describeRule, shadowingRule } from '../../utils/permissions/permissionRuleDetails.js';
+import { permissionRuleValueFromString, permissionRuleValueToString } from '../../utils/permissions/permissionRuleParser.js';
 
 const tabs = ['Allow', 'Ask', 'Deny', 'Workspace', 'Recently denied'] as const;
 const tabOrder = [4, 0, 1, 2, 3];
@@ -110,10 +111,10 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
         const value = s.input.trim();
         if (!value) return;
         if (s.stage === 'input') {
-          if (!/^[A-Za-z0-9_.:*?-]+(?:\([^\u0000-\u001f\u007f]+\))?$/.test(value) || value.length > 512) {
-            publish({ ...s, error: 'Enter a tool name or Tool(specifier).' }); return;
-          }
-          publish({ ...s, stage: 'destination', index: 0, input: value, version: snap.version, error: undefined });
+          try {
+            const pattern = permissionRuleValueToString(permissionRuleValueFromString(value));
+            publish({ ...s, stage: 'destination', index: 0, input: pattern, version: snap.version, error: undefined });
+          } catch (error) { publish({ ...s, error: error instanceof Error ? error.message : String(error) }); }
         } else {
           try {
             const directory = validateNewWorkspaceDirectory(value, workspace, snap.directories.map(d => d.path));

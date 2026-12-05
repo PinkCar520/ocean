@@ -1,11 +1,11 @@
 import type { PanelRule } from '../permission-policy.js';
+import { permissionRuleValueFromString } from './permissionRuleParser.js';
 
 /** Display-only interpretation of Ocean's existing persisted Tool(specifier) grammar. */
 export function describeRule(pattern: string): string {
-  const match = /^([^()]+)\((.*)\)$/.exec(pattern);
-  const tool = match?.[1] ?? pattern;
-  const specifier = match?.[2].replace(/\\\(/g, '(').replace(/\\\)/g, ')').replace(/\\\\/g, '\\');
-  const content = specifier && specifier !== '*' ? specifier : undefined;
+  let value;
+  try { value = permissionRuleValueFromString(pattern); } catch { return 'Configured permission pattern'; }
+  const { toolName: tool, ruleContent: content } = value;
   if (/^(?:local_)?(?:bash|powershell)$/i.test(tool)) {
     if (!content) return 'Any ' + tool + ' command';
     if (content.endsWith(':*')) return 'Any ' + tool + ' command starting with ' + content.slice(0, -2);

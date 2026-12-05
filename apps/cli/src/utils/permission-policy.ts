@@ -24,6 +24,7 @@ import { checkPathSafetyForAutoEdit } from '@ocean/core';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
 import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, getSandboxExcludedCommands, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
+import { permissionRuleValueFromString, permissionRuleValueToString } from './permissions/permissionRuleParser.js';
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory } from './permissions/sessionContext.js';
 import { getWorktreeSandboxProtectedPaths } from './sandbox/worktreeSandbox.js';
 
@@ -35,7 +36,7 @@ const MAX_SETTINGS_BYTES = 256 * 1024;
 const CACHE_TTL_MS = 1_000;
 
 type PermissionLayer = SandboxSettingsLayer & { file?: string; destination?: SettingsDestination };
-export type PanelRule = { action: PermissionAction; pattern: string; source: string; destination?: SettingsDestination };
+export type PanelRule = { action: PermissionAction; pattern: string; source: string; destination?: SettingsDestination | 'session' };
 export type PanelDirectory = { path: string; source: string; destination?: SettingsDestination; configuredValue?: string };
 export interface PermissionPanelSnapshot {
   mode: PermissionMode;
@@ -250,7 +251,7 @@ export class PermissionPolicy {
     const layers = p.invalid ? [] : (p.sandboxLayers ?? []).filter(layer => !p.settings.allowManagedPermissionRulesOnly || layer.source === 'managed');
     const rules = layers.flatMap(layer => normalizeRules(layer.settings).map(rule => ({
       action: rule.action, pattern: rule.pattern, source: layer.file ?? layer.source,
-      destination: editable ? layer.destination : undefined,
+      destination: editable ? layer.source === 'session' ? 'session' : layer.destination : undefined,
     })));
     const directories: PanelDirectory[] = [];
     for (const layer of layers) {
@@ -274,20 +275,23 @@ export class PermissionPolicy {
   /** Only the trusted interactive host calls this method after explicit confirmation.
    * All writes reuse the existing locked source-local reducer and trust checks. */
   async editPanelRule(type: 'addRules' | 'removeRules', behavior: PermissionAction, pattern: string,
-    destination: SettingsDestination, expectedVersion: string): Promise<void> {
+    destination: SettingsDestination | 'session', expectedVersion: string): Promise<void> {
     const snapshot = this.getPermissionPanelSnapshot();
     if (!snapshot.editable || snapshot.version !== expectedVersion) throw new Error('Permission policy changed or is managed; reopen the panel.');
-    if (!['userSettings', 'projectSettings', 'localSettings'].includes(destination)) throw new Error('Invalid settings destination.');
+    if (!['userSettings', 'projectSettings', 'localSettings', 'session'].includes(destination)) throw new Error('Invalid settings destination.');
     if (!['allow', 'ask', 'deny'].includes(behavior) || !['addRules', 'removeRules'].includes(type)) throw new Error('Invalid permission rule action.');
     if (type === 'removeRules' && !snapshot.rules.some(rule => rule.action === behavior && rule.pattern === pattern && rule.destination === destination)) {
       throw new Error('This permission rule is read-only or no longer exists.');
     }
     if (type === 'addRules') {
-      // Accept the shared tool-pattern grammar, without silently broadening a malformed pattern.
-      if (!/^[A-Za-z0-9_.:*?-]+(?:\([^\u0000-\u001f\u007f]+\))?$/.test(pattern) || pattern.length > 512) {
-        throw new Error('Enter a tool name or Tool(specifier).');
-      }
+      pattern = permissionRuleValueToString(permissionRuleValueFromString(pattern));
       if (!parsePermissionSettings({ [behavior]: [pattern] })) throw new Error('Invalid permission rule.');
+    }
+    if (destination === 'session') {
+      const sessionId = this.activeSessionId();
+      if (!sessionId || type !== 'removeRules') throw new Error('Session rule editing is unavailable.');
+      this.applySessionUpdates([{ type, destination, behavior, rules: [permissionRuleValueFromString(pattern)] }], { sessionId, policyVersion: expectedVersion });
+      return;
     }
     await this.updateSettings(destination, settings => {
       const latest = this.getPermissionPanelSnapshot();
