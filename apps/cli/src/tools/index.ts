@@ -116,8 +116,10 @@ export async function toAgentToolSet(
       security.assertReadablePath(resolved);
     }
     let outsideWorkingDirectory = false;
-    try { await security.resolveWorkspacePath(input.path); }
+    let workingResolved: string | undefined;
+    try { workingResolved = await security.resolveWorkspacePath(input.path); }
     catch { outsideWorkingDirectory = true; }
+    if (workingResolved !== undefined && workingResolved !== resolved) throw new Error('Filesystem path changed during permission evaluation.');
     // A symlink crossing the working-root boundary never inherits a grant.
     if (outsideWorkingDirectory && lexical !== resolved) throw new Error('Path resolves outside workspace; use the canonical target.');
     const explicitReadAllowed = name === 'file_read' && [lexical, resolved].every(candidate => permissionPolicy.allowsExternalRead(candidate));
