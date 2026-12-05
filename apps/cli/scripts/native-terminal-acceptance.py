@@ -79,9 +79,12 @@ def run(theme, columns):
         assert 'Showing 1-10' not in plain(menu), 'legacy count row'
         assert re.search(r'❯ /help\s+Show', plain(menu)), 'selected command pointer'
         if theme != 'terminal':
-            suggestion = b'87;105;247' if theme == 'light' else b'177;185;249'
-            assert b'\x1b[38;2;' + suggestion + b'm' in menu, 'selected suggestion foreground'
-            assert re.search(rb'\x1b\[1m(?:\x1b\[[0-9;]+m)*/help', menu), 'selected command bold'
+            # Cursor also uses the brand fill; require the selection background
+            # in the actual command row, not merely somewhere in the frame.
+            selected_row = next(line for line in menu.split(b'\n') if re.search(r'❯ /help\s+Show', plain(line)))
+            assert b'\x1b[48;2;237;91;18m' in selected_row, 'Ocean selection background'
+            assert re.search(rb'\x1b\[(?:30|38;2;0;0;0)m', selected_row), 'Ocean onAccent foreground'
+            assert re.search(rb'\x1b\[1m(?:\x1b\[[0-9;]+m)*/help', selected_row), 'selected command bold'
         send(b'\x1b[B')
         wait(lambda b: re.search(r'❯ /login\s+Sign in', plain(b)), 'command selection')
         send(b'\r')

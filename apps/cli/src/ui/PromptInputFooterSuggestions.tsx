@@ -40,7 +40,7 @@ export function formatCommandSuggestion(item: CommandSuggestion, nameWidth: numb
   };
 }
 
-/** Reference spacing and foreground selection, with Ocean's requested focus marker and bold command name. */
+/** Reference spacing with Ocean's shared selection tokens, focus marker and bold command name. */
 export function PromptInputFooterSuggestions({ items, selected, columns, rows }: {
   items: readonly CommandSuggestion[]; selected: number; columns: number; rows: number;
 }) {
@@ -50,12 +50,13 @@ export function PromptInputFooterSuggestions({ items, selected, columns, rows }:
   return <Box flexDirection="column" paddingRight={2} justifyContent="flex-end">
     {items.slice(start, end).map((item, i) => {
       const focused = start + i === selected;
-      const color = focused ? cliColors.suggestion : undefined;
+      const color = focused ? cliColors.onAccent : undefined;
       const { name, description } = formatCommandSuggestion(item, nameWidth, columns);
-      return <Text key={item.name} wrap="truncate">
+      const tail = ' '.repeat(Math.max(0, columns - 4 - stringWidth(name) - stringWidth(description)));
+      return <Text key={item.name} wrap="truncate" backgroundColor={focused ? cliColors.selection : undefined}>
         <Text color={color}>{selectionMarker(focused)}</Text>
         <Text color={color} dimColor={!focused} bold={focused}>{name}</Text>
-        <Text color={color} dimColor={!focused}>{description}</Text>
+        <Text color={color} dimColor={!focused}>{description}{focused ? tail : ''}</Text>
       </Text>;
     })}
   </Box>;
