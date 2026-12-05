@@ -1,4 +1,7 @@
 import { childPolicy } from './subagent-policy';
+import { replayRuntime } from '@ocean/core';
+import { PrismaRuntimeEventStore } from './runtime-event-store';
+import { assertSelectedSkillBindings } from './selected-run-skills';
 import { runEventSchema } from '@ocean/contracts';
 import {
   BadRequestException,
@@ -84,6 +87,9 @@ export class SubagentRunsService {
       ancestor = next;
     }
     const parentSettings = parent.metadata as Prisma.JsonObject | null;
+    assertSelectedSkillBindings(parentSettings);
+    const history = await new PrismaRuntimeEventStore(tx).read(parentId);
+    const parentRuntime = history.length ? replayRuntime(parentId, history) : undefined;
     const child = await tx.agentRun.create({
       data: {
         userId,
@@ -95,7 +101,7 @@ export class SubagentRunsService {
         parentToolCallId: input.toolCallId,
         metadata: {
           agent: input.agent,
-          subagentPolicy: childPolicy(input.agent, parent.parentRunId, parent.metadata) as any,
+          subagentPolicy: childPolicy(input.agent, parent.parentRunId, parent.metadata, parentRuntime) as any,
           ...(parentSettings?.nonInteractive === true && { nonInteractive: true }),
           ...(Array.isArray(parentSettings?.toolNames) && { toolNames: parentSettings.toolNames }),
         },

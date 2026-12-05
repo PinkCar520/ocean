@@ -262,6 +262,7 @@ export class ToolExecutor {
       const skillRequiresApproval = skillRequiresToolApproval([toolCall.name, permissionName], [
         Array.isArray(metadata?.selectedSkillApprovalTools) ? metadata.selectedSkillApprovalTools : undefined,
         ...dynamicSkills.map(skill => skill.requiresApproval),
+        policyForRun(runCheck.parentRunId, runCheck.metadata)?.skillApprovalTools,
       ]);
       const activationRequiresApproval = !!dynamicReceipt?.allowedTools?.length && !skillActivationAuthorizesCommand(decision);
       const commandScopes = () => selectedSkillCommandScopes(runCheck.metadata,
@@ -276,7 +277,8 @@ export class ToolExecutor {
         (decision.action === 'ask' && !commandAllowed) || Boolean(priorSDKApproval);
       // Bind approval artifacts to the frozen, server-validated Skill selection.
       // Keep the live host policy version separate for hook and replacement checks.
-      const hasSkillSelection = metadata?.selectedSkillBindings !== undefined ||
+      const inherited = policyForRun(runCheck.parentRunId, runCheck.metadata);
+      const hasSkillSelection = inherited?.skillApprovalTools !== undefined || inherited?.skillToolScopes !== undefined || metadata?.selectedSkillBindings !== undefined ||
         metadata?.selectedSkillGuidance !== undefined || metadata?.selectedSkillApprovalTools !== undefined ||
         dynamicSkills.length > 0 || toolCall.name === REGISTRY_SKILL_TOOL;
       // Registry binding has already been validated against frozen guidance.
@@ -291,6 +293,7 @@ export class ToolExecutor {
           metadata?.toolNames ?? null, (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillCommandPolicyVersion ?? null,
           (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillActivationPolicyVersion ?? null,
           (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillActivationApprovalId ?? null,
+          ...(inherited?.skillToolScopes || inherited?.skillApprovalTools ? [[inherited.skillToolScopes ?? null, inherited.skillApprovalTools ?? null]] : []),
           ...(dynamicSkills.length || dynamicReceipt ? [dynamicSkills.map(skill => [skill.id, skill.revision, skill.policyVersion, skill.allowedTools ?? null, skill.requiresApproval ?? null]),
             dynamicReceipt ? [dynamicReceipt.id, dynamicReceipt.skillRevision] : null] : []),
         ]), 'worker'),
