@@ -90,3 +90,92 @@ it.each(['json', 'sse', 'fragmented-sse'] as const)('continues native DeepSeek a
     } else expect(streamEvents).toEqual([]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+// Use the native provider's HTTP error parser, rather than mocking streamText.
+// Core deliberately disables implicit SDK retries; an ambiguous error must
+// not repeat a settled local tool or fabricate a completed turn.
+it.each([400, 429, 500])('provider faults after a settled tool preserve its receipt (HTTP %s)', async status => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-deepseek-fault-'));
+  const requests: any[] = [];
+  const errorMessage = 'fixture provider rejected continuation';
+  const provider = vi.fn(async (_url, init) => {
+    const body = JSON.parse(String(init.body));
+    requests.push(body);
+    if (requests.length > 1) {
+      const receipt = body.messages.find((m: any) => m.role === 'tool');
+      expect(receipt?.tool_call_id).toBe('settled-call');
+      expect(body.messages.find((m: any) => m.role === 'assistant')?.reasoning_content).toBe('opaque continuation');
+      return Response.json({ error: { message: errorMessage, type: 'fixture_error', code: 'fixture_error' } }, { status });
+    }
+    const event = (delta: any, finish_reason: string | null = null) => 'data: ' + JSON.stringify({
+      id: 'fault-fixture', object: 'chat.completion.chunk', created: 1, model: 'deepseek-flash',
+      choices: [{ index: 0, delta, finish_reason }],
+    }) + '\n\n';
+    return new Response(event({ role: 'assistant', reasoning_content: 'opaque continuation' }) +
+      event({ tool_calls: [{ index: 0, id: 'settled-call', type: 'function',
+        function: { name: 'echo', arguments: '{"step":1}' } }] }) +
+      event({}, 'tool_calls') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  });
+  vi.stubGlobal('fetch', provider);
+  const sessions = new SessionStore(join(root, 'sessions'));
+  const session = await sessions.create(root);
+  const execute = vi.fn(async (input: unknown) => ({ data: input }));
+  const verify = vi.fn(async () => ['verified']);
+  try {
+    await expect(runOceanCoreLocal({
+      sessionStore: sessions, sessionId: session.id, workspace: root, prompt: 'inspect',
+      runtimeDirectory: join(root, 'events'),
+      model: createModelRouter({ deepseekModel: 'deepseek-flash', deepseekApiKey: 'fixture', deepseekBaseUrl: 'https://fixture.invalid/v1' }).getModel('deepseek-flash'),
+      systemPrompt: 'test', streaming: true,
+      tools: { echo: { inputSchema: z.object({ step: z.number() }), execute } },
+      authorization: { evaluate: async () => 'allow' }, completion: { verify },
+    })).rejects.toThrow(new RegExp('HTTP ' + status + '.*' + errorMessage));
+    expect(requests).toHaveLength(2);
+    expect(execute.mock.calls).toEqual([[{ step: 1 }]]);
+    expect(verify).not.toHaveBeenCalled();
+    const saved = await sessions.load(session.id, root);
+    expect(saved.messages.map(message => message.role)).toEqual(['user', 'assistant', 'tool']);
+    expect(JSON.stringify(saved.messages)).toContain('settled-call');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it.each(['length', 'broken-transport'] as const)('does not execute an incomplete provider tool call (%s)', async fault => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-deepseek-incomplete-'));
+  const event = (delta: any, finish_reason: string | null = null) => 'data: ' + JSON.stringify({
+    id: 'incomplete-fixture', object: 'chat.completion.chunk', created: 1, model: 'deepseek-flash',
+    choices: [{ index: 0, delta, finish_reason }],
+  }) + '\n\n';
+  const partial = event({ role: 'assistant', reasoning_content: 'opaque' }) +
+    event({ tool_calls: [{ index: 0, id: 'partial-call', type: 'function',
+      function: { name: 'echo', arguments: '{"step":' } }] });
+  const provider = vi.fn(async () => {
+    const stream = fault === 'length'
+      ? simulateReadableStream({ chunks: [new TextEncoder().encode(partial + event({}, 'length') + 'data: [DONE]\n\n')], initialDelayInMs: null, chunkDelayInMs: null })
+      : new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new TextEncoder().encode(partial)); },
+        pull(controller) { controller.error(new Error('fixture transport disconnected')); },
+      });
+    return new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
+  });
+  vi.stubGlobal('fetch', provider);
+  const sessions = new SessionStore(join(root, 'sessions'));
+  const session = await sessions.create(root);
+  const execute = vi.fn(async (input: unknown) => ({ data: input }));
+  const verify = vi.fn(async () => ['verified']);
+  try {
+    await expect(runOceanCoreLocal({
+      sessionStore: sessions, sessionId: session.id, workspace: root, prompt: 'inspect',
+      runtimeDirectory: join(root, 'events'),
+      model: createModelRouter({ deepseekModel: 'deepseek-flash', deepseekApiKey: 'fixture', deepseekBaseUrl: 'https://fixture.invalid/v1' }).getModel('deepseek-flash'),
+      systemPrompt: 'test', streaming: true,
+      tools: { echo: { inputSchema: z.object({ step: z.number() }), execute } },
+      authorization: { evaluate: async () => 'allow' }, completion: { verify },
+    })).rejects.toThrow();
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(execute).not.toHaveBeenCalled();
+    expect(verify).not.toHaveBeenCalled();
+    const saved = await sessions.load(session.id, root);
+    expect(saved.messages.map(message => message.role)).toEqual(['user']);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
