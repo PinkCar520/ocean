@@ -21,6 +21,7 @@ import {
 import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
+import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext } from './permissions/sessionContext.js';
 
 const DEFAULT_SETTINGS: PermissionSettings = { mode: 'default' };
 
@@ -36,6 +37,8 @@ interface ResolvedPolicy {
   loadedAt: number;
   revision: number;
   sessionMode?: PermissionMode;
+  sessionKey?: string;
+  additionalWorkingDirectories?: ReadonlyMap<string, unknown>;
   policyVersion: string;
 }
 
@@ -177,6 +180,32 @@ export class PermissionPolicy {
     return this.load().settings.mode ?? 'default';
   }
 
+  private activeSessionId(): string | undefined {
+    return typeof this.options.sessionId === 'function' ? this.options.sessionId() : this.options.sessionId;
+  }
+
+  /** Only trusted user/approval hosts invoke this method. No tool exposes it. */
+  applySessionUpdates(updates: readonly unknown[], expected?: { sessionId: string; policyVersion: string }): void {
+    const sessionId = this.activeSessionId();
+    const policy = this.load(true);
+    if (!sessionId || policy.invalid || policy.settings.allowManagedPermissionRulesOnly) throw new Error('Session permission updates are unavailable.');
+    if (expected && (expected.sessionId !== sessionId || expected.policyVersion !== policy.policyVersion)) throw new Error('Session or policy changed during approval.');
+    updateSessionPermissionContext(this.workspacePath, sessionId, updates);
+    PermissionPolicy.revision++;
+    this.cached = undefined;
+  }
+
+  getAdditionalWorkingDirectories(): ReadonlyMap<string, unknown> {
+    return new Map(this.load(true).additionalWorkingDirectories ?? []);
+  }
+
+  clearSessionUpdates(): void {
+    const sessionId = this.activeSessionId();
+    if (sessionId) clearSessionPermissionContext(this.workspacePath, sessionId);
+    PermissionPolicy.revision++;
+    this.cached = undefined;
+  }
+
   /** Approval and dispatch checkpoints must observe external settings edits
    * even when ordinary permission decisions are still inside the cache TTL. */
   getPolicyVersion(): string {
@@ -242,8 +271,9 @@ export class PermissionPolicy {
   private load(fresh = false): ResolvedPolicy {
     const now = Date.now();
     const sessionMode = typeof this.options.mode === 'function' ? this.options.mode() : this.options.mode;
+    const sessionKey = this.activeSessionId();
     const revision = PermissionPolicy.revision;
-    if (!fresh && this.cached && this.cached.revision === revision && this.cached.sessionMode === sessionMode && now - this.cached.loadedAt < CACHE_TTL_MS) return this.cached;
+    if (!fresh && this.cached && this.cached.revision === revision && this.cached.sessionMode === sessionMode && this.cached.sessionKey === sessionKey && now - this.cached.loadedAt < CACHE_TTL_MS) return this.cached;
 
     let workspaceRoot: string;
     let homeRoot: string;
@@ -286,6 +316,8 @@ export class PermissionPolicy {
 
     const commandSettings = this.options.settings;
     if (commandSettings) layers.push({ settings: commandSettings.value, sourceRoot: commandSettings.root });
+    const session = readSessionPermissionContext(workspaceRoot, sessionKey);
+    if (!managed.allowManagedPermissionRulesOnly) layers.push({ settings: session.settings, sourceRoot: workspaceRoot });
     layers.push(...managedLayers);
     let settings: PermissionSettings = { ...DEFAULT_SETTINGS };
     for (const { settings: layer } of layers) {
@@ -297,7 +329,7 @@ export class PermissionPolicy {
         },
       };
     }
-    settings.mode = managed.mode ?? sessionMode ?? settings.mode;
+    settings.mode = managed.mode ?? (!managed.allowManagedPermissionRulesOnly ? session.settings.mode : undefined) ?? sessionMode ?? settings.mode;
     settings.allowManagedPermissionRulesOnly = managed.allowManagedPermissionRulesOnly === true;
     if (invalid) {
       settings = {
@@ -313,16 +345,19 @@ export class PermissionPolicy {
       loadedAt: now,
       revision,
       sessionMode,
-      policyVersion: invalid ? 'invalid' : this.computePolicyVersion([...paths, ...managedPaths], sessionMode),
+      sessionKey,
+      additionalWorkingDirectories: invalid || managed.allowManagedPermissionRulesOnly ? new Map() : session.additionalWorkingDirectories,
+      policyVersion: invalid ? 'invalid' : this.computePolicyVersion([...paths, ...managedPaths], sessionMode, managed.allowManagedPermissionRulesOnly ? undefined : JSON.stringify([session.settings, [...session.additionalWorkingDirectories.keys()].sort()])),
     };
     return this.cached;
   }
 
   /** Hash the exact files loaded so policy changes invalidate old approvals. */
-  private computePolicyVersion(paths: Array<{ root: string; file: string }>, sessionMode?: PermissionMode): string {
+  private computePolicyVersion(paths: Array<{ root: string; file: string }>, sessionMode?: PermissionMode, sessionContext?: string): string {
     const hash = createHash('sha256');
     if (sessionMode) hash.update(`session-mode\0${sessionMode}\0`);
     if (this.options.settings) hash.update(JSON.stringify(this.options.settings));
+    if (sessionContext) hash.update(sessionContext);
     for (const { file } of [...paths].sort((a, b) => a.file.localeCompare(b.file))) {
       try {
         const info = fs.lstatSync(file);
