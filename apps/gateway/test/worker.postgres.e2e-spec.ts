@@ -3276,6 +3276,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    const started = await command('start', prompt, '--space', spaceId, '--model', providerModelId, '--request-id', key);
    runId = started.id;
    expect(started).toMatchObject({ status: 'queued', priority: 'background', idempotencyKey: key });
+   expect((await db.agentRun.findUniqueOrThrow({ where: { id: runId! } })).metadata).toMatchObject({ modelId: providerModelId, nonInteractive: true });
    expect((await command('start', prompt, '--space', spaceId, '--model', providerModelId, '--request-id', key)).id).toBe(runId);
    expect(await db.agentRun.count({ where: { userId, idempotencyKey: key } })).toBe(1);
    expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested', status: 'pending' } })).toBe(1);
@@ -3284,10 +3285,12 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(await command('cancel', runId!)).toMatchObject({ id: runId, status: 'cancelled' });
    expect(await db.runStep.count({ where: { runId } })).toBe(0);
    expect(await command('retry', runId!)).toMatchObject({ id: runId, status: 'queued' });
+   expect((await db.agentRun.findUniqueOrThrow({ where: { id: runId! } })).metadata).toMatchObject({ modelId: providerModelId });
    worker.start();
    try { await waitFor(runId!, 'succeeded'); } finally { worker.stop(); }
    expect(await command('status', runId!)).toMatchObject({ status: 'succeeded' });
    expect(await execute('output', runId!)).toContain('OCEAN_PROVIDER_OK');
+   expect(providerContract.requests.some(req => req.model === providerModelId && req.messages.some(message => message.role === 'user' && message.content?.includes(key)))).toBe(true);
    const events = (await execute('output', runId!, '--events')).trim().split('\n').map(line => JSON.parse(line));
    expect(events.some(event => event.type === 'run.output_delta')).toBe(true);
    expect(events.map(event => event.sequence)).toEqual([...new Set(events.map(event => event.sequence))].sort((a,b) => a-b));
