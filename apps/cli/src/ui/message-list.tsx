@@ -3,6 +3,7 @@ import { cliColors } from './design/tokens.js';
 import React, { useState, useEffect } from 'react';
 import { Box, Text } from 'ink';
 import type { ModelMessage } from 'ai';
+import { visibleAssistantText } from '../llm/messages.js';
 import { referencePromptForHistory, referenceSummaries } from './contextReferences.js';
 import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './tool-call-display.js';
 import { Markdown, StreamingMarkdown } from './markdown/markdown.js';
@@ -38,6 +39,7 @@ function extractText(content: unknown): string {
 interface MessageListProps {
   messages: ModelMessage[];
   streamingText: string;
+  pendingAssistant?: ModelMessage;
   uncommittedReply?: string;
   isThinking: boolean;
   toolCalls: DisplayToolCall[];
@@ -52,6 +54,7 @@ interface MessageListProps {
 export function MessageList({
   messages,
   streamingText,
+  pendingAssistant,
   uncommittedReply,
   isThinking,
   toolCalls,
@@ -73,6 +76,7 @@ export function MessageList({
     return () => clearInterval(interval);
   }, [streamingText, isThinking]);
 
+  const pendingText = visibleAssistantText(pendingAssistant);
   const history = React.useMemo(() => projectToolHistory(messages), [messages]);
   const maxMessages = Math.min(messages.length, 20);
   const start = messages.length - maxMessages;
@@ -121,6 +125,14 @@ export function MessageList({
 
         return null;
       })}
+
+      {/* Completed provider message arrives before its durable receipt.
+          Retire the delta buffer in the same state transition. */}
+      {!!pendingText && <Box flexDirection="column" marginBottom={1}>
+        <Box><Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
+          <Box flexDirection="column" flexShrink={1}><Markdown>{pendingText}</Markdown></Box>
+        </Box>
+      </Box>}
 
       {/* Active tool calls */}
       {toolCalls.length > 0 && (

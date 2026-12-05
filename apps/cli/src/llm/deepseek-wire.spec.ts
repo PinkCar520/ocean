@@ -12,6 +12,7 @@ afterEach(() => vi.unstubAllGlobals());
 it.each([true, false])('continues native DeepSeek after two tools, without another user input (streaming=%s)', async streaming => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-deepseek-wire-'));
   const requests: any[] = [];
+  const lifecycle: string[] = [];
   const provider = vi.fn(async (_url, init) => {
     const body = JSON.parse(String(init.body));
     requests.push(body);
@@ -42,6 +43,8 @@ it.each([true, false])('continues native DeepSeek after two tools, without anoth
       runtimeDirectory: join(root, 'events'), model: createModelRouter({ deepseekModel: 'deepseek-flash', deepseekApiKey: 'fixture', deepseekBaseUrl: 'https://fixture.invalid/v1' }).getModel('deepseek-flash'),
       systemPrompt: 'test', streaming, tools: { echo: { inputSchema: z.object({ step: z.number() }), execute } },
       authorization: { evaluate: async () => 'allow' }, completion: { verify: async (_, text) => text ? ['verified'] : [] },
+      onAssistantMessage: message => lifecycle.push('assistant:' + (Array.isArray(message.content) && message.content.some(part => part.type === 'tool-call') ? 'tool' : 'final')),
+      onTranscript: messages => lifecycle.push('saved:' + messages.length),
     });
     expect(result.text).toBe('FINAL_REPLY');
     expect(requests).toHaveLength(3);
@@ -51,5 +54,6 @@ it.each([true, false])('continues native DeepSeek after two tools, without anoth
     expect(JSON.stringify(saved.messages)).toContain('fixture-reasoning-3');
     expect(readCoreFinalText(saved, result.snapshot.runId)?.text).toBe('FINAL_REPLY');
     expect(result.snapshot.state).toBe('completed');
+    expect(lifecycle).toEqual(['saved:1', 'assistant:tool', 'saved:3', 'assistant:tool', 'saved:5', 'assistant:final', 'saved:6']);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

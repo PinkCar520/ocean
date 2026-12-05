@@ -21,12 +21,12 @@ import { SkillsPanel } from './skills-panel.js';
 import { ModelPicker } from './ModelPicker.js';
 import { preferencePath, type ModelEffort } from '../llm/modelSelection.js';
 import { McpClientManager } from '../mcp/client.js';
-import { coreReplyText, SessionStore, type StoredSession } from '../utils/session-store.js';
+import { SessionStore, type StoredSession } from '../utils/session-store.js';
 import { formatTaskPlan } from '../utils/task-manager.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
 import { StatusBar } from './status-bar.js';
 import { MessageList, RunStatus } from './message-list.js';
-import type { DisplayToolCall, DisplayToolResult } from './tool-call-display.js';
+import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView } from './message-view.js';
 import { MessageInput } from './message-input.js';
 import type { OceanInputHandler } from '../hooks/useOceanInput.js';
 import * as path from 'node:path';
@@ -75,11 +75,12 @@ export function InkApp(props: InkAppProps) {
 
   const [userId, setUserId] = useState(props.userId);
   const [displayName, setDisplayName] = useState(props.displayName);
-  const [messages, setMessages] = useState<ModelMessage[]>(props.activeSession.session.messages);
+  const [messageView, setMessageView] = useState(() => createMessageView(props.activeSession.session.messages));
+  const { messages, streamingText, pendingAssistant, toolCalls: currentToolCalls, toolResults: currentToolResults, uncommittedReply } = messageView;
+  const setMessages = (next: ModelMessage[] | ((previous: ModelMessage[]) => ModelMessage[])) =>
+    setMessageView(previous => ({ ...previous, messages: typeof next === 'function' ? next(previous.messages) : next }));
   const [isThinking, setIsThinking] = useState(false);
   const [isWaitingInput, setIsWaitingInput] = useState(true);
-  const [currentToolCalls, setCurrentToolCalls] = useState<DisplayToolCall[]>([]);
-  const [currentToolResults, setCurrentToolResults] = useState<DisplayToolResult[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
   const [expandToolResults, setExpandToolResults] = useState(false);
   const permissionPolicy = useMemo(
@@ -102,8 +103,6 @@ export function InkApp(props: InkAppProps) {
   const [commandOutput, setCommandOutput] = useState<string | null>(null);
   const [commandType, setCommandType] = useState<'help' | 'model' | 'skills' | 'tools' | 'mcp' | 'tasks' | 'error' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [streamingText, setStreamingText] = useState<string>('');
-  const [uncommittedReply, setUncommittedReply] = useState<string>('');
   const [showExitHint, setShowExitHint] = useState(false);
   const exitHintArmed = useRef(false);
   const exitHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -179,8 +178,7 @@ export function InkApp(props: InkAppProps) {
     setCommandOutput(null);
     setCommandType(null);
     setError(null);
-    setStreamingText('');
-    setUncommittedReply('');
+    setMessageView(previous => createMessageView(previous.messages));
 
     if (trimmed.toLowerCase() === '/mcp') { setMcpOpen(true); return; }
     if (trimmed.toLowerCase() === '/skills') { setSkillsOpen(true); return; }
@@ -196,7 +194,6 @@ export function InkApp(props: InkAppProps) {
     setIsWaitingInput(false);
     const abortController = new AbortController();
     activeAbortController.current = abortController;
-    let finalCandidate = '';
 
     try {
       const refreshed = await toAgentToolSet(props.toolContext, props.mcpManager, props.skills, props.sessionStore);
@@ -247,7 +244,6 @@ export function InkApp(props: InkAppProps) {
         delegation: { approvalHandler: props.approvalHandler },
         completion: {
           verify: async (_, text) => {
-            finalCandidate = text;
             if (!text.trim()) return [];
             const stop = await hooks.run('Stop', { last_assistant_message: text }, abortController.signal);
             if (stop.blocked) {
@@ -286,32 +282,21 @@ export function InkApp(props: InkAppProps) {
             tool_name: name, tool_input: input, tool_use_id: callId, error: String(error),
           }, abortController.signal);
         },
-        onText: text => setStreamingText(prev => prev + text),
-        onToolCall: (toolName, args, id) => setCurrentToolCalls(prev => [...prev, { id, name: toolName, args }]),
-        onToolResult: (toolName, toolResult, id) => setCurrentToolResults(prev => [...prev, { id, name: toolName, result: toolResult }]),
+        onText: text => setMessageView(previous => ({ ...previous, streamingText: previous.streamingText + text })),
+        onAssistantMessage: message => setMessageView(previous => acceptAssistantMessage(previous, message)),
+        onTranscript: transcript => setMessageView(previous => acceptTranscript(previous, transcript)),
+        onToolCall: (toolName, args, id) => setMessageView(previous => ({ ...previous, toolCalls: [...previous.toolCalls, { id, name: toolName, args }] })),
+        onToolResult: (toolName, toolResult, id) => setMessageView(previous => ({ ...previous, toolResults: [...previous.toolResults, { id, name: toolName, result: toolResult }] })),
       });
       const persisted = await props.sessionStore.load(sessionId, props.workspace);
       if (!persisted) throw new Error('Shared Agent Core completed without a persisted session');
       props.activeSession.session = persisted;
-      const nextMessages = persisted.messages;
-      // Commit the view after the durable transcript has been loaded.
-      setMessages(nextMessages);
-      setStreamingText('');
-      setCurrentToolCalls([]);
-      setCurrentToolResults([]);
+      setMessageView(previous => acceptTranscript(previous, persisted.messages));
     } catch (err: any) {
       const saved = await props.sessionStore.loadPersisted(props.activeSession.session.id, props.workspace).catch(() => undefined);
-      if (saved) {
-        props.activeSession.session = saved;
-        setMessages(saved.messages);
-      }
-      // Do not promote an uncommitted candidate to conversation history.
-      // Keep it visible for the user instead of erasing their generated reply.
-      if (finalCandidate && coreReplyText(saved?.messages.at(-1)) !== finalCandidate) setUncommittedReply(finalCandidate);
+      if (saved) props.activeSession.session = saved;
+      setMessageView(previous => failMessageView(previous, saved?.messages));
       setError(abortController.signal.aborted ? 'Stopped current turn.' : (err.message || 'Unknown error occurred'));
-      setStreamingText('');
-      setCurrentToolCalls([]);
-      setCurrentToolResults([]);
     } finally {
       if (activeAbortController.current === abortController) activeAbortController.current = null;
       setIsThinking(false);
@@ -555,6 +540,7 @@ export function InkApp(props: InkAppProps) {
       {!mcpOpen && !skillsOpen && !modelOpen && <MessageList
         messages={messages}
         streamingText={streamingText}
+        pendingAssistant={pendingAssistant}
         uncommittedReply={uncommittedReply}
         isThinking={isThinking && !pendingApproval}
         toolCalls={currentToolCalls}

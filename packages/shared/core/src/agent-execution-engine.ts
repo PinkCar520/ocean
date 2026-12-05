@@ -46,6 +46,9 @@ export interface AgentExecutionPorts<Message> {
   /** Observational callbacks never authorize or execute tools. */
   onToolCall?(name: string, input: unknown, toolCallId: string): void;
   onToolResult?(name: string, result: unknown, toolCallId: string): void;
+  /** Message lifecycle observers are read-only and cannot affect execution. */
+  onModelDecision?(decision: AgentModelDecision): void;
+  onTranscript?(messages: readonly Message[]): void;
   toMessage(decision: AgentModelDecision, result?: unknown): Message;
   /** Adapters with structured tool-call/result pairs may emit multiple messages. */
   toMessages?(decision: AgentModelDecision, result?: unknown): readonly Message[];
@@ -655,6 +658,10 @@ export class AgentExecutionEngine<Message> {
     // recorded limit: use the requested/default bound without inventing one.
     const limit = Math.min(initial.modelTurnLimit ?? (maxSteps ?? 30), maxSteps ?? initial.modelTurnLimit ?? 30);
     let messages = [...await ports.transcript.load(sessionId)];
+    const publishTranscript = () => {
+      try { if (ports.onTranscript) ports.onTranscript(structuredClone(messages)); } catch { /* display cannot affect execution */ }
+    };
+    publishTranscript();
     for (let step = countInlineModelTurns(history); hasModelTurnBudget(step, limit); step++) {
       if (signal?.aborted) {
         await runtime.transition(runId, 'cancelled');
@@ -677,6 +684,7 @@ export class AgentExecutionEngine<Message> {
         // further tool dispatch. A provider can resolve despite cancellation.
         signal?.throwIfAborted();
         decision = validateAgentModelDecision(response);
+        try { if (ports.onModelDecision) ports.onModelDecision(structuredClone(decision)); } catch { /* display cannot affect execution */ }
       } catch (error) {
         await runtime.transition(runId, signal?.aborted ? 'cancelled' : 'failed');
         throw error;
@@ -719,6 +727,7 @@ export class AgentExecutionEngine<Message> {
               }
             }
             messages.push(...assistant, feedback);
+            publishTranscript();
             await runtime.transition(runId, 'persisting_results', revision);
             continue;
           }
@@ -751,6 +760,7 @@ export class AgentExecutionEngine<Message> {
           }
         }
         messages.push(...next);
+        publishTranscript();
         await runtime.verifyCompletion(runId, checks, finalRevision);
         return { text: decision.text, snapshot: await runtime.transition(runId, 'completed',
           finalRevision === undefined ? undefined : finalRevision + 1) };
@@ -820,6 +830,7 @@ export class AgentExecutionEngine<Message> {
           const next = ports.toMessages?.(toolDecision, result) ?? [ports.toMessage(toolDecision, result)];
           await ports.transcript.append(sessionId, messages.length, next);
           messages.push(...next);
+          publishTranscript();
           if (denied) {
             // Only settle a denied model proposal after the durable transcript
             // contains the error. No host execution or write journal is needed.

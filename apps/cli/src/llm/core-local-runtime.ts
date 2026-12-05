@@ -30,6 +30,7 @@ import { recoveryStatePrompt } from './recovery-state.js';
 import { contextBudget, contextTokens, ContextCompactionError } from './compaction.js';
 import { createAiSdkModelPort } from './core-model-adapter.js';
 import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js';
+import { assistantMessageFromDecision, messagesFromDecision } from './messages.js';
 
 /**
  * Programmatic local execution entrypoint for Ocean Core v2.
@@ -69,6 +70,8 @@ type CoreLocalOptions = {
   maxSteps?: number;
   streaming?: boolean;
   onText?: (delta: string) => void;
+  onAssistantMessage?: (message: ModelMessage) => void;
+  onTranscript?: (messages: readonly ModelMessage[]) => void;
   onToolCall?: (name: string, input: unknown, toolCallId: string) => void;
   onToolResult?: (name: string, result: unknown, toolCallId: string) => void;
   beforeToolUse?: (name: string, input: unknown, callId: string) => Promise<string | undefined>;
@@ -162,6 +165,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         const completed = snapshot.state === 'completed' ? snapshot
           : await runtime.transition(runId, 'completed', final.receipt.runtimeRevision + 1);
         if (final.text) options.onText?.(final.text);
+        try { options.onTranscript?.(structuredClone(persisted.messages)); } catch { /* display only */ }
         return { text: final.text, snapshot: completed };
       }
 
@@ -457,20 +461,10 @@ async function executeCoreLocal(
     resolveTool,
     onToolCall: options.onToolCall,
     onToolResult: options.onToolResult,
-    toMessage: decision => ({ role: 'assistant', content: decision.kind === 'complete' ? decision.text : '' }),
-    toMessages: (decision, result) => {
-      const reasoning = decision.deepseekReasoning === undefined ? [] : [{ type: 'reasoning' as const, text: decision.deepseekReasoning }];
-      if (decision.kind === 'complete') return [{ role: 'assistant', content: reasoning.length ? [...reasoning, { type: 'text', text: decision.text }] : decision.text }];
-      const call = decision.calls[0];
-      return [
-        { role: 'assistant', content: [
-          ...reasoning,
-          ...(decision.text ? [{ type: 'text', text: decision.text }] : []),
-          { type: 'tool-call', toolCallId: call.id, toolName: call.name, input: call.input },
-        ] },
-        { role: 'tool', content: [{ type: 'tool-result', toolCallId: call.id, toolName: call.name, output: { type: 'json', value: result ?? null } }] },
-      ] as ModelMessage[];
-    },
+    onModelDecision: options.onAssistantMessage ? decision => options.onAssistantMessage?.(assistantMessageFromDecision(decision)) : undefined,
+    onTranscript: options.onTranscript,
+    toMessage: assistantMessageFromDecision,
+    toMessages: messagesFromDecision,
     completion: options.completion,
   });
   return options.resume
