@@ -183,6 +183,7 @@ export class SessionService {
       where: { id, userId, ...(spaceId ? { spaceId } : {}) },
     });
     if (!session) throw new NotFoundException(`Session ${id} not found`);
+    await this.spaceService.assertAccess(userId, session.spaceId);
     return session;
   }
 
@@ -360,6 +361,7 @@ export class SessionService {
         `Session ${sessionId} does not belong to current user`,
       );
     }
+    await this.spaceService.assertAccess(userId, session.spaceId);
     return session;
   }
 }

@@ -280,6 +280,36 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(await db.message.count({ where: { sessionId: original.id } })).toBe(3);
  });
 
+ it('requires current Space membership even for the owner of a saved session', async () => {
+  const isolated = 'session-space-' + randomUUID();
+  await db.space.create({ data: { id: isolated, slug: isolated, name: 'Session isolation fixture', type: 'work' } });
+  try {
+   await db.membership.create({ data: { userId, spaceId: isolated } });
+   const session = await db.session.create({ data: { userId, spaceId: isolated, channel: 'cli', title: 'Isolated history' } });
+   await db.message.create({ data: { sessionId: session.id, role: 'user', content: 'Private space history' } });
+   const endpoint = '/api/sessions/' + session.id;
+   const server = request(app.getHttpServer());
+   await server.get(endpoint).auth(auth(), { type: 'bearer' }).expect(200);
+   await server.get(endpoint + '/messages').auth(auth(), { type: 'bearer' }).expect(200);
+   await db.membership.deleteMany({ where: { userId, spaceId: isolated } });
+   await server.get(endpoint).auth(auth(), { type: 'bearer' }).expect(403);
+   await server.get(endpoint + '/messages').auth(auth(), { type: 'bearer' }).expect(403);
+   await server.patch(endpoint).auth(auth(), { type: 'bearer' }).send({ title: 'Unauthorized' }).expect(403);
+   await server.post(endpoint + '/fork').auth(auth(), { type: 'bearer' }).expect(403);
+   await server.delete(endpoint).auth(auth(), { type: 'bearer' }).expect(403);
+   expect(await db.session.findUniqueOrThrow({ where: { id: session.id } })).toMatchObject({ title: 'Isolated history' });
+   expect(await db.message.count({ where: { sessionId: session.id } })).toBe(1);
+   expect(await db.session.count({ where: { spaceId: isolated } })).toBe(1);
+   await db.membership.create({ data: { userId, spaceId: isolated } });
+   const restored = await server.get(endpoint + '/messages').auth(auth(), { type: 'bearer' }).expect(200);
+   expect(restored.body.data).toMatchObject([{ content: 'Private space history' }]);
+  } finally {
+   await db.session.deleteMany({ where: { spaceId: isolated } });
+   await db.membership.deleteMany({ where: { spaceId: isolated } });
+   await db.space.delete({ where: { id: isolated } });
+  }
+ }, 15000);
+
  it('creates one background Run when concurrent workers see the same due schedule', async () => {
   const response = await request(app.getHttpServer()).post('/api/run-schedules').auth(auth(), { type: 'bearer' })
    .send({ spaceId, cron: '* * * * *', recurring: false, prompt: 'scheduled worker fixture' }).expect(201);
