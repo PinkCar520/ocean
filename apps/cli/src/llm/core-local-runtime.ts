@@ -10,6 +10,7 @@ import {
   normalizeToolOutput,
   replayRuntime,
   type AgentCompletionPort,
+  type AgentExecutionResult,
   type ToolAuthorization,
 } from '@ocean/core';
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
@@ -225,7 +226,7 @@ async function executeCoreLocal(
   },
   events: RuntimeEventStore,
   reserved = false,
-) {
+): Promise<AgentExecutionResult> {
   const sessions = options.sessionStore;
   const serializeSessionWrite = options.serializeSessionWrite ?? (async <T>(write: () => Promise<T>) => write());
   if (!sessions && (reserved || options.resume)) throw new Error('Ephemeral turns cannot resume.');
