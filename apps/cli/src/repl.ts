@@ -54,6 +54,7 @@ interface ReplOptions {
   mcpManager?: McpClientManager;
   commandPermissionSettings?: ToolContext['commandPermissionSettings'];
   permissionSources?: ToolContext['permissionSources'];
+  commandAdditionalDirectories?: readonly string[];
   toolNames?: ReadonlySet<string>;
   modelId?: string;
   maxTurns?: number;
@@ -99,6 +100,7 @@ export async function runRepl(options: ReplOptions) {
       workspace: options.workspace,
       continueSession: options.continueSession,
       resume: options.resume,
+      commandAdditionalDirectories: options.commandAdditionalDirectories,
     });
   } else {
     // Fallback to readline for piped/non-TTY input
@@ -546,6 +548,7 @@ async function runSingleQuery(
     permissionMode: options.permissionMode,
     commandPermissionSettings: options.commandPermissionSettings,
     permissionSources: options.permissionSources,
+    commandAdditionalDirectories: options.commandAdditionalDirectories,
   };
   const availableTools = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
   const tools = options.toolNames
@@ -573,6 +576,7 @@ async function runSingleQuery(
     mode: options.permissionMode,
     settings: options.commandPermissionSettings,
     sources: options.permissionSources,
+    additionalDirectories: options.commandAdditionalDirectories,
     sessionId: toolContext.sessionId,
   });
 
@@ -831,6 +835,7 @@ async function runReadlineRepl(options: ReplOptions) {
     userId: options.userId,
     sessionId: activeSession.session.id,
     getSessionId: () => activeSession.session.id,
+    commandAdditionalDirectories: options.commandAdditionalDirectories,
   };
   const tools: Record<string, any> = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
 
@@ -848,6 +853,7 @@ async function runReadlineRepl(options: ReplOptions) {
       })
     : undefined;
   const approvalPolicy = new PermissionPolicy(options.workspace, undefined, {
+    additionalDirectories: options.commandAdditionalDirectories,
     sessionId: () => activeSession.session.id,
   });
 
