@@ -129,6 +129,49 @@ def run():
                 model_ids.append(body['model'])
                 user_index = max(i for i, m in enumerate(messages) if m['role'] == 'user')
                 user = messages[user_index]['content']
+                # The native DeepSeek adapter is exercised over the real loopback
+                # HTTP connection, not by stubbing streamText or the Core runtime.
+                if 'DEEPSEEK_APPROVAL_CASE' in json.dumps(user):
+                    assert body['model'] == 'deepseek-flash'
+                    assert body.get('stream') is True
+                    turn = messages[user_index + 1:]
+                    receipts = [m for m in turn if m['role'] == 'tool']
+                    call_id = 'deepseek-approval-fixture'
+                    reasoning = 'fixture reasoning before tool 推理'
+                    def event(delta, finish=None):
+                        return 'data: ' + json.dumps({'id': 'deepseek-pty-fixture',
+                            'object': 'chat.completion.chunk', 'created': 1, 'model': body['model'],
+                            'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}]},
+                            ensure_ascii=False) + '\n\n'
+                    if receipts:
+                        assert len(receipts) == 1 and receipts[0]['tool_call_id'] == call_id
+                        assistants = [m for m in turn if m['role'] == 'assistant']
+                        assert len(assistants) == 1 and assistants[0]['reasoning_content'] == reasoning
+                        assert assistants[0]['tool_calls'][0]['id'] == call_id
+                        assert (workspace / 'deepseek-approved.txt').read_text() == 'DEEPSEEK_FILE_73'
+                        frames = [event({'role': 'assistant', 'reasoning_content': 'continued 推理'}),
+                                  event({'content': 'DEEPSEEK_APPROVAL_'}), event({'content': 'COMPLETE'}),
+                                  event({}, 'stop')]
+                    else:
+                        args = json.dumps({'path': 'deepseek-approved.txt', 'content': 'DEEPSEEK_FILE_73'})
+                        frames = [event({'role': 'assistant', 'reasoning_content': 'fixture reasoning '}),
+                                  event({'reasoning_content': 'before tool 推理'}),
+                                  event({'tool_calls': [{'index': 0, 'id': call_id, 'type': 'function',
+                                      'function': {'name': 'file_write', 'arguments': args[:9]}}]}),
+                                  event({'tool_calls': [{'index': 0, 'function': {'arguments': args[9:]}}]}),
+                                  event({}, 'tool_calls')]
+                    data = (''.join(frames) + 'data: [DONE]\n\n').encode('utf-8')
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/event-stream')
+                    self.send_header('Content-Length', str(len(data)))
+                    self.end_headers()
+                    # Split the wire independently of event and tool-argument
+                    # boundaries. Flush each fragment with a bounded delay.
+                    for start in range(0, len(data), 13):
+                        self.wfile.write(data[start:start + 13])
+                        self.wfile.flush()
+                        time.sleep(0.002)
+                    return
                 if 'REFERENCE_CASE' in json.dumps(user):
                     serialized = json.dumps(user)
                     assert 'REFERENCE_CONTENT_UNIQUE_9182' in serialized, 'missing actual file content in model request'
@@ -206,6 +249,9 @@ def run():
                    LOCAL_BASE_URL=url + '/v1')
         if STATE_ONLY or MCP_ONLY:
             env['LOCAL_MODEL'] = 'pty-fixture,pty-alternate'
+        if not (BROWSER or SLASH_ONLY or STATE_ONLY or MCP_ONLY):
+            env.update(DEEPSEEK_API_KEY='fixture', DEEPSEEK_MODEL='deepseek-flash',
+                       DEEPSEEK_BASE_URL=url + '/v1')
         if BROWSER:
             gateway = os.environ['OCEAN_BROWSER_AUTH_GATEWAY']
             assert urllib.parse.urlsplit(gateway).hostname == '127.0.0.1'
@@ -594,6 +640,26 @@ def run():
             wait(lambda s: 'Tool invocation approval required' in s and 'Type your query' in s, 'deny interrupts turn')
             assert not (workspace / 'denied.txt').exists()
             assert len(requests) == 4, 'denied native turn must not call the model again'
+            if not BROWSER:
+                query('/model deepseek-flash')
+                wait(lambda s: 'Selected model: deepseek-flash' in s and 'Type your query' in s, 'native DeepSeek selected')
+                before = len(requests)
+                query('DEEPSEEK_APPROVAL_CASE')
+                wait(lambda s: 'Do you want to proceed?' in s and re.search(r'❯\s+1\. Yes', s),
+                     'fragmented DeepSeek tool approval')
+                assert len(requests) == before + 1 and not (workspace / 'deepseek-approved.txt').exists()
+                raw_ready()
+                send(b'1')
+                wait(lambda s: 'DEEPSEEK_APPROVAL_COMPLETE' in s and 'Type your query' in s,
+                     'DeepSeek final response without another user prompt')
+                assert len(requests) == before + 2 and model_ids[-2:] == ['deepseek-flash'] * 2
+                assert (workspace / 'deepseek-approved.txt').read_text() == 'DEEPSEEK_FILE_73'
+                saved = [read_session(file) for file in (home / '.ocean/sessions').glob('*.json')
+                         if not file.name.startswith('journal-')]
+                assert any('DEEPSEEK_APPROVAL_COMPLETE' in json.dumps(session['messages'])
+                           and 'deepseek-approval-fixture' in json.dumps(session['messages'])
+                           for session in saved)
+                print('PASS native DeepSeek fragmented SSE, real approval, tool receipt and final reply', flush=True)
             query('/exit')
             wait(lambda s: 'Resume this session with:' in s, 'session exit')
             deadline = time.monotonic() + 10
