@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 
 jest.mock('@ocean/mcp-im', () => ({ UpChatHandler: class {} }));
 jest.mock('../skill/skill.orchestrator', () => ({
@@ -71,6 +71,20 @@ describe('ChatController contract boundaries', () => {
     await expect(
       controller.autocomplete({ prefix: 42 }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it.each([true, false])('rejects inaccessible session binding before streaming in Run mode=%s', async runMode => {
+    const sessionService = { getSessionById: jest.fn().mockRejectedValue(new ForbiddenException()) };
+    const chatService = { isRunMode: jest.fn().mockReturnValue(runMode), runChatStream: jest.fn() };
+    const controller = new ChatController({} as never, {} as never, {} as never,
+      sessionService as never, chatService as never, {} as never, {} as never);
+    const response = { writeHead: jest.fn(), setHeaders: jest.fn() };
+    const body = { sessionId: 'session-1', messages: [{ role: 'user', content: 'continue' }] };
+    await expect(controller.handleChatStream(body, {}, response as never)).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(controller.handleChatStream(body, { user: { dbId: 'user-db' } }, response as never))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    expect(response.writeHead).not.toHaveBeenCalled();
+    expect(chatService.runChatStream).not.toHaveBeenCalled();
   });
 
   it('persists Run replies and sends the selected session branch as context', async () => {

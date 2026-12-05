@@ -262,25 +262,17 @@ export class ChatController {
     let resolvedSpaceId = body.spaceId ?? 'work';
     const dbUserId = req.user?.dbId;
     let selectedSessionSkill: string | undefined;
-    if (sessionId && dbUserId) {
-      try {
-        const session = await this.sessionService.getSessionById(
-          sessionId,
-          dbUserId,
-        );
-        if (session?.spaceId) resolvedSpaceId = session.spaceId;
-        if (session) {
-          if (finalSkillIds && finalSkillIds.length > 0) {
-            if (runMode) selectedSessionSkill = finalSkillIds[0];
-            else await this.sessionService.updateSession(sessionId, dbUserId, {
-              activeSkillId: finalSkillIds[0],
-            });
-          } else if (session.activeSkillId) {
-            finalSkillIds = [session.activeSkillId];
-          }
-        }
-      } catch (err) {
-        console.warn(`[Gateway] Session binding failed for ${sessionId}:`, err);
+    if (sessionId) {
+      if (!dbUserId) throw new UnauthorizedException();
+      const session = await this.sessionService.getSessionById(sessionId, dbUserId);
+      resolvedSpaceId = session.spaceId;
+      if (finalSkillIds && finalSkillIds.length > 0) {
+        if (runMode) selectedSessionSkill = finalSkillIds[0];
+        else await this.sessionService.updateSession(sessionId, dbUserId, {
+          activeSkillId: finalSkillIds[0],
+        });
+      } else if (session.activeSkillId) {
+        finalSkillIds = [session.activeSkillId];
       }
     }
 

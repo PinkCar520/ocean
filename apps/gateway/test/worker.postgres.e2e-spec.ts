@@ -15,6 +15,8 @@ import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { SessionController } from '../src/session/session.controller';
 import { SessionService } from '../src/session/session.service';
+import { ConversationShareController } from '../src/session/conversation-share.controller';
+import { ConversationShareService } from '../src/session/conversation-share.service';
 import { RunScheduleService } from '../src/run/run-schedule.service';
 import { RunScheduleController } from '../src/run/run-schedule.controller';
 import { GatewayCheckpointService } from '../src/tool/checkpoint.service';
@@ -157,7 +159,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const configuredModels: Record<string, string> = { LOCAL_MODEL: providerModelId, OPENAI_MODEL: 'catalog-fixture-model' };
   jest.spyOn(catalogConfig, 'get').mockImplementation(key => configuredModels[String(key)]);
   const modelRegistry = new ModelRegistry(catalogConfig);
-  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
+  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, ConversationShareController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
    { provide: ChatService, useValue: new ChatService(chatConfig, service) },
    { provide: SpaceService, useValue: spaces },
    { provide: SkillOrchestrator, useValue: {
@@ -175,6 +177,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    { provide: SubagentRunsService, useValue: subagents },
    { provide: RunScheduleService, useValue: schedules },
    { provide: SessionService, useValue: new SessionService(db, spaces) },
+   ConversationShareService,
    { provide: RunService, useValue: service }, { provide: ArtifactStore, useValue: artifacts },
    { provide: JwtService, useValue: jwt },
    { provide: UserService, useValue: new UserService(db) },
@@ -279,6 +282,119 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    .send({ messageId: messages[0].id }).expect(404);
   expect(await db.message.count({ where: { sessionId: original.id } })).toBe(3);
  });
+
+ it('preserves the validated Workspace binding on a Gateway fork and rejects stale or archived bindings', async () => {
+  const workspaceId = randomUUID();
+  const rootId = randomUUID();
+  const hostId = randomUUID();
+  const config = {
+   name: 'Fork workspace fixture', hostId, platform: 'linux',
+   roots: [{ id: rootId, label: 'Project', path: '/fixture/project', role: 'primary', access: 'read_write' }],
+   cwd: { rootId, relativePath: '.' }, worktree: { enabled: true, rootId },
+  };
+  const snapshot = { ...config, schemaVersion: 1, workspaceId, workspaceRevision: 1 };
+  const server = request(app.getHttpServer());
+  await db.membership.upsert({ where: { spaceId_userId: { spaceId: 'work', userId } },
+   create: { spaceId: 'work', userId }, update: {} });
+  try {
+   await db.workspace.create({ data: { id: workspaceId, userId, ...config } });
+   const source = await server.post('/api/sessions').auth(auth(), { type: 'bearer' })
+    .send({ channel: 'cli', title: 'Bound fork', workspaceSnapshot: snapshot }).expect(201);
+   const sourceId = source.body.data.id;
+   await db.message.create({ data: { sessionId: sourceId, role: 'user', content: 'Bound history' } });
+   const endpoint = '/api/sessions/' + sourceId + '/fork';
+   const result = await server.post(endpoint).auth(auth(), { type: 'bearer' }).expect(201);
+   const forkId = result.body.data.id;
+   expect(forkId).not.toBe(sourceId);
+   expect(await db.session.findUniqueOrThrow({ where: { id: forkId } })).toMatchObject({
+    workspaceId, workspacePath: '/fixture/project', workspaceSnapshot: snapshot,
+    activeSkillId: null, pinned: false, projectId: null,
+   });
+   expect(await db.message.findMany({ where: { sessionId: forkId } }))
+    .toMatchObject([{ role: 'user', content: 'Bound history' }]);
+   const list = await server.get('/api/sessions').auth(auth(), { type: 'bearer' }).expect(200);
+   expect(list.body.data.filter((row: { workspaceSnapshot?: { workspaceId: string } }) =>
+    row.workspaceSnapshot?.workspaceId === workspaceId).map((row: { id: string }) => row.id))
+    .toEqual(expect.arrayContaining([sourceId, forkId]));
+   const before = await db.session.count({ where: { workspaceId } });
+   await db.workspace.update({ where: { id: workspaceId }, data: { revision: 2 } });
+   await server.post(endpoint).auth(auth(), { type: 'bearer' }).expect(409);
+   await db.workspace.update({ where: { id: workspaceId }, data: { status: 'archived' } });
+   await server.post(endpoint).auth(auth(), { type: 'bearer' }).expect(404);
+   expect(await db.session.count({ where: { workspaceId } })).toBe(before);
+   expect(await db.session.findUniqueOrThrow({ where: { id: sourceId } })).toMatchObject({ workspaceSnapshot: snapshot });
+   expect(await db.message.count({ where: { sessionId: sourceId } })).toBe(1);
+  } finally {
+   await db.session.deleteMany({ where: { workspaceId } });
+   await db.workspace.deleteMany({ where: { id: workspaceId } });
+   await db.membership.deleteMany({ where: { spaceId: 'work', userId } });
+  }
+ }, 15000);
+
+ it('rejects incomplete or cyclic fork history without creating a partial session', async () => {
+  const original = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Broken fork fixture' } });
+  const other = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Other fork fixture' } });
+  try {
+   const foreign = await db.message.create({ data: { sessionId: other.id, role: 'user', content: 'Other session' } });
+   const leaf = await db.message.create({ data: { sessionId: original.id, role: 'assistant', content: 'Incomplete branch', parentId: randomUUID() } });
+   const endpoint = `/api/sessions/${original.id}/fork`;
+   const before = await db.session.count({ where: { userId, spaceId } });
+   for (const parentId of [leaf.parentId!, foreign.id, leaf.id]) {
+    await db.message.update({ where: { id: leaf.id }, data: { parentId } });
+    await request(app.getHttpServer()).post(endpoint).auth(auth(), { type: 'bearer' })
+     .send({ messageId: leaf.id }).expect(409);
+    expect(await db.session.count({ where: { userId, spaceId } })).toBe(before);
+    expect(await db.message.count({ where: { sessionId: original.id } })).toBe(1);
+   }
+   await db.message.update({ where: { id: leaf.id }, data: { parentId: null } });
+   const repaired = await request(app.getHttpServer()).post(endpoint).auth(auth(), { type: 'bearer' })
+    .send({ messageId: leaf.id }).expect(201);
+   expect(await db.message.count({ where: { sessionId: repaired.body.data.id } })).toBe(1);
+   await db.session.delete({ where: { id: repaired.body.data.id } });
+  } finally {
+   await db.session.deleteMany({ where: { id: { in: [original.id, other.id] } } });
+  }
+ });
+
+ it('requires current Space membership even for the owner of a saved session', async () => {
+  const isolated = 'session-space-' + randomUUID();
+  await db.space.create({ data: { id: isolated, slug: isolated, name: 'Session isolation fixture', type: 'work' } });
+  try {
+   await db.membership.create({ data: { userId, spaceId: isolated } });
+   const session = await db.session.create({ data: { userId, spaceId: isolated, channel: 'cli', title: 'Isolated history' } });
+   const leaf = await db.message.create({ data: { sessionId: session.id, role: 'user', content: 'Private space history' } });
+   const endpoint = '/api/sessions/' + session.id;
+   const server = request(app.getHttpServer());
+   await server.get(endpoint).auth(auth(), { type: 'bearer' }).expect(200);
+   await server.get(endpoint + '/messages').auth(auth(), { type: 'bearer' }).expect(200);
+   await db.membership.deleteMany({ where: { userId, spaceId: isolated } });
+   await server.get(endpoint).auth(auth(), { type: 'bearer' }).expect(403);
+   await server.get(endpoint + '/messages').auth(auth(), { type: 'bearer' }).expect(403);
+   await server.patch(endpoint).auth(auth(), { type: 'bearer' }).send({ title: 'Unauthorized' }).expect(403);
+   await server.post(endpoint + '/fork').auth(auth(), { type: 'bearer' }).expect(403);
+   await server.delete(endpoint).auth(auth(), { type: 'bearer' }).expect(403);
+   await server.post(endpoint + '/public-share').auth(auth(), { type: 'bearer' }).send({ leafId: leaf.id }).expect(403);
+   await server.post('/api/chat').auth(auth(), { type: 'bearer' })
+    .send({ sessionId: session.id, messages: [{ role: 'user', content: 'Forbidden resume' }] }).expect(403);
+   expect(await db.publicConversationShare.count({ where: { sessionId: session.id } })).toBe(0);
+   expect(await db.session.findUniqueOrThrow({ where: { id: session.id } })).toMatchObject({ title: 'Isolated history' });
+   expect(await db.message.count({ where: { sessionId: session.id } })).toBe(1);
+   expect(await db.session.count({ where: { spaceId: isolated } })).toBe(1);
+   await db.membership.create({ data: { userId, spaceId: isolated } });
+   const restored = await server.get(endpoint + '/messages').auth(auth(), { type: 'bearer' }).expect(200);
+   expect(restored.body.data).toMatchObject([{ content: 'Private space history' }]);
+   const published = await server.post(endpoint + '/public-share').auth(auth(), { type: 'bearer' })
+    .send({ leafId: leaf.id }).expect(201);
+   expect(await db.publicConversationShare.findUniqueOrThrow({ where: { sessionId: session.id } }))
+    .toMatchObject({ id: published.body.data.id, messages: [{ role: 'user', text: 'Private space history' }] });
+   await server.delete(endpoint + '/public-share').auth(auth(), { type: 'bearer' }).expect(200);
+   expect(await db.publicConversationShare.count({ where: { sessionId: session.id } })).toBe(0);
+  } finally {
+   await db.session.deleteMany({ where: { spaceId: isolated } });
+   await db.membership.deleteMany({ where: { spaceId: isolated } });
+   await db.space.delete({ where: { id: isolated } });
+  }
+ }, 15000);
 
  it('creates one background Run when concurrent workers see the same due schedule', async () => {
   const response = await request(app.getHttpServer()).post('/api/run-schedules').auth(auth(), { type: 'bearer' })

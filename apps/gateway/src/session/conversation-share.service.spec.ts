@@ -1,8 +1,9 @@
+import { ForbiddenException } from '@nestjs/common';
 import { ConversationShareService } from './conversation-share.service';
 
 function setup() {
   const prisma = {
-    session: { findFirst: jest.fn().mockResolvedValue({ title: 'Snapshot title' }) },
+    session: { findFirst: jest.fn().mockResolvedValue({ title: 'Snapshot title', spaceId: 'work' }) },
     user: {
       findMany: jest.fn().mockResolvedValue([{ id: 'recipient', name: 'Recipient', workId: 'WB-1' }]),
       findUnique: jest.fn().mockResolvedValue({ id: 'recipient' }),
@@ -29,7 +30,8 @@ function setup() {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   };
-  return { service: new ConversationShareService(prisma as never), prisma };
+  const spaceService = { assertAccess: jest.fn().mockResolvedValue(undefined) };
+  return { service: new ConversationShareService(prisma as never, spaceService as never), prisma, spaceService };
 }
 
 describe('ConversationShareService', () => {
@@ -44,6 +46,21 @@ describe('ConversationShareService', () => {
       select: { id: true, name: true, workId: true },
       take: 2,
     });
+  });
+
+  it('denies new sharing after membership revocation but still allows revoking existing shares', async () => {
+    const { service, prisma, spaceService } = setup();
+    spaceService.assertAccess.mockRejectedValue(new ForbiddenException());
+    await expect(service.findRecipient('session', 'owner', 'WB-1')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.invite('session', 'owner', 'recipient', 'chosen')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.publish('session', 'owner', 'chosen')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.message.findMany).not.toHaveBeenCalled();
+    expect(prisma.publicConversationShare.upsert).not.toHaveBeenCalled();
+    expect(prisma.conversationShare.create).not.toHaveBeenCalled();
+    await service.unpublish('session', 'owner');
+    await service.revoke('session', 'owner', 'share');
+    expect(prisma.publicConversationShare.deleteMany).toHaveBeenCalled();
+    expect(prisma.conversationShare.updateMany).toHaveBeenCalled();
   });
 
   it('captures only the selected persisted branch and its user and assistant text', async () => {

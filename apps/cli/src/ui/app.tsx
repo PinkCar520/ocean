@@ -624,7 +624,7 @@ async function resolveDisplayName(apiKey: string | null): Promise<string | undef
 /**
  * Initialize and render the Ink app
  */
-export async function runInkApp(options: { userId: string; workspace: string; continueSession?: boolean; resume?: string; commandAdditionalDirectories?: readonly string[] }) {
+export async function runInkApp(options: { userId: string; workspace: string; continueSession?: boolean; resume?: string; newSessionId?: string; forkSession?: boolean; commandAdditionalDirectories?: readonly string[] }) {
   // Direct native Host entry owns consent before any project initialization.
   const verifyWorkspaceTrust = await ensureWorkspaceTrust(options.workspace, confirmWorkspaceTrust);
   const cliConfig: CliConfig = {
@@ -667,11 +667,7 @@ export async function runInkApp(options: { userId: string; workspace: string; co
   // sessions are persisted and can be reopened with -r/--resume or -c/--continue.
   // A fresh conversation stays in memory and is only written once it has messages.
   const activeSession: { session: StoredSession } = {
-    session: options.resume
-      ? await sessionStore.load(options.resume, options.workspace)
-      : options.continueSession
-        ? await sessionStore.latestOrCreate(options.workspace)
-        : sessionStore.createDraft(options.workspace),
+    session: await sessionStore.openInteractive(options.workspace, options),
   };
 
   const modes = new Map<string, PermissionMode>();

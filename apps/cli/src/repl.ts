@@ -44,6 +44,7 @@ interface ReplOptions {
   singleQuery?: string;
   print?: 'text' | 'json' | 'stream-json';
   resume?: string;
+  newSessionId?: string;
   forkSession?: boolean;
   forkAt?: string;
   continueSession?: boolean;
@@ -100,6 +101,8 @@ export async function runRepl(options: ReplOptions) {
       workspace: options.workspace,
       continueSession: options.continueSession,
       resume: options.resume,
+      newSessionId: options.newSessionId,
+      forkSession: options.forkSession,
       commandAdditionalDirectories: options.commandAdditionalDirectories,
     });
   } else {
@@ -207,6 +210,7 @@ export async function runPrintStream(options: ReplOptions, replay: boolean) {
       : { subtype: 'success', request_id: id, response },
   });
   let sessionId = options.resume;
+  let newSessionId = options.newSessionId;
   let continueSession = options.continueSession;
   let forkSession = options.forkSession;
   let initialized = false;
@@ -235,6 +239,7 @@ export async function runPrintStream(options: ReplOptions, replay: boolean) {
           singleQuery: text,
           print: 'stream-json',
           resume: sessionId,
+          newSessionId,
           continueSession,
           forkSession,
           forkAt: forkSession ? turnOptions.forkAt : undefined,
@@ -242,6 +247,7 @@ export async function runPrintStream(options: ReplOptions, replay: boolean) {
           controller,
           onSession: (id) => {
             sessionId = id;
+            newSessionId = undefined;
             continueSession = false;
             forkSession = false;
           },
@@ -443,7 +449,7 @@ async function runSingleQuery(
       console.log(chalk.cyan(`[Ocean] Gateway: ${gatewayUrl} (Run API)\n`));
     }
     try {
-      const sessionId = options.print && options.persistSession !== false
+      const sessionId = (options.print || options.resume || options.continueSession) && options.persistSession !== false
         ? await gatewayPrintSession({
           gatewayUrl, apiKey, continueSession: options.continueSession, resume: options.resume, forkSession: options.forkSession, forkAt: options.forkAt, workspaceId: options.remoteWorkspaceId, signal,
         })
@@ -511,7 +517,7 @@ async function runSingleQuery(
   // Default local execution uses a durable session regardless of output mode.
   // --no-persist/legacy remains available for explicitly ephemeral scripting.
   const sessionStore = options.persistSession !== false &&
-    (options.print || process.env.OCEAN_AGENT_CORE !== 'legacy') ? new SessionStore() : undefined;
+    (options.print || options.resume || options.continueSession || options.newSessionId || options.forkSession || process.env.OCEAN_AGENT_CORE !== 'legacy') ? new SessionStore() : undefined;
   let session = sessionStore && (
     options.continueSession
       ? options.forkSession
@@ -519,11 +525,11 @@ async function runSingleQuery(
         : await sessionStore.latestOrCreate(options.workspace)
       : options.resume
         ? await sessionStore.load(options.resume, options.workspace)
-        : await sessionStore.create(options.workspace)
+        : await sessionStore.create(options.workspace, 'New session', options.newSessionId)
   );
   if (options.forkSession && sessionStore) {
     if (!session) throw new Error('No saved session is available to fork.');
-    session = await sessionStore.fork(session.id, options.workspace);
+    session = await sessionStore.fork(session.id, options.workspace, options.newSessionId);
   }
   const sessionId = session?.id;
   if (sessionId) onEvent?.({ type: 'session', sessionId });
@@ -821,11 +827,10 @@ async function runReadlineRepl(options: ReplOptions) {
   } catch { /* skip */ }
 
   const sessionStore = new SessionStore();
-  // Interactive launches always start a new conversation; earlier sessions stay
-  // on disk and can be reopened explicitly via /resume or -r <id>. The new
-  // conversation stays in memory until it gets its first message.
+  // Match the Ink entrypoint: explicit resume/continue takes precedence over
+  // a fresh draft, including when stdin is not a TTY.
   const activeSession: { session: StoredSession } = {
-    session: sessionStore.createDraft(options.workspace),
+    session: await sessionStore.openInteractive(options.workspace, options),
   };
   console.log(chalk.gray(`[Session] ${activeSession.session.id} · ${activeSession.session.title}`));
 

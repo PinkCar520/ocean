@@ -1,6 +1,6 @@
 import type { Compaction, TokenUsageSnapshot } from '../llm/compaction.js';
 import * as fs from 'node:fs/promises';
-import { constants as fsConstants } from 'node:fs';
+import { constants as fsConstants, lstatSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -276,6 +276,20 @@ export class SessionStore {
     return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
+  /** Select the same startup identity for both interactive hosts. */
+  async openInteractive(workspace: string, options: {
+    resume?: string; continueSession?: boolean; forkSession?: boolean; newSessionId?: string;
+  }): Promise<StoredSession> {
+    if (options.forkSession) {
+      const sourceId = options.resume ?? (options.continueSession ? (await this.list(workspace))[0]?.id : undefined);
+      if (!sourceId) throw new Error('No saved session is available to fork.');
+      return this.fork(sourceId, workspace, options.newSessionId);
+    }
+    if (options.resume) return this.load(options.resume, workspace);
+    if (options.continueSession) return this.latestOrCreate(workspace);
+    return this.createDraft(workspace, 'New session', options.newSessionId);
+  }
+
   async latestOrCreate(workspace: string): Promise<StoredSession> {
     await this.pruneJournal().catch(() => undefined);
     const latest = (await this.list(workspace))[0];
@@ -285,12 +299,27 @@ export class SessionStore {
   async create(workspace: string, title = 'New session', id: string = randomUUID()): Promise<StoredSession> {
     await this.ensureDirectory();
     const session = this.createDraft(workspace, title, id);
-    await this.write(session);
-    return session;
+    try {
+      await this.write(session, true);
+      return session;
+    } catch (error) {
+      if (this.drafts.get(id) === session) this.drafts.delete(id);
+      throw error;
+    }
   }
 
   /** Build an in-memory session; nothing is written until the first save(). */
   createDraft(workspace: string, title = 'New session', id: string = randomUUID()): StoredSession {
+    const file = this.filePath(id);
+    if (this.drafts.has(id)) throw new Error('Session ID is already in use.');
+    // Reject an existing identity without materializing an empty draft.
+    // This is advisory; the first persisted write rechecks under its lock.
+    try {
+      lstatSync(file);
+      throw new Error('Session ID is already in use.');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
     const now = new Date().toISOString();
     const session: StoredSession = {
       version: SESSION_VERSION,
@@ -305,12 +334,12 @@ export class SessionStore {
     return session;
   }
 
-  async fork(id: string, workspace: string): Promise<StoredSession> {
+  async fork(id: string, workspace: string, newId: string = randomUUID()): Promise<StoredSession> {
     const original = await this.load(id, workspace);
     const now = new Date().toISOString();
     const fork: StoredSession = {
       version: SESSION_VERSION,
-      id: randomUUID(),
+      id: newId,
       workspace: original.workspace,
       title: original.title,
       createdAt: now,
@@ -319,7 +348,7 @@ export class SessionStore {
       compaction: original.compaction,
       usage: original.usage,
     };
-    await this.write(fork);
+    await this.write(fork, true);
     return fork;
   }
 
@@ -476,7 +505,16 @@ export class SessionStore {
       throw error;
     });
     try {
-      const session = this.drafts.get(id) ?? await this.readFile(filePath);
+      const draft = this.drafts.get(id);
+      if (draft) {
+        try {
+          await fs.lstat(filePath);
+          throw new Error('Session ID is already in use.');
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+      }
+      const session = draft ?? await this.readFile(filePath);
       if (session.workspace !== path.resolve(workspace)) throw new Error('Session belongs to a different workspace.');
       if (session.messages.length !== expectedLength) throw new Error('Agent transcript revision conflict');
       if (final && (session.coreTurn?.runId !== final.runId || session.coreTurn.ownerPid !== process.pid ||
@@ -633,7 +671,7 @@ export class SessionStore {
     return session;
   }
 
-  private async write(session: StoredSession): Promise<void> {
+  private async write(session: StoredSession, createOnly = false): Promise<void> {
     await this.ensureDirectory();
     const filePath = this.filePath(session.id);
     const lock = `${filePath}.lock`;
@@ -645,6 +683,7 @@ export class SessionStore {
       let current: StoredSession | undefined;
       try { current = await this.readFile(filePath); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+      if (current && (createOnly || this.drafts.has(session.id))) throw new Error('Session ID is already in use.');
       if (current && (current.revision ?? 0) !== (session.revision ?? 0)) throw new Error('Session conflict: snapshot revision changed; reload before saving.');
       const next = { ...session, revision: (current?.revision ?? 0) + 1 };
       const serialized = JSON.stringify(next);

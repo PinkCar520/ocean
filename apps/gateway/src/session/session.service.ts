@@ -84,6 +84,27 @@ export class SessionService {
     workspaceSnapshot?: unknown,
   ) {
     await this.spaceService.requireAccessibleSpace(userId, spaceId);
+    const binding = await this.resolveWorkspaceBinding(this.prisma, userId, spaceId, workspacePath, workspaceSnapshot);
+    return this.prisma.session.create({
+      data: {
+        userId,
+        channel,
+        title,
+        status: 'active',
+        activeSkillId,
+        spaceId,
+        ...binding,
+      },
+    });
+  }
+
+  private async resolveWorkspaceBinding(
+    db: Pick<PrismaClient, 'workspace'>,
+    userId: string,
+    spaceId: string,
+    workspacePath?: string,
+    workspaceSnapshot?: unknown,
+  ) {
     let parsedWorkspaceSnapshot:
       | ReturnType<typeof workspaceSnapshotSchema.parse>
       | undefined;
@@ -116,7 +137,7 @@ export class SessionService {
         );
       }
       parsedWorkspaceSnapshot = parsed.data;
-      const workspace = await this.prisma.workspace.findFirst({
+      const workspace = await db.workspace.findFirst({
         where: {
           id: parsed.data.workspaceId,
           userId,
@@ -163,19 +184,7 @@ export class SessionService {
       }
       workspacePath = primaryRoot?.path;
     }
-    return this.prisma.session.create({
-      data: {
-        userId,
-        channel,
-        title,
-        status: 'active',
-        activeSkillId,
-        spaceId,
-        workspacePath,
-        workspaceId,
-        workspaceSnapshot: parsedWorkspaceSnapshot,
-      },
-    });
+    return { workspacePath, workspaceId, workspaceSnapshot: parsedWorkspaceSnapshot };
   }
 
   async getSessionById(id: string, userId: string, spaceId?: string) {
@@ -183,6 +192,7 @@ export class SessionService {
       where: { id, userId, ...(spaceId ? { spaceId } : {}) },
     });
     if (!session) throw new NotFoundException(`Session ${id} not found`);
+    await this.spaceService.assertAccess(userId, session.spaceId);
     return session;
   }
 
@@ -203,11 +213,25 @@ export class SessionService {
         if (visited.has(message.id)) throw new ConflictException('Session history contains a cycle.');
         visited.add(message.id);
         branch.push(message);
-        message = message.parentId ? byId.get(message.parentId) : undefined;
+        const parentId: string | null = message.parentId;
+        const parent = parentId === null ? undefined : byId.get(parentId);
+        if (parentId !== null && !parent) {
+          throw new ConflictException('Session history contains a missing parent.');
+        }
+        message = parent;
       }
 
+      // A fork keeps the project binding, not the source's execution ownership.
+      // Revalidate the saved configuration exactly as a newly attached session;
+      // never silently fall back to an unbound session or upgrade a stale snapshot.
+      const binding = await this.resolveWorkspaceBinding(
+        tx, userId, source.spaceId, source.workspacePath ?? undefined, source.workspaceSnapshot ?? undefined,
+      );
+      if (source.workspaceId && binding.workspaceId !== source.workspaceId) {
+        throw new ConflictException('Session Workspace binding is inconsistent.');
+      }
       const fork = await tx.session.create({ data: {
-        userId, spaceId: source.spaceId, title: source.title, channel: 'cli',
+        userId, spaceId: source.spaceId, title: source.title, channel: 'cli', ...binding,
       } });
       let parentId: string | null = null;
       const messages = branch.reverse().map(row => {
@@ -360,6 +384,7 @@ export class SessionService {
         `Session ${sessionId} does not belong to current user`,
       );
     }
+    await this.spaceService.assertAccess(userId, session.spaceId);
     return session;
   }
 }
