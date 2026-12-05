@@ -12,6 +12,7 @@ export function createCheckpointTool() {
       const policy = new PermissionPolicy(context.cwd, undefined, {
         sessionId: context.sessionId, mode: context.getPermissionMode ?? context.permissionMode,
         settings: context.commandPermissionSettings, sources: context.permissionSources,
+        additionalDirectories: context.commandAdditionalDirectories,
       });
       const security = new SecurityEngine(context.cwd, context.getAdditionalWorkingRoots?.() ?? context.additionalWorkingRoots);
       const action = (tool: 'file_read' | 'file_write', target: string) =>
