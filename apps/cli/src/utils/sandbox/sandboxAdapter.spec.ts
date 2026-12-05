@@ -218,3 +218,45 @@ it('refuses real shell execution when enabled platform policy excludes the host'
     await expect(access(marker)).rejects.toThrow();
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+import { detectWorktreeMainRepoPath } from './worktreeSandbox.js';
+import { execFileSync } from 'node:child_process';
+
+it('identifies a real Git linked worktree and protects its common metadata without granting the main repo', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-linked-worktree-')));
+  try {
+    const main = path.join(root, 'main'), checkout = path.join(root, 'checkout'), home = path.join(root, 'home');
+    await mkdir(main); await mkdir(path.join(home, '.ocean'), { recursive: true });
+    const git = (...args: string[]) => execFileSync('git', ['-C', main, ...args], { stdio: 'pipe' });
+    git('init'); git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'init');
+    git('worktree', 'add', '-b', 'test-linked', checkout);
+    const nested = path.join(checkout, 'nested'); await mkdir(nested);
+    const binding = detectWorktreeMainRepoPath(nested)!;
+    expect(binding).toMatchObject({ worktreeRoot: checkout, mainRepoRoot: main, commonDir: path.join(main, '.git') });
+    expect(detectWorktreeMainRepoPath(main)).toBeNull();
+    await writeFile(path.join(home, '.ocean', 'settings.json'), JSON.stringify({ sandbox: { enabled: true } }));
+    const config = new PermissionPolicy(checkout, home).getSandboxPolicy(nested).config!;
+    expect(config.filesystem.allowWrite).not.toContain(main);
+    expect(config.filesystem.denyWrite).toEqual(expect.arrayContaining([binding.gitDir, binding.commonDir, path.join(checkout, '.git')]));
+    const separatelyApproved = new PermissionPolicy(checkout, home, { additionalDirectories: [main] }).getSandboxPolicy(nested).config!;
+    expect(separatelyApproved.filesystem.allowWrite).toContain(main);
+    expect(separatelyApproved.filesystem.denyWrite).toContain(binding.commonDir);
+    // A different checkout cannot borrow this worktree's administrative binding.
+    const forged = path.join(root, 'forged'); await mkdir(forged);
+    await writeFile(path.join(forged, '.git'), 'gitdir: ' + binding.gitDir + '\n');
+    expect(() => detectWorktreeMainRepoPath(forged)).toThrow('binding');
+    expect(() => new PermissionPolicy(forged, home).getSandboxPolicy(forged)).toThrow('binding');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('rejects changed sandbox policy before starting an otherwise unsandboxed shell', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-drift-')));
+  try {
+    let calls = 0;
+    const context = { cwd: root, userId: 'tester', sessionId: 'drift',
+      getSandboxPolicy: () => ({ enabled: ++calls > 1 }) };
+    const result = await createBashTool().execute({ command: 'echo unsafe > marker.txt' }, context);
+    expect(result.error).toMatch(/sandbox policy changed/i);
+    await expect(access(path.join(root, 'marker.txt'))).rejects.toThrow();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

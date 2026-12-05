@@ -57,15 +57,20 @@ export function createBashTool() {
       try {
         ctx.verifyCheckpointPolicy?.();
         if (await new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots).resolveWorkspacePath(input.cwd || '.') !== workDir) throw new Error('Shell working directory changed.');
-        const sandbox = ctx.getSandboxPolicy?.(workDir) ?? new PermissionPolicy(ctx.cwd, undefined, {
+        const getSandbox = () => ctx.getSandboxPolicy?.(workDir) ?? new PermissionPolicy(ctx.cwd, undefined, {
           settings: ctx.commandPermissionSettings, sources: ctx.permissionSources, additionalDirectories: ctx.commandAdditionalDirectories,
           verifyWorkspaceTrust: ctx.verifyWorkspaceTrust,
           sessionId: ctx.getSessionId ?? ctx.sessionId, mode: ctx.getPermissionMode ?? ctx.permissionMode,
         }).getSandboxPolicy(workDir);
+        const sandbox = getSandbox();
+        const verifySandbox = () => {
+          ctx.verifyCheckpointPolicy?.();
+          if (JSON.stringify(getSandbox()) !== JSON.stringify(sandbox)) throw new Error('Sandbox policy changed before dispatch');
+        };
         const options = { cwd: workDir, timeout: input.timeout_ms ?? 120000, maxBuffer: 1024 * 1024 * 5, signal: ctx.signal };
         const { stdout, stderr } = shouldUseSandbox(input, sandbox)
-          ? await wrapWithSandbox(input.command, sandbox, options, ctx.verifyCheckpointPolicy)
-          : await execAsync(input.command, options);
+          ? await wrapWithSandbox(input.command, sandbox, options, verifySandbox)
+          : (verifySandbox(), await execAsync(input.command, options));
         
         const output = stderr ? `${stdout}\n[stderr]\n${stderr}` : stdout;
         

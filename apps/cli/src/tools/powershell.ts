@@ -137,15 +137,20 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
       try {
         context.verifyCheckpointPolicy?.();
         if (await new SecurityEngine(context.cwd, context.getAdditionalWorkingRoots?.() ?? context.additionalWorkingRoots).resolveWorkspacePath(input.cwd || '.') !== cwd) throw new Error('PowerShell working directory changed.');
-        const sandbox = context.getSandboxPolicy?.(cwd) ?? new PermissionPolicy(context.cwd, undefined, {
+        const getSandbox = () => context.getSandboxPolicy?.(cwd) ?? new PermissionPolicy(context.cwd, undefined, {
           settings: context.commandPermissionSettings, sources: context.permissionSources, additionalDirectories: context.commandAdditionalDirectories,
           verifyWorkspaceTrust: context.verifyWorkspaceTrust,
           sessionId: context.getSessionId ?? context.sessionId, mode: context.getPermissionMode ?? context.permissionMode,
         }).getSandboxPolicy(cwd);
+        const sandbox = getSandbox();
+        const verifySandbox = () => {
+          context.verifyCheckpointPolicy?.();
+          if (JSON.stringify(getSandbox()) !== JSON.stringify(sandbox)) throw new Error('Sandbox policy changed before dispatch');
+        };
         const executionOptions = { cwd, timeout: input.timeout_ms ?? DEFAULT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, signal: context.signal };
         const result = shouldUseSandbox(input, sandbox)
-          ? await wrapWithSandbox([executable, ...args].map(shellQuote).join(' '), sandbox, executionOptions, context.verifyCheckpointPolicy)
-          : await execFileAsync(executable, args, { ...executionOptions, windowsHide: true });
+          ? await wrapWithSandbox([executable, ...args].map(shellQuote).join(' '), sandbox, executionOptions, verifySandbox)
+          : (verifySandbox(), await execFileAsync(executable, args, { ...executionOptions, windowsHide: true }));
         return {
           data: { stdout: result.stdout, stderr: result.stderr, exitCode: 0 },
           audit,

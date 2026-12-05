@@ -25,6 +25,7 @@ import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
 import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory } from './permissions/sessionContext.js';
+import { getWorktreeSandboxProtectedPaths } from './sandbox/worktreeSandbox.js';
 
 const DEFAULT_SETTINGS: PermissionSettings = { mode: 'default' };
 
@@ -118,9 +119,12 @@ export class PermissionPolicy {
     if (resolved.invalid) throw new Error('Invalid permission settings; shell execution denied.');
     const enabled = resolved.sandboxEnabled === true || process.env.OCEAN_SANDBOX_ENABLED === '1';
     if (!enabled) return { enabled: false };
+    const workspace = fs.realpathSync(this.workspacePath), executionCwd = fs.realpathSync(cwd);
+    const roots = [...(resolved.additionalWorkingDirectories?.keys() ?? [])];
+    const worktreeProtection = getWorktreeSandboxProtectedPaths([workspace, executionCwd, ...roots]);
     return { enabled: true, enabledPlatforms: getEnabledSandboxPlatforms(resolved.sandboxLayers ?? []), config: convertToSandboxRuntimeConfig(
-      fs.realpathSync(this.workspacePath), fs.realpathSync(cwd), fs.realpathSync(this.homePath),
-      [...(resolved.additionalWorkingDirectories?.keys() ?? [])], resolved.rules, resolved.sandboxProtectedSettings ?? [],
+      workspace, executionCwd, fs.realpathSync(this.homePath),
+      roots, resolved.rules, [...(resolved.sandboxProtectedSettings ?? []), ...worktreeProtection],
       resolved.sandboxLayers ?? [], resolved.settings.allowManagedPermissionRulesOnly === true,
     ) };
   }
