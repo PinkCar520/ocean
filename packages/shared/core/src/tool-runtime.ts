@@ -29,7 +29,7 @@ export interface ToolPolicyContext {
 export interface ToolAuthorization {
   /** Explicit allow only. No implicit approval or skill-provided privilege elevation. */
   evaluate(context: ToolPolicyContext): Promise<'allow' | 'deny' | 'ask'>;
-  approve?(context: ToolPolicyContext): Promise<boolean | { readonly kind: 'explicit_denial' } | { readonly kind: 'command_allow' } | { readonly kind: 'skill_activation_allow' }>;
+  approve?(context: ToolPolicyContext): Promise<boolean | { readonly kind: 'explicit_denial' } | { readonly kind: 'command_allow' } | { readonly kind: 'skill_activation_allow' } | { readonly kind: 'permission_update_allow'; readonly apply: () => Promise<void> }>;
   /** Only default approval gates may be satisfied by a previously confirmed command grant. */
   canReuseCommandGrant?(context: ToolPolicyContext): Promise<boolean>;
   /** Host matches authorized rules against real execution arguments and root. */
@@ -89,7 +89,7 @@ export class ToolRuntime {
     }
     const context: ToolPolicyContext = { runId, invocationId, toolName: descriptor.name, input };
     const inputFingerprint = JSON.stringify(input);
-    const policyVersion = await this.authorization.policyVersion?.();
+    let policyVersion = await this.authorization.policyVersion?.();
     const decision = await this.authorization.evaluate(context);
     if (decision === 'deny') {
       await this.rejected(runId, invocationId, descriptor.name, 'policy');
@@ -100,7 +100,8 @@ export class ToolRuntime {
       if (verdict && typeof verdict === 'object' && verdict.kind === 'explicit_denial') {
         throw new ExplicitToolDenial();
       }
-      if (verdict !== true) {
+      const update = verdict && typeof verdict === 'object' && verdict.kind === 'permission_update_allow' ? verdict : undefined;
+      if (verdict !== true && !update) {
         await this.rejected(runId, invocationId, descriptor.name, 'approval');
         throw new Error('Tool invocation approval required');
       }
@@ -110,6 +111,12 @@ export class ToolRuntime {
         throw new Error('Tool approval invalidated by policy change');
       if (JSON.stringify(input) !== inputFingerprint)
         throw new Error('Tool input changed after approval');
+      if (update) {
+        if (!this.authorization.policyVersion) throw new Error('Permission update requires a versioned policy');
+        await update.apply();
+        policyVersion = await this.authorization.policyVersion();
+        if (await this.authorization.evaluate(context) !== 'allow') throw new Error('Permission update did not authorize this tool; retry with a fresh approval');
+      }
       if (await this.authorization.evaluate(context) === 'deny')
         throw new Error('Tool invocation denied after approval');
     }
