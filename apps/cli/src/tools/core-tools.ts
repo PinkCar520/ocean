@@ -127,7 +127,17 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots) {
       let filePath = input.path;
       try {
         throwIfAborted(ctx);
-        filePath = await new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots).resolveReadablePath(input.path);
+        const security = new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots);
+        try { filePath = await security.resolveReadablePath(input.path); }
+        catch (error) {
+          const lexical = path.resolve(await fs.realpath(ctx.cwd), input.path);
+          const resolved = await security.resolvePathForPermissionCheck(input.path);
+          if (!ctx.authorizeExternalRead?.(lexical, resolved)) throw error;
+          security.assertReadablePath(lexical);
+          security.assertReadablePath(resolved);
+          filePath = resolved;
+        }
+        ctx.verifyCheckpointPolicy?.();
         const handle = await fs.open(filePath, 'r');
         let bytes: Buffer;
         try {
