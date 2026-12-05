@@ -1,12 +1,12 @@
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
 import type { PermissionAction, PermissionSettingsDestination } from '@ocean/core/permission-policy';
 import type { PermissionPolicy, PanelRule, PanelDirectory } from '../../utils/permission-policy.js';
 import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { cliColors } from '../design/tokens.js';
 import { selectionMarker } from '../design/symbols.js';
-import { resolveWorkingDirectory } from '../../utils/permissions/sessionContext.js';
-import { homedir } from 'node:os';
+import { getDirectoryCompletions, validateNewWorkspaceDirectory, type DirectorySuggestion } from '../../utils/permissions/directoryCompletion.js';
+import { PromptInputFooterSuggestions } from '../PromptInputFooterSuggestions.js';
 import type { RecentDenial } from '../../utils/permissions/recentDenials.js';
 import { describeRule, shadowingRule } from '../../utils/permissions/permissionRuleDetails.js';
 
@@ -25,7 +25,7 @@ const destinations: { value: PermissionSettingsDestination; label: string; descr
 ];
 
 type Stage = 'list' | 'input' | 'destination' | 'detail' | 'directory' | 'directoryConfirm' | 'denialDetail' | 'retryConfirm';
-type State = { tab: number; index: number; query: string; stage: Stage; input: string; rule?: PanelRule; directory?: PanelDirectory; denial?: RecentDenial; version?: string; error?: string };
+type State = { tab: number; index: number; query: string; stage: Stage; input: string; cursor?: number; completionIndex?: number; rule?: PanelRule; directory?: PanelDirectory; denial?: RecentDenial; version?: string; error?: string };
 
 export function PermissionRuleList({ policy, workspace, sessionId, onClose, onChange, inputRouter, denials = [], onRetry }: {
   policy: PermissionPolicy; workspace: string; sessionId: string; onClose: () => void; onChange?: () => void;
@@ -38,6 +38,14 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
   const done = useRef(false);
   const [working, setWorking] = useState(false);
   const displayedVersion = useRef('');
+  const [completion, setCompletion] = useState<{ input: string; items: DirectorySuggestion[] }>({ input: '', items: [] });
+  const completionItems = state.stage === 'directory' && completion.input === state.input ? completion.items : [];
+  useEffect(() => {
+    if (state.stage !== 'directory') return;
+    let cancelled = false;
+    const timer = setTimeout(() => { void getDirectoryCompletions(state.input, workspace).then(items => { if (!cancelled) setCompletion({ input: state.input, items }); }); }, 100);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [state.stage, state.input, workspace]);
   const publish = (next: State) => { live.current = next; setState(next); };
   const back = (s: State, error?: string) => publish({ ...s, stage: 'list', input: '', index: 0, query: '', rule: undefined, directory: undefined, denial: undefined, error });
   function rows(s: State, snapshot: ReturnType<PermissionPolicy['getPermissionPanelSnapshot']>): { label: string; source: string; rule?: PanelRule; directory?: PanelDirectory; denial?: RecentDenial }[] {
@@ -84,6 +92,20 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
     }
     if (s.stage === 'list' && displayedVersion.current !== snap.version) { back(s, 'Permissions changed; review the refreshed list.'); return; }
     if (s.stage === 'input' || s.stage === 'directory') {
+      const offset = s.cursor ?? s.input.length;
+      const matches = s.stage === 'directory' && completion.input === s.input ? completion.items : [];
+      if (s.stage === 'directory' && matches.length && (key.upArrow || key.downArrow)) {
+        publish({ ...s, completionIndex: ((s.completionIndex ?? 0) + (key.upArrow ? -1 : 1) + matches.length) % matches.length }); return;
+      }
+      if (s.stage === 'directory' && key.tab && matches.length) {
+        const value = matches[(s.completionIndex ?? 0) % matches.length].path;
+        publish({ ...s, input: value, cursor: value.length, completionIndex: 0, error: undefined }); return;
+      }
+      if (key.leftArrow || key.rightArrow) {
+        const amount = key.leftArrow ? -([...s.input.slice(0, offset)].at(-1)?.length ?? 0) : ([...s.input.slice(offset)][0]?.length ?? 0);
+        publish({ ...s, cursor: offset + amount }); return;
+      }
+      if (key.ctrl && (input === 'a' || input === 'e')) { publish({ ...s, cursor: input === 'a' ? 0 : s.input.length }); return; }
       if (key.return) {
         const value = s.input.trim();
         if (!value) return;
@@ -94,13 +116,17 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
           publish({ ...s, stage: 'destination', index: 0, input: value, version: snap.version, error: undefined });
         } else {
           try {
-            const directory = resolveWorkingDirectory(value, workspace, homedir());
-            if (snap.directories.some(d => d.path === directory) || directory === resolveWorkingDirectory(workspace, workspace, homedir())) throw new Error('Directory is already in the workspace.');
+            const directory = validateNewWorkspaceDirectory(value, workspace, snap.directories.map(d => d.path));
             publish({ ...s, stage: 'directoryConfirm', index: 2, input: directory, error: undefined });
           } catch (err) { publish({ ...s, error: err instanceof Error ? err.message : String(err) }); }
         }
-      } else if (key.backspace || key.delete) publish({ ...s, input: [...s.input].slice(0, -1).join(''), error: undefined });
-      else if (!key.ctrl && !key.meta && !key.tab && input && !/[\u0000-\u001f\u007f]/.test(input)) publish({ ...s, input: (s.input + input).slice(0, 4096), error: undefined });
+      } else if (key.backspace || key.delete) {
+        const count = [...s.input.slice(0, offset)].at(-1)?.length ?? 0;
+        publish({ ...s, input: s.input.slice(0, offset - count) + s.input.slice(offset), cursor: offset - count, completionIndex: 0, error: undefined });
+      } else if (!key.ctrl && !key.meta && !key.tab && input && !/[\u0000-\u001f\u007f]/.test(input)) {
+        const inserted = input.slice(0, Math.max(0, 4096 - s.input.length));
+        publish({ ...s, input: s.input.slice(0, offset) + inserted + s.input.slice(offset), cursor: offset + inserted.length, completionIndex: 0, error: undefined });
+      }
       return;
     }
     if (s.stage === 'directoryConfirm') {
@@ -146,7 +172,7 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
       if (!option) return;
       if (option.denial) publish({ ...s, stage: 'denialDetail', denial: option.denial, error: undefined });
       else if (option.rule || option.directory) publish({ ...s, stage: 'detail', index: 0, rule: option.rule, directory: option.directory, version: snap.version, error: undefined });
-      else if (snap.editable) publish({ ...s, stage: s.tab === 3 ? 'directory' : 'input', input: '', version: snap.version, error: undefined });
+      else if (snap.editable) publish({ ...s, stage: s.tab === 3 ? 'directory' : 'input', input: '', cursor: 0, completionIndex: 0, version: snap.version, error: undefined });
       return;
     }
     if (s.tab < 3) {
@@ -173,6 +199,9 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
     <Text color={i === state.index ? cliColors.accent : undefined} bold={i === state.index}>{selectionMarker(i === state.index)}{label}</Text>
     {source && <Text dimColor>  {source}</Text>}
   </Text>;
+  const offset = state.cursor ?? state.input.length;
+  const cursorText = [...state.input.slice(offset)][0] ?? ' ';
+  const inputText = <>{state.input.slice(0, offset)}<Text inverse>{cursorText}</Text>{state.input.slice(offset + (offset < state.input.length ? cursorText.length : 0))}</>;
   const shadow = state.rule && shadowingRule(state.rule, snap.rules);
   const pendingShadow = state.stage === 'destination' && shadowingRule({ action: behavior[state.tab], pattern: state.input, source: 'new rule' }, snap.rules);
   const canRemove = snap.editable && (!!state.rule?.destination || !!state.directory?.destination || state.directory?.source === 'session');
@@ -197,11 +226,13 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
         <Text bold>Add {behavior[state.tab]} permission rule</Text>
         <Text>Permission rules are a tool name, optionally followed by a specifier in parentheses.</Text>
         <Text dimColor>e.g., Read or Bash(ls:*)</Text>
-        <Text>Enter permission rule: {state.input}<Text inverse> </Text></Text>
+        <Text>Enter permission rule: {inputText}</Text>
       </>}
       {state.stage === 'directory' && <>
         <Text bold>Add workspace directory</Text>
-        <Text>Enter directory: {state.input}<Text inverse> </Text></Text>
+        <Text>Enter directory: {inputText}</Text>
+        {completionItems.length > 0 && <PromptInputFooterSuggestions items={completionItems.map(item => ({ name: item.name, desc: 'directory' }))} selected={state.completionIndex ?? 0} columns={Math.max(1, (stdout.columns || 80) - 4)} rows={stdout.rows || 24} />}
+        <Text dimColor>Tab complete · ↑↓ select directory · Enter confirm path</Text>
       </>}
       {state.stage === 'directoryConfirm' && <>
         <Text bold>Add workspace directory</Text>
