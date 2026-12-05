@@ -538,12 +538,16 @@ export interface FilesystemToolPermissionContext extends FilesystemPermissionCon
   mode: import('../permission-policy.js').PermissionMode;
   pathsToCheck: readonly string[];
   evaluate: (candidate: string) => import('../permission-policy.js').PermissionDecision;
+  /** Host proof of the actual working-root boundary. */
+  outsideWorkingDirectory?: boolean;
+  explicitReadAllowed?: boolean;
 }
 
 export type FilesystemToolPermissionResult = {
   behavior: 'allow' | 'ask' | 'deny';
   reason: string;
   requiresResolvedApproval?: boolean;
+  requiresWorkingDirectory?: boolean;
   suggestions?: readonly FilesystemPermissionSuggestion[];
 };
 
@@ -584,7 +588,7 @@ export function generateSuggestions(
       (result.action === 'ask' && result.source !== 'default'))) return [];
   const [original, ...resolved] = context.pathsToCheck;
   if (operation !== 'read' && !checkPathSafetyForAutoEdit(original, resolved, context).safe) return [];
-  const outside = !pathInAllowedWorkingPath(context.pathsToCheck, [...allWorkingDirectories(context)]);
+  const outside = context.outsideWorkingDirectory ?? !pathInAllowedWorkingPath(context.pathsToCheck, [...allWorkingDirectories(context)]);
   const dirs = [...new Set(context.pathsToCheck.map(candidate => path.dirname(candidate)))];
   const shouldSuggestAcceptEdits = context.mode === 'default' || context.mode === 'plan';
   if (operation === 'read' && outside) {
@@ -610,13 +614,9 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
   if (denied) return { behavior: 'deny', reason: denied.reason };
   const request = pathsToCheck[0];
   const resolved = pathsToCheck.slice(1);
-  // Ocean currently restricts raw filesystem tools to Host working roots.
-  if (!pathInAllowedWorkingPath(pathsToCheck, [...allWorkingDirectories(context)])) {
-    return { behavior: 'deny', reason: 'Path is outside allowed working directories.' };
-  }
   const restricted = decisions.find(result => result.action === 'ask' && result.source !== 'default');
   if (restricted) {
-    return { behavior: 'ask', reason: restricted.reason, requiresResolvedApproval: request !== resolved[0] };
+    return { behavior: 'ask', reason: restricted.reason, requiresResolvedApproval: request !== resolved[0], requiresWorkingDirectory: context.outsideWorkingDirectory };
   }
   const suspicious = pathsToCheck.some(hasSuspiciousWindowsPathPattern);
   const safety = operation === 'write' ? checkPathSafetyForAutoEdit(request, resolved, context) : { safe: true as const };
@@ -624,7 +624,17 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
     return {
       behavior: mode === 'dontAsk' ? 'deny' : 'ask',
       reason: !safety.safe ? safety.message : 'Suspicious filesystem path requires manual verification.',
-      requiresResolvedApproval: request !== resolved[0],
+      requiresResolvedApproval: request !== resolved[0], requiresWorkingDirectory: context.outsideWorkingDirectory,
+    };
+  }
+  const outside = context.outsideWorkingDirectory ?? !pathInAllowedWorkingPath(pathsToCheck, [...allWorkingDirectories(context)]);
+  if (outside) {
+    if (operation === 'read' && context.explicitReadAllowed) return { behavior: 'allow', reason: 'Explicit Read rule authorizes the resolved target.' };
+    if (mode === 'dontAsk' || decisions.some(result => result.managedRulesOnly)) return { behavior: 'deny', reason: 'Path is outside allowed working directories.' };
+    return {
+      behavior: 'ask', reason: 'Path is outside allowed working directories.',
+      requiresWorkingDirectory: true, requiresResolvedApproval: request !== resolved[0],
+      suggestions: generateSuggestions(context, operation),
     };
   }
   const ask = decisions.find(result => result.action === 'ask');
