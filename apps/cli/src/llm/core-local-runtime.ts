@@ -69,8 +69,8 @@ type CoreLocalOptions = {
   maxSteps?: number;
   streaming?: boolean;
   onText?: (delta: string) => void;
-  onToolCall?: (name: string, input: unknown) => void;
-  onToolResult?: (name: string, result: unknown) => void;
+  onToolCall?: (name: string, input: unknown, toolCallId: string) => void;
+  onToolResult?: (name: string, result: unknown, toolCallId: string) => void;
   beforeToolUse?: (name: string, input: unknown, callId: string) => Promise<string | undefined>;
   afterToolUse?: (name: string, input: unknown, callId: string, output: unknown) => Promise<unknown>;
   onToolFailure?: (name: string, input: unknown, callId: string, error: unknown) => Promise<void>;

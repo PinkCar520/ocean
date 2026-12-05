@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { Box, Text } from 'ink';
 import type { ModelMessage } from 'ai';
 import { referencePromptForHistory, referenceSummaries } from './contextReferences.js';
-import { ToolCallDisplay } from './tool-call-display.js';
+import { ToolCallDisplay, projectToolHistory, type DisplayToolCall, type DisplayToolResult } from './tool-call-display.js';
 import { Markdown, StreamingMarkdown } from './markdown/markdown.js';
 
 // Spinner animation frames for "thinking" state
@@ -39,8 +39,9 @@ interface MessageListProps {
   messages: ModelMessage[];
   streamingText: string;
   isThinking: boolean;
-  toolCalls: Array<{ name: string; args: any }>;
-  toolResults: Array<{ name: string; result: any }>;
+  toolCalls: DisplayToolCall[];
+  toolResults: DisplayToolResult[];
+  expandToolResults?: boolean;
   commandOutput: string | null;
   commandType: 'help' | 'model' | 'skills' | 'tools' | 'mcp' | 'tasks' | 'error' | null;
   error: string | null;
@@ -52,6 +53,7 @@ export function MessageList({
   isThinking,
   toolCalls,
   toolResults,
+  expandToolResults = false,
   commandOutput,
   commandType,
   error,
@@ -67,8 +69,10 @@ export function MessageList({
     return () => clearInterval(interval);
   }, [streamingText, isThinking]);
 
+  const history = React.useMemo(() => projectToolHistory(messages), [messages]);
   const maxMessages = Math.min(messages.length, 20);
-  const displayMessages = messages.slice(-maxMessages);
+  const start = messages.length - maxMessages;
+  const displayMessages = messages.slice(start);
 
   return (
     <Box flexDirection="column" flexGrow={1}>
@@ -92,16 +96,18 @@ export function MessageList({
 
         if (msg.role === 'assistant') {
           const content = extractText(msg.content);
-          if (!content.trim()) return null;
+          const group = history.get(start + i);
+          if (!content.trim() && !group) return null;
 
           return (
             <Box key={i} flexDirection="column" marginBottom={1}>
-              <Box>
+              {!!content.trim() && <Box>
                 <Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
                 <Box flexDirection="column" flexShrink={1}>
                   <Markdown>{content}</Markdown>
                 </Box>
-              </Box>
+              </Box>}
+              {group && <ToolCallDisplay toolCalls={group.calls} toolResults={group.results} historical expanded={expandToolResults} />}
             </Box>
           );
         }
@@ -111,7 +117,7 @@ export function MessageList({
 
       {/* Active tool calls */}
       {toolCalls.length > 0 && (
-        <ToolCallDisplay toolCalls={toolCalls} toolResults={toolResults} />
+        <ToolCallDisplay toolCalls={toolCalls} toolResults={toolResults} expanded={expandToolResults} />
       )}
 
       {/* Streaming text with typing cursor */}

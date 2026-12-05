@@ -44,8 +44,8 @@ export interface AgentExecutionPorts<Message> {
   authorization: ToolAuthorization;
   resolveTool(name: string): ToolDescriptor | undefined;
   /** Observational callbacks never authorize or execute tools. */
-  onToolCall?(name: string, input: unknown): void;
-  onToolResult?(name: string, result: unknown): void;
+  onToolCall?(name: string, input: unknown, toolCallId: string): void;
+  onToolResult?(name: string, result: unknown, toolCallId: string): void;
   toMessage(decision: AgentModelDecision, result?: unknown): Message;
   /** Adapters with structured tool-call/result pairs may emit multiple messages. */
   toMessages?(decision: AgentModelDecision, result?: unknown): readonly Message[];
@@ -787,7 +787,7 @@ export class AgentExecutionEngine<Message> {
           const { call } = directive;
           const descriptor = prepared[callIndex].descriptor;
           signal?.throwIfAborted();
-          try { ports.onToolCall?.(call.name, call.input); } catch { /* telemetry cannot affect execution */ }
+          try { ports.onToolCall?.(call.name, call.input, call.id); } catch { /* telemetry cannot affect execution */ }
           const requestedSkill = call.name === 'activate_skill' && call.input && typeof call.input === 'object' &&
             typeof (call.input as Record<string, unknown>).skill_name === 'string'
             ? (call.input as { skill_name: string }).skill_name : undefined;
@@ -802,7 +802,7 @@ export class AgentExecutionEngine<Message> {
             denied = true;
             result = { error: error.message };
           }
-          try { ports.onToolResult?.(call.name, result); } catch { /* telemetry cannot affect execution */ }
+          try { ports.onToolResult?.(call.name, result, call.id); } catch { /* telemetry cannot affect execution */ }
           const activated = denied ? undefined : ports.activatedSkill?.(call.name, result);
           const interactive = interactiveActivations.get(call.id);
           interactiveActivations.delete(call.id);

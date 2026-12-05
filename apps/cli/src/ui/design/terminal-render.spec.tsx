@@ -11,7 +11,8 @@ import { SkillsPanel } from '../skills-panel.js';
 import { McpPanel, type McpPanelInput } from '../mcp-panel.js';
 import { MessageList, RunStatus } from '../message-list.js';
 import { attachReferences } from '../contextReferences.js';
-import { ToolCallDisplay } from '../tool-call-display.js';
+import { ToolCallDisplay, projectToolHistory } from '../tool-call-display.js';
+import type { ModelMessage } from 'ai';
 import { stringWidth } from '../markdown/format.js';
 import type { McpClientManager } from '../../mcp/client.js';
 import type { LoadedSkill } from '../../types.js';
@@ -158,7 +159,7 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => expect(t.read()).toContain('中文 bold and code'));
       expect(t.read()).toContain('Result');
     });
-    await withTerminal(<ToolCallDisplay toolCalls={[{name:'bash',args:{command:'pwd'}}]} toolResults={[{name:'bash',result:{error:'failed'}}]} />, 80, async t => {
+    await withTerminal(<ToolCallDisplay toolCalls={[{id:'one',name:'bash',args:{command:'pwd'}}]} toolResults={[{id:'one',name:'bash',result:{error:'failed'}}]} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('✗ failed'));
       expect(t.read()).not.toContain('✓');
     });
@@ -305,5 +306,44 @@ it('approval uses the last keyboard selection and consumes a decision once', asy
     await terminal.burst('\x1b[B', '\r', '\r');
     await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('test', { kind: 'approved', scope: 'session' }));
     expect(decide).toHaveBeenCalledOnce();
+  });
+});
+
+
+it('correlates out-of-order tool receipts by invocation ID, not position', async () => {
+  await withTerminal(<ToolCallDisplay toolCalls={[
+    { id: 'one', name: 'file_read', args: { path: 'first.ts' } },
+    { id: 'two', name: 'file_read', args: { path: 'second.ts' } },
+  ]} toolResults={[
+    { id: 'two', name: 'file_read', result: { data: { linesRead: 7, content: 'PRIVATE_BODY' } } },
+    { id: 'one', name: 'file_read', result: { error: 'not found' } },
+  ]} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toMatch(/Read\(first.ts\)[\s\S]*not found[\s\S]*Read\(second.ts\)[\s\S]*Read 7 lines/));
+    expect(terminal.read()).not.toContain('PRIVATE_BODY');
+  });
+});
+
+it('projects persisted tool messages, including reused IDs across turns, and expands only on demand', async () => {
+  const messages: ModelMessage[] = [
+    { role: 'user', content: 'first' },
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'same', toolName: 'file_read', input: { path: 'first.ts' } }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'same', toolName: 'file_read', output: { type: 'json', value: { data: { linesRead: 1, content: 'FIRST_BODY' } } } }] },
+    { role: 'assistant', content: 'first reply' },
+    { role: 'user', content: 'second' },
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'same', toolName: 'file_read', input: { path: 'second.ts' } }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'same', toolName: 'file_read', output: { type: 'error-text', value: 'missing second' } }] },
+  ];
+  const groups = projectToolHistory(messages);
+  expect(groups.get(1)?.results[0].result).toMatchObject({ data: { linesRead: 1 } });
+  expect(groups.get(5)?.results[0].result).toEqual({ error: 'missing second' });
+  await withTerminal(<MessageList messages={messages} streamingText="" isThinking={false}
+    toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('missing second'));
+    expect(terminal.read()).toContain('Read(first.ts)');
+    expect(terminal.read()).not.toContain('FIRST_BODY');
+  });
+  await withTerminal(<MessageList messages={messages} streamingText="" isThinking={false} expandToolResults
+    toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('FIRST_BODY'));
   });
 });

@@ -24,7 +24,7 @@ import { formatTaskPlan } from '../utils/task-manager.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
 import { StatusBar } from './status-bar.js';
 import { MessageList, RunStatus } from './message-list.js';
-import { ToolCallDisplay } from './tool-call-display.js';
+import type { DisplayToolCall, DisplayToolResult } from './tool-call-display.js';
 import { MessageInput } from './message-input.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
@@ -75,9 +75,10 @@ export function InkApp(props: InkAppProps) {
   const [messages, setMessages] = useState<ModelMessage[]>(props.activeSession.session.messages);
   const [isThinking, setIsThinking] = useState(false);
   const [isWaitingInput, setIsWaitingInput] = useState(true);
-  const [currentToolCalls, setCurrentToolCalls] = useState<Array<{ name: string; args: any }>>([]);
-  const [currentToolResults, setCurrentToolResults] = useState<Array<{ name: string; result: any }>>([]);
+  const [currentToolCalls, setCurrentToolCalls] = useState<DisplayToolCall[]>([]);
+  const [currentToolResults, setCurrentToolResults] = useState<DisplayToolResult[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
+  const [expandToolResults, setExpandToolResults] = useState(false);
   const permissionPolicy = useMemo(
     () => new PermissionPolicy(props.workspace, undefined, {
       mode: props.toolContext.getPermissionMode,
@@ -263,8 +264,8 @@ export function InkApp(props: InkAppProps) {
           }, abortController.signal);
         },
         onText: text => setStreamingText(prev => prev + text),
-        onToolCall: (toolName, args) => setCurrentToolCalls(prev => [...prev, { name: toolName, args }]),
-        onToolResult: (toolName, toolResult) => setCurrentToolResults(prev => [...prev, { name: toolName, result: toolResult }]),
+        onToolCall: (toolName, args, id) => setCurrentToolCalls(prev => [...prev, { id, name: toolName, args }]),
+        onToolResult: (toolName, toolResult, id) => setCurrentToolResults(prev => [...prev, { id, name: toolName, result: toolResult }]),
       });
       const persisted = await props.sessionStore.load(sessionId, props.workspace);
       if (!persisted) throw new Error('Shared Agent Core completed without a persisted session');
@@ -490,6 +491,7 @@ export function InkApp(props: InkAppProps) {
     }
     if (mcpInput.current) { mcpInput.current(input, key); return; }
     if (mcpOpen) return;
+    if (key.ctrl && input === 'o') { setExpandToolResults(value => !value); return; }
     if (key.shift && key.tab && !isThinking && props.setSessionMode) {
       const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
       props.setSessionMode(cycle[(cycle.indexOf(permissionMode) + 1) % cycle.length]);
@@ -535,6 +537,7 @@ export function InkApp(props: InkAppProps) {
         isThinking={isThinking && !pendingApproval}
         toolCalls={currentToolCalls}
         toolResults={currentToolResults}
+        expandToolResults={expandToolResults}
         commandOutput={commandOutput}
         commandType={commandType}
         error={error}
