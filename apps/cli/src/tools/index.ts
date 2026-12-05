@@ -105,7 +105,7 @@ export async function toAgentToolSet(
     }
     const workspace = await realpath(cwd);
     const lexical = path.resolve(workspace, input.path);
-    const additionalWorkingDirectories = name === 'file_read' ? permissionPolicy.getAdditionalWorkingDirectories() : new Map<string, unknown>();
+    const additionalWorkingDirectories = permissionPolicy.getAdditionalWorkingDirectories();
     const security = new SecurityEngine(workspace, [...additionalWorkingDirectories.keys()]);
     const resolved = ['file_read', 'file_edit', 'notebook_edit'].includes(name)
       ? await security.resolveReadablePath(input.path)
@@ -311,8 +311,14 @@ export async function toAgentToolSet(
               args => permissionPolicy.evaluateDecision(name, args), options?.abortSignal,
               (operation, target) => permissionPolicy.evaluateDecision(operation === 'read' ? 'file_read' : 'file_write', { path: target })) === 'deny')
             return { error: 'PowerShell subcommand denied by active policy.' };
-          const additionalReadRoots = ['file_read', 'grep', 'glob'].includes(name) ? [...permissionPolicy.getAdditionalWorkingDirectories().keys()] : undefined;
-          return executeTool(localTool, executionInput, { ...execution, additionalReadRoots, signal: options?.abortSignal, toolCallId: options?.toolCallId });
+          const usesWorkingRoots = fileTools.has(name) || ['grep', 'glob', 'checkpoint'].includes(name);
+          const getAdditionalWorkingRoots = usesWorkingRoots ? () => [...permissionPolicy.getAdditionalWorkingDirectories().keys()] : undefined;
+          const additionalWorkingRoots = getAdditionalWorkingRoots?.();
+          const policyVersion = permissionPolicy.getPolicyVersion();
+          const verifyCheckpointPolicy = () => {
+            if (permissionPolicy.getPolicyVersion() !== policyVersion) throw new Error('Permission policy changed during file operation.');
+          };
+          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, signal: options?.abortSignal, toolCallId: options?.toolCallId });
         },
       }];
     }),
