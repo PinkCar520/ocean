@@ -5,6 +5,8 @@ import type { ModelMessage } from 'ai';
 import {
   AgentExecutionEngine,
   AgentRuntime,
+  MemoryRuntimeEventStore,
+  type RuntimeEventStore,
   normalizeToolOutput,
   replayRuntime,
   type AgentCompletionPort,
@@ -27,7 +29,7 @@ import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js
 /**
  * Programmatic local execution entrypoint for Ocean Core v2.
  * The CLI print, readline and Ink main turn paths use this shared entrypoint.
- * The legacy loop is available only as an explicit compatibility fallback.
+ * Ephemeral turns can use the same engine with in-memory storage.
  */
 type CoreContextReservation = {
   systemPrompt: string;
@@ -205,10 +207,29 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
   }
 }
 
-async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEventStore, reserved = false) {
-  const unresolved = await options.sessionStore.hasUnresolvedToolOutcome(options.sessionId, options.workspace);
-  const saved = await options.sessionStore.loadPersisted(options.sessionId, options.workspace);
-  const recoveredState = recoveryStatePrompt(saved);
+/** Execute without opening a persistent Session, journal or Runtime file. */
+export async function runOceanCoreEphemeral(
+  options: Omit<CoreLocalOptions, 'sessionStore' | 'runId' | 'resume' | 'runtimeDirectory'> & { prompt: string },
+) {
+  const { prompt, ...execution } = options;
+  if (!prompt.trim()) throw new Error('An ephemeral turn requires a prompt.');
+  return executeCoreLocal({ ...execution, runId: randomUUID(),
+    initialMessages: [{ role: 'user', content: prompt }],
+  }, new MemoryRuntimeEventStore());
+}
+
+async function executeCoreLocal(
+  options: Omit<CoreLocalOptions, 'sessionStore'> & {
+    sessionStore?: SessionStore; initialMessages?: readonly ModelMessage[];
+  },
+  events: RuntimeEventStore,
+  reserved = false,
+) {
+  const sessions = options.sessionStore;
+  if (!sessions && (reserved || options.resume)) throw new Error('Ephemeral turns cannot resume.');
+  const unresolved = sessions && await sessions.hasUnresolvedToolOutcome(options.sessionId, options.workspace);
+  const saved = sessions && await sessions.loadPersisted(options.sessionId, options.workspace);
+  const recoveredState = saved ? recoveryStatePrompt(saved) : '';
   const historicalData: readonly ModelMessage[] = recoveredState ? [{ role: 'user', content: recoveredState.trim() }] : [];
   // Only this fixed policy is privileged; saved plan/worktree/subagent fields
   // are model context, never permission or an instruction to perform a tool.
@@ -232,7 +253,7 @@ async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEv
       signal: options.signal,
       approvalHandler: options.delegation?.approvalHandler,
       run: runChatLoop,
-      persistence: { store: options.sessionStore, sessionId: options.sessionId, workspace: options.workspace },
+      ...(sessions && { persistence: { store: sessions, sessionId: options.sessionId, workspace: options.workspace } }),
     }),
   } : options.tools;
   const { host: rawHost, resolveTool } = createCliToolHost(tools);
@@ -240,32 +261,41 @@ async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEv
   // journal provides a second durable side-effect fence before dispatch.
   // Stable call IDs are never replayed, even if the model/provider retries.
   const host: import('@ocean/core').RuntimeHost = {
-    execute: invocation => options.sessionStore.executeToolCall(
-      options.sessionId,
-      options.workspace,
-      invocation.id,
-      invocation.toolName,
-      invocation.input,
-      async () => {
+    execute: async invocation => {
+      const invoke = async () => {
         try {
           const blocked = await options.beforeToolUse?.(invocation.toolName, invocation.input, invocation.id);
           if (blocked) return { error: blocked };
           const output = await rawHost.execute(invocation);
-          const transformed = options.afterToolUse
+          return options.afterToolUse
             ? await options.afterToolUse(invocation.toolName, invocation.input, invocation.id, output)
             : output;
-          return transformed;
         } catch (error) {
           await options.onToolFailure?.(invocation.toolName, invocation.input, invocation.id, error);
           throw error;
         }
-      },
-      normalizeToolOutput,
-    ),
+      };
+      return sessions
+        ? sessions.executeToolCall(options.sessionId, options.workspace, invocation.id,
+            invocation.toolName, invocation.input, invoke, normalizeToolOutput)
+        : normalizeToolOutput(await invoke());
+    },
   };
-  const recovery = createCliRuntimeRecovery(options.sessionStore, options.workspace, events);
+  const recovery = sessions && createCliRuntimeRecovery(sessions, options.workspace, events);
   const skillPort = createSessionSkillPort(options.skills ?? []);
-  const transcript = new SessionTranscriptPort(options.sessionStore, options.workspace);
+  const durableTranscript = sessions && new SessionTranscriptPort(sessions, options.workspace);
+  let ephemeralMessages = structuredClone([...(options.initialMessages ?? [])]);
+  const transcript = durableTranscript ?? {
+    load: async (id: string): Promise<readonly ModelMessage[]> => {
+      if (id !== options.sessionId) throw new Error('Ephemeral session identity mismatch');
+      return structuredClone(ephemeralMessages);
+    },
+    append: async (id: string, expectedLength: number, messages: readonly ModelMessage[]): Promise<void> => {
+      if (id !== options.sessionId || expectedLength !== ephemeralMessages.length)
+        throw new Error('Ephemeral transcript revision conflict');
+      ephemeralMessages = [...ephemeralMessages, ...structuredClone(messages)];
+    },
+  };
   const engine = new AgentExecutionEngine<ModelMessage>({
     events,
     host,
@@ -284,8 +314,9 @@ async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEv
     transcript: {
       load: id => transcript.load(id),
       append: (id, length, messages) => transcript.append(id, length, messages),
-      ...(reserved && { commitFinal: transcript.commitFinal, commitStopFeedback: transcript.commitStopFeedback }),
+      ...(reserved && durableTranscript && { commitFinal: durableTranscript.commitFinal, commitStopFeedback: durableTranscript.commitStopFeedback }),
     },
+    ...(recovery && {
     reconcileRecovery: async (sessionId, runId, history) => {
       await recovery.reconcileRecovery(sessionId, runId, history);
       await options.reconcileRecovery?.(sessionId, runId, await events.read(runId));
@@ -296,6 +327,7 @@ async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEv
     verifyTranscript: async (sessionId, runId, history) =>
       await recovery.verifyTranscript(sessionId) &&
       (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history)),
+    }),
     prepareContext: async (messages, signal) => {
       const transcript = options.prepareContext
         ? await options.prepareContext(messages, signal, { systemPrompt, historicalData })
@@ -309,8 +341,7 @@ async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEv
     },
     authorization: options.authorization,
     restoreSkills: async sessionId => {
-      const session = await options.sessionStore.loadPersisted(sessionId, options.workspace);
-      return skillPort.restoreSkills(session.messages);
+      return skillPort.restoreSkills(await transcript.load(sessionId));
     },
     activatedSkill: (name, result) =>
       skillPort.activatedSkill(name, result) ?? options.activatedSkill?.(name, result),
