@@ -1,3 +1,14 @@
+/** Reference commands.ts and commandSuggestions.ts: a single catalog for native and
+ * prompt commands. Ocean retains its own native dispatch names and permissions. */
+export interface CommandDescriptor {
+  name: string;
+  desc: string;
+  aliases?: readonly string[];
+  source?: 'builtin' | 'user' | 'project' | 'plugin' | 'mcp';
+  hidden?: boolean;
+  isEnabled?: () => boolean;
+}
+
 export const COMMANDS = [
   { name: '/help', desc: 'Show available commands' },
   { name: '/login', desc: 'Sign in to Ocean Gateway' },
@@ -8,7 +19,7 @@ export const COMMANDS = [
   { name: '/sessions', desc: 'List saved sessions' },
   { name: '/resume', desc: 'Resume a saved session' },
   { name: '/tasks', desc: 'Show the current plan and task status' },
-  { name: '/permissions', desc: 'Manage allow, ask and deny tool permission rules' },
+  { name: '/permissions', desc: 'Manage allow, ask and deny tool permission rules', aliases: ['/allowed-tools'] },
   { name: '/model', desc: 'Select or switch models' },
   { name: '/skills', desc: 'List active skills' },
   { name: '/tools', desc: 'List built-in tools' },
@@ -18,13 +29,56 @@ export const COMMANDS = [
   { name: '/mode', desc: 'Show or set the permission mode' },
   { name: '/exit', desc: 'Quit the application' },
   { name: '/quit', desc: 'Alias for /exit' },
-] as const;
+] as const satisfies readonly CommandDescriptor[];
+
+const BUILTINS: readonly CommandDescriptor[] = COMMANDS;
 
 export function builtinCommandName(input: string): string | undefined {
   const name = input.trim().split(/\s+/)[0].toLowerCase();
-  if (name === '/allowed-tools') return '/permissions';
-  return COMMANDS.find(command => command.name === name)?.name;
+  return BUILTINS.find(command => command.name === name || command.aliases?.includes(name))?.name;
 }
-export function commandHelp(): string {
-  return '▤ Available Commands:\n' + COMMANDS.map(command => '  ' + command.name.padEnd(18) + ' - ' + command.desc).join('\n');
+
+/** Availability is evaluated on every read, not captured by a stale suggestion cache.
+ * Keep Ocean's existing menu order; native names and aliases always retain priority. */
+export function commandCatalog(dynamic: readonly CommandDescriptor[] = []): CommandDescriptor[] {
+  const seen = new Set<string>();
+  const result: CommandDescriptor[] = [];
+  for (const command of [...BUILTINS, ...dynamic]) {
+    if (command.isEnabled && !command.isEnabled()) continue;
+    const name = command.name.toLowerCase();
+    if (seen.has(name) || (!BUILTINS.includes(command) && builtinCommandName(name))) continue;
+    seen.add(name);
+    result.push(command);
+  }
+  return result;
+}
+
+/** Reference priority: exact name, exact alias, name prefix, alias prefix,
+ * then command-part / description matches. No dependency on an uninstalled
+ * Fuse index; deterministic tie order preserves the Ocean command menu. */
+export function commandSuggestions(input: string, dynamic: readonly CommandDescriptor[] = [], prefixOnly = false): CommandDescriptor[] {
+  if (!input.startsWith('/') || /\s/.test(input)) return [];
+  const query = input.toLowerCase();
+  const word = query.slice(1);
+  const score = (command: CommandDescriptor) => {
+    const name = command.name.toLowerCase();
+    const aliases = command.aliases?.map(alias => alias.toLowerCase()) ?? [];
+    if (name === query) return 0;
+    if (command.hidden) return 9;
+    if (aliases.includes(query)) return 1;
+    if (name.startsWith(query)) return 2;
+    if (aliases.some(alias => alias.startsWith(query))) return 3;
+    if (prefixOnly || !word) return 9;
+    if (name.slice(1).split(/[:_-]/).some(part => part.startsWith(word))) return 4;
+    if (name.includes(word)) return 5;
+    if (command.desc.toLowerCase().split(/\s+/).some(part => part.startsWith(word))) return 6;
+    return 9;
+  };
+  return commandCatalog(dynamic).map((command,index)=>({command,index,score:score(command)}))
+    .filter(item=>item.score<9).sort((a,b)=>a.score-b.score||a.index-b.index).map(item=>item.command);
+}
+
+export function commandHelp(dynamic: readonly CommandDescriptor[] = []): string {
+  return '▤ Available Commands:\n' + commandCatalog(dynamic).filter(command=>!command.hidden)
+    .map(command => '  ' + command.name.padEnd(18) + ' - ' + command.desc).join('\n');
 }

@@ -1,4 +1,4 @@
-import { cliSymbols, selectionMarker, terminalRule } from './design/symbols.js';
+import { cliSymbols, terminalRule } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { Box, Text, useStdout } from 'ink';
@@ -7,14 +7,14 @@ import { editCursor } from '../utils/input/editCursor.js';
 import { CursorText } from './input/CursorText.js';
 import { useOceanInput, type OceanInputHandler } from '../hooks/useOceanInput.js';
 import { resolveCommandEnter } from './command-enter.js';
-import { PromptInputFooterSuggestions } from './PromptInputFooterSuggestions.js';
+import { PromptInputFooterSuggestions, type SuggestionItem } from './PromptInputFooterSuggestions.js';
 import { useArrowKeyHistory } from '../hooks/useArrowKeyHistory.js';
 import { useHistorySearch } from '../hooks/useHistorySearch.js';
 import { HistorySearchDialog } from './HistorySearchDialog.js';
 
 import { rankExtraReferences, type ReferenceExtra } from './referenceExtras.js';
 
-type InputSuggestion = { name: string; desc: string; path?: string };
+type InputSuggestion = SuggestionItem;
 
 interface MessageInputProps {
   isWaiting: boolean;
@@ -33,10 +33,10 @@ interface MessageInputProps {
   inputRouter?: React.MutableRefObject<OceanInputHandler | null>;
   listReferenceFiles?: () => Promise<string[]>;
   listReferenceExtras?: () => Promise<ReferenceExtra[]>;
-  skillCommands?: readonly { name: string; desc: string }[];
+  skillCommands?: readonly CommandDescriptor[];
 }
 
-import { COMMANDS } from './slashCommands.js';
+import { commandSuggestions, type CommandDescriptor } from './slashCommands.js';
 import { activeReference, completeReferenceAt, formatReference, rankReferences } from './contextReferences.js';
 import { findMidInputSlashCommand, replaceCompletionToken } from './typeaheadTokens.js';
 
@@ -57,15 +57,21 @@ export function MessageInput({
 }: MessageInputProps) {
   // Selection is updated synchronously before any subsequent key handler.
   // React state mirrors this model for rendering; callbacks never read a stale index.
-  const selectionRef = useRef({ index: 0, start: 0 });
+  const selectionRef = useRef<{ index: number; start: number; key?: string }>({ index: 0, start: 0 });
   const [selection, setSelection] = useState(selectionRef.current);
-  const selectedIndex = selection.index;
-  const startIndex = selection.start;
+  const dismissedRef = useRef<string | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
   const resetSelection = () => {
-    if (selectionRef.current.index === 0 && selectionRef.current.start === 0) return;
+    if (dismissedRef.current !== null) { dismissedRef.current = null; setDismissed(null); }
+    if (selectionRef.current.index === 0 && selectionRef.current.start === 0 && !selectionRef.current.key) return;
     const next = { index: 0, start: 0 };
     selectionRef.current = next;
     setSelection(next);
+  };
+  const selectedFor = (items: readonly InputSuggestion[], current = selectionRef.current) => {
+    if (!current.key) return Math.min(current.index, Math.max(0, items.length - 1));
+    const preserved = items.findIndex(item => item.name === current.key);
+    return preserved < 0 ? 0 : preserved;
   };
   const MAX_VISIBLE = 10;
   const historyNav = useArrowKeyHistory(() => loadHistory?.() ?? [...history].reverse());
@@ -105,7 +111,7 @@ export function MessageInput({
   const setExtraReferences = (items: ReferenceExtra[]) => { extraReferencesRef.current = items; renderExtraReferences(items); };
   // Real filtered suggestions logic
   const getMatches = (val: string, offset: number): InputSuggestion[] => {
-    if (historyNav.isActive() || searchRecall.current) return [];
+    if (historyNav.isActive() || searchRecall.current || dismissedRef.current === val) return [];
     const reference = activeReference(val, offset);
     if (reference) {
       const files = rankReferences(referenceFilesRef.current, reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
@@ -114,19 +120,15 @@ export function MessageInput({
     }
     const midCommand = findMidInputSlashCommand(val, offset);
     if (!midCommand && (!val.startsWith('/') || val.includes(' ') || offset !== val.length)) return [];
-    const search = (midCommand ? '/' + midCommand.partialCommand : val).toLowerCase();
-    const matches = [...COMMANDS, ...skillCommands].filter(cmd => cmd.name.toLowerCase().startsWith(search));
-    // An exact command is the default selection, even when it prefixes
-    // another command (e.g. /mode and /model). Keep the other rows navigable.
-    return [...matches.filter(cmd => cmd.name.toLowerCase() === search),
-      ...matches.filter(cmd => cmd.name.toLowerCase() !== search)];
+    const search = midCommand ? '/' + midCommand.partialCommand : val;
+    return commandSuggestions(search, skillCommands, !!midCommand);
   };
 
-  const updateScroll = (newIndex: number) => {
+  const updateScroll = (newIndex: number, items: readonly InputSuggestion[]) => {
     const previousStart = selectionRef.current.start;
     const start = newIndex < previousStart ? newIndex
       : newIndex >= previousStart + MAX_VISIBLE ? newIndex - MAX_VISIBLE + 1 : previousStart;
-    const next = { index: newIndex, start };
+    const next = { index: newIndex, start, key: items[newIndex]?.name };
     selectionRef.current = next;
     setSelection(next);
   };
@@ -138,7 +140,7 @@ export function MessageInput({
     onEmptyCtrlD,
     inputRouter,
     onChange: resetSelection,
-    onKey: (input, key) => {
+    onKey: (input, key, currentValue, offset) => {
       const search = historySearch.current();
       if (search) {
         if (key.escape || (key.ctrl && input === 'c')) historySearch.cancel();
@@ -154,12 +156,15 @@ export function MessageInput({
         return true;
       }
       if (isWaiting && key.ctrl && input === 'r') { historySearch.open(); return true; }
+      if (key.escape && getMatches(currentValue, offset).length) {
+        resetSelection(); dismissedRef.current = currentValue; setDismissed(currentValue); return true;
+      }
       return false;
     },
     onEnter: (val, offset) => {
       if (!isWaiting) return true;
       const matches = getMatches(val, offset);
-      const selected = matches[selectionRef.current.index] ?? matches[0];
+      const selected = matches[selectedFor(matches)] ?? matches[0];
       if (activeReference(val, offset) && selected && typeof selected.path === 'string') {
         const completed = completeReferenceAt(val, selected.path, offset);
         setValue(completed.value); setCursorOffset(completed.cursorOffset);
@@ -171,7 +176,7 @@ export function MessageInput({
         setValue(completed.value); setCursorOffset(completed.cursorOffset);
         return true;
       }
-      const action = resolveCommandEnter(val, matches, selectionRef.current.index);
+      const action = resolveCommandEnter(val, matches, selectedFor(matches));
       if (action.value.trim()) {
         historyNav.reset();
         searchRecall.current = false;
@@ -181,7 +186,7 @@ export function MessageInput({
     onTab: (val, offset) => {
       const ms = getMatches(val, offset);
       if (ms.length > 0) {
-        const selected = ms[selectionRef.current.index] || ms[0];
+        const selected = ms[selectedFor(ms)] || ms[0];
         const midCommand = findMidInputSlashCommand(val, offset);
         if (typeof selected.path === 'string' || midCommand) {
           const completed = typeof selected.path === 'string'
@@ -197,9 +202,9 @@ export function MessageInput({
     onUp: (currentValue, offset) => {
       const ms = getMatches(currentValue, offset);
       if (ms.length > 0) {
-        const index = selectionRef.current.index;
+        const index = selectedFor(ms);
         const nextIndex = index > 0 ? index - 1 : ms.length - 1;
-        updateScroll(nextIndex);
+        updateScroll(nextIndex, ms);
         return;
       }
       if (!isWaiting) return;
@@ -211,9 +216,9 @@ export function MessageInput({
     onDown: (currentValue, offset) => {
       const ms = getMatches(currentValue, offset);
       if (ms.length > 0) {
-        const index = selectionRef.current.index;
+        const index = selectedFor(ms);
         const nextIndex = index < ms.length - 1 ? index + 1 : 0;
-        updateScroll(nextIndex);
+        updateScroll(nextIndex, ms);
         return;
       }
       if (!isWaiting) return;
@@ -241,8 +246,10 @@ export function MessageInput({
     }
     return () => { cancelled = true; };
   }, [referenceActive, isActive, listReferenceExtras]);
-  const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, extraReferences, skillCommands, historyNav.active]);
+  const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, extraReferences, skillCommands, historyNav.active, dismissed]);
 
+  const selectedIndex = selectedFor(activeMatches, selection);
+  const startIndex = Math.max(0, Math.min(selection.start, selectedIndex, Math.max(0, activeMatches.length - MAX_VISIBLE)));
   const slashSuggestions = activeMatches.length > 0 && typeof activeMatches[0]?.path !== 'string';
   const ghost = slashSuggestions && cursorOffset === value.length && activeMatches[selectedIndex]?.name.startsWith(value)
     ? activeMatches[selectedIndex].name.slice(value.length) : '';
@@ -268,36 +275,10 @@ export function MessageInput({
         <Text color={cliColors.muted}>{rule}</Text>
       </Box>
 
-      {/* Suggestions List - Interactive & Scrolling */}
-      {slashSuggestions && <PromptInputFooterSuggestions items={activeMatches} selected={selectedIndex} columns={terminalColumns} rows={terminalRows} />}
-      {!slashSuggestions && activeMatches.length > 0 && (
-        <Box flexDirection="column" marginTop={1} paddingLeft={2}>
-          {activeMatches.slice(startIndex, startIndex + MAX_VISIBLE).map((cmd, relativeIndex) => {
-            const absoluteIndex = startIndex + relativeIndex;
-            const isSelected = absoluteIndex === selectedIndex;
-            return (
-              <Box key={cmd.name} backgroundColor={isSelected ? cliColors.selection : undefined} paddingX={1}>
-                <Box width={typeof cmd.path === 'string' ? Math.max(8, Math.min(terminalColumns - 14, 60)) : Math.min(22, Math.max(16, terminalColumns - 10))} flexShrink={0}>
-                  <Text wrap="truncate-end" color={isSelected ? cliColors.onAccent : cliColors.muted} bold={isSelected}>
-                    {selectionMarker(isSelected)}
-                    {cmd.name}
-                  </Text>
-                </Box>
-                <Box flexGrow={1} flexShrink={1}><Text wrap="truncate-end" color={isSelected ? cliColors.onAccent : undefined} dimColor={!isSelected}>{cmd.desc}</Text></Box>
-              </Box>
-            );
-          })}
-          {activeMatches.length > MAX_VISIBLE && (
-            <Box paddingLeft={1} marginTop={0}>
-              <Text dimColor>
-                {startIndex > 0 ? ' ↑ ' : '   '}
-                Showing {startIndex + 1}-{Math.min(startIndex + MAX_VISIBLE, activeMatches.length)} of {activeMatches.length}
-                {startIndex + MAX_VISIBLE < activeMatches.length ? ' ↓ ' : '   '}
-              </Text>
-            </Box>
-          )}
-        </Box>
-      )}
+      <PromptInputFooterSuggestions items={activeMatches} selected={selectedIndex}
+        columns={terminalColumns} rows={terminalRows} variant={slashSuggestions ? 'command' : 'reference'}
+        referenceStart={startIndex} />
+
     </Box>
   );
 }

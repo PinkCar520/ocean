@@ -4,7 +4,8 @@ import { cliColors } from './design/tokens.js';
 import { selectionMarker } from './design/symbols.js';
 import { stringWidth } from './markdown/format.js';
 
-export type CommandSuggestion = { name: string; desc: string };
+export type SuggestionItem = { name: string; desc: string; path?: string };
+export type CommandSuggestion = SuggestionItem;
 
 /** Reference PromptInputFooterSuggestions: terminal cells, not JS string length. */
 export function truncateToWidth(text: string, maxWidth: number): string {
@@ -41,10 +42,30 @@ export function formatCommandSuggestion(item: CommandSuggestion, nameWidth: numb
 }
 
 /** Reference spacing with Ocean's accent foreground, focus marker and bold command name. */
-export function PromptInputFooterSuggestions({ items, selected, columns, rows }: {
-  items: readonly CommandSuggestion[]; selected: number; columns: number; rows: number;
+export function PromptInputFooterSuggestions({ items, selected, columns, rows, variant = 'command', referenceStart = 0 }: {
+  items: readonly SuggestionItem[]; selected: number; columns: number; rows: number;
+  variant?: 'command' | 'reference'; referenceStart?: number;
 }) {
   if (!items.length) return null;
+  if (variant === 'reference') {
+    const maxVisible = Math.min(10, Math.max(1, rows - 4));
+    const start = Math.max(0, Math.min(Math.max(referenceStart, selected - maxVisible + 1), selected, Math.max(0, items.length - maxVisible)));
+    const end = Math.min(start + maxVisible, items.length);
+    return <Box flexDirection="column" marginTop={1} paddingLeft={2}>
+      {items.slice(start,end).map((item,i) => {
+        const focused = start + i === selected;
+        return <Box key={item.name} backgroundColor={focused ? cliColors.selection : undefined} paddingX={1}>
+          <Box width={Math.max(8, Math.min(columns - 14, 60))} flexShrink={0}>
+            <Text wrap="truncate-end" color={focused ? cliColors.onAccent : cliColors.muted} bold={focused}>{selectionMarker(focused)}{item.name}</Text>
+          </Box>
+          <Box flexGrow={1} flexShrink={1}><Text wrap="truncate-end" color={focused ? cliColors.onAccent : undefined} dimColor={!focused}>{item.desc}</Text></Box>
+        </Box>;
+      })}
+      {items.length > maxVisible && <Box paddingLeft={1} marginTop={0}><Text dimColor>
+        {start > 0 ? ' ↑ ' : '   '}Showing {start + 1}-{end} of {items.length}{end < items.length ? ' ↓ ' : '   '}
+      </Text></Box>}
+    </Box>;
+  }
   const nameWidth = commandSuggestionColumns(items, columns);
   const { start, end } = commandSuggestionWindow(items.length, selected, rows);
   return <Box flexDirection="column" paddingRight={2} justifyContent="flex-end">

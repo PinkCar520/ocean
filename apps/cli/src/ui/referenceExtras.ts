@@ -5,11 +5,12 @@
  */
 export type ReferenceExtra = { path: string; description: string; kind: 'agent' | 'mcp_resource' };
 export type ReferenceAgent = { name: string; description: string };
+const safeDescription = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 240);
 type ResourceReader = (name: 'mcp_list_resources' | 'mcp_read_resource', input: Record<string, unknown>) => Promise<any>;
 type ResourceMetadata = { uri: string; name?: string; description?: string };
 
 export function agentReferenceSuggestions(agents: readonly ReferenceAgent[]): ReferenceExtra[] {
-  return agents.map(agent => ({ path: agent.name + ' (agent)', description: agent.description, kind: 'agent' }));
+  return agents.map(agent => ({ path: agent.name + ' (agent)', description: safeDescription(agent.description), kind: 'agent' }));
 }
 
 export function rankExtraReferences(extras: readonly ReferenceExtra[], query: string): ReferenceExtra[] {
@@ -19,7 +20,7 @@ export function rankExtraReferences(extras: readonly ReferenceExtra[], query: st
     return path === lower ? 0 : path.startsWith(lower) ? 1 : path.includes(lower) ? 2 :
       item.description.toLowerCase().includes(lower) ? 3 : 4;
   };
-  return extras.filter(item => !/[\x00-\x1f\x7f"]/.test(item.path) && score(item) < 4)
+  return extras.filter(item => !/[\x00-\x1f\x7f-\x9f"]/.test(item.path) && score(item) < 4)
     .sort((a,b) => score(a)-score(b) || a.path.localeCompare(b.path)).slice(0,15);
 }
 
@@ -51,7 +52,7 @@ export async function mcpReferenceSuggestions(servers: readonly string[], read: 
   return catalogs.flatMap(entry => entry.status === 'fulfilled'
     ? entry.value.resources.map(resource => ({
         path: entry.value.server + ':' + resource.uri,
-        description: resource.description || resource.name || resource.uri,
+        description: safeDescription(resource.description || resource.name || resource.uri),
         kind: 'mcp_resource' as const,
       })) : []);
 }
