@@ -21,7 +21,10 @@ import { attachReferences } from '../contextReferences.js';
 import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory } from '../tool-call-display.js';
 import type { ModelMessage } from 'ai';
 import { stringWidth } from '../markdown/format.js';
-import type { McpClientManager } from '../../mcp/client.js';
+import { McpClientManager } from '../../mcp/client.js';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import type { LoadedSkill } from '../../types.js';
 
 function terminal(node: React.ReactElement, columns = 80) {
@@ -611,3 +614,41 @@ it('moves between tab header, editable search and a focused permission rule', as
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+
+// Unlike the preceding panel tests this exercises SDK transport shutdown and
+// reconnect while Ink's single app input owner remains active.
+it('runs the real stdio server lifecycle through the routed MCP panel', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-mcp-panel-'));
+  const manager = new McpClientManager({ workspacePath: root });
+  function App() {
+    const router = React.useRef<McpPanelInput | null>(null);
+    useInput((input, key) => router.current?.(input, key));
+    return <McpPanel manager={manager} inputRouter={router} onClose={() => {}} />;
+  }
+  try {
+    const config = join(root, 'mcp.json');
+    await writeFile(config, JSON.stringify({ mcpServers: { fixture: {
+      command: process.execPath, args: [resolve('src/mcp/fixtures/echo.mjs')], enabled: true,
+    } } }));
+    await manager.loadConfig(config);
+    await manager.connectAll();
+    await manager.getAllTools();
+    await withTerminal(<App />, 120, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('1 tools'));
+      t.reset(); await t.key('\r');
+      await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+View tools/));
+      t.reset(); await t.key('\x1b[B');
+      await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+Disable server/));
+      t.reset(); await t.key('\r');
+      await vi.waitFor(() => expect(t.read()).toContain('Status: disabled'), { timeout: 5000 });
+      expect(manager.getServerStatuses()).toEqual([{ name: 'fixture', status: 'disabled' }]);
+      t.reset(); await t.key('\x1b[B');
+      await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+Enable server/));
+      t.reset(); await t.key('\r');
+      await vi.waitFor(() => expect(t.read()).toContain('Status: connected'), { timeout: 5000 });
+      expect(await manager.callTool('mcp__fixture__echo', { text: 'panel-reconnected' }))
+        .toMatchObject({ content: [{ text: 'panel-reconnected' }] });
+    });
+  } finally { await manager.disconnectAll(); await rm(root, { recursive: true, force: true }); }
+}, 15000);
