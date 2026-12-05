@@ -115,6 +115,7 @@ export function InkApp(props: InkAppProps) {
   const pendingApproval = pendingApprovals[0];
   const approvalInput = useRef<ApprovalPromptInput | null>(null);
   const composerInput = useRef<OceanInputHandler | null>(null);
+  const skillsInput = useRef<OceanInputHandler | null>(null);
   const appInput = useRef<OceanInputHandler>(() => {});
 
   // 测量整帧高度：输入框据此把真实终端光标放到输入行，
@@ -493,6 +494,7 @@ export function InkApp(props: InkAppProps) {
       return;
     }
     if (mcpInput.current) { mcpInput.current(input, key); return; }
+    if (skillsInput.current) { skillsInput.current(input, key); return; }
     if (mcpOpen || skillsOpen) return;
     if (key.ctrl && input === 'o') { setExpandToolResults(value => !value); return; }
     if (key.shift && key.tab && !isThinking && props.setSessionMode) {
@@ -536,7 +538,7 @@ export function InkApp(props: InkAppProps) {
         skills={props.skills}
       />
 
-      <MessageList
+      {!mcpOpen && !skillsOpen && <MessageList
         messages={messages}
         streamingText={streamingText}
         isThinking={isThinking && !pendingApproval}
@@ -546,7 +548,7 @@ export function InkApp(props: InkAppProps) {
         commandOutput={commandOutput}
         commandType={commandType}
         error={error}
-      />
+      />}
 
       <RunStatus active={isThinking && !pendingApproval && !skillsOpen && !mcpOpen} />
 
@@ -560,7 +562,7 @@ export function InkApp(props: InkAppProps) {
       )}
 
       {mcpOpen && <McpPanel manager={props.mcpManager} inputRouter={mcpInput} onClose={() => setMcpOpen(false)} />}
-      {skillsOpen && <SkillsPanel skills={props.skillAvailability?.catalog ?? props.skills}
+      {skillsOpen && <SkillsPanel inputRouter={skillsInput} skills={props.skillAvailability?.catalog ?? props.skills}
         enabled={skill => props.skills.includes(skill)}
         onToggle={skill => {
           try { props.toolContext.verifyWorkspaceTrust?.(); props.skillAvailability?.toggle(skill); refreshSkills(n => n + 1); }

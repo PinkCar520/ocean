@@ -27,7 +27,10 @@ export function McpPanel({ manager, onClose, inputRouter }: {
   const actionsFor = (selected: PanelState['servers'][number] | undefined) => selected ? ['View tools', ...(selected.trusted ? [selected.status === 'disabled' ? 'Enable server' : 'Disable server', ...(selected.status === 'disabled' ? [] : ['Reconnect'])] : [])] : [];
   useEffect(() => {
     const timer = setInterval(() => {
-      if (!live.current.busy) publish({ servers: manager.getManagedServers() });
+      if (live.current.busy) return;
+      const servers = manager.getManagedServers();
+      // Do not repaint an identical terminal frame every polling interval.
+      if (JSON.stringify(servers) !== JSON.stringify(live.current.servers)) publish({ servers });
     }, 500);
     return () => clearInterval(timer);
   }, [manager, publish]);

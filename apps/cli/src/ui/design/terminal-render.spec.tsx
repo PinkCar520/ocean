@@ -12,7 +12,7 @@ import { SkillsPanel } from '../skills-panel.js';
 import { McpPanel, type McpPanelInput } from '../mcp-panel.js';
 import { MessageList, RunStatus } from '../message-list.js';
 import { attachReferences } from '../contextReferences.js';
-import { ToolCallDisplay, projectToolHistory } from '../tool-call-display.js';
+import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory } from '../tool-call-display.js';
 import type { ModelMessage } from 'ai';
 import { stringWidth } from '../markdown/format.js';
 import type { McpClientManager } from '../../mcp/client.js';
@@ -377,5 +377,40 @@ it('routes modal approval keys exclusively and keeps the composer draft unchange
     await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('test', { kind: 'approved', scope: 'once' }));
     await vi.waitFor(() => expect(terminal.read()).toContain('draft'));
     expect(terminal.read()).not.toContain('draft1');
+  });
+});
+
+
+it('groups adjacent successful reads and searches without swallowing failures or assistant text', async () => {
+  const pair = (id: string, name: string, input: Record<string, string>, value: any): ModelMessage[] => [
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: id, toolName: name, input }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: id, toolName: name, output: { type: 'json', value } }] },
+  ];
+  const messages: ModelMessage[] = [
+    { role: 'user', content: 'inspect' },
+    ...pair('a', 'file_read', { path: 'a.ts' }, { data: { linesRead: 2, content: 'A_BODY' } }),
+    ...pair('b', 'file_read', { path: 'b.ts' }, { data: { linesRead: 1, content: 'B_BODY' } }),
+    ...pair('c', 'grep', { pattern: 'needle' }, { data: { matches: ['a.ts:1:needle'] } }),
+    ...pair('d', 'file_read', { path: 'missing.ts' }, { error: 'not found' }),
+    { role: 'assistant', content: 'boundary' },
+    ...pair('e', 'glob', { pattern: '*.ts' }, { data: { files: ['a.ts'] } }),
+  ];
+  const projection = groupReadSearchHistory(messages, projectToolHistory(messages));
+  expect(projection.groups.get(1)?.calls.map(call => call.id)).toEqual(['a', 'b', 'c']);
+  expect([...projection.hidden]).toEqual([3, 5]);
+  expect(projection.groups.get(7)?.calls[0].id).toBe('d');
+  expect(projection.groups.get(10)?.calls[0].id).toBe('e');
+  await withTerminal(<MessageList messages={messages} streamingText="" isThinking={false}
+    toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Read 2 files, Searched 1 time'));
+    expect(terminal.read()).toContain('not found');
+    expect(terminal.read()).toContain('boundary');
+    expect(terminal.read()).not.toContain('A_BODY');
+  });
+  await withTerminal(<MessageList messages={messages} streamingText="" isThinking={false} expandToolResults
+    toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('A_BODY'));
+    expect(terminal.read()).toContain('B_BODY');
+    expect(terminal.read()).toContain('not found');
   });
 });

@@ -6,7 +6,7 @@ import type { ModelMessage } from 'ai';
 
 export interface DisplayToolCall { id: string; name: string; args: unknown }
 export interface DisplayToolResult { id: string; name: string; result: unknown }
-interface ToolGroup { calls: DisplayToolCall[]; results: DisplayToolResult[] }
+export interface ToolGroup { calls: DisplayToolCall[]; results: DisplayToolResult[] }
 
 /** Reference Messages.tsx builds lookups by tool_use_id. Adapt that projection
  * to AI SDK messages already persisted by Core. IDs are scoped to an actual
@@ -71,6 +71,7 @@ function resultSummary(name: string, result: unknown, expanded: boolean): string
   const value = record(result);
   const data = record(value.data);
   if (value.error) return cliSymbols.danger + ' ' + bounded(typeof value.error === 'string' ? value.error : json(value.error), expanded ? 2000 : 320);
+  if (name === 'activate_skill' && typeof value.skill === 'string') return 'Activated ' + bounded(value.skill);
   if (name === 'file_read') {
     if (data.kind === 'image') return 'Read image (' + String(data.size ?? '?') + ' bytes)';
     if (data.kind === 'notebook') return 'Read ' + String(data.cellCount ?? '?') + ' cells';
@@ -97,10 +98,72 @@ function resultSummary(name: string, result: unknown, expanded: boolean): string
   return bounded(typeof result === 'string' ? result : json(value.data ?? result), expanded ? 2000 : 80);
 }
 
+/** Only successful, completed native read/search calls may be collapsed.
+ * Failed, missing, unrecognized and permission-pending calls stay visible. */
+function successfulReadSearch(call: DisplayToolCall, receipt?: DisplayToolResult): boolean {
+  if (!receipt || receipt.name !== call.name) return false;
+  const result = record(receipt.result);
+  if (result.error || result.success === false) return false;
+  const data = record(result.data);
+  return call.name === 'file_read'
+    ? typeof data.linesRead === 'number' || data.kind === 'image' || data.kind === 'notebook'
+    : call.name === 'grep' ? Array.isArray(data.matches)
+    : call.name === 'glob' && Array.isArray(data.files);
+}
+function isReadSearchGroup(group: ToolGroup): boolean {
+  return group.calls.length > 0 && group.calls.every(call =>
+    successfulReadSearch(call, group.results.find(result => result.id === call.id)));
+}
+
+/** Reference collapseReadSearchGroups preserves message boundaries and
+ * underlying tool-use IDs. Only adjacent completed read/search pairs without
+ * intervening assistant text are merged; the original messages are untouched. */
+export function groupReadSearchHistory(messages: readonly ModelMessage[], history: Map<number, ToolGroup>, start = 0) {
+  const groups = new Map<number, ToolGroup>();
+  const hidden = new Set<number>();
+  let owner: number | undefined;
+  for (let index = start; index < messages.length; index++) {
+    const message = messages[index];
+    if (message.role === 'tool') continue;
+    const group = history.get(index);
+    const onlyCalls = message.role === 'assistant' && Array.isArray(message.content) &&
+      message.content.every(part => part.type === 'tool-call' || (part.type === 'text' && !part.text.trim()));
+    if (!group || !onlyCalls || !isReadSearchGroup(group)) {
+      owner = undefined;
+      if (group) groups.set(index, group);
+      continue;
+    }
+    const previous = owner === undefined ? undefined : groups.get(owner);
+    if (previous && owner !== undefined &&
+        !group.calls.some(call => previous.calls.some(old => old.id === call.id))) {
+      groups.set(owner, { calls: [...previous.calls, ...group.calls], results: [...previous.results, ...group.results] });
+      hidden.add(index);
+    } else {
+      groups.set(index, group);
+      owner = index;
+    }
+  }
+  return { groups, hidden };
+}
+function summarizeReadSearch(calls: readonly DisplayToolCall[]): string {
+  const paths = new Set<string>();
+  let anonymousReads = 0, searches = 0;
+  for (const call of calls) {
+    if (call.name !== 'file_read') { searches++; continue; }
+    const path = record(call.args).path;
+    if (typeof path === 'string' && path) paths.add(path); else anonymousReads++;
+  }
+  const reads = paths.size + anonymousReads;
+  return [reads ? 'Read ' + reads + (reads === 1 ? ' file' : ' files') : '',
+    searches ? 'Searched ' + searches + (searches === 1 ? ' time' : ' times') : ''].filter(Boolean).join(', ');
+}
+
 export function ToolCallDisplay({ toolCalls, toolResults, historical = false, expanded = false }: {
   toolCalls: readonly DisplayToolCall[]; toolResults: readonly DisplayToolResult[]; historical?: boolean; expanded?: boolean;
 }) {
   const receipts = new Map(toolResults.map(result => [result.id, result]));
+  const collapsible = !expanded && toolCalls.length > 1 && toolCalls.every(call => successfulReadSearch(call, receipts.get(call.id)));
+  if (collapsible) return <Box flexDirection="column"><Text><Text color={cliColors.success}>{cliSymbols.success} </Text>{summarizeReadSearch(toolCalls)}</Text><Box paddingLeft={2}><Text dimColor>(ctrl+o to expand)</Text></Box></Box>;
   return <Box flexDirection="column">
     {toolCalls.map((call, index) => {
       const candidate = receipts.get(call.id);

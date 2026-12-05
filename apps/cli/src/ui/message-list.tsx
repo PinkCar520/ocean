@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { Box, Text } from 'ink';
 import type { ModelMessage } from 'ai';
 import { referencePromptForHistory, referenceSummaries } from './contextReferences.js';
-import { ToolCallDisplay, projectToolHistory, type DisplayToolCall, type DisplayToolResult } from './tool-call-display.js';
+import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './tool-call-display.js';
 import { Markdown, StreamingMarkdown } from './markdown/markdown.js';
 
 // Spinner animation frames for "thinking" state
@@ -73,6 +73,7 @@ export function MessageList({
   const maxMessages = Math.min(messages.length, 20);
   const start = messages.length - maxMessages;
   const displayMessages = messages.slice(start);
+  const grouped = React.useMemo(() => groupReadSearchHistory(messages, history, start), [messages, history, start]);
 
   return (
     <Box flexDirection="column" flexGrow={1}>
@@ -95,8 +96,10 @@ export function MessageList({
         }
 
         if (msg.role === 'assistant') {
+          const index = start + i;
+          if (!expandToolResults && grouped.hidden.has(index)) return null;
           const content = extractText(msg.content);
-          const group = history.get(start + i);
+          const group = expandToolResults ? history.get(index) : grouped.groups.get(index);
           if (!content.trim() && !group) return null;
 
           return (
