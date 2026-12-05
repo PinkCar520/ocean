@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { countTextTokens, skillScopesAllowTool, skillRevisionDigest, skillActivationAuthorizesCommand, skillPermissionContextDigest, skillApprovalPolicyVersion, canonicalPermissionInput, type SkillBinding, type PermissionDecision } from '@ocean/core';
 import { parseSkillPolicyToolList, parseSkillAllowedToolRules, readSkillManifestPolicy } from '../skill/policy-tool-list';
+import { parseBooleanFrontmatter } from '@ocean/core';
 
 const MAX_SKILLS = 8;
 const MAX_GUIDANCE_TOKENS = 2048;
@@ -66,6 +67,10 @@ export async function selectedRunSkillMetadata(
   const guidance: Array<{ skill: string; content: string }> = [];
   const bindings: RegistrySkillBinding[] = [];
   for (const skill of selected) {
+    const manifest = skill.manifest;
+    if (manifest && typeof manifest === 'object' && !Array.isArray(manifest) &&
+        Object.hasOwn(manifest, 'user-invocable') && !parseBooleanFrontmatter(manifest['user-invocable']))
+      throw new BadRequestException('A selected skill is not user-invocable.');
     const tools = readSkillManifestPolicy(skill.manifest, 'allowed-tools');
     // Legacy restrictions are applied below only when there is no command or preflight authorization.
     const requirements = readSkillManifestPolicy(skill.manifest, 'requires-approval');

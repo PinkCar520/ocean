@@ -2,6 +2,7 @@ import { Injectable, Logger, Inject } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { parseBooleanFrontmatter } from '@ocean/core';
 import { parseSkillAllowedToolRules, parseSkillPolicyToolList, readSkillManifestPolicy } from './policy-tool-list';
 
 /**
@@ -21,6 +22,8 @@ export interface SkillEntry {
   allowedTools?: string[];
   /** List of tools that require user approval before execution */
   requiresApproval?: string[];
+  disableModelInvocation?: boolean;
+  userInvocable?: boolean;
   metadata?: Record<string, string>;
   compatibility?: string;
   content?: string;
@@ -123,6 +126,7 @@ export class SkillLoader {
           content: dbSkill.content || '',
           allowedTools: readSkillManifestPolicy(dbSkill.manifest, 'allowed-tools'),
           requiresApproval: readSkillManifestPolicy(dbSkill.manifest, 'requires-approval'),
+          ...skillInvocationFields(dbSkill.manifest),
           compatibility: dbSkill.compatibility || undefined,
           metadata:
             dbSkill.manifest && (dbSkill.manifest as any)['metadata']
@@ -290,6 +294,7 @@ export class SkillLoader {
       content: bodyContent,
       allowedTools,
       requiresApproval,
+      ...skillInvocationFields(fm),
       compatibility: fm['compatibility']
         ? String(fm['compatibility'])
         : undefined,
@@ -328,6 +333,7 @@ export class SkillLoader {
     }
 
     const items = [...this.catalog.values()]
+      .filter(skill => !skill.disableModelInvocation)
       .map((s) => {
         const allowedToolsCount = s.allowedTools?.length || 0;
         const requiresApprovalCount = s.requiresApproval?.length || 0;
@@ -365,7 +371,7 @@ export class SkillLoader {
    *
    * Returns null if skill not found.
    */
-  async activate(skillName: string): Promise<string | null> {
+  async activate(skillName: string, invocation: 'model' | 'user' = 'model'): Promise<string | null> {
     if (!this.discovered) {
       await this.discover();
     }
@@ -378,10 +384,15 @@ export class SkillLoader {
       return null;
     }
 
+    if (invocation === 'model' ? entry.disableModelInvocation : entry.userInvocable === false) return null;
+
     let raw: string = '';
     if (entry.skillMdPath) {
       try {
-        raw = fs.readFileSync(entry.skillMdPath, 'utf-8');
+        const current = this.parseSkillMd(entry.skillMdPath);
+        if (!current || current.name !== entry.name ||
+            (invocation === 'model' ? current.disableModelInvocation : current.userInvocable === false)) return null;
+        raw = current.content ?? '';
       } catch {
         this.logger.error(`Failed to read skill file: ${entry.skillMdPath}`);
         return null;
@@ -391,7 +402,7 @@ export class SkillLoader {
     }
 
     // Strip frontmatter, keep body content only
-    const body = raw.replace(/^---[\s\S]*?---\r?\n/, '').trim();
+    const body = raw.trim();
 
     // List bundled resource files (references/, scripts/, assets/)
     const resources = entry.skillDir ? this.listResources(entry.skillDir) : [];
@@ -497,4 +508,14 @@ function escapeXml(str: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+/** Preserve absence for old stored manifests, following reference defaults. */
+export function skillInvocationFields(manifest: unknown): Pick<SkillEntry, 'disableModelInvocation' | 'userInvocable'> {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return {};
+  const fields = manifest as Record<string, unknown>;
+  return {
+    ...(Object.hasOwn(fields, 'disable-model-invocation') && { disableModelInvocation: parseBooleanFrontmatter(fields['disable-model-invocation']) }),
+    ...(Object.hasOwn(fields, 'user-invocable') && { userInvocable: parseBooleanFrontmatter(fields['user-invocable']) }),
+  };
 }

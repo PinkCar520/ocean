@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFileSync, execSync } from 'child_process';
 import { tmpdir } from 'node:os';
+import { skillInvocationFields } from '../skill/skill.loader';
 import { parseSkillAllowedToolRules, parseSkillPolicyToolList } from '../skill/policy-tool-list';
 
 export interface ImportSkillDto {
@@ -21,6 +22,8 @@ interface ParsedSkill {
   description: string;
   allowedTools?: string[];
   requiresApproval?: string[];
+  disableModelInvocation?: boolean;
+  userInvocable?: boolean;
   compatibility?: string;
   icon?: string;
   tags?: string[];
@@ -279,6 +282,7 @@ export class SkillImportService {
       description: String(fm.description),
       allowedTools: parseSkillAllowedToolRules(fm['allowed-tools']),
       requiresApproval: parseSkillPolicyToolList(fm['requires-approval'], 'frontmatter'),
+      ...skillInvocationFields(fm),
       compatibility: fm.compatibility ? String(fm.compatibility) : undefined,
       icon: this.inferIcon(fm.name),
       tags: this.inferTags(fm),
@@ -300,6 +304,8 @@ export class SkillImportService {
       ...(parsed.allowedTools !== undefined && { 'allowed-tools': parsed.allowedTools }),
       ...(parsed.requiresApproval !== undefined && { 'requires-approval': parsed.requiresApproval }),
       ...(parsed.compatibility !== undefined && { compatibility: parsed.compatibility }),
+      ...(parsed.disableModelInvocation !== undefined && { 'disable-model-invocation': parsed.disableModelInvocation }),
+      ...(parsed.userInvocable !== undefined && { 'user-invocable': parsed.userInvocable }),
     };
 
     if (existing) {

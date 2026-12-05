@@ -88,7 +88,7 @@ export class PromptComposer {
         if (skill?.inquiries && skill.inquiries.length > 0) {
           prompt += `\n\n> [!IMPORTANT]\n> 此技能 [${skill.name}] 定义了意图澄清表单（Inquiries）。如果用户当前的话语中没有明确提供这些参数，请你**必须立刻调用 \`agp_intent_clarify\` 工具**，不要随意猜测或直接生成结果！`;
         }
-        const content = await this.skillLoader.activate(skillId);
+        const content = await this.skillLoader.activate(skillId, 'user');
         if (content) {
           localInjected += `\n${content}`;
         }

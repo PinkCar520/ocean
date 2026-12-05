@@ -68,6 +68,22 @@ describe('disk Skill discovery and registry synchronization', () => {
     expect(owned.registry.createSkill).not.toHaveBeenCalled();
   });
 
+  it('honors model and user invocation restrictions in the real disk loader and registry', async () => {
+    writeSkill(root, 'disable-model-invocation: "true"');
+    const { sync, loader, registry } = fixture();
+    await sync.onModuleInit();
+    expect(await loader.buildCatalogXml()).not.toContain('<name>fixture</name>');
+    expect(await loader.activate('fixture')).toBeNull();
+    expect(await loader.activate('fixture', 'user')).toContain('Use the fixture.');
+    expect(registry.createSkill).toHaveBeenCalledWith(expect.objectContaining({
+      manifest: { 'disable-model-invocation': true },
+    }));
+    writeSkill(root, 'user-invocable: false');
+    await sync.onModuleInit();
+    expect(await loader.activate('fixture', 'user')).toBeNull();
+    expect(await loader.activate('fixture')).toContain('Use the fixture.');
+  });
+
   it('skips invalid disk tool policies rather than silently dropping them', async () => {
     writeSkill(root, 'allowed-tools: [42]');
     const { sync, registry } = fixture();

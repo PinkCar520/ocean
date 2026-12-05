@@ -37,10 +37,12 @@ export class SkillSyncService implements OnModuleInit {
         const manifestData: Record<string, unknown> = previous && typeof previous === 'object' && !Array.isArray(previous)
           ? { ...previous } : {};
         // Migrate the old sync-only camelCase keys, preserving unrelated metadata.
-        for (const key of ['allowedTools', 'requiresApproval', 'allowed-tools', 'requires-approval', 'compatibility', 'metadata', 'locales', 'inquiries'])
+        for (const key of ['allowedTools', 'requiresApproval', 'allowed-tools', 'requires-approval', 'compatibility', 'metadata', 'locales', 'inquiries', 'disable-model-invocation', 'user-invocable'])
           delete manifestData[key];
         if (skill.allowedTools !== undefined) manifestData['allowed-tools'] = skill.allowedTools;
         if (skill.requiresApproval !== undefined) manifestData['requires-approval'] = skill.requiresApproval;
+        if (skill.disableModelInvocation !== undefined) manifestData['disable-model-invocation'] = skill.disableModelInvocation;
+        if (skill.userInvocable !== undefined) manifestData['user-invocable'] = skill.userInvocable;
         if (skill.compatibility !== undefined) manifestData.compatibility = skill.compatibility;
         if (skill.metadata !== undefined) manifestData.metadata = skill.metadata;
         if (skill.locales !== undefined) manifestData.locales = skill.locales;
