@@ -450,6 +450,9 @@ describe('CLI PowerShell tool', () => {
       action: target.endsWith('notes.txt') ? 'deny' as const : 'allow' as const, source: 'rule',
     });
     expect(await checkPowerShellSubcommandPolicy({ command }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
+    const redirect = await parseNativePowerShell("Get-Location > notes.txt", executable, tempRoot);
+    expect(redirect?.reference?.statements[0]?.redirections).toEqual(expect.any(Array));
+    expect(redirect?.fileRedirections).toEqual(expect.arrayContaining([expect.objectContaining({ value: 'notes.txt' })]));
     expect(await checkPowerShellSubcommandPolicy({ command: "Get-Location > notes.txt" }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
     expect(await checkPowerShellSubcommandPolicy({ command: "Get-Content -Lit 'other.txt','notes.txt'" }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
     expect(await checkPowerShellSubcommandPolicy({ command: "Get-Content -LiteralPath 'FileSystem::notes.txt'" }, tempRoot, allow, undefined, denyNotes)).toBe('deny');
