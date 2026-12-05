@@ -101,7 +101,7 @@ export async function activeRegistrySkills(
   const active = new Map<string, ActiveRegistrySkill>();
   for (const event of events) {
     if (event.type !== 'skill.activated' || event.source !== 'registry') continue;
-    const settled = events.findLast(receipt => receipt.type === 'tool.settled' && receipt.outcome === 'succeeded' &&
+    const settled = [...events].reverse().find(receipt => receipt.type === 'tool.settled' && receipt.outcome === 'succeeded' &&
       receipt.result && typeof receipt.result === 'object' && 'id' in receipt.result && receipt.result.id === event.skillId &&
       'skillRevision' in receipt.result && receipt.result.skillRevision === event.skillRevision);
     if (!settled || settled.type !== 'tool.settled') throw new Error('Missing durable registry Skill receipt.');
