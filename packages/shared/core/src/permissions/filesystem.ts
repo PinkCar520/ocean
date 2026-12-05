@@ -541,6 +541,7 @@ export interface FilesystemToolPermissionContext extends FilesystemPermissionCon
   /** Host proof of the actual working-root boundary. */
   outsideWorkingDirectory?: boolean;
   explicitReadAllowed?: boolean;
+  explicitEditAllowed?: boolean;
 }
 
 export type FilesystemToolPermissionResult = {
@@ -629,7 +630,8 @@ function checkFilesystemToolPermission(context: FilesystemToolPermissionContext,
   }
   const outside = context.outsideWorkingDirectory ?? !pathInAllowedWorkingPath(pathsToCheck, [...allWorkingDirectories(context)]);
   if (outside) {
-    if (operation === 'read' && context.explicitReadAllowed) return { behavior: 'allow', reason: 'Explicit Read rule authorizes the resolved target.' };
+    if (operation === 'read' && context.explicitReadAllowed) return { behavior: 'allow', reason: 'Read or Edit rule authorizes the resolved target.' };
+    if (operation === 'write' && context.explicitEditAllowed) return { behavior: 'allow', reason: 'Explicit Edit rule authorizes the resolved target.' };
     if (mode === 'dontAsk' || decisions.some(result => result.managedRulesOnly)) return { behavior: 'deny', reason: 'Path is outside allowed working directories.' };
     return {
       behavior: 'ask', reason: 'Path is outside allowed working directories.',
