@@ -204,3 +204,6 @@ export { checkPathSafetyForAutoEdit, hasSuspiciousWindowsPathPattern, allWorking
 export type { FilesystemPermissionContext, InternalPathResource, FilesystemToolPermissionContext, FilesystemToolPermissionResult, FilesystemPermissionSuggestion } from './permissions/filesystem.js';
 
 export { getFileReadIgnorePatterns } from './permission-policy.js';
+
+export { parseSessionPermissionUpdate, applyPermissionUpdate, applyPermissionUpdates } from './permissions/permissionUpdate.js';
+export type { SessionPermissionUpdate, SessionPermissionContext } from './permissions/permissionUpdate.js';
