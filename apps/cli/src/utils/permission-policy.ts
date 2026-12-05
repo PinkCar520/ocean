@@ -249,7 +249,7 @@ export class PermissionPolicy {
     const p = this.load(true);
     const editable = !p.invalid && !p.settings.allowManagedPermissionRulesOnly;
     const layers = p.invalid ? [] : (p.sandboxLayers ?? []).filter(layer => !p.settings.allowManagedPermissionRulesOnly || layer.source === 'managed');
-    const rules = layers.flatMap(layer => normalizeRules(layer.settings).map(rule => ({
+    const rules: PanelRule[] = layers.flatMap(layer => normalizeRules(layer.settings).map((rule): PanelRule => ({
       action: rule.action, pattern: rule.pattern, source: layer.file ?? layer.source,
       destination: editable ? layer.source === 'session' ? 'session' : layer.destination : undefined,
     })));
@@ -307,6 +307,7 @@ export class PermissionPolicy {
     if (!['userSettings', 'projectSettings', 'localSettings'].includes(destination)) throw new Error('Invalid settings destination.');
     const canonical = type === 'addDirectories'
       ? resolveWorkingDirectory(directory, this.workspacePath, this.homePath) : directory;
+    if (type === 'addDirectories' && path.isAbsolute(directory) && path.resolve(directory) !== canonical) throw new Error('Directory identity changed; review the path again.');
     if (type === 'removeDirectories' && !snap.directories.some(d => d.path === canonical && d.destination === destination && d.configuredValue === configuredValue)) throw new Error('This directory is read-only or no longer configured.');
     await this.updateSettings(destination, settings => {
       const latest = this.getPermissionPanelSnapshot();

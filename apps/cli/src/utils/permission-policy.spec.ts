@@ -48,6 +48,21 @@ describe('CLI permission policy', () => {
   });
 
 
+  it('removes only the selected session rule and leaves persisted rules intact', async () => {
+    const { workspace, home } = await createRoots();
+    const policy = new PermissionPolicy(workspace, home, { sessionId: 'panel-session' });
+    try {
+      await policy.editPanelRule('addRules', 'ask', 'Bash(echo session-fixture)', 'localSettings', policy.getPolicyVersion());
+      policy.applySessionUpdates([{ type: 'addRules', destination: 'session', behavior: 'ask', rules: [{ toolName: 'Bash', ruleContent: 'echo session-fixture' }] }]);
+      const before = policy.getPermissionPanelSnapshot();
+      expect(before.rules.filter(r => r.pattern === 'Bash(echo session-fixture)').map(r => r.destination).sort()).toEqual(['localSettings', 'session']);
+      await policy.editPanelRule('removeRules', 'ask', 'Bash(echo session-fixture)', 'session', before.version);
+      const after = policy.getPermissionPanelSnapshot();
+      expect(after.rules.filter(r => r.pattern === 'Bash(echo session-fixture)').map(r => r.destination)).toEqual(['localSettings']);
+      await expect(policy.editPanelRule('removeRules', 'ask', 'Bash(echo session-fixture)', 'session', after.version)).rejects.toThrow();
+    } finally { policy.clearSessionUpdates(); }
+  });
+
   it('exempts scoped internal memory and plan tools without granting arbitrary file access', async () => {
     const { workspace, home } = await createRoots();
     const policy = new PermissionPolicy(workspace, home);
