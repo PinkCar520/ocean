@@ -42,6 +42,16 @@ with tempfile.TemporaryDirectory(prefix='ocean-release-lifecycle-') as tmp:
     install('install', str(archive), '0' * 64, ok=False)
     assert current.readlink() == Path('versions') / first
     install('rollback', '0' * 64, ok=False)
+    # A checksum authenticates bytes, not safety: reject traversal even when the supplied digest matches.
+    bad = root / 'bad.tar.gz'
+    with tarfile.open(bad, 'w:gz') as t:
+        import io
+        item = tarfile.TarInfo('../outside')
+        payload = b'escape'
+        item.size = len(payload)
+        t.addfile(item, io.BytesIO(payload))
+    install('install', str(bad), sha(bad), ok=False)
+    assert current.readlink() == Path('versions') / first
     assert run(str(command), '--version') == original
     # A second distinct archive of the same executable tests switching, not
     # compatibility across actual historical releases (none established yet).

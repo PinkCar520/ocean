@@ -8,7 +8,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: ocean-cli-eval
+    environment:
+      name: ocean-cli-eval
+      deployment: false
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:

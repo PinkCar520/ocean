@@ -92,6 +92,8 @@ def manage(args):
     # An installation prefix must be user-owned and cannot be a symlink.
     prefix.mkdir(parents=True, exist_ok=True, mode=0o700)
     directory(prefix)
+    if prefix.resolve() != prefix:
+        raise ValueError('Installation prefix must be canonical; no symlinked ancestors')
     lib = prefix / 'lib'
     directory(lib)
     store = lib / 'ocean'
@@ -105,6 +107,9 @@ def manage(args):
     lock_path = store / '.install.lock'
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, 'r+') as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+            raise ValueError('Unsafe installation lock')
         fcntl.flock(lock, fcntl.LOCK_EX)
         current_exists = existing_link(current, lambda t: bool(re.fullmatch(r'versions/[a-f0-9]{64}', t)))
         command_exists = existing_link(command, lambda t: t == COMMAND)
