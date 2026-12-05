@@ -318,7 +318,8 @@ export async function toAgentToolSet(
           const verifyCheckpointPolicy = () => {
             if (permissionPolicy.getPolicyVersion() !== policyVersion) throw new Error('Permission policy changed during file operation.');
           };
-          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, signal: options?.abortSignal, toolCallId: options?.toolCallId });
+          const evaluateCheckpointPath = (tool: 'file_read' | 'file_write', target: string) => permissionPolicy.evaluate(tool, { path: target });
+          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, signal: options?.abortSignal, toolCallId: options?.toolCallId });
         },
       }];
     }),
