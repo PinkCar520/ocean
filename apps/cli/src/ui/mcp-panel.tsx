@@ -1,24 +1,32 @@
 import { cliSymbols, selectionMarker, terminalRule, cliHints } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
 import type { McpClientManager } from '../mcp/client.js';
 
 export function McpPanel({ manager, onClose }: { manager: McpClientManager; onClose: () => void }) {
-  const [servers, setServers] = useState(() => manager.getManagedServers());
+  const [connection, setConnection] = useState(() => ({ servers: manager.getManagedServers(), busy: false }));
+  const { servers, busy } = connection;
+  const updating = useRef(false);
   const [index, setIndex] = useState(0);
   const [detail, setDetail] = useState(false);
   const [showTools, setShowTools] = useState(false);
   const [action, setAction] = useState(0);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const { stdout } = useStdout();
-  useEffect(() => { const timer = setInterval(() => setServers(manager.getManagedServers()), 500); return () => clearInterval(timer); }, [manager]);
+  // Do not project an intermediate connection status while keyboard input is
+  // blocked. Publish the final status and release busy in the same render.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!updating.current) setConnection({ servers: manager.getManagedServers(), busy: false });
+    }, 500);
+    return () => clearInterval(timer);
+  }, [manager]);
   const rows = [...servers].sort((a,b) => a.scope.localeCompare(b.scope) || a.name.localeCompare(b.name));
   const selected = rows[index];
   const actions = selected ? ['View tools', ...(selected.trusted ? [selected.status === 'disabled' ? 'Enable server' : 'Disable server', ...(selected.status === 'disabled' ? [] : ['Reconnect'])] : [])] : [];
-  useInput((input, key) => {
-    if (busy) return;
+  const handleInput: Parameters<typeof useInput>[0] = (_input, key) => {
+    if (updating.current || busy) return;
     if (key.escape) {
       if (showTools) setShowTools(false);
       else if (detail) { setDetail(false); setError(''); }
@@ -35,16 +43,26 @@ export function McpPanel({ manager, onClose }: { manager: McpClientManager; onCl
       if (actions[action] === 'View tools') { setShowTools(true); return; }
       const choice = actions[action];
       if (!choice) return;
-      setBusy(true); setError('');
+      updating.current = true;
+      setConnection(previous => ({ ...previous, busy: true })); setError('');
       void (async () => {
         try {
           await manager.configureServer(selected.name, choice === 'Reconnect' ? undefined : choice === 'Enable server');
           await manager.getAllTools();
         } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-        finally { setServers(manager.getManagedServers()); setAction(0); setBusy(false); }
+        finally {
+          setAction(0);
+          updating.current = false;
+          setConnection({ servers: manager.getManagedServers(), busy: false });
+        }
       })();
     }
-  });
+  };
+  // Ink's input subscription remains stable through polling and state changes;
+  // keypresses use the handler for the last committed screen, not a stale closure.
+  const inputHandler = useRef(handleInput);
+  useLayoutEffect(() => { inputHandler.current = handleInput; });
+  useInput(useCallback<Parameters<typeof useInput>[0]>((input, key) => inputHandler.current(input, key), []));
   const width = Math.max(8, Math.min(36, ...rows.map(s => s.name.length + 2), (stdout.columns || 80)-25));
   const visible = Math.max(1, Math.floor(((stdout.rows || 24)-8)/2));
   const start = Math.max(0, index-visible+1);

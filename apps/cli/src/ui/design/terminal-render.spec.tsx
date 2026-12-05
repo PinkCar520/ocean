@@ -211,3 +211,41 @@ it('opens a connected MCP server tool catalog with one Enter after detail render
     await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   });
 });
+
+it('publishes MCP connection transitions atomically and accepts one key per action after completion', async () => {
+  let enabled = true;
+  let release: (() => void) | undefined;
+  const configure = vi.fn(async (_name: string, next?: boolean) => {
+    if (next !== undefined) enabled = next;
+    await new Promise<void>(resolve => { release = resolve; });
+  });
+  const manager = {
+    getManagedServers: () => [{ name: 'fixture', scope: 'User', file: '/tmp/mcp.json', trusted: true, transport: 'stdio',
+      status: enabled ? 'connected' : 'disabled', tools: enabled ? ['mcp__fixture__echo'] : [] }],
+    configureServer: configure,
+    getAllTools: vi.fn(async () => []),
+  } as unknown as McpClientManager;
+  await withTerminal(<McpPanel manager={manager} onClose={() => {}} />, 120, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('1 tools'));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+View tools/));
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+Disable server/));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => expect(configure).toHaveBeenCalledWith('fixture', false));
+    await vi.waitFor(() => expect(t.read()).toContain('Updating connection'));
+    // Polling must not publish disabled while the transition still owns input.
+    await new Promise(resolve => setTimeout(resolve, 600));
+    expect(t.read()).not.toContain('Status: disabled');
+    t.reset(); release!();
+    await vi.waitFor(() => expect(t.read()).toContain('Status: disabled'));
+    expect(t.read()).toMatch(/❯\s+View tools/);
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+Enable server/));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => expect(configure).toHaveBeenLastCalledWith('fixture', true));
+    t.reset(); release!();
+    await vi.waitFor(() => expect(t.read()).toContain('Status: connected'));
+    expect(configure).toHaveBeenCalledTimes(2);
+  });
+});
