@@ -887,7 +887,8 @@ function Process-BlockStatements {
             $r = $stmt.FindAll({param($n) $n -is [System.Management.Automation.Language.FileRedirectionAst]}, $true)
             if ($r.Count -gt 0) {
                 $rr = @(Get-RawRedirections -Redirections $r)
-                $statement.redirections = if ($statement.redirections) { @($statement.redirections) + $rr } else { $rr }
+                # Preserve JSON array shape even when there is exactly one redirection.
+                $statement.redirections = @(if ($statement.redirections) { @($statement.redirections) + $rr } else { $rr })
             }
         } else {
             $nestedCmdAsts = $stmt.FindAll(
