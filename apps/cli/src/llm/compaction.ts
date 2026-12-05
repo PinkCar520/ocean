@@ -2,6 +2,8 @@ import { countTextTokens, validateCompaction, type TokenEncoding } from '@ocean/
 import { generateText, type ModelMessage } from 'ai';
 import { createHash } from 'node:crypto';
 import { microcompactMessages } from './microcompact.js';
+import { hasClosedToolPairs, isValidCompaction, restoreCompactedContext } from '../utils/compactBoundary.js';
+import { splitsMessageGroup } from './messageNormalization.js';
 
 export interface CompactionMetrics {
   strategy: 'none' | 'microcompact' | 'summary' | 'fallback';
@@ -80,22 +82,6 @@ function effectiveTokensWithUsage(
   return Math.max(0, usage.totalTokens - removed + summary + appended);
 }
 
-function hasClosedToolPairs(messages: ModelMessage[]): boolean {
-  const calls = new Set<string>();
-  const results = new Set<string>();
-  for (const message of messages) {
-    if (!Array.isArray(message.content)) continue;
-    for (const part of message.content) {
-      if (part.type === 'tool-call') calls.add(part.toolCallId);
-      if (part.type === 'tool-result') {
-        if (!calls.has(part.toolCallId)) return false;
-        results.add(part.toolCallId);
-      }
-    }
-  }
-  return calls.size === results.size;
-}
-
 /**
  * Bound the summary prompt itself without breaking tool-call/result pairs.
  * Historical groups are removed only at fully closed boundaries.
@@ -112,7 +98,7 @@ export function trimSummarySource(source: ModelMessage[], budget: number): Model
   for (let start = 1; start < source.length; start++) {
     const prefix = source.slice(0, start);
     const suffix = source.slice(start);
-    if (!hasClosedToolPairs(prefix)) continue;
+    if (splitsMessageGroup(source, prefix.length) || !hasClosedToolPairs(prefix)) continue;
     if (!hasClosedToolPairs(suffix)) continue;
     if (requestTokens(suffix) < budget) return suffix;
   }
@@ -144,8 +130,8 @@ export async function compactContext(messages: ModelMessage[], options: {
     try { options.onMetrics?.(metrics); } catch { /* non-critical observer */ }
   };
   const previous = options.previous;
-  const valid = previous && Number.isSafeInteger(previous.covered) && previous.covered > 0 && typeof previous.summary === 'string' && previous.covered <= messages.length && previous.digest === historyDigest(messages.slice(0, previous.covered));
-  const effective = valid ? [summaryMessage(previous.summary), ...messages.slice(previous.covered)] : messages;
+  const valid = isValidCompaction(messages, previous);
+  const effective = restoreCompactedContext(messages, previous);
   const budget = contextBudget(options);
   const systemTokens = contextTokens([{ role: 'system', content: options.systemPrompt }, ...(options.reservedMessages ?? [])]);
   // A persisted snapshot means the effective context no longer maps to the
@@ -189,11 +175,11 @@ export async function compactContext(messages: ModelMessage[], options: {
   } else {
     // Mid-turn compaction runs between completed steps, so a boundary only has
     // to keep every tool call paired with its result on the same side.
-    while (covered > floor && !hasClosedToolPairs(messages.slice(0, covered))) covered--;
+    while (covered > floor && (splitsMessageGroup(messages, covered) || !hasClosedToolPairs(messages.slice(0, covered)))) covered--;
     if (covered <= floor) return cannotCompactSafely();
   }
   // A restored transcript can contain an unfinished call spanning user turns.
-  if (!hasClosedToolPairs(messages.slice(0, covered))) return cannotCompactSafely();
+  if (splitsMessageGroup(messages, covered) || !hasClosedToolPairs(messages.slice(0, covered))) return cannotCompactSafely();
   const source = valid
     ? [summaryMessage(previous.summary), ...summaryView.slice(1, 1 + covered - previous.covered)]
     : summaryView.slice(0, covered);

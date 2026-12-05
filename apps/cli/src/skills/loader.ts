@@ -1,10 +1,10 @@
 import { homedir } from 'node:os';
 import * as yaml from 'js-yaml';
 import { z } from 'zod';
-import { resolveSkills, parseSkillCommandRules, type SkillDescriptor } from '@ocean/core';
+import { resolveSkills, parseSkillCommandRules, parseBooleanFrontmatter, parseArgumentNames, parseSkillPaths, type SkillDescriptor } from '@ocean/core';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { pluginContributions } from '../plugins/registry.js';
+import { pluginContributions, pluginContributionEntries } from '../plugins/registry.js';
 import type { SkillManifest, LoadedSkill } from '../types.js';
 import { discoverBundledSkills } from './bundled/index.js';
 
@@ -13,6 +13,11 @@ const skillSchema = z.object({
   description: z.string().trim().min(1),
   'allowed-tools': z.union([z.array(z.string()), z.string()]).optional(),
   'requires-approval': z.union([z.array(z.string()), z.string()]).optional(),
+  'disable-model-invocation': z.unknown().optional(),
+  'user-invocable': z.unknown().optional(),
+  'argument-hint': z.string().optional(),
+  arguments: z.union([z.string(), z.array(z.string())]).optional(),
+  paths: z.union([z.string(), z.array(z.string())]).optional(),
   compatibility: z.string().optional(),
   locales: z.record(z.string(), z.object({
     displayName: z.string(),
@@ -29,14 +34,19 @@ function normalizeTools(value: string | string[] | undefined): string[] | undefi
 }
 
 /** Standard YAML parser with typed frontmatter validation. */
-function parseFrontmatter(content: string): { manifest: SkillManifest | null; body: string } {
+function parseFrontmatter(content: string, commandName?: string): { manifest: SkillManifest | null; body: string } {
   content = content.replace(/\r\n/g, '\n');
   const match = content.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
-  if (!match) return { manifest: null, body: content };
-  const [, source, body] = match;
+  if (!match && (!commandName || content.startsWith('---'))) return { manifest: null, body: content };
+  const source = match?.[1] ?? '{}';
+  const body = match?.[2] ?? content;
   try {
     const raw = yaml.load(source, { schema: yaml.JSON_SCHEMA });
-    const parsed = skillSchema.safeParse(raw);
+    if (commandName && (!raw || typeof raw !== 'object' || Array.isArray(raw))) return { manifest: null, body };
+    const parsed = skillSchema.safeParse(commandName ? {
+      ...(raw as Record<string, unknown>), name: commandName,
+      description: (raw as Record<string, unknown>).description ?? body.split('\n').map(line=>line.trim()).find(Boolean)?.slice(0,160) ?? 'Plugin command',
+    } : raw);
     if (!parsed.success) return { manifest: null, body };
     return {
       manifest: {
@@ -44,6 +54,11 @@ function parseFrontmatter(content: string): { manifest: SkillManifest | null; bo
         description: parsed.data.description,
         'allowed-tools': parseSkillCommandRules(parsed.data['allowed-tools']),
         'requires-approval': normalizeTools(parsed.data['requires-approval']),
+        ...(parsed.data['disable-model-invocation'] !== undefined && { 'disable-model-invocation': parseBooleanFrontmatter(parsed.data['disable-model-invocation']) }),
+        ...(parsed.data['user-invocable'] !== undefined && { 'user-invocable': parseBooleanFrontmatter(parsed.data['user-invocable']) }),
+        ...(parsed.data['argument-hint'] !== undefined && { 'argument-hint': parsed.data['argument-hint'] }),
+        ...(parsed.data.arguments !== undefined && { arguments: parseArgumentNames(parsed.data.arguments) }),
+        ...(parsed.data.paths !== undefined && { paths: parseSkillPaths(parsed.data.paths) }),
         compatibility: parsed.data.compatibility,
         locales: parsed.data.locales,
       },
@@ -132,7 +147,8 @@ function escapeCatalogXml(value: string): string {
   })[character]!);
 }
 
-export function buildCatalogXml(skills: LoadedSkill[]): string {
+export function buildCatalogXml(skills: readonly LoadedSkill[], conditionalNames: ReadonlySet<string> = new Set()): string {
+  skills = skills.filter(skill => !skill.manifest['disable-model-invocation'] && (!skill.manifest.paths?.length || conditionalNames.has(skill.manifest.name)));
   if (skills.length === 0) {
     return '<available_skills />\n';
   }
@@ -142,6 +158,7 @@ export function buildCatalogXml(skills: LoadedSkill[]): string {
     xml += `  <skill>\n`;
     xml += `    <name>${escapeCatalogXml(skill.manifest.name)}</name>\n`;
     xml += `    <description>${escapeCatalogXml(skill.manifest.description)}</description>\n`;
+    if (skill.manifest['argument-hint']) xml += `    <argument-hint>${escapeCatalogXml(skill.manifest['argument-hint'])}</argument-hint>\n`;
     if (skill.manifest['allowed-tools']) {
       xml += `    <allowed-tools>${escapeCatalogXml(skill.manifest['allowed-tools'].join(', '))}</allowed-tools>\n`;
     }
@@ -159,11 +176,57 @@ export function getSkillByName(skills: LoadedSkill[], name: string): LoadedSkill
   return skills.find(s => s.manifest.name === name) || null;
 }
 
+/** Reference loadPluginCommands.ts: recursive namespaced Markdown prompt
+ * commands, stopping at SKILL.md directories. Reuse versioned activation;
+ * embedded shell snippets are not executed during discovery. */
+export function loadPluginCommands(directory: string, pluginId: string): LoadedSkill[] {
+  const result: LoadedSkill[] = [];
+  const root = fs.realpathSync(directory);
+  const visit = (dir: string, parts: string[]) => {
+    if (parts.length > 16 || result.length >= 512) return;
+    const info = fs.lstatSync(dir);
+    if (!info.isDirectory() || info.isSymbolicLink() || fs.realpathSync(dir) !== dir) return;
+    const entries = fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name));
+    const skillFile = parts.length ? entries.find(entry=>entry.isFile() && /^skill\.md$/i.test(entry.name)) : undefined;
+    const load = (file: string, nameParts: string[]) => {
+      if (result.length >= 512 || nameParts.some(part=>!/^[a-zA-Z0-9_.-]{1,80}$/.test(part))) return;
+      const name = [pluginId,...nameParts].join(':');
+      const read = () => {
+        const info = fs.lstatSync(file);
+        if (!info.isFile() || info.isSymbolicLink() || info.size > 256*1024 || fs.realpathSync(file) !== file)
+          throw Error('Unsafe plugin command path');
+        const scope = path.relative(root,file);
+        if (path.isAbsolute(scope) || scope === '..' || scope.startsWith('..'+path.sep)) throw Error('Plugin command outside contribution');
+        return parseFrontmatter(fs.readFileSync(file,'utf8'),name);
+      };
+      try {
+        const {manifest} = read();
+        if (!manifest) return;
+        result.push({source:'plugin',manifest,sourcePath:file,get content() {
+          const current = read();
+          if (!current.manifest || JSON.stringify(current.manifest)!==JSON.stringify(manifest))
+            throw Error('Plugin command metadata changed; reload catalog');
+          return current.body;
+        }});
+      } catch { /* Unsafe or malformed contributions are not commands. */ }
+    };
+    if (skillFile) { load(path.join(dir,skillFile.name),parts); return; }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) visit(path.join(dir,entry.name),[...parts,entry.name]);
+      else if (entry.isFile() && /\.md$/i.test(entry.name))
+        load(path.join(dir,entry.name),[...parts,entry.name.replace(/\.md$/i,'')]);
+    }
+  };
+  visit(root,[]);
+  return result;
+}
+
 /** Native directories outrank shared directories; user outranks project within each tier.
  * Foreign product configuration is never discovered implicitly.
  * Ambiguous definitions within the winning tier are quarantined, not overridden.
  */
-export function discoverSkills(workspace: string, home = homedir()): LoadedSkill[] {
+export function discoverSkills(workspace: string, home = homedir(), additionalDirectories: readonly string[] = []): LoadedSkill[] {
   const entries: Array<{ descriptor: SkillDescriptor; skill: LoadedSkill; rank: number }> = [];
   for (const skill of discoverBundledSkills()) entries.push({ descriptor: { id: skill.sourcePath, name: skill.manifest.name, source: 'plugin' }, skill, rank: -1 });
   const addDirectory = (directory: string, source: SkillDescriptor['source'], rank: number) => {
@@ -173,7 +236,15 @@ export function discoverSkills(workspace: string, home = homedir()): LoadedSkill
     }
   };
   for (const directory of pluginContributions('skills', home)) addDirectory(directory, 'plugin', 0);
-  for (const [base, source, offset] of [[workspace, 'project', 0], [home, 'user', 1]] as const) {
+  for (const {id,directory} of pluginContributionEntries('commands',home)) {
+    for (const skill of loadPluginCommands(directory,id))
+      entries.push({descriptor:{id:skill.sourcePath,name:skill.manifest.name,source:'plugin'},skill,rank:0});
+  }
+  // Reference loadSkillsDir: explicitly added directories contribute project skills.
+  // Keep Ocean's native/shared precedence and quarantine ambiguous same-rank names.
+  const roots = [[workspace, 'project', 0], [home, 'user', 1],
+    ...additionalDirectories.map(directory => [directory, 'project', 0] as const)] as const;
+  for (const [base, source, offset] of roots) {
     addDirectory(path.join(fs.realpathSync(base), '.agents/skills'), source, 1 + offset);
     addDirectory(path.join(fs.realpathSync(base), '.ocean/skills'), source, 3 + offset);
   }

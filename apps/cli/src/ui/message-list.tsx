@@ -3,7 +3,10 @@ import { cliColors } from './design/tokens.js';
 import React, { useState, useEffect } from 'react';
 import { Box, Text } from 'ink';
 import type { ModelMessage } from 'ai';
-import { ToolCallDisplay } from './tool-call-display.js';
+import { visibleAssistantText } from '../llm/messages.js';
+import type { StreamMode } from '../llm/contentStream.js';
+import { referencePromptForHistory, referenceSummaries } from './contextReferences.js';
+import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './tool-call-display.js';
 import { Markdown, StreamingMarkdown } from './markdown/markdown.js';
 
 // Spinner animation frames for "thinking" state
@@ -28,7 +31,7 @@ function extractText(content: unknown): string {
     return content;
   }
   if (Array.isArray(content)) return content.map(extractText).join('');
-  if (content && typeof content === 'object' && typeof (content as { text?: unknown }).text === 'string') {
+  if (content && typeof content === 'object' && (content as { type?: unknown }).type === 'text' && typeof (content as { text?: unknown }).text === 'string') {
     return (content as { text: string }).text;
   }
   return '';
@@ -37,9 +40,13 @@ function extractText(content: unknown): string {
 interface MessageListProps {
   messages: ModelMessage[];
   streamingText: string;
+  pendingAssistant?: ModelMessage;
+  uncommittedReply?: string;
   isThinking: boolean;
-  toolCalls: Array<{ name: string; args: any }>;
-  toolResults: Array<{ name: string; result: any }>;
+  toolCalls: DisplayToolCall[];
+  toolResults: DisplayToolResult[];
+  expandToolResults?: boolean;
+  approvalCallId?: string;
   commandOutput: string | null;
   commandType: 'help' | 'model' | 'skills' | 'tools' | 'mcp' | 'tasks' | 'error' | null;
   error: string | null;
@@ -48,24 +55,18 @@ interface MessageListProps {
 export function MessageList({
   messages,
   streamingText,
+  pendingAssistant,
+  uncommittedReply,
   isThinking,
   toolCalls,
   toolResults,
+  expandToolResults = false,
+  approvalCallId,
   commandOutput,
   commandType,
   error,
 }: MessageListProps) {
-  const [spinnerFrame, setSpinnerFrame] = useState(0);
   const [cursorVisible, setCursorVisible] = useState(true);
-
-  // Spinner animation
-  useEffect(() => {
-    if (!isThinking) return;
-    const interval = setInterval(() => {
-      setSpinnerFrame(prev => (prev + 1) % SPINNERS.length);
-    }, 80);
-    return () => clearInterval(interval);
-  }, [isThinking]);
 
   // Cursor blink animation
   useEffect(() => {
@@ -76,8 +77,12 @@ export function MessageList({
     return () => clearInterval(interval);
   }, [streamingText, isThinking]);
 
+  const pendingText = visibleAssistantText(pendingAssistant);
+  const history = React.useMemo(() => projectToolHistory(messages), [messages]);
   const maxMessages = Math.min(messages.length, 20);
-  const displayMessages = messages.slice(-maxMessages);
+  const start = messages.length - maxMessages;
+  const displayMessages = messages.slice(start);
+  const grouped = React.useMemo(() => groupReadSearchHistory(messages, history, start), [messages, history, start]);
 
   return (
     <Box flexDirection="column" flexGrow={1}>
@@ -91,25 +96,30 @@ export function MessageList({
                   {cliSymbols.selection + ' '}
                 </Text>
                 <Text bold>
-                  {extractText(msg.content)}
+                  {referencePromptForHistory(msg.content)}
                 </Text>
               </Box>
+              {referenceSummaries(msg.content).map((summary, index) => <Box key={index} paddingLeft={2}><Text dimColor>{'└ ' + summary}</Text></Box>)}
             </Box>
           );
         }
 
         if (msg.role === 'assistant') {
+          const index = start + i;
+          if (!expandToolResults && grouped.hidden.has(index)) return null;
           const content = extractText(msg.content);
-          if (!content.trim()) return null;
+          const group = expandToolResults ? history.get(index) : grouped.groups.get(index);
+          if (!content.trim() && !group) return null;
 
           return (
             <Box key={i} flexDirection="column" marginBottom={1}>
-              <Box>
+              {!!content.trim() && <Box>
                 <Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
                 <Box flexDirection="column" flexShrink={1}>
                   <Markdown>{content}</Markdown>
                 </Box>
-              </Box>
+              </Box>}
+              {group && <ToolCallDisplay toolCalls={group.calls} toolResults={group.results} historical expanded={expandToolResults} />}
             </Box>
           );
         }
@@ -117,9 +127,17 @@ export function MessageList({
         return null;
       })}
 
+      {/* Completed provider message arrives before its durable receipt.
+          Retire the delta buffer in the same state transition. */}
+      {!!pendingText && <Box flexDirection="column" marginBottom={1}>
+        <Box><Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
+          <Box flexDirection="column" flexShrink={1}><Markdown>{pendingText}</Markdown></Box>
+        </Box>
+      </Box>}
+
       {/* Active tool calls */}
       {toolCalls.length > 0 && (
-        <ToolCallDisplay toolCalls={toolCalls} toolResults={toolResults} />
+        <ToolCallDisplay toolCalls={toolCalls} toolResults={toolResults} expanded={expandToolResults} approvalCallId={approvalCallId} />
       )}
 
       {/* Streaming text with typing cursor */}
@@ -132,15 +150,6 @@ export function MessageList({
               <Text bold color={cliColors.accent}>{cursorVisible ? CURSOR : ' '}</Text>
             </Box>
           </Box>
-        </Box>
-      )}
-
-      {/* Thinking indicator with spinner */}
-      {isThinking && !streamingText && toolCalls.length === 0 && (
-        <Box marginBottom={1}>
-          <Text bold color={cliColors.accent}>
-            {`${SPINNERS[spinnerFrame]} Thinking...`}
-          </Text>
         </Box>
       )}
 
@@ -163,6 +172,11 @@ export function MessageList({
         </Box>
       )}
 
+      {uncommittedReply && <Box flexDirection="column" marginBottom={1}>
+        <Text color={cliColors.warning}>Generated reply — not committed to the session</Text>
+        <Markdown>{uncommittedReply}</Markdown>
+      </Box>}
+
       {/* Error */}
       {error && (
         <Box flexDirection="column" marginBottom={1}>
@@ -173,3 +187,16 @@ export function MessageList({
   );
 }
 
+
+
+/** REPL-owned run status, independent of transcript and composer. */
+export function RunStatus({ active, mode }: { active: boolean; mode?: StreamMode }) {
+  const [frame, setFrame] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setFrame(value => (value + 1) % SPINNERS.length), 100);
+    return () => clearInterval(timer);
+  }, [active]);
+  const label = mode === 'thinking' ? 'Thinking...' : mode === 'responding' ? 'Responding...' : mode === 'tool-input' ? 'Preparing tool...' : 'Working...';
+  return active ? <Box marginBottom={1}><Text color={cliColors.accent}>{SPINNERS[frame]} {label}</Text><Text dimColor> · Esc to interrupt</Text></Box> : null;
+}

@@ -32,7 +32,7 @@ import { MCPCredentialsService } from '../src/mcp/mcp-credentials.service';
 import { mcpUserHome, readMCPUserEnv } from '../src/mcp/mcp-client.pool';
 import { GatewayHooks } from '../src/worker/gateway-hooks';
 import { PermissionService } from '../src/skill/permission.service';
-import { mkdtempSync, existsSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync, rmSync, mkdirSync, writeFileSync, statSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawn, ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
@@ -45,13 +45,23 @@ import request from 'supertest';
 import { Pool } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
-import { randomUUID, randomBytes } from 'node:crypto';
+import { randomUUID, randomBytes, createHash } from 'node:crypto';
+import { WorkspaceHostController } from '../src/workspace/workspace-host.controller';
+import { WorkspaceHostService } from '../src/workspace/workspace-host.service';
+import { WorkspaceController } from '../src/workspace/workspace.controller';
+import { WorkspaceService } from '../src/workspace/workspace.service';
 import { SsoAuthGuard } from '../src/auth/sso.guard';
 import { UserService } from '../src/auth/user.service';
 import { ApiKeyService } from '../src/auth/api-key.service';
+import { AuthController } from '../src/auth/auth.controller';
+import { AuthService } from '../src/auth/auth.service';
+import { OAuthController } from '../src/auth/oauth.controller';
+import { OAuthService } from '../src/auth/oauth.service';
+import * as bcrypt from 'bcrypt';
 import { RunController } from '../src/run/run.controller';
 import { RunService } from '../src/run/run.service';
 import { PrismaRuntimeEventStore } from '../src/run/runtime-event-store';
+import { createRegistrySkillTool, activeRegistrySkills } from '../src/run/registry-skill-activation';
 import { OutboxService } from '../src/run/outbox.service';
 import { SpaceService } from '../src/space/space.service';
 import { ArtifactStore } from '../src/artifact/artifact.store';
@@ -68,6 +78,46 @@ import { ModelRegistry } from '../src/runtime/model.registry';
 import { AiSdkModelGateway } from '../src/ai/ai-sdk-model-gateway';
 import { startProviderContract } from './fixtures/provider-contract';
 import { SimModelGateway } from '../src/ai/sim-model-gateway';
+
+// Independent disk oracle: read only the atomic manifest's committed JSONL
+// prefix and selected conversation chain, not the CLI's production reader.
+function readCommittedCliSession(file: string) {
+ const manifest = JSON.parse(readFileSync(file, 'utf8'));
+ const pointer = manifest.transcript;
+ expect(pointer).toMatchObject({ version: 1, bytes: expect.any(Number), messageCount: expect.any(Number) });
+ expect(manifest).not.toHaveProperty('messages');
+ expect(Number.isSafeInteger(pointer.bytes) && pointer.bytes >= 0 && pointer.bytes <= 64 * 1024 * 1024).toBe(true);
+ const data = pointer.bytes ? readFileSync(file + 'l').subarray(0, pointer.bytes) : Buffer.alloc(0);
+ expect(data.length).toBe(pointer.bytes);
+ if (data.length) expect(data.at(-1)).toBe(10);
+ const entries = new Map<string, { parentUuid: string | null; message: { role: string } }>();
+ const seen = new Set<string>();
+ for (const line of data.toString('utf8').split('\n').slice(0, -1)) {
+  const entry = JSON.parse(line);
+  expect(entry.sessionId).toBe(manifest.id);
+  expect(seen.has(entry.uuid)).toBe(false);
+  seen.add(entry.uuid);
+  if (entry.type === 'compact_boundary') continue;
+  expect(entry.type).toBe('message');
+  expect(entry.parentUuid === null || entries.has(entry.parentUuid)).toBe(true);
+  expect(createHash('sha256').update(JSON.stringify(entry.message)).digest('hex')).toBe(entry.digest);
+  entries.set(entry.uuid, entry);
+ }
+ const messages: { role: string }[] = [];
+ const visited = new Set<string>();
+ for (let cursor: string | null = pointer.headUuid; cursor !== null;) {
+  expect(visited.has(cursor)).toBe(false);
+  visited.add(cursor);
+  const entry = entries.get(cursor);
+  if (!entry) throw new Error('Missing committed CLI transcript entry');
+  messages.push(entry.message);
+  cursor = entry.parentUuid;
+ }
+ messages.reverse();
+ expect(messages.length).toBe(pointer.messageCount);
+ expect(createHash('sha256').update(JSON.stringify(messages)).digest('hex')).toBe(pointer.digest);
+ return { ...manifest, messages };
+}
 
 const integration = process.env.OCEAN_GATEWAY_E2E_PG_TEST === '1' ? describe : describe.skip;
 integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
@@ -159,7 +209,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const configuredModels: Record<string, string> = { LOCAL_MODEL: providerModelId, OPENAI_MODEL: 'catalog-fixture-model' };
   jest.spyOn(catalogConfig, 'get').mockImplementation(key => configuredModels[String(key)]);
   const modelRegistry = new ModelRegistry(catalogConfig);
-  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, ConversationShareController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController], providers: [
+  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, ConversationShareController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController, AuthController, OAuthController, WorkspaceHostController, WorkspaceController], providers: [
    { provide: ChatService, useValue: new ChatService(chatConfig, service) },
    { provide: SpaceService, useValue: spaces },
    { provide: SkillOrchestrator, useValue: {
@@ -169,6 +219,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    { provide: SkillLoader, useValue: {} },
    { provide: RpcGateway, useValue: { isUserOnline: () => false } },
    { provide: 'PRISMA_CLIENT', useValue: db },
+   WorkspaceHostService, WorkspaceService,
    { provide: SkillService, useValue: new SkillService(db, spaces, new AuditService(db)) },
    { provide: SkillImportService, useValue: new SkillImportService(db) },
    SsoAuthGuard,
@@ -182,6 +233,8 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    { provide: JwtService, useValue: jwt },
    { provide: UserService, useValue: new UserService(db) },
    { provide: ApiKeyService, useValue: new ApiKeyService(db) },
+   { provide: AuthService, useValue: new AuthService(db, jwt) },
+   { provide: OAuthService, useValue: new OAuthService(db) },
    { provide: APP_GUARD, useClass: SsoAuthGuard },
   ] }).compile();
   app = module.createNestApplication();
@@ -763,6 +816,84 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 15000);
 
+ it('binds Skill mutations to the owner and restores the historical manifest with the body', async () => {
+  const slug = `skill-version-${randomUUID()}`;
+  const foreign = randomUUID();
+  await db.user.create({ data: { id: foreign, workId: foreign } });
+  const service = new SkillService(db, new SpaceService(db), new AuditService(db));
+  const importer = new SkillImportService(db);
+  const fileContent = ['---', `name: ${slug}`, 'description: Original', 'allowed-tools: []', '---', 'Original body'].join('\n');
+  try {
+   const created = await importer.importSkill({ source: 'local', fileContent }, userId);
+   expect(created.userId).toBe(userId);
+   const original = await db.skillVersion.findFirstOrThrow({ where: { skillId: created.id } });
+   expect(original.snapshot).toMatchObject({ format: 1, manifest: { 'allowed-tools': [] } });
+   await expect(importer.importSkill({ source: 'local', fileContent }, foreign)).rejects.toThrow('another owner');
+   await expect(service.upgradeSkill(created.id, foreign, { content: 'Wrong owner' })).rejects.toThrow('permission');
+   await expect(service.rollbackSkill(created.id, original.id, foreign)).rejects.toThrow('permission');
+   await service.updateSkill(created.id, { content: 'New body', manifest: { 'allowed-tools': ['echo'] } }, userId);
+   const historical = await db.skillVersion.create({ data: { skillId: created.id, name: slug, content: 'Legacy body' } });
+   await expect(service.rollbackSkill(created.id, historical.id, userId)).rejects.toThrow('no complete policy snapshot');
+   await service.rollbackSkill(created.id, original.id, userId);
+   expect(await db.skill.findUniqueOrThrow({ where: { id: created.id } })).toMatchObject({
+    userId, content: 'Original body', manifest: { 'allowed-tools': [] },
+   });
+  } finally {
+   await db.skill.deleteMany({ where: { slug } });
+   await db.user.delete({ where: { id: foreign } });
+  }
+ }, 15000);
+ it('discovers and activates an owned registry Skill in the production Worker, persisting its restrictive scope', async () => {
+  const slug = `dynamic-skill-${randomUUID()}`;
+  const foreign = randomUUID();
+  const foreignSlug = `${slug}-foreign`;
+  const manualSlug = `${slug}-manual`;
+  await db.user.create({ data: { id: foreign, workId: foreign } });
+  const owned = await db.skill.create({ data: { slug, name: slug, description: 'Dynamic fixture', userId, isPublic: false,
+   content: 'DYNAMIC_GUIDANCE $target', manifest: { arguments: ['target'], 'allowed-tools': [] }, tags: [], triggerKws: [] } });
+  await db.skill.create({ data: { slug: foreignSlug, name: foreignSlug, description: 'FOREIGN_CATALOG_SECRET', userId: foreign, isPublic: false,
+   content: 'FOREIGN_BODY_SECRET', tags: [], triggerKws: [] } });
+  await db.skill.create({ data: { slug: manualSlug, name: manualSlug, description: 'MANUAL_CATALOG_SECRET', userId, isPublic: false,
+   content: 'MANUAL_BODY_SECRET', manifest: { 'disable-model-invocation': true }, tags: [], triggerKws: [] } });
+  registry.register(createRegistrySkillTool(db));
+  const restorePolicy = restrictFixtureSkillsToManagedPolicy([slug, foreignSlug, manualSlug]);
+  const before = providerContract.requests.length;
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' }).send({
+    space: { id: spaceId, type: 'work' }, input: 'OCEAN_DYNAMIC_SKILL: ' + slug,
+    metadata: { modelId: providerModelId, nonInteractive: true, toolNames: ['activate_skill', 'echo'] },
+   }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await waitFor(runId, 'succeeded');
+   const requests = providerContract.requests.slice(before);
+   expect(requests).toHaveLength(2);
+   expect(requests[0].tools?.map(tool => tool.function.name)).toContain('activate_skill');
+   expect(JSON.stringify(requests[0].messages)).toContain('Dynamic fixture');
+   expect(JSON.stringify(requests[0].messages)).not.toContain('DYNAMIC_GUIDANCE');
+   expect(JSON.stringify(requests)).not.toContain('FOREIGN_CATALOG_SECRET');
+   expect(JSON.stringify(requests)).not.toContain('MANUAL_CATALOG_SECRET');
+   expect(JSON.stringify(requests[1].messages)).toContain('DYNAMIC_GUIDANCE two files');
+   expect(requests[1].tools?.map(tool => tool.function.name) ?? []).toEqual([]);
+   const journal = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(journal).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'skill.activated', source: 'registry', skillId: owned.id, allowedTools: [] }),
+    expect.objectContaining({ type: 'tool.settled', outcome: 'succeeded', result: expect.objectContaining({ instructions: 'DYNAMIC_GUIDANCE two files' }) })]));
+   expect(replayRuntime(runId, journal).activeSkills).toContain(owned.id);
+   expect(await db.runApproval.count({ where: { runId } })).toBe(0);
+   // Restoring the durable binding must not consult a newer body or widen the
+   // original empty scope. Withdrawal still invalidates its visibility.
+   const policy = new PermissionService(policyHome);
+   const authorize = (name: string) => policy.evaluateToolDecision('activate_skill', undefined, { skill_name: name });
+   await db.skill.update({ where: { id: owned.id }, data: { content: 'NEW_UNBOUND_DYNAMIC_GUIDANCE', manifest: {} } });
+   expect(await activeRegistrySkills(db, runId, userId, authorize)).toMatchObject([{ id: owned.id, instructions: 'DYNAMIC_GUIDANCE two files', allowedTools: [] }]);
+   await db.skill.delete({ where: { id: owned.id } });
+   await expect(activeRegistrySkills(db, runId, userId, authorize)).rejects.toThrow('visibility changed');
+  } finally {
+   worker.stop(); restorePolicy();
+   await db.skill.deleteMany({ where: { slug: { in: [slug, foreignSlug, manualSlug] } } });
+   await db.user.delete({ where: { id: foreign } });
+  }
+ }, 20000);
  it('preserves a local YAML import tool policy when the selected Skill reaches Worker', async () => {
   const slug = `yaml-policy-${randomUUID()}`;
   const guidance = 'Imported YAML policy fixture guidance';
@@ -997,6 +1128,39 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(1);
   } finally { worker.stop(); registry.register(echo); }
  }, 15000);
+  (process.env.OCEAN_BROWSER_GATEWAY_TEST === '1' ? it : it.skip)('signs in through real Chromium Gateway OAuth and compiled CLI', async () => {
+   const password = randomBytes(24).toString('hex');
+   const email = userId + '@example.invalid';
+   await db.user.update({ where: { id: userId }, data: { email, password: await bcrypt.hash(password, 10) } });
+   const root = resolve(__dirname, '../../..');
+   const output = mkdtempSync(resolve(tmpdir(), 'ocean-browser-cli-'));
+   const gateway = await app.getUrl();
+   try {
+    const result = await promisify(execFile)('python3', ['apps/cli/scripts/interactive-product-acceptance.py', output, '--gateway-browser'], {
+     cwd: root, timeout: 100000, env: { ...process.env,
+      OCEAN_BROWSER_AUTH_GATEWAY: gateway, OCEAN_BROWSER_AUTH_EMAIL: email,
+      OCEAN_BROWSER_AUTH_PASSWORD: password, OCEAN_BROWSER_AUTH_WORK_ID: userId },
+    });
+    expect(result.stdout).toContain('PASS compiled CLI Chromium and real Gateway OAuth');
+    expect(await db.apiKey.count({ where: { userId } })).toBe(1);
+    const codes = await db.authCode.findMany({ where: { userId } });
+    expect(codes).toHaveLength(1);
+    expect(codes[0].consumed).toBe(true);
+    await request(app.getHttpServer()).post('/api/auth/oauth/token').send({ code: codes[0].code }).expect(401);
+    expect(await db.apiKey.count({ where: { userId } })).toBe(1);
+    const code = await new OAuthService(db).generateAuthCode(userId, userId);
+    const attempts = await Promise.all(Array.from({ length: 8 }, () =>
+     request(app.getHttpServer()).post('/api/auth/oauth/token').send({ code })));
+    expect(attempts.filter(r => r.status === 201)).toHaveLength(1);
+    expect(attempts.filter(r => r.status === 401)).toHaveLength(7);
+    expect(await db.apiKey.count({ where: { userId } })).toBe(2);
+   } finally {
+    await db.authCode.deleteMany({ where: { userId } });
+    await db.apiKey.deleteMany({ where: { userId } });
+    await db.loginSession.deleteMany({ where: { userId } });
+    rmSync(output, { recursive: true, force: true });
+   }
+  }, 120000);
  (process.env.OCEAN_BROWSER_GATEWAY_TEST === '1' ? it : it.skip)('recovers real persisted approvals through Web and Electron ChatSession', async () => {
   const echo = registry.get('echo')!;
   registry.register({ ...echo, requiresApproval: true });
@@ -3083,6 +3247,129 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  }, 30000);
 
  const cli = process.env.OCEAN_E2E_CLI_ENTRY;
+ (cli ? it : it.skip)('pairs the compiled Remote CLI and persists owner-scoped workspace enrollment', async () => {
+  const home = mkdtempSync(resolve(tmpdir(), 'ocean-cli-remote-'));
+  const workspace = resolve(home, 'workspace');
+  mkdirSync(workspace);
+  const canonical = realpathSync(workspace);
+  const foreign = randomUUID();
+  await db.user.create({ data: { id: foreign, workId: foreign } });
+  const foreignAuth = jwt.sign({ sub: foreign, workId: foreign }, { expiresIn: '5m' });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_API_KEY: auth(), OCEAN_GATEWAY_URL: await app.getUrl() };
+  const run = async (key: string, ...args: string[]) => (await promisify(execFile)(process.execPath,
+   [cli!, 'remote', ...args], { env: { ...env, OCEAN_API_KEY: key }, cwd: workspace, encoding: 'utf8', timeout: 20000 })).stdout.trim();
+  const credentialFile = resolve(home, '.ocean', 'remote-host.json');
+  const readHost = () => JSON.parse(readFileSync(credentialFile, 'utf8'));
+  const service = new WorkspaceHostService(db);
+  let hostId: string | undefined;
+  let workspaceId: string | undefined;
+  try {
+   hostId = await run(env.OCEAN_API_KEY, 'pair', '--name', 'CLI acceptance host');
+   const first = readHost();
+   expect(first).toMatchObject({ hostId, gateway: await app.getUrl(), roots: {} });
+   expect(statSync(credentialFile).mode & 0o777).toBe(0o600);
+   expect(await db.workspaceHost.findUniqueOrThrow({ where: { hostId } })).toMatchObject({
+    userId, credentialHash: createHash('sha256').update(first.credential).digest('hex'),
+   });
+   expect(await service.authenticate(hostId, first.credential)).toMatchObject({ userId, hostId });
+   workspaceId = await run(env.OCEAN_API_KEY, 'add-workspace', canonical, '--name', 'Read-only CLI fixture', '--read-only');
+   const enrolled = await db.workspace.findUniqueOrThrow({ where: { id: workspaceId } });
+   expect(enrolled).toMatchObject({ userId, hostId, name: 'Read-only CLI fixture', status: 'active',
+    roots: [expect.objectContaining({ path: canonical, access: 'read_only' })] });
+   expect(readHost().roots).toEqual({ [canonical]: 'read_only' });
+   expect(JSON.parse(await run(env.OCEAN_API_KEY, 'list-workspaces'))).toEqual(expect.arrayContaining([expect.objectContaining({ id: workspaceId })]));
+   expect(JSON.parse(await run(foreignAuth, 'list-workspaces'))).toEqual([]);
+   await expect(run(foreignAuth, 'pair', '--name', 'Foreign takeover')).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('HTTP 409') });
+   expect(readHost()).toMatchObject({ hostId, credential: first.credential });
+   expect(await run(env.OCEAN_API_KEY, 'pair', '--name', 'Rotated host')).toBe(hostId);
+   const rotated = readHost();
+   expect(rotated.credential).not.toBe(first.credential);
+   expect(rotated.roots).toEqual({ [canonical]: 'read_only' });
+   expect(await service.authenticate(hostId, first.credential)).toBeNull();
+   expect(await service.authenticate(hostId, rotated.credential)).toMatchObject({ userId, hostId });
+   await request(app.getHttpServer()).delete('/api/workspaces/' + workspaceId).auth(auth(), { type: 'bearer' }).expect(200);
+   expect(JSON.parse(await run(env.OCEAN_API_KEY, 'list-workspaces'))).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: workspaceId })]));
+   await request(app.getHttpServer()).delete('/api/workspace-hosts/' + hostId).auth(auth(), { type: 'bearer' }).expect(200);
+   expect(await service.authenticate(hostId, rotated.credential)).toBeNull();
+  } finally {
+   if (workspaceId) await db.workspace.deleteMany({ where: { id: workspaceId, userId } });
+   if (hostId) await db.workspaceHost.deleteMany({ where: { hostId, userId } });
+   await db.user.deleteMany({ where: { id: foreign } });
+   rmSync(home, { recursive: true, force: true });
+  }
+ }, 90000);
+
+ (cli ? it : it.skip)('executes public CLI background tasks and schedule commands through real PostgreSQL and Worker', async () => {
+  const workspace = mkdtempSync(resolve(tmpdir(), 'ocean-cli-tasks-'));
+  const env = { ...process.env, HOME: workspace, USERPROFILE: workspace, OCEAN_API_KEY: auth(),
+   OCEAN_GATEWAY_URL: await app.getUrl(), OCEAN_AGENT_CORE: '' };
+  const execute = async (...args: string[]) => (await promisify(execFile)(process.execPath,
+   [cli!, 'tasks', ...args], { env, cwd: workspace, timeout: 20000, encoding: 'utf8' })).stdout;
+  const command = async (...args: string[]) => JSON.parse(await execute(...args));
+  const key = randomUUID();
+  const prompt = 'OCEAN_BROWSER_STREAM background CLI acceptance ' + key;
+  let runId: string | undefined;
+  let scheduleId: string | undefined;
+  let cancelledScheduleId: string | undefined;
+  let scheduledRunId: string | undefined;
+  try {
+   const started = await command('start', prompt, '--space', spaceId, '--model', providerModelId, '--request-id', key);
+   runId = started.id;
+   expect(started).toMatchObject({ status: 'queued', priority: 'background', idempotencyKey: key });
+   expect((await db.agentRun.findUniqueOrThrow({ where: { id: runId! } })).metadata).toMatchObject({ modelId: providerModelId, nonInteractive: true });
+   expect((await command('start', prompt, '--space', spaceId, '--model', providerModelId, '--request-id', key)).id).toBe(runId);
+   expect(await db.agentRun.count({ where: { userId, idempotencyKey: key } })).toBe(1);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested', status: 'pending' } })).toBe(1);
+   expect(await command('list', '--space', spaceId)).toEqual(expect.arrayContaining([expect.objectContaining({ id: runId, priority: 'background' })]));
+   expect(await command('status', runId!)).toMatchObject({ id: runId, status: 'queued' });
+   expect(await command('cancel', runId!)).toMatchObject({ id: runId, status: 'cancelled' });
+   expect(await db.runStep.count({ where: { runId } })).toBe(0);
+   expect(await command('retry', runId!)).toMatchObject({ id: runId, status: 'queued' });
+   expect((await db.agentRun.findUniqueOrThrow({ where: { id: runId! } })).metadata).toMatchObject({ modelId: providerModelId });
+   worker.start();
+   try { await waitFor(runId!, 'succeeded'); } finally { worker.stop(); }
+   expect(await command('status', runId!)).toMatchObject({ status: 'succeeded' });
+   expect(await execute('output', runId!)).toContain('OCEAN_PROVIDER_OK');
+   expect(providerContract.requests.some(req => req.model === providerModelId && req.messages.some(message => message.role === 'user' && message.content?.includes(key)))).toBe(true);
+   const events = (await execute('output', runId!, '--events')).trim().split('\n').map(line => JSON.parse(line));
+   expect(events.some(event => event.type === 'run.output_delta')).toBe(true);
+   expect(events.map(event => event.sequence)).toEqual([...new Set(events.map(event => event.sequence))].sort((a,b) => a-b));
+   const cursor = events[0].sequence;
+   const suffix = (await execute('output', runId!, '--events', '--after', String(cursor))).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+   expect(suffix).toEqual(events.filter(event => event.sequence > cursor));
+   const replay = (await execute('output', runId!, '--events', '--follow', '--after', String(cursor))).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+   expect(replay).toEqual(suffix);
+   await expect(execute('output', runId!, '--after', '-1')).rejects.toMatchObject({ code: 1 });
+   await expect(execute('status', randomUUID())).rejects.toMatchObject({ code: 1 });
+   const schedule = await command('schedule', 'create', '* * * * *', 'CLI one-time schedule ' + key, '--space', spaceId, '--once');
+   scheduleId = schedule.id;
+   expect(schedule).toMatchObject({ active: true, recurring: false, spaceId });
+   expect(await command('schedule', 'list')).toEqual(expect.arrayContaining([expect.objectContaining({ id: scheduleId, active: true })]));
+   const cancelled = await command('schedule', 'create', '* * * * *', 'CLI cancelled schedule ' + key, '--space', spaceId);
+   cancelledScheduleId = cancelled.id;
+   expect(await command('schedule', 'cancel', cancelledScheduleId!)).toMatchObject({ id: cancelledScheduleId, active: false });
+   expect(await db.runSchedule.findUniqueOrThrow({ where: { id: cancelledScheduleId } })).toMatchObject({ active: false, nextRunAt: null });
+   const due = new Date(schedule.nextRunAt);
+   await Promise.all([schedules.dispatchDue(due), schedules.dispatchDue(due)]);
+   const persisted = await db.runSchedule.findUniqueOrThrow({ where: { id: scheduleId } });
+   scheduledRunId = persisted.lastRunId ?? undefined;
+   expect(typeof scheduledRunId).toBe('string');
+   expect(persisted).toMatchObject({ active: false, nextRunAt: null });
+   expect(await db.agentRun.count({ where: { userId, metadata: { path: ['scheduleId'], equals: scheduleId! } } })).toBe(1);
+   expect(await db.agentRun.count({ where: { userId, metadata: { path: ['scheduleId'], equals: cancelledScheduleId! } } })).toBe(0);
+   expect(await command('status', scheduledRunId!)).toMatchObject({ priority: 'background', status: 'queued' });
+   await command('cancel', scheduledRunId!);
+  } finally {
+   worker.stop();
+   for (const id of [scheduleId, cancelledScheduleId]) if (id) await db.runSchedule.updateMany({ where: { id }, data: { active: false, nextRunAt: null } });
+   for (const id of [runId, scheduledRunId]) if (id) {
+    const row = await db.agentRun.findUnique({ where: { id } });
+    if (row && ['queued','running','waiting_approval','waiting_input'].includes(row.status)) await runService.cancel(id, userId);
+   }
+   rmSync(workspace, { recursive: true, force: true });
+  }
+ }, 120000);
+
  (cli ? it : it.skip)('stops fresh CLI and Gateway Runs at the explicit model-turn boundary', async () => {
   const workspace = mkdtempSync(resolve(tmpdir(), 'ocean-turn-limit-'));
   const echo = registry.get('echo')!;
@@ -3110,7 +3397,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(calls('CLI budget terminal fixture')).toHaveLength(1);
    const cappedCli = await query('OCEAN_BUDGET_ROUNDS: CLI fresh tool', true);
    expect(cappedCli).toMatchObject({ status: 'failed', error: 'Agent execution exceeded maximum steps' });
-   const saved = JSON.parse(readFileSync(resolve(workspace, '.ocean', 'sessions', cappedCli.sessionId + '.json'), 'utf8'));
+   const saved = readCommittedCliSession(resolve(workspace, '.ocean', 'sessions', cappedCli.sessionId + '.json'));
    expect(saved.messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant', 'tool']);
    expect(JSON.stringify(saved.messages.at(-1))).toContain('CLI turn-budget receipt');
    expect(calls('OCEAN_BUDGET_ROUNDS: CLI fresh tool')).toHaveLength(1);
@@ -3179,7 +3466,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(JSON.parse(outcome.stdout)).toMatchObject({
     status: 'failed', sessionId, error: 'Agent execution exceeded maximum steps',
    });
-   const saved = JSON.parse(readFileSync(sessionFile, 'utf8'));
+   const saved = readCommittedCliSession(sessionFile);
    expect(saved.coreTurn.runId).toBe(runId);
    expect(saved.messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant', 'tool', 'assistant', 'tool']);
    const requests = calls(localPrompt);
@@ -3241,7 +3528,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    resume.child.stdin?.end();
    const resumed = await resume;
    expect(JSON.parse(resumed.stdout.trim())).toMatchObject({ status: 'succeeded', text: 'OCEAN_PROVIDER_OK', sessionId: session.sessionId });
-   const saved = JSON.parse(readFileSync(sessionFile, 'utf8'));
+   const saved = readCommittedCliSession(sessionFile);
    expect(saved.coreTurn.runId).toBe(runId);
    expect(saved.messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant']);
 

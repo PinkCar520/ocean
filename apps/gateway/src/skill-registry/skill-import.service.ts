@@ -1,10 +1,13 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
-import { execSync } from 'child_process';
-import { parseSkillPolicyToolList } from '../skill/policy-tool-list';
+import { execFileSync } from 'child_process';
+import { tmpdir } from 'node:os';
+import { skillInvocationFields } from '../skill/skill.loader';
+import { skillVersionSnapshot } from './skill-version';
+import { parseSkillAllowedToolRules, parseSkillPolicyToolList } from '../skill/policy-tool-list';
 
 export interface ImportSkillDto {
   source: 'openclaw-hub' | 'claude-code' | 'git' | 'local';
@@ -20,6 +23,8 @@ interface ParsedSkill {
   description: string;
   allowedTools?: string[];
   requiresApproval?: string[];
+  disableModelInvocation?: boolean;
+  userInvocable?: boolean;
   compatibility?: string;
   icon?: string;
   tags?: string[];
@@ -46,16 +51,17 @@ export class SkillImportService {
   /**
    * Main import dispatcher
    */
-  async importSkill(dto: ImportSkillDto): Promise<any> {
+  async importSkill(dto: ImportSkillDto, userId: string): Promise<any> {
+    if (!userId) throw new UnauthorizedException('Skill import requires an authenticated owner.');
     switch (dto.source) {
       case 'openclaw-hub':
-        return this.importFromOpenClawHub(dto);
+        return this.importFromOpenClawHub(dto, userId);
       case 'claude-code':
-        return this.importFromClaudeCode(dto);
+        return this.importFromClaudeCode(dto, userId);
       case 'git':
-        return this.importFromGit(dto);
+        return this.importFromGit(dto, userId);
       case 'local':
-        return this.importFromLocal(dto);
+        return this.importFromLocal(dto, userId);
       default:
         throw new Error(`Unknown import source: ${dto.source}`);
     }
@@ -66,14 +72,14 @@ export class SkillImportService {
    * Uses the official ClawHub API: GET /api/v1/skills/{slug}/file?path=SKILL.md
    * Falls back to local agents/skills directory if network fails.
    */
-  private async importFromOpenClawHub(dto: ImportSkillDto) {
+  private async importFromOpenClawHub(dto: ImportSkillDto, userId: string) {
     const skillId = dto.skillId;
-    if (!skillId) {
-      throw new Error('skillId is required for OpenClaw Hub import');
+    if (typeof skillId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(skillId)) {
+      throw new Error('Invalid ClawHub Skill identifier');
     }
 
     const version = dto.version || 'latest';
-    const clawhubUrl = `https://clawhub.ai/api/v1/skills/${skillId}/file?path=SKILL.md&version=${version}`;
+    const clawhubUrl = `https://clawhub.ai/api/v1/skills/${skillId}/file?path=SKILL.md&version=${encodeURIComponent(version)}`;
 
     let content: string;
 
@@ -82,7 +88,7 @@ export class SkillImportService {
       this.logger.log(
         `Fetching skill "${skillId}" from ClawHub: ${clawhubUrl}`,
       );
-      const response = await fetch(clawhubUrl);
+      const response = await fetch(clawhubUrl, { signal: AbortSignal.timeout(15_000) });
 
       if (!response.ok) {
         if (response.status === 404) {
@@ -113,52 +119,45 @@ export class SkillImportService {
         );
       }
 
-      content = fs.readFileSync(localPath, 'utf-8');
+      content = this.readSkillFile(localPath);
       this.logger.log(`Loaded "${skillId}" from local fallback`);
     }
 
     const parsed = this.parseSkillMd(content, 'openclaw-hub');
-    return this.saveSkill(parsed);
+    return this.saveSkill(parsed, userId);
   }
 
   /**
    * Import from Claude Code skill directory
    * Expects a local path containing SKILL.md
    */
-  private async importFromClaudeCode(dto: ImportSkillDto) {
-    if (!dto.skillPath) {
-      throw new Error('skillPath is required for Claude Code import');
-    }
-
-    const skillMdPath = dto.skillPath.endsWith('/SKILL.md')
-      ? dto.skillPath
-      : path.join(dto.skillPath, 'SKILL.md');
-
-    if (!fs.existsSync(skillMdPath)) {
-      throw new Error(`SKILL.md not found at ${skillMdPath}`);
-    }
-
-    const content = fs.readFileSync(skillMdPath, 'utf-8');
-    const parsed = this.parseSkillMd(content, 'claude-code');
-
-    return this.saveSkill(parsed);
+  private async importFromClaudeCode(dto: ImportSkillDto, userId: string) {
+    // A remote caller's filesystem path is not a Gateway filesystem grant.
+    // The CLI/local client reads its own SKILL.md and sends the contents.
+    if (!dto.fileContent) throw new Error('Claude Code import requires SKILL.md fileContent; server paths are not accepted.');
+    return this.saveSkill(this.parseSkillMd(dto.fileContent, 'claude-code'), userId);
   }
 
   /**
    * Import from Git repository
    * Clones the repo, extracts SKILL.md, then cleans up
    */
-  private async importFromGit(dto: ImportSkillDto) {
+  private async importFromGit(dto: ImportSkillDto, userId: string) {
     if (!dto.url) {
       throw new Error('url is required for Git import');
     }
 
-    const tempDir = path.join(process.cwd(), `.tmp/skill-import-${Date.now()}`);
+    let remote: URL;
+    try { remote = new URL(dto.url); }
+    catch { throw new Error('Git Skill import requires an HTTPS repository URL'); }
+    if (remote.protocol !== 'https:' || !remote.hostname || remote.username || remote.password || remote.hash)
+      throw new Error('Git Skill import requires an HTTPS repository URL without credentials');
+    const tempDir = fs.mkdtempSync(path.join(tmpdir(), 'ocean-skill-import-'));
 
     try {
       // Clone repository
-      this.logger.log(`Cloning ${dto.url} to ${tempDir}`);
-      execSync(`git clone --depth 1 ${dto.url} ${tempDir}`, { stdio: 'pipe' });
+      this.logger.log('Cloning HTTPS Skill repository');
+      execFileSync('git', ['-c', 'protocol.file.allow=never', '-c', 'protocol.ext.allow=never', 'clone', '--depth', '1', '--', remote.href, tempDir], { stdio: 'pipe', timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
 
       // Find SKILL.md in the cloned repo
       const skillMdPath = this.findSkillMd(tempDir);
@@ -166,12 +165,12 @@ export class SkillImportService {
         throw new Error('No SKILL.md found in repository');
       }
 
-      const content = fs.readFileSync(skillMdPath, 'utf-8');
+      const content = this.readSkillFile(skillMdPath);
       const parsed = this.parseSkillMd(content, 'git');
       parsed.tags = parsed.tags || [];
       parsed.tags.push('git-import');
 
-      return this.saveSkill(parsed);
+      return this.saveSkill(parsed, userId);
     } finally {
       // Cleanup
       if (fs.existsSync(tempDir)) {
@@ -183,75 +182,61 @@ export class SkillImportService {
   /**
    * Import from local file content (direct upload)
    */
-  private async importFromLocal(dto: ImportSkillDto) {
+  private async importFromLocal(dto: ImportSkillDto, userId: string) {
     if (!dto.fileContent) {
       throw new Error('fileContent is required for local import');
     }
 
     const parsed = this.parseSkillMd(dto.fileContent, 'local');
-    return this.saveSkill(parsed);
+    return this.saveSkill(parsed, userId);
   }
 
   /**
    * Import from uploaded .skill file (.zip containing SKILL.md)
    */
-  async importFromFile(file: any) {
+  async importFromFile(file: any, userId: string) {
+    if (!userId) throw new UnauthorizedException('Skill import requires an authenticated owner.');
     if (!file) {
       throw new Error('No file provided');
     }
 
-    const tempDir = path.join(
-      process.cwd(),
-      'temp_skills',
-      `import_${Date.now()}_${Math.random().toString(36).substring(7)}`,
-    );
-    const zipPath = `${tempDir}.zip`;
-
+    if (!Buffer.isBuffer(file.buffer) || file.buffer.length > 8 * 1024 * 1024)
+      throw new Error('Invalid or oversized Skill archive');
+    const tempDir = fs.mkdtempSync(path.join(tmpdir(), 'ocean-skill-upload-'));
+    const zipPath = path.join(tempDir, 'upload.zip');
     try {
-      // 1. Save buffer to temp zip file
-      fs.mkdirSync(path.dirname(zipPath), { recursive: true });
-      fs.writeFileSync(zipPath, file.buffer);
-
-      // 2. Extract zip
-      fs.mkdirSync(tempDir, { recursive: true });
-      execSync(`unzip -o "${zipPath}" -d "${tempDir}"`);
-
-      // 3. Find SKILL.md
-      const skillMdPath = this.findSkillMd(tempDir);
-      if (!skillMdPath) {
-        throw new Error('No SKILL.md found in the uploaded .skill package');
-      }
-
-      // 4. Parse content
-      const content = fs.readFileSync(skillMdPath, 'utf-8');
+      fs.writeFileSync(zipPath, file.buffer, { mode: 0o600, flag: 'wx' });
+      const entries = execFileSync('unzip', ['-Z1', zipPath], {
+        encoding: 'utf8', maxBuffer: 512 * 1024, timeout: 10_000,
+      }).split(/\r?\n/).filter(Boolean);
+      // Only read a single exact SKILL.md entry; never extract arbitrary
+      // files or follow archive paths on the host filesystem.
+      const skills = entries.filter(name => /^(?:[a-zA-Z0-9_.-]+\/)*SKILL\.md$/.test(name) &&
+        name.split('/').every(segment => segment !== '.' && segment !== '..'));
+      if (skills.length !== 1) throw new Error('Archive must contain exactly one safe SKILL.md entry');
+      const content = execFileSync('unzip', ['-p', zipPath, skills[0]], {
+        encoding: 'utf8', maxBuffer: 256 * 1024, timeout: 10_000,
+      });
       const parsed = this.parseSkillMd(content, 'local');
-      parsed.tags = parsed.tags || [];
-      parsed.tags.push('upload-import');
-
-      // 5. Save to local registry so SkillLoader can discover it
-      const targetDir = path.join(process.cwd(), 'agents/skills', parsed.name);
-      if (!fs.existsSync(targetDir)) {
-        fs.mkdirSync(targetDir, { recursive: true });
-      }
-      fs.writeFileSync(path.join(targetDir, 'SKILL.md'), content);
-
-      // 6. Save to DB
-      return this.saveSkill(parsed);
+      parsed.tags = [...(parsed.tags ?? []), 'upload-import'];
+      return await this.saveSkill(parsed, userId);
     } finally {
-      // Cleanup
-      if (fs.existsSync(zipPath)) {
-        fs.unlinkSync(zipPath);
-      }
-      if (fs.existsSync(tempDir)) {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-      }
+      fs.rmSync(tempDir, { recursive: true, force: true });
     }
   }
 
   /**
    * Parse SKILL.md content (YAML frontmatter + body)
    */
+  private readSkillFile(file: string): string {
+    const info = fs.lstatSync(file);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 256 * 1024) throw new Error('Invalid or oversized Skill file');
+    return fs.readFileSync(file, 'utf8');
+  }
+
   private parseSkillMd(content: string, source: string): ParsedSkill {
+    if (typeof content !== 'string' || Buffer.byteLength(content, 'utf8') > 256 * 1024) throw new Error('Invalid or oversized Skill file');
+    content = content.replace(/\r\n/g, '\n');
     // Extract YAML frontmatter
     const frontmatterMatch = content.match(/^---\n([\s\S]*?)\n---/);
     if (!frontmatterMatch) {
@@ -259,10 +244,10 @@ export class SkillImportService {
     }
 
     const yaml = require('js-yaml');
-    const fm = yaml.load(frontmatterMatch[1]) as Record<string, any>;
+    const fm = yaml.load(frontmatterMatch[1], { schema: yaml.JSON_SCHEMA }) as Record<string, any>;
     const body = content.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
 
-    if (!fm.name || !fm.description) {
+    if (!fm || typeof fm.name !== 'string' || !fm.name.trim() || typeof fm.description !== 'string' || !fm.description.trim()) {
       throw new Error(
         'Invalid SKILL.md: missing name or description in frontmatter',
       );
@@ -271,8 +256,9 @@ export class SkillImportService {
     return {
       name: String(fm.name),
       description: String(fm.description),
-      allowedTools: parseSkillPolicyToolList(fm['allowed-tools'], 'frontmatter'),
+      allowedTools: parseSkillAllowedToolRules(fm['allowed-tools']),
       requiresApproval: parseSkillPolicyToolList(fm['requires-approval'], 'frontmatter'),
+      ...skillInvocationFields(fm),
       compatibility: fm.compatibility ? String(fm.compatibility) : undefined,
       icon: this.inferIcon(fm.name),
       tags: this.inferTags(fm),
@@ -285,21 +271,27 @@ export class SkillImportService {
   /**
    * Save parsed skill to database
    */
-  private async saveSkill(parsed: ParsedSkill) {
+  private async saveSkill(parsed: ParsedSkill, userId: string) {
     // Check for duplicate by slug
     const slug = this.toSlug(parsed.name);
+    if (!slug) throw new Error('Skill name requires a valid registry slug');
     const existing = await this.prisma.skill.findUnique({ where: { slug } });
 
     const manifestData = {
       ...(parsed.allowedTools !== undefined && { 'allowed-tools': parsed.allowedTools }),
       ...(parsed.requiresApproval !== undefined && { 'requires-approval': parsed.requiresApproval }),
       ...(parsed.compatibility !== undefined && { compatibility: parsed.compatibility }),
+      ...(parsed.disableModelInvocation !== undefined && { 'disable-model-invocation': parsed.disableModelInvocation }),
+      ...(parsed.userInvocable !== undefined && { 'user-invocable': parsed.userInvocable }),
     };
 
+    const snapshot = skillVersionSnapshot({ ...parsed, manifest: manifestData });
+    const versionRecord = { name: parsed.name, content: parsed.content, snapshot, userId };
     if (existing) {
-      // Update existing
+      if (existing.userId !== userId) throw new ForbiddenException('Skill slug is already registered by another owner.');
+      // Update only an entry belonging to the authenticated caller.
       return this.prisma.skill.update({
-        where: { id: existing.id },
+        where: { id: existing.id, userId },
         data: {
           description: parsed.description,
           content: parsed.content,
@@ -309,6 +301,7 @@ export class SkillImportService {
           tags: parsed.tags,
           category: parsed.category,
           source: parsed.source,
+          versions: { create: { ...versionRecord, version: existing.version } },
           updatedAt: new Date(),
         },
       });
@@ -318,6 +311,7 @@ export class SkillImportService {
     return this.prisma.skill.create({
       data: {
         slug,
+        userId,
         name: parsed.name,
         description: parsed.description,
         content: parsed.content,
@@ -328,6 +322,7 @@ export class SkillImportService {
         category: parsed.category,
         isPublic: true,
         isFeatured: false,
+        versions: { create: versionRecord },
       },
     });
   }

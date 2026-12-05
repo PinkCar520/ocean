@@ -1,6 +1,7 @@
 import { cliSymbols, selectionMarker, terminalRule } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect } from 'react';
+import type { OceanInputHandler } from '../hooks/useOceanInput.js';
 import { Box, Text, useInput, useStdout } from 'ink';
 import type { LoadedSkill } from '../types.js';
 import { catalogTokens, skillKey } from '../skills/availability.js';
@@ -15,9 +16,10 @@ export function listSkills(skills: LoadedSkill[], query: string, sort: SkillSort
       sort === 'status' ? Number(enabled(b)) - Number(enabled(a)) : 0) ||
     a.manifest.name.localeCompare(b.manifest.name));
 }
-export function SkillsPanel({ skills, enabled, onToggle, onClose }: {
+export function SkillsPanel({ skills, enabled, onToggle, onClose, inputRouter }: {
   skills: LoadedSkill[]; enabled: (skill: LoadedSkill) => boolean;
   onToggle: (skill: LoadedSkill) => void; onClose: () => void;
+  inputRouter?: React.MutableRefObject<OceanInputHandler | null>;
 }) {
   const { stdout } = useStdout();
   const [size, setSize] = useState({ cols: stdout.columns || 80, rows: stdout.rows || 24 });
@@ -35,7 +37,7 @@ export function SkillsPanel({ skills, enabled, onToggle, onClose }: {
   const active = list[index];
   const visible = Math.max(1, size.rows - 10);
   const start = Math.max(0, Math.min(index - visible + 1, list.length - visible));
-  useInput((input, key) => {
+  const handleInput: OceanInputHandler = (input, key) => {
     if (key.escape) { if (searching || query) { setQuery(''); setSearching(false); } else onClose(); return; }
     if (key.upArrow || key.downArrow) {
       if (list.length) setSelected(skillKey(list[(index + (key.upArrow ? -1 : 1) + list.length) % list.length]));
@@ -50,7 +52,13 @@ export function SkillsPanel({ skills, enabled, onToggle, onClose }: {
     if (input === '/') { setSearching(true); return; }
     else if (input === 't') setSort(s => sorts[(sorts.indexOf(s)+1)%sorts.length]);
     else if ((key.return || input === ' ') && active) { setSelected(skillKey(active)); onToggle(active); }
-  });
+  };
+  useLayoutEffect(() => {
+    if (!inputRouter) return;
+    inputRouter.current = handleInput;
+    return () => { if (inputRouter.current === handleInput) inputRouter.current = null; };
+  }, [inputRouter, handleInput]);
+  useInput(handleInput, { isActive: !inputRouter });
   const wide = size.cols >= 42;
   const nameWidth = Math.max(4, Math.min(24, Math.max(12, ...skills.map(s => s.manifest.name.length + 2)), size.cols - (wide ? 25 : 8)));
   return <Box flexDirection="column">

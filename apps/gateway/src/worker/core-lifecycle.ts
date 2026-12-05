@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { AgentExecutionEngine, replayRuntime, type RuntimeSnapshot } from '@ocean/core';
+import { AgentExecutionEngine, AgentRuntime, replayRuntime, type RuntimeSnapshot, type SkillBinding } from '@ocean/core';
 import { PrismaRuntimeEventStore } from '../run/runtime-event-store';
 
 /**
@@ -68,6 +68,12 @@ export class GatewayCoreLifecycle {
     completed: boolean,
   ): Promise<RuntimeSnapshot> {
     return this.engine(tx).settleDurableTool(runId, invocationId, outcome, result, completed);
+  }
+
+  /** Commit registry activation in the same ownership-fenced transaction as its receipt. */
+  async activateRegistrySkill(tx: Prisma.TransactionClient, runId: string, skill: SkillBinding) {
+    const runtime = new AgentRuntime(new PrismaRuntimeEventStore(tx), { execute: async () => { throw new Error('Activation cannot execute tools'); } });
+    return runtime.activateSkill(runId, skill.id, 'registry', skill.allowedTools, skill.revision, skill.requiresApproval);
   }
 
   async finishModel(

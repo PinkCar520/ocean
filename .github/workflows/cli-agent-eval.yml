@@ -1,0 +1,79 @@
+name: Ocean CLI Agent Evaluation
+on:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ocean-real-eval-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  real-model:
+    # Reusable calls can inherit skipped ancestors from the caller's DAG.
+    # The caller requires the successful aggregate; retain the identity gate.
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-harness-b06')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: ocean-cli-eval
+      deployment: false
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - name: Check for previous automatic evaluation of this exact revision
+        id: prior
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REVISION: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT" != pull_request ]]; then exit 0; fi
+          for status in failure success; do
+            count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="agent-eval-$REVISION-$status" --jq '.total_count')
+            if [[ "$count" -gt 0 ]]; then
+              if [[ "$status" == failure ]]; then
+                echo "Previous evaluation failed; repair or explicitly rerun manually."
+                exit 1
+              fi
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+      - uses: actions/checkout@v6
+        if: steps.prior.outputs.skip != 'true'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+        if: steps.prior.outputs.skip != 'true'
+        with:
+          run_install: false
+      - uses: actions/setup-node@v6
+        if: steps.prior.outputs.skip != 'true'
+        with:
+          node-version: '24'
+          cache: pnpm
+      - if: steps.prior.outputs.skip != 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.prior.outputs.skip != 'true'
+        run: pnpm --filter '@ocean/cli...' build
+      - if: steps.prior.outputs.skip != 'true'
+        run: docker pull node:24-bookworm-slim
+      - name: Evaluate real model with bounded calls and independent oracle
+        id: eval
+        if: steps.prior.outputs.skip != 'true'
+        env:
+          OCEAN_EVAL_API_KEY: ${{ secrets.OCEAN_EVAL_API_KEY }}
+          OCEAN_EVAL_MODEL: ${{ vars.OCEAN_EVAL_MODEL }}
+          OCEAN_EVAL_BASE_URL: ${{ vars.OCEAN_EVAL_BASE_URL || 'https://api.openai.com/v1/' }}
+        run: node apps/cli/scripts/agentEval.mjs "$RUNNER_TEMP/agent-eval.json"
+      - uses: actions/upload-artifact@v6
+        if: ${{ always() && (steps.eval.outcome == 'success' || steps.eval.outcome == 'failure') }}
+        with:
+          name: agent-eval-${{ github.sha }}-${{ steps.eval.outcome }}
+          path: ${{ runner.temp }}/agent-eval.json
+          if-no-files-found: error

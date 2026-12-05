@@ -2,15 +2,11 @@ import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { countTextTokens, skillScopesAllowTool, skillRevisionDigest, skillActivationAuthorizesCommand, skillPermissionContextDigest, skillApprovalPolicyVersion, canonicalPermissionInput, type SkillBinding, type PermissionDecision } from '@ocean/core';
-import { parseSkillPolicyToolList, parseSkillAllowedToolRules } from '../skill/policy-tool-list';
+import { parseSkillPolicyToolList, parseSkillAllowedToolRules, readSkillManifestPolicy } from '../skill/policy-tool-list';
+import { parseBooleanFrontmatter } from '@ocean/core';
 
 const MAX_SKILLS = 8;
 const MAX_GUIDANCE_TOKENS = 2048;
-
-function toolList(value: Prisma.JsonValue, field: string): string[] | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.hasOwn(value, field)) return;
-  return field === 'allowed-tools' ? parseSkillAllowedToolRules(value[field]) : parseSkillPolicyToolList(value[field]);
-}
 
 /** Resolve explicit, registry-backed selections once with the Run owner.
  * Only the server may set protected guidance and additional approval rules. */
@@ -71,9 +67,13 @@ export async function selectedRunSkillMetadata(
   const guidance: Array<{ skill: string; content: string }> = [];
   const bindings: RegistrySkillBinding[] = [];
   for (const skill of selected) {
-    const tools = toolList(skill.manifest, 'allowed-tools');
+    const manifest = skill.manifest;
+    if (manifest && typeof manifest === 'object' && !Array.isArray(manifest) &&
+        Object.hasOwn(manifest, 'user-invocable') && !parseBooleanFrontmatter(manifest['user-invocable']))
+      throw new BadRequestException('A selected skill is not user-invocable.');
+    const tools = readSkillManifestPolicy(skill.manifest, 'allowed-tools');
     // Legacy restrictions are applied below only when there is no command or preflight authorization.
-    const requirements = toolList(skill.manifest, 'requires-approval');
+    const requirements = readSkillManifestPolicy(skill.manifest, 'requires-approval');
     for (const name of requirements ?? []) approval.add(name);
     const content = skill.content;
     if (!content?.trim()) throw new BadRequestException('A selected skill is unavailable.');
@@ -115,7 +115,7 @@ interface RegistrySkillBinding extends SkillBinding {
   source: 'registry';
   slug: string;
 }
-function registryRevision(id: string, slug: string, content: string, allowed?: readonly string[], approval?: readonly string[]): string {
+export function registryRevision(id: string, slug: string, content: string, allowed?: readonly string[], approval?: readonly string[]): string {
   return skillRevisionDigest(['ocean-registry-skill-v1', id, slug, content, allowed ?? null, approval ?? null]);
 }
 

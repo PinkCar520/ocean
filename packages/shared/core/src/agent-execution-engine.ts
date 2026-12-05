@@ -2,11 +2,23 @@ import { AgentRuntime } from './agent-runtime.js';
 import { skillScopesAllowTool, skillRequiresToolApproval, skillPermissionContextDigest, skillCommandRulesMatch } from './skills-runtime.js';
 import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor, type SkillActivationApproval } from './tool-runtime.js';
 import { countInlineModelTurns, hasModelTurnBudget, type RuntimeEventStore, type RuntimeHost, type RuntimeSnapshot, type ToolInvocation } from './runtime-contract.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
+/** Opaque provider content kept separately from executable tool decisions.
+ * Preserve Anthropic signed/redacted blocks verbatim, including block order. */
+type AnthropicContinuationBlock =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; text: string; signature: string }
+  | { type: 'redacted_thinking'; data: string };
+type ProviderContinuation = {
+  /** SDK response identity is diagnostic, never an execution authority. */
+  providerMessageId?: string;
+  deepseekReasoning?: string;
+  anthropicContent?: readonly AnthropicContinuationBlock[];
+};
 export type AgentModelDecision =
-  | { kind: 'complete'; text: string }
-  | { kind: 'tools'; calls: readonly { id: string; name: string; input: unknown }[]; text?: string };
+  | ({ kind: 'complete'; text: string } & ProviderContinuation)
+  | ({ kind: 'tools'; calls: readonly { id: string; name: string; input: unknown }[]; text?: string } & ProviderContinuation);
 /** A model-facing restriction derived from durable Runtime state, never authorization. */
 export interface AgentModelRequestPolicy {
   skillToolScopes: readonly (readonly string[] | null)[];
@@ -44,11 +56,14 @@ export interface AgentExecutionPorts<Message> {
   authorization: ToolAuthorization;
   resolveTool(name: string): ToolDescriptor | undefined;
   /** Observational callbacks never authorize or execute tools. */
-  onToolCall?(name: string, input: unknown): void;
-  onToolResult?(name: string, result: unknown): void;
+  onToolCall?(name: string, input: unknown, toolCallId: string): void;
+  onToolResult?(name: string, result: unknown, toolCallId: string): void;
+  /** Message lifecycle observers are read-only and cannot affect execution. */
+  onModelDecision?(decision: AgentModelDecision): void;
+  onTranscript?(messages: readonly Message[]): void;
   toMessage(decision: AgentModelDecision, result?: unknown): Message;
   /** Adapters with structured tool-call/result pairs may emit multiple messages. */
-  toMessages?(decision: AgentModelDecision, result?: unknown): readonly Message[];
+  toMessages?(decision: AgentModelDecision, result?: unknown, group?: { id: string; index: number; size: number }): readonly Message[];
   /** Host restores previously activated skills from durable Session evidence.
    * Recovered transcript-only scopes never confer command authorization.
    */
@@ -87,6 +102,22 @@ export function assertModelResponseComplete(finishReason: string | undefined, to
 export function validateAgentModelDecision(decision: AgentModelDecision): AgentModelDecision {
   if (!decision || (decision.kind !== 'complete' && decision.kind !== 'tools'))
     throw new Error('Model returned an invalid decision kind');
+  if (decision.providerMessageId !== undefined && (typeof decision.providerMessageId !== 'string' ||
+      !decision.providerMessageId.trim() || decision.providerMessageId.length > 256 || /[\x00-\x1f\x7f]/.test(decision.providerMessageId)))
+    throw new Error('Invalid provider message identity');
+  if (decision.deepseekReasoning !== undefined && typeof decision.deepseekReasoning !== 'string')
+    throw new Error('Invalid provider reasoning continuation');
+  if (decision.anthropicContent !== undefined) {
+    const blocks = decision.anthropicContent;
+    const validString = (value: unknown) => typeof value === 'string' && value.length > 0;
+    if (decision.deepseekReasoning !== undefined || !Array.isArray(blocks) || !blocks.length ||
+        blocks.length > 4096 || blocks.some(block => !block || (block.type === 'text' ? typeof block.text !== 'string'
+          : block.type === 'thinking' ? typeof block.text !== 'string' || !validString(block.signature)
+          : block.type === 'redacted_thinking' ? !validString(block.data) : true)) ||
+        JSON.stringify(blocks).length > 8 * 1024 * 1024 ||
+        blocks.filter(block => block.type === 'text').map(block => block.text).join('') !== (decision.text ?? ''))
+      throw new Error('Invalid Anthropic provider continuation');
+  }
   if (decision.kind === 'complete') {
     if (typeof decision.text !== 'string') throw new Error('Model returned invalid completion text');
     return decision;
@@ -653,6 +684,10 @@ export class AgentExecutionEngine<Message> {
     // recorded limit: use the requested/default bound without inventing one.
     const limit = Math.min(initial.modelTurnLimit ?? (maxSteps ?? 30), maxSteps ?? initial.modelTurnLimit ?? 30);
     let messages = [...await ports.transcript.load(sessionId)];
+    const publishTranscript = () => {
+      try { if (ports.onTranscript) ports.onTranscript(structuredClone(messages)); } catch { /* display cannot affect execution */ }
+    };
+    publishTranscript();
     for (let step = countInlineModelTurns(history); hasModelTurnBudget(step, limit); step++) {
       if (signal?.aborted) {
         await runtime.transition(runId, 'cancelled');
@@ -675,6 +710,7 @@ export class AgentExecutionEngine<Message> {
         // further tool dispatch. A provider can resolve despite cancellation.
         signal?.throwIfAborted();
         decision = validateAgentModelDecision(response);
+        try { if (ports.onModelDecision) ports.onModelDecision(structuredClone(decision)); } catch { /* display cannot affect execution */ }
       } catch (error) {
         await runtime.transition(runId, signal?.aborted ? 'cancelled' : 'failed');
         throw error;
@@ -717,6 +753,7 @@ export class AgentExecutionEngine<Message> {
               }
             }
             messages.push(...assistant, feedback);
+            publishTranscript();
             await runtime.transition(runId, 'persisting_results', revision);
             continue;
           }
@@ -749,6 +786,7 @@ export class AgentExecutionEngine<Message> {
           }
         }
         messages.push(...next);
+        publishTranscript();
         await runtime.verifyCompletion(runId, checks, finalRevision);
         return { text: decision.text, snapshot: await runtime.transition(runId, 'completed',
           finalRevision === undefined ? undefined : finalRevision + 1) };
@@ -780,6 +818,8 @@ export class AgentExecutionEngine<Message> {
       await runtime.transition(runId, 'executing_tools');
       try {
         const claimed = new Set<string>();
+        // One identity per validated model response, not one per tool effect.
+        const messageGroup = prepared.length > 1 ? randomUUID() : undefined;
         for (let callIndex = 0; callIndex < prepared.length; callIndex++) {
           const directive = driver.resume(decision, claimed, { unfinishedTool: false, pendingDeliveryIds: [] });
           if (directive.kind !== 'dispatch')
@@ -787,7 +827,7 @@ export class AgentExecutionEngine<Message> {
           const { call } = directive;
           const descriptor = prepared[callIndex].descriptor;
           signal?.throwIfAborted();
-          try { ports.onToolCall?.(call.name, call.input); } catch { /* telemetry cannot affect execution */ }
+          try { ports.onToolCall?.(call.name, call.input, call.id); } catch { /* telemetry cannot affect execution */ }
           const requestedSkill = call.name === 'activate_skill' && call.input && typeof call.input === 'object' &&
             typeof (call.input as Record<string, unknown>).skill_name === 'string'
             ? (call.input as { skill_name: string }).skill_name : undefined;
@@ -802,7 +842,7 @@ export class AgentExecutionEngine<Message> {
             denied = true;
             result = { error: error.message };
           }
-          try { ports.onToolResult?.(call.name, result); } catch { /* telemetry cannot affect execution */ }
+          try { ports.onToolResult?.(call.name, result, call.id); } catch { /* telemetry cannot affect execution */ }
           const activated = denied ? undefined : ports.activatedSkill?.(call.name, result);
           const interactive = interactiveActivations.get(call.id);
           interactiveActivations.delete(call.id);
@@ -813,10 +853,16 @@ export class AgentExecutionEngine<Message> {
           const toolDecision: AgentModelDecision = {
             kind: 'tools', calls: [call],
             text: callIndex === 0 ? decision.text : undefined,
+            ...(decision.providerMessageId !== undefined ? { providerMessageId: decision.providerMessageId } : {}),
+            ...(callIndex === 0 && decision.deepseekReasoning !== undefined ? { deepseekReasoning: decision.deepseekReasoning } : {}),
+            ...(callIndex === 0 && decision.anthropicContent !== undefined ? { anthropicContent: decision.anthropicContent } : {}),
           };
-          const next = ports.toMessages?.(toolDecision, result) ?? [ports.toMessage(toolDecision, result)];
+          const next = ports.toMessages?.(toolDecision, result, messageGroup === undefined ? undefined : {
+            id: messageGroup, index: callIndex, size: prepared.length,
+          }) ?? [ports.toMessage(toolDecision, result)];
           await ports.transcript.append(sessionId, messages.length, next);
           messages.push(...next);
+          publishTranscript();
           if (denied) {
             // Only settle a denied model proposal after the durable transcript
             // contains the error. No host execution or write journal is needed.

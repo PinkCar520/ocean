@@ -1,5 +1,6 @@
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
-import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalPolicyVersion, skillCommandAllows } from '@ocean/core';
+import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalPolicyVersion, skillCommandAllows, skillScopesAllowTool, skillActivationAuthorizesCommand } from '@ocean/core';
+import { REGISTRY_SKILL_TOOL, activeRegistrySkills, findRegistrySkill, registrySkillInput, validateRegistryActivation, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
 import { runUntilCancellation } from './run-cancellation';
 import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
@@ -184,6 +185,8 @@ export class ToolExecutor {
       let activationVerified: boolean;
       try {
         assertSelectedSkillBindings(runCheck.metadata);
+        await assertSubagentSkillPreloads(this.prisma, userId, runCheck.parentRunId, runCheck.metadata,
+          slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug }));
         activationVerified = await assertSelectedSkillActivationApproved(this.prisma, runCheck.metadata, runId, userId);
       } catch (error) { throw new TerminalToolError((error as Error).message); }
       if (!permitsSubagentTool(policyForRun(runCheck.parentRunId, runCheck.metadata), toolCall.name)) throw new TerminalToolError('Subagent policy denied tool');
@@ -210,11 +213,33 @@ export class ToolExecutor {
         : this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input, server);
       const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown; selectedSkillApprovalTools?: unknown; selectedSkillBindings?: unknown; selectedSkillGuidance?: unknown } | null;
       const nonInteractive = metadata?.nonInteractive === true;
+      const authorizeSkill = (slug: string) => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug });
+      const dynamicSkills = this.core
+        ? await activeRegistrySkills(this.prisma, runId, userId, authorizeSkill).catch(error => { throw new TerminalToolError((error as Error).message); }) : [];
+      let dynamicReceipt: ReturnType<typeof validateRegistryActivation> | undefined;
       let permissionDenial: string | undefined;
       if (Array.isArray(metadata?.toolNames) && !metadata.toolNames.includes(toolCall.name)) {
         permissionDenial = `Tool ${toolCall.name} is disabled for this Run.`;
       } else if (decision.action === 'deny') {
         permissionDenial = `Permission Denied: ${toolCall.name} (${decision.reason}${decision.ruleId ? `; ${decision.ruleId}` : ''}; policy ${decision.policyVersion})`;
+      }
+      if (!permissionDenial && !skillScopesAllowTool(toolCall.name, dynamicSkills.map(skill => skill.allowedTools)))
+        permissionDenial = 'Tool is denied by the active registry Skill scope.';
+      if (!permissionDenial && toolCall.name === REGISTRY_SKILL_TOOL) {
+        if (!this.core || runCheck.parentRunId) permissionDenial = 'Registry Skill activation is unavailable in this Run.';
+        else {
+          const parsed = registrySkillInput.parse(toolCall.input);
+          const modelStep = await this.prisma.runStep.findFirst({ where: { runId, kind: 'model_call', status: 'succeeded' }, orderBy: { seq: 'desc' }, select: { output: true } });
+          const calls = (modelStep?.output as Prisma.JsonObject | null | undefined)?.toolCalls;
+          const proposed = Array.isArray(calls) && calls.some(call => call && typeof call === 'object' && !Array.isArray(call) &&
+            call.id === toolCall.id && call.name === REGISTRY_SKILL_TOOL && canonicalPermissionInput(call.input) === canonicalPermissionInput(toolCall.input));
+          const item = proposed ? await findRegistrySkill(this.prisma, userId, parsed) : undefined;
+          if (!item) permissionDenial = 'Skill is unavailable, changed or not model-invocable.';
+          else {
+            try { dynamicReceipt = validateRegistryActivation(dynamicSkills, item, parsed); }
+            catch (error) { permissionDenial = (error as Error).message; }
+          }
+        }
       }
       if (permissionDenial && !nonInteractive) throw new TerminalToolError(permissionDenial);
 
@@ -236,21 +261,28 @@ export class ToolExecutor {
       const priorSDKApproval = sdkApproval && !permissionDenial
         ? await this.prisma.runApproval.findFirst({ where: { runId, toolCallId: toolCall.id }, select: { id: true } })
         : null;
-      const skillRequiresApproval = Array.isArray(metadata?.selectedSkillApprovalTools) &&
-        skillRequiresToolApproval([toolCall.name, permissionName], [metadata.selectedSkillApprovalTools]);
+      const skillRequiresApproval = skillRequiresToolApproval([toolCall.name, permissionName], [
+        Array.isArray(metadata?.selectedSkillApprovalTools) ? metadata.selectedSkillApprovalTools : undefined,
+        ...dynamicSkills.map(skill => skill.requiresApproval),
+        policyForRun(runCheck.parentRunId, runCheck.metadata)?.skillApprovalTools,
+      ]);
+      const activationRequiresApproval = !!dynamicReceipt?.allowedTools?.length && !skillActivationAuthorizesCommand(decision);
       const commandScopes = () => selectedSkillCommandScopes(runCheck.metadata,
         slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }), activationVerified);
       let commandAllowed = false;
       try {
-        commandAllowed = skillCommandAllows([toolCall.name], commandScopes(), decision,
-          Boolean(tool.requiresApproval || skillRequiresApproval || priorSDKApproval), toolCall.input, undefined, server);
+        const command = skillCommandAllows([toolCall.name], commandScopes(), decision,
+          Boolean(tool.requiresApproval || skillRequiresApproval || activationRequiresApproval || priorSDKApproval), toolCall.input, undefined, server);
+        commandAllowed = toolCall.name !== REGISTRY_SKILL_TOOL && command;
       } catch (error) { throw new TerminalToolError((error as Error).message); }
-      const requiresApproval = tool.requiresApproval || skillRequiresApproval ||
+      const requiresApproval = tool.requiresApproval || skillRequiresApproval || activationRequiresApproval ||
         (decision.action === 'ask' && !commandAllowed) || Boolean(priorSDKApproval);
       // Bind approval artifacts to the frozen, server-validated Skill selection.
       // Keep the live host policy version separate for hook and replacement checks.
-      const hasSkillSelection = metadata?.selectedSkillBindings !== undefined ||
-        metadata?.selectedSkillGuidance !== undefined || metadata?.selectedSkillApprovalTools !== undefined;
+      const inherited = policyForRun(runCheck.parentRunId, runCheck.metadata);
+      const hasSkillSelection = inherited?.skillApprovalTools !== undefined || inherited?.skillToolScopes !== undefined || metadata?.selectedSkillBindings !== undefined ||
+        metadata?.selectedSkillGuidance !== undefined || metadata?.selectedSkillApprovalTools !== undefined ||
+        dynamicSkills.length > 0 || toolCall.name === REGISTRY_SKILL_TOOL;
       // Registry binding has already been validated against frozen guidance.
       const bindings = Array.isArray(metadata?.selectedSkillBindings)
         ? metadata.selectedSkillBindings.map(binding => [
@@ -263,6 +295,9 @@ export class ToolExecutor {
           metadata?.toolNames ?? null, (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillCommandPolicyVersion ?? null,
           (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillActivationPolicyVersion ?? null,
           (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillActivationApprovalId ?? null,
+          ...(inherited?.skillToolScopes || inherited?.skillApprovalTools ? [[inherited.skillToolScopes ?? null, inherited.skillApprovalTools ?? null]] : []),
+          ...(dynamicSkills.length || dynamicReceipt ? [dynamicSkills.map(skill => [skill.id, skill.revision, skill.policyVersion, skill.allowedTools ?? null, skill.requiresApproval ?? null]),
+            dynamicReceipt ? [dynamicReceipt.id, dynamicReceipt.skillRevision] : null] : []),
         ]), 'worker'),
       } : decision;
       // Like CLI scoped approval, Skill approvals are once-only until a dedicated
@@ -327,6 +362,8 @@ export class ToolExecutor {
         }
       }
 
+      if (!permissionDenial && updatedInput !== undefined && !isDeepStrictEqual(updatedInput, toolCall.input) && toolCall.name === REGISTRY_SKILL_TOOL)
+        permissionDenial = 'Skill activation approval cannot replace the bound input.';
       if (!permissionDenial && updatedInput !== undefined && !isDeepStrictEqual(updatedInput, toolCall.input)) {
         const parsed = await tool.inputSchema?.safeParseAsync(updatedInput);
         if (!parsed?.success || !parsed.data || typeof parsed.data !== 'object' || Array.isArray(parsed.data)) {
@@ -444,6 +481,7 @@ export class ToolExecutor {
           authorization: commandAllowed ? `command:${approvalDecision.policyVersion}` : sessionGranted ? `session:${approvalDecision.policyVersion}` : hookGranted ? 'hook:PermissionRequest' : requiresApproval ? 'approval' : `policy:${decision.source}:${decision.policyVersion}`,
         });
         if (hasSkillSelection) {
+          if (dynamicSkills.length) await activeRegistrySkills(this.prisma, runId, userId, authorizeSkill);
           if (activationVerified) await assertSelectedSkillActivationApproved(this.prisma, runCheck.metadata, runId, userId);
           if (commandAllowed && !skillCommandAllows([toolCall.name], commandScopes(), decision, false, executionInput, undefined, tool.permissionServer?.(executionInput)))
             throw new TerminalToolError('Skill command authorization changed before execution.');
@@ -459,6 +497,10 @@ export class ToolExecutor {
           output = normalizeToolOutput(
             await tool.execute(executionInput, { runId, userId, spaceId: runCheck.spaceId, toolCallId: toolCall.id }),
           ) as Prisma.InputJsonValue;
+          if (dynamicReceipt) {
+            if (!isDeepStrictEqual(output, dynamicReceipt)) throw new TerminalToolError('Registry Skill changed before activation.');
+            output = { ...dynamicReceipt, activationPolicyVersion: decision.policyVersion };
+          }
         } catch (error) {
           await this.hooks.run('ToolUseFailure', { ...hookInput, tool_input: executionInput, error: error instanceof Error ? error.message : String(error) }, { spaceId: runCheck.spaceId });
           throw error;
@@ -522,6 +564,10 @@ export class ToolExecutor {
           userId,
           runCheck.priority,
         );
+        if (this.core && dynamicReceipt && !permissionDenial) await this.core.activateRegistrySkill(tx, runId, {
+          id: dynamicReceipt.id, source: 'registry', revision: dynamicReceipt.skillRevision,
+          allowedTools: dynamicReceipt.allowedTools, requiresApproval: dynamicReceipt.requiresApproval,
+        });
         if (this.core) await this.core.settleQueuedTool(
           tx, runId, toolCall.id,
           permissionDenial || (output && typeof output === 'object' && !Array.isArray(output) && 'error' in output)

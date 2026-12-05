@@ -1,3 +1,4 @@
+import { cliTestArgs } from './cliTestArgs.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -6,9 +7,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
 import { it } from 'vitest';
+import { SessionStore } from '../utils/session-store.js';
 
 it.each(['unchanged', 'revised'] as const)('recovers an interrupted CLI Run with %s Skill guidance only when its revision matches', async scenario => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-guidance-resume-'));
@@ -17,8 +17,8 @@ it.each(['unchanged', 'revised'] as const)('recovers an interrupted CLI Run with
   const path = join(catalog, 'SKILL.md');
   const oldBody = 'GUIDANCE_ORIGINAL_PRIVATE_FIXTURE';
   const newBody = 'GUIDANCE_REVISED_PRIVATE_FIXTURE';
-  const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
-  const tsx = createRequire(import.meta.url).resolve('tsx');
+
+
   const records: Array<{ messages: readonly unknown[]; active: boolean }> = [];
   let hold = true;
   const server = createServer(async (req, res) => {
@@ -60,7 +60,7 @@ it.each(['unchanged', 'revised'] as const)('recovers an interrupted CLI Run with
       OCEAN_GATEWAY_URL: 'http://127.0.0.1:1', LOCAL_MODEL: 'fixture',
       LOCAL_BASE_URL: 'http://127.0.0.1:' + address.port + '/v1' };
     const invoke = (...input: string[]) => {
-      const child = spawn(process.execPath, ['--import', tsx, cli, '-p', '--workspace', workspace, '--model', 'fixture', '--user', 'fixture',
+      const child = spawn(process.execPath, [...cliTestArgs(), '-p', '--workspace', workspace, '--model', 'fixture', '--user', 'fixture',
         '--tools', 'activate_skill', '--setting-sources', '', ...input], { cwd: workspace, env, stdio: ['ignore', 'pipe', 'pipe'] });
       const out: Buffer[] = [], errs: Buffer[] = [];
       child.stdout.on('data', c => out.push(c));
@@ -116,11 +116,13 @@ it.each(['unchanged', 'revised'] as const)('recovers an interrupted CLI Run with
     // Construct old-format archives from this run's synthetic data, without
     // carrying over a modern Run identity or real user history.
     const sessionDir = join(home, '.ocean', 'sessions');
-    const archived = JSON.parse(await readFile(join(sessionDir, freshSessionId + '.json'), 'utf8'),
-      (key, value) => key === 'coreTurn' || key === 'skillRevision' ? undefined : value);
+    const archived = await new SessionStore(sessionDir).loadPersisted(freshSessionId, workspace);
+    delete archived.coreTurn; delete archived.transcript; delete archived.messageChain;
+    // The historical format has no revision evidence inside tool receipts either.
+    const oldFormat = JSON.parse(JSON.stringify(archived), (key, value) => key === 'skillRevision' ? undefined : value);
     const fileFor = (id: string) => join(sessionDir, id + '.json');
     const oldActivatedId = randomUUID();
-    await writeFile(fileFor(oldActivatedId), JSON.stringify({ ...archived, id: oldActivatedId }));
+    await writeFile(fileFor(oldActivatedId), JSON.stringify({ ...oldFormat, id: oldActivatedId }));
     const blocked = await invoke('--output-format', 'json', '--resume', oldActivatedId, 'Continue the old activation.').done;
     assert.equal(blocked.code, 1, blocked.errors);
     const blockedResult = JSON.parse(blocked.output);
@@ -129,7 +131,7 @@ it.each(['unchanged', 'revised'] as const)('recovers an interrupted CLI Run with
     assert.equal(records.length, 4, 'An unversioned legacy activation must not reach the model');
 
     const oldPlainId = randomUUID();
-    await writeFile(fileFor(oldPlainId), JSON.stringify({ ...archived, id: oldPlainId,
+    await writeFile(fileFor(oldPlainId), JSON.stringify({ ...oldFormat, id: oldPlainId,
       messages: [{ role: 'user', content: 'Old plain prompt.' }, { role: 'assistant', content: 'Old plain result.' }],
     }));
     const plain = await invoke('--output-format', 'json', '--resume', oldPlainId, 'Continue an old plain conversation.').done;

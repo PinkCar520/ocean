@@ -1,4 +1,6 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
+import { createRegistrySkillTool } from '../run/registry-skill-activation';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { createScheduleSchema, RunScheduleService } from '../run/run-schedule.service';
@@ -20,9 +22,11 @@ export class WorkerAgentTools implements OnModuleInit {
     private readonly schedules: RunScheduleService,
     private readonly subagents: SubagentRunsService,
     private readonly mcp: MCPClientPool,
+    @Inject('PRISMA_CLIENT') private readonly prisma: PrismaClient,
   ) {}
 
   onModuleInit() {
+    this.registry.register(createRegistrySkillTool(this.prisma));
     for (const tool of createMcpResourceTools(this.mcp)) this.registry.register(tool);
     const scheduleInput = createScheduleSchema.omit({ spaceId: true });
     const cancelInput = z.object({ scheduleId: z.string().min(1).max(200) }).strict();

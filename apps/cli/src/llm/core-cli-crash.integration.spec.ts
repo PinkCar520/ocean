@@ -1,20 +1,19 @@
+import { cliTestArgs } from './cliTestArgs.js';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { SessionStore } from '../utils/session-store.js';
 
 const callId = 'crash-write';
-const tsx = createRequire(import.meta.url).resolve('tsx');
-const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
+
+
 
 it.skipIf(process.platform === 'win32')('CLI preserves unresolved tool effects and only continues in an explicit tool-free fork after SIGKILL', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-cli-crash-'));
@@ -82,7 +81,7 @@ it.skipIf(process.platform === 'win32')('CLI preserves unresolved tool effects a
 
     async function crashAfterWrite() {
       const child = spawn(process.execPath, [
-        '--import', tsx, cli, '-p', '--workspace', workspace, '--user', 'cli-crash-test',
+        ...cliTestArgs(), '-p', '--workspace', workspace, '--user', 'cli-crash-test',
         '--permission-mode', 'default', '--setting-sources', '', '--model', 'crash-fixture',
         '--tools', 'file_write', '--permission-prompt-tool', 'stdio',
         '--input-format', 'stream-json', '--output-format', 'stream-json',
@@ -141,7 +140,7 @@ it.skipIf(process.platform === 'win32')('CLI preserves unresolved tool effects a
 
     async function resume(sessionId: string, ...args: string[]) {
       const processResult = promisify(execFile)(process.execPath, [
-        '--import', tsx, cli, '-p', '--workspace', workspace, '--user', 'cli-crash-test',
+        ...cliTestArgs(), '-p', '--workspace', workspace, '--user', 'cli-crash-test',
         '--model', 'crash-fixture', '--tools', '', '--output-format', 'json', '--resume', sessionId, ...args,
       ], { cwd: workspace, env, encoding: 'utf8', timeout: 8000 });
       processResult.child.stdin?.end();

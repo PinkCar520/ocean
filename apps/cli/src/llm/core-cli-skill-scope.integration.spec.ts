@@ -1,11 +1,10 @@
+import { cliTestArgs } from './cliTestArgs.js';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 
@@ -48,8 +47,8 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
     await once(server, 'listening');
     const addr = server.address();
     if (!addr || typeof addr === 'string') throw new Error('Expected loopback provider');
-    const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
-    const tsx = createRequire(import.meta.url).resolve('tsx');
+
+
     const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
       OCEAN_API_KEY: 'fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture',
@@ -69,7 +68,7 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
       ].join('\n'));
       const start = requests.length;
       const proc = promisify(execFile)(process.execPath, [
-        '--import', tsx, cli, '-p', '--output-format', 'json', '--workspace', workspace,
+        ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
         '--user', 'scope-fixture', '--model', 'scope-fixture',
         '--tools', 'activate_skill,file_read', '--setting-sources', '', 'Check the scope fixture.',
       ], { cwd: workspace, env, timeout: 12000 });

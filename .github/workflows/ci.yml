@@ -2,6 +2,7 @@ name: Ocean Quality Gate
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main, develop, 'feat/core-v2-final-integration']
   workflow_dispatch:
@@ -39,8 +40,14 @@ jobs:
         run: pnpm --filter gateway exec prisma generate
       - name: TypeScript checks
         run: pnpm run ci:typecheck
+      - name: Build CLI executable and workspace dependencies
+        run: pnpm --filter '@ocean/cli...' build
       - name: Core, CLI and Gateway unit tests
+        env:
+          OCEAN_CLI_TEST_TARGET: dist
         run: pnpm run ci:unit
+      - name: CLI performance and concurrent session smoke
+        run: node apps/cli/scripts/reliabilityCli.mjs smoke
       - name: Gateway HTTP E2E
         run: pnpm run ci:e2e
       - name: Permission and fault recovery regressions
@@ -145,6 +152,9 @@ jobs:
       - name: Build and verify Inference service contract
         run: bash scripts/verify-inference-image.sh
 
+  cli-native:
+    uses: ./.github/workflows/cli-native-terminal.yml
+
   engineering-analysis:
     uses: ./.github/workflows/engineering-analysis.yml
   engineering-codemod:
@@ -186,11 +196,24 @@ jobs:
     if: needs.product-scope.outputs.ios == 'true'
     uses: ./.github/workflows/olo-ios.yml
 
+  # Paid acceptance is separate from the existing deterministic required check.
+  real-model-eval:
+    needs: required-quality
+
+    # An intentionally skipped scoped job must not propagate an implicit
+    # success() veto through the successful aggregate. Cancellation and all
+    # real quality failures remain blocked by the explicit condition.
+    if: ${{ !cancelled() && needs.required-quality.result == 'success' && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/cli-agent-eval.yml
+
   # Preserve the required check name; conditional jobs may skip only when scope says so.
   required-quality:
     name: Required types, unit, HTTP and recovery checks
     if: ${{ always() }}
-    needs: [quality, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios]
+    needs: [quality, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios, cli-native]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -199,6 +222,7 @@ jobs:
         shell: bash
         env:
           QUALITY: ${{ needs.quality.result }}
+          CLI_NATIVE: ${{ needs.cli-native.result }}
           POSTGRES: ${{ needs.postgres.result }}
           GOVERNANCE: ${{ needs.engineering-governance.result }}
           INFRASTRUCTURE: ${{ needs.infrastructure.result }}
@@ -215,7 +239,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for check in QUALITY POSTGRES GOVERNANCE INFRASTRUCTURE ANALYSIS CODEMOD WORKSPACE SCOPE; do
+          for check in QUALITY POSTGRES GOVERNANCE INFRASTRUCTURE ANALYSIS CODEMOD WORKSPACE SCOPE CLI_NATIVE; do
             result="${!check:-missing}"
             printf '%s: %s\n' "$check" "$result"
             if [[ "$result" != success ]]; then

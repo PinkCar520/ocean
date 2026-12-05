@@ -2,7 +2,7 @@ import { asSchema } from 'ai';
 import type { RuntimeHost, ToolDescriptor, ToolInvocation } from '@ocean/core';
 
 /** Adapt existing CLI AI SDK tool definitions without moving local effects to Gateway. */
-export function createCliToolHost(tools: Record<string, any>): {
+export function createCliToolHost(tools: Record<string, any>, manualInvocation?: (invocation: ToolInvocation) => boolean): {
   host: RuntimeHost;
   resolveTool(name: string): ToolDescriptor | undefined;
 } {
@@ -25,7 +25,8 @@ export function createCliToolHost(tools: Record<string, any>): {
     execute: async (invocation: ToolInvocation) => {
       const tool = tools[invocation.toolName];
       if (!tool || typeof tool.execute !== 'function') throw new Error('Unknown local tool');
-      return tool.execute(invocation.input, { toolCallId: invocation.id });
+      return tool.execute(invocation.input, { toolCallId: invocation.id,
+        ...(manualInvocation?.(invocation) && { skillInvocation: 'user' }) });
     },
   };
   return { host, resolveTool };

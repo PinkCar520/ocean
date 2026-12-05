@@ -742,6 +742,7 @@ model SkillVersion {
   version   String? // 语义化版本快照（回滚目标）
   changelog String? @db.Text // 本次变更说明
   content   String?  @db.Text
+  snapshot  Json? // Versioned execution manifest and metadata; null for historical body-only versions
   createdAt DateTime @default(now())
 
   @@index([skillId])

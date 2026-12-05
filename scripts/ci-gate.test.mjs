@@ -99,14 +99,16 @@ test('credential-only workflow jobs retain production environment without creati
   'deploy.yml': ['build-and-push-gateway', 'build-and-push-web', 'build-and-push-inference', 'mirror-upstream', 'verify-publication', 'promote-production'],
   'production-cd-acceptance.yml': ['acceptance'],
   'tcr-benchmark.yml': ['benchmark'],
+  'cli-agent-eval.yml': ['real-model'],
  };
  for (const file of readdirSync(new URL('../.github/workflows/', import.meta.url)).filter(name => /\.ya?ml$/.test(name))) {
   const source = read('.github/workflows/' + file);
   // Enforce the canonical mapping on every job-level environment reference.
   // Production deployment records must come from actual host reporting, not Actions jobs.
   const blocks = [...source.matchAll(/^    environment:[^\n]*(?:\n {6,}[^\n]*)*/gm)].map(match => match[0]);
+  const environment = file === 'cli-agent-eval.yml' ? 'ocean-cli-eval' : 'production';
   for (const block of blocks) {
-   assert.equal(block, '    environment:\n      name: production\n      deployment: false', file + ': noncanonical environment reference');
+   assert.equal(block, '    environment:\n      name: ' + environment + '\n      deployment: false', file + ': noncanonical environment reference');
   }
   const jobs = expected[file] ?? [];
   assert.equal(blocks.length, jobs.length, file + ': unexpected environment job count');
@@ -114,7 +116,7 @@ test('credential-only workflow jobs retain production environment without creati
    const start = source.indexOf('\n  ' + name + ':\n');
    assert.ok(start >= 0, file + ': missing ' + name);
    const job = source.slice(start + name.length + 4).split(/\n  [\w-]+:/)[0];
-   assert.match(job, /\n    environment:\n      name: production\n      deployment: false\n/);
+   assert.ok(job.includes('\n    environment:\n      name: ' + environment + '\n      deployment: false\n'));
    assert.ok(job.includes("github.ref == 'refs/heads/main'"), file + ': missing main-only guard for ' + name);
   }
  }
@@ -145,4 +147,23 @@ test('PostgreSQL CI owns all explicitly database-gated suites while standalone k
   const flags = [...read(file).matchAll(/OCEAN_[A-Z0-9_]+_PG_TEST/g)].map(match=>match[0]);
   for (const flag of new Set(flags)) assert.ok(script.includes(flag+'=1'),flag+' must be enabled in isolated PG acceptance');
  }
+});
+
+
+test('real-model evaluation is isolated from production credentials and untrusted PRs', () => {
+ const wf = read('.github/workflows/cli-agent-eval.yml');
+ assert.match(wf, /on:\n  workflow_dispatch:\n  workflow_call:\npermissions:\n  contents: read\n  actions: read/);
+ assert.equal(wf.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-harness-b06')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}");
+ const ci = read('.github/workflows/ci.yml');
+ const caller = ci.split("\n  real-model-eval:\n")[1].split(/\n  [\w-]+:/)[0];
+ assert.match(caller, /^    needs: required-quality$/m);
+ // Explicit cancellation status avoids the implicit success() veto from a
+ // permitted skip (e.g. olo-ios), without accepting a failed aggregate.
+ assert.equal(caller.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && needs.required-quality.result == 'success' && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}");
+ assert.match(caller, /uses: \.\/\.github\/workflows\/cli-agent-eval\.yml/);
+ assert.doesNotMatch(caller, /continue-on-error|secrets: inherit/);
+ assert.match(wf, /ref: \$\{\{ github\.sha \}\}/);
+ assert.match(wf, /environment:\n      name: ocean-cli-eval\n      deployment: false/);
+ assert.doesNotMatch(wf, /^  pull_request(?:_target)?:|schedule:|contents: write|secrets\.(?!OCEAN_EVAL_API_KEY\b)/m);
+ assert.match(wf, /OCEAN_EVAL_API_KEY: \$\{\{ secrets.OCEAN_EVAL_API_KEY \}\}/);
 });

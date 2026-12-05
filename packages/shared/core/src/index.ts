@@ -178,7 +178,7 @@ export { ToolRuntime, normalizeToolOutput } from './tool-runtime.js';
 export type { ToolDescriptor, ToolAuthorization, ToolPolicyContext, SkillActivationApproval } from './tool-runtime.js';
 export { assembleContext, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from './context-engine.js';
 export type { ContextLayers, ContextBudgetEvidence } from './context-engine.js';
-export { resolveSkills, skillAllowedTools, skillScopesAllowTool, skillRequiresToolApproval, skillRevisionDigest, skillPermissionContextDigest, skillApprovalPolicyVersion, skillActivationAuthorizesCommand, skillCommandAllows, parseSkillCommandRules, skillCommandRulesMatch } from './skills-runtime.js';
+export { resolveSkills, skillAllowedTools, skillScopesAllowTool, skillRequiresToolApproval, skillRevisionDigest, skillPermissionContextDigest, skillApprovalPolicyVersion, skillActivationAuthorizesCommand, skillCommandAllows, parseSkillCommandRules, skillCommandRulesMatch, parseBooleanFrontmatter } from './skills-runtime.js';
 export type { SkillDescriptor, SkillActivation, SkillBinding } from './skills-runtime.js';
 export { AgentExecutionDriver, AgentExecutionEngine, IncompleteModelResponseError, assertModelResponseComplete, validateAgentModelDecision, nextDurableToolCall, planDurableModelDecision, nextAgentExecutionDirective, planAgentExecutionResume, planAgentCompletion, planAgentFailure, planAgentTurn } from './agent-execution-engine.js';
 export type { AgentModelDecision, AgentModelRequestPolicy, AgentModelPort, AgentTranscriptPort, AgentCompletionPort, AgentExecutionPorts, AgentExecutionResult, AgentExecutionDirective, AgentTerminalDirective, AgentFailureDirective, AgentTurnReadiness, AgentTurnPlan } from './agent-execution-engine.js';
@@ -209,3 +209,7 @@ export { getFileReadIgnorePatterns } from './permission-policy.js';
 
 export { parseSessionPermissionUpdate, applyPermissionUpdate, applyPermissionUpdates, extractRules, hasRules, supportsPersistence } from './permissions/permissionUpdate.js';
 export type { SessionPermissionUpdate, SessionPermissionContext } from './permissions/permissionUpdate.js';
+
+export { parseArguments, parseArgumentNames, generateProgressiveArgumentHint, substituteArguments } from './skills/argumentSubstitution.js';
+
+export { parseSkillPaths, matchesSkillPaths } from './skills/conditionalSkills.js';

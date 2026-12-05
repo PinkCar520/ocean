@@ -2,7 +2,9 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildCatalogXml, discoverSkills, loadSkillsFromDir } from './loader.js';
+import { buildCatalogXml, discoverSkills, loadSkillsFromDir, loadPluginCommands } from './loader.js';
+import { createSkillActivationTool } from '../tools/skill-tool.js';
+import { substituteArguments } from '@ocean/core';
 
 describe('CLI skill loader', () => {
   it('escapes untrusted skill metadata before inserting it into XML', () => {
@@ -82,6 +84,24 @@ updated`);
     expect(discoverSkills(workspace, home)[0].sourcePath).toContain('.ocean/skills');
   });
 
+  it('discovers explicit additional directory Skills without changing user precedence or duplicating canonical paths', async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'ocean-add-dir-skills-'));
+    const home = path.join(root, 'home');
+    const workspace = path.join(root, 'workspace');
+    const extra = path.join(root, 'extra');
+    await mkdir(workspace, { recursive: true });
+    for (const [base, name, body] of [[extra, 'extra', 'Additional'], [extra, 'review', 'Additional review'], [home, 'review', 'User review']]) {
+      const dir = path.join(base, '.ocean/skills', name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: Test\n---\n${body}`);
+    }
+    expect(discoverSkills(workspace, home).map(s => s.manifest.name)).toEqual(['review']);
+    const skills = discoverSkills(workspace, home, [extra, extra]);
+    expect(skills.map(s => s.manifest.name).sort()).toEqual(['extra', 'review']);
+    expect(skills.find(s => s.manifest.name === 'extra')?.source).toBe('project');
+    expect(skills.find(s => s.manifest.name === 'review')?.content).toBe('User review');
+  });
+
   it('prefers native over shared and isolates ambiguous definitions', async () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'ocean-skills-'));
     const home = path.join(root, 'home');
@@ -137,6 +157,24 @@ updated`);
     expect(loadSkillsFromDir(skillsDir)).toHaveLength(0);
   });
 
+  it('enforces reference invocation control in discovery and actual activation', async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'ocean-skill-invocation-'));
+    for (const [name, flag] of [['manual', 'disable-model-invocation: "true"'], ['hidden', 'user-invocable: false'], ['normal', 'disable-model-invocation: false']]) {
+      const dir = path.join(root, name);
+      await mkdir(dir);
+      await writeFile(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: Test\n${flag}\n---\nBody`);
+    }
+    const skills = loadSkillsFromDir(root);
+    expect(skills).toHaveLength(3);
+    const xml = buildCatalogXml(skills);
+    expect(xml).not.toContain('<name>manual</name>');
+    expect(xml).toContain('<name>hidden</name>');
+    const tool = createSkillActivationTool(skills);
+    await expect(tool.execute({ skill_name: 'manual' })).resolves.toMatchObject({ error: expect.stringContaining('disable-model-invocation') });
+    await expect(tool.execute({ skill_name: 'hidden' })).resolves.toMatchObject({ instructions: 'Body' });
+    await expect(tool.execute({ skill_name: 'normal' })).resolves.toMatchObject({ instructions: 'Body' });
+  });
+
   it('rejects a changed tool policy before loading a body with stale discovery metadata', async () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'ocean-skill-policy-revision-'));
     const dir = path.join(root, 'review');
@@ -148,4 +186,33 @@ updated`);
     expect(() => loaded.content).toThrow('Skill metadata changed');
     expect(loadSkillsFromDir(root)[0].manifest['allowed-tools']).toEqual(['file_read']);
   });
+});
+
+it('loads standalone plugin Markdown commands through the versioned skill activation path', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(),'ocean-plugin-commands-'));
+  try {
+    const commands = path.join(root,'commands');
+    await mkdir(path.join(commands,'review'),{recursive:true});
+    await mkdir(path.join(commands,'nested','check'),{recursive:true});
+    await writeFile(path.join(commands,'review','diff.md'),'---\ndescription: Review a diff\ndisable-model-invocation: true\n---\nReview $ARGUMENTS');
+    await writeFile(path.join(commands,'nested','check','SKILL.md'),'---\ndescription: Check\n---\nCheck content');
+    await writeFile(path.join(commands,'nested','check','helper.md'),'Not a command');
+    await writeFile(path.join(root,'outside.md'),'Private data');
+    await symlink(path.join(root,'outside.md'),path.join(commands,'escape.md'));
+    const skills = loadPluginCommands(commands,'demo');
+    expect(skills.map(skill=>skill.manifest.name)).toEqual(['demo:nested:check','demo:review:diff']);
+    const target = skills.find(skill=>skill.manifest.name==='demo:review:diff')!;
+    expect(target.manifest['disable-model-invocation']).toBe(true);
+    const tool = createSkillActivationTool(skills);
+    expect(await tool.execute({skill_name:target.manifest.name})).toMatchObject({error:expect.any(String)});
+    expect(await tool.execute({skill_name:target.manifest.name,args:'HEAD'},{skillInvocation:'user'})).toMatchObject({instructions:'Review HEAD',invocation:'user',skillRevision:expect.any(String)});
+    await writeFile(path.join(commands,'review','diff.md'),'---\ndescription: Changed\n---\nNew content');
+    expect(()=>target.content).toThrow('metadata changed');
+  } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+it('preserves raw arguments with and without named captures', () => {
+  expect(substituteArguments('Review $ARGUMENTS','HEAD')).toBe('Review HEAD');
+  expect(substituteArguments('$ARGUMENTS / $0 / $target','"a b" tail',true,['target'])).toBe('"a b" tail / a b / a b');
+  expect(substituteArguments('$ARGUMENTS[1] $ARGUMENTS','a b')).toBe('b a b');
 });

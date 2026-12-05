@@ -1,3 +1,4 @@
+import { builtinCommandName } from './ui/slashCommands.js';
 import { StdioSdkMcpHost } from './mcp/stdio-sdk-transport.js';
 import { StdioApproval } from './approval/stdio-approval.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
@@ -9,6 +10,7 @@ import { LifecycleHooks } from './utils/lifecycle-hooks.js';
 import type { ModelMessage } from 'ai';
 import type { CliConfig, LoadedSkill, ToolContext } from './types.js';
 import { createModelRouter } from './llm/model-router.js';
+import { preferencePath } from './llm/modelSelection.js';
 import { runOceanCoreLocal, runOceanCoreEphemeral } from './llm/core-local-runtime.js';
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
 import { compactContext, type Compaction } from './llm/compaction.js';
@@ -98,6 +100,7 @@ export async function runRepl(options: ReplOptions) {
     // Use Ink UI for interactive terminal
     await runInkApp({
       userId: options.userId,
+      modelId: options.modelId,
       workspace: options.workspace,
       continueSession: options.continueSession,
       resume: options.resume,
@@ -512,7 +515,7 @@ async function runSingleQuery(
   const modelRouter = createModelRouter(cliConfig);
 
   // Load skills
-  const skills: LoadedSkill[] = new SkillAvailability(discoverSkills(options.workspace), options.workspace).enabled;
+  const skills: LoadedSkill[] = new SkillAvailability(discoverSkills(options.workspace, undefined, options.commandAdditionalDirectories), options.workspace).enabled;
 
   // Persistence selects a storage port, not a different Agent Loop.
   const sessionStore = options.persistSession !== false ? new SessionStore() : undefined;
@@ -762,12 +765,13 @@ async function runReadlineRepl(options: ReplOptions) {
 
   console.log(chalk.gray(`[Config] Default Provider: ${cliConfig.defaultAiProvider || '(none)'}`));
 
-  const modelRouter = createModelRouter(cliConfig);
+  const modelRouter = createModelRouter(cliConfig, { preferenceFile: preferencePath(options.userId), initialModel: options.modelId });
   const models = modelRouter.listModels();
   console.log(chalk.gray(`[LLM] Available models: ${models.map((m: any) => m.id).join(', ')}`));
 
   // Load skills
-  const skills: LoadedSkill[] = new SkillAvailability(discoverSkills(options.workspace), options.workspace).enabled;
+  const skillAvailability = new SkillAvailability(discoverSkills(options.workspace, undefined, options.commandAdditionalDirectories), options.workspace);
+  const skills = skillAvailability.enabled;
 
   // MCP
   const mcpManager = new McpClientManager(cliConfig);
@@ -796,7 +800,6 @@ async function runReadlineRepl(options: ReplOptions) {
   };
   const tools: Record<string, any> = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
 
-  const systemPrompt = buildSystemPrompt(options.userId, skills, options.workspace);
   const messages: ModelMessage[] = [...activeSession.session.messages];
 
   // 审批门：CLI 负责执行，审批弹在对话窗口（Web 审批面板）——有 API Key 时启用
@@ -831,8 +834,14 @@ async function runReadlineRepl(options: ReplOptions) {
       if (isClosing) return;
       const trimmed = input.trim();
       if (!trimmed) { prompt(); return; }
+      try {
+        skillAvailability.refresh(options.workspace, [...approvalPolicy.getAdditionalWorkingDirectories().keys()]);
+      } catch (error) {
+        console.error(chalk.red(String(error)));
+        prompt(); return;
+      }
 
-      if (trimmed.startsWith('/') && !skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0])) {
+      if (trimmed.startsWith('/') && (builtinCommandName(trimmed) || !skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0]))) {
         await handleCommand(trimmed, rl, modelRouter, mcpTools, skills, messages, {
           store: sessionStore,
           activeSession,
@@ -846,6 +855,10 @@ async function runReadlineRepl(options: ReplOptions) {
       const spinner = ora(chalk.cyan('Thinking...')).start();
 
       try {
+        const refreshed = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
+        for (const name of Object.keys(tools)) delete tools[name];
+        Object.assign(tools, refreshed);
+        const systemPrompt = buildSystemPrompt(options.userId, skills, options.workspace);
         const model = modelRouter.getModel();
         let streamedText = '';
         const hooks = LifecycleHooks.load(options.workspace);
@@ -955,7 +968,7 @@ async function handleCommand(
   },
 ): Promise<void> {
   const parts = cmd.slice(1).split(' ');
-  const command = parts[0].toLowerCase();
+  const command = (builtinCommandName('/' + parts[0]) ?? '/' + parts[0].toLowerCase()).slice(1);
   const args = parts.slice(1).join(' ');
 
   switch (command) {
@@ -1012,7 +1025,12 @@ async function handleCommand(
     }
     case 'model': {
       const models = modelRouter.listModels();
-      if (args) console.log(chalk.gray(`Selected model: ${args}`));
+      if (args) {
+        try {
+          modelRouter.selectModel(args === 'default' ? null : args);
+          console.log(chalk.gray('Selected model: ' + modelRouter.resolveModel(modelRouter.getSelection().model ?? undefined).id));
+        } catch (error) { console.log(chalk.red(error instanceof Error ? error.message : String(error))); }
+      }
       else {
         console.log(chalk.bold('\n▸ Available Models:'));
         for (const m of models) console.log(`  ${m.id} (${m.provider})`);
@@ -1062,6 +1080,20 @@ async function handleCommand(
       } else if (args === 'reset' || args === 'clear') {
         policy.clearSessionUpdates();
         console.log(chalk.green(`Cleared ${policy.clearSessionGrants()} session grant(s) and permission updates.`));
+      } else if (!args && command === 'permissions') {
+        const snapshot = policy.getPermissionPanelSnapshot();
+        console.log(chalk.bold('\nPermissions:'));
+        for (const action of ['allow', 'ask', 'deny']) {
+          console.log(chalk.bold(action[0].toUpperCase() + action.slice(1)));
+          const rules = snapshot.rules.filter(rule => rule.action === action);
+          for (const rule of rules) console.log('  ' + JSON.stringify(rule.pattern) + '  ' + JSON.stringify(rule.source));
+          if (!rules.length) console.log(chalk.gray('  No configured rules'));
+        }
+        console.log(chalk.bold('Workspace'));
+        console.log('  ' + JSON.stringify(sessions.workspace) + ' (Original working directory)');
+        for (const directory of snapshot.directories) console.log('  ' + JSON.stringify(directory.path));
+        console.log(chalk.gray('Permission mode: ' + snapshot.mode));
+        console.log(chalk.gray('Open the interactive terminal UI to edit permission rules.'));
       } else if (!args) {
         console.log(chalk.bold('\n▤ Permission mode: ') + chalk.cyan(policy.getMode()));
         console.log(chalk.gray(`Available: ${modes.join(', ')}`));

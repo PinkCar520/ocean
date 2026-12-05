@@ -1,4 +1,9 @@
-import { childPolicy } from './subagent-policy';
+import { childPolicy, configuredSubagentSkills } from './subagent-policy';
+import { preloadRegistrySubagentSkills } from './registry-skill-activation';
+import { PermissionService } from '../skill/permission.service';
+import { replayRuntime } from '@ocean/core';
+import { PrismaRuntimeEventStore } from './runtime-event-store';
+import { assertSelectedSkillBindings } from './selected-run-skills';
 import { runEventSchema } from '@ocean/contracts';
 import {
   BadRequestException,
@@ -16,6 +21,7 @@ export class SubagentRunsService {
   constructor(
     @Inject('PRISMA_CLIENT') private readonly db: PrismaClient,
     private readonly outbox: OutboxService,
+    private readonly permissions: PermissionService = new PermissionService(),
   ) {}
   async create(
     parentId: string,
@@ -84,6 +90,14 @@ export class SubagentRunsService {
       ancestor = next;
     }
     const parentSettings = parent.metadata as Prisma.JsonObject | null;
+    assertSelectedSkillBindings(parentSettings);
+    const history = await new PrismaRuntimeEventStore(tx).read(parentId);
+    const parentRuntime = history.length ? replayRuntime(parentId, history) : undefined;
+    const policy = childPolicy(input.agent, parent.parentRunId, parent.metadata, parentRuntime);
+    const inheritedTools = Array.isArray(parentSettings?.toolNames)
+      ? parentSettings.toolNames.filter((name): name is string => typeof name === 'string') : undefined;
+    const preload = await preloadRegistrySubagentSkills(tx, userId, configuredSubagentSkills(input.agent),
+      inheritedTools, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }));
     const child = await tx.agentRun.create({
       data: {
         userId,
@@ -95,9 +109,10 @@ export class SubagentRunsService {
         parentToolCallId: input.toolCallId,
         metadata: {
           agent: input.agent,
-          subagentPolicy: childPolicy(input.agent, parent.parentRunId, parent.metadata) as any,
+          subagentPolicy: policy as any,
           ...(parentSettings?.nonInteractive === true && { nonInteractive: true }),
-          ...(Array.isArray(parentSettings?.toolNames) && { toolNames: parentSettings.toolNames }),
+          ...(inheritedTools !== undefined && { toolNames: inheritedTools }),
+          ...preload,
         },
       },
     });

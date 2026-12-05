@@ -33,7 +33,8 @@ describe('CLI local session store', () => {
     const original = await store.create(tempRoot, 'Original', 'fixed-session');
     await store.save(original.id, tempRoot, [{ role: 'user', content: 'preserve legacy history' }]);
     const file = path.join(root, original.id + '.json');
-    const legacy = JSON.parse(await readFile(file, 'utf8'));
+    const legacy = await store.loadPersisted(original.id, tempRoot);
+    delete legacy.transcript; delete legacy.messageChain;
     delete legacy.revision;
     await writeFile(file, JSON.stringify(legacy));
     const before = await readFile(file, 'utf8');
@@ -209,7 +210,7 @@ it('loads legacy snapshots and ignores interrupted temporary and corrupt records
  const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-recovery-'));
  try {
   const store = new SessionStore(root); const session = await store.create(root);
-  const legacy = { ...session }; delete legacy.revision;
+  const legacy = { ...session }; delete legacy.revision; delete legacy.transcript; delete legacy.messageChain;
   await writeFile(path.join(root, `${session.id}.json`), JSON.stringify(legacy));
   await writeFile(path.join(root, `${session.id}.json.crash.ocean-tmp`), '{');
   await writeFile(path.join(root, 'broken.json'), '{');
@@ -361,4 +362,74 @@ it('refuses to reuse a corrupted terminal result without executing the side effe
   }
   expect(executions).toBe(0);
  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('persists the original multimodal user input with the Core turn reservation', async () => {
+ const root = await mkdtemp(path.join(os.tmpdir(),'ocean-reference-turn-'));
+ try {
+  const store = new SessionStore(root);
+  const session = await store.create(root);
+  const content = [{type:'text' as const,text:'inspect @a.png'}, {type:'image' as const,image:'data:image/png;base64,iVBORw0KGgo=',mediaType:'image/png'}];
+  const runId = 'reference-reservation';
+  await store.claimCoreTurn(session,runId,content);
+  const loaded = await new SessionStore(root).loadPersisted(session.id,root);
+  expect(loaded.messages).toEqual([{role:'user',content}]);
+  expect(loaded.coreTurn).toMatchObject({runId,promptIndex:0});
+  await store.releaseCoreTurn(session.id,root,runId);
+ } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+
+it('never resurrects an old terminal journal after clear or an equal-content rewrite', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-journal-branch-'));
+  try {
+    const store = new SessionStore(root), session = await store.create(root);
+    const messages = [{ role: 'user' as const, content: 'same prompt' }];
+    await store.save(session.id, root, messages);
+    await store.executeToolCall(session.id, root, 'old-call', 'fixture', {}, async () => ({ ok: true }));
+    expect((await store.load(session.id, root)).messages).toHaveLength(3);
+    await store.save(session.id, root, []);
+    expect((await store.load(session.id, root)).messages).toEqual([]);
+    await store.save(session.id, root, messages);
+    expect((await store.load(session.id, root)).messages).toEqual(messages);
+    expect((await store.loadPersisted(session.id, root)).messages).toEqual(messages);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('restores a parallel tail group in original call order only when all results have terminal evidence', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-journal-parallel-'));
+  try {
+    const store = new SessionStore(root), session = await store.create(root);
+    const messages: import('ai').ModelMessage[] = [
+      { role: 'user', content: 'read both' },
+      { role: 'assistant', content: [
+        { type: 'tool-call', toolCallId: 'first', toolName: 'file_read', input: { path: 'a' } },
+        { type: 'tool-call', toolCallId: 'second', toolName: 'file_read', input: { path: 'b' } },
+      ] },
+    ];
+    await store.save(session.id, root, messages);
+    await store.executeToolCall(session.id, root, 'second', 'file_read', { path: 'b' }, async () => ({ data: 'B' }));
+    expect((await store.load(session.id, root)).messages).toEqual(messages);
+    await store.executeToolCall(session.id, root, 'first', 'file_read', { path: 'a' }, async () => ({ data: 'A' }));
+    const restored = await new SessionStore(root).load(session.id, root);
+    expect(restored.messages.slice(2)).toMatchObject([
+      { role: 'tool', content: [{ toolCallId: 'first', output: { data: 'A' } }] },
+      { role: 'tool', content: [{ toolCallId: 'second', output: { data: 'B' } }] },
+    ]);
+    expect((await store.loadPersisted(session.id, root)).messages).toEqual(messages);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('does not attach a terminal journal to a different call input', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-journal-mismatch-'));
+  try {
+    const store = new SessionStore(root), session = await store.create(root);
+    const messages: import('ai').ModelMessage[] = [
+      { role: 'user', content: 'read' },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'read', toolName: 'file_read', input: { path: 'expected' } }] },
+    ];
+    await store.save(session.id, root, messages);
+    await store.executeToolCall(session.id, root, 'read', 'file_read', { path: 'different' }, async () => ({ data: 'wrong' }));
+    expect((await store.load(session.id, root)).messages).toEqual(messages);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

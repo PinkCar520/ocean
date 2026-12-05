@@ -9,19 +9,49 @@ import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
 import { AgentRuntime, countInlineModelTurns, replayRuntime } from '@ocean/core';
 
 const next = vi.hoisted(() => vi.fn());
+const prompts = vi.hoisted(() => [] as string[]);
 vi.mock('./core-model-adapter.js', () => ({
-  createAiSdkModelPort: () => ({ next }),
+  createAiSdkModelPort: (options: { systemPrompt: string }) => { prompts.push(options.systemPrompt); return { next }; },
 }));
 import { runOceanCoreLocal } from './core-local-runtime.js';
 import { createSkillActivationTool } from '../tools/skill-tool.js';
+import { buildCatalogXml } from '../skills/loader.js';
+import { parseSkillPaths, matchesSkillPaths } from '@ocean/core';
 
 const roots: string[] = [];
-beforeEach(() => next.mockReset());
+beforeEach(() => { next.mockReset(); prompts.length = 0; });
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 
 describe('CLI shared Agent Core execution and side effects', () => {
+ it('discloses conditional skills only after a successful file operation in the current session', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-local-conditional-skill-')); roots.push(root);
+  const sessions = new SessionStore(join(root, 'sessions'));
+  const session = await sessions.create(root);
+  const skills = [{ manifest: { name: 'conditional-fixture', description: 'For sources', paths: ['src'] }, content: 'CONDITIONAL_GUIDANCE', sourcePath: join(root, 'skill') }];
+  const runtimeDirectory = join(root, 'events');
+  next.mockResolvedValueOnce({ kind: 'tools', calls: [{ id: 'read-1', name: 'file_read', input: { path: 'src/main.ts' } }] })
+   .mockResolvedValueOnce({ kind: 'tools', calls: [{ id: 'skill-1', name: 'activate_skill', input: { skill_name: 'conditional-fixture' } }] })
+   .mockResolvedValueOnce({ kind: 'complete', text: 'done' });
+  const result = await runOceanCoreLocal({
+   sessionStore: sessions, sessionId: session.id, runId: 'conditional-run', workspace: root,
+   prompt: 'Inspect code', runtimeDirectory, model: {} as any, systemPrompt: buildCatalogXml(skills), skills,
+   tools: {
+    file_read: { inputSchema: z.object({ path: z.string() }), execute: async () => ({ data: { path: join(root, 'src/main.ts'), content: 'source' } }) },
+    activate_skill: createSkillActivationTool(skills),
+   },
+   authorization: { evaluate: async () => 'allow' },
+   completion: { verify: async () => ['host validated'] },
+  });
+  expect(result.snapshot.state).toBe('completed');
+  expect(prompts[0]).not.toContain('conditional-fixture');
+  expect(prompts[1]).toContain('conditional-fixture');
+  expect(JSON.stringify((await sessions.load(session.id, root)).messages)).toContain('CONDITIONAL_GUIDANCE');
+  expect(parseSkillPaths('src/**/*.{ts,tsx},tests/**')).toEqual(['src/**/*.ts', 'src/**/*.tsx', 'tests']);
+  expect(matchesSkillPaths(['src'], join(root, 'src/main.ts'), root)).toBe(true);
+  expect(matchesSkillPaths(['src'], join(root, '../src/main.ts'), root)).toBe(false);
+ });
  it.each(['complete', 'tools'] as const)('persists cancellation instead of a late %s response', async kind => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-local-late-response-')); roots.push(root);
   const sessions = new SessionStore(join(root, 'sessions'));

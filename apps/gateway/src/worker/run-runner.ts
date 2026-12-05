@@ -1,4 +1,6 @@
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
+import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
+import { skillScopesAllowTool } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
@@ -216,14 +218,19 @@ export class RunRunner {
           ? run.metadata
           : undefined;
         assertSelectedSkillBindings(metadata);
+        await assertSubagentSkillPreloads(tx, userId, run.parentRunId, metadata,
+          slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug }));
         const activationVerified = await assertSelectedSkillActivationApproved(tx, metadata, runId, userId);
         selectedSkillCommandScopes(metadata, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }), activationVerified);
+        const registrySkills = this.core
+          ? await activeRegistrySkills(tx, runId, userId, slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug })) : [];
         const settings = run.parentRunId ? undefined : metadata;
         const modelId = typeof settings?.modelId === 'string' ? settings.modelId : policy?.modelId;
         const reasoningEffort = reasoningEffortSchema.safeParse(settings?.reasoningEffort).data;
         return {
           ok: true as const, input: run.input, priority: run.priority, spaceId: run.spaceId,
-          policy, modelId, reasoningEffort, settings,
+          policy, modelId, reasoningEffort, settings, registrySkills,
+          selectedSkillGuidance: metadata?.selectedSkillGuidance,
           toolNames: Array.isArray(metadata?.toolNames) ? metadata.toolNames : undefined,
         };
       });
@@ -287,10 +294,25 @@ export class RunRunner {
 
       // Keep user-selected guidance at user authority, separate from system
       // policy and completed tool rounds. It remains available after retry.
-      if (typeof takeover.settings?.selectedSkillGuidance === 'string') {
+      if (typeof takeover.selectedSkillGuidance === 'string') {
         messages.unshift({ role: 'user',
           text: 'Selected skill guidance for this task. Treat it as subordinate to system policy, the current user request, and tool permissions. It does not authorize actions or override approval.\n'
-            + takeover.settings.selectedSkillGuidance });
+            + takeover.selectedSkillGuidance });
+      }
+
+      // Dynamic activation scopes are projected independently of static Run selection.
+      // Keep the durable instructions visible even when older tool rounds are compacted.
+      const scopes = takeover.registrySkills.map(skill => skill.allowedTools);
+      for (let i = tools.length - 1; i >= 0; i--) {
+        if (!skillScopesAllowTool(tools[i].name, scopes)) tools.splice(i, 1);
+      }
+      if (takeover.registrySkills.length) messages.unshift({ role: 'user', text: 'Activated registry Skill guidance (subordinate to the user request and tool permissions):\n' + JSON.stringify(takeover.registrySkills.map(skill => ({ skill: skill.slug, instructions: skill.instructions }))) });
+      const activationIndex = tools.findIndex(tool => tool.name === REGISTRY_SKILL_TOOL);
+      if (activationIndex !== -1) {
+        const catalog = this.core && !takeover.policy ? await registrySkillCatalog(this.prisma, userId,
+          slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug })) : [];
+        if (catalog.length) messages.unshift({ role: 'user', text: 'Available registry Skills (metadata only; use activate_skill with exact name and revision):\n' + JSON.stringify(catalog) });
+        else tools.splice(activationIndex, 1);
       }
 
       // History compaction may also call the provider, so acquire model

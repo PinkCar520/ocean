@@ -33,6 +33,8 @@ export interface McpToolDefinition {
   description: string;
   server: string;
   inputSchema: Record<string, unknown>;
+  /** Compiled server schema, shared by model input validation and dispatch. */
+  validateInput: JsonSchemaValidator<unknown>;
 }
 
 /**
@@ -47,6 +49,7 @@ export class McpClientManager {
   private origins = new Map<string, { scope: string; file: string; trusted: boolean }>();
   private readonly sdkTransports = new Map<string, () => Transport>();
 
+  private discoveryTail: Promise<void> = Promise.resolve();
   private readonly diagnostics = new Map<string, { serverId: string; state: string }>();
   private readonly cliConfig: CliConfig;
   constructor(config: CliConfig, private readonly verifyWorkspaceTrust?: () => void) { this.cliConfig = structuredClone(config); }
@@ -175,12 +178,16 @@ export class McpClientManager {
   private async disconnectServer(id: string): Promise<void> {
     const client = this.clients.get(id);
     this.clients.delete(id);
+    this.clearServerRoutes(id);
+    await client?.close().catch(() => {});
+  }
+
+  private clearServerRoutes(id: string): void {
     for (const [name, route] of this.toolRoutes) {
       if (route.serverId !== id) continue;
       this.toolRoutes.delete(name);
       this.validators.delete(name);
     }
-    await client?.close().catch(() => {});
   }
 
   /**
@@ -228,7 +235,15 @@ export class McpClientManager {
       args: resolvedArgs,
       env: resolvedEnv,
       cwd: this.cliConfig.workspacePath ?? process.cwd(),
+      // Reference services/mcp/client.ts: never attach a stdio server's
+      // stderr to the interactive terminal. It must not write escape codes
+      // or share the foreground terminal while being terminated/restarted.
+      stderr: 'pipe',
     }));
+    // Drain the SDK's stderr PassThrough from before connect so a noisy
+    // server cannot block startup or shutdown. Do not expose raw server
+    // output (which may contain credentials) to the terminal renderer.
+    if (transport instanceof StdioClientTransport) transport.stderr?.on('data', () => {});
 
     const client = new Client(
       { name: `ocean-cli-mcp-${server.id}`, version: '1.0.0' },
@@ -242,6 +257,7 @@ export class McpClientManager {
       client.onclose = () => {
         if (this.clients.get(server.id) !== client) return;
         this.clients.delete(server.id);
+        this.clearServerRoutes(server.id);
         this.diagnostics.set(server.id, { serverId: server.id, state: 'connection_failed' });
       };
     } catch (error) {
@@ -255,35 +271,73 @@ export class McpClientManager {
   /**
    * Get all tools from all connected MCP servers
    */
-  async getAllTools(): Promise<McpToolDefinition[]> {
+  getAllTools(): Promise<McpToolDefinition[]> {
+    // One discovery owner at a time. Never expose a partially compiled
+    // catalog or clear another caller's routes while discovery is in flight.
+    const next = this.discoveryTail.then(() => this.discoverTools());
+    this.discoveryTail = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  private async discoverTools(): Promise<McpToolDefinition[]> {
+    this.verifyWorkspaceTrust?.();
+    const candidates = new Map<string, { client: Client; definitions: Array<{ definition: McpToolDefinition; remoteName: string }> }>();
+    for (const [serverId, client] of [...this.clients]) {
+      if (!client.getServerCapabilities()?.tools) continue;
+      try {
+        const discovered = await collectMcpTools(cursor => client.listTools({ cursor }, { timeout: 10_000 }));
+        const names = new Set<string>();
+        const definitions = discovered.map(tool => {
+          const toolName = tool.name;
+          if (!/^[a-zA-Z0-9_-]+$/.test(toolName) || tool.inputSchema?.type !== 'object') throw new Error('Invalid MCP tool schema or name');
+          const publicName = `mcp__${serverId}__${toolName}`;
+          if (names.has(publicName)) throw new Error('Ambiguous MCP tool name');
+          names.add(publicName);
+          const validateInput = new AjvJsonSchemaValidator().getValidator(tool.inputSchema);
+          return { remoteName: toolName, definition: {
+            name: publicName, description: tool.description || '', server: serverId,
+            inputSchema: tool.inputSchema as Record<string, unknown>, validateInput,
+          } };
+        });
+        if (this.clients.get(serverId) !== client) continue;
+        candidates.set(serverId, { client, definitions });
+        this.diagnostics.set(serverId, { serverId, state: 'connected' });
+      } catch (error) {
+        if (this.clients.get(serverId) === client) {
+          this.clearServerRoutes(serverId);
+          this.diagnose(serverId, error, 'discovery_failed');
+        }
+      }
+    }
+
+    // A namespace collision can involve two different servers when either
+    // name contains "__". Quarantine both rather than routing ambiguously.
+    const owners = new Map<string, string>();
+    const ambiguous = new Set<string>();
+    for (const [serverId, { client, definitions }] of candidates) {
+      if (this.clients.get(serverId) !== client) continue;
+      for (const { definition } of definitions) {
+        const previous = owners.get(definition.name);
+        if (previous !== undefined) { ambiguous.add(previous); ambiguous.add(serverId); }
+        else owners.set(definition.name, serverId);
+      }
+    }
     this.verifyWorkspaceTrust?.();
     const tools: McpToolDefinition[] = [];
     this.toolRoutes.clear();
     this.validators.clear();
-
-    for (const [serverId, client] of this.clients) {
-      if (!client.getServerCapabilities()?.tools) continue;
-      try {
-        const discovered = await collectMcpTools(cursor => client.listTools({ cursor }, { timeout: 10_000 }));
-        for (const tool of discovered) {
-          const toolName = tool.name;
-          if (!/^[a-zA-Z0-9_-]+$/.test(toolName) || tool.inputSchema?.type !== 'object') throw new Error('Invalid MCP tool schema or name');
-          const publicName = `mcp__${serverId}__${toolName}`;
-          if (this.toolRoutes.has(publicName)) throw new Error('Ambiguous MCP tool name');
-          this.validators.set(publicName, new AjvJsonSchemaValidator().getValidator(tool.inputSchema));
-          tools.push({
-            name: `mcp__${serverId}__${toolName}`,
-            description: tool.description || '',
-            server: serverId,
-            inputSchema: (tool.inputSchema ?? { type: 'object', properties: {} }) as Record<string, unknown>,
-          });
-          this.toolRoutes.set(`mcp__${serverId}__${toolName}`, { serverId, toolName });
-        }
-      } catch (error) {
-        this.diagnose(serverId, error, 'discovery_failed');
+    for (const [serverId, { client, definitions }] of candidates) {
+      if (this.clients.get(serverId) !== client) continue;
+      if (ambiguous.has(serverId)) {
+        this.diagnose(serverId, new Error('Ambiguous MCP tool name'), 'discovery_failed');
+        continue;
+      }
+      for (const { definition, remoteName } of definitions) {
+        this.toolRoutes.set(definition.name, { serverId, toolName: remoteName });
+        this.validators.set(definition.name, definition.validateInput);
+        tools.push(definition);
       }
     }
-
     return tools;
   }
 
@@ -295,8 +349,10 @@ export class McpClientManager {
     options.signal?.throwIfAborted();
     const route = this.toolRoutes.get(toolName);
     if (!route) throw new Error(`Unknown MCP tool: ${toolName}`);
-    const validation = this.validators.get(toolName)?.(args);
-    if (validation && !validation.valid) throw new Error(`Invalid MCP tool arguments: ${validation.errorMessage}`);
+    const validate = this.validators.get(toolName);
+    if (!validate) throw new Error(`Missing MCP input validator: ${toolName}`);
+    const validation = validate(args);
+    if (!validation.valid) throw new Error(`Invalid MCP tool arguments: ${validation.errorMessage}`);
     const { serverId, toolName: remoteToolName } = route;
     const client = this.clients.get(serverId);
     if (!client) {
@@ -313,6 +369,33 @@ export class McpClientManager {
     } catch (error) {
       throw new Error(`MCP execution outcome unknown; do not automatically retry ${toolName}: remote connection failed`);
     }
+  }
+
+  listPromptServers(): string[] {
+    return [...this.clients.entries()].filter(([,client]) => client.getServerCapabilities()?.prompts).map(([id])=>id);
+  }
+
+  private promptClient(serverId: string): Client {
+    this.verifyWorkspaceTrust?.();
+    const client = this.clients.get(serverId);
+    if (!client?.getServerCapabilities()?.prompts) throw Error('MCP server does not expose prompts: ' + serverId);
+    return client;
+  }
+
+  async listPrompts(serverId: string, cursor?: string, signal?: AbortSignal) {
+    const client = this.promptClient(serverId);
+    const result = await client.listPrompts(cursor ? {cursor} : {}, {signal,timeout:10_000});
+    if (this.promptClient(serverId) !== client) throw Error('MCP prompt connection changed');
+    signal?.throwIfAborted();
+    return result;
+  }
+
+  async getPrompt(serverId: string, name: string, args: Record<string,string>, signal?: AbortSignal) {
+    const client = this.promptClient(serverId);
+    const result = await client.getPrompt({name,arguments:args},{signal,timeout:10_000});
+    if (this.promptClient(serverId) !== client) throw Error('MCP prompt connection changed');
+    signal?.throwIfAborted();
+    return result;
   }
 
   listResourceServers(): string[] {

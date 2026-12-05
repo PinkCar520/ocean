@@ -11,6 +11,7 @@ const manifestSchema = z.object({
   version: z.string().min(1).max(80),
   description: z.string().max(1000).optional(),
   skills: z.string().min(1).max(512).optional(),
+  commands: z.string().min(1).max(512).optional(),
   agents: z.string().min(1).max(512).optional(),
   hooks: z.string().min(1).max(512).optional(),
 }).strict();
@@ -43,8 +44,8 @@ export function listPlugins(home = homedir()): InstalledPlugin[] {
   }
 }
 
-export function pluginContributions(kind: 'skills' | 'agents' | 'hooks', home = homedir()): string[] {
-  const directories: string[] = [];
+export function pluginContributionEntries(kind: 'skills' | 'commands' | 'agents' | 'hooks', home = homedir()): {id: string; directory: string; root: string}[] {
+  const directories: {id: string; directory: string; root: string}[] = [];
   for (const entry of listPlugins(home)) {
     if (!entry.enabled) continue;
     try {
@@ -57,12 +58,16 @@ export function pluginContributions(kind: 'skills' | 'agents' | 'hooks', home = 
       const contribution = realpathSync(resolve(entry.source, configured));
       const scope = relative(entry.source, contribution);
       if (scope === '..' || scope.startsWith(`..${sep}`) || isAbsolute(scope)) throw new Error('Plugin contribution path is outside the package.');
-      directories.push(contribution);
+      directories.push({id: entry.id, directory: contribution, root: entry.source});
     } catch (error) {
       console.warn(`[Plugin ${entry.id}] ${(error as Error).message}`);
     }
   }
   return directories;
+}
+
+export function pluginContributions(kind: 'skills' | 'commands' | 'agents' | 'hooks', home = homedir()): string[] {
+  return pluginContributionEntries(kind, home).map(entry=>entry.directory);
 }
 
 export async function updatePluginRegistry(

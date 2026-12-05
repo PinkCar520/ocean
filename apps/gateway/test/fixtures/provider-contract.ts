@@ -69,7 +69,11 @@ export async function startProviderContract() {
         : JSON.stringify({ ok: !user?.includes('OCEAN_HOOK_BLOCK'), reason: 'fixture veto' });
       const batch = user?.includes('OCEAN_HISTORY_BATCH_START');
       const textOnly = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_STREAM'));
-      const complete = (budgetRounds && budgetResults >= 2) || promptHook || summaryRequest || parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : (longTask || compactTask)
+      const dynamicSkill = user?.startsWith('OCEAN_DYNAMIC_SKILL: ') ? user.slice('OCEAN_DYNAMIC_SKILL: '.length) : undefined;
+      const dynamicCatalog = 'Available registry Skills (metadata only; use activate_skill with exact name and revision):\n';
+      const dynamicItem = dynamicSkill && toolResults === 0 ? (JSON.parse(request.messages.find(message => message.content?.startsWith(dynamicCatalog))?.content?.slice(dynamicCatalog.length) ?? '[]') as Array<{ name: string; revision: string }>).find(skill => skill.name === dynamicSkill) : undefined;
+      if (dynamicSkill && toolResults === 0 && !dynamicItem) throw new Error('Missing registry catalog entry');
+      const complete = dynamicSkill ? toolResults >= 1 : (budgetRounds && budgetResults >= 2) || promptHook || summaryRequest || parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : (longTask || compactTask)
         ? latestRound >= 3
         : !budgetRounds && (toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo')))));
       const chunks = promptHook
@@ -78,6 +82,10 @@ export async function startProviderContract() {
         ? [{ role: 'assistant', content: 'Earlier echo rounds completed; preserve the remaining result.' }]
         : complete
         ? [{ role: 'assistant', content: 'OCEAN_PROVIDER_' }, { content: 'OK' }]
+        : dynamicItem ? [{ role: 'assistant', tool_calls: [{
+          index: 0, id: 'dynamic-skill-activation', type: 'function',
+          function: { name: 'activate_skill', arguments: JSON.stringify({ skill_name: dynamicItem.name, revision: dynamicItem.revision, args: '"two files"' }) },
+        }] }]
         : budgetRounds ? [{ role: 'assistant', tool_calls: [{
           index: 0, id: 'budget-round-' + (budgetResults + 1), type: 'function',
           function: { name: budgetTool, arguments: JSON.stringify(budgetTool === 'file_read'

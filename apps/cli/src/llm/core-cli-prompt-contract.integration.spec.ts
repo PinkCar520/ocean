@@ -1,11 +1,10 @@
+import { cliTestArgs } from './cliTestArgs.js';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 import { SessionStore } from '../utils/session-store.js';
@@ -50,15 +49,15 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     await writeFile(join(skill, 'SKILL.md'), [
       '---', 'name: prompt-fixture', 'description: Research & review fixtures', '---', 'UNACTIVATED_BODY_FIXTURE',
     ].join('\n'));
-    const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
-    const tsx = createRequire(import.meta.url).resolve('tsx');
+
+
     const env = { ...process.env, HOME: home, USERPROFILE: home,
       OCEAN_API_KEY: 'local-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'local-fixture',
       LOCAL_BASE_URL: `http://127.0.0.1:${addr.port}/v1`, LOCAL_MODEL: 'prompt-fixture' };
     const launch = (mode: '' | 'legacy', args: string[]) => {
       const proc = promisify(execFile)(process.execPath, [
-        '--import', tsx, cli, '-p', '--output-format', 'json', '--workspace', workspace,
+        ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
         '--user', 'prompt-fixture', '--model', 'prompt-fixture', '--tools', '', '--setting-sources', '',
         ...args,
       ], { cwd: workspace, env: { ...env, OCEAN_AGENT_CORE: mode }, timeout: 12000 });
@@ -110,7 +109,7 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     expect(prompt.slice(context, addendum)).toContain('HOME_CONTEXT_FIXTURE');
     expect(prompt.slice(context, addendum)).toContain('WORKSPACE_CONTEXT_FIXTURE');
     expect(prompt.slice(addendum)).toBe('TRUSTED_ADDENDUM_FIXTURE');
-    const session = JSON.parse(await readFile(join(ocean, 'sessions', `${saved.sessionId}.json`), 'utf8'));
+    const session = await historicalStore.loadPersisted(saved.sessionId, workspace);
     expect(session.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant']);
     expect(session.coreTurn).toMatchObject({ runId: expect.any(String), promptIndex: 0 });
     expect((await contents('runtime')).some(name => /^runtime-.*\.json$/.test(name))).toBe(true);
@@ -123,13 +122,13 @@ it('uses Core for ephemeral and durable print while preserving historical transc
       { role: 'assistant', content: 'PROMPT_OK' },
       { role: 'user', content: 'First Core prompt' },
     ]);
-    const migratedSession = JSON.parse(await readFile(sessionFile, 'utf8'));
+    const migratedSession = await historicalStore.loadPersisted(legacy.id, workspace);
     expect(migratedSession.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
     expect(migratedSession.coreTurn).toMatchObject({ runId: expect.any(String), promptIndex: 2 });
 
     const launchNonPrint = (...args: string[]) => {
       const proc = promisify(execFile)(process.execPath, [
-        '--import', tsx, cli, '--workspace', workspace, '--user', 'prompt-fixture', ...args,
+        ...cliTestArgs(), '--workspace', workspace, '--user', 'prompt-fixture', ...args,
       ], { cwd: workspace, env: { ...env, OCEAN_AGENT_CORE: '' }, timeout: 12000 });
       proc.child.stdin?.end();
       return proc;
@@ -146,7 +145,7 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     expect(promptRequests).toHaveLength(4);
     expect(promptRequests[3].filter(message => message.role !== 'system').map(message => message.content))
       .toEqual(expect.arrayContaining(['Legacy transcript prompt', 'First Core prompt', 'Positional resume prompt']));
-    const positionalSession = JSON.parse(await readFile(sessionFile, 'utf8'));
+    const positionalSession = await historicalStore.loadPersisted(legacy.id, workspace);
     expect(positionalSession.messages.map((m: { role: string }) => m.role))
       .toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
 
@@ -169,14 +168,14 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     const interactiveId = '11aa0000-0000-4000-8000-000000000003';
     const interactive = await launchNonPrint('--resume', explicitId, '--fork-session', '--session-id', interactiveId);
     expect(interactive.stdout).toContain(`[Session] ${interactiveId}`);
-    expect(JSON.parse(await readFile(join(ocean, 'sessions', `${interactiveId}.json`), 'utf8')).messages)
-      .toEqual(JSON.parse(originalBytes).messages);
+    expect((await historicalStore.loadPersisted(interactiveId, workspace)).messages)
+      .toEqual((await historicalStore.loadPersisted(explicitId, workspace)).messages);
     expect(await readFile(explicitFile, 'utf8')).toBe(originalBytes);
     expect(promptRequests).toHaveLength(beforeInvalid);
     const forked = await execute('', '--resume', explicitId, '--fork-session', '--session-id', forkId, 'Fork prompt');
     expect(forked.sessionId).toBe(forkId);
     expect(await readFile(explicitFile, 'utf8')).toBe(originalBytes);
-    const forkSession = JSON.parse(await readFile(join(ocean, 'sessions', `${forkId}.json`), 'utf8'));
+    const forkSession = await historicalStore.loadPersisted(forkId, workspace);
     expect(forkSession.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
     expect(promptRequests.at(-1)?.filter(m => m.role === 'user').map(m => m.content))
       .toEqual(['Explicit session prompt', 'Fork prompt']);

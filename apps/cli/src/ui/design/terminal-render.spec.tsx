@@ -1,18 +1,30 @@
 import React from 'react';
 import { PassThrough, Writable } from 'node:stream';
-import { render } from 'ink';
+import { render, useInput, Text } from 'ink';
 import { describe, expect, it, vi } from 'vitest';
 import stripAnsi from 'strip-ansi';
 import { StatusBar } from '../status-bar.js';
 import { MessageInput } from '../message-input.js';
+import { commandSuggestionColumns, commandSuggestionWindow, formatCommandSuggestion } from '../PromptInputFooterSuggestions.js';
 import { AuthUI } from '../auth.js';
-import { ApprovalPrompt } from '../approval-prompt.js';
+import { ApprovalPrompt, permissionOptions, type ApprovalPromptInput } from '../approval-prompt.js';
+import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { SkillsPanel } from '../skills-panel.js';
-import { McpPanel } from '../mcp-panel.js';
-import { MessageList } from '../message-list.js';
-import { ToolCallDisplay } from '../tool-call-display.js';
+import { ModelPicker } from '../ModelPicker.js';
+import { PermissionRuleList } from '../permissions/PermissionRuleList.js';
+import type { PermissionPolicy } from '../../utils/permission-policy.js';
+import { describeRule, shadowingRule } from '../../utils/permissions/permissionRuleDetails.js';
+import { createModelRouter } from '../../llm/model-router.js';
+import { McpPanel, type McpPanelInput } from '../mcp-panel.js';
+import { MessageList, RunStatus } from '../message-list.js';
+import { attachReferences } from '../contextReferences.js';
+import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory } from '../tool-call-display.js';
+import type { ModelMessage } from 'ai';
 import { stringWidth } from '../markdown/format.js';
-import type { McpClientManager } from '../../mcp/client.js';
+import { McpClientManager } from '../../mcp/client.js';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import type { LoadedSkill } from '../../types.js';
 
 function terminal(node: React.ReactElement, columns = 80) {
@@ -69,17 +81,20 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toContain('─'.repeat(columns - 1));
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
       t.reset(); await t.key('/');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10 of 15'));
-      expect(t.read()).not.toContain('/exit');
+      await vi.waitFor(() => expect(t.read()).toMatch(/\/new\s+Start a new/));
+      expect(t.read()).not.toContain('/sessions');
+      expect(t.read()).not.toContain('Showing 1-10');
+      expect(t.read()).toMatch(/❯ \/help\s+Show/);
+      for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
     });
   });
   it('uses the selected command when navigating and submitting', async () => {
     const submit = vi.fn();
     await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
-      await t.key('/'); await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10'));
+      await t.key('/'); await vi.waitFor(() => expect(t.read()).toMatch(/\/new\s+Start a new/));
       t.reset(); await t.key('\x1b[B');
-      await vi.waitFor(() => expect(t.read()).toMatch(/❯ \/login/));
+      await vi.waitFor(() => expect(t.read()).toMatch(/❯ \/login\s+Sign in/));
       await t.key('\r'); await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('/login'));
     });
   });
@@ -88,7 +103,7 @@ describe('real Ink terminal design regressions', () => {
     await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
       await t.key('/');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10'));
+      await vi.waitFor(() => expect(t.read()).toMatch(/❯ \/help\s+Show/));
       await t.burst('\x1b[B', '\x1b[B', '\r');
       await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('/logout'));
       expect(submit).toHaveBeenCalledTimes(1);
@@ -131,8 +146,8 @@ describe('real Ink terminal design regressions', () => {
     const decide = vi.fn();
     const pending = { id: 'test', request: { toolName: 'bash', args: { command: 'pwd' }, sessionId: 's', workspace: '/workspace', policyVersion: 'p' }, resolve: vi.fn() };
     await withTerminal(<ApprovalPrompt pending={pending} onDecide={decide} />, 80, async t => {
-      await vi.waitFor(() => expect(t.read()).toContain('Approval required'));
-      expect(t.read()).toContain('Allow for this session');
+      await vi.waitFor(() => expect(t.read()).toContain('Do you want to proceed?'));
+      expect(t.read()).toContain('Yes, allow this exact operation during this session');
       await t.key('3'); await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('test', expect.objectContaining({ kind: 'rejected' })));
     });
   });
@@ -157,9 +172,567 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => expect(t.read()).toContain('中文 bold and code'));
       expect(t.read()).toContain('Result');
     });
-    await withTerminal(<ToolCallDisplay toolCalls={[{name:'bash',args:{command:'pwd'}}]} toolResults={[{name:'bash',result:{error:'failed'}}]} />, 80, async t => {
+    await withTerminal(<ToolCallDisplay toolCalls={[{id:'one',name:'bash',args:{command:'pwd'}}]} toolResults={[{id:'one',name:'bash',result:{error:'failed'}}]} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('✗ failed'));
       expect(t.read()).not.toContain('✓');
     });
+  });
+});
+
+it('accepts a newly rendered async reference candidate on the first Tab without submitting', async () => {
+  const submit = vi.fn();
+  const listReferenceFiles = async () => ['reference-fixture.txt'];
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} listReferenceFiles={listReferenceFiles} />, 120, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
+    await t.key('inspect @reference-');
+    await vi.waitFor(() => expect(t.read()).toContain('@reference-fixture.txt'));
+    t.reset();
+    await t.key('\t');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+inspect @reference-fixture\.txt/));
+    expect(submit).not.toHaveBeenCalled();
+    await t.key('\r');
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('inspect @reference-fixture.txt '));
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+it('opens a connected MCP server tool catalog with one Enter after detail rendering', async () => {
+  const close = vi.fn();
+  const configure = vi.fn();
+  const manager = {
+    getManagedServers: () => [{ name: 'fixture', scope: 'User', file: '/tmp/mcp.json', trusted: true, transport: 'stdio', status: 'connected', tools: ['mcp__fixture__echo'] }],
+    configureServer: configure,
+    getAllTools: vi.fn(async () => []),
+  } as unknown as McpClientManager;
+  await withTerminal(<McpPanel manager={manager} onClose={close} />, 120, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('1 tools'));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => {
+      expect(t.read()).toContain('Status: connected');
+      expect(t.read()).toMatch(/❯\s+View tools/);
+    });
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => {
+      expect(t.read()).toContain('mcp__fixture__echo');
+      expect(t.read()).toContain('Esc to go back');
+    });
+    expect(configure).not.toHaveBeenCalled();
+    t.reset(); await t.key('\x1b');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+View tools/));
+    t.reset(); await t.key('\x1b');
+    await vi.waitFor(() => expect(t.read()).toContain('Manage MCP servers'));
+    await t.key('\x1b');
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  });
+});
+
+it('publishes MCP connection transitions atomically and accepts one key per action after completion', async () => {
+  let enabled = true;
+  let release: (() => void) | undefined;
+  const configure = vi.fn(async (_name: string, next?: boolean) => {
+    if (next !== undefined) enabled = next;
+    await new Promise<void>(resolve => { release = resolve; });
+  });
+  const manager = {
+    getManagedServers: () => [{ name: 'fixture', scope: 'User', file: '/tmp/mcp.json', trusted: true, transport: 'stdio',
+      status: enabled ? 'connected' : 'disabled', tools: enabled ? ['mcp__fixture__echo'] : [] }],
+    configureServer: configure,
+    getAllTools: vi.fn(async () => []),
+  } as unknown as McpClientManager;
+  await withTerminal(<McpPanel manager={manager} onClose={() => {}} />, 120, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('1 tools'));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+View tools/));
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+Disable server/));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => expect(configure).toHaveBeenCalledWith('fixture', false));
+    await vi.waitFor(() => expect(t.read()).toContain('Updating connection'));
+    // Polling must not publish disabled while the transition still owns input.
+    await new Promise(resolve => setTimeout(resolve, 600));
+    expect(t.read()).not.toContain('Status: disabled');
+    t.reset(); release!();
+    await vi.waitFor(() => expect(t.read()).toContain('Status: disabled'));
+    expect(t.read()).toMatch(/❯\s+View tools/);
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+Enable server/));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => expect(configure).toHaveBeenLastCalledWith('fixture', true));
+    t.reset(); release!();
+    await vi.waitFor(() => expect(t.read()).toContain('Status: connected'));
+    expect(configure).toHaveBeenCalledTimes(2);
+  });
+});
+
+
+it('routes the first MCP panel key through the already active app input owner', async () => {
+  const manager = { getManagedServers: () => [{
+    name: 'fixture', scope: 'User', file: '', transport: 'stdio', trusted: true,
+    status: 'connected', tools: ['mcp__fixture__echo'],
+  }] } as unknown as McpClientManager;
+  function App() {
+    const [open, setOpen] = React.useState(false);
+    const router = React.useRef<McpPanelInput | null>(null);
+    useInput((input, key) => {
+      if (router.current) { router.current(input, key); return; }
+      if (input === 'm') setOpen(true);
+    });
+    return open ? <McpPanel manager={manager} inputRouter={router} onClose={() => setOpen(false)} /> : <Text>Open MCP</Text>;
+  }
+  await withTerminal(<App />, 120, async terminal => {
+    await terminal.key('m');
+    await vi.waitFor(() => expect(terminal.read()).toContain('1 tools'));
+    terminal.reset(); await terminal.key('\r');
+    await vi.waitFor(() => expect(terminal.read()).toMatch(/❯\s+View tools/));
+    terminal.reset(); await terminal.key('\r');
+    await vi.waitFor(() => expect(terminal.read()).toContain('mcp__fixture__echo'));
+    terminal.reset(); await terminal.key('\x1b');
+    await vi.waitFor(() => expect(terminal.read()).toContain('Disable server'));
+  });
+});
+
+
+it('keeps Working outside the composer and shows only resolved reference summaries', async () => {
+  const content = await attachReferences('inspect @scripts/installCli.py @docs/', async (tool) => tool === 'glob'
+    ? { files: ['guide.md'] } : { content: 'PRIVATE_BODY_NOT_FOR_UI\nline two' });
+  await withTerminal(<MessageList messages={[{ role: 'user', content }]} streamingText="" isThinking={false}
+    toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Read scripts/installCli.py (2 lines)'));
+    expect(terminal.read()).toContain('Listed directory docs/');
+    expect(terminal.read()).not.toContain('PRIVATE_BODY_NOT_FOR_UI');
+  });
+  await withTerminal(<MessageInput isWaiting={false} isThinking onSubmit={() => {}} />, 80, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('─'.repeat(79)));
+    expect(terminal.read()).not.toContain('Working...');
+  });
+  await withTerminal(<RunStatus active />, 80, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Working...'));
+  });
+});
+
+it('approval uses the last keyboard selection and consumes a decision once', async () => {
+  const decide = vi.fn();
+  const pending = { id: 'test', request: { toolName: 'bash', args: { command: 'pwd' }, sessionId: 's', workspace: '/workspace', policyVersion: 'p' }, resolve: vi.fn() };
+  await withTerminal(<ApprovalPrompt pending={pending} onDecide={decide} />, 80, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Yes, allow this exact operation during this session'));
+    await terminal.key('\x1b[B');
+    await vi.waitFor(() => expect(terminal.read()).toMatch(/❯ 2\. Yes, allow this exact operation during this session/));
+    await terminal.key('\r');
+    await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('test', { kind: 'approved', scope: 'session' }));
+    await terminal.key('\r');
+    expect(decide).toHaveBeenCalledOnce();
+  });
+});
+
+
+it('correlates out-of-order tool receipts by invocation ID, not position', async () => {
+  await withTerminal(<ToolCallDisplay toolCalls={[
+    { id: 'one', name: 'file_read', args: { path: 'first.ts' } },
+    { id: 'two', name: 'file_read', args: { path: 'second.ts' } },
+  ]} toolResults={[
+    { id: 'two', name: 'file_read', result: { data: { linesRead: 7, content: 'PRIVATE_BODY' } } },
+    { id: 'one', name: 'file_read', result: { error: 'not found' } },
+  ]} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toMatch(/Read\(first.ts\)[\s\S]*not found[\s\S]*Read\(second.ts\)[\s\S]*Read 7 lines/));
+    expect(terminal.read()).not.toContain('PRIVATE_BODY');
+  });
+});
+
+it('projects persisted tool messages, including reused IDs across turns, and expands only on demand', async () => {
+  const messages: ModelMessage[] = [
+    { role: 'user', content: 'first' },
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'same', toolName: 'file_read', input: { path: 'first.ts' } }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'same', toolName: 'file_read', output: { type: 'json', value: { data: { linesRead: 1, content: 'FIRST_BODY' } } } }] },
+    { role: 'assistant', content: 'first reply' },
+    { role: 'user', content: 'second' },
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'same', toolName: 'file_read', input: { path: 'second.ts' } }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'same', toolName: 'file_read', output: { type: 'error-text', value: 'missing second' } }] },
+  ];
+  const groups = projectToolHistory(messages);
+  expect(groups.get(1)?.results[0].result).toMatchObject({ data: { linesRead: 1 } });
+  expect(groups.get(5)?.results[0].result).toEqual({ error: 'missing second' });
+  await withTerminal(<MessageList messages={messages} streamingText="" isThinking={false}
+    toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('missing second'));
+    expect(terminal.read()).toContain('Read(first.ts)');
+    expect(terminal.read()).not.toContain('FIRST_BODY');
+  });
+  await withTerminal(<MessageList messages={messages} streamingText="" isThinking={false} expandToolResults
+    toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('FIRST_BODY'));
+  });
+});
+
+
+it('routes modal approval keys exclusively and keeps the composer draft unchanged', async () => {
+  const decide = vi.fn();
+  const pending = { id: 'test', request: { toolName: 'bash', args: { command: 'pwd' }, sessionId: 's', workspace: '/workspace', policyVersion: 'p' }, resolve: vi.fn() };
+  function App() {
+    const [open, setOpen] = React.useState(false);
+    const composer = React.useRef<OceanInputHandler | null>(null);
+    const approval = React.useRef<ApprovalPromptInput | null>(null);
+    useInput((input, key) => {
+      if (approval.current) { approval.current(input, key); return; }
+      if (input === 'm') { setOpen(true); return; }
+      composer.current?.(input, key);
+    });
+    return <><MessageInput isWaiting isThinking={false} isActive={!open} inputRouter={composer} onSubmit={() => {}} />
+      {open && <ApprovalPrompt pending={pending} inputRouter={approval} onDecide={(id, decision) => { decide(id, decision); setOpen(false); }} />}</>;
+  }
+  await withTerminal(<App />, 120, async terminal => {
+    await terminal.key('draft');
+    await vi.waitFor(() => expect(terminal.read()).toContain('draft'));
+    terminal.reset(); await terminal.key('m');
+    await vi.waitFor(() => expect(terminal.read()).toContain('Do you want to proceed?'));
+    terminal.reset(); await terminal.key('1');
+    await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('test', { kind: 'approved', scope: 'once' }));
+    await vi.waitFor(() => expect(terminal.read()).toContain('draft'));
+    expect(terminal.read()).not.toContain('draft1');
+  });
+});
+
+
+it('groups adjacent successful reads and searches without swallowing failures or assistant text', async () => {
+  const pair = (id: string, name: string, input: Record<string, string>, value: any): ModelMessage[] => [
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: id, toolName: name, input }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: id, toolName: name, output: { type: 'json', value } }] },
+  ];
+  const messages: ModelMessage[] = [
+    { role: 'user', content: 'inspect' },
+    ...pair('a', 'file_read', { path: 'a.ts' }, { data: { linesRead: 2, content: 'A_BODY' } }),
+    ...pair('b', 'file_read', { path: 'b.ts' }, { data: { linesRead: 1, content: 'B_BODY' } }),
+    ...pair('c', 'grep', { pattern: 'needle' }, { data: { matches: ['a.ts:1:needle'] } }),
+    ...pair('d', 'file_read', { path: 'missing.ts' }, { error: 'not found' }),
+    { role: 'assistant', content: 'boundary' },
+    ...pair('e', 'glob', { pattern: '*.ts' }, { data: { files: ['a.ts'] } }),
+  ];
+  const projection = groupReadSearchHistory(messages, projectToolHistory(messages));
+  expect(projection.groups.get(1)?.calls.map(call => call.id)).toEqual(['a', 'b', 'c']);
+  expect([...projection.hidden]).toEqual([3, 5]);
+  expect(projection.groups.get(7)?.calls[0].id).toBe('d');
+  expect(projection.groups.get(10)?.calls[0].id).toBe('e');
+  await withTerminal(<MessageList messages={messages} streamingText="" isThinking={false}
+    toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Read 2 files, Searched 1 time'));
+    expect(terminal.read()).toContain('not found');
+    expect(terminal.read()).toContain('boundary');
+    expect(terminal.read()).not.toContain('A_BODY');
+  });
+  await withTerminal(<MessageList messages={messages} streamingText="" isThinking={false} expandToolResults
+    toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('A_BODY'));
+    expect(terminal.read()).toContain('B_BODY');
+    expect(terminal.read()).toContain('not found');
+  });
+});
+
+
+it('uses the reference Read permission dialog layout and only the trusted read-directory grant', async () => {
+  const request = { toolName: 'file_read', args: { path: '/outside/pptx/SKILL.md' }, sessionId: 's', workspace: '/workspace', policyVersion: 'p',
+    permissionSuggestions: [{ type: 'addRules' as const, rules: [{ toolName: 'Read' as const, ruleContent: '//outside/pptx/**' }], behavior: 'allow' as const, destination: 'session' as const }] };
+  const options = permissionOptions(request);
+  expect(options).toHaveLength(3);
+  expect(options[1].decision.scope).toBe('permissionUpdates');
+  const decide = vi.fn();
+  await withTerminal(<ApprovalPrompt pending={{ id: 'read', request, resolve: vi.fn() }} onDecide={decide} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Read file'));
+    expect(terminal.read()).toContain('Read(/outside/pptx/SKILL.md)');
+    expect(terminal.read()).toContain('Do you want to proceed?');
+    expect(terminal.read()).toContain('allow reading from /outside/pptx/');
+    expect(terminal.read()).toContain('Esc to cancel');
+    expect(terminal.read()).not.toContain('Arguments:');
+    await terminal.key('2');
+    await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('read', { kind: 'approved', scope: 'permissionUpdates' }));
+  });
+});
+
+
+it('retains a generated but uncommitted reply with an explicit warning after a persistence failure', async () => {
+  await withTerminal(<MessageList messages={[]} streamingText="" isThinking={false}
+    uncommittedReply="Generated answer survives" toolCalls={[]} toolResults={[]}
+    commandOutput={null} commandType={null} error="Agent final reply commit conflict" />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Generated answer survives'));
+    expect(terminal.read()).toContain('not committed to the session');
+    expect(terminal.read()).toContain('Agent final reply commit conflict');
+  });
+});
+
+it('model picker separates focus from selection and commits only once', async () => {
+  const router = createModelRouter({ defaultAiProvider: 'local', localModel: 'alpha,beta' });
+  const select = vi.fn();
+  await withTerminal(<ModelPicker router={router} onSelect={select} onCancel={() => {}} />, 80, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Select model'));
+    expect(t.read()).toMatch(/❯ 1\. Default \(recommended\) ✓/);
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯ 2\. alpha/));
+    expect(select).not.toHaveBeenCalled();
+    await t.key('\r');
+    await vi.waitFor(() => expect(select).toHaveBeenCalledWith('alpha', undefined));
+    expect(select).toHaveBeenCalledTimes(1);
+  });
+});
+it('model picker scrolls and cancels without committing', async () => {
+  const router = createModelRouter({ defaultAiProvider: 'local', localModel: Array.from({length: 15}, (_, i) => 'model-' + i).join(',') });
+  const select = vi.fn(), cancel = vi.fn();
+  await withTerminal(<ModelPicker router={router} onSelect={select} onCancel={cancel} />, 80, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Showing 1-10 of 16'));
+    t.reset(); await t.key('\x1b[A');
+    await vi.waitFor(() => expect(t.read()).toContain('Showing 7-16 of 16'));
+    await t.key('\x1b');
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    expect(select).not.toHaveBeenCalled();
+  });
+});
+
+
+it('recalls older prompts and restores the original draft without sending', async () => {
+  const submit = vi.fn();
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} loadHistory={() => ['latest prompt', 'older prompt']} />, 80, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
+    await t.key('my draft');
+    await vi.waitFor(() => expect(t.read()).toContain('my draft'));
+    t.reset(); await t.key('\x1b[A');
+    await vi.waitFor(() => expect(t.read()).toContain('latest prompt'));
+    t.reset(); await t.key('\x1b[A');
+    await vi.waitFor(() => expect(t.read()).toContain('older prompt'));
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toContain('latest prompt'));
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toContain('my draft'));
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+it('searches history with Ctrl+R and fills the composer without auto-submission', async () => {
+  const submit = vi.fn();
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} loadHistory={() => ['first prompt', 'find me', 'last prompt']} />, 80, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
+    await t.key('\x12');
+    await vi.waitFor(() => expect(t.read()).toContain('Search prompts'));
+    t.reset(); await t.key('find');
+    await vi.waitFor(() => { expect(t.read()).toContain('find me'); expect(t.read()).not.toContain('first prompt'); });
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => { expect(t.read()).toContain('find me'); expect(t.read()).not.toContain('Search prompts'); });
+    expect(submit).not.toHaveBeenCalled();
+    await t.key('\r');
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('find me'));
+  });
+});
+
+
+it('matches reference slash column widths, padding, Unicode truncation and centered window', () => {
+  const items = [{ name: '/help', desc: 'Show   available\ncommands' }, { name: '/permissions', desc: 'Permission mode' }];
+  expect(commandSuggestionColumns(items, 80)).toBe(17);
+  expect(commandSuggestionColumns(items, 40)).toBe(16);
+  const row = formatCommandSuggestion(items[0], 17, 80);
+  expect(row.name).toBe('/help' + ' '.repeat(12));
+  expect(row.description).toBe('Show available commands');
+  const narrow = formatCommandSuggestion({ name: '/超长命令名称', desc: '中文中文中文中文' }, 8, 20);
+  expect(stringWidth(narrow.name)).toBe(8);
+  expect(stringWidth(narrow.description)).toBeLessThanOrEqual(8);
+  expect(narrow.name).toContain('…');
+  expect(narrow.description).toContain('…');
+  expect(commandSuggestionWindow(19, 0, 40)).toEqual({ start: 0, end: 6 });
+  expect(commandSuggestionWindow(19, 8, 40)).toEqual({ start: 5, end: 11 });
+  expect(commandSuggestionWindow(19, 18, 40)).toEqual({ start: 13, end: 19 });
+});
+
+
+it('reviews real denied operation entries and requests retry only on explicit confirmation', async () => {
+  const onRetry = vi.fn(), onClose = vi.fn();
+  const policy = { getPermissionPanelSnapshot: () => ({ mode: 'default', version: 'v1', editable: true, rules: [], directories: [] }) } as unknown as PermissionPolicy;
+  const denial = { id: 'denied-1', toolName: 'bash', display: 'echo denied-fixture', reason: 'Denied by active permission policy', timestamp: 1, retryCommand: 'echo denied-fixture' };
+  await withTerminal(<PermissionRuleList policy={policy} workspace="/workspace" sessionId="s" denials={[denial]} onRetry={onRetry} onClose={onClose} />, 100, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Recently denied'));
+    expect(t.read()).toContain('echo denied-fixture');
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => expect(t.read()).toContain('Denied tool details'));
+    t.reset(); await t.key('r');
+    await vi.waitFor(() => expect(t.read()).toContain('Retry denied command?'));
+    expect(onRetry).not.toHaveBeenCalled();
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯ Request retry/));
+    await t.key('\r');
+    await vi.waitFor(() => expect(onRetry).toHaveBeenCalledWith([denial]));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('explains shadowed permission rules without altering precedence', () => {
+  const allow = { action: 'allow' as const, pattern: 'Bash(ls:*)', source: 'local' };
+  const deny = { action: 'deny' as const, pattern: 'Bash', source: 'managed' };
+  expect(shadowingRule(allow, [allow, deny])).toEqual(deny);
+  expect(describeRule(allow.pattern)).toContain('starting with ls');
+});
+
+
+it('selects multiple recent denials and confirms a batch without changing rules', async () => {
+  const onRetry = vi.fn();
+  const policy = { getPermissionPanelSnapshot: () => ({ mode: 'default', version: 'v1', editable: true, rules: [], directories: [] }) } as unknown as PermissionPolicy;
+  const denials = [1, 2].map(i => ({ id: String(i), toolName: 'bash', display: 'echo item-' + i, reason: 'Denied', timestamp: 1, retryCommand: 'echo item-' + i }));
+  await withTerminal(<PermissionRuleList policy={policy} workspace="/workspace" sessionId="s" denials={denials} onRetry={onRetry} onClose={() => {}} />, 100, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Recently denied'));
+    t.reset(); await t.key(' ');
+    await vi.waitFor(() => expect(t.read()).toContain('1 selected for retry'));
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯ ✗ echo item-2/));
+    t.reset(); await t.key(' ');
+    await vi.waitFor(() => expect(t.read()).toContain('2 selected for retry'));
+    t.reset(); await t.key('r');
+    await vi.waitFor(() => expect(t.read()).toContain('Retry denied commands?'));
+    expect(onRetry).not.toHaveBeenCalled();
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯ Request retry/));
+    await t.key('\r');
+    await vi.waitFor(() => expect(onRetry).toHaveBeenCalledWith(denials));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+it('moves between tab header, editable search and a focused permission rule', async () => {
+  const onClose = vi.fn();
+  const policy = { getPermissionPanelSnapshot: () => ({
+    mode: 'default', version: 'v1', editable: true, directories: [],
+    rules: [{ action: 'allow', pattern: 'Bash(git status)', source: 'local' }, { action: 'allow', pattern: 'Read', source: 'managed' }],
+  }) } as unknown as PermissionPolicy;
+  await withTerminal(<PermissionRuleList policy={policy} workspace="/workspace" sessionId="s" onClose={onClose} />, 100, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('↓ return'));
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯ Add a new rule/));
+    t.reset(); await t.key('\x1b[A');
+    await vi.waitFor(() => expect(t.read()).toContain('↓ return'));
+    t.reset(); await t.key('git');
+    await vi.waitFor(() => expect(t.read()).toContain('Type to filter'));
+    expect(t.read()).not.toContain('Read  managed');
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯ Bash\(git status\)/));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => expect(t.read()).toContain('Rule details'));
+    expect(t.read()).toContain('read-only');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+
+// Unlike the preceding panel tests this exercises SDK transport shutdown and
+// reconnect while Ink's single app input owner remains active.
+it('runs the real stdio server lifecycle through the routed MCP panel', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-mcp-panel-'));
+  const manager = new McpClientManager({ workspacePath: root });
+  function App() {
+    const router = React.useRef<McpPanelInput | null>(null);
+    useInput((input, key) => router.current?.(input, key));
+    return <McpPanel manager={manager} inputRouter={router} onClose={() => {}} />;
+  }
+  try {
+    const config = join(root, 'mcp.json');
+    await writeFile(config, JSON.stringify({ mcpServers: { fixture: {
+      command: process.execPath, args: [resolve('src/mcp/fixtures/echo.mjs')], enabled: true,
+    } } }));
+    await manager.loadConfig(config);
+    await manager.connectAll();
+    await manager.getAllTools();
+    await withTerminal(<App />, 120, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('1 tools'));
+      t.reset(); await t.key('\r');
+      await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+View tools/));
+      t.reset(); await t.key('\x1b[B');
+      await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+Disable server/));
+      t.reset(); await t.key('\r');
+      await vi.waitFor(() => expect(t.read()).toContain('Status: disabled'), { timeout: 5000 });
+      expect(manager.getServerStatuses()).toEqual([{ name: 'fixture', status: 'disabled' }]);
+      t.reset(); await t.key('\x1b[B');
+      await vi.waitFor(() => expect(t.read()).toMatch(/❯\s+Enable server/));
+      t.reset(); await t.key('\r');
+      await vi.waitFor(() => expect(t.read()).toContain('Status: connected'), { timeout: 5000 });
+      expect(await manager.callTool('mcp__fixture__echo', { text: 'panel-reconnected' }))
+        .toMatchObject({ content: [{ text: 'panel-reconnected' }] });
+    });
+  } finally { await manager.disconnectAll(); await rm(root, { recursive: true, force: true }); }
+}, 15000);
+
+
+it('edits whole Emoji and combining graphemes without splitting or normalizing the draft', async () => {
+  const submit = vi.fn();
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} />, 80, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
+    const family = '👨‍👩‍👧‍👦';
+    t.reset(); await t.key('中' + family + 'e\u0301');
+    await vi.waitFor(() => expect(t.read()).toContain('中' + family + 'e\u0301'));
+    t.reset(); await t.key('\x1b[D');
+    await vi.waitFor(() => expect(t.read()).toContain('中' + family + 'e\u0301'));
+    // The test sink records whole render frames, not the current terminal.
+    // Reset after the cursor-only frame; retain the negative deletion check.
+    t.reset(); await t.key('\x7f');
+    await vi.waitFor(() => { expect(t.read()).toContain('中e\u0301'); expect(t.read()).not.toContain(family); });
+    t.reset(); await t.key('X');
+    await vi.waitFor(() => expect(t.read()).toContain('中Xe\u0301'));
+    t.reset(); await t.key('\x04');
+    await vi.waitFor(() => expect(t.read()).toContain('中X'));
+    expect(t.read()).not.toContain('e\u0301');
+    await t.key('\r');
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('中X'));
+  });
+});
+
+it('preserves cursor editing within history search without submitting a model request', async () => {
+  const submit = vi.fn();
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} loadHistory={() => ['中X', 'other']} />, 80, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
+    await t.key('\x12');
+    await vi.waitFor(() => expect(t.read()).toContain('Search prompts'));
+    t.reset(); await t.key('中😀X');
+    await vi.waitFor(() => expect(t.read()).toContain('中😀X'));
+    t.reset(); await t.key('\x1b[D');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    await t.key('\x7f');
+    await vi.waitFor(() => expect(t.read()).toContain('Filter history: 中X'));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => { expect(t.read()).toContain('中X'); expect(t.read()).not.toContain('Search prompts'); });
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+it('completes a reference at the middle cursor in real Ink and preserves the rest of the prompt', async () => {
+  const submit = vi.fn();
+  const listReferenceFiles = async () => ['src/only.ts'];
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} listReferenceFiles={listReferenceFiles} />, 120, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
+    await t.key('read @src/o then');
+    await vi.waitFor(() => expect(t.read()).toContain('read @src/o then'));
+    t.reset();
+    for (let i = 0; i < ' then'.length; i++) {
+      await t.key('\x1b[D');
+      // Ink's escape-sequence parser may merge a burst of cursor keys.
+      await new Promise(resolve => setTimeout(resolve, 60));
+    }
+    await vi.waitFor(() => expect(t.read()).toContain('@src/only.ts'));
+    t.reset(); await t.key('\t');
+    await vi.waitFor(() => expect(t.read()).toContain('read @src/only.ts then'));
+    expect(submit).not.toHaveBeenCalled();
+    await t.key('\r');
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('read @src/only.ts then'));
+  });
+});
+
+
+it('fills a prompt command with named args on Enter and submits only after arguments are typed',async()=>{
+  const submit=vi.fn();
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit}
+    skillCommands={[{name:'/review',desc:'Review code',argumentHint:'<file> <mode>',argNames:['file','mode']}]} />,120,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toContain('Type your query'));
+    await t.key('/rev');
+    await vi.waitFor(()=>expect(t.read()).toContain('/review'));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(()=>expect(t.read()).toContain('<file> <mode>'));
+    expect(submit).not.toHaveBeenCalled();
+    t.reset(); await t.key('"a b.ts" ');
+    await vi.waitFor(()=>expect(t.read()).toContain('[mode]'));
+    t.reset(); await t.key('strict');
+    await vi.waitFor(()=>expect(t.read()).toContain('strict'));
+    await t.key('\r');
+    await vi.waitFor(()=>expect(submit).toHaveBeenCalledWith('/review "a b.ts" strict'));
   });
 });

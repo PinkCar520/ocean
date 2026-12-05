@@ -37,6 +37,8 @@ export interface ToolContext {
   getSessionId?: () => string;
   runId?: string;
   toolCallId?: string;
+  /** Host-only invocation channel, never part of a tool input schema. */
+  skillInvocation?: 'user';
   signal?: AbortSignal;
 }
 
@@ -57,6 +59,11 @@ export interface SkillManifest {
   description: string;
   'allowed-tools'?: string[];
   'requires-approval'?: string[];
+  'disable-model-invocation'?: boolean;
+  'user-invocable'?: boolean;
+  'argument-hint'?: string;
+  arguments?: string[];
+  paths?: string[];
   compatibility?: string;
   locales?: Record<string, {
     displayName: string;

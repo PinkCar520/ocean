@@ -74,7 +74,7 @@ interface AgentTool extends CliToolGate {
   toModelOutput?: any;
   requiresApproval: (input: any) => boolean;
   beforeApproval: (input: any) => Promise<string | undefined>;
-  execute: (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string }) => Promise<any>;
+  execute: (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string; skillInvocation?: 'user' }) => Promise<any>;
 }
 
 /** Adapt local tools to the current AI SDK contract and pass cancellation to executors. */
@@ -377,7 +377,7 @@ export async function toAgentToolSet(
             ? `Permission policy denied ${name}. Check the active Ocean settings.`
             : undefined;
         },
-        execute: async (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string }) => {
+        execute: async (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string; skillInvocation?: 'user' }) => {
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return { error: `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.` };
           }
@@ -448,7 +448,7 @@ export async function toAgentToolSet(
             if (permissionPolicy.getPolicyVersion() !== policyVersion) throw new Error('Permission policy changed during file operation.');
           };
           const evaluateCheckpointPath = (tool: 'file_read' | 'file_write', target: string) => permissionPolicy.evaluate(tool, { path: target });
-          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, getSandboxPolicy: cwd => permissionPolicy.getSandboxPolicy(cwd), signal: options?.abortSignal, toolCallId: options?.toolCallId });
+          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, getSandboxPolicy: cwd => permissionPolicy.getSandboxPolicy(cwd), signal: options?.abortSignal, toolCallId: options?.toolCallId, skillInvocation: name === 'activate_skill' ? options?.skillInvocation : undefined });
         },
       }];
     }),
@@ -513,7 +513,17 @@ export async function toAgentToolSet(
   for (const definition of mcpDefinitions) {
     tools[definition.name] = {
       description: definition.description || `Call ${definition.name} on MCP server ${definition.server}.`,
-      inputSchema: jsonSchema(definition.inputSchema as any),
+      inputSchema: jsonSchema<Record<string, unknown>>(definition.inputSchema as any, {
+        validate: async (value: unknown) => {
+          if (!value || typeof value !== 'object' || Array.isArray(value))
+            return { success: false as const, error: new Error('MCP tool arguments must be an object.') };
+          // Use the same compiled MCP schema that the transport validates.
+          const result = definition.validateInput(value);
+          return result.valid
+            ? { success: true as const, value: value as Record<string, unknown> }
+            : { success: false as const, error: new Error('Invalid MCP tool arguments.') };
+        },
+      }),
       // MCP server tools can have arbitrary side effects; require approval by default.
       requiresApproval: (input: any) => permissionPolicy.evaluate(definition.name, input, definition.server) === 'ask',
       permissionServer: definition.server,
@@ -527,7 +537,7 @@ export async function toAgentToolSet(
           ? `Permission policy denied MCP server ${definition.server}. Check the active Ocean settings.`
           : undefined;
       },
-      execute: async (input: Record<string, any>, options: { abortSignal?: AbortSignal; toolCallId?: string }) => {
+      execute: async (input: Record<string, any>, options: { abortSignal?: AbortSignal; toolCallId?: string; skillInvocation?: 'user' }) => {
         if (await taskPlan.isPlanMode()) {
           return { error: `Plan mode is active. MCP tool ${definition.name} is blocked until task_plan(action="exit") ends planning.` };
         }

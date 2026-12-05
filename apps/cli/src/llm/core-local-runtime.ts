@@ -9,6 +9,7 @@ import {
   type RuntimeEventStore,
   normalizeToolOutput,
   replayRuntime,
+  skillRevisionDigest,
   type AgentCompletionPort,
   type AgentExecutionResult,
   type ToolAuthorization,
@@ -16,9 +17,12 @@ import {
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
 import { SessionTranscriptPort } from '../utils/agent-transcript-port.js';
 import { createCliRuntimeRecovery } from '../utils/core-runtime-recovery.js';
-import { readCoreFinalText, readCoreStopFeedback, type SessionStore } from '../utils/session-store.js';
+import { coreReplyText, readCoreFinalText, readCoreStopFeedback, type SessionStore } from '../utils/session-store.js';
 import type { LoadedSkill } from '../types.js';
-import { createSessionSkillPort } from '../skills/core-session-skills.js';
+import { createSessionSkillPort, type SessionSkillActivation } from '../skills/core-session-skills.js';
+import { buildCatalogXml } from '../skills/loader.js';
+import { conditionalSkillNames } from '../skills/conditionalSkills.js';
+import { manualSkillInput } from '../skills/manualInvocation.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
 import type { AnyApprovalHandler } from './chat.js';
@@ -26,12 +30,18 @@ import { recoveryStatePrompt } from './recovery-state.js';
 import { contextBudget, contextTokens, ContextCompactionError } from './compaction.js';
 import { createAiSdkModelPort } from './core-model-adapter.js';
 import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js';
+import { assistantMessageFromDecision, messagesFromDecision } from './messages.js';
+import type { ContentStreamEvent } from './contentStream.js';
 
 /**
  * Programmatic local execution entrypoint for Ocean Core v2.
  * The CLI print, readline and Ink main turn paths use this shared entrypoint.
  * Ephemeral turns can use the same engine with in-memory storage.
  */
+type UserPrompt = Extract<ModelMessage, { role: 'user' }>['content'];
+const hasPrompt = (prompt: UserPrompt): boolean => typeof prompt === 'string' ? !!prompt.trim() : prompt.length > 0;
+const samePrompt = (a: UserPrompt, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
 type CoreContextReservation = {
   systemPrompt: string;
   historicalData: readonly ModelMessage[];
@@ -61,8 +71,11 @@ type CoreLocalOptions = {
   maxSteps?: number;
   streaming?: boolean;
   onText?: (delta: string) => void;
-  onToolCall?: (name: string, input: unknown) => void;
-  onToolResult?: (name: string, result: unknown) => void;
+  onStreamEvent?: (event: ContentStreamEvent) => void;
+  onAssistantMessage?: (message: ModelMessage) => void;
+  onTranscript?: (messages: readonly ModelMessage[]) => void;
+  onToolCall?: (name: string, input: unknown, toolCallId: string) => void;
+  onToolResult?: (name: string, result: unknown, toolCallId: string) => void;
   beforeToolUse?: (name: string, input: unknown, callId: string) => Promise<string | undefined>;
   afterToolUse?: (name: string, input: unknown, callId: string, output: unknown) => Promise<unknown>;
   onToolFailure?: (name: string, input: unknown, callId: string, error: unknown) => Promise<void>;
@@ -71,7 +84,7 @@ type CoreLocalOptions = {
 };
 
 export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' | 'resume'> & (
-  { runId: string; resume?: boolean } | { prompt: string }
+  { runId: string; resume?: boolean } | { prompt: UserPrompt }
 )) {
   const events = new FileRuntimeEventStore(options.runtimeDirectory ?? join(homedir(), '.ocean', 'runtime'));
   if ('runId' in options) return executeCoreLocal(options, events);
@@ -97,7 +110,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         throw new Error('Unresolved tool effects require manual reconciliation');
       // A restart without a new prompt can also recover a final reply whose
       // terminal event made it to disk before the caller received the result.
-      if (snapshot.state === 'completed' && !prompt.trim() && session.coreTurn?.runId === id &&
+      if (snapshot.state === 'completed' && !hasPrompt(prompt) && session.coreTurn?.runId === id &&
           session.coreTurn.finalText !== undefined) unfinished.push({ id, revision: snapshot.revision });
       continue;
     }
@@ -110,10 +123,10 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
     const previous = promptIndex === undefined
       ? [...session.messages].reverse().find(message => message.role === 'user')
       : session.messages[promptIndex];
-    if (prompt && prompt !== previous?.content) {
+    if (hasPrompt(prompt) && !samePrompt(prompt, previous?.content)) {
       throw new Error('An unfinished turn is pending. Run ocean -p --resume <session-id> without a prompt, or retry the saved prompt.');
     }
-  } else if (!prompt.trim()) {
+  } else if (!hasPrompt(prompt)) {
     throw new Error('No unfinished turn is available. Provide a new prompt.');
   }
   const runId = pending?.id ?? randomUUID();
@@ -154,6 +167,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         const completed = snapshot.state === 'completed' ? snapshot
           : await runtime.transition(runId, 'completed', final.receipt.runtimeRevision + 1);
         if (final.text) options.onText?.(final.text);
+        try { options.onTranscript?.(structuredClone(persisted.messages)); } catch { /* display only */ }
         return { text: final.text, snapshot: completed };
       }
 
@@ -193,11 +207,10 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
       // It may be from a previous committed round or the failed write window.
       // Refuse ambiguity rather than granting an extra model request.
       const feedbackIndex = persisted.messages.length - 2;
-      if (last?.role === 'user' && previous?.role === 'assistant' &&
-          typeof previous.content === 'string' && feedbackIndex > (persisted.coreTurn?.promptIndex ?? -1) &&
+      if (last?.role === 'user' && coreReplyText(previous) !== undefined && feedbackIndex > (persisted.coreTurn?.promptIndex ?? -1) &&
           stop?.messageIndex !== feedbackIndex)
         throw new Error('Previous Stop feedback has no matching Run receipt; manual recovery is required.');
-      if (snapshot.completionVerified || (last?.role === 'assistant' && typeof last.content === 'string' &&
+      if (snapshot.completionVerified || (coreReplyText(last) !== undefined &&
           persisted.messages.length - 1 > (persisted.coreTurn?.promptIndex ?? -1)))
         throw new Error('Previous final reply has no matching Run receipt; manual recovery is required.');
       await runtime.markInterrupted(runId);
@@ -222,6 +235,7 @@ export async function runOceanCoreEphemeral(
 async function executeCoreLocal(
   options: Omit<CoreLocalOptions, 'sessionStore'> & {
     sessionStore?: SessionStore; initialMessages?: readonly ModelMessage[];
+    inheritedSkills?: readonly SessionSkillActivation[];
     serializeSessionWrite?: <T>(write: () => Promise<T>) => Promise<T>;
   },
   events: RuntimeEventStore,
@@ -256,6 +270,32 @@ async function executeCoreLocal(
       systemPrompt,
       signal: options.signal,
       approvalHandler: options.delegation?.approvalHandler,
+      skills: options.skills,
+      authorizeSkillPreload: async name => {
+        const version = await options.authorization.policyVersion?.();
+        const decision = await options.authorization.evaluate({ runId: options.runId, invocationId: 'subagent-preload:' + name,
+          toolName: 'activate_skill', input: { skill_name: name } });
+        return decision === 'allow' && version === await options.authorization.policyVersion?.();
+      },
+      inheritSkills: async () => {
+        const history = await events.read(options.runId);
+        const snapshot = replayRuntime(options.runId, history);
+        const bindings = new Map<string, SessionSkillActivation>();
+        for (const event of history) {
+          if (event.type !== 'skill.activated') continue;
+          if (event.source === 'registry') throw new Error('Invalid local Skill source');
+          // An authorized parent command is not a child grant. Carry only
+          // effective restrictions and mandatory approval requirements.
+          const allowedTools = snapshot.skillCommandPolicyVersions?.[event.skillId] === undefined
+            ? snapshot.skillToolConstraints[event.skillId] ?? undefined : undefined;
+          const requiresApproval = snapshot.skillApprovalTools?.[event.skillId];
+          if (allowedTools === undefined && requiresApproval === undefined) continue;
+          bindings.set(event.skillId, { id: event.skillId, source: event.source,
+            revision: skillRevisionDigest(['inherited-skill-v1', options.runId, event.skillRevision ?? null,
+              allowedTools ?? null, requiresApproval ?? null]), allowedTools, requiresApproval });
+        }
+        return [...bindings.values()];
+      },
       run: async (initialMessages, child) => {
         const sessionId = child.journal?.sessionId ?? randomUUID();
         const sessionStore = child.journal?.store;
@@ -267,7 +307,7 @@ async function executeCoreLocal(
         }
         return executeCoreLocal({
           sessionStore, sessionId, runId: randomUUID(), workspace: options.workspace,
-          initialMessages, serializeSessionWrite: child.serializeSessionWrite,
+          initialMessages, serializeSessionWrite: child.serializeSessionWrite, inheritedSkills: child.inheritedSkills,
           model: child.model, systemPrompt: child.systemPrompt, tools: child.tools,
           authorization: options.authorization, streaming: true,
           maxSteps: child.maxSteps, signal: child.signal,
@@ -277,7 +317,40 @@ async function executeCoreLocal(
       ...(sessions && { persistence: { store: sessions, sessionId: options.sessionId, workspace: options.workspace } }),
     }),
   } : options.tools;
-  const { host: rawHost, resolveTool } = createCliToolHost(tools);
+  // The reserved user prompt (or the explicit ephemeral user message) is
+  // the only manual command authority. A model cannot supply this channel.
+  const promptMessage = reserved && saved?.coreTurn?.promptIndex !== undefined
+    ? saved.messages[saved.coreTurn.promptIndex]
+    : !sessions ? options.initialMessages?.[0] : undefined;
+  const manual = promptMessage?.role === 'user' ? manualSkillInput(promptMessage.content, options.skills ?? []) : undefined;
+  const manualId = 'manual-skill-' + options.runId;
+  let manualIssued = false;
+  let manualDispatched = false;
+  let manualSucceeded = false;
+  const { host: rawHost, resolveTool: resolveRawTool } = createCliToolHost(tools, invocation => {
+    if (!manual || !manualIssued || manualDispatched || invocation.id !== manualId ||
+        invocation.toolName !== 'activate_skill' || !invocation.input || typeof invocation.input !== 'object' ||
+        !('skill_name' in invocation.input) || invocation.input.skill_name !== manual.skill_name ||
+        !('args' in invocation.input) || invocation.input.args !== manual.args) return false;
+    manualDispatched = true;
+    return true;
+  });
+  const conditionalSkills = (options.skills ?? []).filter(skill => skill.manifest.paths?.length);
+  let conditionalNames = new Set<string>();
+  let requestSystemPrompt = systemPrompt;
+  const baseCatalog = buildCatalogXml(options.skills ?? []).trimEnd();
+  const conditionalBlocked = (name: string, input: unknown) => name === 'activate_skill' &&
+    !!input && typeof input === 'object' && 'skill_name' in input &&
+    conditionalSkills.some(skill => skill.manifest.name === input.skill_name && !conditionalNames.has(skill.manifest.name));
+  const resolveTool = (name: string) => {
+    const descriptor = resolveRawTool(name);
+    if (!descriptor || name !== 'activate_skill') return descriptor;
+    return { ...descriptor, validate: async (input: unknown) => {
+      const parsed = await descriptor.validate(input);
+      if (conditionalBlocked(name, parsed)) throw new Error('Conditional Skill is not available for the files used in this session.');
+      return parsed;
+    } };
+  };
   // The Core write-ahead event precedes this host call. The existing CLI
   // journal provides a second durable side-effect fence before dispatch.
   // Stable call IDs are never replayed, even if the model/provider retries.
@@ -285,6 +358,7 @@ async function executeCoreLocal(
     execute: async invocation => {
       const invoke = async () => {
         try {
+          if (conditionalBlocked(invocation.toolName, invocation.input)) return { error: 'Conditional Skill is not available for the files used in this session.' };
           const blocked = await options.beforeToolUse?.(invocation.toolName, invocation.input, invocation.id);
           if (blocked) return { error: blocked };
           const output = await rawHost.execute(invocation);
@@ -320,18 +394,30 @@ async function executeCoreLocal(
   const engine = new AgentExecutionEngine<ModelMessage>({
     events,
     host,
-    model: options.streaming
-      ? createAiSdkStreamingModelPort({
-          model: options.model,
-          systemPrompt,
-          tools,
-          onText: options.onText,
-        })
-      : createAiSdkModelPort({
-          model: options.model,
-          systemPrompt,
-          tools,
-        }),
+    model: {
+      next: async (messages, signal, policy) => {
+        if (manual && !manualIssued) {
+          const persisted = await transcript.load(options.sessionId);
+          const hasCall = persisted.some(message => message.role === 'assistant' && Array.isArray(message.content) &&
+            message.content.some(part => part.type === 'tool-call' && part.toolCallId === manualId && part.toolName === 'activate_skill'));
+          manualIssued = true;
+          if (hasCall) {
+            manualSucceeded = skillPort.restoreSkills(persisted, manualId).some(skill => skill.id === manual.skill_name);
+            manualDispatched = true;
+          } else {
+            if (!tools.activate_skill) throw new Error('Skill activation tool is unavailable.');
+            const skill = options.skills?.find(item => item.manifest.name === manual.skill_name);
+            if (skill?.manifest['user-invocable'] === false) throw new Error('Skill is not user-invocable.');
+            return { kind: 'tools' as const, calls: [{ id: manualId, name: 'activate_skill', input: manual }] };
+          }
+        }
+        if (manual && !manualSucceeded) throw new Error('User Skill activation failed.');
+        const modelPort = options.streaming
+          ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onText: options.onText, onStreamEvent: options.onStreamEvent })
+          : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools });
+        return modelPort.next(messages, signal, policy);
+      },
+    },
     transcript: {
       load: id => transcript.load(id),
       append: (id, length, messages) => serializeSessionWrite(() => transcript.append(id, length, messages)),
@@ -350,37 +436,37 @@ async function executeCoreLocal(
       (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history)),
     }),
     prepareContext: async (messages, signal) => {
+      if (conditionalSkills.length) {
+        conditionalNames = conditionalSkillNames(conditionalSkills, messages, options.workspace);
+        requestSystemPrompt = systemPrompt.replace(baseCatalog, buildCatalogXml(options.skills ?? [], conditionalNames).trimEnd());
+      }
       const transcript = options.prepareContext
-        ? await options.prepareContext(messages, signal, { systemPrompt, historicalData })
+        ? await options.prepareContext(messages, signal, { systemPrompt: requestSystemPrompt, historicalData })
         : messages;
-      if (!historicalData.length) return transcript;
+      if (!historicalData.length && !conditionalSkills.length) return transcript;
       // Keep metadata outside transcript, compaction fingerprints and summaries.
       const request = [...historicalData, ...transcript];
-      if (!options.prepareContext && contextTokens([{ role: 'system', content: systemPrompt }, ...request]) >= contextBudget({}))
+      if (!options.prepareContext && contextTokens([{ role: 'system', content: requestSystemPrompt }, ...request]) >= contextBudget({}))
         throw new ContextCompactionError('Recovered execution context exceeds the default request budget.');
       return request;
     },
     authorization: options.authorization,
     restoreSkills: async sessionId => {
-      return skillPort.restoreSkills(await transcript.load(sessionId));
+      return [...(options.inheritedSkills ?? []), ...skillPort.restoreSkills(await transcript.load(sessionId))];
     },
-    activatedSkill: (name, result) =>
-      skillPort.activatedSkill(name, result) ?? options.activatedSkill?.(name, result),
+    activatedSkill: (name, result) => {
+      const isManual = !!manual && manualDispatched && !manualSucceeded && name === 'activate_skill';
+      const binding = skillPort.activatedSkill(name, result, false, isManual);
+      if (isManual && binding?.id === manual.skill_name) manualSucceeded = true;
+      return binding ?? options.activatedSkill?.(name, result);
+    },
     resolveTool,
     onToolCall: options.onToolCall,
     onToolResult: options.onToolResult,
-    toMessage: decision => ({ role: 'assistant', content: decision.kind === 'complete' ? decision.text : '' }),
-    toMessages: (decision, result) => {
-      if (decision.kind === 'complete') return [{ role: 'assistant', content: decision.text }];
-      const call = decision.calls[0];
-      return [
-        { role: 'assistant', content: [
-          ...(decision.text ? [{ type: 'text', text: decision.text }] : []),
-          { type: 'tool-call', toolCallId: call.id, toolName: call.name, input: call.input },
-        ] },
-        { role: 'tool', content: [{ type: 'tool-result', toolCallId: call.id, toolName: call.name, output: { type: 'json', value: result ?? null } }] },
-      ] as ModelMessage[];
-    },
+    onModelDecision: options.onAssistantMessage ? decision => options.onAssistantMessage?.(assistantMessageFromDecision(decision)) : undefined,
+    onTranscript: options.onTranscript,
+    toMessage: assistantMessageFromDecision,
+    toMessages: messagesFromDecision,
     completion: options.completion,
   });
   return options.resume
