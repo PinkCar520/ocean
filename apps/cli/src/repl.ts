@@ -968,7 +968,7 @@ async function handleCommand(
   },
 ): Promise<void> {
   const parts = cmd.slice(1).split(' ');
-  const command = parts[0].toLowerCase();
+  const command = (builtinCommandName('/' + parts[0]) ?? '/' + parts[0].toLowerCase()).slice(1);
   const args = parts.slice(1).join(' ');
 
   switch (command) {
@@ -1080,6 +1080,20 @@ async function handleCommand(
       } else if (args === 'reset' || args === 'clear') {
         policy.clearSessionUpdates();
         console.log(chalk.green(`Cleared ${policy.clearSessionGrants()} session grant(s) and permission updates.`));
+      } else if (!args && command === 'permissions') {
+        const snapshot = policy.getPermissionPanelSnapshot();
+        console.log(chalk.bold('\nPermissions:'));
+        for (const action of ['allow', 'ask', 'deny']) {
+          console.log(chalk.bold(action[0].toUpperCase() + action.slice(1)));
+          const rules = snapshot.rules.filter(rule => rule.action === action);
+          for (const rule of rules) console.log('  ' + JSON.stringify(rule.pattern) + '  ' + JSON.stringify(rule.source));
+          if (!rules.length) console.log(chalk.gray('  No configured rules'));
+        }
+        console.log(chalk.bold('Workspace'));
+        console.log('  ' + JSON.stringify(sessions.workspace) + ' (Original working directory)');
+        for (const directory of snapshot.directories) console.log('  ' + JSON.stringify(directory.path));
+        console.log(chalk.gray('Permission mode: ' + snapshot.mode));
+        console.log(chalk.gray('Open the interactive terminal UI to edit permission rules.'));
       } else if (!args) {
         console.log(chalk.bold('\n▤ Permission mode: ') + chalk.cyan(policy.getMode()));
         console.log(chalk.gray(`Available: ${modes.join(', ')}`));

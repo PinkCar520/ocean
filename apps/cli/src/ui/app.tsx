@@ -317,7 +317,7 @@ export function InkApp(props: InkAppProps) {
 
   const handleCommand = useCallback(async (cmd: string) => {
     const parts = cmd.slice(1).trim().split(/\s+/);
-    const command = parts[0].toLowerCase();
+    const command = (builtinCommandName('/' + parts[0]) ?? '/' + parts[0].toLowerCase()).slice(1);
     const args = parts.slice(1).join(' ');
 
     switch (command) {

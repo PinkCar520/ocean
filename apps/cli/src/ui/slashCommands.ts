@@ -22,6 +22,7 @@ export const COMMANDS = [
 
 export function builtinCommandName(input: string): string | undefined {
   const name = input.trim().split(/\s+/)[0].toLowerCase();
+  if (name === '/allowed-tools') return '/permissions';
   return COMMANDS.find(command => command.name === name)?.name;
 }
 export function commandHelp(): string {

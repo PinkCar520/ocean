@@ -13,4 +13,5 @@ it('keeps help, completion and the actual native dispatch names in sync', () => 
     expect(builtinCommandName(command.name.toUpperCase() + ' argument')).toBe(command.name);
   }
   expect(builtinCommandName('/unknown')).toBeUndefined();
+  expect(builtinCommandName('/allowed-tools')).toBe('/permissions');
 });
