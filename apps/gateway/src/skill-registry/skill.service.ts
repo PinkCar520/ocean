@@ -29,6 +29,8 @@ export interface CreateSkillDto {
 }
 
 export interface UpdateSkillDto {
+  manifest?: any;
+  compatibility?: string | null;
   name?: string;
   description?: string;
   category?: string;

@@ -4,7 +4,7 @@ import { PrismaClient } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
 import { execSync } from 'child_process';
-import { parseSkillPolicyToolList } from '../skill/policy-tool-list';
+import { parseSkillAllowedToolRules, parseSkillPolicyToolList } from '../skill/policy-tool-list';
 
 export interface ImportSkillDto {
   source: 'openclaw-hub' | 'claude-code' | 'git' | 'local';
@@ -271,7 +271,7 @@ export class SkillImportService {
     return {
       name: String(fm.name),
       description: String(fm.description),
-      allowedTools: parseSkillPolicyToolList(fm['allowed-tools'], 'frontmatter'),
+      allowedTools: parseSkillAllowedToolRules(fm['allowed-tools']),
       requiresApproval: parseSkillPolicyToolList(fm['requires-approval'], 'frontmatter'),
       compatibility: fm.compatibility ? String(fm.compatibility) : undefined,
       icon: this.inferIcon(fm.name),

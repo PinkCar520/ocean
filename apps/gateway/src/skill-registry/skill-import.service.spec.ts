@@ -19,12 +19,13 @@ describe('local Skill manifest import', () => {
   ['allowed-tools: [echo, read]\nrequires-approval: [echo]', ['echo', 'read'], ['echo']],
   ['allowed-tools: "echo, read"\nrequires-approval: echo', ['echo', 'read'], ['echo']],
   ['allowed-tools: []\nrequires-approval: []', [], []],
+  ['allowed-tools: "Bash(git status *) Read"', ['Bash(git status *)', 'Read'], undefined],
  ])('stores tool policy under the runtime contract names (%s)', async (policy, allowed, approval) => {
   const { importer, create } = testImporter();
   await importer.importSkill({ source: 'local', fileContent: fixture(policy) });
   expect(create).toHaveBeenCalledWith(expect.objectContaining({
    data: expect.objectContaining({
-    manifest: expect.objectContaining({ 'allowed-tools': allowed, 'requires-approval': approval }),
+    manifest: expect.objectContaining({ 'allowed-tools': allowed, ...(approval === undefined ? {} : { 'requires-approval': approval }) }),
    }),
   }));
  });
