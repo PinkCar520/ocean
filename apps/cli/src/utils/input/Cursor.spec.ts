@@ -25,3 +25,15 @@ it('supports reference movement and editing shortcuts', () => {
   expect(editCursor(cursor, 'a', { ctrl: true })?.offset).toBe(0)
   expect(editCursor(Cursor.fromText('a👋b', 40, 1), 'd', { ctrl: true })?.text).toBe('ab')
 })
+
+
+it('keeps the viewport centered on the actual cursor and preserves empty rows', () => {
+  const text = Array.from({ length: 30 }, (_, i) => 'line-' + i).join('\n')
+  const end = Cursor.fromText(text, 20, text.length)
+  expect(end.getViewportStartLine(6)).toBe(24)
+  expect(end.getViewportCharOffset(6)).toBe(text.indexOf('line-24'))
+  expect(end.getViewportCharEnd(6)).toBe(text.length)
+  const empty = Cursor.fromText('\n\n', 20, 1)
+  expect(empty.getPosition()).toEqual({ line: 1, column: 0 })
+  expect(empty.measuredText.getWrappedText()).toEqual(['', '', ''])
+})

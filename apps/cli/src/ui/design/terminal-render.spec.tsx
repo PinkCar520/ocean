@@ -652,3 +652,44 @@ it('runs the real stdio server lifecycle through the routed MCP panel', async ()
     });
   } finally { await manager.disconnectAll(); await rm(root, { recursive: true, force: true }); }
 }, 15000);
+
+
+it('edits whole Emoji and combining graphemes without splitting or normalizing the draft', async () => {
+  const submit = vi.fn();
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} />, 80, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
+    const family = '👨‍👩‍👧‍👦';
+    t.reset(); await t.key('中' + family + 'e\u0301');
+    await vi.waitFor(() => expect(t.read()).toContain('中' + family + 'e\u0301'));
+    t.reset(); await t.key('\x1b[D');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    await t.key('\x7f');
+    await vi.waitFor(() => expect(t.read()).toContain('中e\u0301'));
+    expect(t.read()).not.toContain(family);
+    t.reset(); await t.key('X');
+    await vi.waitFor(() => expect(t.read()).toContain('中Xe\u0301'));
+    t.reset(); await t.key('\x04');
+    await vi.waitFor(() => expect(t.read()).toContain('中X'));
+    expect(t.read()).not.toContain('e\u0301');
+    await t.key('\r');
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledWith('中X'));
+  });
+});
+
+it('preserves cursor editing within history search without submitting a model request', async () => {
+  const submit = vi.fn();
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} loadHistory={() => ['中X', 'other']} />, 80, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('Type your query'));
+    await t.key('\x12');
+    await vi.waitFor(() => expect(t.read()).toContain('Search prompts'));
+    t.reset(); await t.key('中😀X');
+    await vi.waitFor(() => expect(t.read()).toContain('中😀X'));
+    t.reset(); await t.key('\x1b[D');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    await t.key('\x7f');
+    await vi.waitFor(() => expect(t.read()).toContain('Filter history: 中X'));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => { expect(t.read()).toContain('中X'); expect(t.read()).not.toContain('Search prompts'); });
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
