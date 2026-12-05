@@ -129,6 +129,35 @@ describe('agent run recovery boundary', () => {
 });
 
 describe('agent cancellation', () => {
+ it.each(['complete', 'tools'] as const)('discards a %s model decision returned after cancellation', async kind => {
+  const { engine, events, transcript, calls } = fixture([]);
+  const ports = (engine as any).ports as AgentExecutionPorts<Message>;
+  const controller = new AbortController();
+  let verifications = 0;
+  ports.completion = { verify: async () => { verifications++; return ['verified']; } };
+  ports.model.next = async () => {
+   controller.abort(new Error('stream interrupted'));
+   return kind === 'complete' ? { kind: 'complete', text: 'late reply' } :
+    { kind: 'tools', calls: [{ id: 'late-call', name: 'shell', input: {} }] };
+  };
+  await expect(engine.run('session', 'run', 3, controller.signal)).rejects.toThrow('stream interrupted');
+  expect((await events.snapshot('run')).state).toBe('cancelled');
+  expect(verifications).toBe(0);
+  expect(calls()).toBe(0);
+  expect(transcript).toEqual([{ role: 'user', content: 'run a tool' }]);
+  expect((await events.read('run')).some(event => event.type === 'tool.proposed' || event.type === 'run.completion_verified')).toBe(false);
+ });
+ it('does not request the model after context preparation is cancelled', async () => {
+  const { engine, events } = fixture([]);
+  const ports = (engine as any).ports as AgentExecutionPorts<Message>;
+  const controller = new AbortController();
+  let requests = 0;
+  ports.prepareContext = async messages => { controller.abort(new Error('context interrupted')); return messages; };
+  ports.model.next = async () => { requests++; return { kind: 'complete', text: 'unexpected' }; };
+  await expect(engine.run('session', 'run', 3, controller.signal)).rejects.toThrow('context interrupted');
+  expect(requests).toBe(0);
+  expect((await events.snapshot('run')).state).toBe('cancelled');
+ });
  it('persists cancellation before a model request when already aborted', async () => {
   const { engine, events } = fixture([]);
   const controller = new AbortController();

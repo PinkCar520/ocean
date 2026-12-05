@@ -654,9 +654,13 @@ export class AgentExecutionEngine<Message> {
         // Reload persisted activation scopes before each request, including recovery.
         // Dispatch still independently checks the current scope and live authorization.
         const modelSnapshot = await runtime.snapshot(runId);
-        decision = validateAgentModelDecision(await ports.model.next(context, signal, {
-          skillToolScopes: (await skillPermissionScopes(modelSnapshot)).restrictions,
-        }));
+        const skillToolScopes = (await skillPermissionScopes(modelSnapshot)).restrictions;
+        signal?.throwIfAborted();
+        const response = await ports.model.next(context, signal, { skillToolScopes });
+        // Reference query.ts handles a streaming abort before Stop hooks or
+        // further tool dispatch. A provider can resolve despite cancellation.
+        signal?.throwIfAborted();
+        decision = validateAgentModelDecision(response);
       } catch (error) {
         await runtime.transition(runId, signal?.aborted ? 'cancelled' : 'failed');
         throw error;

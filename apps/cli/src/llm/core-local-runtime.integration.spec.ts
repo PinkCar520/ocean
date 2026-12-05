@@ -22,6 +22,34 @@ afterEach(async () => {
 });
 
 describe('CLI shared Agent Core execution and side effects', () => {
+ it.each(['complete', 'tools'] as const)('persists cancellation instead of a late %s response', async kind => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-local-late-response-')); roots.push(root);
+  const sessions = new SessionStore(join(root, 'sessions'));
+  const session = await sessions.create(root);
+  await sessions.save(session.id, root, [{ role: 'user', content: 'cancel this turn' }]);
+  const controller = new AbortController();
+  next.mockImplementationOnce(async () => {
+   controller.abort(new Error('model cancelled'));
+   return kind === 'complete' ? { kind: 'complete', text: 'late reply' } :
+    { kind: 'tools', calls: [{ id: 'late-echo', name: 'echo', input: {} }] };
+  });
+  const execute = vi.fn(async () => ({ text: 'unexpected' }));
+  const verify = vi.fn(async () => ['host validated']);
+  const runtimeDirectory = join(root, 'events');
+  await expect(runOceanCoreLocal({
+   sessionStore: sessions, sessionId: session.id, runId: 'late-run', workspace: root,
+   runtimeDirectory, model: {} as any, systemPrompt: 'test', signal: controller.signal,
+   tools: { echo: { inputSchema: z.object({}), execute } },
+   authorization: { evaluate: async () => 'allow' },
+   completion: { verify },
+  })).rejects.toThrow('model cancelled');
+  expect(execute).not.toHaveBeenCalled();
+  expect(verify).not.toHaveBeenCalled();
+  expect((await sessions.load(session.id, root)).messages.map(m => m.role)).toEqual(['user']);
+  const events = await new FileRuntimeEventStore(runtimeDirectory).read('late-run');
+  expect(replayRuntime('late-run', events).state).toBe('cancelled');
+  expect(events.some(event => event.type === 'tool.proposed' || event.type === 'run.completion_verified')).toBe(false);
+ });
  it('passes real local tools through pre/post hooks, durable journal and transcript pairs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-local-agent-')); roots.push(root);
   const sessions = new SessionStore(join(root, 'sessions'));

@@ -140,3 +140,7 @@ A01 只在正常回复、工具多回合、轮次预算、Stop 反馈、拒绝�
 ### R02 交付关闭（2026-12-05）
 
 所有者确认 R02 本轮限定范围验收成果成功，研发交付状态 Accepted / Closed。PR #169 已合并，精确树 CI 与参考授权派发语义已复核。不再扩张权限迁移。此关闭不等于 CAP-PERMISSION-DECISION equivalent，不代表独立完整动态安全认证；真实 OS Sandbox、跨 Host 验收及已记录差异仍由现有账本跟踪。下一完整交付为 A01，保留 Phase 0/P0 安全门禁。
+
+### A01 · Model cancellation boundary (candidate, 2026-12-05)
+
+Reference `restored-src/src/query.ts:1011–1051` checks streaming abort before processing Stop hooks or continuing tool execution. Ocean Gateway `run-runner.ts:364–381` already checks cancellation after provider return; inline `agent-execution-engine.ts:650–665` previously accepted a late model result if its provider resolved despite abort. Reuse the existing Core cancellation state and error path: check the signal before model dispatch after context preparation, and after provider return before decision validation/dispatch. No new loop, event schema, authorization mechanism or retry protocol. Add shared-engine and file-backed CLI adapter regressions for late text/tool responses and cancelled context preparation (mock model boundary, real runtime state and transcript). Candidate tests authored, not locally executed; exact-head CI and independent acceptance required. Reference's streaming synthetic tool results and provider-specific recovery are separate behaviors; no equivalence or whole-A01 closure claimed.
