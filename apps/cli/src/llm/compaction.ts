@@ -3,6 +3,7 @@ import { generateText, type ModelMessage } from 'ai';
 import { createHash } from 'node:crypto';
 import { microcompactMessages } from './microcompact.js';
 import { hasClosedToolPairs, isValidCompaction, restoreCompactedContext } from '../utils/compactBoundary.js';
+import { splitsMessageGroup } from './messageNormalization.js';
 
 export interface CompactionMetrics {
   strategy: 'none' | 'microcompact' | 'summary' | 'fallback';
@@ -97,7 +98,7 @@ export function trimSummarySource(source: ModelMessage[], budget: number): Model
   for (let start = 1; start < source.length; start++) {
     const prefix = source.slice(0, start);
     const suffix = source.slice(start);
-    if (!hasClosedToolPairs(prefix)) continue;
+    if (splitsMessageGroup(source, prefix.length) || !hasClosedToolPairs(prefix)) continue;
     if (!hasClosedToolPairs(suffix)) continue;
     if (requestTokens(suffix) < budget) return suffix;
   }
@@ -174,11 +175,11 @@ export async function compactContext(messages: ModelMessage[], options: {
   } else {
     // Mid-turn compaction runs between completed steps, so a boundary only has
     // to keep every tool call paired with its result on the same side.
-    while (covered > floor && !hasClosedToolPairs(messages.slice(0, covered))) covered--;
+    while (covered > floor && (splitsMessageGroup(messages, covered) || !hasClosedToolPairs(messages.slice(0, covered)))) covered--;
     if (covered <= floor) return cannotCompactSafely();
   }
   // A restored transcript can contain an unfinished call spanning user turns.
-  if (!hasClosedToolPairs(messages.slice(0, covered))) return cannotCompactSafely();
+  if (splitsMessageGroup(messages, covered) || !hasClosedToolPairs(messages.slice(0, covered))) return cannotCompactSafely();
   const source = valid
     ? [summaryMessage(previous.summary), ...summaryView.slice(1, 1 + covered - previous.covered)]
     : summaryView.slice(0, covered);

@@ -1,0 +1,95 @@
+import type { ModelMessage } from 'ai';
+
+type Assistant = Extract<ModelMessage, { role: 'assistant' }>;
+type Tool = Extract<ModelMessage, { role: 'tool' }>;
+type AssistantPart = Exclude<Assistant['content'], string>[number];
+type Group = { id: string; index: number; size: number };
+
+function groupOf(message: ModelMessage | undefined): Group | undefined {
+  if (message?.role !== 'assistant') return undefined;
+  const metadata = message.providerOptions?.ocean;
+  if (!metadata || !Object.hasOwn(metadata, 'messageGroupId')) return undefined;
+  const { messageGroupId: id, messageGroupIndex: index, messageGroupSize: size } = metadata;
+  if (typeof id !== 'string' || !id || typeof index !== 'number' || !Number.isSafeInteger(index) ||
+      typeof size !== 'number' || !Number.isSafeInteger(size) || size < 2 || index < 0 || index >= size)
+    throw new Error('Invalid native message group metadata');
+  return { id, index, size };
+}
+
+/** A compaction cut must preserve whole native response groups, not only
+ * individual durable tool pairs. No mutation of the stored transcript. */
+export function splitsMessageGroup(messages: readonly ModelMessage[], cut: number): boolean {
+  const right = groupOf(messages[cut]);
+  return !!right && right.index > 0;
+}
+
+function stripGroup(message: Assistant): Assistant {
+  const { ocean: _internal, ...providerOptions } = message.providerOptions ?? {};
+  const { providerOptions: _old, ...rest } = message;
+  return { ...rest, ...(Object.keys(providerOptions).length && { providerOptions }) };
+}
+
+/** Reference normalizeMessagesForAPI merges assistant siblings with the
+ * same original message.id across intervening tool results. Ocean's
+ * transactional pairs are linear, so only consecutive proven siblings
+ * can be joined. Never infer group identity from text, tool names or time.
+ * A recovered committed prefix remains a prefix: no unexecuted calls added.
+ */
+export function normalizeMessagesForAPI(messages: readonly ModelMessage[]): ModelMessage[] {
+  const result: ModelMessage[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < messages.length;) {
+    const message = messages[i];
+    const group = groupOf(message);
+    if (!group) { result.push(message); i++; continue; }
+    if (group.index !== 0 || seen.has(group.id)) throw new Error('Native message group is missing its original assistant prefix');
+    seen.add(group.id);
+    const first = stripGroup(message as Assistant);
+    const content: AssistantPart[] = [];
+    const receipts: Tool['content'] = [];
+    let index = 0;
+    while (i < messages.length) {
+      const sibling = messages[i];
+      const marker = groupOf(sibling);
+      if (!marker || marker.id !== group.id) break;
+      if (marker.index !== index || marker.size !== group.size || sibling.role !== 'assistant' || !Array.isArray(sibling.content))
+        throw new Error('Native message group has inconsistent sibling order');
+      const receipt = messages[i + 1];
+      const calls = sibling.content.filter(part => part.type === 'tool-call');
+      if (calls.length !== 1 || receipt?.role !== 'tool' || receipt.content.length !== 1)
+        throw new Error('Native message group is missing its committed tool pair');
+      const returned = receipt.content[0];
+      if (returned.type !== 'tool-result' || returned.toolCallId !== calls[0].toolCallId || returned.toolName !== calls[0].toolName)
+        throw new Error('Native message group tool receipt mismatch');
+      content.push(...sibling.content);
+      receipts.push(returned);
+      index++; i += 2;
+    }
+    result.push({ ...first, content }, { role: 'tool', content: receipts });
+  }
+  return result;
+}
+
+/** Reference ensureToolResultPairing strict mode. Ocean never fabricates
+ * tool outcomes; missing, duplicate, or unrelated evidence blocks the
+ * provider request. No mutation of history or tool dispatch occurs here. */
+export function ensureToolResultPairing(messages: readonly ModelMessage[]): void {
+  const pending = new Map<string, string>();
+  const seen = new Set<string>();
+  const invalid = () => new Error('Provider message tool result pairing conflict; session recovery is required');
+  for (const message of messages) {
+    if (pending.size && message.role !== 'tool') throw invalid();
+    if (!Array.isArray(message.content)) continue;
+    for (const part of message.content) {
+      if (part.type === 'tool-call') {
+        if (message.role !== 'assistant' || seen.has(part.toolCallId)) throw invalid();
+        seen.add(part.toolCallId);
+        pending.set(part.toolCallId, part.toolName);
+      } else if (part.type === 'tool-result') {
+        if (message.role !== 'tool' || pending.get(part.toolCallId) !== part.toolName) throw invalid();
+        pending.delete(part.toolCallId);
+      }
+    }
+  }
+  if (pending.size) throw invalid();
+}

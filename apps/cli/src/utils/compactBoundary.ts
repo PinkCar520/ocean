@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { ModelMessage } from 'ai';
 import type { Compaction } from '../llm/compaction.js';
 import type { MessageChain } from './messageChain.js';
+import { splitsMessageGroup } from '../llm/messageNormalization.js';
 
 export const compactionDigest = (value: unknown): string =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -29,7 +30,7 @@ export function isValidCompaction(messages: readonly ModelMessage[], snapshot: C
   return !!snapshot && Number.isSafeInteger(snapshot.covered) && snapshot.covered > 0 &&
     snapshot.covered <= messages.length && typeof snapshot.summary === 'string' && !!snapshot.summary.trim() &&
     snapshot.digest === compactionDigest(messages.slice(0, snapshot.covered)) &&
-    hasClosedToolPairs(messages.slice(0, snapshot.covered));
+    !splitsMessageGroup(messages, snapshot.covered) && hasClosedToolPairs(messages.slice(0, snapshot.covered));
 }
 
 /** Reference compact_boundary + logicalParentUuid + preservedSegment.

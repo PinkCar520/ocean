@@ -2,7 +2,7 @@ import { AgentRuntime } from './agent-runtime.js';
 import { skillScopesAllowTool, skillRequiresToolApproval, skillPermissionContextDigest, skillCommandRulesMatch } from './skills-runtime.js';
 import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor, type SkillActivationApproval } from './tool-runtime.js';
 import { countInlineModelTurns, hasModelTurnBudget, type RuntimeEventStore, type RuntimeHost, type RuntimeSnapshot, type ToolInvocation } from './runtime-contract.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 /** Opaque provider content kept separately from executable tool decisions.
  * Preserve Anthropic signed/redacted blocks verbatim, including block order. */
@@ -61,7 +61,7 @@ export interface AgentExecutionPorts<Message> {
   onTranscript?(messages: readonly Message[]): void;
   toMessage(decision: AgentModelDecision, result?: unknown): Message;
   /** Adapters with structured tool-call/result pairs may emit multiple messages. */
-  toMessages?(decision: AgentModelDecision, result?: unknown): readonly Message[];
+  toMessages?(decision: AgentModelDecision, result?: unknown, group?: { id: string; index: number; size: number }): readonly Message[];
   /** Host restores previously activated skills from durable Session evidence.
    * Recovered transcript-only scopes never confer command authorization.
    */
@@ -813,6 +813,8 @@ export class AgentExecutionEngine<Message> {
       await runtime.transition(runId, 'executing_tools');
       try {
         const claimed = new Set<string>();
+        // One identity per validated model response, not one per tool effect.
+        const messageGroup = prepared.length > 1 ? randomUUID() : undefined;
         for (let callIndex = 0; callIndex < prepared.length; callIndex++) {
           const directive = driver.resume(decision, claimed, { unfinishedTool: false, pendingDeliveryIds: [] });
           if (directive.kind !== 'dispatch')
@@ -849,7 +851,9 @@ export class AgentExecutionEngine<Message> {
             ...(callIndex === 0 && decision.deepseekReasoning !== undefined ? { deepseekReasoning: decision.deepseekReasoning } : {}),
             ...(callIndex === 0 && decision.anthropicContent !== undefined ? { anthropicContent: decision.anthropicContent } : {}),
           };
-          const next = ports.toMessages?.(toolDecision, result) ?? [ports.toMessage(toolDecision, result)];
+          const next = ports.toMessages?.(toolDecision, result, messageGroup === undefined ? undefined : {
+            id: messageGroup, index: callIndex, size: prepared.length,
+          }) ?? [ports.toMessage(toolDecision, result)];
           await ports.transcript.append(sessionId, messages.length, next);
           messages.push(...next);
           publishTranscript();

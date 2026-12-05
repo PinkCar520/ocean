@@ -1,5 +1,6 @@
 import type { ModelMessage } from 'ai';
 import type { AgentModelDecision } from '@ocean/core';
+import { normalizeMessagesForAPI, ensureToolResultPairing } from './messageNormalization.js';
 
 type AnthropicBlock = NonNullable<AgentModelDecision['anthropicContent']>[number];
 export function isNativeAnthropic(model: unknown): boolean {
@@ -40,7 +41,7 @@ export function isNativeDeepSeek(model: unknown): boolean {
 export function providerMessages(model: unknown, messages: readonly ModelMessage[]): ModelMessage[] {
   const anthropic = isNativeAnthropic(model), deepseek = isNativeDeepSeek(model);
   const normalized: ModelMessage[] = [];
-  for (const message of messages) {
+  for (const message of normalizeMessagesForAPI(messages)) {
     if (message.role !== 'assistant' || !Array.isArray(message.content)) {
       normalized.push(message); continue;
     }
@@ -64,6 +65,7 @@ export function providerMessages(model: unknown, messages: readonly ModelMessage
     while (end > 0 && last.content[end - 1].type === 'reasoning') end--;
     if (end !== last.content.length) normalized[normalized.length - 1] = { ...last, content: last.content.slice(0, end) };
   }
+  ensureToolResultPairing(normalized);
   return normalized;
 }
 

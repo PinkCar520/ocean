@@ -27,13 +27,16 @@ export function assistantMessageFromDecision(decision: AgentModelDecision): Mode
       ...decision.calls.map(call => ({ type: 'tool-call' as const, toolCallId: call.id, toolName: call.name, input: call.input }))],
   };
 }
-export function messagesFromDecision(decision: AgentModelDecision, result?: unknown): ModelMessage[] {
+export function messagesFromDecision(decision: AgentModelDecision, result?: unknown, group?: { id: string; index: number; size: number }): ModelMessage[] {
   const assistant = assistantMessageFromDecision(decision);
   if (decision.kind === 'complete') return [assistant];
   // Core currently commits one executed invocation and its receipt atomically.
   if (decision.calls.length !== 1) throw new Error('Expected one settled tool invocation');
   const call = decision.calls[0];
-  return [assistant, { role: 'tool', content: [{ type: 'tool-result', toolCallId: call.id,
+  // Internal provenance lives on the persisted assistant message. The API
+  // normalization step removes it before handing messages to the SDK.
+  const grouped = group ? { ...assistant, providerOptions: { ...assistant.providerOptions, ocean: { messageGroupId: group.id, messageGroupIndex: group.index, messageGroupSize: group.size } } } : assistant;
+  return [grouped, { role: 'tool', content: [{ type: 'tool-result', toolCallId: call.id,
     toolName: call.name, output: { type: 'json', value: result ?? null } }] }] as ModelMessage[];
 }
 export function visibleAssistantText(message: ModelMessage | undefined): string {
