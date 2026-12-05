@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { ModelMessage } from 'ai';
 import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
+import { maybePersistLargeToolResult, toolResultResourceForPath } from './permissions/toolResultStorage.js';
 
 const SESSION_VERSION = 1;
 const MAX_SESSION_BYTES = 20 * 1024 * 1024;
@@ -91,7 +92,12 @@ export class SessionStore {
     if (!Number.isSafeInteger(this.journalRetentionMs) || this.journalRetentionMs < 0) throw new Error('Invalid journal retention');
   }
 
-  async executeToolCall(id: string, workspace: string, toolCallId: string, toolName: string, input: unknown, execute: () => Promise<any>): Promise<any> {
+  /** Host-owned read-only binding for an existing terminal tool result. */
+  toolResultResource(id: string, workspace: string, lexical: string, resolved: string) {
+    return toolResultResourceForPath(this.rootDir, id, workspace, lexical, resolved);
+  }
+
+  async executeToolCall(id: string, workspace: string, toolCallId: string, toolName: string, input: unknown, execute: () => Promise<any>, normalizeResult?: (result: unknown) => unknown): Promise<any> {
     await this.load(id, workspace);
     if (!toolCallId) throw new Error('Persistent tool execution requires a toolCallId');
     const inputDigest = createHash('sha256').update(JSON.stringify(input)).digest('hex');
@@ -132,7 +138,11 @@ export class SessionStore {
     const save = () => atomicWriteFile(file, JSON.stringify(record), { defaultMode: 0o600 });
     record.state = 'executing'; await save();
     let output;
-    try { output = await execute(); }
+    try {
+      const result = await execute();
+      const persisted = await maybePersistLargeToolResult(this.rootDir, id, workspace, toolCallId, toolName, result);
+      output = normalizeResult ? normalizeResult(persisted) : persisted;
+    }
     catch (error) { record.state = 'unknown'; record.error = String(error); await save(); throw error; }
     record.state = output?.error ? 'failed' : 'succeeded'; record.output = output;
     await save();

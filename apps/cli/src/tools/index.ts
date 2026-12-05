@@ -108,6 +108,9 @@ export async function toAgentToolSet(
   const scratchpadDir = () => ensureScratchpadDir(context.cwd, context.userId, currentSessionId());
   const scratchpadResource = (name: string, lexical: string, resolved: string) =>
     scratchpadResourceForPath(context.cwd, context.userId, currentSessionId(), lexical, resolved, name !== 'file_read');
+  const internalResource = (name: string, lexical: string, resolved: string) =>
+    scratchpadResource(name, lexical, resolved) ?? (name === 'file_read'
+      ? planStorage?.toolResultResource?.(currentSessionId(), context.cwd, lexical, resolved) : undefined);
   const checkFilePermission = async (name: string, input: any, cwd: string, allowInternalResource = true) => {
     if (typeof input?.path !== 'string' || !input.path.trim()) {
       throw new Error('A filesystem path is required.');
@@ -141,7 +144,7 @@ export async function toAgentToolSet(
     const original = permissionPolicy.evaluateDecision(name, input);
     const resource = allowInternalResource && !original.managedRulesOnly &&
       original.action !== 'deny' && !(original.action === 'ask' && original.source !== 'default')
-      ? scratchpadResource(name, lexical, resolved) : undefined;
+      ? internalResource(name, lexical, resolved) : undefined;
     const permissionContext = {
       internalResources: resource ? [resource] : undefined,
       workspace, additionalWorkingDirectories, mode: permissionPolicy.getMode(), pathsToCheck: [lexical, resolved], outsideWorkingDirectory, explicitReadAllowed, explicitEditAllowed,
@@ -380,12 +383,12 @@ export async function toAgentToolSet(
                       permissionPolicy.allowsExternalRead(canonical, execution.cwd);
                   };
                 } else {
-                  // The scratchpad grant belongs to this invocation and the
+                  // The internal resource grant belongs to this invocation and the
                   // active session, and is checked again at the filesystem
                   // boundary. Never widen additional working directories.
                   const allowedInternal = (lexical: string, canonical: string) =>
                     result.internalResource === true && currentSessionId() === execution.sessionId &&
-                    !!scratchpadResource(name, lexical, canonical);
+                    !!internalResource(name, lexical, canonical);
                   if (name === 'file_read') authorizeExternalRead = (lexical, canonical) =>
                     bound(lexical, canonical) && (allowedInternal(lexical, canonical) || permissionPolicy.allowsExternalRead(canonical, execution.cwd));
                   else authorizeExternalEdit = (lexical, canonical) =>

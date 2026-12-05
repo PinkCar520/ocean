@@ -254,12 +254,13 @@ async function executeCoreLocal(options: CoreLocalOptions, events: FileRuntimeEv
           const transformed = options.afterToolUse
             ? await options.afterToolUse(invocation.toolName, invocation.input, invocation.id, output)
             : output;
-          return normalizeToolOutput(transformed);
+          return transformed;
         } catch (error) {
           await options.onToolFailure?.(invocation.toolName, invocation.input, invocation.id, error);
           throw error;
         }
       },
+      normalizeToolOutput,
     ),
   };
   const recovery = createCliRuntimeRecovery(options.sessionStore, options.workspace, events);
