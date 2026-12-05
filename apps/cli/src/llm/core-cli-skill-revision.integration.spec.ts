@@ -1,3 +1,4 @@
+import { cliTestArgs } from './cliTestArgs.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -6,8 +7,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
 import { it } from 'vitest';
 
 it.each(['unchanged', 'revised'] as const)('recovers an interrupted CLI Run with %s Skill guidance only when its revision matches', async scenario => {
@@ -17,8 +16,8 @@ it.each(['unchanged', 'revised'] as const)('recovers an interrupted CLI Run with
   const path = join(catalog, 'SKILL.md');
   const oldBody = 'GUIDANCE_ORIGINAL_PRIVATE_FIXTURE';
   const newBody = 'GUIDANCE_REVISED_PRIVATE_FIXTURE';
-  const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
-  const tsx = createRequire(import.meta.url).resolve('tsx');
+
+
   const records: Array<{ messages: readonly unknown[]; active: boolean }> = [];
   let hold = true;
   const server = createServer(async (req, res) => {
@@ -60,7 +59,7 @@ it.each(['unchanged', 'revised'] as const)('recovers an interrupted CLI Run with
       OCEAN_GATEWAY_URL: 'http://127.0.0.1:1', LOCAL_MODEL: 'fixture',
       LOCAL_BASE_URL: 'http://127.0.0.1:' + address.port + '/v1' };
     const invoke = (...input: string[]) => {
-      const child = spawn(process.execPath, ['--import', tsx, cli, '-p', '--workspace', workspace, '--model', 'fixture', '--user', 'fixture',
+      const child = spawn(process.execPath, [...cliTestArgs(), '-p', '--workspace', workspace, '--model', 'fixture', '--user', 'fixture',
         '--tools', 'activate_skill', '--setting-sources', '', ...input], { cwd: workspace, env, stdio: ['ignore', 'pipe', 'pipe'] });
       const out: Buffer[] = [], errs: Buffer[] = [];
       child.stdout.on('data', c => out.push(c));

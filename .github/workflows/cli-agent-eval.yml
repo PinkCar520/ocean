@@ -1,0 +1,41 @@
+name: Ocean CLI Agent Evaluation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-model:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: ocean-cli-eval
+      deployment: false
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+        with:
+          run_install: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter '@ocean/cli...' build
+      - run: docker pull node:24-bookworm-slim
+      - name: Evaluate real model with bounded calls and independent oracle
+        env:
+          OCEAN_EVAL_API_KEY: ${{ secrets.OCEAN_EVAL_API_KEY }}
+          OCEAN_EVAL_MODEL: ${{ vars.OCEAN_EVAL_MODEL }}
+          OCEAN_EVAL_BASE_URL: ${{ vars.OCEAN_EVAL_BASE_URL || 'https://api.openai.com/v1/' }}
+        run: node apps/cli/scripts/agentEval.mjs "$RUNNER_TEMP/agent-eval.json"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: agent-eval
+          path: ${{ runner.temp }}/agent-eval.json
+          if-no-files-found: error

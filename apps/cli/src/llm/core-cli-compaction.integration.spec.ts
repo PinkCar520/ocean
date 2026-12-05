@@ -1,16 +1,14 @@
+import { cliTestArgs } from './cliTestArgs.js';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 
-const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
-const tsx = createRequire(import.meta.url).resolve('tsx');
+
 const run = promisify(execFile);
 const summary = { goal: 'Retain the closed first step', constraints: [], fileChanges: [],
   failedTests: [], completedTools: ['read-0'], pendingWork: [] };
@@ -65,7 +63,7 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
     await mkdir(workspace);
     await mkdir(home);
     await writeFile(join(workspace, 'fixture.txt'), 'fixture');
-    const args = ['--import', tsx, cli, '-p', '--output-format', 'json', '--workspace', workspace,
+    const args = [...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
       '--user', 'compaction-test', '--model', 'compaction-fixture', '--tools', 'file_read', '--setting-sources', ''];
     const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
       OCEAN_API_KEY: 'fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',

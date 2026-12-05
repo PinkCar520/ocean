@@ -1,11 +1,10 @@
+import { cliTestArgs } from './cliTestArgs.js';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 
@@ -53,12 +52,12 @@ it('remembers and forgets an explicit project note without a permission grant, s
       OCEAN_API_KEY: 'fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture',
       LOCAL_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LOCAL_MODEL: 'project-memory-fixture' };
-    const tsx = createRequire(import.meta.url).resolve('tsx');
-    const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
+
+
     async function run(cwd: string, prompt: string) {
       const start = calls.length;
       const proc = promisify(execFile)(process.execPath, [
-        '--import', tsx, cli, '-p', '--output-format', 'json', '--workspace', cwd,
+        ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', cwd,
         '--user', 'memory-fixture', '--model', 'project-memory-fixture',
         '--tools', 'project_memory', '--setting-sources', 'user', prompt,
       ], { cwd, env, timeout: 10000 });

@@ -73,7 +73,7 @@ def run(theme, columns):
         send(b'\r')
         wait(lambda b: 'Accepted: 你好世' in plain(b), 'Chinese submit')
         send(b'/')
-        wait(lambda b: 'Showing 1-10 of 15' in plain(b), 'command menu')
+        wait(lambda b: 'Showing 1-10 of 19' in plain(b), 'command menu')
         send(b'\x1b[B')
         wait(lambda b: '❯ /login' in plain(b), 'command selection')
         send(b'\r')
