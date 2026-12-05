@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 import { cliTestArgs } from './cliTestArgs.js';
@@ -119,6 +119,13 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
     'frontend/cart.cjs': "const { total } = require('../backend/price.cjs');\nexports.label = (price, count) => '$' + total(price, count + 1);\n",
     'tests/cart.test.cjs': "const { test } = require('node:test');\nconst assert = require('node:assert/strict');\nconst { total } = require('../backend/price.cjs');\nconst { label } = require('../frontend/cart.cjs');\ntest('backend calculates extended price', () => assert.equal(total(8, 3), 24));\ntest('frontend displays exact quantity', () => assert.equal(label(8, 3), '$24'));\n",
   };
+  const childPrompt = 'Inspect frontend quantity handling without editing anything. PROJECT_CHILD_REVIEW';
+  const skillFile = '.ocean/skills/cart-review/SKILL.md';
+  const agentFile = '.ocean/agents/cart-reviewer.md';
+  const configFiles = {
+    [skillFile]: '---\nname: cart-review\ndescription: Cart repair review instructions\n---\nCART_SKILL_GUIDANCE: keep tests intact and review quantity handling.\n',
+    [agentFile]: '---\nname: cart-reviewer\ndescription: Review cart source\ntools: [Read]\nmaxTurns: 3\n---\nCART_REVIEWER_POLICY: read only.\n',
+  };
   const fixedBackend = original['backend/price.cjs'].replace('price + count', 'price * count');
   const fixedFrontend = original['frontend/cart.cjs'].replace('count + 1', 'count');
   const firstPrompt = 'Inspect the cart project, plan the repair, fix the backend and run the existing tests.';
@@ -129,10 +136,12 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
     { name: 'file_read', args: { path: 'AGENTS.md' }, receipt: /ENGINEERING_POLICY_FIXTURE/ },
     { name: 'glob', args: { pattern: '**/*.cjs', path: '.' }, receipt: /backend\/price\.cjs/ },
     { name: 'grep', args: { pattern: 'price \\+ count', path: 'backend' }, receipt: /price \+ count/ },
-    { name: 'task_plan', args: { action: 'start', subjects: ['Repair price calculation', 'Verify cart integration'] }, receipt: /Repair price calculation/ },
+    { name: 'activate_skill', args: { skill_name: 'cart-review' }, receipt: /CART_SKILL_GUIDANCE/ },
+    { name: 'task_plan', args: { action: 'start', subjects: ['Inspect price calculation', 'Verify cart integration'] }, receipt: /Inspect price calculation/ },
     { name: 'file_read', args: { path: 'backend/price.cjs' }, receipt: /price \+ count/ },
     { name: 'task_plan', args: { action: 'update', id: '1', status: 'done' }, receipt: /done/ },
     { name: 'task_plan', args: { action: 'exit' }, receipt: /Plan mode ended/ },
+    { name: 'delegate_task', args: { agent: 'cart-reviewer', task: childPrompt }, receipt: /CHILD_QUANTITY_REVIEW_COMPLETE/ },
     { name: 'file_edit', args: { path: 'backend/price.cjs', old_string: 'price + count', new_string: 'price * count' }, receipt: /price \* count|checkpointId/ },
     { name: 'bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /Command exited with code 1/ },
   ];
@@ -140,8 +149,10 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
     { name: 'file_read', args: { path: 'frontend/cart.cjs' }, receipt: /count \+ 1/ },
     { name: 'file_edit', args: { path: 'frontend/cart.cjs', old_string: 'count + 1', new_string: 'count' }, receipt: /checkpointId|total/ },
     { name: 'bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /pass 2|ok 2/ },
+    { name: 'mcp__fixture__echo', args: { text: 'PROJECT_DELIVERY_REVIEW_73' }, receipt: /PROJECT_DELIVERY_REVIEW_73/ },
     { name: 'local_git', args: { action: 'diff', paths: ['backend/price.cjs', 'frontend/cart.cjs'] }, receipt: /price\.cjs|cart\.cjs/ },
   ];
+  const childSteps: Step[] = [{ name: 'file_read', args: { path: 'frontend/cart.cjs' }, receipt: /count \+ 1/ }];
   const requests: Request[] = [];
   const providerErrors: string[] = [];
   const server = createServer(async (req, res) => {
@@ -153,13 +164,18 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
       for await (const part of req) raw += part;
       const body: Request = JSON.parse(raw);
       requests.push(body);
-      const lastUser = body.messages.findLastIndex(message => message.role === 'user');
+      const lastUser = body.messages.map(message => message.role).lastIndexOf('user');
       const user = body.messages[lastUser]?.content;
-      const resumed = user === secondPrompt;
-      expect(user).toBe(resumed ? secondPrompt : firstPrompt);
+      const resumed = user === secondPrompt, child = user === childPrompt;
+      expect(user).toBe(child ? childPrompt : resumed ? secondPrompt : firstPrompt);
       expect(body.model).toBe('project-fixture');
-      const steps = resumed ? second : first;
-      const phase = resumed ? 'resume' : 'initial';
+      const steps = child ? childSteps : resumed ? second : first;
+      const phase = child ? 'child' : resumed ? 'resume' : 'initial';
+      if (child) {
+        expect(body.messages.filter(message => message.role === 'user').map(message => message.content)).toEqual([childPrompt]);
+        expect(JSON.stringify(body.messages.filter(message => message.role === 'system'))).toContain('CART_REVIEWER_POLICY');
+        expect(body.tools?.map(tool => tool.function?.name)).toEqual(['file_read']);
+      }
       const receipts = body.messages.slice(lastUser + 1).filter(message => message.role === 'tool');
       expect(receipts.length).toBeLessThanOrEqual(steps.length);
       for (let i = 0; i < receipts.length; i++) {
@@ -174,7 +190,7 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
       const step = steps[receipts.length];
       if (step) expect(body.tools?.map(tool => tool.function?.name)).toContain(step.name);
       const call = step && { id: phase + '-' + receipts.length, type: 'function', function: { name: step.name, arguments: JSON.stringify(step.args) } };
-      const text = resumed ? 'PROJECT_DELIVERED' : 'PROJECT_PARTIAL';
+      const text = child ? 'CHILD_QUANTITY_REVIEW_COMPLETE' : resumed ? 'PROJECT_DELIVERED' : 'PROJECT_PARTIAL';
       const meta = { id: 'project-' + requests.length, created: 1, model: body.model };
       const finish = call ? 'tool_calls' : 'stop';
       if (!body.stream) {
@@ -201,11 +217,15 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
   });
   try {
     await mkdir(home);
-    for (const dir of ['backend', 'frontend', 'tests']) await mkdir(join(workspace, dir), { recursive: true });
-    for (const [file, content] of Object.entries(original)) await writeFile(join(workspace, file), content);
+    for (const dir of ['backend', 'frontend', 'tests', '.ocean/skills/cart-review', '.ocean/agents']) await mkdir(join(workspace, dir), { recursive: true });
+    for (const [file, content] of Object.entries({ ...original, ...configFiles })) await writeFile(join(workspace, file), content);
+    await mkdir(join(home, '.ocean'), { recursive: true, mode: 0o700 });
+    await writeFile(join(home, '.ocean/mcp.json'), JSON.stringify({ mcpServers: { fixture: {
+      command: process.execPath, args: [resolve('src/mcp/fixtures/echo.mjs')], enabled: true,
+    } } }), { mode: 0o600 });
     const git = (...args: string[]) => execFileSync('git', args, { cwd: workspace, encoding: 'utf8' });
     git('init', '-q');
-    git('add', ...Object.keys(original));
+    git('add', ...Object.keys(original), ...Object.keys(configFiles));
     const verify = () => execFileSync(process.execPath, ['--test', 'tests/cart.test.cjs'], { cwd: workspace, encoding: 'utf8', stdio: 'pipe' });
     expect(verify).toThrow();
     server.listen(0, '127.0.0.1');
@@ -221,8 +241,9 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
       const child = promisify(execFile)(process.execPath, [
         ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
         '--user', 'project-fixture', '--model', 'project-fixture',
-        '--tools', 'file_read,glob,grep,task_plan,file_edit,bash,local_git', '--setting-sources', '',
+        '--tools', 'file_read,glob,grep,task_plan,file_edit,bash,local_git,activate_skill,delegate_task,mcp__fixture__echo', '--setting-sources', '',
         '--allow-tool', 'file_edit', '--allow-tool', 'bash', '--allow-tool', 'task_plan',
+        '--allow-tool', 'activate_skill', '--allow-tool', 'delegate_task', '--allow-tool', 'mcp__fixture__echo',
         '--max-turns', '16', ...args,
       ], { cwd: workspace, env, timeout: 35000, encoding: 'utf8' });
       child.child.stdin?.end();
@@ -232,7 +253,7 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
     const partial = await run(firstPrompt);
     expect(providerErrors).toEqual([]);
     expect(partial).toMatchObject({ status: 'succeeded', text: 'PROJECT_PARTIAL', sessionId: expect.any(String) });
-    expect(requests).toHaveLength(first.length + 1);
+    expect(requests).toHaveLength(first.length + childSteps.length + 2);
     expect(await readFile(join(workspace, 'backend/price.cjs'), 'utf8')).toBe(fixedBackend);
     expect(await readFile(join(workspace, 'frontend/cart.cjs'), 'utf8')).toBe(original['frontend/cart.cjs']);
     expect(verify).toThrow();
@@ -240,16 +261,22 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
     const saved = await store.loadPersisted(partial.sessionId, workspace);
     expect(saved.plan).toMatchObject({ mode: 'auto', tasks: [] });
     expect(saved.messages.filter(message => message.role === 'tool')).toHaveLength(first.length);
+    const children = (await store.list(workspace)).filter(session => session.subagent);
+    expect(children).toHaveLength(1);
+    expect(children[0].subagent).toMatchObject({ parentSessionId: partial.sessionId, agent: 'cart-reviewer', status: 'succeeded' });
+    expect(children[0].messages.filter(message => message.role === 'tool')).toHaveLength(1);
+    expect(JSON.stringify(children[0].messages)).toContain('CHILD_QUANTITY_REVIEW_COMPLETE');
     const delivered = await run('--resume', partial.sessionId, secondPrompt);
     expect(providerErrors).toEqual([]);
     expect(delivered).toMatchObject({ status: 'succeeded', text: 'PROJECT_DELIVERED', sessionId: partial.sessionId });
-    expect(requests).toHaveLength(first.length + second.length + 2);
+    expect(requests).toHaveLength(first.length + second.length + childSteps.length + 3);
     expect(await readFile(join(workspace, 'backend/price.cjs'), 'utf8')).toBe(fixedBackend);
     expect(await readFile(join(workspace, 'frontend/cart.cjs'), 'utf8')).toBe(fixedFrontend);
-    for (const file of ['AGENTS.md', 'tests/cart.test.cjs'] as const)
-      expect(await readFile(join(workspace, file), 'utf8')).toBe(original[file]);
+    for (const [file, content] of Object.entries({ 'AGENTS.md': original['AGENTS.md'], 'tests/cart.test.cjs': original['tests/cart.test.cjs'], ...configFiles }))
+      expect(await readFile(join(workspace, file), 'utf8')).toBe(content);
     expect(git('diff', '--name-only').trim().split('\n').sort()).toEqual(['backend/price.cjs', 'frontend/cart.cjs']);
     expect(verify()).toMatch(/pass 2/);
+    expect((await store.list(workspace)).filter(session => session.subagent)).toHaveLength(1);
     const restored = await store.loadPersisted(partial.sessionId, workspace);
     expect(restored.messages.filter(message => message.role === 'tool')).toHaveLength(first.length + second.length);
     expect(restored.messages.slice(0, saved.messages.length)).toEqual(saved.messages);
@@ -261,4 +288,4 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
     }
     await rm(root, { recursive: true, force: true });
   }
-}, 100000);
+}, 120000);
