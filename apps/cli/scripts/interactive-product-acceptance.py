@@ -60,6 +60,12 @@ def run():
             skill_dir = workspace / '.ocean/skills/acceptance-fixture'
             skill_dir.mkdir(parents=True)
             (skill_dir / 'SKILL.md').write_text('---\nname: acceptance-fixture\ndescription: Independent fixture skill\n---\nFixture guidance.\n')
+            manual_dir = workspace / '.ocean/skills/manual-acceptance'
+            manual_dir.mkdir(parents=True)
+            (manual_dir / 'SKILL.md').write_text('---\nname: manual-acceptance\ndescription: Manual only fixture\ndisable-model-invocation: true\narguments: [target]\nargument-hint: "[target]"\n---\nMANUAL_GUIDANCE $target\n')
+            hidden_dir = workspace / '.ocean/skills/model-only-acceptance'
+            hidden_dir.mkdir(parents=True)
+            (hidden_dir / 'SKILL.md').write_text('---\nname: model-only-acceptance\ndescription: Model only fixture\nuser-invocable: false\n---\nHIDDEN_GUIDANCE\n')
             mcp_file = home / '.ocean/mcp.json'
             mcp_file.write_text(json.dumps({'mcpServers': {'fixture': {'command': 'node', 'args': [str(ROOT / 'apps/cli/src/mcp/fixtures/echo.mjs')], 'enabled': True}}}))
             mcp_file.chmod(0o600)
@@ -106,6 +112,13 @@ def run():
                 tool_result = any(m['role'] == 'tool' for m in messages[user_index + 1:])
                 if 'REFERENCE_CASE' in json.dumps(user):
                     pass
+                elif isinstance(user, str) and user.startswith('/manual-acceptance '):
+                    assert body['model'] == 'pty-alternate'
+                    assert tool_result, 'manual Skill must activate before the first provider request'
+                    receipts = [m['content'] for m in messages[user_index + 1:] if m['role'] == 'tool']
+                    assert len(receipts) == 1 and 'MANUAL_GUIDANCE two files' in json.dumps(receipts)
+                    assert 'manual-acceptance' not in json.dumps([m for m in messages if m['role'] == 'system'])
+                    delta, reason = {'role': 'assistant', 'content': 'MANUAL_SKILL_COMPLETE'}, 'stop'
                 elif 'STATE_PLAN_CASE' in json.dumps(user):
                     assert body['model'] == 'pty-alternate', 'selected model did not reach provider'
                     if tool_result:
@@ -340,6 +353,16 @@ def run():
                 assert json.loads(availability[0].read_text()) == []
                 close_panel('populated skills panel closed')
                 real_turn('STATE_SKILL_CALL_CASE', 'STATE_SKILL_CALL_COMPLETE')
+                before = len(requests)
+                query('/manual-acceptance "two files"')
+                wait(lambda s: 'MANUAL_SKILL_COMPLETE' in s and 'Type your query' in s, 'manual-only Skill executes with arguments')
+                assert len(requests) == before + 1, 'manual activation must not require a provider tool-selection round'
+                sessions = [json.loads(file.read_text()) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
+                assert any('MANUAL_GUIDANCE two files' in json.dumps([m for m in session['messages'] if m['role'] == 'tool']) for session in sessions)
+                query('/model-only-acceptance')
+                wait(lambda s: 'Skill is not user-invocable' in s and 'Type your query' in s, 'model-only Skill rejects direct user invocation')
+                assert len(requests) == before + 1, 'rejected user invocation reached provider'
+                print('PASS B06 populated Skills state, model activation and trusted manual-only invocation', flush=True)
                 query('/mcp')
                 wait(lambda s: 'Manage MCP servers' in s and 'fixture' in s and '1 tools' in s, 'real connected MCP server')
                 send(b'\r')
@@ -364,7 +387,7 @@ def run():
                 wait(lambda s: 'Manage MCP servers' in s and '1 tools' in s, 'MCP list restored')
                 close_panel('populated MCP panel closed')
                 real_turn('STATE_MCP_CALL_CASE', 'STATE_MCP_CALL_COMPLETE')
-                assert len(requests) == 10 and model_ids == ['pty-alternate'] * 10, 'local state commands dispatched extra model requests or selected model drifted'
+                assert len(requests) == 11 and model_ids == ['pty-alternate'] * 11, 'local state commands dispatched extra model requests or selected model drifted'
                 query('/exit')
                 wait(lambda s: 'Resume this session with:' in s, 'state suite session exit')
                 deadline = time.monotonic() + 10

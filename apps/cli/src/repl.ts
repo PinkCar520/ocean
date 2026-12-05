@@ -1,3 +1,4 @@
+import { builtinCommandName } from './ui/slashCommands.js';
 import { StdioSdkMcpHost } from './mcp/stdio-sdk-transport.js';
 import { StdioApproval } from './approval/stdio-approval.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
@@ -832,7 +833,7 @@ async function runReadlineRepl(options: ReplOptions) {
       const trimmed = input.trim();
       if (!trimmed) { prompt(); return; }
 
-      if (trimmed.startsWith('/') && !skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0])) {
+      if (trimmed.startsWith('/') && (builtinCommandName(trimmed) || !skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0]))) {
         await handleCommand(trimmed, rl, modelRouter, mcpTools, skills, messages, {
           store: sessionStore,
           activeSession,

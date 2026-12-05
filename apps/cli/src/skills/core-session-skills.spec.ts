@@ -4,6 +4,7 @@ import type { ModelMessage } from 'ai';
 import type { LoadedSkill } from '../types.js';
 import { createSessionSkillPort } from './core-session-skills.js';
 import { createSkillActivationTool } from '../tools/skill-tool.js';
+import { manualSkillInput, userSkillCommands } from './manualInvocation.js';
 
 const skill: LoadedSkill = {
   manifest: { name: 'review', description: 'Reviews code', 'allowed-tools': ['file_read'] },
@@ -32,6 +33,31 @@ describe('durable session Skill activation', () => {
   ] as ModelMessage[];
   expect(port.restoreSkills(messages('"two files"'))).toHaveLength(1);
   expect(() => port.restoreSkills(messages('different'))).toThrow('arguments changed');
+ });
+ it('separates the trusted manual channel from model calls and requires exact paired user evidence', async () => {
+  const manual = { ...skill, manifest: { ...skill.manifest, 'disable-model-invocation': true, arguments: ['target'] }, content: 'Review $target' };
+  const hidden = { ...skill, manifest: { ...skill.manifest, name: 'hidden', 'user-invocable': false } };
+  const collision = { ...skill, manifest: { ...skill.manifest, name: 'help' } };
+  const skills = [manual, hidden, collision];
+  expect(userSkillCommands(skills).map(x => x.name)).toEqual(['/review']);
+  expect(manualSkillInput('/help', skills)).toBeUndefined();
+  const input = manualSkillInput('/review "two files"', skills)!;
+  const tool = createSkillActivationTool(skills);
+  await expect(tool.execute(input)).resolves.toMatchObject({ error: expect.stringContaining('disable-model-invocation') });
+  await expect(tool.execute({ skill_name: 'hidden' }, { skillInvocation: 'user' })).resolves.toMatchObject({ error: expect.stringContaining('not user-invocable') });
+  const result = await tool.execute(input, { skillInvocation: 'user' });
+  expect(result).toMatchObject({ invocation: 'user', instructions: 'Review two files' });
+  const port = createSessionSkillPort(skills);
+  expect(port.activatedSkill('activate_skill', result)).toBeUndefined();
+  expect(port.activatedSkill('activate_skill', result, false, true)?.id).toBe('review');
+  const messages = (prompt: string) => [
+    { role: 'user', content: prompt },
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'manual-skill-run', toolName: 'activate_skill', input }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'manual-skill-run', toolName: 'activate_skill', output: { type: 'json', value: result } }] },
+  ] as ModelMessage[];
+  expect(port.restoreSkills(messages('/review "two files"'), 'manual-skill-run')).toHaveLength(1);
+  expect(port.restoreSkills(messages('/review "two files"'), 'different-run')).toHaveLength(0);
+  expect(() => port.restoreSkills(messages('Please review'))).toThrow('source is unavailable');
  });
  it('accepts only successful activation output matching a discovered skill', () => {
   const port = createSessionSkillPort([skill]);

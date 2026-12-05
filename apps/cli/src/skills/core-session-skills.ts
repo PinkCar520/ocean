@@ -44,7 +44,7 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
       // Old results did not record the policy version. Live compatibility
       // adapters may still emit them, but recovery must not infer old scope
       // from a potentially changed catalog.
-      if (restoring) throw new Error('Previously activated Skill has no version evidence; start a new session.');
+      if (restoring || manual) throw new Error('Previously activated Skill has no version evidence; start a new session.');
       return describe(result.skill);
     }
     const body = skill.content;
@@ -55,7 +55,7 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
       throw new Error('Previously activated Skill version changed; start a new session.');
     return describe(result.skill, result.skillRevision);
   };
-  const restoreSkills = (messages: readonly ModelMessage[]): SessionSkillActivation[] => {
+  const restoreSkills = (messages: readonly ModelMessage[], onlyInvocationId?: string): SessionSkillActivation[] => {
     const calls = new Map<string, { name: string; args?: string; manual: boolean }>();
     let userInput: ReturnType<typeof manualSkillInput>;
     const active = new Map<string, SessionSkillActivation>();
@@ -67,7 +67,7 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
             part.input && typeof part.input === 'object' && !Array.isArray(part.input)) {
           const { skill_name: name, args } = part.input as Record<string, unknown>;
           if (typeof name === 'string' && (args === undefined || typeof args === 'string') && !calls.has(part.toolCallId))
-            calls.set(part.toolCallId, { name, args, manual: part.toolCallId.startsWith('manual-skill-') && userInput?.skill_name === name && userInput.args === args });
+            calls.set(part.toolCallId, { name, args, manual: part.toolCallId.startsWith('manual-skill-') && userInput?.skill_name === name && userInput?.args === args });
         } else if (message.role === 'tool' && part.type === 'tool-result') {
           const requested = calls.get(part.toolCallId);
           if (!requested) continue;
@@ -80,7 +80,7 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
             const receiptArgs = 'args' in value ? value.args : undefined;
             if (receiptArgs !== requested.args) throw new Error('Previously activated Skill arguments changed; start a new session.');
             const skill = activatedSkill('activate_skill', value, true, requested.manual);
-            if (skill) active.set(skill.id, skill);
+            if (skill && (onlyInvocationId === undefined || onlyInvocationId === part.toolCallId)) active.set(skill.id, skill);
           }
           calls.delete(part.toolCallId);
         }

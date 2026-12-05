@@ -296,7 +296,9 @@ async function executeCoreLocal(
   let manualSucceeded = false;
   const { host: rawHost, resolveTool: resolveRawTool } = createCliToolHost(tools, invocation => {
     if (!manual || !manualIssued || manualDispatched || invocation.id !== manualId ||
-        invocation.toolName !== 'activate_skill' || JSON.stringify(invocation.input) !== JSON.stringify(manual)) return false;
+        invocation.toolName !== 'activate_skill' || !invocation.input || typeof invocation.input !== 'object' ||
+        !('skill_name' in invocation.input) || invocation.input.skill_name !== manual.skill_name ||
+        !('args' in invocation.input) || invocation.input.args !== manual.args) return false;
     manualDispatched = true;
     return true;
   });
@@ -367,7 +369,7 @@ async function executeCoreLocal(
             message.content.some(part => part.type === 'tool-call' && part.toolCallId === manualId && part.toolName === 'activate_skill'));
           manualIssued = true;
           if (hasCall) {
-            manualSucceeded = skillPort.restoreSkills(persisted).some(skill => skill.id === manual.skill_name);
+            manualSucceeded = skillPort.restoreSkills(persisted, manualId).some(skill => skill.id === manual.skill_name);
             manualDispatched = true;
           } else {
             if (!tools.activate_skill) throw new Error('Skill activation tool is unavailable.');
