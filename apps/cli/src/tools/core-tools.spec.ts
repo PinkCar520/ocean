@@ -296,6 +296,8 @@ describe('CLI file_read tool', () => {
     const scoped = (name: string) => ({ toolName: 'Read', ruleContent: suggested.rules[0].ruleContent.replace(/\/\*\*$/, '/' + name) });
     try {
       expect(await tools.glob.additionalPermission?.(input)).toBe('ask');
+      expect(await tools.glob.permissionSuggestions?.(input)).toEqual([suggested]);
+      expect(await tools.grep.permissionSuggestions?.({ path: outside, pattern: 'needle' })).toEqual([suggested]);
       await expect(tools.glob.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
       policy.applySessionUpdates([suggested,
         { type: 'addRules', rules: [scoped('private.txt')], behavior: 'deny', destination: 'session' },

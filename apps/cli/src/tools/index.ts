@@ -2,7 +2,7 @@ import { executeTool } from './base.js';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
-import { realpath } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { GitTool } from './local/git.js';
 import * as path from 'node:path';
 import { createCheckpointTool } from './checkpoint.js';
@@ -134,9 +134,9 @@ export async function toAgentToolSet(
     const explicitEditAllowed = name !== 'file_read' && outsideWorkingDirectory && [lexical, resolved].every(candidate => permissionPolicy.allowsExternalEdit(name, candidate, workspace));
     const check = name === 'file_read' ? checkReadPermissionForTool : checkWritePermissionForTool;
     const original = permissionPolicy.evaluateDecision(name, input);
-    const result = check({
+    const permissionContext = {
       workspace, additionalWorkingDirectories, mode: permissionPolicy.getMode(), pathsToCheck: [lexical, resolved], outsideWorkingDirectory, explicitReadAllowed, explicitEditAllowed,
-      evaluate: candidate => {
+      evaluate: (candidate: string) => {
         const decision = permissionPolicy.evaluateDecision(name, { ...input, path: candidate });
         // Preserve exact session grants only for the identical non-aliased
         // target and never override an explicit rule on an absolute path.
@@ -144,7 +144,15 @@ export async function toAgentToolSet(
             decision.action === 'ask' && decision.source === 'default') return original;
         return decision;
       },
-    });
+    };
+    let result = check(permissionContext);
+    // Reference getDirectoryForPath: a directory suggests itself, not its
+    // parent. Only inspect metadata after a default ask has produced a
+    // suggestion, and never grant anything based on that metadata.
+    if (result.behavior === 'ask' && result.suggestions?.length && outsideWorkingDirectory &&
+        lexical === resolved && await lstat(resolved).then(info => info.isDirectory()).catch(() => false)) {
+      result = check({ ...permissionContext, targetIsDirectory: true });
+    }
     return { result, resolved, outsideWorkingDirectory };
   };
   // GrepTool/GlobTool in the reference delegate their getPath() to the same

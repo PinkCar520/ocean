@@ -542,6 +542,8 @@ export interface FilesystemToolPermissionContext extends FilesystemPermissionCon
   outsideWorkingDirectory?: boolean;
   explicitReadAllowed?: boolean;
   explicitEditAllowed?: boolean;
+  /** Host metadata proof: the requested path is itself an existing directory. */
+  targetIsDirectory?: boolean;
 }
 
 export type FilesystemToolPermissionResult = {
@@ -590,7 +592,7 @@ export function generateSuggestions(
   const [original, ...resolved] = context.pathsToCheck;
   if (operation !== 'read' && !checkPathSafetyForAutoEdit(original, resolved, context).safe) return [];
   const outside = context.outsideWorkingDirectory ?? !pathInAllowedWorkingPath(context.pathsToCheck, [...allWorkingDirectories(context)]);
-  const dirs = [...new Set(context.pathsToCheck.map(candidate => path.dirname(candidate)))];
+  const dirs = [...new Set(context.pathsToCheck.map(candidate => context.targetIsDirectory ? candidate : path.dirname(candidate)))];
   const shouldSuggestAcceptEdits = context.mode === 'default' || context.mode === 'plan';
   if (operation === 'read' && outside) {
     return dirs.map(createReadRuleSuggestion).filter((suggestion): suggestion is FilesystemPermissionSuggestion => suggestion !== undefined);
