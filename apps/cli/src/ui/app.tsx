@@ -609,7 +609,7 @@ export function InkApp(props: InkAppProps) {
         skillCommands={userSkillCommands(props.skills)}
         frameHeight={frameHeight}
         rowsBelowInput={showExitHint ? 1 : 0}
-        isActive={!pendingApproval && !skillsOpen && !mcpOpen && !modelOpen}
+        isActive={!pendingApproval && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen}
         inputRouter={composerInput}
       />
 

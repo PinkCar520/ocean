@@ -1,13 +1,12 @@
 import { cliSymbols, selectionMarker, terminalRule } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
 import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { Box, Text, useCursor, useStdout } from 'ink';
-import wrapAnsiNpm from 'wrap-ansi';
-import chalk from 'chalk';
+import { Box, Text, useStdout } from 'ink';
+import { Cursor } from '../utils/input/Cursor.js';
+import { CursorText } from './input/CursorText.js';
 import { useOceanInput, type OceanInputHandler } from '../hooks/useOceanInput.js';
 import { resolveCommandEnter } from './command-enter.js';
-import { stringWidth } from './markdown/format.js';
-import { PromptInputFooterSuggestions, commandSuggestionWindow } from './PromptInputFooterSuggestions.js';
+import { PromptInputFooterSuggestions } from './PromptInputFooterSuggestions.js';
 import { useArrowKeyHistory } from '../hooks/useArrowKeyHistory.js';
 import { useHistorySearch } from '../hooks/useHistorySearch.js';
 import { HistorySearchDialog } from './HistorySearchDialog.js';
@@ -43,8 +42,6 @@ export function MessageInput({
   history = [],
   loadHistory,
   loadSearchHistory,
-  frameHeight = 0,
-  rowsBelowInput = 0,
   isActive = true,
   inputRouter,
   listReferenceFiles,
@@ -121,6 +118,7 @@ export function MessageInput({
   // 1. Core State & Logic using our Hook
   const { value, cursorOffset, setValue, setCursorOffset } = useOceanInput({
     isActive,
+    columns: inputWidth,
     inputRouter,
     onChange: resetSelection,
     onKey: (input, key) => {
@@ -204,83 +202,12 @@ export function MessageInput({
   }, [referenceActive, isActive, listReferenceFiles]);
   const activeMatches = useMemo(() => getMatches(value), [value, referenceFiles, skillCommands, historyNav.active]);
 
-  // 2. Syntax Highlighting & Ghost Text Logic
-  const renderedContent = useMemo(() => {
-    const segments: React.ReactNode[] = [];
-    const isCommand = value.startsWith('/');
-    const firstSpace = value.indexOf(' ');
-    const commandPart = firstSpace === -1 ? value : value.slice(0, firstSpace);
-
-    // Placeholder logic - rendered only if value is empty
-    if (!value && !isThinking) {
-      return (
-        <Text>
-          <Text key="cursor-empty" backgroundColor={cliColors.selection} inverse={cliColors.monochrome} color={cliColors.onAccent}>
-            {' '}
-          </Text>
-          <Text key="placeholder" dimColor>
-            {' Type your query or /help for commands'}
-          </Text>
-        </Text>
-      );
-    }
-
-    if (!value && isThinking) {
-      // Runtime progress belongs to the REPL, never the editable input.
-      return <Text> </Text>;
-    }
-
-    // Render logic for characters
-    const fullText = value;
-    for (let i = 0; i <= fullText.length; i++) {
-      let char = fullText[i] || ' ';
-      let color = (isCommand && i < commandPart.length) ? cliColors.accent : cliColors.foreground;
-
-      const isCursor = i === cursorOffset;
-      segments.push(
-        <Text 
-          key={i} 
-          color={isCursor ? cliColors.onAccent : color} 
-          backgroundColor={isCursor ? cliColors.selection : undefined}
-          inverse={isCursor && cliColors.monochrome}
-        >
-          {char}
-        </Text>
-      );
-      if (i === fullText.length && !isCursor) break;
-    }
-
-    // Ghost Text Implementation - follow selected index
-    if (isCommand && firstSpace === -1 && activeMatches[selectedIndex]) {
-      const matchName = activeMatches[selectedIndex].name;
-      if (matchName !== value) {
-        segments.push(<Text key="ghost" color={cliColors.muted} italic>{matchName.slice(value.length)}</Text>);
-      }
-    }
-
-    // 必须在同一个 <Text> 内渲染，Ink 才会按终端宽度换行；并列的 Text 只会横向溢出
-    return <Text>{segments}</Text>;
-  }, [value, cursorOffset, isThinking, activeMatches, selectedIndex]);
-
-  // 3. Input method (IME) support: place the real terminal cursor at the input cell
-  // so the preedit text and candidate window appear inline instead of at the frame bottom.
-  const { setCursorPosition } = useCursor();
   const slashSuggestions = activeMatches.length > 0 && value.startsWith('/') && !activeReference(value);
-  const slashWindow = commandSuggestionWindow(activeMatches.length, selectedIndex, terminalRows);
-  const suggestionRows = slashSuggestions ? slashWindow.end - slashWindow.start : activeMatches.length > 0
-    ? 1 + Math.min(MAX_VISIBLE, activeMatches.length - startIndex) + (activeMatches.length > MAX_VISIBLE ? 1 : 0)
-    : 0;
-
-  if (isActive && frameHeight > 0 && !isThinking && !historySearch.state) {
-    const { line, col, totalLines } = locateCursor(value, cursorOffset, inputWidth);
-    // 输入行之下：底部边框 + 候选列表 + 外部提示（如 Ctrl-C 提示）
-    const rowsBelow = 1 + suggestionRows + rowsBelowInput;
-    const lastInputLine = frameHeight - 1 - rowsBelow;
-    const y = lastInputLine - (totalLines - 1) + line;
-    setCursorPosition({ x: 3 + col, y: Math.max(0, y) });
-  } else {
-    setCursorPosition(undefined);
-  }
+  const ghost = slashSuggestions && activeMatches[selectedIndex]?.name.startsWith(value)
+    ? activeMatches[selectedIndex].name.slice(value.length) : '';
+  const firstSpace = value.indexOf(' ');
+  const highlightEnd = value.startsWith('/') ? (firstSpace === -1 ? value.length : firstSpace) : 0;
+  const maxLines = Math.max(1, Math.floor(terminalRows / 2) - 3);
 
   if (historySearch.state) return <HistorySearchDialog {...historySearch.state} />;
 
@@ -293,7 +220,8 @@ export function MessageInput({
         <Box marginRight={1}>
           <Text bold color={isWaiting ? cliColors.accent : cliColors.muted}>{cliSymbols.selection + ' '}</Text>
         </Box>
-        <Box width={inputWidth}>{renderedContent}</Box>
+        <CursorText value={value} offset={cursorOffset} columns={inputWidth} active={isActive && !isThinking}
+          maxLines={maxLines} ghost={ghost} highlightEnd={highlightEnd} placeholder={!isThinking ? 'Type your query or /help for commands' : undefined} />
       </Box>
       <Box>
         <Text color={cliColors.muted}>{rule}</Text>
@@ -333,50 +261,11 @@ export function MessageInput({
   );
 }
 
-/** 与 Ink <Text> 相同的换行方式，用于计算光标的行/列 */
-function wrapToWidth(text: string, width: number): string[] {
-  const lines: string[] = [];
-  for (const segment of text.split('\n')) {
-    lines.push(...wrapAnsiNpm(segment, width, { hard: false, trim: false, wordWrap: true }).split('\n'));
-  }
-  return lines.length > 0 ? lines : [''];
-}
-
-function locateCursor(value: string, cursorOffset: number, width: number) {
-  const before = value.slice(0, Math.max(0, Math.min(cursorOffset, value.length)));
-  const lines = wrapToWidth(before, width);
-  let line = lines.length - 1;
-  let col = stringWidth(lines[line] ?? '');
-  // 光标格本身也要占位：正好写满一行时落到下一行行首
-  if (col >= width) {
-    line += 1;
-    col = 0;
-  }
-  const totalLines = Math.max(wrapToWidth(value, width).length, 1);
-  return { line, col, totalLines };
-}
-
-
-/** Map terminal-wrapped and explicit lines back to UTF-16 input offsets. */
+/** Navigation and rendering use the same measured Unicode cell positions. */
 export function verticalOffset(value: string, offset: number, width: number, delta: -1 | 1): number | undefined {
-  const rows: Array<{ start: number; text: string }> = [];
-  let start = 0;
-  for (const logical of value.split('\n')) {
-    const wrapped = wrapToWidth(logical, width);
-    const segments = wrapped.join('') === logical ? wrapped : [logical];
-    for (const text of segments) { rows.push({ start, text }); start += text.length; }
-    start++; // explicit newline, if present
-  }
-  let row = 0;
-  for (let i = 1; i < rows.length && rows[i].start <= offset; i++) row = i;
-  const target = rows[row + delta];
-  if (!target) return;
-  const column = stringWidth(rows[row].text.slice(0, offset - rows[row].start));
-  let pos = 0, cells = 0;
-  for (const char of target.text) {
-    const w = stringWidth(char);
-    if (cells + w > column) break;
-    pos += char.length; cells += w;
-  }
-  return target.start + pos;
+  const cursor = Cursor.fromText(value, width, offset);
+  const next = delta < 0 ? cursor.up() : cursor.down();
+  if (next.offset !== cursor.offset) return next.offset;
+  const logical = delta < 0 ? cursor.upLogicalLine() : cursor.downLogicalLine();
+  return logical.offset !== cursor.offset ? logical.offset : undefined;
 }

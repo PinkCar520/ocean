@@ -10,6 +10,9 @@ import { PromptInputFooterSuggestions } from '../PromptInputFooterSuggestions.js
 import type { RecentDenial } from '../../utils/permissions/recentDenials.js';
 import { describeRule, shadowingRule } from '../../utils/permissions/permissionRuleDetails.js';
 import { permissionRuleValueFromString, permissionRuleValueToString } from '../../utils/permissions/permissionRuleParser.js';
+import { Cursor } from '../../utils/input/Cursor.js';
+import { editCursor } from '../../utils/input/editCursor.js';
+import { CursorText } from '../input/CursorText.js';
 
 const tabs = ['Allow', 'Ask', 'Deny', 'Workspace', 'Recently denied'] as const;
 const tabOrder = [4, 0, 1, 2, 3];
@@ -33,6 +36,8 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
   inputRouter?: React.MutableRefObject<OceanInputHandler | null>;
   denials?: readonly RecentDenial[]; onRetry?: (entries: readonly RecentDenial[]) => void;
 }) {
+  const { stdout } = useStdout();
+  const columns = Math.max(2, (stdout.columns || 80) - 4);
   const [state, setState] = useState<State>({ tab: denials.length ? 4 : 0, index: 0, query: '', stage: 'list', input: '', headerFocused: !denials.length });
   const live = useRef(state);
   const busy = useRef(false);
@@ -116,11 +121,6 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
         const value = matches[(s.completionIndex ?? 0) % matches.length].path;
         publish({ ...s, input: value, cursor: value.length, completionIndex: 0, error: undefined }); return;
       }
-      if (key.leftArrow || key.rightArrow) {
-        const amount = key.leftArrow ? -([...s.input.slice(0, offset)].at(-1)?.length ?? 0) : ([...s.input.slice(offset)][0]?.length ?? 0);
-        publish({ ...s, cursor: offset + amount }); return;
-      }
-      if (key.ctrl && (input === 'a' || input === 'e')) { publish({ ...s, cursor: input === 'a' ? 0 : s.input.length }); return; }
       if (key.return) {
         const value = s.input.trim();
         if (!value) return;
@@ -135,12 +135,9 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
             publish({ ...s, stage: 'directoryConfirm', index: 2, input: directory, error: undefined });
           } catch (err) { publish({ ...s, error: err instanceof Error ? err.message : String(err) }); }
         }
-      } else if (key.backspace || key.delete) {
-        const count = [...s.input.slice(0, offset)].at(-1)?.length ?? 0;
-        publish({ ...s, input: s.input.slice(0, offset - count) + s.input.slice(offset), cursor: offset - count, completionIndex: 0, error: undefined });
-      } else if (!key.ctrl && !key.meta && !key.tab && input && !/[\u0000-\u001f\u007f]/.test(input)) {
-        const inserted = input.slice(0, Math.max(0, 4096 - s.input.length));
-        publish({ ...s, input: s.input.slice(0, offset) + inserted + s.input.slice(offset), cursor: offset + inserted.length, completionIndex: 0, error: undefined });
+      } else if (!key.tab && !key.upArrow && !key.downArrow) {
+        const next = editCursor(Cursor.fromText(s.input, columns, offset), input, key, { maxLength: 4096 });
+        if (next) publish({ ...s, input: next.text, cursor: next.offset, completionIndex: 0, error: undefined });
       }
       return;
     }
@@ -179,18 +176,10 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
       const cursor = s.searchCursor ?? s.query.length;
       if (key.return || key.downArrow) { publish({ ...s, searchFocused: false, index: 0 }); return; }
       if (key.upArrow) { publish({ ...s, searchFocused: false, headerFocused: true }); return; }
-      if (key.leftArrow || key.rightArrow) {
-        const amount = key.leftArrow ? -([...s.query.slice(0, cursor)].at(-1)?.length ?? 0) : ([...s.query.slice(cursor)][0]?.length ?? 0);
-        publish({ ...s, searchCursor: cursor + amount }); return;
-      }
-      if (key.ctrl && (input === 'a' || input === 'e')) { publish({ ...s, searchCursor: input === 'a' ? 0 : s.query.length }); return; }
-      if (key.backspace || key.delete) {
-        const count = [...s.query.slice(0, cursor)].at(-1)?.length ?? 0;
-        publish({ ...s, query: s.query.slice(0, cursor - count) + s.query.slice(cursor), searchCursor: cursor - count, index: 0 }); return;
-      }
-      if (!key.ctrl && !key.meta && !key.tab && input && !/[\u0000-\u001f\u007f]/.test(input)) {
-        const inserted = input.slice(0, Math.max(0, 512 - s.query.length));
-        publish({ ...s, query: s.query.slice(0, cursor) + inserted + s.query.slice(cursor), searchCursor: cursor + inserted.length, index: 0 }); return;
+      if (!key.tab) {
+        const next = editCursor(Cursor.fromText(s.query, columns, cursor), input, key, { maxLength: 512 });
+        if (next) publish({ ...s, query: next.text, searchCursor: next.offset, index: 0 });
+        return;
       }
     }
     if (key.leftArrow || key.rightArrow || key.tab) {
@@ -239,7 +228,6 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
     return () => { if (inputRouter.current === stable) inputRouter.current = null; };
   }, [inputRouter, stable]);
   useInput(stable, { isActive: !inputRouter });
-  const { stdout } = useStdout();
   const snap = policy.getPermissionPanelSnapshot();
   useLayoutEffect(() => { displayedVersion.current = snap.version; }, [snap.version]);
   const options = rows(state, snap);
@@ -251,9 +239,6 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
     <Text color={isFocused(i) ? cliColors.accent : undefined} bold={isFocused(i)}>{selectionMarker(isFocused(i))}{label}</Text>
     {source && <Text dimColor>  {source}</Text>}
   </Text>;
-  const offset = state.cursor ?? state.input.length;
-  const cursorText = [...state.input.slice(offset)][0] ?? ' ';
-  const inputText = <>{state.input.slice(0, offset)}<Text inverse>{cursorText}</Text>{state.input.slice(offset + (offset < state.input.length ? cursorText.length : 0))}</>;
   const shadow = state.rule && shadowingRule(state.rule, snap.rules);
   const pendingShadow = state.stage === 'destination' && shadowingRule({ action: behavior[state.tab], pattern: state.input, source: 'new rule' }, snap.rules);
   const canRemove = snap.editable && (!!state.rule?.destination || !!state.directory?.destination || state.directory?.source === 'session');
@@ -267,7 +252,7 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
           <Text>{state.tab === 4 ? 'Tools recently denied by Ocean permission checks or the user.' : state.tab === 3 ? 'Ocean can read files in the workspace and edit when permitted.' : descriptions[state.tab]}</Text>
           {!snap.editable && <Text color={cliColors.warning}>Settings are managed or invalid. Rules are read-only.</Text>}
           {state.tab === 3 && <Text>-  {workspace} <Text dimColor>(Original working directory)</Text></Text>}
-          {(state.query || state.searchFocused) && <Text>Filter: {state.searchFocused ? <>{state.query.slice(0, state.searchCursor ?? state.query.length)}<Text inverse>{[...state.query.slice(state.searchCursor ?? state.query.length)][0] ?? ' '}</Text>{[...state.query.slice(state.searchCursor ?? state.query.length)].slice(1).join('')}</> : state.query}</Text>}
+          {(state.query || state.searchFocused) && <Box><Text>Filter: </Text><CursorText value={state.query} offset={state.searchCursor ?? state.query.length} columns={Math.max(2, columns - 8)} active={!!state.searchFocused} maxLines={3} /></Box>}
           {state.tab === 4 && !!state.retryIds?.length && <Text dimColor>{state.retryIds.length} selected for retry</Text>}
           <Box marginTop={1} flexDirection="column">
             {options.slice(start, start + visible).map((row, i) => optionLine(row.label, start + i, row.source))}
@@ -279,11 +264,11 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
         <Text bold>Add {behavior[state.tab]} permission rule</Text>
         <Text>Permission rules are a tool name, optionally followed by a specifier in parentheses.</Text>
         <Text dimColor>e.g., Read or Bash(ls:*)</Text>
-        <Text>Enter permission rule: {inputText}</Text>
+        <Box><Text>Enter permission rule: </Text><CursorText value={state.input} offset={state.cursor ?? state.input.length} columns={Math.max(2, columns - 23)} active={!working} maxLines={6} /></Box>
       </>}
       {state.stage === 'directory' && <>
         <Text bold>Add workspace directory</Text>
-        <Text>Enter directory: {inputText}</Text>
+        <Box><Text>Enter directory: </Text><CursorText value={state.input} offset={state.cursor ?? state.input.length} columns={Math.max(2, columns - 17)} active={!working} maxLines={6} /></Box>
         {completionItems.length > 0 && <PromptInputFooterSuggestions items={completionItems.map(item => ({ name: item.name, desc: 'directory' }))} selected={state.completionIndex ?? 0} columns={Math.max(1, (stdout.columns || 80) - 4)} rows={stdout.rows || 24} />}
         <Text dimColor>Tab complete · ↑↓ select directory · Enter confirm path</Text>
       </>}

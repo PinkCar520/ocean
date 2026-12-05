@@ -115,19 +115,19 @@ export function resetYankState(): void {
  *
  * User Input (raw text, potentially mixed NFD/NFC)
  *     ↓
- * MeasuredText (normalizes to NFC + builds grapheme info)
+ * MeasuredText (preserves input bytes + builds grapheme info)
  *     ↓
- * All cursor operations use normalized text/offsets
+ * All cursor operations use original text/offsets
  *     ↓
- * Display uses normalized text from wrappedLines
+ * Display uses original text from wrappedLines
  *
  * This flow ensures consistent Unicode handling:
- * - NFD/NFC normalization differences don't break cursor movement
+ * - Grapheme boundaries handle NFD/NFC without rewriting user input
  * - Grapheme clusters (like 👨‍👩‍👧‍👦) are treated as single units
  * - Display width calculations are accurate for CJK characters
  *
  * RULE: Once text enters MeasuredText, all operations
- * work on the normalized version.
+ * work on the original text.
  */
 
 // Pre-compiled regex patterns for Vim word detection (avoid creating in hot loops)
@@ -1039,7 +1039,7 @@ export class Cursor {
     return this.measuredText.text
   }
 
-  private get columns(): number {
+  public get columns(): number {
     return this.measuredText.columns + 1
   }
 
