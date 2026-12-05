@@ -11,6 +11,8 @@ export interface CliToolGate {
   additionalPermission?: (input: unknown) => Promise<'deny' | 'ask' | undefined>;
   /** Host-certified scoped internal resource; only default asks are exempt. */
   internalResourcePermission?: (input: unknown) => Promise<boolean>;
+  /** Host-only recall from a discovered subagent definition, not model input. */
+  readAgentMemory?: (binding: import('../subagents/agentMemory.js').AgentMemoryBinding) => string | undefined;
   skillCommandPolicyVersion?: (skillId: string) => string | undefined;
   skillInteractivePolicyVersion?: (skillId: string) => string | undefined;
   describeSkillActivation?: (skillId: string) => SkillActivationApproval | undefined;

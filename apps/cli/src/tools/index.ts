@@ -23,6 +23,7 @@ import { createLspTool } from './lsp.js';
 import { createMemoryTool } from './memory.js';
 import { createWebTools } from './web.js';
 import { ensureScratchpadDir, scratchpadResourceForPath } from '../utils/permissions/scratchpad.js';
+import { loadAgentMemoryPrompt, type AgentMemoryBinding } from '../subagents/agentMemory.js';
 
 /**
  * Get all available tools for the AI
@@ -203,6 +204,25 @@ export async function toAgentToolSet(
               ? '\nCurrent session historical summary (read-only): ' + memory : '');
         },
         inputSchema: localTool.inputSchema,
+        ...(name === 'file_read' ? {
+          readAgentMemory: (binding: AgentMemoryBinding) => {
+            const sessionId = currentSessionId();
+            const version = permissionPolicy.getPolicyVersion();
+            return loadAgentMemoryPrompt(binding, context.cwd, (file, resource) => {
+              if (currentSessionId() !== sessionId || permissionPolicy.getPolicyVersion() !== version) return false;
+              try { new SecurityEngine(context.cwd).assertReadablePath(file); }
+              catch { return false; }
+              const decision = checkReadPermissionForTool({
+                workspace: context.cwd, mode: permissionPolicy.getMode(),
+                pathsToCheck: [file, file], outsideWorkingDirectory: true,
+                internalResources: [resource],
+                explicitReadAllowed: permissionPolicy.allowsExternalRead(file, context.cwd),
+                evaluate: candidate => permissionPolicy.evaluateDecision('file_read', { path: candidate }),
+              });
+              return decision.behavior === 'allow' && permissionPolicy.getPolicyVersion() === version;
+            });
+          },
+        } : {}),
         ...(localTool.toModelOutput ? { toModelOutput: localTool.toModelOutput } : {}),
         requiresApproval: (input: any) => (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) ||
           (name === 'activate_skill' && skillHasRules(input) && !permissionPolicy.skillCommandPolicyVersion(input.skill_name)) || permissionPolicy.requiresApproval(name, input, {
