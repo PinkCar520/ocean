@@ -2,6 +2,7 @@ import { StdioSdkMcpHost } from './mcp/stdio-sdk-transport.js';
 import { StdioApproval } from './approval/stdio-approval.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
 import { LifecycleHooks } from './utils/lifecycle-hooks.js';
+import { ensureWorkspaceTrust, confirmWorkspaceTrust } from './utils/permissions/workspaceTrust.js';
 /**
  * Ocean REPL - Entry point for interactive mode
  * Uses Ink UI for rich terminal experience
@@ -90,6 +91,10 @@ export async function runRepl(options: ReplOptions) {
       chalk.gray('（单轮查询 ocean "问题" --gateway 走统一 Run API）'),
     );
   }
+
+  // Establish explicit folder trust before initializing Ink, project context,
+  // hooks, Skills or MCP. Scripted/print paths retain their existing contract.
+  if (process.stdin.isTTY) await ensureWorkspaceTrust(options.workspace, confirmWorkspaceTrust);
 
   // Check if stdin is a TTY (interactive terminal)
   // Ink requires raw mode which only works with TTY
