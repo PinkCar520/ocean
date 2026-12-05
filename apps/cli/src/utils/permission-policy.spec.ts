@@ -60,6 +60,19 @@ describe('CLI permission policy', () => {
     expect(readProjectMemory(workspace, home)).toEqual([]);
   });
 
+  it('does not let structured memory exemptions override explicit backing file restrictions', async () => {
+    const { workspace, home } = await createRoots();
+    await mkdir(path.join(workspace, '.ocean'));
+    const settings = path.join(workspace, '.ocean', 'settings.json');
+    const input = { action: 'save', key: 'note', text: 'project fact' };
+    await writeFile(settings, JSON.stringify({ deny: ['Read(~/.ocean/memory/**)'] }));
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('deny');
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', { action: 'list' })).toBe('deny');
+    await writeFile(settings, JSON.stringify({ ask: ['Edit(~/.ocean/memory/**)'] }));
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('ask');
+    expect(new PermissionPolicy(workspace, home).evaluate('project_memory', { action: 'list' })).toBe('allow');
+  });
+
   it('requires all internal path forms to match one Host-owned resource', async () => {
     const { workspace } = await createRoots();
     const notes = path.join(workspace, 'notes.json');
