@@ -640,6 +640,14 @@ def run():
             wait(lambda s: 'Tool invocation approval required' in s and 'Type your query' in s, 'deny interrupts turn')
             assert not (workspace / 'denied.txt').exists()
             assert len(requests) == 4, 'denied native turn must not call the model again'
+            query('/allowed-tools')
+            wait(lambda s: 'Recently denied' in s and 'Tools recently denied by Ocean' in s and '✗' in s, 'real native denial in permissions')
+            send(b'\r')
+            wait(lambda s: 'Denied tool details' in s, 'real denied operation details')
+            send(b'\x1b')
+            wait(lambda s: 'Tools recently denied by Ocean' in s, 'return to denials list')
+            close_panel('permissions dismissed after denial review')
+            assert len(requests) == 4 and not (workspace / 'denied.txt').exists(), 'denial review must not grant or execute the tool'
             if not BROWSER:
                 query('/model deepseek-flash')
                 wait(lambda s: 'Selected model: deepseek-flash' in s and 'Type your query' in s, 'native DeepSeek selected')
