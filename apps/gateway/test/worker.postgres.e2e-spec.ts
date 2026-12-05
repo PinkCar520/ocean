@@ -79,6 +79,46 @@ import { AiSdkModelGateway } from '../src/ai/ai-sdk-model-gateway';
 import { startProviderContract } from './fixtures/provider-contract';
 import { SimModelGateway } from '../src/ai/sim-model-gateway';
 
+// Independent disk oracle: read only the atomic manifest's committed JSONL
+// prefix and selected conversation chain, not the CLI's production reader.
+function readCommittedCliSession(file: string) {
+ const manifest = JSON.parse(readFileSync(file, 'utf8'));
+ const pointer = manifest.transcript;
+ expect(pointer).toMatchObject({ version: 1, bytes: expect.any(Number), messageCount: expect.any(Number) });
+ expect(manifest).not.toHaveProperty('messages');
+ expect(Number.isSafeInteger(pointer.bytes) && pointer.bytes >= 0 && pointer.bytes <= 64 * 1024 * 1024).toBe(true);
+ const data = pointer.bytes ? readFileSync(file + 'l').subarray(0, pointer.bytes) : Buffer.alloc(0);
+ expect(data.length).toBe(pointer.bytes);
+ if (data.length) expect(data.at(-1)).toBe(10);
+ const entries = new Map<string, { parentUuid: string | null; message: { role: string } }>();
+ const seen = new Set<string>();
+ for (const line of data.toString('utf8').split('\n').slice(0, -1)) {
+  const entry = JSON.parse(line);
+  expect(entry.sessionId).toBe(manifest.id);
+  expect(seen.has(entry.uuid)).toBe(false);
+  seen.add(entry.uuid);
+  if (entry.type === 'compact_boundary') continue;
+  expect(entry.type).toBe('message');
+  expect(entry.parentUuid === null || entries.has(entry.parentUuid)).toBe(true);
+  expect(createHash('sha256').update(JSON.stringify(entry.message)).digest('hex')).toBe(entry.digest);
+  entries.set(entry.uuid, entry);
+ }
+ const messages: { role: string }[] = [];
+ const visited = new Set<string>();
+ for (let cursor: string | null = pointer.headUuid; cursor !== null;) {
+  expect(visited.has(cursor)).toBe(false);
+  visited.add(cursor);
+  const entry = entries.get(cursor);
+  if (!entry) throw new Error('Missing committed CLI transcript entry');
+  messages.push(entry.message);
+  cursor = entry.parentUuid;
+ }
+ messages.reverse();
+ expect(messages.length).toBe(pointer.messageCount);
+ expect(createHash('sha256').update(JSON.stringify(messages)).digest('hex')).toBe(pointer.digest);
+ return { ...manifest, messages };
+}
+
 const integration = process.env.OCEAN_GATEWAY_E2E_PG_TEST === '1' ? describe : describe.skip;
 integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  let app: INestApplication;
@@ -3357,7 +3397,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(calls('CLI budget terminal fixture')).toHaveLength(1);
    const cappedCli = await query('OCEAN_BUDGET_ROUNDS: CLI fresh tool', true);
    expect(cappedCli).toMatchObject({ status: 'failed', error: 'Agent execution exceeded maximum steps' });
-   const saved = JSON.parse(readFileSync(resolve(workspace, '.ocean', 'sessions', cappedCli.sessionId + '.json'), 'utf8'));
+   const saved = readCommittedCliSession(resolve(workspace, '.ocean', 'sessions', cappedCli.sessionId + '.json'));
    expect(saved.messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant', 'tool']);
    expect(JSON.stringify(saved.messages.at(-1))).toContain('CLI turn-budget receipt');
    expect(calls('OCEAN_BUDGET_ROUNDS: CLI fresh tool')).toHaveLength(1);
@@ -3426,7 +3466,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(JSON.parse(outcome.stdout)).toMatchObject({
     status: 'failed', sessionId, error: 'Agent execution exceeded maximum steps',
    });
-   const saved = JSON.parse(readFileSync(sessionFile, 'utf8'));
+   const saved = readCommittedCliSession(sessionFile);
    expect(saved.coreTurn.runId).toBe(runId);
    expect(saved.messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant', 'tool', 'assistant', 'tool']);
    const requests = calls(localPrompt);
@@ -3488,7 +3528,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    resume.child.stdin?.end();
    const resumed = await resume;
    expect(JSON.parse(resumed.stdout.trim())).toMatchObject({ status: 'succeeded', text: 'OCEAN_PROVIDER_OK', sessionId: session.sessionId });
-   const saved = JSON.parse(readFileSync(sessionFile, 'utf8'));
+   const saved = readCommittedCliSession(sessionFile);
    expect(saved.coreTurn.runId).toBe(runId);
    expect(saved.messages.map((message: { role: string }) => message.role)).toEqual(['user', 'assistant']);
 
