@@ -200,3 +200,11 @@ test('required quality gate exercises compiled CLI through existing process inte
  assert.match(quality,/OCEAN_CLI_TEST_TARGET: dist\n\s+run: pnpm run ci:unit/);
  assert.ok(quality.indexOf("pnpm --filter '@ocean/cli...' build")<quality.indexOf('pnpm run ci:unit'));
 });
+
+
+test('required quality gate verifies the relocated portable CLI archive',()=>{
+ const ci=read('.github/workflows/ci.yml');
+ const quality=ci.split('\n  quality:\n')[1].split('\n  postgres:')[0];
+ assert.match(quality,/node apps\/cli\/scripts\/packageCli\.mjs "\$RUNNER_TEMP\/ocean-cli\.tar\.gz"/);
+ assert.match(quality,/node apps\/cli\/scripts\/verifyPortableCli\.mjs "\$RUNNER_TEMP\/ocean-cli\.tar\.gz"/);
+});

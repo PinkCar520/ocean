@@ -14,6 +14,7 @@ import { parsePermissionSettings } from '@ocean/core/permission-policy';
 import type { ToolContext } from './types.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as dotenv from 'dotenv';
 import chalk from 'chalk';
@@ -34,7 +35,11 @@ const envRoot = path.resolve(__dirname, '../../..');
 const explicitEnv = { ...process.env };
 // Only the launcher may select the managed settings file.
 const managedSettingsPath = process.env.OCEAN_MANAGED_SETTINGS_PATH;
-const envResult1 = dotenv.config({ path: path.join(envRoot, '.env'), override: true, quiet: true });
+// The repository fallback is only valid for a workspace checkout, not a relocated CLI.
+const inWorkspace = path.basename(path.dirname(__dirname)) === 'cli' &&
+  path.basename(path.dirname(path.dirname(__dirname))) === 'apps' &&
+  existsSync(path.join(envRoot, 'pnpm-workspace.yaml'));
+const envResult1 = inWorkspace ? dotenv.config({ path: path.join(envRoot, '.env'), override: true, quiet: true }) : { parsed: undefined };
 const envResult2 = dotenv.config({ path: path.resolve(process.cwd(), '.env'), override: true, quiet: true });
 Object.assign(process.env, explicitEnv);
 
