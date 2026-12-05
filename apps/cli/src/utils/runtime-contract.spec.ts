@@ -223,6 +223,35 @@ describe('shared tool authorization pipeline', () => {
 });
 
 describe('tool approval integrity', () => {
+ it('applies a trusted permission update only after checking the original policy and re-evaluates execution', async () => {
+  const store = new MemoryRuntimeEventStore();
+  const agent = new AgentRuntime(store, { execute: async () => 'unused' });
+  await agent.create('r');
+  for (const state of ['preparing_context', 'calling_model', 'validating_tools', 'executing_tools'] as const) await agent.transition('r', state);
+  let version = 'v1', calls = 0, applied = 0;
+  const runtime = new ToolRuntime(store, { execute: async () => { calls++; return 'ok'; } }, {
+   evaluate: async () => version === 'v1' ? 'ask' : 'allow',
+   approve: async () => ({ kind: 'permission_update_allow', apply: async () => { applied++; version = 'v2'; } }),
+   policyVersion: async () => version,
+  });
+  await expect(runtime.invoke('r', 'x', { name: 'file_write', host: 'local', validate: x => x }, {})).resolves.toBe('ok');
+  expect(applied).toBe(1);
+  expect(calls).toBe(1);
+ });
+ it('does not use a permission update as approval when the new policy still asks or denies', async () => {
+  const store = new MemoryRuntimeEventStore();
+  const agent = new AgentRuntime(store, { execute: async () => 'unused' });
+  await agent.create('r');
+  for (const state of ['preparing_context', 'calling_model', 'validating_tools', 'executing_tools'] as const) await agent.transition('r', state);
+  let version = 'v1', calls = 0;
+  const runtime = new ToolRuntime(store, { execute: async () => { calls++; return 'bad'; } }, {
+   evaluate: async () => 'ask',
+   approve: async () => ({ kind: 'permission_update_allow', apply: async () => { version = 'v2'; } }),
+   policyVersion: async () => version,
+  });
+  await expect(runtime.invoke('r', 'x', { name: 'file_write', host: 'local', validate: x => x }, {})).rejects.toThrow('did not authorize');
+  expect(calls).toBe(0);
+ });
  it('rejects policy drift after an approval prompt', async () => {
   const store = new MemoryRuntimeEventStore();
   const agent = new AgentRuntime(store, { execute: async () => 'should-not-run' });
