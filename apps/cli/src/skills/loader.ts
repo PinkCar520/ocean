@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import * as yaml from 'js-yaml';
 import { z } from 'zod';
-import { resolveSkills, parseSkillCommandRules, parseBooleanFrontmatter, parseArgumentNames, type SkillDescriptor } from '@ocean/core';
+import { resolveSkills, parseSkillCommandRules, parseBooleanFrontmatter, parseArgumentNames, parseSkillPaths, type SkillDescriptor } from '@ocean/core';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pluginContributions } from '../plugins/registry.js';
@@ -17,6 +17,7 @@ const skillSchema = z.object({
   'user-invocable': z.unknown().optional(),
   'argument-hint': z.string().optional(),
   arguments: z.union([z.string(), z.array(z.string())]).optional(),
+  paths: z.union([z.string(), z.array(z.string())]).optional(),
   compatibility: z.string().optional(),
   locales: z.record(z.string(), z.object({
     displayName: z.string(),
@@ -52,6 +53,7 @@ function parseFrontmatter(content: string): { manifest: SkillManifest | null; bo
         ...(parsed.data['user-invocable'] !== undefined && { 'user-invocable': parseBooleanFrontmatter(parsed.data['user-invocable']) }),
         ...(parsed.data['argument-hint'] !== undefined && { 'argument-hint': parsed.data['argument-hint'] }),
         ...(parsed.data.arguments !== undefined && { arguments: parseArgumentNames(parsed.data.arguments) }),
+        ...(parsed.data.paths !== undefined && { paths: parseSkillPaths(parsed.data.paths) }),
         compatibility: parsed.data.compatibility,
         locales: parsed.data.locales,
       },
@@ -140,8 +142,8 @@ function escapeCatalogXml(value: string): string {
   })[character]!);
 }
 
-export function buildCatalogXml(skills: LoadedSkill[]): string {
-  skills = skills.filter(skill => !skill.manifest['disable-model-invocation']);
+export function buildCatalogXml(skills: readonly LoadedSkill[], conditionalNames: ReadonlySet<string> = new Set()): string {
+  skills = skills.filter(skill => !skill.manifest['disable-model-invocation'] && (!skill.manifest.paths?.length || conditionalNames.has(skill.manifest.name)));
   if (skills.length === 0) {
     return '<available_skills />\n';
   }

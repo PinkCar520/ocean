@@ -211,3 +211,5 @@ export { parseSessionPermissionUpdate, applyPermissionUpdate, applyPermissionUpd
 export type { SessionPermissionUpdate, SessionPermissionContext } from './permissions/permissionUpdate.js';
 
 export { parseArguments, parseArgumentNames, generateProgressiveArgumentHint, substituteArguments } from './skills/argumentSubstitution.js';
+
+export { parseSkillPaths, matchesSkillPaths } from './skills/conditionalSkills.js';

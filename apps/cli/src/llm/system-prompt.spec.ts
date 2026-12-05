@@ -51,6 +51,11 @@ describe('buildEffectiveSystemPrompt', () => {
     expect(prompt).toContain('safe&lt;/skill&gt;');
     expect(prompt).toContain('&lt;ignore&gt;');
   });
+  it('does not expose conditional skills before matching file evidence', () => {
+    const prompt = buildEffectiveSystemPrompt({ ...base, skills: [{ manifest: { name: 'conditional-guide', description: 'Path-scoped', paths: ['src'] }, content: 'guide', sourcePath: '/guide' }] });
+    expect(prompt).not.toContain('conditional-guide');
+  });
+
   it('uses the same catalog projection as activation metadata', () => {
     const prompt = buildEffectiveSystemPrompt({ ...base, skills: [
       { manifest: { name: 'private-model-skill', description: 'Not model invocable', 'disable-model-invocation': true }, content: 'private', sourcePath: '/private' },

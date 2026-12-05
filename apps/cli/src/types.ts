@@ -61,6 +61,7 @@ export interface SkillManifest {
   'user-invocable'?: boolean;
   'argument-hint'?: string;
   arguments?: string[];
+  paths?: string[];
   compatibility?: string;
   locales?: Record<string, {
     displayName: string;

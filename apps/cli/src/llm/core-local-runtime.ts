@@ -19,6 +19,8 @@ import { createCliRuntimeRecovery } from '../utils/core-runtime-recovery.js';
 import { readCoreFinalText, readCoreStopFeedback, type SessionStore } from '../utils/session-store.js';
 import type { LoadedSkill } from '../types.js';
 import { createSessionSkillPort } from '../skills/core-session-skills.js';
+import { buildCatalogXml } from '../skills/loader.js';
+import { conditionalSkillNames } from '../skills/conditionalSkills.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
 import type { AnyApprovalHandler } from './chat.js';
@@ -277,7 +279,23 @@ async function executeCoreLocal(
       ...(sessions && { persistence: { store: sessions, sessionId: options.sessionId, workspace: options.workspace } }),
     }),
   } : options.tools;
-  const { host: rawHost, resolveTool } = createCliToolHost(tools);
+  const { host: rawHost, resolveTool: resolveRawTool } = createCliToolHost(tools);
+  const conditionalSkills = (options.skills ?? []).filter(skill => skill.manifest.paths?.length);
+  let conditionalNames = new Set<string>();
+  let requestSystemPrompt = systemPrompt;
+  const baseCatalog = buildCatalogXml(options.skills ?? []).trimEnd();
+  const conditionalBlocked = (name: string, input: unknown) => name === 'activate_skill' &&
+    !!input && typeof input === 'object' && 'skill_name' in input &&
+    conditionalSkills.some(skill => skill.manifest.name === input.skill_name && !conditionalNames.has(skill.manifest.name));
+  const resolveTool = (name: string) => {
+    const descriptor = resolveRawTool(name);
+    if (!descriptor || name !== 'activate_skill') return descriptor;
+    return { ...descriptor, validate: async (input: unknown) => {
+      const parsed = await descriptor.validate(input);
+      if (conditionalBlocked(name, parsed)) throw new Error('Conditional Skill is not available for the files used in this session.');
+      return parsed;
+    } };
+  };
   // The Core write-ahead event precedes this host call. The existing CLI
   // journal provides a second durable side-effect fence before dispatch.
   // Stable call IDs are never replayed, even if the model/provider retries.
@@ -285,6 +303,7 @@ async function executeCoreLocal(
     execute: async invocation => {
       const invoke = async () => {
         try {
+          if (conditionalBlocked(invocation.toolName, invocation.input)) return { error: 'Conditional Skill is not available for the files used in this session.' };
           const blocked = await options.beforeToolUse?.(invocation.toolName, invocation.input, invocation.id);
           if (blocked) return { error: blocked };
           const output = await rawHost.execute(invocation);
@@ -320,18 +339,14 @@ async function executeCoreLocal(
   const engine = new AgentExecutionEngine<ModelMessage>({
     events,
     host,
-    model: options.streaming
-      ? createAiSdkStreamingModelPort({
-          model: options.model,
-          systemPrompt,
-          tools,
-          onText: options.onText,
-        })
-      : createAiSdkModelPort({
-          model: options.model,
-          systemPrompt,
-          tools,
-        }),
+    model: {
+      next: (messages, signal, policy) => {
+        const modelPort = options.streaming
+          ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onText: options.onText })
+          : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools });
+        return modelPort.next(messages, signal, policy);
+      },
+    },
     transcript: {
       load: id => transcript.load(id),
       append: (id, length, messages) => serializeSessionWrite(() => transcript.append(id, length, messages)),
@@ -350,13 +365,17 @@ async function executeCoreLocal(
       (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history)),
     }),
     prepareContext: async (messages, signal) => {
+      if (conditionalSkills.length) {
+        conditionalNames = conditionalSkillNames(conditionalSkills, messages, options.workspace);
+        requestSystemPrompt = systemPrompt.replace(baseCatalog, buildCatalogXml(options.skills ?? [], conditionalNames).trimEnd());
+      }
       const transcript = options.prepareContext
-        ? await options.prepareContext(messages, signal, { systemPrompt, historicalData })
+        ? await options.prepareContext(messages, signal, { systemPrompt: requestSystemPrompt, historicalData })
         : messages;
-      if (!historicalData.length) return transcript;
+      if (!historicalData.length && !conditionalSkills.length) return transcript;
       // Keep metadata outside transcript, compaction fingerprints and summaries.
       const request = [...historicalData, ...transcript];
-      if (!options.prepareContext && contextTokens([{ role: 'system', content: systemPrompt }, ...request]) >= contextBudget({}))
+      if (!options.prepareContext && contextTokens([{ role: 'system', content: requestSystemPrompt }, ...request]) >= contextBudget({}))
         throw new ContextCompactionError('Recovered execution context exceeds the default request budget.');
       return request;
     },
