@@ -32,7 +32,7 @@ import { MCPCredentialsService } from '../src/mcp/mcp-credentials.service';
 import { mcpUserHome, readMCPUserEnv } from '../src/mcp/mcp-client.pool';
 import { GatewayHooks } from '../src/worker/gateway-hooks';
 import { PermissionService } from '../src/skill/permission.service';
-import { mkdtempSync, existsSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync, rmSync, mkdirSync, writeFileSync, statSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawn, ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
@@ -45,7 +45,11 @@ import request from 'supertest';
 import { Pool } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
-import { randomUUID, randomBytes } from 'node:crypto';
+import { randomUUID, randomBytes, createHash } from 'node:crypto';
+import { WorkspaceHostController } from '../src/workspace/workspace-host.controller';
+import { WorkspaceHostService } from '../src/workspace/workspace-host.service';
+import { WorkspaceController } from '../src/workspace/workspace.controller';
+import { WorkspaceService } from '../src/workspace/workspace.service';
 import { SsoAuthGuard } from '../src/auth/sso.guard';
 import { UserService } from '../src/auth/user.service';
 import { ApiKeyService } from '../src/auth/api-key.service';
@@ -164,7 +168,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const configuredModels: Record<string, string> = { LOCAL_MODEL: providerModelId, OPENAI_MODEL: 'catalog-fixture-model' };
   jest.spyOn(catalogConfig, 'get').mockImplementation(key => configuredModels[String(key)]);
   const modelRegistry = new ModelRegistry(catalogConfig);
-  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, ConversationShareController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController, AuthController, OAuthController], providers: [
+  const module = await Test.createTestingModule({ controllers: [RegistrySkillController, UserController, KnowledgeProjectController, ChatController, SessionController, ConversationShareController, RunScheduleController, SubagentRunsController, RunController, ExternalApprovalController, MCPCredentialsController, MCPOAuthController, AuthController, OAuthController, WorkspaceHostController, WorkspaceController], providers: [
    { provide: ChatService, useValue: new ChatService(chatConfig, service) },
    { provide: SpaceService, useValue: spaces },
    { provide: SkillOrchestrator, useValue: {
@@ -174,6 +178,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    { provide: SkillLoader, useValue: {} },
    { provide: RpcGateway, useValue: { isUserOnline: () => false } },
    { provide: 'PRISMA_CLIENT', useValue: db },
+   WorkspaceHostService, WorkspaceService,
    { provide: SkillService, useValue: new SkillService(db, spaces, new AuditService(db)) },
    { provide: SkillImportService, useValue: new SkillImportService(db) },
    SsoAuthGuard,
@@ -3150,6 +3155,58 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  }, 30000);
 
  const cli = process.env.OCEAN_E2E_CLI_ENTRY;
+ (cli ? it : it.skip)('pairs the compiled Remote CLI and persists owner-scoped workspace enrollment', async () => {
+  const home = mkdtempSync(resolve(tmpdir(), 'ocean-cli-remote-'));
+  const workspace = resolve(home, 'workspace');
+  mkdirSync(workspace);
+  const canonical = realpathSync(workspace);
+  const foreign = randomUUID();
+  await db.user.create({ data: { id: foreign, workId: foreign } });
+  const foreignAuth = jwt.sign({ sub: foreign, workId: foreign }, { expiresIn: '5m' });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_API_KEY: auth(), OCEAN_GATEWAY_URL: await app.getUrl() };
+  const run = async (key: string, ...args: string[]) => (await promisify(execFile)(process.execPath,
+   [cli!, 'remote', ...args], { env: { ...env, OCEAN_API_KEY: key }, cwd: workspace, encoding: 'utf8', timeout: 20000 })).stdout.trim();
+  const credentialFile = resolve(home, '.ocean', 'remote-host.json');
+  const readHost = () => JSON.parse(readFileSync(credentialFile, 'utf8'));
+  const service = new WorkspaceHostService(db);
+  let hostId: string | undefined;
+  let workspaceId: string | undefined;
+  try {
+   hostId = await run(env.OCEAN_API_KEY, 'pair', '--name', 'CLI acceptance host');
+   const first = readHost();
+   expect(first).toMatchObject({ hostId, gateway: await app.getUrl(), roots: {} });
+   expect(statSync(credentialFile).mode & 0o777).toBe(0o600);
+   expect(await db.workspaceHost.findUniqueOrThrow({ where: { hostId } })).toMatchObject({
+    userId, credentialHash: createHash('sha256').update(first.credential).digest('hex'),
+   });
+   expect(await service.authenticate(hostId, first.credential)).toMatchObject({ userId, hostId });
+   workspaceId = await run(env.OCEAN_API_KEY, 'add-workspace', canonical, '--name', 'Read-only CLI fixture', '--read-only');
+   const enrolled = await db.workspace.findUniqueOrThrow({ where: { id: workspaceId } });
+   expect(enrolled).toMatchObject({ userId, hostId, name: 'Read-only CLI fixture', status: 'active',
+    roots: [expect.objectContaining({ path: canonical, access: 'read_only' })] });
+   expect(readHost().roots).toEqual({ [canonical]: 'read_only' });
+   expect(JSON.parse(await run(env.OCEAN_API_KEY, 'list-workspaces'))).toEqual(expect.arrayContaining([expect.objectContaining({ id: workspaceId })]));
+   expect(JSON.parse(await run(foreignAuth, 'list-workspaces'))).toEqual([]);
+   await expect(run(foreignAuth, 'pair', '--name', 'Foreign takeover')).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('HTTP 409') });
+   expect(readHost()).toMatchObject({ hostId, credential: first.credential });
+   expect(await run(env.OCEAN_API_KEY, 'pair', '--name', 'Rotated host')).toBe(hostId);
+   const rotated = readHost();
+   expect(rotated.credential).not.toBe(first.credential);
+   expect(rotated.roots).toEqual({ [canonical]: 'read_only' });
+   expect(await service.authenticate(hostId, first.credential)).toBeNull();
+   expect(await service.authenticate(hostId, rotated.credential)).toMatchObject({ userId, hostId });
+   await request(app.getHttpServer()).delete('/api/workspaces/' + workspaceId).auth(auth(), { type: 'bearer' }).expect(200);
+   expect(JSON.parse(await run(env.OCEAN_API_KEY, 'list-workspaces'))).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: workspaceId })]));
+   await request(app.getHttpServer()).delete('/api/workspace-hosts/' + hostId).auth(auth(), { type: 'bearer' }).expect(200);
+   expect(await service.authenticate(hostId, rotated.credential)).toBeNull();
+  } finally {
+   if (workspaceId) await db.workspace.deleteMany({ where: { id: workspaceId, userId } });
+   if (hostId) await db.workspaceHost.deleteMany({ where: { hostId, userId } });
+   await db.user.deleteMany({ where: { id: foreign } });
+   rmSync(home, { recursive: true, force: true });
+  }
+ }, 90000);
+
  (cli ? it : it.skip)('executes public CLI background tasks and schedule commands through real PostgreSQL and Worker', async () => {
   const workspace = mkdtempSync(resolve(tmpdir(), 'ocean-cli-tasks-'));
   const env = { ...process.env, HOME: workspace, USERPROFILE: workspace, OCEAN_API_KEY: auth(),
