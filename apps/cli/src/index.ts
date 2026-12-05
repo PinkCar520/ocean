@@ -134,6 +134,7 @@ program
   .addOption(new Option('-c, --continue', 'Continue the latest session').conflicts('resume'))
   .option('-r, --resume <session-id>', 'Resume a session by ID')
   .option('--fork-session', 'Continue a conversation in a new session')
+  .option('--session-id <uuid>', 'Use a specific UUID for a new local session')
   .addOption(new Option('--system-prompt <text>', 'Replace the Agent system prompt').conflicts('systemPromptFile'))
   .option('--system-prompt-file <path>', 'Read the replacement system prompt from a file')
   .addOption(new Option('--append-system-prompt <text>', 'Append instructions to the Agent prompt').conflicts('appendSystemPromptFile'))
@@ -176,6 +177,17 @@ program
     }
     if (options.forkSession && !options.continue && !options.resume) {
       program.error('error: --fork-session requires --continue or --resume');
+    }
+    if (options.sessionId !== undefined) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(options.sessionId)) {
+        program.error('error: Invalid session ID. Must be a valid UUID.');
+      }
+      if ((options.continue || options.resume) && !options.forkSession) {
+        program.error('error: --session-id can only be used with --continue or --resume if --fork-session is also specified');
+      }
+      if (options.gateway || options.sessionPersistence === false) {
+        program.error('error: --session-id requires a persistent local session');
+      }
     }
     if (options.permissionPromptTool && (!options.print || options.inputFormat !== 'stream-json')) {
       program.error('error: --permission-prompt-tool stdio requires --print with stream-json input and output');
@@ -276,6 +288,7 @@ program
         print: options.outputFormat ?? 'text',
         continueSession: options.continue,
         resume: options.resume,
+        newSessionId: options.sessionId,
         forkSession: options.forkSession,
         forkAt: options.forkAt,
         persistSession: options.sessionPersistence,
@@ -311,6 +324,7 @@ program
         singleQuery: query,
         continueSession: options.continue,
         resume: options.resume,
+        newSessionId: options.sessionId,
         commandAdditionalDirectories,
         gateway: options.gateway,
       });
@@ -327,6 +341,7 @@ program
         workspace,
         continueSession: options.continue,
         resume: options.resume,
+        newSessionId: options.sessionId,
         commandAdditionalDirectories,
       });
     }

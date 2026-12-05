@@ -44,6 +44,7 @@ interface ReplOptions {
   singleQuery?: string;
   print?: 'text' | 'json' | 'stream-json';
   resume?: string;
+  newSessionId?: string;
   forkSession?: boolean;
   forkAt?: string;
   continueSession?: boolean;
@@ -100,6 +101,7 @@ export async function runRepl(options: ReplOptions) {
       workspace: options.workspace,
       continueSession: options.continueSession,
       resume: options.resume,
+      newSessionId: options.newSessionId,
       commandAdditionalDirectories: options.commandAdditionalDirectories,
     });
   } else {
@@ -207,6 +209,7 @@ export async function runPrintStream(options: ReplOptions, replay: boolean) {
       : { subtype: 'success', request_id: id, response },
   });
   let sessionId = options.resume;
+  let newSessionId = options.newSessionId;
   let continueSession = options.continueSession;
   let forkSession = options.forkSession;
   let initialized = false;
@@ -235,6 +238,7 @@ export async function runPrintStream(options: ReplOptions, replay: boolean) {
           singleQuery: text,
           print: 'stream-json',
           resume: sessionId,
+          newSessionId,
           continueSession,
           forkSession,
           forkAt: forkSession ? turnOptions.forkAt : undefined,
@@ -242,6 +246,7 @@ export async function runPrintStream(options: ReplOptions, replay: boolean) {
           controller,
           onSession: (id) => {
             sessionId = id;
+            newSessionId = undefined;
             continueSession = false;
             forkSession = false;
           },
@@ -519,11 +524,11 @@ async function runSingleQuery(
         : await sessionStore.latestOrCreate(options.workspace)
       : options.resume
         ? await sessionStore.load(options.resume, options.workspace)
-        : await sessionStore.create(options.workspace)
+        : await sessionStore.create(options.workspace, 'New session', options.newSessionId)
   );
   if (options.forkSession && sessionStore) {
     if (!session) throw new Error('No saved session is available to fork.');
-    session = await sessionStore.fork(session.id, options.workspace);
+    session = await sessionStore.fork(session.id, options.workspace, options.newSessionId);
   }
   const sessionId = session?.id;
   if (sessionId) onEvent?.({ type: 'session', sessionId });
@@ -828,7 +833,7 @@ async function runReadlineRepl(options: ReplOptions) {
       ? await sessionStore.load(options.resume, options.workspace)
       : options.continueSession
         ? await sessionStore.latestOrCreate(options.workspace)
-        : sessionStore.createDraft(options.workspace),
+        : sessionStore.createDraft(options.workspace, 'New session', options.newSessionId),
   };
   console.log(chalk.gray(`[Session] ${activeSession.session.id} · ${activeSession.session.title}`));
 

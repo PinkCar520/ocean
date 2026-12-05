@@ -320,12 +320,12 @@ export class SessionStore {
     return session;
   }
 
-  async fork(id: string, workspace: string): Promise<StoredSession> {
+  async fork(id: string, workspace: string, newId: string = randomUUID()): Promise<StoredSession> {
     const original = await this.load(id, workspace);
     const now = new Date().toISOString();
     const fork: StoredSession = {
       version: SESSION_VERSION,
-      id: randomUUID(),
+      id: newId,
       workspace: original.workspace,
       title: original.title,
       createdAt: now,

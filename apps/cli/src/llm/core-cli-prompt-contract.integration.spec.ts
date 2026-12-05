@@ -144,9 +144,33 @@ it('separates ephemeral, legacy transcript and durable Core print execution', as
     const positionalSession = JSON.parse(await readFile(sessionFile, 'utf8'));
     expect(positionalSession.messages.map((m: { role: string }) => m.role))
       .toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
+
+    const explicitId = '11aa0000-0000-4000-8000-000000000001';
+    const forkId = '11aa0000-0000-4000-8000-000000000002';
+    const explicit = await execute('', '--session-id', explicitId, 'Explicit session prompt');
+    expect(explicit.sessionId).toBe(explicitId);
+    const explicitFile = join(ocean, 'sessions', `${explicitId}.json`);
+    const originalBytes = await readFile(explicitFile, 'utf8');
+    const beforeInvalid = promptRequests.length;
+    await expect(launch('', ['--session-id', 'not-a-uuid', 'Invalid'])).rejects.toMatchObject({
+      stderr: expect.stringContaining('valid UUID'),
+    });
+    await expect(launch('', ['--session-id', explicitId, 'Duplicate'])).rejects.toBeDefined();
+    await expect(launch('', ['--resume', explicitId, '--session-id', forkId, 'Conflict'])).rejects.toMatchObject({
+      stderr: expect.stringContaining('--fork-session'),
+    });
+    expect(promptRequests).toHaveLength(beforeInvalid);
+    expect(await readFile(explicitFile, 'utf8')).toBe(originalBytes);
+    const forked = await execute('', '--resume', explicitId, '--fork-session', '--session-id', forkId, 'Fork prompt');
+    expect(forked.sessionId).toBe(forkId);
+    expect(await readFile(explicitFile, 'utf8')).toBe(originalBytes);
+    const forkSession = JSON.parse(await readFile(join(ocean, 'sessions', `${forkId}.json`), 'utf8'));
+    expect(forkSession.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    expect(promptRequests.at(-1)?.filter(m => m.role === 'user').map(m => m.content))
+      .toEqual(['Explicit session prompt', 'Fork prompt']);
   } finally {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   }
-}, 60000);
+}, 90000);

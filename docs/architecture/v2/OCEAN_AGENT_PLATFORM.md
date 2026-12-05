@@ -164,3 +164,5 @@ A02 源码复审修复：参考 `restored-src/src/query/stopHooks.ts:282–293` 
 A03 分叉完整性复审：参考 `restored-src/src/utils/sessionStorage.ts:2069–2094` 的父链重建。参考读取损坏历史时允许返回部分 transcript；Ocean Gateway 显式创建持久 fork 不应将损坏历史无声当作完整分支，沿用已有 cycle 拒绝策略，对不存在或属于其他 Session 的父消息同样返回 409，并在创建新 Session 前失败。新增真实 PostgreSQL HTTP 缺失父节点、跨 Session 父节点、自环及修复后成功分叉用例。此为明确的产品安全差异，不复制参考 JSONL 的恢复算法；仍待精确 SHA CI。
 
 A03 生产入口复审：Ink 已处理 `--resume/--continue`，readline fallback 却无条件创建草稿；非 print 位置参数查询入口也未转发两项选项。沿用 SessionStore 的现有加载/最近会话逻辑补齐两个入口，并让显式选择续跑的非 print Gateway 单轮查询使用既有 gatewayPrintSession（默认无会话的单轮 Gateway 行为不变）。参考 `restored-src/src/utils/sessionRestore.ts:432–451` 的恢复原身份。扩展真实 CLI 子进程与 loopback provider 夹具，检查非 TTY 启动恢复、continue、无额外会话文件，以及位置参数续跑的模型历史和同一持久 Session；Gateway 非 print 分支仍需独立执行证据。未重写会话或恢复机制，候选待 CI。
+
+A03 参考身份契约：`restored-src/src/main.tsx:1275–1305` 与 `utils/uuid.ts:4–15` 支持新 Session 显式 UUID、普通 resume/continue 不允许替换身份、fork 可指定新 UUID。Ocean 原 SessionStore 已支持显式创建 ID 与冲突防护，但 CLI 无入口；新增本地 `--session-id`，复用新建、草稿和 fork 路径，在结构化多轮首次获得 Session 后清除新 ID 选项，避免后续轮误创建。Gateway 仍由服务端分配 ID；临时模式仍不接受显式持久身份，旧格式 ID 仍可读取。实际 CLI 子进程覆盖指定 ID、格式及冲突拒绝、指定 ID 分叉、原文件不变及历史传递。未宣称参考全部元数据/跨项目 picker/后台 Session 注册已等价；待精确 SHA CI。

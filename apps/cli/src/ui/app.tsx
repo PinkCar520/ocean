@@ -624,7 +624,7 @@ async function resolveDisplayName(apiKey: string | null): Promise<string | undef
 /**
  * Initialize and render the Ink app
  */
-export async function runInkApp(options: { userId: string; workspace: string; continueSession?: boolean; resume?: string; commandAdditionalDirectories?: readonly string[] }) {
+export async function runInkApp(options: { userId: string; workspace: string; continueSession?: boolean; resume?: string; newSessionId?: string; commandAdditionalDirectories?: readonly string[] }) {
   // Direct native Host entry owns consent before any project initialization.
   const verifyWorkspaceTrust = await ensureWorkspaceTrust(options.workspace, confirmWorkspaceTrust);
   const cliConfig: CliConfig = {
@@ -671,7 +671,7 @@ export async function runInkApp(options: { userId: string; workspace: string; co
       ? await sessionStore.load(options.resume, options.workspace)
       : options.continueSession
         ? await sessionStore.latestOrCreate(options.workspace)
-        : sessionStore.createDraft(options.workspace),
+        : sessionStore.createDraft(options.workspace, 'New session', options.newSessionId),
   };
 
   const modes = new Map<string, PermissionMode>();
