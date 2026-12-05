@@ -16,7 +16,7 @@ import { compactContext } from '../llm/compaction.js';
 import { toAgentToolSet } from '../tools/index.js';
 import { discoverSkills } from '../skills/loader.js';
 import { SkillAvailability } from '../skills/availability.js';
-import { McpPanel } from './mcp-panel.js';
+import { McpPanel, type McpPanelInput } from './mcp-panel.js';
 import { SkillsPanel } from './skills-panel.js';
 import { McpClientManager } from '../mcp/client.js';
 import { SessionStore, type StoredSession } from '../utils/session-store.js';
@@ -90,6 +90,7 @@ export function InkApp(props: InkAppProps) {
   );
   const permissionMode = permissionPolicy.getMode();
   const [mcpOpen, setMcpOpen] = useState(false);
+  const mcpInput = useRef<McpPanelInput | null>(null);
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [, refreshSkills] = useState(0);
   const [commandOutput, setCommandOutput] = useState<string | null>(null);
@@ -478,6 +479,8 @@ export function InkApp(props: InkAppProps) {
   }, [models, props, displayName, permissionPolicy, exit]);
 
   useInput((input, key) => {
+    if (mcpInput.current) { mcpInput.current(input, key); return; }
+    if (mcpOpen) return;
     if (key.shift && key.tab && !isThinking && props.setSessionMode) {
       const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
       props.setSessionMode(cycle[(cycle.indexOf(permissionMode) + 1) % cycle.length]);
@@ -504,7 +507,7 @@ export function InkApp(props: InkAppProps) {
     if (input === 'd' && key.ctrl) {
       exit();
     }
-  }, { isActive: !skillsOpen && !mcpOpen });
+  }, { isActive: !skillsOpen });
 
   return (
     <Box ref={rootRef} flexDirection="column" width="100%">
@@ -535,7 +538,7 @@ export function InkApp(props: InkAppProps) {
         />
       )}
 
-      {mcpOpen && <McpPanel manager={props.mcpManager} onClose={() => setMcpOpen(false)} />}
+      {mcpOpen && <McpPanel manager={props.mcpManager} inputRouter={mcpInput} onClose={() => setMcpOpen(false)} />}
       {skillsOpen && <SkillsPanel skills={props.skillAvailability?.catalog ?? props.skills}
         enabled={skill => props.skills.includes(skill)}
         onToggle={skill => {

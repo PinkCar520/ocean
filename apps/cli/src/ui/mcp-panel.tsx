@@ -4,7 +4,13 @@ import React, { useState, useEffect, useRef, useLayoutEffect, useCallback } from
 import { Box, Text, useInput, useStdout } from 'ink';
 import type { McpClientManager } from '../mcp/client.js';
 
-export function McpPanel({ manager, onClose }: { manager: McpClientManager; onClose: () => void }) {
+export type McpPanelInput = Parameters<typeof useInput>[0];
+
+export function McpPanel({ manager, onClose, inputRouter }: {
+  manager: McpClientManager; onClose: () => void;
+  /** The app keeps a single raw input owner across panel transitions. */
+  inputRouter?: React.MutableRefObject<McpPanelInput | null>;
+}) {
   type PanelState = { servers: ReturnType<McpClientManager['getManagedServers']>; busy: boolean; index: number; detail: boolean; showTools: boolean; action: number; error: string };
   const [screen, setScreen] = useState<PanelState>(() => ({ servers: manager.getManagedServers(), busy: false, index: 0, detail: false, showTools: false, action: 0, error: '' }));
   // A single state owner for input, async connection work and rendering.
@@ -30,7 +36,7 @@ export function McpPanel({ manager, onClose }: { manager: McpClientManager; onCl
   const actions = actionsFor(selected);
   const closeRef = useRef(onClose);
   useLayoutEffect(() => { closeRef.current = onClose; }, [onClose]);
-  useInput(useCallback<Parameters<typeof useInput>[0]>((_input, key) => {
+  const handleInput = useCallback<McpPanelInput>((_input, key) => {
     const state = live.current;
     if (state.busy) return;
     const currentRows = rowsFor(state);
@@ -62,7 +68,13 @@ export function McpPanel({ manager, onClose }: { manager: McpClientManager; onCl
         finally { publish({ servers: manager.getManagedServers(), action: 0, busy: false, error }); }
       })();
     }
-  }, [manager, publish]));
+  }, [manager, publish]);
+  useLayoutEffect(() => {
+    if (!inputRouter) return;
+    inputRouter.current = handleInput;
+    return () => { if (inputRouter.current === handleInput) inputRouter.current = null; };
+  }, [inputRouter, handleInput]);
+  useInput(handleInput, { isActive: !inputRouter });
   const width = Math.max(8, Math.min(36, ...rows.map(s => s.name.length + 2), (stdout.columns || 80)-25));
   const visible = Math.max(1, Math.floor(((stdout.rows || 24)-8)/2));
   const start = Math.max(0, index-visible+1);

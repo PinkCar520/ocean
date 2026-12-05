@@ -239,3 +239,46 @@ it('blocks MCP dispatch and reconnect after native workspace trust is revoked', 
   await expect(manager.getAllTools()).rejects.toThrow('revoked');
   expect(callTool).not.toHaveBeenCalled();
 });
+
+
+it('never publishes a partially valid MCP server catalog', async () => {
+  const manager = new McpClientManager({});
+  const callTool = vi.fn();
+  (manager as any).clients.set('mixed', {
+    getServerCapabilities: () => ({ tools: {} }),
+    listTools: async () => ({ tools: [
+      { name: 'good', inputSchema: { type: 'object' } },
+      { name: 'invalid/name', inputSchema: { type: 'object' } },
+    ] }), callTool,
+  });
+  expect(await manager.getAllTools()).toEqual([]);
+  await expect(manager.callTool('mcp__mixed__good', {})).rejects.toThrow('Unknown MCP tool');
+  expect(callTool).not.toHaveBeenCalled();
+});
+
+it('does not republish routes for a client disconnected during discovery', async () => {
+  const manager = new McpClientManager({});
+  let finish!: (result: any) => void;
+  const listTools = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+  const client = { getServerCapabilities: () => ({ tools: {} }), listTools, close: vi.fn(async () => {}) };
+  (manager as any).clients.set('old', client);
+  const discovery = manager.getAllTools();
+  await vi.waitFor(() => expect(listTools).toHaveBeenCalledOnce());
+  await manager.disconnectAll();
+  finish({ tools: [{ name: 'late', inputSchema: { type: 'object' } }] });
+  expect(await discovery).toEqual([]);
+  await expect(manager.callTool('mcp__old__late', {})).rejects.toThrow('Unknown MCP tool');
+  expect(client.close).toHaveBeenCalledOnce();
+});
+
+it('quarantines both servers when namespaced tool names collide', async () => {
+  const manager = new McpClientManager({});
+  for (const [server, name] of [['a', 'b__c'], ['a__b', 'c']]) {
+    (manager as any).clients.set(server, { getServerCapabilities: () => ({ tools: {} }),
+      listTools: async () => ({ tools: [{ name, inputSchema: { type: 'object' } }] }) });
+  }
+  expect(await manager.getAllTools()).toEqual([]);
+  expect(manager.getDiagnostics()).toEqual([
+    { serverId: 'a', state: 'discovery_failed' }, { serverId: 'a__b', state: 'discovery_failed' },
+  ]);
+});

@@ -1,6 +1,6 @@
 import React from 'react';
 import { PassThrough, Writable } from 'node:stream';
-import { render } from 'ink';
+import { render, useInput, Text } from 'ink';
 import { describe, expect, it, vi } from 'vitest';
 import stripAnsi from 'strip-ansi';
 import { StatusBar } from '../status-bar.js';
@@ -8,7 +8,7 @@ import { MessageInput } from '../message-input.js';
 import { AuthUI } from '../auth.js';
 import { ApprovalPrompt } from '../approval-prompt.js';
 import { SkillsPanel } from '../skills-panel.js';
-import { McpPanel } from '../mcp-panel.js';
+import { McpPanel, type McpPanelInput } from '../mcp-panel.js';
 import { MessageList } from '../message-list.js';
 import { ToolCallDisplay } from '../tool-call-display.js';
 import { stringWidth } from '../markdown/format.js';
@@ -247,5 +247,32 @@ it('publishes MCP connection transitions atomically and accepts one key per acti
     t.reset(); release!();
     await vi.waitFor(() => expect(t.read()).toContain('Status: connected'));
     expect(configure).toHaveBeenCalledTimes(2);
+  });
+});
+
+
+it('routes the first MCP panel key through the already active app input owner', async () => {
+  const manager = { getManagedServers: () => [{
+    name: 'fixture', scope: 'User', file: '', transport: 'stdio', trusted: true,
+    status: 'connected', tools: ['mcp__fixture__echo'],
+  }] } as unknown as McpClientManager;
+  function App() {
+    const [open, setOpen] = React.useState(false);
+    const router = React.useRef<McpPanelInput | null>(null);
+    useInput((input, key) => {
+      if (router.current) { router.current(input, key); return; }
+      if (input === 'm') setOpen(true);
+    });
+    return open ? <McpPanel manager={manager} inputRouter={router} onClose={() => setOpen(false)} /> : <Text>Open MCP</Text>;
+  }
+  await withTerminal(<App />, 120, async terminal => {
+    await terminal.key('m');
+    await vi.waitFor(() => expect(terminal.read()).toContain('1 tools'));
+    terminal.reset(); await terminal.key('\r');
+    await vi.waitFor(() => expect(terminal.read()).toMatch(/❯\s+View tools/));
+    terminal.reset(); await terminal.key('\r');
+    await vi.waitFor(() => expect(terminal.read()).toContain('mcp__fixture__echo'));
+    terminal.reset(); await terminal.key('\x1b');
+    await vi.waitFor(() => expect(terminal.read()).toContain('Disable server'));
   });
 });
