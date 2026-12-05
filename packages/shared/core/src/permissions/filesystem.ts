@@ -278,8 +278,8 @@ export function allWorkingDirectories(context: FilesystemPermissionContext): Set
   return new Set([context.workspace, ...(context.additionalWorkingDirectories?.keys() ?? [])]);
 }
 
-export function pathInWorkingPath(path: string, workingPath: string): boolean {
-  const absolutePath = expandPath(path)
+export function pathInWorkingPath(candidate: string, workingPath: string): boolean {
+  const absolutePath = expandPath(candidate)
   const absoluteWorkingPath = expandPath(workingPath)
 
   // On macOS, handle common symlink issues:
