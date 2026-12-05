@@ -77,8 +77,17 @@ export function readProjectMemory(workspace: string, home = homedir()): MemoryEn
 
 export async function updateProjectMemory(workspace: string, key: string, text?: string, home = homedir()): Promise<MemoryEntry[]> {
   const directory = memoryRoot(workspace, home);
-  await mkdir(directory, { mode: 0o700, recursive: true });
-  if (realpathSync(directory) !== directory) throw new Error('Unsafe Ocean project memory directory.');
+  // Do not create through a symlinked .ocean or memory ancestor.
+  const canonicalHome = realpathSync(home);
+  let current = canonicalHome;
+  for (const segment of ['.ocean', 'memory', directory.slice(join(canonicalHome, '.ocean', 'memory').length + 1)]) {
+    current = join(current, segment);
+    try { await mkdir(current, { mode: 0o700 }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    if (!lstatSync(current).isDirectory() || realpathSync(current) !== current) {
+      throw new Error('Unsafe Ocean project memory directory.');
+    }
+  }
   const lock = join(directory, 'write.lock');
   await mkdir(lock, { mode: 0o700 });
   try {
