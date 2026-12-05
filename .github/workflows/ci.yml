@@ -39,7 +39,11 @@ jobs:
         run: pnpm --filter gateway exec prisma generate
       - name: TypeScript checks
         run: pnpm run ci:typecheck
+      - name: Build CLI executable and workspace dependencies
+        run: pnpm --filter '@ocean/cli...' build
       - name: Core, CLI and Gateway unit tests
+        env:
+          OCEAN_CLI_TEST_TARGET: dist
         run: pnpm run ci:unit
       - name: Gateway HTTP E2E
         run: pnpm run ci:e2e

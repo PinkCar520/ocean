@@ -1,11 +1,10 @@
+import { cliTestArgs } from './cliTestArgs.js';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 import { SessionStore } from '../utils/session-store.js';
@@ -50,15 +49,15 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     await writeFile(join(skill, 'SKILL.md'), [
       '---', 'name: prompt-fixture', 'description: Research & review fixtures', '---', 'UNACTIVATED_BODY_FIXTURE',
     ].join('\n'));
-    const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
-    const tsx = createRequire(import.meta.url).resolve('tsx');
+
+
     const env = { ...process.env, HOME: home, USERPROFILE: home,
       OCEAN_API_KEY: 'local-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'local-fixture',
       LOCAL_BASE_URL: `http://127.0.0.1:${addr.port}/v1`, LOCAL_MODEL: 'prompt-fixture' };
     const launch = (mode: '' | 'legacy', args: string[]) => {
       const proc = promisify(execFile)(process.execPath, [
-        '--import', tsx, cli, '-p', '--output-format', 'json', '--workspace', workspace,
+        ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
         '--user', 'prompt-fixture', '--model', 'prompt-fixture', '--tools', '', '--setting-sources', '',
         ...args,
       ], { cwd: workspace, env: { ...env, OCEAN_AGENT_CORE: mode }, timeout: 12000 });
@@ -129,7 +128,7 @@ it('uses Core for ephemeral and durable print while preserving historical transc
 
     const launchNonPrint = (...args: string[]) => {
       const proc = promisify(execFile)(process.execPath, [
-        '--import', tsx, cli, '--workspace', workspace, '--user', 'prompt-fixture', ...args,
+        ...cliTestArgs(), '--workspace', workspace, '--user', 'prompt-fixture', ...args,
       ], { cwd: workspace, env: { ...env, OCEAN_AGENT_CORE: '' }, timeout: 12000 });
       proc.child.stdin?.end();
       return proc;
