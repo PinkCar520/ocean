@@ -17,7 +17,7 @@ export interface SecurityAuditResult {
 export class SecurityEngine {
   private workspaceRoot: string;
 
-  constructor(workspaceRoot: string = process.cwd()) {
+  constructor(workspaceRoot: string = process.cwd(), private readonly additionalWorkingDirectories: readonly string[] = []) {
     this.workspaceRoot = path.resolve(workspaceRoot);
   }
 
@@ -39,12 +39,23 @@ export class SecurityEngine {
   /** Resolve an existing path or a new file path while enforcing the real workspace boundary. */
   public async resolveWorkspacePath(targetPath: string): Promise<string> {
     if (!targetPath.trim()) throw new Error('Path must not be empty');
-    const root = await fs.realpath(this.workspaceRoot);
-    const lexical = path.resolve(root, targetPath);
-    const relative = path.relative(root, lexical);
-    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-      throw new Error(`Access denied: path is outside workspace (${targetPath})`);
+    const workspace = await fs.realpath(this.workspaceRoot);
+    const lexical = path.resolve(workspace, targetPath);
+    const inside = (root: string, candidate: string) => {
+      const relative = path.relative(root, candidate);
+      return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+    };
+    // Additional roots are already canonical, explicitly authorized by the
+    // Host. A root replaced by a symlink must not inherit its old grant.
+    const roots = [workspace];
+    for (const candidate of this.additionalWorkingDirectories) {
+      if (!path.isAbsolute(candidate) || candidate === path.parse(candidate).root) continue;
+      try {
+        if (await fs.realpath(candidate) === candidate && (await fs.lstat(candidate)).isDirectory()) roots.push(candidate);
+      } catch { /* Missing or inaccessible roots grant nothing. */ }
     }
+    const root = roots.find(candidate => inside(candidate, lexical));
+    if (!root) throw new Error(`Access denied: path is outside workspace (${targetPath})`);
 
     let ancestor = lexical;
     const suffix: string[] = [];
@@ -70,8 +81,7 @@ export class SecurityEngine {
   /** Keep common credential files out of model-visible file and search results. */
   public async resolveReadablePath(targetPath: string): Promise<string> {
     const resolved = await this.resolveWorkspacePath(targetPath);
-    const relative = path.relative(await fs.realpath(this.workspaceRoot), resolved);
-    const segments = relative.split(path.sep).map((part) => part.toLowerCase());
+    const segments = resolved.split(path.sep).map((part) => part.toLowerCase());
     const base = segments.at(-1) ?? '';
     const sensitiveDirectory = segments.some((part) => ['.ssh', '.aws', '.azure', '.gnupg'].includes(part));
     const envSecret = /^\.env(?:\..+)?$/.test(base) && !/^\.env\.(?:example|sample|template)$/.test(base);
