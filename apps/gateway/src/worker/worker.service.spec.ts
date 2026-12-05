@@ -296,6 +296,40 @@ describe('WorkerService', () => {
     expect(prisma.agentRun.findMany).toHaveBeenCalled();
   });
 
+  it('recovers an orphan that becomes stale after startup without another worker restart', async () => {
+    const oldStale = process.env.WORKER_STALE_MS;
+    const oldPoll = process.env.WORKER_POLL_MS;
+    process.env.WORKER_STALE_MS = '1000';
+    process.env.WORKER_POLL_MS = '100';
+    jest.useFakeTimers();
+    const { worker, prisma, tx, runner } = createWorker({ jobs: [] });
+    prisma.agentRun.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 'run_1', userId: 'user_1' }]);
+    try {
+      await worker.onModuleInit();
+      await jest.advanceTimersByTimeAsync(900);
+      expect(prisma.agentRun.findMany).toHaveBeenCalledTimes(1);
+      expect(tx.outboxEvent.create).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(200);
+      expect(prisma.agentRun.findMany).toHaveBeenCalledTimes(2);
+      expect(tx.outboxEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ topic: 'run.requested', aggregateId: 'run_1' }),
+      }));
+      expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'queued' }),
+      }));
+      expect(runner.execute).not.toHaveBeenCalled();
+    } finally {
+      worker.stop();
+      jest.useRealTimers();
+      if (oldStale === undefined) delete process.env.WORKER_STALE_MS;
+      else process.env.WORKER_STALE_MS = oldStale;
+      if (oldPoll === undefined) delete process.env.WORKER_POLL_MS;
+      else process.env.WORKER_POLL_MS = oldPoll;
+    }
+  });
+
   it('does not mutate a stale candidate with a live execution lease', async () => {
     const { worker, tx } = createWorker({ staleRuns: [{ id: 'run_1', userId: 'user_1' }] });
     tx.$queryRaw
