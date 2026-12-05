@@ -6,6 +6,16 @@ import { applyPermissionUpdates, parseSessionPermissionUpdate, hasSuspiciousWind
  * Only trusted Host/user command paths may call update. Tool inputs cannot
  * establish working directories or permission modes.
  */
+/** Resolve an explicitly granted existing directory without accepting a drive root. */
+export function resolveWorkingDirectory(value: string, workspace: string, home: string): string {
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0') || hasSuspiciousWindowsPathPattern(value)) throw new Error('Invalid working directory.');
+  const expanded = value === '~' ? home : /^~[/\\]/.test(value) ? path.join(home, value.slice(2)) : value;
+  const canonical = realpathSync(path.resolve(workspace, expanded));
+  if (!statSync(canonical).isDirectory() || canonical === path.parse(canonical).root ||
+      hasSuspiciousWindowsPathPattern(canonical)) throw new Error('Unsafe additional working directory.');
+  return canonical;
+}
+
 const contexts = new Map<string, SessionPermissionContext>();
 const key = (workspace: string, sessionId: string) => JSON.stringify([realpathSync(workspace), sessionId]);
 const empty = (): SessionPermissionContext => ({ settings: {}, additionalWorkingDirectories: new Map() });
@@ -19,10 +29,7 @@ export function updateSessionPermissionContext(workspace: string, sessionId: str
   const updates = values.map(parseSessionPermissionUpdate).map(update => {
     if (update.type !== 'addDirectories') return update;
     const directories = update.directories.map(directory => {
-      const canonical = realpathSync(directory);
-      if (!statSync(canonical).isDirectory() || canonical === path.parse(canonical).root ||
-          hasSuspiciousWindowsPathPattern(canonical)) throw new Error('Unsafe additional working directory.');
-      return canonical;
+      return resolveWorkingDirectory(directory, workspace, workspace);
     });
     return { ...update, directories };
   });
