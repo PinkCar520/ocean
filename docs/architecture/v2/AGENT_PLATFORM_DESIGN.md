@@ -372,6 +372,9 @@ Gateway 源码复审确认成功模型步骤、Core 完成和会话回复为同�
 
 ### 11.30 本地 CLI print 兼容与迁移边界
 
+> A04–A06 联合候选（PR #174）：下列 §11.30–11.31 保留旧基线的历史验收证据，不再描述候选入口。候选 CLI print / Readline / Ink 主循环均使用 Core，旧 `OCEAN_AGENT_CORE=legacy` 不再切换执行引擎；`--no-session-persistence` 改用内存 RuntimeEventStore 和 Transcript，不创建会话、工具 journal 或 Runtime 文件，进程退出后不可恢复。历史纯文本 Session 带新提示仍可导入 Core。Gateway HTTP Chat 不再受 `CHAT_USE_RUN=false` 切换至旧直驱。新增真实 CLI 子进程（含文件读取与工具结果续轮）和 PostgreSQL HTTP/Worker 回归；候选最终 CI 尚未确认。受限只读子代理的既有 runner、Desktop/OLO 实际执行归属以及非 HTTP Chat 入口仍须分别审查，不据此提升能力账本或关闭模块。
+
+
 [CLI 参数入口](../../../apps/cli/src/index.ts)和 [本地执行分流](../../../apps/cli/src/repl.ts)将三种行为分开。[真实子进程及 loopback 模型回归](../../../apps/cli/src/llm/core-cli-prompt-contract.integration.spec.ts)覆盖：
 
 | 模式 | 已验证行为 |
