@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -70,7 +70,7 @@ describe('CLI file_read tool', () => {
     expect(() => parseSessionPermissionUpdate({ type: 'addDirectories', directories: [path.parse(workspace).root], destination: 'session' })).toThrow();
   });
 
-  it('shares explicit additional roots with read tools but not another session or workspace', async () => {
+  it('shares explicit additional roots with file tools but not another session or workspace', async () => {
     const workspace = await realpath(await createWorkspace());
     const external = path.join(path.dirname(workspace), 'external');
     await mkdir(external);
@@ -91,9 +91,26 @@ describe('CLI file_read tool', () => {
       await expect(tools.grep.execute({ pattern: 'external fixture', path: external }, {})).resolves.toMatchObject({ data: { count: 1 } });
       await expect(other.file_read.execute({ path: file }, {})).resolves.toMatchObject({ error: expect.any(String) });
       expect(new PermissionPolicy(external, undefined, { sessionId }).getAdditionalWorkingDirectories().size).toBe(0);
-      await expect(tools.file_write.execute({ path: file, content: 'changed' }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      expect(tools.file_write.requiresApproval({ path: file, content: 'changed' })).toBe(true);
+      policy.applySessionUpdates([{ type: 'setMode', destination: 'session', mode: 'acceptEdits' }]);
+      expect(tools.file_write.requiresApproval({ path: file, content: 'changed' })).toBe(false);
+      expect(await tools.file_write.additionalPermission?.({ path: file, content: 'changed' })).toBeUndefined();
+      const written = await tools.file_write.execute({ path: file, content: 'changed' }, {});
+      expect(written).toMatchObject({ data: { checkpointId: expect.any(String) } });
+      expect(await readFile(file, 'utf8')).toBe('changed');
+      const edited = await tools.file_edit.execute({ path: file, old_string: 'changed', new_string: 'edited' }, {});
+      expect(edited).toMatchObject({ data: { checkpointId: expect.any(String) } });
+      const patched = await tools.file_patch.execute({ path: file, edits: [{ old_string: 'edited', new_string: 'patched' }] }, {});
+      expect(patched).toMatchObject({ data: { checkpointId: expect.any(String) } });
+      expect(await readFile(file, 'utf8')).toBe('patched');
+      await expect(tools.checkpoint.execute({ action: 'diff', id: patched.data.checkpointId }, {})).resolves.toMatchObject({ data: expect.any(Array) });
+      await expect(tools.checkpoint.execute({ action: 'rollback', id: patched.data.checkpointId }, {})).resolves.toMatchObject({ data: { status: 'rolled_back' } });
+      expect(await readFile(file, 'utf8')).toBe('edited');
       policy.applySessionUpdates([{ type: 'removeDirectories', destination: 'session', directories: [external] }]);
       await expect(tools.file_read.execute({ path: file }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      await expect(tools.file_write.execute({ path: file, content: 'revoked' }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      await expect(tools.checkpoint.execute({ action: 'rollback', id: edited.data.checkpointId }, {})).resolves.toMatchObject({ error: expect.any(String) });
+      expect(await readFile(file, 'utf8')).toBe('edited');
     } finally { policy.clearSessionUpdates(); }
   });
 
