@@ -268,6 +268,7 @@ it('preloads declared Skills from the Host catalog before execution and intersec
         { manifest: { name: 'review-skill', description: 'Review', 'allowed-tools': ['file_read', 'glob'], 'requires-approval': ['file_read'] }, content: 'REVIEW_GUIDANCE', sourcePath: '/review', source: 'project' },
         { manifest: { name: 'plugin:shared', description: 'Shared', 'allowed-tools': ['file_read', 'grep'] }, content: 'SHARED_GUIDANCE', sourcePath: '/shared', source: 'plugin' },
       ],
+      authorizeSkillPreload: async () => true,
       inheritSkills: async () => [{ id: 'review-skill', source: 'project', revision: 'a'.repeat(64), allowedTools: ['file_read', 'grep'], requiresApproval: ['grep'] }],
     });
     await tool.execute({ agent: 'review', task: 'Inspect' }, { toolCallId: 'preload' });
@@ -293,5 +294,18 @@ it.each(['missing', 'ambiguous', 'manual', 'conditional'] as const)('rejects %s 
     model: {}, systemPrompt: '', tools: { file_read: {} }, skills, run,
   });
   await expect(tool.execute({ agent: 'review', task: 'Inspect' }, { toolCallId: kind })).rejects.toThrow(/subagent Skill|Subagent Skill/);
+  expect(run).not.toHaveBeenCalled();
+});
+
+
+it('does not preload a Skill when the live Host activation decision is not allow', async () => {
+  const run = vi.fn();
+  const authorizeSkillPreload = vi.fn(async () => false);
+  const tool = createDelegationTool([{ name: 'review', description: 'Review', prompt: '', tools: ['*'], skills: ['review'], maxSteps: 1 }], {
+    model: {}, systemPrompt: '', tools: { file_read: {} }, run, authorizeSkillPreload,
+    skills: [{ manifest: { name: 'review', description: 'Review' }, sourcePath: '/review', content: 'private guidance' }],
+  });
+  await expect(tool.execute({ agent: 'review', task: 'Inspect' }, { toolCallId: 'denied-preload' })).rejects.toThrow('Host authorization');
+  expect(authorizeSkillPreload).toHaveBeenCalledWith('review');
   expect(run).not.toHaveBeenCalled();
 });

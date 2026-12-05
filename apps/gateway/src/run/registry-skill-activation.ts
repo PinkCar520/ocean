@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { countTextTokens, parseArgumentNames, parseBooleanFrontmatter, parseSkillPaths, skillRevisionDigest, substituteArguments, type PermissionDecision, type SkillBinding } from '@ocean/core';
 import { readSkillManifestPolicy } from '../skill/policy-tool-list';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
-import { registryRevision } from './selected-run-skills';
+import { assertSelectedSkillBindings, registryRevision } from './selected-run-skills';
+import { skillScopesAllowTool } from '@ocean/core';
 import type { Tool } from '../tool/tool.types';
 
 export const REGISTRY_SKILL_TOOL = 'activate_skill';
@@ -142,4 +143,66 @@ export function validateRegistryActivation(bindings: readonly ActiveRegistrySkil
   if ((!existing && bindings.length >= MAX_ACTIVE) || countTextTokens(JSON.stringify(instructions)) > MAX_GUIDANCE_TOKENS)
     throw new Error('Activated Skill guidance exceeds the Run budget.');
   return next;
+}
+
+
+/** Reference runAgent.ts preloads configured Skills before the first model
+ * turn. Reuse registry discovery, invocation gates and frozen Run bindings.
+ * Preloading is restrictive only and cannot mint command approvals. */
+export async function preloadRegistrySubagentSkills(db: SkillDb, userId: string,
+  names: readonly string[], inheritedTools: readonly string[] | undefined,
+  authorize: (slug: string) => PermissionDecision): Promise<Prisma.InputJsonObject> {
+  if (!names.length) return {};
+  if (names.length > MAX_ACTIVE) throw new Error('Too many subagent Skills');
+  let tools = inheritedTools === undefined ? undefined : [...inheritedTools];
+  let version: string | undefined;
+  const approvals = new Set<string>();
+  const guidance: Array<{ skill: string; content: string }> = [];
+  const bindings: Array<{ id: string; source: 'registry'; slug: string; revision: string; allowedTools?: readonly string[]; requiresApproval?: readonly string[] }> = [];
+  for (const slug of [...new Set(names)]) {
+    const rows = await db.skill.findMany({ where: { slug, ...visible(userId) }, select, take: 2 });
+    const item = rows.length === 1 ? candidate(rows[0]) : undefined;
+    if (!item) throw new Error('Subagent Skill is unavailable or not model-invocable');
+    const decision = authorize(item.slug);
+    if (decision.action !== 'allow' || !decision.policyVersion || (version !== undefined && version !== decision.policyVersion))
+      throw new Error('Subagent Skill requires explicit Host authorization');
+    version = decision.policyVersion;
+    const content = registrySkillReceipt(item, { skill_name: item.slug, revision: item.revision }).instructions;
+    const allowed = item.allowedTools;
+    if (allowed !== undefined) tools = tools === undefined ? [...allowed] : tools.filter(name => skillScopesAllowTool(name, [allowed]));
+    for (const name of item.requiresApproval ?? []) approvals.add(name);
+    guidance.push({ skill: item.slug, content });
+    bindings.push({ id: item.id, source: 'registry', slug: item.slug,
+      revision: registryRevision(item.id, item.slug, content, allowed, item.requiresApproval),
+      ...(allowed !== undefined && { allowedTools: [...allowed] }),
+      ...(item.requiresApproval !== undefined && { requiresApproval: [...item.requiresApproval] }) });
+  }
+  const selectedSkillGuidance = JSON.stringify(guidance);
+  if (countTextTokens(selectedSkillGuidance) > MAX_GUIDANCE_TOKENS) throw new Error('Subagent Skill guidance exceeds the Run budget');
+  const metadata = {
+    ...(tools !== undefined && { toolNames: tools }),
+    selectedSkillGuidance, selectedSkillBindings: bindings, selectedSkillApprovalTools: [...approvals],
+    subagentSkillPolicyVersion: version!,
+  };
+  assertSelectedSkillBindings(metadata);
+  return metadata as unknown as Prisma.InputJsonObject;
+}
+
+/** Check the live authorization and visibility before model or tool dispatch.
+ * Frozen guidance is never replaced by mutable registry text during recovery. */
+export async function assertSubagentSkillPreloads(db: SkillDb, userId: string, parentRunId: string | null | undefined,
+  metadata: unknown, authorize: (slug: string) => PermissionDecision): Promise<void> {
+  if (!parentRunId || !metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return;
+  const saved = metadata as Record<string, unknown>;
+  if (saved.selectedSkillBindings === undefined && saved.subagentSkillPolicyVersion === undefined) return;
+  assertSelectedSkillBindings(saved);
+  if (!Array.isArray(saved.selectedSkillBindings) || typeof saved.subagentSkillPolicyVersion !== 'string' ||
+      saved.selectedSkillCommandPolicyVersion !== undefined || saved.selectedSkillActivationPolicyVersion !== undefined)
+    throw new Error('Invalid subagent Skill preload binding');
+  for (const binding of saved.selectedSkillBindings) {
+    const decision = authorize(binding.slug);
+    if (decision.action !== 'allow' || decision.policyVersion !== saved.subagentSkillPolicyVersion ||
+        !await db.skill.findFirst({ where: { id: binding.id, slug: binding.slug, ...visible(userId) }, select: { id: true } }))
+      throw new Error('Subagent Skill authorization or visibility changed; start a new Run');
+  }
 }

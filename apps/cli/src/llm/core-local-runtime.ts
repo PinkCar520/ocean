@@ -266,6 +266,12 @@ async function executeCoreLocal(
       signal: options.signal,
       approvalHandler: options.delegation?.approvalHandler,
       skills: options.skills,
+      authorizeSkillPreload: async name => {
+        const version = await options.authorization.policyVersion?.();
+        const decision = await options.authorization.evaluate({ runId: options.runId, invocationId: 'subagent-preload:' + name,
+          toolName: 'activate_skill', input: { skill_name: name } });
+        return decision === 'allow' && version === await options.authorization.policyVersion?.();
+      },
       inheritSkills: async () => {
         const history = await events.read(options.runId);
         const snapshot = replayRuntime(options.runId, history);

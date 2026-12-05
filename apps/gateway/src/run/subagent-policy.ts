@@ -29,6 +29,18 @@ export function permitsSubagentTool(policy: SubagentPolicy | undefined, tool: st
   return !policy || (policy.toolScopes.every(scope => scope.some(pattern => wildcardToRegex(pattern).test(tool))) &&
     skillScopesAllowTool(tool, policy.skillToolScopes ?? []));
 }
+/** Server operator configuration, not an agent/model-supplied list. */
+export function configuredSubagentSkills(agent: string): string[] {
+  const config = JSON.parse(process.env.OCEAN_SUBAGENT_POLICIES ?? '{}');
+  const selected = Object.hasOwn(config, agent) ? config[agent] : {};
+  const skills = selected?.skills;
+  if (skills === undefined) return [];
+  if (!Array.isArray(skills) || skills.length > 8 || skills.some(name =>
+    typeof name !== 'string' || !name.length || name.length > 128 || name.trim() !== name))
+    throw new Error('Invalid configured subagent Skills');
+  return [...new Set<string>(skills)];
+}
+
 export function childPolicy(agent: string, parentRunId: string | null, parentMetadata: unknown, runtime?: RuntimeSnapshot): SubagentPolicy {
   const config = JSON.parse(process.env.OCEAN_SUBAGENT_POLICIES ?? '{}');
   const selected = Object.hasOwn(config, agent) ? config[agent] : {};

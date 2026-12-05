@@ -54,8 +54,8 @@ function agentSkillNames(value: string | string[] | undefined): string[] {
   return names;
 }
 
-function preloadAgentSkills(names: readonly string[], catalog: readonly LoadedSkill[],
-  inherited: readonly SessionSkillActivation[]) {
+async function preloadAgentSkills(names: readonly string[], catalog: readonly LoadedSkill[],
+  inherited: readonly SessionSkillActivation[], authorize?: (name: string) => Promise<boolean>) {
   const bindings = new Map(inherited.map(binding => [binding.id, binding]));
   const messages: ModelMessage[] = [];
   const seen = new Set<string>();
@@ -71,6 +71,7 @@ function preloadAgentSkills(names: readonly string[], catalog: readonly LoadedSk
     // A delegated model cannot bypass manual-only or conditional activation.
     if (skill.manifest['disable-model-invocation'] || skill.manifest.paths?.length)
       throw new Error('Subagent Skill requires a separate activation channel: ' + id);
+    if (!authorize || !await authorize(id)) throw new Error('Subagent Skill requires explicit Host authorization: ' + id);
     const body = skill.content;
     const revision = skillRevision(skill, body);
     const current = bindings.get(id);
@@ -140,6 +141,7 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
   /** Derived only from the authoritative parent's Core journal. */
   inheritSkills?: () => Promise<readonly SessionSkillActivation[]>;
   skills?: readonly LoadedSkill[];
+  authorizeSkillPreload?: (name: string) => Promise<boolean>;
   history?: ModelMessage[];
   persistence?: { store: SessionStore; sessionId: string; workspace: string };
   /** Future writers must supply a separate authorization boundary; currently no write tools are exposed. */
@@ -213,7 +215,7 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
             }, 5_000);
           }
           const inherited = await parent.inheritSkills?.() ?? [];
-          const preloaded = preloadAgentSkills(definition.skills ?? [], parent.skills ?? [], inherited);
+          const preloaded = await preloadAgentSkills(definition.skills ?? [], parent.skills ?? [], inherited, parent.authorizeSkillPreload);
           const inheritedSkills = preloaded.bindings;
           const scopes = inheritedSkills.map(skill => skill.allowedTools);
           const tools = Object.fromEntries(Object.entries(parent.tools).filter(([name]) => READ_ONLY.has(name) &&
