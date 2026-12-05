@@ -85,6 +85,17 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     expect(execFileSync(process.execPath, ['--test', 'sum.test.cjs'], { cwd: workspace, encoding: 'utf8' })).toMatch(/pass 1/);
     const saved = JSON.parse(await readFile(join(home, '.ocean', 'sessions', result.sessionId + '.json'), 'utf8'));
     expect(JSON.stringify(saved.messages)).toContain('ENGINEERING_FIX_COMPLETE');
+    const command = async (...args: string[]) => (await promisify(execFile)(process.execPath, [...cliTestArgs(), ...args],
+      {cwd:workspace,env,encoding:'utf8',timeout:10000})).stdout;
+    const listed = JSON.parse(await command('sessions','list','--workspace',workspace));
+    expect(listed).toEqual(expect.arrayContaining([expect.objectContaining({id:result.sessionId})]));
+    expect(JSON.parse(await command('sessions','history',result.sessionId,'--workspace',workspace))).toEqual(saved.messages);
+    const other = join(root,'other-workspace');
+    await mkdir(other);
+    expect(JSON.parse(await command('sessions','list','--workspace',other))).toEqual([]);
+    await expect(command('sessions','history',result.sessionId,'--workspace',other)).rejects.toMatchObject({code:1,stderr:expect.stringContaining('different workspace')});
+    expect(requests).toHaveLength(4);
+
   } finally {
     if (server.listening) {
       server.closeAllConnections();
@@ -92,4 +103,4 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     }
     await rm(root, { recursive: true, force: true });
   }
-}, 40000);
+}, 80000);
