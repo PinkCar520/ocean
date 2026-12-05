@@ -54,13 +54,13 @@ function runServiceMock() {
 }
 
 describe('ChatService.runChatStream (Run 驱动聊天转译)', () => {
-  it('isRunMode 默认开启，仅 CHAT_USE_RUN=false 关闭', () => {
+  it('always uses Run mode even with the retired legacy configuration', () => {
     expect(
       new ChatService(configOf(undefined), runServiceMock()).isRunMode(),
     ).toBe(true);
     expect(
       new ChatService(configOf('false'), runServiceMock()).isRunMode(),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       new ChatService(configOf('true'), runServiceMock()).isRunMode(),
     ).toBe(true);

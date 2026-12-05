@@ -53,7 +53,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 @Injectable()
 export class ChatService {
   constructor(
-    private configService: ConfigService,
+    _configService: ConfigService,
     private runService: RunService,
   ) {}
 
@@ -65,9 +65,9 @@ export class ChatService {
     return this.runService.getSessionTokenUsage(sessionId, userId, modelId, branchUserIds);
   }
 
-  /** 是否启用 Run 驱动聊天（默认开启，CHAT_USE_RUN=false 显式回退旧直驱；Run 引擎稳定后移除旧链路）。 */
+  /** Compatibility query for older callers; the HTTP Chat ingress always uses Run. */
   isRunMode(): boolean {
-    return this.configService.get('CHAT_USE_RUN', 'true') !== 'false';
+    return true;
   }
 
   /**

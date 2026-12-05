@@ -583,60 +583,42 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    else process.env.WORKER_CHAT_CONTEXT_TOKENS = previousLimit;
   }
  }, 45000);
- it('routes legacy Gateway plain chat separately from an already queued durable Run', async () => {
-  const config = jest.spyOn(chatConfig, 'get').mockReturnValue('true');
-  const fallback = jest.spyOn(legacyChat, 'streamResponse').mockImplementation(async (_messages, _ctx, _model, _session, write) => {
-   write?.({ type: 'start' });
-   write?.({ type: 'text-start', id: 'legacy-fixture' });
-   write?.({ type: 'text-delta', id: 'legacy-fixture', delta: 'Plain legacy reply' });
-   write?.({ type: 'text-end', id: 'legacy-fixture' });
-   write?.({ type: 'finish', finishReason: 'stop' });
-  });
-  const post = () => request(app.getHttpServer()).post('/api/chat')
-   .auth(auth(), { type: 'bearer' }).timeout({ deadline: 10000 });
-  const base = { text: 'Plain legacy request', stream: true };
+ it('routes plain Gateway chat and an existing queued Run through Core even with legacy configuration', async () => {
+  const config = jest.spyOn(chatConfig, 'get').mockReturnValue('false');
+  const fallback = jest.spyOn(legacyChat, 'streamResponse');
+  const input = 'Gateway ingress switch queued Run fixture';
+  const chatInput = 'OCEAN_BROWSER_STREAM: former legacy plain chat request';
+  const before = providerContract.requests.length;
   try {
-   const input = 'Gateway ingress switch queued Run fixture';
-   const before = providerContract.requests.length;
    const created = await request(app.getHttpServer()).post('/api/runs')
     .auth(auth(), { type: 'bearer' }).send({ space: { id: spaceId, type: 'work' },
      input, metadata: { modelId: providerModelId, maxTurns: 1, toolNames: [] } }).expect(201);
-   expect(created.body.run.status).toBe('queued');
    const runId = created.body.run.id;
-   const delivery = await db.outboxEvent.findFirstOrThrow({
-    where: { aggregateId: runId, topic: 'run.requested', status: 'pending' },
-   });
-   config.mockReturnValue('false');
+   expect(created.body.run.status).toBe('queued');
    const runsBefore = await db.agentRun.count({ where: { userId } });
-   for (const options of [{ nonInteractive: true }, { sdkApproval: true },
-    { toolNames: [] }, { systemPrompt: 'Replacement fixture' }, { appendSystemPrompt: 'Addendum fixture' }]) {
-    const response = await post().send({ ...base, ...options }).expect(400);
-    expect(response.body.message).toBe('Non-interactive execution requires Gateway Run mode.');
-   }
-   expect(fallback).not.toHaveBeenCalled();
-   const response = await post().send(base).expect(200);
-   expect(response.headers['content-type']).toContain('text/event-stream');
-   expect(response.text).toContain('Plain legacy reply');
-   expect(fallback).toHaveBeenCalledTimes(1);
-   expect(fallback.mock.calls[0][0]).toEqual([{ role: 'user', content: 'Plain legacy request' }]);
-   expect(await db.agentRun.count({ where: { userId } })).toBe(runsBefore);
-   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'queued' });
-   expect(providerContract.requests.slice(before)).toHaveLength(0);
-
    worker.start();
+   const response = await request(app.getHttpServer()).post('/api/chat')
+    .auth(auth(), { type: 'bearer' }).timeout({ deadline: 10000 })
+    .send({ text: chatInput, stream: true, spaceId, modelId: providerModelId }).expect(200);
+   expect(response.headers['content-type']).toContain('text/event-stream');
+   expect(response.text).toContain('OCEAN_PROVIDER_');
    await waitFor(runId, 'succeeded');
-   const deadline = Date.now() + 4000;
-   while ((await db.outboxEvent.findUniqueOrThrow({ where: { id: delivery.id } })).status !== 'processed') {
-    if (Date.now() > deadline) throw new Error('Worker did not settle the original durable delivery');
-    await new Promise(resolve => setTimeout(resolve, 25));
+   const chatRun = await db.agentRun.findFirstOrThrow({ where: { userId, input: { contains: chatInput } } });
+   await waitFor(chatRun.id, 'succeeded');
+   expect(await db.agentRun.count({ where: { userId } })).toBe(runsBefore + 1);
+   const store = new PrismaRuntimeEventStore(db);
+   for (const id of [runId, chatRun.id]) {
+    const history = await store.read(id);
+    expect(history.at(-1)).toMatchObject({ type: 'run.transitioned', to: 'completed' });
+    expect(await db.runStep.count({ where: { runId: id, kind: 'model_call', status: 'succeeded' } })).toBe(1);
+    expect(await db.runStep.count({ where: { runId: id, kind: 'tool_call' } })).toBe(0);
    }
    const calls = providerContract.requests.slice(before);
-   expect(calls).toHaveLength(1);
-   expect(calls[0].messages.some(message => message.role === 'user' && message.content?.includes(input))).toBe(true);
-   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(1);
-   expect(await db.runStep.count({ where: { runId, kind: 'tool_call' } })).toBe(0);
-   expect(await db.agentRun.count({ where: { userId } })).toBe(runsBefore);
-   expect(fallback).toHaveBeenCalledTimes(1);
+   expect(calls).toHaveLength(2);
+   for (const prompt of [input, chatInput]) {
+    expect(calls.filter(call => call.messages.some(message => message.role === 'user' && message.content?.includes(prompt)))).toHaveLength(1);
+   }
+   expect(fallback).not.toHaveBeenCalled();
   } finally {
    worker.stop();
    config.mockRestore();

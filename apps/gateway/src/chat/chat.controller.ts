@@ -206,9 +206,6 @@ export class ChatController {
       });
     }
     const body = parsedBody.data;
-    if ((body.nonInteractive || body.sdkApproval || body.toolNames !== undefined || body.systemPrompt !== undefined || body.appendSystemPrompt !== undefined) && !this.chatService.isRunMode()) {
-      throw new BadRequestException('Non-interactive execution requires Gateway Run mode.');
-    }
 
     const requestId = Math.random().toString(36).substring(7);
     const messages = (
@@ -229,14 +226,13 @@ export class ChatController {
     const modelId: string | undefined = body.modelId || body.model;
 
     console.log(
-      `[Gateway] [${requestId}] ${this.chatService.isRunMode() ? 'Run' : 'Skill'} mode. Employee: ${req.user?.workId} (${req.user?.dbId}), session: ${sessionId || 'none'}, msg: "${userMessage.slice(0, 60)}..."`,
+      `[Gateway] [${requestId}] Run mode. Employee: ${req.user?.workId} (${req.user?.dbId}), session: ${sessionId || 'none'}, msg: "${userMessage.slice(0, 60)}..."`,
     );
 
-    const runMode = this.chatService.isRunMode();
     const lastUserMessage = [...messages].reverse().find((message) => message.role === 'user');
     // History can contain skill parts, but a previous request is not an
     // authorization to select those skills again in the current Run.
-    const selectionMessages = runMode ? (lastUserMessage ? [lastUserMessage] : []) : messages;
+    const selectionMessages = lastUserMessage ? [lastUserMessage] : [];
     const skillIdsFromParts = selectionMessages.flatMap((msg) =>
       msg.role === 'user' && Array.isArray(msg.parts)
         ? msg.parts.flatMap((part) => part.type === 'skill' && part.name ? [part.name] : [])
@@ -249,7 +245,7 @@ export class ChatController {
       ...(body.skills || []),
       ...(body.skillId ? [body.skillId] : []),
       ...skillIdsFromParts,
-    ].filter(ref => !runMode || (ref !== 'clear' && ref !== 'prompt'));
+    ].filter(ref => ref !== 'clear' && ref !== 'prompt');
 
     // Session Binding Logic
     let finalSkillIds =
@@ -267,10 +263,7 @@ export class ChatController {
       const session = await this.sessionService.getSessionById(sessionId, dbUserId);
       resolvedSpaceId = session.spaceId;
       if (finalSkillIds && finalSkillIds.length > 0) {
-        if (runMode) selectedSessionSkill = finalSkillIds[0];
-        else await this.sessionService.updateSession(sessionId, dbUserId, {
-          activeSkillId: finalSkillIds[0],
-        });
+        selectedSessionSkill = finalSkillIds[0];
       } else if (session.activeSkillId) {
         finalSkillIds = [session.activeSkillId];
       }
@@ -294,7 +287,7 @@ export class ChatController {
     // Validate before sending stream headers: a stale branch is an ordinary
     // client error, not a successful stream with silently truncated history.
     let branch: { parentId: string | null | undefined; messages: StoredChatMessage[] } | undefined;
-    if (runMode && sessionId && dbUserId && lastUserMessage) {
+    if (sessionId && dbUserId && lastUserMessage) {
       const history = await this.sessionService.getMessages(sessionId, dbUserId);
       const parentId = body.parentId === undefined ? (history.at(-1)?.id ?? null) : body.parentId;
       branch = { parentId, messages: messagePath(history, parentId, true) };
@@ -302,82 +295,70 @@ export class ChatController {
 
     const stream = createUIMessageStream({
       execute: async ({ writer }) => {
-        if (runMode) {
-          let runMessages = messages;
-          let historyForRun: StoredChatMessage[] | undefined;
-          let userMessageId: string | undefined;
-          if (sessionId && branch && lastUserMessage) {
-            const { parentId, messages: priorMessages } = branch;
-            const userContent = messageText(lastUserMessage);
+        let runMessages = messages;
+        let historyForRun: StoredChatMessage[] | undefined;
+        let userMessageId: string | undefined;
+        if (sessionId && branch && lastUserMessage) {
+          const { parentId, messages: priorMessages } = branch;
+          const userContent = messageText(lastUserMessage);
 
-            userMessageId = await this.sessionService.addMessage(sessionId, {
-              role: 'user',
-              content: userContent,
-              parentId,
-              parts: lastUserMessage.parts,
-              attachments: lastUserMessage.experimental_attachments,
-            });
-            historyForRun = priorMessages;
-            runMessages = [
-              { role: 'user', content: userContent },
-            ];
-          }
-
-          const abort = body.nonInteractive ? new AbortController() : undefined;
-          const onClose = () => {
-            if (!res.writableEnded) abort?.abort(new Error('Non-interactive client disconnected.'));
-          };
-          if (abort) {
-            res.once('close', onClose);
-            if (res.destroyed) onClose();
-          }
-          try {
-            await this.chatService.runChatStream(
-              runMessages,
-              ctx,
-              modelId,
-              sessionId,
-              (chunk: UIMessageChunk) => writer.write(chunk),
-              body.reasoningEffort,
-              historyForRun && userMessageId ? {
-                userMessageId,
-                messages: historyForRun.map(({ id, parentId, role, content, parts }) => ({
-                  id, parentId,
-                  role, text: content.slice(0, 8_000),
-                  runId: Array.isArray(parts) ? parts.find(part => part?.type === 'text')?.completedRunId : undefined,
-                })),
-              } : undefined,
-              body.nonInteractive,
-              abort?.signal,
-              body.maxTurns,
-              body.systemPrompt,
-              body.appendSystemPrompt,
-              body.toolNames,
-              body.nonInteractive === true && body.sdkApproval === true,
-            );
-            if (sessionId && dbUserId && selectedSessionSkill) {
-              // Do not save an invalid selection when Run creation rejects it.
-              try {
-                await this.sessionService.updateSession(sessionId, dbUserId, { activeSkillId: selectedSessionSkill });
-              } catch (error) {
-                console.warn('[Gateway] Could not save the selected session skill', error);
-              }
-            }
-          } finally {
-            if (abort) res.removeListener('close', onClose);
-          }
-
-          return;
+          userMessageId = await this.sessionService.addMessage(sessionId, {
+            role: 'user',
+            content: userContent,
+            parentId,
+            parts: lastUserMessage.parts,
+            attachments: lastUserMessage.experimental_attachments,
+          });
+          historyForRun = priorMessages;
+          runMessages = [
+            { role: 'user', content: userContent },
+          ];
         }
 
-        await this.skillOrchestrator.streamResponse(
-          messages,
-          ctx,
-          modelId,
-          sessionId,
-          (chunk: UIMessageChunk) => writer.write(chunk),
-          body.reasoningEffort,
-        );
+        const abort = body.nonInteractive ? new AbortController() : undefined;
+        const onClose = () => {
+          if (!res.writableEnded) abort?.abort(new Error('Non-interactive client disconnected.'));
+        };
+        if (abort) {
+          res.once('close', onClose);
+          if (res.destroyed) onClose();
+        }
+        try {
+          await this.chatService.runChatStream(
+            runMessages,
+            ctx,
+            modelId,
+            sessionId,
+            (chunk: UIMessageChunk) => writer.write(chunk),
+            body.reasoningEffort,
+            historyForRun && userMessageId ? {
+              userMessageId,
+              messages: historyForRun.map(({ id, parentId, role, content, parts }) => ({
+                id, parentId,
+                role, text: content.slice(0, 8_000),
+                runId: Array.isArray(parts) ? parts.find(part => part?.type === 'text')?.completedRunId : undefined,
+              })),
+            } : undefined,
+            body.nonInteractive,
+            abort?.signal,
+            body.maxTurns,
+            body.systemPrompt,
+            body.appendSystemPrompt,
+            body.toolNames,
+            body.nonInteractive === true && body.sdkApproval === true,
+          );
+          if (sessionId && dbUserId && selectedSessionSkill) {
+            // Do not save an invalid selection when Run creation rejects it.
+            try {
+              await this.sessionService.updateSession(sessionId, dbUserId, { activeSkillId: selectedSessionSkill });
+            } catch (error) {
+              console.warn('[Gateway] Could not save the selected session skill', error);
+            }
+          }
+        } finally {
+          if (abort) res.removeListener('close', onClose);
+        }
+
       },
       onError: (error) => {
         console.error(`[Gateway] [${requestId}] Stream error:`, error);
