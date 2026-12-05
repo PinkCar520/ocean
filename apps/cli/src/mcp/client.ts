@@ -49,7 +49,7 @@ export class McpClientManager {
 
   private readonly diagnostics = new Map<string, { serverId: string; state: string }>();
   private readonly cliConfig: CliConfig;
-  constructor(config: CliConfig) { this.cliConfig = structuredClone(config); }
+  constructor(config: CliConfig, private readonly verifyWorkspaceTrust?: () => void) { this.cliConfig = structuredClone(config); }
   getDiagnostics() { return [...this.diagnostics.values()].map(item => ({ ...item })); }
   private diagnose(serverId: string, error: unknown, fallback: string) {
     const status = (error as any)?.status ?? (error as any)?.code;
@@ -61,6 +61,7 @@ export class McpClientManager {
    * Load MCP config from config file
    */
   async loadConfig(configPath?: string) {
+    this.verifyWorkspaceTrust?.();
     await this.disconnectAll();
     this.config = null;
     this.origins.clear();
@@ -151,6 +152,7 @@ export class McpClientManager {
   }
 
   async configureServer(id: string, enabled?: boolean): Promise<void> {
+    this.verifyWorkspaceTrust?.();
     const server = this.config?.mcpServers.find(entry => entry.id === id);
     if (!server) throw new Error(`Unknown MCP server: ${id}`);
     if (enabled !== false && !this.origins.get(id)?.trusted && !this.sdkTransports.has(id)) throw new Error('The MCP server is configured by an untrusted workspace.');
@@ -185,6 +187,7 @@ export class McpClientManager {
    * Connect to all enabled MCP servers
    */
   async connectAll() {
+    this.verifyWorkspaceTrust?.();
     if (!this.config) {
       await this.loadConfig();
     }
@@ -206,6 +209,7 @@ export class McpClientManager {
    * Connect to a single MCP server
    */
   private async connectServer(server: McpServerEntry) {
+    this.verifyWorkspaceTrust?.();
     const resolvedArgs = server.args.map(arg =>
       replaceEnvVars(arg, process.env)
     );
@@ -252,6 +256,7 @@ export class McpClientManager {
    * Get all tools from all connected MCP servers
    */
   async getAllTools(): Promise<McpToolDefinition[]> {
+    this.verifyWorkspaceTrust?.();
     const tools: McpToolDefinition[] = [];
     this.toolRoutes.clear();
     this.validators.clear();
@@ -286,6 +291,7 @@ export class McpClientManager {
    * Call a tool on an MCP server
    */
   async callTool(toolName: string, args: Record<string, any>, options: { signal?: AbortSignal } = {}) {
+    this.verifyWorkspaceTrust?.();
     options.signal?.throwIfAborted();
     const route = this.toolRoutes.get(toolName);
     if (!route) throw new Error(`Unknown MCP tool: ${toolName}`);
@@ -329,6 +335,7 @@ export class McpClientManager {
   }
 
   private resourceClient(serverId: string): Client {
+    this.verifyWorkspaceTrust?.();
     const client = this.clients.get(serverId);
     if (!client?.getServerCapabilities()?.resources) {
       throw new Error(`MCP server does not expose resources: ${serverId}`);

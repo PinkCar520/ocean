@@ -14,6 +14,7 @@ export {
   isPermissionSettings,
   parsePermissionSettings,
   getManagedPermissionPaths,
+  mergeManagedPermissionSettings,
   permissionHookVerdict,
   isReadOnlyTool,
   isPowerShellCommandGrantEligible,
@@ -161,6 +162,7 @@ export type {
 export type { PermissionHookOutcome } from './permission-policy.js';
 export { uniquePermissionRuleIds } from './permission-policy.js';
 export { parseShellCommand } from './shell-ast.js';
+export { parsePermissionRule as parseShellPermissionRule, matchWildcardPattern as matchShellWildcardPattern } from './shell/ruleMatching.js';
 
 export { countTextTokens, type TokenEncoding } from './tokenizer.js';
 

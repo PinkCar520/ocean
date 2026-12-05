@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import type { SandboxPlatform } from './shouldUseSandbox.js';
 import type { PermissionSettings, NormalizedRule } from '@ocean/core/permission-policy';
 import { normalizeRules } from '@ocean/core/permission-policy';
 
@@ -85,7 +86,7 @@ export function projectSandboxSettings(
 ): SandboxProjection {
   const parsed = layers.map(layer => {
     const sandbox = object(layer.settings.sandbox,
-      ['enabled', 'failIfUnavailable', 'autoAllowBashIfSandboxed', 'allowUnsandboxedCommands', 'network', 'filesystem'],
+      ['enabled', 'enabledPlatforms', 'excludedCommands', 'failIfUnavailable', 'autoAllowBashIfSandboxed', 'allowUnsandboxedCommands', 'network', 'filesystem'],
       'sandbox');
     if (sandbox.failIfUnavailable !== undefined && !boolean(sandbox.failIfUnavailable, 'failIfUnavailable') ||
         boolean(sandbox.autoAllowBashIfSandboxed, 'autoAllowBashIfSandboxed') ||
@@ -143,8 +144,34 @@ export interface SandboxRuntimeConfig {
   enableWeakerNestedSandbox: false;
   enableWeakerNetworkIsolation: false;
 }
+/** Intersect all explicit platform lists, so no layer can widen a restriction. */
+export function getEnabledSandboxPlatforms(layers: readonly SandboxSettingsLayer[]): SandboxPlatform[] | undefined {
+  const valid: SandboxPlatform[] = ['macos', 'windows', 'wsl', 'linux', 'unknown'];
+  let result: SandboxPlatform[] | undefined;
+  for (const layer of layers) {
+    const raw = layer.settings.sandbox?.enabledPlatforms;
+    if (raw === undefined) continue;
+    if (!Array.isArray(raw) || raw.length > valid.length || raw.some(value => !valid.includes(value)))
+      throw new Error('Invalid sandbox.enabledPlatforms');
+    const allowed = new Set<SandboxPlatform>(raw);
+    result = (result ?? valid).filter(platform => allowed.has(platform));
+  }
+  return result;
+}
+
+/** Reference excludes are advisory. Ocean records them only to refuse a
+ * requested sandbox exception until exact one-shot approval is bound. */
+export function getSandboxExcludedCommands(layers: readonly SandboxSettingsLayer[]): string[] {
+  const patterns = unique(layers.flatMap(layer => strings(layer.settings.sandbox?.excludedCommands, 'excludedCommands')));
+  if (patterns.length > 128 || patterns.some(pattern => pattern.length > 256 || (pattern.match(/\*/g) ?? []).length > 3))
+    throw new Error('Unsupported sandbox.excludedCommands pattern complexity');
+  return patterns;
+}
+
 export interface SandboxPolicy {
   enabled: boolean;
+  excludedCommands?: readonly string[];
+  enabledPlatforms?: readonly SandboxPlatform[];
   config?: SandboxRuntimeConfig;
 }
 const READ = ['Read', 'file_read', 'local_file_read', 'local_notebook_read'];
@@ -170,6 +197,11 @@ export function convertToSandboxRuntimeConfig(
 ): SandboxRuntimeConfig {
   const denyRead = ['.ssh', '.aws', '.azure', '.gnupg', '.ocean', '.claude'].map(name => path.join(home, name));
   const denyWrite = [...protectedSettings];
+  // The execution cwd is not itself a source of authority. Only the Host's
+  // workspace and separately approved working roots can authorize writes.
+  const approved = unique([workspace, ...roots].map(p => path.resolve(p)));
+  if (!approved.some(root => contains(root, path.resolve(cwd))))
+    throw new Error('Sandbox cwd requires an approved working root');
   const writable = unique([workspace, cwd, ...roots].map(p => path.resolve(p)));
   for (const dir of writable) {
     if (dir === path.parse(dir).root || contains(dir, home)) throw new Error('Unsafe sandbox writable root');

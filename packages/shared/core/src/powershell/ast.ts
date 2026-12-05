@@ -372,7 +372,10 @@ export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerSh
     if (!['set-content', 'add-content', 'set-item', 'new-item', 'rename-item'].includes(name) && config.pathParams.length)
       for (const item of positional) source.push(...values(item));
     add(operation, source, isRemoval);
-    if (name === 'copy-item' || name === 'move-item') add('read', source);
+    // Archive cmdlets read their sources before writing their destination.
+    // Keep the existing conservative source-write check as defense in depth;
+    // it must not replace the distinct Read deny/ask decision.
+    if (dual) add('read', source);
     add('write', destination);
     if (leaf.length) {
       if (!source.length && name === 'new-item') add('write', leaf.filter(item => !/[/\\:]/.test(item) && item !== '.' && item !== '..'), false, true);
