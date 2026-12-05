@@ -208,6 +208,7 @@ export function InkApp(props: InkAppProps) {
               skillApprovalContext: context.skillApprovalContext,
               commandGrantEligible: context.commandGrantEligible,
               skillActivationApproval: context.skillActivationApproval,
+              permissionSuggestions: context.permissionSuggestions,
               signal: abortController.signal,
             });
             if (decision.persistUpdates) await decision.persistUpdates();
