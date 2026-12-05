@@ -49,7 +49,11 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
     return () => { cancelled = true; clearTimeout(timer); };
   }, [state.stage, state.input, workspace]);
   const publish = (next: State) => { live.current = next; setState(next); };
-  const back = (s: State, error?: string) => publish({ ...s, stage: 'list', input: '', index: s.returnIndex ?? 0, headerFocused: false, searchFocused: false, returnIndex: undefined, retryBatch: undefined, rule: undefined, directory: undefined, denial: undefined, error });
+  const back = (s: State, error?: string) => {
+    const next: State = { ...s, stage: 'list', input: '', index: s.returnIndex ?? 0, headerFocused: false, searchFocused: false, returnIndex: undefined, retryBatch: undefined, rule: undefined, directory: undefined, denial: undefined, error };
+    next.index = Math.min(next.index, Math.max(0, rows(next, policy.getPermissionPanelSnapshot()).length - 1));
+    publish(next);
+  };
   const retryBatch = (s: State, fallback?: RecentDenial) => {
     const selected = denials.filter(d => !!d.retryCommand && s.retryIds?.includes(d.id));
     return selected.length ? selected : fallback?.retryCommand ? [fallback] : [];
@@ -144,7 +148,12 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
       if (key.upArrow || key.downArrow) publish({ ...s, index: (s.index + (key.upArrow ? -1 : 1) + 3) % 3 });
       else if (key.return) {
         if (s.index === 2) back(s);
-        else if (s.index === 0) mutate(s, () => policy.applySessionUpdates([{ type: 'addDirectories', destination: 'session', directories: [s.input] }], { sessionId, policyVersion: s.version ?? snap.version }), 'Added directory ' + s.input + ' for this session');
+        else if (s.index === 0) mutate(s, () => {
+          const current = policy.getPermissionPanelSnapshot();
+          const canonical = validateNewWorkspaceDirectory(s.input, workspace, current.directories.map(d => d.path));
+          if (canonical !== s.input) throw new Error('Directory identity changed; review the path again.');
+          policy.applySessionUpdates([{ type: 'addDirectories', destination: 'session', directories: [canonical] }], { sessionId, policyVersion: s.version ?? snap.version });
+        }, 'Added directory ' + s.input + ' for this session');
         else mutate(s, () => policy.editPanelDirectory('addDirectories', s.input, 'localSettings', s.version ?? snap.version), 'Added directory ' + s.input + ' and saved to local settings');
       }
       return;
@@ -195,6 +204,8 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
       if (key.upArrow && s.index === 0) { publish({ ...s, headerFocused: true }); return; }
       publish({ ...s, index: Math.max(0, Math.min(s.index + (key.upArrow ? -1 : 1), options.length - 1)) }); return;
     }
+    if (s.headerFocused && key.return) { publish({ ...s, headerFocused: false, index: 0 }); return; }
+    if (s.headerFocused && s.tab === 4) return;
     if (s.tab === 4 && input === ' ' && options[s.index]?.denial?.retryCommand) {
       const id = options[s.index].denial!.id;
       const ids = s.retryIds ?? [];

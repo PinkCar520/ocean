@@ -586,3 +586,28 @@ it('selects multiple recent denials and confirms a batch without changing rules'
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });
+
+
+it('moves between tab header, editable search and a focused permission rule', async () => {
+  const onClose = vi.fn();
+  const policy = { getPermissionPanelSnapshot: () => ({
+    mode: 'default', version: 'v1', editable: true, directories: [],
+    rules: [{ action: 'allow', pattern: 'Bash(git status)', source: 'local' }, { action: 'allow', pattern: 'Read', source: 'managed' }],
+  }) } as unknown as PermissionPolicy;
+  await withTerminal(<PermissionRuleList policy={policy} workspace="/workspace" sessionId="s" onClose={onClose} />, 100, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('↓ return'));
+    t.reset(); await t.key('\x1b[B');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯ Add a new rule/));
+    t.reset(); await t.key('\x1b[A');
+    await vi.waitFor(() => expect(t.read()).toContain('↓ return'));
+    t.reset(); await t.key('git');
+    await vi.waitFor(() => expect(t.read()).toContain('Type to filter'));
+    expect(t.read()).not.toContain('Read  managed');
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => expect(t.read()).toMatch(/❯ Bash\(git status\)/));
+    t.reset(); await t.key('\r');
+    await vi.waitFor(() => expect(t.read()).toContain('Rule details'));
+    expect(t.read()).toContain('read-only');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
