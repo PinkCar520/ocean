@@ -283,7 +283,6 @@ program
         stdioPermission: options.permissionPromptTool === 'stdio',
         commandPermissionSettings,
         permissionSources,
-        commandAdditionalDirectories,
         toolNames,
         modelId: options.model,
         maxTurns,
@@ -310,6 +309,7 @@ program
         userId,
         workspace,
         singleQuery: query,
+        commandAdditionalDirectories,
         gateway: options.gateway,
       });
     } else {
