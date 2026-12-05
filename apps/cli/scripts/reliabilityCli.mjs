@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -156,8 +156,12 @@ async function worker(id, env) {
     assert.ok(samples > 0 && peak > 0, 'No memory observations');
     assert.ok(peak <= budgets.peakRssMiB, 'RSS ceiling exceeded: ' + peak);
     assert.ok(durations.every(ms => ms <= budgets.turnMs));
-    const session = JSON.parse(await readFile(join(home, '.ocean', 'sessions', sessionId + '.json'), 'utf8'));
-    const userMessages = session.messages.filter(m => m.role === 'user').map(m => m.content);
+    // Reopen the durable transcript through a fresh CLI process, including
+    // JSONL head selection and integrity validation. Preserve every turn check.
+    const history = await exec(process.execPath, [entry, 'sessions', 'history', sessionId, '--workspace', workspace],
+      { cwd: workspace, env, timeout: budgets.startupMs, maxBuffer: 8 * 1024 * 1024 });
+    const messages = JSON.parse(history.stdout);
+    const userMessages = messages.filter(m => m.role === 'user').map(m => m.content);
     assert.deepEqual(userMessages, Array.from({ length: config.turns }, (_, n) => 'RELIABILITY_' + id + '_' + n));
     return { sessionId, durations, peakRssMiB: Math.round(peak), samples,
       firstTurnRssMiB: Math.round(memoryAtTurn[0] ?? 0), lastTurnRssMiB: Math.round(memoryAtTurn.at(-1) ?? 0) };
