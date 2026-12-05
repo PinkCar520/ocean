@@ -209,3 +209,23 @@ it('registers tools returned on subsequent catalog pages', async () => {
   await manager.callTool('mcp__paged__second', {});
   expect(callTool.mock.calls[0][0]).toMatchObject({ name: 'second' });
 });
+
+it('blocks MCP dispatch and reconnect after native workspace trust is revoked', async () => {
+  let trusted = true;
+  const guard = () => { if (!trusted) throw new Error('Workspace trust revoked'); };
+  const manager = new McpClientManager({}, guard);
+  const callTool = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
+  (manager as any).clients.set('docs', {
+    getServerCapabilities: () => ({ tools: {} }),
+    listTools: async () => ({ tools: [{ name: 'read', inputSchema: { type: 'object' } }] }),
+    callTool,
+  });
+  const definitions = await manager.getAllTools();
+  expect(definitions).toHaveLength(1);
+  trusted = false;
+  await expect(manager.callTool(definitions[0].name, {})).rejects.toThrow('revoked');
+  await expect(manager.configureServer('docs', true)).rejects.toThrow('revoked');
+  await expect(manager.connectAll()).rejects.toThrow('revoked');
+  await expect(manager.getAllTools()).rejects.toThrow('revoked');
+  expect(callTool).not.toHaveBeenCalled();
+});
