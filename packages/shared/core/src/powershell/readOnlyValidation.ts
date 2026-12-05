@@ -35,11 +35,11 @@ export type ParsedPowerShellCommand = {
 type ParsedVariable = { path: string; isSplatted: boolean };
 const getPlatform = () => process.platform === 'win32' ? 'windows' : process.platform;
 export const PS_TOKENIZER_DASH_CHARS = new Set(['-', '\u2013', '\u2014', '\u2015']);
-function isPowerShellParameter(arg: string, elementType?: string): boolean {
+export function isPowerShellParameter(arg: string, elementType?: string): boolean {
   if (elementType !== undefined) return elementType === 'Parameter';
   return arg.length > 0 && PS_TOKENIZER_DASH_CHARS.has(arg[0]!);
 }
-function isNullRedirectionTarget(target: string): boolean {
+export function isNullRedirectionTarget(target: string): boolean {
   const t = target.trim().toLowerCase();
   return t === '$null' || t === '${null}';
 }

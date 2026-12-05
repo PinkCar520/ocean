@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPowerShellTool, resolvePowerShellExecutable, checkPowerShellCommandGrant, checkPowerShellSubcommandPolicy } from './powershell.js';
-import { decodePowerShellAst, collectPowerShellGuardDecisions, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, powershellToolCheckExactMatchPermission, powershellToolCheckPermission, collectPowerShellFallbackDecisions, reducePowerShellDecisions, referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo, getPowerShellCommandPrefixStatic, getPowerShellCompoundCommandPrefixesStatic, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
+import { decodePowerShellAst, checkPowerShellPathEvidence, collectPowerShellGuardDecisions, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, powershellToolCheckExactMatchPermission, powershellToolCheckPermission, collectPowerShellFallbackDecisions, reducePowerShellDecisions, referencePowerShellGitSafety, isGitInternalPathPS, isDotGitPathPS, isCurrentDirectoryBareGitRepo, getPowerShellCommandPrefixStatic, getPowerShellCompoundCommandPrefixesStatic, referencePowerShellMode, isSymlinkCreatingCommand, referencePowerShellSecurity, referencePowerShellReadOnly, nativePowerShellReadOnlyPaths, nativePowerShellReadOnlySegments, powerShellDenyFragments, analyzePowerShellPaths, classifyPowerShellPath, parseNativePowerShell, type PowerShellAstEvidence } from '@ocean/core';
 import { execFileSync } from 'node:child_process';
 import { SecurityEngine } from '../utils/security.js';
 import { toAgentToolSet } from './index.js';
@@ -43,6 +43,25 @@ describe('CLI PowerShell tool', () => {
       changed.commands[0].elements[2].text = "'" + target + "'";
       expect(nativePowerShellReadOnlyPaths(changed), target).toBeUndefined();
     }
+  });
+
+  it('uses reference statement path constraints with the existing native Host boundary', async () => {
+    const literal = (text: string) => ({ kind: 'StringConstantExpressionAst', text, value: text, parameter: null, hasArgument: false });
+    const source = 'Get-Content first.txt; Get-Content second.txt';
+    const commands = ['first.txt', 'second.txt'].map(target => ({ name: 'Get-Content', text: 'Get-Content ' + target, invocationOperator: 'Unknown', redirections: [], elements: [literal('Get-Content'), literal(target)] }));
+    const evidence: PowerShellAstEvidence = { schema: 1, source, valid: true, simple: false, flat: true, errors: [], nodes: [], tokens: [], commands,
+      reference: { valid: true, errors: [], originalCommand: source, hasStopParsing: false, variables: [],
+        statements: commands.map(c => ({ type: 'PipelineAst', text: c.text, elements: [{ type: 'CommandAst', text: c.text, commandElements: c.elements.map(e => ({ type: e.kind, text: e.text, value: e.value })) }] })) } };
+    const cwd = process.cwd();
+    const resolvePath = async (_op: 'read' | 'write', target: string) => target;
+    const result = await checkPowerShellPathEvidence(evidence, { cwd, workspace: cwd, resolvePath,
+      evaluatePath: (_op, target) => ({ action: target.endsWith('second.txt') ? 'deny' : 'ask', source: 'rule' }) });
+    expect(result.behavior).toBe('deny');
+    expect(await checkPowerShellPathEvidence(evidence, { cwd, workspace: cwd, resolvePath })).toMatchObject({ behavior: 'passthrough' });
+    const guesses: string[] = [];
+    const uncertain = { ...evidence, commands: [], reference: { ...evidence.reference!, statements: evidence.reference!.statements.slice(0, 1) } };
+    expect(await checkPowerShellPathEvidence(uncertain, { cwd, workspace: cwd, resolvePath: async (_op, target) => { guesses.push(target); return target; } })).toMatchObject({ behavior: 'ask' });
+    expect(guesses).toEqual([]);
   });
 
   it('ports exact and prefix rule decisions and Step 5 candidate without granting unverified scripts', () => {

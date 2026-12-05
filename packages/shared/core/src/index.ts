@@ -196,3 +196,6 @@ export type { PowerShellAstEvidence, PowerShellAstElement, PowerShellReadOnlySeg
 export { powershellToolCheckExactMatchPermission, powershellToolCheckPermission } from './powershell/ruleMatching.js';
 
 export { transformRawOutput as transformPowerShellRawOutput, mapStatementType as mapPowerShellStatementType, mapElementType as mapPowerShellElementType } from './powershell/parser.js';
+
+export { checkPowerShellPathEvidence, extractPathsFromCommand } from './powershell/pathValidation.js';
+export type { PowerShellPathDecision, PowerShellPathHost } from './powershell/pathValidation.js';

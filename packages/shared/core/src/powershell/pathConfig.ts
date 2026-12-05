@@ -2,7 +2,7 @@
  * restored-src PowerShellTool/pathValidation.ts, commonParameters.ts and
  * utils/powershell/parser.ts. Host binding remains in powershell-ast.ts.
  */
-type FileOperationType = 'read' | 'write' | 'create';
+export type FileOperationType = 'read' | 'write' | 'create';
 
 export const COMMON_SWITCHES = ['-verbose', '-debug']
 
@@ -55,7 +55,7 @@ type CmdletPathConfig = {
   optionalWrite?: boolean
 }
 
-const CMDLET_PATH_CONFIG: Record<string, CmdletPathConfig> = {
+export const CMDLET_PATH_CONFIG: Record<string, CmdletPathConfig> = {
   // ─── Write/create operations ──────────────────────────────────────────────
   'set-content': {
     operationType: 'write',
@@ -698,7 +698,7 @@ const CMDLET_PATH_CONFIG: Record<string, CmdletPathConfig> = {
   },
 }
 
-function matchesParam(paramLower: string, paramList: string[]): boolean {
+export function matchesParam(paramLower: string, paramList: string[]): boolean {
   for (const p of paramList) {
     if (
       p === paramLower ||

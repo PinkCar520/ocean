@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { ToolContext, ToolResult } from '../types.js';
 import { SecurityEngine } from '../utils/security.js';
-import { collectPowerShellGuardDecisions, collectPowerShellFallbackDecisions, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, reducePowerShellDecisions, parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, analyzePowerShellPaths, classifyPowerShellPath, isDangerousPowerShellRemovalPath, isDangerousPowerShellRemovalRawPath, type PowerShellReadOnlySegment } from '@ocean/core';
+import { collectPowerShellGuardDecisions, collectPowerShellFallbackDecisions, collectPowerShellRuleDecisions, referencePowerShellPermissionCandidate, reducePowerShellDecisions, parseNativePowerShell, nativePowerShellReadOnlySegments, isPowerShellCommandGrantEligible, checkPowerShellPathEvidence, type PowerShellReadOnlySegment } from '@ocean/core';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 
@@ -79,35 +79,14 @@ export async function checkPowerShellSubcommandPolicy(
       ...await collectPowerShellGuardDecisions(evidence, cwd),
       ...collectPowerShellRuleDecisions(commandInput, evidence, evaluate, segments),
     ];
-    let ask = false;
-    const pathAnalysis = analyzePowerShellPaths(evidence);
-    if (pathAnalysis.ambiguous) ask = true;
-    for (const { operation, target, removal, denyOnly } of pathAnalysis.accesses) {
-      if (removal && isDangerousPowerShellRemovalRawPath(target)) return 'deny';
-      // Non-filesystem providers, wildcards and expansions require review.
-      // Preserve explicit lexical deny matches before attempting resolution.
-      const classification = classifyPowerShellPath(target, process.platform, operation);
-      if (classification.kind !== 'filesystem' || denyOnly) ask = true;
-      if (!classification.candidate) continue;
-      const lexical = path.resolve(cwd, classification.candidate);
-      if (removal && isDangerousPowerShellRemovalPath(lexical)) return 'deny';
-      // Never touch a provider-qualified path. The guessed filesystem path
-      // exists only to preserve explicitly configured deny rules.
-      const raw = evaluatePath?.(operation, lexical);
-      if (raw?.action === 'deny') return 'deny';
-      if (raw?.action === 'ask' && raw.source !== 'default') ask = true;
-      if (classification.kind !== 'filesystem' || denyOnly) continue;
-      try {
-        const resolved = operation === 'read'
-          ? await security.resolveReadablePath(lexical)
-          : await security.resolveWorkspacePath(lexical);
-        if (removal && isDangerousPowerShellRemovalPath(resolved)) return 'deny';
-        const live = evaluatePath?.(operation, resolved);
-        if (live?.action === 'deny') return 'deny';
-        if (live?.action === 'ask' && live.source !== 'default') ask = true;
-      } catch { ask = true; }
-    }
-    if (ask || !segments) decisions.push({ behavior: 'ask' });
+    const pathDecision = await checkPowerShellPathEvidence(evidence, {
+      cwd, workspace, evaluatePath,
+      resolvePath: (operation, target) => operation === 'read'
+        ? security.resolveReadablePath(target)
+        : security.resolveWorkspacePath(target),
+    });
+    if (pathDecision.behavior !== 'passthrough') decisions.push(pathDecision);
+    if (!segments) decisions.push({ behavior: 'ask' });
     // Source positive candidate is an additional guard, not a new grant.
     const candidate = referencePowerShellPermissionCandidate(commandInput, evidence, cwd, evaluate);
     if (candidate.behavior === 'deny') decisions.push(candidate);

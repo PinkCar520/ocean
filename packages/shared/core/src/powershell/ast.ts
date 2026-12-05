@@ -397,7 +397,7 @@ export function analyzePowerShellPaths(evidence: PowerShellAstEvidence): PowerSh
 // names are namespaced to the existing Ocean PowerShell module.
 const GLOB_PATTERN_REGEX = /[*?[\]]/;
 
-function hasComplexColonValue(rawValue: string): boolean {
+export function hasComplexColonValue(rawValue: string): boolean {
   return (
     rawValue.includes(',') ||
     rawValue.startsWith('(') ||
