@@ -102,7 +102,11 @@ export function MessageInput({
     if (reference) return rankReferences(referenceFilesRef.current, reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
     if (!val.startsWith('/') || val.includes(' ')) return [];
     const search = val.toLowerCase();
-    return [...COMMANDS, ...skillCommands].filter(cmd => cmd.name.toLowerCase().startsWith(search));
+    const matches = [...COMMANDS, ...skillCommands].filter(cmd => cmd.name.toLowerCase().startsWith(search));
+    // An exact command is the default selection, even when it prefixes
+    // another command (e.g. /mode and /model). Keep the other rows navigable.
+    return [...matches.filter(cmd => cmd.name.toLowerCase() === search),
+      ...matches.filter(cmd => cmd.name.toLowerCase() !== search)];
   };
 
   const updateScroll = (newIndex: number) => {
