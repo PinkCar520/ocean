@@ -566,6 +566,11 @@ export class AgentExecutionEngine<Message> {
             ...context, skillApprovalContext: await skillApprovalContext(), commandGrantEligible: !!key,
             skillActivationApproval: activation,
           });
+          if (verdict && typeof verdict === 'object' && verdict.kind === 'permission_update_allow') {
+            // Session-wide updates are not available to a scoped Skill run.
+            if (await skillApprovalContext()) return false;
+            return verdict;
+          }
           if (verdict && typeof verdict === 'object' && verdict.kind === 'skill_activation_allow') {
             if (!activation || activation.skillId !== requested ||
                 await baseAuthorization.skillInteractivePolicyVersion?.(activation.skillId) !== activation.policyVersion ||
