@@ -13,6 +13,7 @@ import {
   SetMetadata,
   UseInterceptors,
   UploadedFile,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { SkillService, CreateSkillDto, UpdateSkillDto } from './skill.service';
@@ -108,6 +109,7 @@ export class SkillController {
   @HttpCode(HttpStatus.CREATED)
   async createSkill(@Body() body: CreateSkillDto, @Req() req: any) {
     const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException('Skill mutation requires an authenticated owner.');
     if (!body.slug && body.name) {
       body.slug =
         body.name
@@ -134,6 +136,7 @@ export class SkillController {
     @Req() req: any,
   ) {
     const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException('Skill mutation requires an authenticated owner.');
     const skill = await this.skillService.updateSkill(id, body, userId);
     return { success: true, data: skill };
   }
@@ -146,6 +149,7 @@ export class SkillController {
   @HttpCode(HttpStatus.OK)
   async deleteSkill(@Param('id') id: string, @Req() req: any) {
     const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException('Skill mutation requires an authenticated owner.');
     await this.skillService.deleteSkill(id, userId);
     return { success: true };
   }
@@ -215,6 +219,7 @@ export class SkillController {
     @Req() req: any,
   ) {
     const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException('Skill mutation requires an authenticated owner.');
     const versions = await this.skillService.upgradeSkill(id, userId, {
       content: typeof body?.content === 'string' ? body.content : undefined,
       version: typeof body?.version === 'string' ? body.version : undefined,
@@ -235,6 +240,7 @@ export class SkillController {
     @Req() req: any,
   ) {
     const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException('Skill mutation requires an authenticated owner.');
     const versions = await this.skillService.rollbackSkill(id, versionId, userId);
     return { success: true, data: versions };
   }
@@ -257,9 +263,11 @@ export class SkillController {
    */
   @Post('import')
   @HttpCode(HttpStatus.CREATED)
-  async importSkill(@Body() body: ImportSkillDto) {
+  async importSkill(@Body() body: ImportSkillDto, @Req() req: any) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException('Skill import requires an authenticated owner.');
     try {
-      const skill = await this.skillImportService.importSkill(body);
+      const skill = await this.skillImportService.importSkill(body, userId);
       return {
         success: true,
         data: {
@@ -282,12 +290,14 @@ export class SkillController {
   @Post('upload')
   @HttpCode(HttpStatus.CREATED)
   @UseInterceptors(FileInterceptor('file'))
-  async uploadSkill(@UploadedFile() file: any) {
+  async uploadSkill(@UploadedFile() file: any, @Req() req: any) {
+    const userId = req.user?.dbId;
+    if (!userId) throw new UnauthorizedException('Skill import requires an authenticated owner.');
     try {
       if (!file) {
         throw new Error('No file uploaded');
       }
-      const skill = await this.skillImportService.importFromFile(file);
+      const skill = await this.skillImportService.importFromFile(file, userId);
       return {
         success: true,
         data: {
