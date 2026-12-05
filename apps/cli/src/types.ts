@@ -15,6 +15,7 @@ export interface ToolDefinition<TInput = any, TOutput = any> {
 export interface ToolContext {
   /** Canonical additional roots supplied by the trusted Host. */
   additionalWorkingRoots?: readonly string[];
+  commandAdditionalDirectories?: readonly string[];
   getAdditionalWorkingRoots?: () => readonly string[];
   verifyCheckpointPolicy?: () => void;
   evaluateCheckpointPath?: (tool: 'file_read' | 'file_write', target: string) => import('@ocean/core/permission-policy').PermissionAction;
