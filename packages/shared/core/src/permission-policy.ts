@@ -1,4 +1,4 @@
-import { matchesFileRule } from './permissions/filesystem.js';
+import { matchesFileRule, getFileReadIgnorePatterns as groupFileReadIgnorePatterns } from './permissions/filesystem.js';
 export { getManagedPermissionPaths } from './managed-permission-settings.js';
 import { parseShellCommand } from './shell-ast.js';
 import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
@@ -405,6 +405,20 @@ function parseToolPattern(pattern: string): { toolName: string; content?: string
     .replace(/\\\\/g, '\\');
   if (!toolName || content === '' || content === '*') return { toolName };
   return { toolName, content };
+}
+
+/** Collect the path-scoped Read denies from the actual layered rule set.
+ * Whole-tool denies and non-file rules remain enforced by the live evaluator,
+ * not represented as a misleading glob. Projection is advisory only.
+ */
+export function getFileReadIgnorePatterns(rules: readonly NormalizedRule[], target: string): Map<string | null, string[]> {
+  const pathRules = rules.flatMap(rule => {
+    if (rule.action !== 'deny') return [];
+    const parsed = parseToolPattern(rule.pattern);
+    if (!parsed?.content || !['Read', 'file_read', 'local_file_read'].includes(parsed.toolName)) return [];
+    return [{ pattern: parsed.content, origin: rule.origin }];
+  });
+  return groupFileReadIgnorePatterns(pathRules, target);
 }
 
 function isFileEditTool(toolName: string): boolean {
