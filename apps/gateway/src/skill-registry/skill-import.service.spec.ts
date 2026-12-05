@@ -53,6 +53,22 @@ describe('local Skill manifest import', () => {
   expect(create).not.toHaveBeenCalled();
  });
 
+ it('rejects remote requests to read arbitrary server paths', async () => {
+  const { importer, create } = testImporter();
+  await expect(importer.importSkill({ source: 'claude-code', skillPath: '/tmp/SKILL.md' }, 'owner')).rejects.toThrow('server paths are not accepted');
+  expect(create).not.toHaveBeenCalled();
+  await importer.importSkill({ source: 'claude-code', fileContent: fixture('allowed-tools: []') }, 'owner');
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ source: 'claude-code', userId: 'owner' }) }));
+ });
+
+ it('rejects invalid hub identifiers and oversized content before registry access', async () => {
+  const { importer, create } = testImporter();
+  await expect(importer.importSkill({ source: 'openclaw-hub', skillId: '../private' }, 'owner')).rejects.toThrow('Invalid ClawHub');
+  await expect(importer.importSkill({ source: 'local', fileContent: 'x'.repeat(256 * 1024 + 1) }, 'owner')).rejects.toThrow('oversized');
+  await expect(importer.importFromFile({ buffer: Buffer.alloc(8 * 1024 * 1024 + 1) }, 'owner')).rejects.toThrow('oversized');
+  expect(create).not.toHaveBeenCalled();
+ });
+
  it('keeps absent policy distinct from an empty restriction', async () => {
   const { importer, create } = testImporter();
   await importer.importSkill({ source: 'local', fileContent: fixture('compatibility: fixture') }, 'owner');

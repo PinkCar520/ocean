@@ -3,7 +3,7 @@ import { Inject } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
-import { execFileSync, execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { tmpdir } from 'node:os';
 import { skillInvocationFields } from '../skill/skill.loader';
 import { skillVersionSnapshot } from './skill-version';
@@ -74,12 +74,12 @@ export class SkillImportService {
    */
   private async importFromOpenClawHub(dto: ImportSkillDto, userId: string) {
     const skillId = dto.skillId;
-    if (!skillId) {
-      throw new Error('skillId is required for OpenClaw Hub import');
+    if (typeof skillId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(skillId)) {
+      throw new Error('Invalid ClawHub Skill identifier');
     }
 
     const version = dto.version || 'latest';
-    const clawhubUrl = `https://clawhub.ai/api/v1/skills/${skillId}/file?path=SKILL.md&version=${version}`;
+    const clawhubUrl = `https://clawhub.ai/api/v1/skills/${skillId}/file?path=SKILL.md&version=${encodeURIComponent(version)}`;
 
     let content: string;
 
@@ -88,7 +88,7 @@ export class SkillImportService {
       this.logger.log(
         `Fetching skill "${skillId}" from ClawHub: ${clawhubUrl}`,
       );
-      const response = await fetch(clawhubUrl);
+      const response = await fetch(clawhubUrl, { signal: AbortSignal.timeout(15_000) });
 
       if (!response.ok) {
         if (response.status === 404) {
@@ -119,7 +119,7 @@ export class SkillImportService {
         );
       }
 
-      content = fs.readFileSync(localPath, 'utf-8');
+      content = this.readSkillFile(localPath);
       this.logger.log(`Loaded "${skillId}" from local fallback`);
     }
 
@@ -132,22 +132,10 @@ export class SkillImportService {
    * Expects a local path containing SKILL.md
    */
   private async importFromClaudeCode(dto: ImportSkillDto, userId: string) {
-    if (!dto.skillPath) {
-      throw new Error('skillPath is required for Claude Code import');
-    }
-
-    const skillMdPath = dto.skillPath.endsWith('/SKILL.md')
-      ? dto.skillPath
-      : path.join(dto.skillPath, 'SKILL.md');
-
-    if (!fs.existsSync(skillMdPath)) {
-      throw new Error(`SKILL.md not found at ${skillMdPath}`);
-    }
-
-    const content = fs.readFileSync(skillMdPath, 'utf-8');
-    const parsed = this.parseSkillMd(content, 'claude-code');
-
-    return this.saveSkill(parsed, userId);
+    // A remote caller's filesystem path is not a Gateway filesystem grant.
+    // The CLI/local client reads its own SKILL.md and sends the contents.
+    if (!dto.fileContent) throw new Error('Claude Code import requires SKILL.md fileContent; server paths are not accepted.');
+    return this.saveSkill(this.parseSkillMd(dto.fileContent, 'claude-code'), userId);
   }
 
   /**
@@ -177,7 +165,7 @@ export class SkillImportService {
         throw new Error('No SKILL.md found in repository');
       }
 
-      const content = fs.readFileSync(skillMdPath, 'utf-8');
+      const content = this.readSkillFile(skillMdPath);
       const parsed = this.parseSkillMd(content, 'git');
       parsed.tags = parsed.tags || [];
       parsed.tags.push('git-import');
@@ -212,51 +200,43 @@ export class SkillImportService {
       throw new Error('No file provided');
     }
 
-    const tempDir = path.join(
-      process.cwd(),
-      'temp_skills',
-      `import_${Date.now()}_${Math.random().toString(36).substring(7)}`,
-    );
-    const zipPath = `${tempDir}.zip`;
-
+    if (!Buffer.isBuffer(file.buffer) || file.buffer.length > 8 * 1024 * 1024)
+      throw new Error('Invalid or oversized Skill archive');
+    const tempDir = fs.mkdtempSync(path.join(tmpdir(), 'ocean-skill-upload-'));
+    const zipPath = path.join(tempDir, 'upload.zip');
     try {
-      // 1. Save buffer to temp zip file
-      fs.mkdirSync(path.dirname(zipPath), { recursive: true });
-      fs.writeFileSync(zipPath, file.buffer);
-
-      // 2. Extract zip
-      fs.mkdirSync(tempDir, { recursive: true });
-      execSync(`unzip -o "${zipPath}" -d "${tempDir}"`);
-
-      // 3. Find SKILL.md
-      const skillMdPath = this.findSkillMd(tempDir);
-      if (!skillMdPath) {
-        throw new Error('No SKILL.md found in the uploaded .skill package');
-      }
-
-      // 4. Parse content
-      const content = fs.readFileSync(skillMdPath, 'utf-8');
+      fs.writeFileSync(zipPath, file.buffer, { mode: 0o600, flag: 'wx' });
+      const entries = execFileSync('unzip', ['-Z1', zipPath], {
+        encoding: 'utf8', maxBuffer: 512 * 1024, timeout: 10_000,
+      }).split(/\r?\n/).filter(Boolean);
+      // Only read a single exact SKILL.md entry; never extract arbitrary
+      // files or follow archive paths on the host filesystem.
+      const skills = entries.filter(name => /^(?:[a-zA-Z0-9_.-]+\/)*SKILL\.md$/.test(name) &&
+        name.split('/').every(segment => segment !== '.' && segment !== '..'));
+      if (skills.length !== 1) throw new Error('Archive must contain exactly one safe SKILL.md entry');
+      const content = execFileSync('unzip', ['-p', zipPath, skills[0]], {
+        encoding: 'utf8', maxBuffer: 256 * 1024, timeout: 10_000,
+      });
       const parsed = this.parseSkillMd(content, 'local');
-      parsed.tags = parsed.tags || [];
-      parsed.tags.push('upload-import');
-
-      // User uploads belong to the registry, never the server's shared disk catalog.
-      return this.saveSkill(parsed, userId);
+      parsed.tags = [...(parsed.tags ?? []), 'upload-import'];
+      return await this.saveSkill(parsed, userId);
     } finally {
-      // Cleanup
-      if (fs.existsSync(zipPath)) {
-        fs.unlinkSync(zipPath);
-      }
-      if (fs.existsSync(tempDir)) {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-      }
+      fs.rmSync(tempDir, { recursive: true, force: true });
     }
   }
 
   /**
    * Parse SKILL.md content (YAML frontmatter + body)
    */
+  private readSkillFile(file: string): string {
+    const info = fs.lstatSync(file);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 256 * 1024) throw new Error('Invalid or oversized Skill file');
+    return fs.readFileSync(file, 'utf8');
+  }
+
   private parseSkillMd(content: string, source: string): ParsedSkill {
+    if (typeof content !== 'string' || Buffer.byteLength(content, 'utf8') > 256 * 1024) throw new Error('Invalid or oversized Skill file');
+    content = content.replace(/\r\n/g, '\n');
     // Extract YAML frontmatter
     const frontmatterMatch = content.match(/^---\n([\s\S]*?)\n---/);
     if (!frontmatterMatch) {
@@ -264,10 +244,10 @@ export class SkillImportService {
     }
 
     const yaml = require('js-yaml');
-    const fm = yaml.load(frontmatterMatch[1]) as Record<string, any>;
+    const fm = yaml.load(frontmatterMatch[1], { schema: yaml.JSON_SCHEMA }) as Record<string, any>;
     const body = content.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
 
-    if (!fm.name || !fm.description) {
+    if (!fm || typeof fm.name !== 'string' || !fm.name.trim() || typeof fm.description !== 'string' || !fm.description.trim()) {
       throw new Error(
         'Invalid SKILL.md: missing name or description in frontmatter',
       );
@@ -294,6 +274,7 @@ export class SkillImportService {
   private async saveSkill(parsed: ParsedSkill, userId: string) {
     // Check for duplicate by slug
     const slug = this.toSlug(parsed.name);
+    if (!slug) throw new Error('Skill name requires a valid registry slug');
     const existing = await this.prisma.skill.findUnique({ where: { slug } });
 
     const manifestData = {
