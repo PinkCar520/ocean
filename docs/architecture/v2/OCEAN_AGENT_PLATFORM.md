@@ -150,3 +150,7 @@ Reference `restored-src/src/query.ts:1011–1051` checks streaming abort before 
 参考 query.ts:553–558（实际工具块决定续轮）、1011–1051（取消）、1065–1182（上下文溢出与媒体恢复）、1185–1265（输出截断恢复及不将模型错误交给 Stop）、1267–1357（Stop/终止）、1382–1520（工具结果与取消）、1705–1728（轮次限制）。共享 Core 与默认 CLI/Gateway 已具备正常模型/工具/结果循环、序列化多工具、预算、Stop 反馈、终态、同 Run 恢复；复用既有集成及 PostgreSQL 证据。不同 Host 的持久化/调度不要求照抄本地 while loop。剩余 A01 交付聚焦模型终止状态和有界截断恢复，以及精确候选验收；不扩张到 B01 压缩、B04 并行工具、C01 provider 特有 fallback、A05 兼容退役。引用源码中的实验开关和内部产品能力不作为必做清单。
 
 本候选接入共享 assertModelResponseComplete，CLI 单轮/流式及 Gateway 拒绝非成功结束状态及无工具的 tool-calls，允许 stop 带实际工具调用（符合参考的工具块信号）；Gateway 明确不把该错误当网络重试。拒绝截断是第一道正确性边界，不等于参考有界续写已实现。新增 adapter 回归未运行；还需真实入口验证拒绝不产生成功终态及受控续写（使用既有持久化边界，避免重放工具）。不宣称完整 A01 已验收。
+
+### A02 Runtime · 交付范围与首个生命周期修复（2026-12-05）
+
+基线 main `5b3ffbf2c330ec2094fec51a39364342cd572758`，A01 与 R02 已由所有者关闭。A02 的交付是共享 Run 状态机、控制、单 owner、终态和取消围栏；复用 AgentRuntime、runtime-contract、GatewayCoreLifecycle、run-ownership、run-cancellation 与 CLI 现有文件事件和会话锁。参考 QueryEngine.ts:180–203,1158–1159 的每会话引擎与 interrupt，以及 query.ts:1011–1051,1485–1515 的取消退出；Ocean 的持久化 Run 和分布式租约属于自身架构，非参考直接等价。现有 Core 终态、CAS、未知效果 fence 与并发 PG 用例继续复用，不重写 Loop、权限、Hook 规则、Session 或 Recovery。对照生产调用链发现 Gateway continuation 被 UserPromptSubmit 拒绝时，仅将外部 Run 标为 failed，已有 Core 停留在非终态；利用同一 owner-fenced transaction 中既有 GatewayCoreLifecycle.modelFailed 同步 Core 终态，不改 Hook 触发策略。新增真实 PostgreSQL Worker 夹具：首轮 Stop 反馈后下一投递被拒，模型仅一轮，Core/Host 同时失败，终态重试拒绝。候选尚待 CI；不宣称 A02 完整验收。

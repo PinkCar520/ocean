@@ -1,5 +1,5 @@
 import { claimRun, verifyRun } from '../src/worker/run-ownership';
-import { countTextTokens } from '@ocean/core';
+import { countTextTokens, replayRuntime } from '@ocean/core';
 import { SkillController as RegistrySkillController } from '../src/skill-registry/skill.controller';
 import { SkillService } from '../src/skill-registry/skill.service';
 import { SkillImportService } from '../src/skill-registry/skill-import.service';
@@ -2142,6 +2142,39 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   } finally {
    worker.stop();
    writeFileSync(hookFile, previous);
+  }
+ }, 20000);
+ it('atomically terminates the existing Core stream when a continuation prompt is rejected', async () => {
+  const hookFile = resolve(policyHome, 'hooks.json');
+  const previous = readFileSync(hookFile, 'utf8');
+  const marker = resolve(policyHome, 'a02-prompt-' + randomUUID());
+  const prompt = 'A02 lifecycle termination fixture';
+  const before = providerContract.requests.length;
+  const promptScript = `const fs=require('node:fs');const input=JSON.parse(fs.readFileSync(0,'utf8'));if(input.prompt===${JSON.stringify(prompt)}){const p=${JSON.stringify(marker)};if(fs.existsSync(p)){console.log(JSON.stringify({decision:'block',reason:'continuation rejected'}));}else{fs.writeFileSync(p,'1');}}`;
+  const stopScript = "console.log(JSON.stringify({decision:'block',reason:'continue once'}))";
+  try {
+   writeFileSync(hookFile, JSON.stringify({ trustedSpaces: [spaceId], hooks: {
+    UserPromptSubmit: [{ hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(promptScript)}` }] }],
+    Stop: [{ hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(stopScript)}` }] }],
+   } }));
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: prompt,
+     metadata: { modelId: providerModelId, maxTurns: 3, toolNames: [] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start();
+   await waitFor(runId, 'failed');
+   expect(providerContract.requests.slice(before)).toHaveLength(1);
+   const history = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(replayRuntime(runId, history)).toMatchObject({ state: 'failed', completionVerified: false });
+   expect(history.filter(e => e.type === 'run.transitioned' && e.to === 'failed')).toHaveLength(1);
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call' } })).toBe(1);
+   expect((await db.runEvent.findFirstOrThrow({ where: { runId, type: 'run.failed' } })).payload)
+    .toMatchObject({ code: 'hook_blocked', message: expect.stringContaining('continuation rejected') });
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/retry`).auth(auth(), { type: 'bearer' }).send({}).expect(409);
+  } finally {
+   worker.stop();
+   writeFileSync(hookFile, previous);
+   rmSync(marker, { force: true });
   }
  }, 20000);
  it('closes a pending prompt hook provider stream when its Run is cancelled', async () => {
