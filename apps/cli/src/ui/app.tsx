@@ -314,7 +314,7 @@ export function InkApp(props: InkAppProps) {
           '  /resume <id>       - Resume a saved session\n' +
           '  /tasks             - Show the current plan and task status\n' +
           '  /permissions [mode] - Show or set the permission mode\n' +
-          '  /add-dir <path> /remove-dir <path> - Manage session read directories\n' +
+          '  /add-dir <path> /remove-dir <path> - Manage session working directories\n' +
           '  /model [name]      - Switch model\n' +
           '  /skills            - List available skills\n' +
           '  /tools             - List available tools\n' +
@@ -415,7 +415,7 @@ export function InkApp(props: InkAppProps) {
           if (!args.trim()) throw new Error('Provide a directory path.');
           const directory = path.resolve(props.workspace, args.trim());
           permissionPolicy.applySessionUpdates([{ type: command === 'add-dir' ? 'addDirectories' : 'removeDirectories', destination: 'session', directories: [directory] }]);
-          setCommandOutput('Session read directories: ' + ([...permissionPolicy.getAdditionalWorkingDirectories().keys()].join(', ') || '(none)'));
+          setCommandOutput('Session working directories: ' + ([...permissionPolicy.getAdditionalWorkingDirectories().keys()].join(', ') || '(none)'));
           setCommandType('help');
         } catch (error) {
           setCommandOutput((error as Error).message);
