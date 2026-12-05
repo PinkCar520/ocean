@@ -123,6 +123,20 @@ export async function toAgentToolSet(
     });
     return { result, resolved };
   };
+  const planRestriction = async (input: any) => {
+    if (!planStorage?.permissionPath) return undefined;
+    const sessionId = context.getSessionId?.() ?? context.sessionId;
+    const target = planStorage.permissionPath(sessionId);
+    const candidates = new Set([target]);
+    try { candidates.add(await realpath(target)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      try { candidates.add(path.join(await realpath(path.dirname(target)), path.basename(target))); }
+      catch (parentError) { if ((parentError as NodeJS.ErrnoException).code !== 'ENOENT') throw parentError; }
+    }
+    const decisions = [...candidates].map(candidate => permissionPolicy.internalPathRestriction(candidate, input?.action !== 'list'));
+    return decisions.find(decision => decision?.action === 'deny') ?? decisions.find(decision => decision?.action === 'ask');
+  };
   const taskPlan = localToolSet.task_plan;
   const skillHasRules = (input: any) => !!skills.find(skill => skill.manifest.name === input?.skill_name)?.manifest['allowed-tools']?.length;
   const tools: Record<string, AgentTool> = Object.fromEntries(
@@ -200,6 +214,14 @@ export async function toAgentToolSet(
             } catch { return false; }
           },
         } : {}),
+        ...(name === 'task_plan' ? {
+          additionalPermission: async (input: any) => {
+            try {
+              const action = (await planRestriction(input))?.action;
+              return action === 'deny' || action === 'ask' ? action : undefined;
+            } catch { return 'deny'; }
+          },
+        } : {}),
         ...(name === 'project_memory' ? {
           additionalPermission: async (input: any) => {
             try {
@@ -229,6 +251,12 @@ export async function toAgentToolSet(
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.`;
           }
+          if (name === 'task_plan') {
+            try {
+              const restriction = await planRestriction(input);
+              if (restriction?.action === 'deny') return restriction.reason;
+            } catch (error) { return (error as Error).message; }
+          }
           if (name === 'project_memory') {
             try {
               const restriction = permissionPolicy.internalMemoryRestriction(input, (await executionContext()).cwd);
@@ -255,6 +283,12 @@ export async function toAgentToolSet(
           }
           const execution = await executionContext();
           let executionInput = input;
+          if (name === 'task_plan') {
+            try {
+              const restriction = await planRestriction(input);
+              if (restriction?.action === 'deny') return { error: restriction.reason };
+            } catch (error) { return { error: (error as Error).message }; }
+          }
           if (name === 'project_memory') {
             const restriction = permissionPolicy.internalMemoryRestriction(input, execution.cwd);
             if (restriction?.action === 'deny') return { error: restriction.reason };
