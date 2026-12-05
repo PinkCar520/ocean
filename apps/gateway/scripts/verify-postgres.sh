@@ -2,6 +2,11 @@
 # Isolated acceptance DB; never uses or mutates the caller's DATABASE_URL.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
+case "${1:-}" in
+  ""|--browser|--ci) ;;
+  *) echo "Usage: $0 [--browser|--ci]" >&2; exit 2 ;;
+esac
+if (( $# > 1 )); then echo "Usage: $0 [--browser|--ci]" >&2; exit 2; fi
 container="ocean-verify-$$-$(date +%s)"
 cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
@@ -38,10 +43,17 @@ if [[ ! -s "$OCEAN_E2E_CLI_ENTRY" ]]; then
   exit 1
 fi
 
-pnpm --filter gateway exec jest --runInBand
-pnpm --filter gateway exec jest --config ./test/jest-e2e.json --runInBand
-pnpm --filter @ocean/cli exec vitest run
-pnpm --filter @ocean/cli exec tsc --noEmit
-pnpm --filter gateway exec tsc --noEmit
+# In the shared CI gate, quality already requires the full ordinary suites and
+# typechecks on the same checkout. Retain the standalone full acceptance mode.
+if [ "${1:-}" = '--ci' ]; then
+  pnpm --filter gateway exec jest --runInBand --testPathPatterns='\.postgres\.integration\.spec\.ts$'
+  pnpm --filter gateway exec jest --config ./test/jest-e2e.json --runInBand --testPathPatterns='\.postgres\.e2e-spec\.ts$'
+else
+  pnpm --filter gateway exec jest --runInBand
+  pnpm --filter gateway exec jest --config ./test/jest-e2e.json --runInBand
+  pnpm --filter @ocean/cli exec vitest run
+  pnpm --filter @ocean/cli exec tsc --noEmit
+  pnpm --filter gateway exec tsc --noEmit
+fi
 pnpm --filter gateway exec prisma validate
 git diff --check
