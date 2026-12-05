@@ -34,6 +34,9 @@ jobs:
       - name: Verify compiled CLI slash commands and session state
         if: ${{ !cancelled() && steps.build-cli.outcome == 'success' }}
         run: python3 apps/cli/scripts/interactive-product-acceptance.py "$RUNNER_TEMP/cli-native-terminal" --slash-only
+      - name: Verify compiled CLI model, task, skill and MCP state changes
+        if: ${{ !cancelled() && steps.build-cli.outcome == 'success' }}
+        run: python3 apps/cli/scripts/interactive-product-acceptance.py "$RUNNER_TEMP/cli-native-terminal" --state-only
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'

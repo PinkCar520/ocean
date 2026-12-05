@@ -29,7 +29,8 @@ OUTPUT.mkdir(parents=True, exist_ok=True)
 ENTRY = ROOT / 'apps/cli/dist/index.js'
 BROWSER = '--gateway-browser' in sys.argv[2:]
 SLASH_ONLY = '--slash-only' in sys.argv[2:]
-assert not (BROWSER and SLASH_ONLY)
+STATE_ONLY = '--state-only' in sys.argv[2:]
+assert sum((BROWSER, SLASH_ONLY, STATE_ONLY)) <= 1
 CSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
 def plain(data):
     return CSI.sub(b'', data).decode('utf-8', errors='replace')
@@ -54,7 +55,13 @@ def run():
         png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a81sAAAAASUVORK5CYII='
         (workspace / 'reference.png').write_bytes(base64.b64decode(png))
         (workspace / 'reference.ipynb').write_text(json.dumps({'cells': [{'cell_type': 'code', 'source': ['NOTEBOOK_REFERENCE_UNIQUE'], 'outputs': [{'output_type': 'display_data', 'data': {'image/png': png}}]}]}))
-        exchanges, requests = [], []
+        if STATE_ONLY:
+            skill_dir = workspace / '.ocean/skills/acceptance-fixture'
+            skill_dir.mkdir(parents=True)
+            (skill_dir / 'SKILL.md').write_text('---\nname: acceptance-fixture\ndescription: Independent fixture skill\n---\nFixture guidance.\n')
+            mcp_file = home / '.ocean/mcp.json'
+            mcp_file.write_text(json.dumps({'mcpServers': {'fixture': {'command': 'node', 'args': [str(ROOT / 'apps/cli/src/mcp/fixtures/echo.mjs')], 'enabled': True}}}))
+        exchanges, requests, model_ids = [], [], []
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
@@ -76,6 +83,7 @@ def run():
                     return
                 messages = body['messages']
                 requests.append(messages)
+                model_ids.append(body['model'])
                 user_index = max(i for i, m in enumerate(messages) if m['role'] == 'user')
                 user = messages[user_index]['content']
                 if 'REFERENCE_CASE' in json.dumps(user):
@@ -96,6 +104,13 @@ def run():
                 tool_result = any(m['role'] == 'tool' for m in messages[user_index + 1:])
                 if 'REFERENCE_CASE' in json.dumps(user):
                     pass
+                elif 'STATE_PLAN_CASE' in json.dumps(user):
+                    assert body['model'] == 'pty-alternate', 'selected model did not reach provider'
+                    if tool_result:
+                        assert 'ACCEPTANCE_TASK_ALPHA' in json.dumps(messages[user_index + 1:]), 'task tool result missing'
+                        delta, reason = {'role': 'assistant', 'content': 'STATE_PLAN_COMPLETE'}, 'stop'
+                    else:
+                        delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'plan-fixture', 'type': 'function', 'function': {'name': 'task_plan', 'arguments': json.dumps({'action': 'start', 'subjects': ['ACCEPTANCE_TASK_ALPHA', 'ACCEPTANCE_TASK_BETA']})}}]}, 'tool_calls'
                 elif 'SLASH_SESSION_CASE' in json.dumps(user):
                     delta, reason = {'role': 'assistant', 'content': 'SLASH_SESSION_REPLY'}, 'stop'
                 elif tool_result:
@@ -125,6 +140,8 @@ def run():
                    LANG='en_US.UTF-8', OCEAN_GATEWAY_URL=url, OCEAN_USER_ID='pty-test',
                    DEFAULT_AI_PROVIDER='local', LOCAL_API_KEY='fixture', LOCAL_MODEL='pty-fixture',
                    LOCAL_BASE_URL=url + '/v1')
+        if STATE_ONLY:
+            env['LOCAL_MODEL'] = 'pty-fixture,pty-alternate'
         if BROWSER:
             gateway = os.environ['OCEAN_BROWSER_AUTH_GATEWAY']
             assert urllib.parse.urlsplit(gateway).hostname == '127.0.0.1'
@@ -172,6 +189,13 @@ def run():
             send(value.encode())
             wait(lambda s: re.search(r'❯\s+' + re.escape(value), s), 'rendered input')
             send(b'\r')
+        def close_panel(label):
+            send(b'\x1b')
+            wait(lambda s: 'Type your query' in s, label)
+            # Separate deliberate user actions: give Ink's input subscription
+            # handoff one render interval. Immediate post-Esc input is tracked separately.
+            time.sleep(0.2)
+            raw_ready()
         def call(url):
             try:
                 with urllib.request.urlopen(url, timeout=5) as response:
@@ -224,13 +248,74 @@ def run():
             wait(lambda s: 'Available Commands:' in s and '/add-dir' in s and '/quit' in s, 'complete slash help')
             query('/whoami')
             wait(lambda s: 'Status: Logged In' in s and 'Identity:' in s, 'slash whoami')
+            if STATE_ONLY:
+                query('/model pty-alternate')
+                wait(lambda s: 'Selected model: pty-alternate' in s and 'Type your query' in s, 'alternate model selected')
+                query('STATE_PLAN_CASE')
+                outcome = wait(lambda s: 'approval' if 'Approval required' in s else 'done' if 'STATE_PLAN_COMPLETE' in s else None, 'plan tool execution')
+                if outcome == 'approval':
+                    send(b'1')
+                wait(lambda s: 'STATE_PLAN_COMPLETE' in s and 'Type your query' in s, 'plan tool settled')
+                assert model_ids == ['pty-alternate', 'pty-alternate']
+                sessions = [json.loads(file.read_text()) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
+                plan = next(session['plan'] for session in sessions if 'STATE_PLAN_CASE' in json.dumps(session.get('messages', [])))
+                assert [task['subject'] for task in plan['tasks']] == ['ACCEPTANCE_TASK_ALPHA', 'ACCEPTANCE_TASK_BETA']
+                assert all(task['status'] == 'todo' for task in plan['tasks'])
+                query('/tasks')
+                wait(lambda s: 'Plan mode: plan' in s and 'ACCEPTANCE_TASK_ALPHA' in s and 'ACCEPTANCE_TASK_BETA' in s and 'Type your query' in s, 'persisted task list displayed')
+                query('/skills')
+                wait(lambda s: re.search(r'✓\s+acceptance-fixture', s) and 'Esc to close' in s, 'real skill discovered and enabled')
+                send(b'\r')
+                wait(lambda s: re.search(r'○\s+acceptance-fixture', s), 'skill disabled')
+                availability = list((home / '.ocean/skill-availability').glob('*.json'))
+                assert len(availability) == 1 and 'acceptance-fixture' in availability[0].read_text()
+                send(b'\r')
+                wait(lambda s: re.search(r'✓\s+acceptance-fixture', s), 'skill enabled again')
+                assert json.loads(availability[0].read_text()) == []
+                close_panel('populated skills panel closed')
+                query('/mcp')
+                wait(lambda s: 'Manage MCP servers' in s and 'fixture' in s and '1 tools' in s, 'real connected MCP server')
+                send(b'\r')
+                wait(lambda s: 'Status: connected' in s and 'View tools' in s, 'MCP details')
+                send(b'\r')
+                wait(lambda s: 'mcp__fixture__echo' in s, 'real tool catalog')
+                send(b'\x1b')
+                wait(lambda s: 'Disable server' in s, 'MCP actions restored')
+                send(b'\x1b[B')
+                wait(lambda s: re.search(r'❯\s+Disable server', s), 'disable selected')
+                send(b'\r')
+                wait(lambda s: 'Status: disabled' in s and 'Enable server' in s, 'server disabled')
+                assert json.loads(mcp_file.read_text())['mcpServers'][0]['enabled'] is False
+                send(b'\x1b[B')
+                wait(lambda s: re.search(r'❯\s+Enable server', s), 'enable selected')
+                send(b'\r')
+                wait(lambda s: 'Status: connected' in s and 'Disable server' in s, 'server reenabled')
+                assert json.loads(mcp_file.read_text())['mcpServers'][0]['enabled'] is True
+                send(b'\x1b')
+                wait(lambda s: 'Manage MCP servers' in s and '1 tools' in s, 'MCP list restored')
+                close_panel('populated MCP panel closed')
+                assert len(requests) == 2, 'local state commands dispatched extra model requests'
+                query('/exit')
+                wait(lambda s: 'Resume this session with:' in s, 'state suite session exit')
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    pump()
+                    result, status = os.waitpid(pid, os.WNOHANG)
+                    if result:
+                        reaped = True
+                        assert os.waitstatus_to_exitcode(status) == 0
+                        break
+                assert reaped, 'state suite did not exit'
+                print('PASS compiled CLI model routing, persisted plan, skill availability and MCP connection state', flush=True)
+                return
+
             if SLASH_ONLY:
                 # These assertions target the compiled product, not component mocks.
                 # Command-only interactions must never dispatch a model request.
                 def check(value, expected):
                     before = len(requests)
                     query(value)
-                    wait(lambda s: expected in s and 'Type your query' in s, 'slash ' + value)
+                    wait(lambda s: expected in re.sub(r'\s+', ' ', s) and 'Type your query' in s, 'slash ' + value)
                     assert len(requests) == before, 'local command unexpectedly called the model: ' + value
                 check('/tools', 'Available Tools:')
                 check('/tasks', 'No task plan in this session.')
@@ -252,12 +337,10 @@ def run():
                 check('/unregistered-fixture-command', 'Unknown command: /unregistered-fixture-command')
                 query('/skills')
                 wait(lambda s: 'Search skills' in s and 'Esc to close' in s, 'skills panel opened')
-                send(b'\x1b')
-                wait(lambda s: 'Type your query' in s, 'skills panel closed')
+                close_panel('skills panel closed')
                 query('/mcp')
                 wait(lambda s: 'Manage MCP servers' in s and 'No MCP servers configured' in s, 'MCP panel opened')
-                send(b'\x1b')
-                wait(lambda s: 'Type your query' in s, 'MCP panel closed')
+                close_panel('MCP panel closed')
                 assert not requests, 'slash commands or panels called the model'
                 query('SLASH_SESSION_CASE')
                 wait(lambda s: 'SLASH_SESSION_REPLY' in s and 'Type your query' in s, 'real session seed')
@@ -343,7 +426,7 @@ def run():
             assert 'Not logged in' in command('whoami')
             print('PASS compiled CLI ' + ('Chromium and real Gateway OAuth' if BROWSER else 'fixture OAuth') + ', trust, approval/denial, tool effects, session exit and logout')
         finally:
-            evidence = 'slash-product' if SLASH_ONLY else 'interactive-product'
+            evidence = 'state-product' if STATE_ONLY else 'slash-product' if SLASH_ONLY else 'interactive-product'
             (OUTPUT / (evidence + '.ansi')).write_bytes(trace)
             (OUTPUT / (evidence + '.txt')).write_text(plain(trace), encoding='utf-8')
             if not reaped:
