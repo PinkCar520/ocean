@@ -18,7 +18,8 @@ export interface SecurityAuditResult {
 export class SecurityEngine {
   private workspaceRoot: string;
 
-  constructor(workspaceRoot: string = process.cwd(), private readonly additionalWorkingDirectories: readonly string[] = []) {
+  constructor(workspaceRoot: string = process.cwd(), private readonly additionalWorkingDirectories: readonly string[] = [],
+    private readonly authorizeExactExternalTarget?: (lexical: string, resolved: string) => boolean) {
     this.workspaceRoot = path.resolve(workspaceRoot);
   }
 
@@ -56,9 +57,13 @@ export class SecurityEngine {
       } catch { /* Missing or inaccessible roots grant nothing. */ }
     }
     const root = roots.find(candidate => inside(candidate, lexical));
-    if (!root) throw new Error(`Access denied: path is outside workspace (${targetPath})`);
+    if (!root && !this.authorizeExactExternalTarget) throw new Error(`Access denied: path is outside workspace (${targetPath})`);
 
     const resolved = await this.resolvePathForPermissionCheck(lexical);
+    if (!root) {
+      if (lexical === resolved && this.authorizeExactExternalTarget?.(lexical, resolved)) return resolved;
+      throw new Error(`Access denied: path is outside workspace (${targetPath})`);
+    }
     if (!inside(root, resolved)) throw new Error(`Access denied: path resolves outside workspace (${targetPath})`);
     return resolved;
   }
