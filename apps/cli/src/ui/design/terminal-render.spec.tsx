@@ -6,7 +6,7 @@ import stripAnsi from 'strip-ansi';
 import { StatusBar } from '../status-bar.js';
 import { MessageInput } from '../message-input.js';
 import { AuthUI } from '../auth.js';
-import { ApprovalPrompt, type ApprovalPromptInput } from '../approval-prompt.js';
+import { ApprovalPrompt, permissionOptions, type ApprovalPromptInput } from '../approval-prompt.js';
 import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { SkillsPanel } from '../skills-panel.js';
 import { McpPanel, type McpPanelInput } from '../mcp-panel.js';
@@ -134,8 +134,8 @@ describe('real Ink terminal design regressions', () => {
     const decide = vi.fn();
     const pending = { id: 'test', request: { toolName: 'bash', args: { command: 'pwd' }, sessionId: 's', workspace: '/workspace', policyVersion: 'p' }, resolve: vi.fn() };
     await withTerminal(<ApprovalPrompt pending={pending} onDecide={decide} />, 80, async t => {
-      await vi.waitFor(() => expect(t.read()).toContain('Approval required'));
-      expect(t.read()).toContain('Allow for this session');
+      await vi.waitFor(() => expect(t.read()).toContain('Do you want to proceed?'));
+      expect(t.read()).toContain('Yes, allow this exact operation during this session');
       await t.key('3'); await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('test', expect.objectContaining({ kind: 'rejected' })));
     });
   });
@@ -303,9 +303,9 @@ it('approval uses the last keyboard selection and consumes a decision once', asy
   const decide = vi.fn();
   const pending = { id: 'test', request: { toolName: 'bash', args: { command: 'pwd' }, sessionId: 's', workspace: '/workspace', policyVersion: 'p' }, resolve: vi.fn() };
   await withTerminal(<ApprovalPrompt pending={pending} onDecide={decide} />, 80, async terminal => {
-    await vi.waitFor(() => expect(terminal.read()).toContain('Allow for this session'));
+    await vi.waitFor(() => expect(terminal.read()).toContain('Yes, allow this exact operation during this session'));
     await terminal.key('\x1b[B');
-    await vi.waitFor(() => expect(terminal.read()).toMatch(/❯ \[2\] Allow for this session/));
+    await vi.waitFor(() => expect(terminal.read()).toMatch(/❯ 2\. Yes, allow this exact operation during this session/));
     await terminal.key('\r');
     await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('test', { kind: 'approved', scope: 'session' }));
     await terminal.key('\r');
@@ -372,7 +372,7 @@ it('routes modal approval keys exclusively and keeps the composer draft unchange
     await terminal.key('draft');
     await vi.waitFor(() => expect(terminal.read()).toContain('draft'));
     terminal.reset(); await terminal.key('m');
-    await vi.waitFor(() => expect(terminal.read()).toContain('Approval required'));
+    await vi.waitFor(() => expect(terminal.read()).toContain('Do you want to proceed?'));
     terminal.reset(); await terminal.key('1');
     await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('test', { kind: 'approved', scope: 'once' }));
     await vi.waitFor(() => expect(terminal.read()).toContain('draft'));
@@ -412,5 +412,25 @@ it('groups adjacent successful reads and searches without swallowing failures or
     await vi.waitFor(() => expect(terminal.read()).toContain('A_BODY'));
     expect(terminal.read()).toContain('B_BODY');
     expect(terminal.read()).toContain('not found');
+  });
+});
+
+
+it('uses the reference Read permission dialog layout and only the trusted read-directory grant', async () => {
+  const request = { toolName: 'file_read', args: { path: '/outside/pptx/SKILL.md' }, sessionId: 's', workspace: '/workspace', policyVersion: 'p',
+    permissionSuggestions: [{ type: 'addRules' as const, rules: [{ toolName: 'Read' as const, ruleContent: '//outside/pptx/**' }], behavior: 'allow' as const, destination: 'session' as const }] };
+  const options = permissionOptions(request);
+  expect(options).toHaveLength(3);
+  expect(options[1].decision.scope).toBe('permissionUpdates');
+  const decide = vi.fn();
+  await withTerminal(<ApprovalPrompt pending={{ id: 'read', request, resolve: vi.fn() }} onDecide={decide} />, 120, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Read file'));
+    expect(terminal.read()).toContain('Read(/outside/pptx/SKILL.md)');
+    expect(terminal.read()).toContain('Do you want to proceed?');
+    expect(terminal.read()).toContain('allow reading from /outside/pptx/');
+    expect(terminal.read()).toContain('Esc to cancel');
+    expect(terminal.read()).not.toContain('Arguments:');
+    await terminal.key('2');
+    await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('read', { kind: 'approved', scope: 'permissionUpdates' }));
   });
 });

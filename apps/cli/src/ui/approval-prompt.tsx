@@ -1,8 +1,11 @@
-import { cliSymbols, cliHints, terminalRule } from './design/symbols.js';
+import { cliSymbols } from './design/symbols.js';
+import { dirname, resolve } from 'node:path';
+import { createReadRuleSuggestion } from '@ocean/core';
 import { cliColors } from './design/tokens.js';
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
-import { toolTitle } from './tool-call-display.js';
+import { Box, Text, useInput } from 'ink';
+import { PermissionDialog, PermissionRequestContent, permissionTitle } from './permissions/permission-dialog.js';
+import type { ApprovalRequest } from '../approval/types.js';
 import type { ApprovalDecision } from '../approval/types.js';
 import type { PendingApproval } from '../approval/ink-approval.js';
 
@@ -14,36 +17,39 @@ interface ApprovalPromptProps {
   inputRouter?: React.MutableRefObject<ApprovalPromptInput | null>;
 }
 
-const OPTIONS: Array<{ label: string; decision: ApprovalDecision }> = [
-  { label: 'Allow once', decision: { kind: 'approved', scope: 'once' } },
-  { label: 'Allow for this session', decision: { kind: 'approved', scope: 'session' } },
-  { label: 'Deny', decision: { kind: 'rejected', reason: 'Rejected by user.' } },
-];
+type Option = { label: string; decision: ApprovalDecision };
+const yes: Option = { label: 'Yes', decision: { kind: 'approved', scope: 'once' } };
+const no: Option = { label: 'No', decision: { kind: 'rejected', reason: 'Rejected by user.' } };
+const session: Option = { label: 'Yes, allow this exact operation during this session', decision: { kind: 'approved', scope: 'session' } };
 
-/** Format tool arguments for display without leaking huge payloads. */
-function summarizeArgs(args: Record<string, unknown>): string {
-  try {
-    const text = JSON.stringify(args);
-    return text.length > 500 ? `${text.slice(0, 500)}…` : text;
-  } catch {
-    return String(args);
+/** The permission backend is the authority. Only claim a directory-scoped
+ * read grant when its exact trusted suggestion matches that directory. */
+export function permissionOptions(request: ApprovalRequest): Option[] {
+  if (request.skillActivationApproval) return [
+    { label: 'Yes, activate and allow declared tools in this Run', decision: { kind: 'approved', scope: 'skill' } },
+    { label: 'Yes, activate without automatic permissions', decision: { kind: 'approved', scope: 'once' } }, no,
+  ];
+  if (request.skillApprovalContext) return request.commandGrantEligible
+    ? [yes, { label: 'Yes, allow identical calls in this Skill run', decision: { kind: 'approved', scope: 'command' } }, no] : [yes, no];
+  const updates = request.permissionSuggestions ?? [];
+  if (request.toolName === 'file_read' && typeof request.args.path === 'string') {
+    const directory = dirname(resolve(request.workspace, request.args.path));
+    const expected = createReadRuleSuggestion(directory);
+    if (expected && updates.length === 1 && JSON.stringify(updates[0]) === JSON.stringify(expected)) return [
+      yes, { label: 'Yes, allow reading from ' + directory + '/ during this session', decision: { kind: 'approved', scope: 'permissionUpdates' } }, no,
+    ];
   }
+  // Keep the existing numeric denial position for generic permission requests.
+  return updates.length ? [yes, session, no, {
+    label: 'Yes, apply the listed session permission updates', decision: { kind: 'approved', scope: 'permissionUpdates' },
+  }] : [yes, session, no];
 }
 
 export function ApprovalPrompt({ pending, onDecide, inputRouter }: ApprovalPromptProps) {
   const [selected, setSelected] = useState(0);
   const selection = useRef(0);
   const consumed = useRef(false);
-  const options = pending.request.skillActivationApproval
-    ? [{ label: 'Activate and allow declared tools in this Run', decision: { kind: 'approved', scope: 'skill' } as ApprovalDecision },
-      { label: 'Activate without automatic permissions', decision: { kind: 'approved', scope: 'once' } as ApprovalDecision }, OPTIONS[2]]
-    : pending.request.skillApprovalContext
-    ? pending.request.commandGrantEligible
-      ? [OPTIONS[0], { label: 'Allow identical calls in this Skill run', decision: { kind: 'approved', scope: 'command' } as ApprovalDecision }, OPTIONS[2]]
-      : OPTIONS.filter(option => option.decision.scope !== 'session')
-    : pending.request.permissionSuggestions?.length
-      ? [OPTIONS[0], OPTIONS[1], OPTIONS[2], { label: 'Allow and apply the listed session permission updates', decision: { kind: 'approved', scope: 'permissionUpdates' } as ApprovalDecision }]
-      : OPTIONS;
+  const options = permissionOptions(pending.request);
 
   useLayoutEffect(() => {
     selection.current = 0;
@@ -77,46 +83,23 @@ export function ApprovalPrompt({ pending, onDecide, inputRouter }: ApprovalPromp
   useInput(handleInput, { isActive: !inputRouter });
 
   const { request } = pending;
-  const { stdout } = useStdout();
-  const shell = request.toolName === 'bash' || request.toolName === 'powershell';
-  const read = request.toolName === 'file_read';
-  const heading = shell ? 'Run command' : read ? 'Read file' : toolTitle(request.toolName);
-
-  return (
-    <Box flexDirection="column" marginTop={1} marginBottom={1}>
-      <Text color={cliColors.info}>{terminalRule(stdout.columns || 80)}</Text>
-      <Text bold color={cliColors.info}>{heading}</Text>
-      <Box paddingLeft={2} flexDirection="column">
-        {shell && typeof request.args.command === 'string'
-          ? <><Text>{JSON.stringify(request.args.command)}</Text>
-              <Text dimColor>Directory: {JSON.stringify(request.args.cwd ?? request.workspace)}</Text>
-              {request.args.timeout_ms !== undefined && <Text dimColor>Timeout: {String(request.args.timeout_ms)} ms</Text>}</>
-          : read && typeof request.args.path === 'string'
-            ? <><Text>Read({JSON.stringify(request.args.path)})</Text>
-                {request.args.offset !== undefined && <Text dimColor>Offset: {String(request.args.offset)}</Text>}
-                {request.args.limit !== undefined && <Text dimColor>Limit: {String(request.args.limit)}</Text>}</>
-            : <><Text dimColor>Workspace: {request.workspace}</Text><Text>{summarizeArgs(request.args)}</Text></>}
-      </Box>
-      <Box marginTop={1}><Text color={cliColors.warning}>{cliSymbols.warning} Approval required — Do you want to proceed?</Text></Box>
-      {!request.skillApprovalContext && !request.skillActivationApproval && !!request.permissionSuggestions?.length && <Box flexDirection="column">
-        <Text dimColor>Suggested session permission updates:</Text>
-        {request.permissionSuggestions.map((update, index) => <Text key={index}>{JSON.stringify(update)}</Text>)}
-      </Box>}
-      {request.skillActivationApproval && <Box flexDirection="column">
-        <Text dimColor>Requested Skill command rules:</Text>
-        {request.skillActivationApproval.allowedTools.map((rule, index) => <Text key={index}>{JSON.stringify(rule)}</Text>)}
-        <Text dimColor>Revision: {request.skillActivationApproval.revision}</Text>
-      </Box>}
-      <Box marginTop={1}>
-        <Text dimColor>{cliHints.approval}</Text>
-      </Box>
-      {options.map((option, index) => (
-        <Box key={option.label} paddingLeft={1}>
-          <Text color={index === selected ? cliColors.accent : undefined} dimColor={index !== selected} bold={index === selected}>
-            {index === selected ? cliSymbols.selection : ' '} [{index + 1}] {option.label}
-          </Text>
-        </Box>
-      ))}
-    </Box>
-  );
+  const scopedRead = options.length === 3 && options[1].decision.scope === 'permissionUpdates';
+  return <PermissionDialog title={permissionTitle(request)}>
+    <PermissionRequestContent request={request} />
+    {!scopedRead && !request.skillApprovalContext && !request.skillActivationApproval && !!request.permissionSuggestions?.length && <Box flexDirection="column" marginBottom={1}>
+      <Text dimColor>Suggested session permission updates:</Text>
+      {request.permissionSuggestions.map((update, index) => <Text key={index}>{JSON.stringify(update)}</Text>)}
+    </Box>}
+    {request.skillActivationApproval && <Box flexDirection="column" marginBottom={1}>
+      <Text dimColor>Requested Skill command rules:</Text>
+      {request.skillActivationApproval.allowedTools.map((rule, index) => <Text key={index}>{JSON.stringify(rule)}</Text>)}
+      <Text dimColor>Revision: {request.skillActivationApproval.revision}</Text>
+    </Box>}
+    <Text>Do you want to proceed?</Text>
+    {options.map((option, index) => <Box key={option.label}>
+      <Text color={index === selected ? cliColors.permission : undefined}>{index === selected ? cliSymbols.selection : ' '} {index + 1}. </Text>
+      <Box flexShrink={1}><Text color={index === selected ? cliColors.permission : undefined}>{option.label}</Text></Box>
+    </Box>)}
+    <Box marginTop={1}><Text dimColor>Esc to cancel</Text></Box>
+  </PermissionDialog>;
 }

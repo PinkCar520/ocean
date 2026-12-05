@@ -158,8 +158,8 @@ function summarizeReadSearch(calls: readonly DisplayToolCall[]): string {
     searches ? 'Searched ' + searches + (searches === 1 ? ' time' : ' times') : ''].filter(Boolean).join(', ');
 }
 
-export function ToolCallDisplay({ toolCalls, toolResults, historical = false, expanded = false }: {
-  toolCalls: readonly DisplayToolCall[]; toolResults: readonly DisplayToolResult[]; historical?: boolean; expanded?: boolean;
+export function ToolCallDisplay({ toolCalls, toolResults, historical = false, expanded = false, approvalCallId }: {
+  toolCalls: readonly DisplayToolCall[]; toolResults: readonly DisplayToolResult[]; historical?: boolean; expanded?: boolean; approvalCallId?: string;
 }) {
   const receipts = new Map(toolResults.map(result => [result.id, result]));
   const collapsible = !expanded && toolCalls.length > 1 && toolCalls.every(call => successfulReadSearch(call, receipts.get(call.id)));
@@ -171,12 +171,16 @@ export function ToolCallDisplay({ toolCalls, toolResults, historical = false, ex
       const result = record(receipt?.result);
       const failed = !!receipt && (Boolean(result.error) || result.success === false);
       const color = failed ? cliColors.danger : receipt ? cliColors.success : historical ? cliColors.muted : cliColors.warning;
+      if (!receipt && approvalCallId === call.id) return <Box key={call.id + ':' + index} flexDirection="column">
+        <Text dimColor>{call.name === 'file_read' ? '● Reading 1 file…' : call.name === 'bash' || call.name === 'powershell' ? '● ' + toolTitle(call.name) + ' command' : '● ' + toolTitle(call.name) + ' (awaiting approval)'}</Text>
+        {call.name === 'file_read' && <Box paddingLeft={2}><Text dimColor>└ {toolArgument(call.name, call.args)}</Text></Box>}
+      </Box>;
       return <Box key={call.id + ':' + index} flexDirection="column">
         <Text><Text color={color}>{failed ? cliSymbols.danger : receipt ? cliSymbols.success : historical ? cliSymbols.inactive : cliSymbols.working} </Text><Text bold>{toolTitle(call.name)}</Text>({toolArgument(call.name, call.args)})</Text>
         {receipt ? <Box paddingLeft={2}><Text color={failed ? cliColors.danger : undefined} dimColor={!failed}>{'└ ' + resultSummary(call.name, receipt.result, expanded)}</Text></Box>
           : historical ? <Box paddingLeft={2}><Text dimColor>└ Result unavailable</Text></Box> : null}
       </Box>;
     })}
-    {toolCalls.length > 0 && <Box paddingLeft={2}><Text dimColor>(ctrl+o to {expanded ? 'collapse' : 'expand'})</Text></Box>}
+    {toolCalls.some(call => receipts.get(call.id)?.name === call.name) && <Box paddingLeft={2}><Text dimColor>(ctrl+o to {expanded ? 'collapse' : 'expand'})</Text></Box>}
   </Box>;
 }

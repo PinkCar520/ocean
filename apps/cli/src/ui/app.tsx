@@ -545,6 +545,7 @@ export function InkApp(props: InkAppProps) {
         toolCalls={currentToolCalls}
         toolResults={currentToolResults}
         expandToolResults={expandToolResults}
+        approvalCallId={pendingApproval?.request.toolCallId}
         commandOutput={commandOutput}
         commandType={commandType}
         error={error}

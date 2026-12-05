@@ -42,6 +42,7 @@ interface MessageListProps {
   toolCalls: DisplayToolCall[];
   toolResults: DisplayToolResult[];
   expandToolResults?: boolean;
+  approvalCallId?: string;
   commandOutput: string | null;
   commandType: 'help' | 'model' | 'skills' | 'tools' | 'mcp' | 'tasks' | 'error' | null;
   error: string | null;
@@ -54,6 +55,7 @@ export function MessageList({
   toolCalls,
   toolResults,
   expandToolResults = false,
+  approvalCallId,
   commandOutput,
   commandType,
   error,
@@ -120,7 +122,7 @@ export function MessageList({
 
       {/* Active tool calls */}
       {toolCalls.length > 0 && (
-        <ToolCallDisplay toolCalls={toolCalls} toolResults={toolResults} expanded={expandToolResults} />
+        <ToolCallDisplay toolCalls={toolCalls} toolResults={toolResults} expanded={expandToolResults} approvalCallId={approvalCallId} />
       )}
 
       {/* Streaming text with typing cursor */}

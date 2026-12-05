@@ -283,7 +283,7 @@ def run():
                 query('/model pty-alternate')
                 wait(lambda s: 'Selected model: pty-alternate' in s and 'Type your query' in s, 'MCP model selected')
                 query('STATE_MCP_CALL_CASE')
-                outcome = wait(lambda s: 'approval' if 'Approval required' in s else 'done' if 'STATE_MCP_CALL_COMPLETE' in s and 'Type your query' in s else None, 'independent MCP call')
+                outcome = wait(lambda s: 'approval' if 'Do you want to proceed?' in s else 'done' if 'STATE_MCP_CALL_COMPLETE' in s and 'Type your query' in s else None, 'independent MCP call')
                 if outcome == 'approval':
                     raw_ready()
                     send(b'1')
@@ -311,7 +311,7 @@ def run():
                 query('/model pty-alternate')
                 wait(lambda s: 'Selected model: pty-alternate' in s and 'Type your query' in s, 'alternate model selected')
                 query('STATE_PLAN_CASE')
-                outcome = wait(lambda s: 'approval' if 'Approval required' in s else 'done' if 'STATE_PLAN_COMPLETE' in s else None, 'plan tool execution')
+                outcome = wait(lambda s: 'approval' if 'Do you want to proceed?' in s else 'done' if 'STATE_PLAN_COMPLETE' in s else None, 'plan tool execution')
                 if outcome == 'approval':
                     send(b'1')
                 wait(lambda s: 'STATE_PLAN_COMPLETE' in s and 'Type your query' in s, 'plan tool settled')
@@ -325,7 +325,7 @@ def run():
                 def real_turn(prompt, reply):
                     before = len(requests)
                     query(prompt)
-                    outcome = wait(lambda s: 'approval' if 'Approval required' in s else 'done' if reply in s and 'Type your query' in s else None, prompt)
+                    outcome = wait(lambda s: 'approval' if 'Do you want to proceed?' in s else 'done' if reply in s and 'Type your query' in s else None, prompt)
                     if outcome == 'approval':
                         raw_ready()
                         send(b'1')
@@ -493,13 +493,13 @@ def run():
             wait(lambda s: 'Reference requires Read permission' in s and 'Type your query' in s, 'denied reference rejected')
             assert len(requests) == 1, 'denied reference must not reach model'
             query('ALLOW_CASE')
-            wait(lambda s: 'Approval required' in s and 'Allow once' in s, 'allow prompt')
+            wait(lambda s: 'Do you want to proceed?' in s and re.search(r'❯\s+1\. Yes', s), 'allow prompt')
             assert not (workspace / 'allowed.txt').exists()
             send(b'1')
             wait(lambda s: 'ALLOW_COMPLETE' in s and 'Type your query' in s, 'allow result')
             assert (workspace / 'allowed.txt').read_text() == 'fixture content'
             query('DENY_CASE')
-            wait(lambda s: 'Approval required' in s and 'Deny' in s, 'deny prompt')
+            wait(lambda s: 'Do you want to proceed?' in s and re.search(r'3\. No', s), 'deny prompt')
             send(b'3')
             # Native denial currently interrupts the turn rather than submitting
             # an explicit-denial receipt for a new model call. Preserve fail-closed behavior.
