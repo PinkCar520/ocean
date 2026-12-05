@@ -125,7 +125,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots) {
       let filePath = input.path;
       try {
         throwIfAborted(ctx);
-        filePath = await new SecurityEngine(ctx.cwd, ctx.additionalReadRoots).resolveReadablePath(input.path);
+        filePath = await new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots).resolveReadablePath(input.path);
         const handle = await fs.open(filePath, 'r');
         let bytes: Buffer;
         try {
@@ -235,7 +235,7 @@ export function createFileWriteTool() {
     async execute(input: { path: string; content: string }, ctx: ToolContext): Promise<ToolResult> {
       let filePath: string;
       try {
-        filePath = await new SecurityEngine(ctx.cwd).resolveWorkspacePath(input.path);
+        filePath = await new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots).resolveWorkspacePath(input.path);
       } catch (err) {
         return { data: null, error: (err as Error).message };
       }
@@ -295,7 +295,7 @@ export function createFileEditTool() {
       let filePath: string;
       try {
         throwIfAborted(ctx);
-        filePath = await new SecurityEngine(ctx.cwd).resolveReadablePath(input.path);
+        filePath = await new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots).resolveReadablePath(input.path);
       } catch (err) {
         return { data: null, error: (err as Error).message };
       }
@@ -382,7 +382,7 @@ export function createFilePatchTool() {
       let filePath: string;
       try {
         throwIfAborted(ctx);
-        filePath = await new SecurityEngine(ctx.cwd).resolveReadablePath(input.path);
+        filePath = await new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots).resolveReadablePath(input.path);
       } catch (error) {
         return { data: null, error: (error as Error).message };
       }
@@ -444,7 +444,7 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
       limit: z.number().optional().describe('Limit number of results'),
     }),
     async execute(input: { pattern: string; path?: string; glob?: string; limit?: number }, ctx: ToolContext): Promise<ToolResult> {
-      const security = new SecurityEngine(ctx.cwd, ctx.additionalReadRoots);
+      const security = new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots);
       const limit = Math.min(Math.max(input.limit ?? 100, 1), 500);
       try {
         const lexicalSearchPath = path.resolve(ctx.cwd, input.path || '.');
@@ -522,7 +522,7 @@ export function createGlobTool(canRead?: (file: string) => boolean) {
     }),
     async execute(input: { pattern: string; path?: string }, ctx: ToolContext): Promise<ToolResult> {
       try {
-        const security = new SecurityEngine(ctx.cwd, ctx.additionalReadRoots);
+        const security = new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots);
         const lexicalSearchPath = path.resolve(ctx.cwd, input.path || '.');
         const searchPath = await security.resolveWorkspacePath(input.path || '.');
         if (canRead && (!canRead(lexicalSearchPath) || !canRead(searchPath))) throw new Error('Search path denied by active read policy.');
