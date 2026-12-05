@@ -1035,7 +1035,7 @@ async function handleCommand(
       console.log(chalk.cyan('  /resume <id>       ') + chalk.white('- Resume a saved session'));
       console.log(chalk.cyan('  /tasks             ') + chalk.white('- Show the current plan and task status'));
       console.log(chalk.cyan('  /permissions [mode|allow <tool> [json]|reset]') + chalk.white('- Show/set mode or manage session grants'));
-      console.log(chalk.cyan('  /add-dir <path> /remove-dir <path>') + chalk.white(' - Manage additional session read directories'));
+      console.log(chalk.cyan('  /add-dir <path> /remove-dir <path>') + chalk.white(' - Manage additional session working directories'));
       console.log(chalk.cyan('  /model [name]      ') + chalk.white('- Switch model'));
       console.log(chalk.cyan('  /skills            ') + chalk.white('- List available skills'));
       console.log(chalk.cyan('  /tools             ') + chalk.white('- List available tools'));
@@ -1101,7 +1101,7 @@ async function handleCommand(
         if (!args.trim()) throw new Error('Provide a directory path.');
         const directory = path.resolve(sessions.workspace, args.trim());
         policy.applySessionUpdates([{ type: command === 'add-dir' ? 'addDirectories' : 'removeDirectories', destination: 'session', directories: [directory] }]);
-        console.log(chalk.green('Session read directories: ' + ([...policy.getAdditionalWorkingDirectories().keys()].join(', ') || '(none)')));
+        console.log(chalk.green('Session working directories: ' + ([...policy.getAdditionalWorkingDirectories().keys()].join(', ') || '(none)')));
       } catch (error) {
         console.log(chalk.red((error as Error).message));
       }
