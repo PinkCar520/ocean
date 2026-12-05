@@ -77,11 +77,16 @@ export class PermissionPolicy {
       : this.options.sessionId;
     const sessionGrant = !policy.settings.allowManagedPermissionRulesOnly
       && (this.options.grants?.allows(sessionId, toolName, args, policy.policyVersion) ?? false);
-    return evaluatePermissionDecision(toolName, policy.settings, policy.rules, args, mcpServer, {
+    const result = evaluatePermissionDecision(toolName, policy.settings, policy.rules, args, mcpServer, {
       sessionGrant,
       policyVersion: policy.policyVersion,
       internalResources: true,
     });
+    if (toolName === 'project_memory' && args && result.action !== 'deny') {
+      const restriction = this.internalMemoryRestriction(args);
+      if (restriction) return restriction;
+    }
+    return result;
   }
 
   /** Read/Write restrictions on the actual backing resource also constrain
