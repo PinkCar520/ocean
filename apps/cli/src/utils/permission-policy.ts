@@ -23,6 +23,7 @@ import { checkPathSafetyForAutoEdit } from '@ocean/core';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
 import { convertToSandboxRuntimeConfig, type SandboxPolicy } from './sandbox/sandboxAdapter.js';
+import type { SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory } from './permissions/sessionContext.js';
 
 const DEFAULT_SETTINGS: PermissionSettings = { mode: 'default' };
@@ -43,7 +44,7 @@ interface ResolvedPolicy {
   additionalWorkingDirectories?: ReadonlyMap<string, unknown>;
   policyVersion: string;
   sandboxEnabled?: boolean;
-  sandboxUnsupported?: boolean;
+  sandboxLayers?: SandboxSettingsLayer[];
   sandboxProtectedSettings?: string[];
 }
 
@@ -116,10 +117,10 @@ export class PermissionPolicy {
     if (resolved.invalid) throw new Error('Invalid permission settings; shell execution denied.');
     const enabled = resolved.sandboxEnabled === true || process.env.OCEAN_SANDBOX_ENABLED === '1';
     if (!enabled) return { enabled: false };
-    if (resolved.sandboxUnsupported) throw new Error('Unsupported sandbox settings; refusing unsandboxed execution.');
     return { enabled: true, config: convertToSandboxRuntimeConfig(
       fs.realpathSync(this.workspacePath), fs.realpathSync(cwd), fs.realpathSync(this.homePath),
       [...(resolved.additionalWorkingDirectories?.keys() ?? [])], resolved.rules, resolved.sandboxProtectedSettings ?? [],
+      resolved.sandboxLayers ?? [], resolved.settings.allowManagedPermissionRulesOnly === true,
     ) };
   }
 
@@ -344,30 +345,30 @@ export class PermissionPolicy {
     const managedSource = getManagedPermissionPaths();
     if (managedSource.invalid) return this.cacheInvalid(now);
     const managedPaths = managedSource.files.map((file) => ({ root: path.parse(file).root, file }));
-    const managedLayers: Array<{ settings: PermissionSettings; sourceRoot: string }> = [];
+    const managedLayers: SandboxSettingsLayer[] = [];
     for (const { root, file } of managedPaths) {
       const value = this.readSettings(root, file);
       if (value === 'invalid' || (managedSource.required && !value)) return this.cacheInvalid(now);
-      if (value) managedLayers.push({ settings: value, sourceRoot: workspaceRoot });
+      if (value) managedLayers.push({ settings: value, sourceRoot: workspaceRoot, source: 'managed' });
     }
     const managed = Object.assign({}, ...managedLayers.map(layer => layer.settings)) as PermissionSettings;
 
     const layers: typeof managedLayers = [];
     let invalid = false;
 
-    for (const { root, file } of paths) {
+    for (const { root, file, source } of paths) {
       const value = this.readSettings(root, file);
       if (value === 'invalid') {
         invalid = true;
         break;
       }
-      if (value) layers.push({ settings: value, sourceRoot: root });
+      if (value) layers.push({ settings: value, sourceRoot: root, source });
     }
 
     const commandSettings = this.options.settings;
-    if (commandSettings) layers.push({ settings: commandSettings.value, sourceRoot: commandSettings.root });
+    if (commandSettings) layers.push({ settings: commandSettings.value, sourceRoot: commandSettings.root, source: 'command' });
     const session = readSessionPermissionContext(workspaceRoot, sessionKey);
-    if (!managed.allowManagedPermissionRulesOnly) layers.push({ settings: session.settings, sourceRoot: workspaceRoot });
+    if (!managed.allowManagedPermissionRulesOnly) layers.push({ settings: session.settings, sourceRoot: workspaceRoot, source: 'session' });
     layers.push(...managedLayers);
     const additionalWorkingDirectories = new Map<string, unknown>();
     const allowedLayers = managed.allowManagedPermissionRulesOnly ? managedLayers : layers;
@@ -419,7 +420,7 @@ export class PermissionPolicy {
       sessionKey,
       additionalWorkingDirectories: invalid ? new Map() : additionalWorkingDirectories,
       sandboxEnabled: layers.some(layer => layer.settings.sandbox?.enabled === true),
-      sandboxUnsupported: layers.some(layer => Object.keys(layer.settings.sandbox ?? {}).some(key => key !== 'enabled')),
+      sandboxLayers: layers,
       sandboxProtectedSettings: [...paths, ...managedPaths].map(item => item.file),
       policyVersion: invalid ? 'invalid' : this.computePolicyVersion([...paths, ...managedPaths], sessionMode, JSON.stringify([managed.allowManagedPermissionRulesOnly ? {} : session.settings, [...additionalWorkingDirectories.keys()].sort()])),
     };

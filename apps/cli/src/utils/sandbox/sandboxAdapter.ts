@@ -5,6 +5,7 @@ import { constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import type { NormalizedRule } from '@ocean/core/permission-policy';
+import { projectSandboxSettings, type SandboxSettingsLayer } from './sandboxConfig.js';
 
 export interface SandboxRuntimeConfig {
   network: { allowedDomains: string[]; deniedDomains: string[]; allowLocalBinding: false };
@@ -41,7 +42,7 @@ export function resolvePathPatternForSandbox(pattern: string, rule: NormalizedRu
 
 export function convertToSandboxRuntimeConfig(
   workspace: string, cwd: string, home: string, roots: readonly string[], rules: readonly NormalizedRule[],
-  protectedSettings: readonly string[],
+  protectedSettings: readonly string[], layers: readonly SandboxSettingsLayer[] = [], managedRulesOnly = false,
 ): SandboxRuntimeConfig {
   const denyRead = ['.ssh', '.aws', '.azure', '.gnupg', '.ocean', '.claude'].map(name => path.join(home, name));
   const denyWrite = [...protectedSettings];
@@ -68,9 +69,10 @@ export function convertToSandboxRuntimeConfig(
     if (target === path.parse(target).root) throw new Error('Sandbox cannot project a filesystem-root restriction');
     (read ? denyRead : denyWrite).push(target);
   }
+  const projection = projectSandboxSettings(layers, workspace, home, writable, managedRulesOnly);
   return {
-    network: { allowedDomains: [], deniedDomains: [], allowLocalBinding: false },
-    filesystem: { denyRead: unique(denyRead), allowRead: [], allowWrite: writable, denyWrite: unique(denyWrite) },
+    network: { allowedDomains: projection.allowedDomains, deniedDomains: projection.deniedDomains, allowLocalBinding: false },
+    filesystem: { denyRead: unique([...denyRead, ...projection.denyRead]), allowRead: [], allowWrite: writable, denyWrite: unique([...denyWrite, ...projection.denyWrite]) },
     enableWeakerNestedSandbox: false, enableWeakerNetworkIsolation: false,
   };
 }

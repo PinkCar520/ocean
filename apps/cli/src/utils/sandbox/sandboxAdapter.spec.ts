@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { normalizeRules } from '@ocean/core/permission-policy';
 import { convertToSandboxRuntimeConfig, resolvePathPatternForSandbox, shellQuote, wrapWithSandbox } from './sandboxAdapter.js';
 import { PermissionPolicy } from '../permission-policy.js';
+import { resolveSandboxFilesystemPath } from './sandboxConfig.js';
 import { createBashTool } from '../../tools/core-tools.js';
 import { createPowerShellTool } from '../../tools/powershell.js';
 
@@ -38,7 +39,7 @@ it('does not let a lower settings layer disable an enabled sandbox', async () =>
     await writeFile(path.join(workspace, '.ocean/settings.json'), JSON.stringify({ sandbox: { enabled: false } }));
     const policy = new PermissionPolicy(workspace, home);
     expect(policy.getSandboxPolicy(workspace).enabled).toBe(true);
-    await writeFile(path.join(workspace, '.ocean/settings.json'), JSON.stringify({ sandbox: { enabled: false, network: { allowedDomains: ['example.com'] } } }));
+    await writeFile(path.join(workspace, '.ocean/settings.json'), JSON.stringify({ sandbox: { enabled: false, network: { allowAllUnixSockets: true } } }));
     expect(() => policy.getSandboxPolicy(workspace)).toThrow('Unsupported sandbox settings');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
@@ -57,4 +58,60 @@ it('fails closed at actual Bash and PowerShell executors when SRT is unavailable
     await expect(access(marker)).rejects.toThrow();
     await expect(wrapWithSandbox('echo unsafe', { enabled: true, config }, { cwd: root, timeout: 1000, maxBuffer: 1024 })).rejects.toThrow(/sandbox/i);
   } finally { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); }
+});
+
+
+it('projects reference network rules and managed-only restrictions without trusting project allowlists', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'ocean-sandbox-network-')));
+  try {
+    const workspace = path.join(root, 'workspace'), home = path.join(root, 'home');
+    await mkdir(path.join(workspace, '.ocean'), { recursive: true });
+    await mkdir(path.join(home, '.ocean'), { recursive: true });
+    await writeFile(path.join(home, '.ocean/settings.json'), JSON.stringify({
+      sandbox: { enabled: true, network: { allowedDomains: ['api.example.com', '*.npmjs.org'] } },
+      allow: ['WebFetch(domain:docs.example.com)'],
+    }));
+    await writeFile(path.join(workspace, '.ocean/settings.json'), JSON.stringify({
+      sandbox: { network: { allowedDomains: ['untrusted.example.com'], deniedDomains: ['bad.example.com'] },
+        filesystem: { denyRead: ['private'], denyWrite: ['~/locked'], allowWrite: ['build'] } },
+      allow: ['WebFetch(domain:project.example.com)'], deny: ['WebFetch(domain:blocked.example.com)'],
+    }));
+    const policy = new PermissionPolicy(workspace, home);
+    let config = policy.getSandboxPolicy(workspace).config!;
+    expect(config.network.allowedDomains).toEqual(['*.npmjs.org', 'api.example.com', 'docs.example.com']);
+    expect(config.network.deniedDomains).toEqual(['bad.example.com', 'blocked.example.com']);
+    expect(config.filesystem.denyRead).toContain(path.join(workspace, 'private'));
+    expect(config.filesystem.denyWrite).toContain(path.join(home, 'locked'));
+    expect(config.filesystem.allowWrite).toEqual([workspace]);
+    const managed = path.join(root, 'managed.json');
+    vi.stubEnv('OCEAN_MANAGED_SETTINGS_PATH', managed);
+    await writeFile(managed, JSON.stringify({
+      sandbox: { enabled: true, network: { allowManagedDomainsOnly: true, allowedDomains: ['managed.example.com'] } },
+      allow: ['WebFetch(domain:managed-docs.example.com)'],
+    }));
+    config = policy.getSandboxPolicy(workspace).config!;
+    expect(config.network.allowedDomains).toEqual(['managed-docs.example.com', 'managed.example.com']);
+    expect(config.network.deniedDomains).toContain('blocked.example.com');
+    await writeFile(path.join(workspace, '.ocean/settings.json'), JSON.stringify({
+      sandbox: { filesystem: { allowWrite: [home] } },
+    }));
+    expect(() => policy.getSandboxPolicy(workspace)).toThrow('approved working root');
+    await writeFile(path.join(workspace, '.ocean/settings.json'), JSON.stringify({
+      sandbox: { filesystem: { allowRead: ['private'] } },
+    }));
+    expect(() => policy.getSandboxPolicy(workspace)).toThrow('allowRead exceptions');
+    await writeFile(path.join(workspace, '.ocean/settings.json'), JSON.stringify({
+      sandbox: { network: { allowedDomains: ['https://example.com/path'] } },
+    }));
+    expect(() => policy.getSandboxPolicy(workspace)).toThrow('domain pattern');
+  } finally { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); }
+});
+
+it('distinguishes ordinary filesystem paths from reference permission rule paths', () => {
+  const workspace = path.resolve('workspace'), home = path.resolve('home');
+  const absolute = path.resolve('absolute', 'file');
+  expect(resolveSandboxFilesystemPath(absolute, workspace, home)).toBe(absolute);
+  expect(resolveSandboxFilesystemPath('~/private/**', workspace, home)).toBe(path.join(home, 'private'));
+  expect(resolveSandboxFilesystemPath('./private', workspace, home)).toBe(path.join(workspace, 'private'));
+  expect(() => resolveSandboxFilesystemPath('../outside', workspace, home)).toThrow();
 });
