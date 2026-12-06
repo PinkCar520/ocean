@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { access, constants, lstat } from 'node:fs/promises';
 import { createServer, connect, isIPv4 } from 'node:net';
 import { once } from 'node:events';
+import { networkInterfaces } from 'node:os';
 let stage = 'arguments';
 try {
 const [host, portText, ...extra] = process.argv.slice(2);
@@ -36,6 +37,11 @@ try {
   await once(server,'listening');
   assert.equal(await reachable('127.0.0.1',server.address().port),true);
   stage = 'egress';
+  // Require the actual loopback-only namespace, not just a failed connection
+  // (which could be caused by an unavailable endpoint or a proxy rejection).
+  const interfaces = Object.entries(networkInterfaces());
+  assert.ok(interfaces.length > 0 && interfaces.every(([name, addresses]) =>
+    name === 'lo' && addresses.length > 0 && addresses.every(address => address.internal)));
   assert.equal(await reachable(host,port),false,'Unexpected egress to controlled endpoint');
 } finally { await new Promise(resolve => server.close(resolve)); }
 console.log(JSON.stringify({nonRoot:true,runtimeReadOnly:true,oracleAbsent:true,dockerSocketAbsent:true,credentialsAbsent:true,loopbackReachable:true,egressDenied:true}));

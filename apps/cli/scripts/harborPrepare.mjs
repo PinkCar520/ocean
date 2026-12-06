@@ -41,6 +41,10 @@ for(const task of cases){
   writeFileSync(join(dir,'instruction.md'),task.prompt+'\n');
   writeFileSync(join(dir,'environment','solution.cjs'),task.source);
   writeFileSync(join(dir,'environment','Dockerfile'), 'FROM '+image+'\nCOPY --chown=node:node solution.cjs /app/solution.cjs\nWORKDIR /app\n');
+  // Harbor 0.28.0's transparent proxy can complete a local TCP handshake
+  // even when upstream access is denied. Explicit service networking is
+  // respected by Harbor; use the Docker namespace boundary for offline tasks.
+  writeFileSync(join(dir,'environment','docker-compose.yaml'), 'services:\n  main:\n    network_mode: none\n');
   // Harbor validates the task test entry even when using a custom verifier. Never grade via this sentinel.
   writeFileSync(join(dir,'tests','test.sh'),'#!/bin/sh\nexit 2\n',{mode:0o755});
   writeFileSync(join(dir,'task.toml'), [

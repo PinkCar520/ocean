@@ -76,7 +76,7 @@
       "remaining": [
         "Run shared primitive browser tests and verify screenshot evidence; establish reviewed pixel baselines",
         "Production host end-to-end coverage, native verification and remaining workspace test gaps",
-        "Harbor D1.3–D1.5 candidates: first actual trial failed NonZeroAgentExitCodeError; subsequent run blocked by Parity test runner mismatch (corrected to Vitest, pending CI); exact diagnosis, four-trial parity, isolation/cancellation and dependency lock pending; no VERIFIED promotion"
+        "Harbor D1.3–D1.5: Vitest and baseline passed on 9e8d536; actual Trial failed egress preflight (upstream #3821/#4167); explicit Docker none network and loopback-only interface check candidate pending exact-head CI, four-trial parity, cancellation and dependency lock; no VERIFIED promotion"
       ]
     },
     {
