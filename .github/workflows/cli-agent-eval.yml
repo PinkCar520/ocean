@@ -68,8 +68,7 @@ jobs:
       - name: Prepare isolated Harbor runtime (no provider credential)
         if: steps.prior.outputs.skip != 'true'
         run: |
-          python3 -m venv "$RUNNER_TEMP/ocean-real-harbor-venv"
-          "$RUNNER_TEMP/ocean-real-harbor-venv/bin/python" -m pip install 'harbor==0.28.0'
+          python3.12 apps/cli/scripts/harborInstall.py "$RUNNER_TEMP/ocean-real-harbor-venv"
           node apps/cli/scripts/harborPrepare.mjs "$RUNNER_TEMP/ocean-real-harbor"
       - name: Evaluate real model through Harbor with bounded calls and independent oracle
         id: eval

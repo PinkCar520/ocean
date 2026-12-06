@@ -64,8 +64,7 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/ocean-harbor.XXXXXX")"
           trap 'rm -rf "$work"' EXIT
           docker pull node:24-bookworm-slim
-          python3 -m venv "$work/venv"
-          "$work/venv/bin/python" -m pip install 'harbor==0.28.0'
+          python3.12 apps/cli/scripts/harborInstall.py "$work/venv"
           export PYTHONPATH="$PWD/apps/cli/scripts"
           "$work/venv/bin/python" -m unittest discover -s apps/cli/scripts -p 'harbor*Test.py'
           node apps/cli/scripts/harborPrepare.mjs "$work/poc"
