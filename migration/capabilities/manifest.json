@@ -23,7 +23,7 @@
     "unverified"
   ],
   "nextCapabilityId": "CAP-GATEWAY-E2E",
-  "updatedAt": "2026-12-05",
+  "updatedAt": "2026-12-06",
   "capabilities": [
     {
       "id": "CAP-PERMISSION-DECISION",
@@ -601,6 +601,58 @@
         "Shared Core v2 now has same-event lifecycle parity and real two-tool Gateway Worker acceptance, but cross-host cancellation, permissions, recovery and live-provider parity are not yet comprehensive."
       ],
       "notes": " 2026-11-22 PR #18: CLI print, readline, Ink and default one-shot dispatch portable AgentExecutionEngine. Gateway queued Worker uses shared AgentRuntime lifecycle in fenced Prisma transactions. Full model/tool proposal batches, restored restrictive Skill scopes and journal-backed CLI recovery added. Gateway queue side effects remain Host Adapter responsibilities; AgentExecutionEngine owns model planning and the durable lifecycle. No equivalent promotion without final verified CI and mainline parity. CV2-001 / CV2-019: Gate the provider on durable tool readiness and build the CLI for PostgreSQL cross-entry replay. See docs/audit/core-v2/07-LEDGER-RECONCILIATION.md."
+    },
+    {
+      "id": "CAP-CLI-TYPEAHEAD",
+      "title": "CLI typeahead, command discovery and user-selected context references",
+      "priority": "P1",
+      "status": "partial",
+      "aEvidence": [
+        "restored-src/src/hooks/useTypeahead.tsx",
+        "restored-src/src/hooks/fileSuggestions.ts",
+        "restored-src/src/hooks/unifiedSuggestions.ts",
+        "restored-src/src/native-ts/file-index/index.ts",
+        "restored-src/src/utils/suggestions/commandSuggestions.ts",
+        "restored-src/src/utils/suggestions/skillUsageTracking.ts",
+        "restored-src/src/utils/plugins/loadPluginCommands.ts",
+        "restored-src/src/services/mcp/client.ts",
+        "restored-src/src/utils/attachments.ts"
+      ],
+      "bEvidence": [
+        "apps/cli/src/ui/typeaheadTokens.ts",
+        "apps/cli/src/ui/fileSuggestionIndex.ts",
+        "apps/cli/src/utils/fileIndex/index.ts",
+        "apps/cli/src/ui/contextReferenceIndex.ts",
+        "apps/cli/src/ui/referenceExtras.ts",
+        "apps/cli/src/ui/contextReferences.ts",
+        "apps/cli/src/ui/slashCommands.ts",
+        "apps/cli/src/ui/mcpPromptCommands.ts",
+        "apps/cli/src/ui/message-input.tsx",
+        "apps/cli/src/ui/PromptInputFooterSuggestions.tsx",
+        "apps/cli/src/skills/loader.ts",
+        "apps/cli/src/plugins/registry.ts",
+        "apps/cli/src/mcp/client.ts"
+      ],
+      "contractTests": [
+        "apps/cli/src/ui/typeaheadTokens.spec.ts",
+        "apps/cli/src/ui/fileSuggestionIndex.spec.ts",
+        "apps/cli/src/ui/referenceExtras.spec.ts",
+        "apps/cli/src/ui/contextReferences.spec.ts",
+        "apps/cli/src/ui/slashCommands.spec.ts",
+        "apps/cli/src/ui/mcpPromptCommands.spec.ts",
+        "apps/cli/src/skills/loader.spec.ts",
+        "apps/cli/src/mcp/client.spec.ts",
+        "apps/cli/src/ui/design/terminal-render.spec.tsx"
+      ],
+      "testResult": "2026-12-06: PR #175 source migration, exact source blob verified for the TypeScript Nucleo-style index (11e4dbda57d22a00178f7c7c4a8725e9c280516a). Fuse and unified ranking committed at 3e23cafe8cbba1596fc34eae754b56982e60363d; common-prefix/session-title/directory completion at e860cf749f74e0456038b812757a69d1181b4215. Latest CLI Reliability run 47636855303 pending at inspection; no final pass or independent real-model acceptance claimed.",
+      "gaps": [
+        "Reference attachment lifecycle and all content variants not fully migrated; MCP interactive ask approval is not implemented in the reference resolver.",
+        "Directory argument candidates currently derived from permission-filtered workspace files or already registered session directories, not full external/empty-directory traversal.",
+        "Reference file-index refresh cache and shell completion lifecycle are not fully migrated.",
+        "Usage ranking uses bounded Ocean prompt history rather than reference persistent per-skill counters.",
+        "Plugin advanced metadata, variable expansion and embedded shell execution remain partial."
+      ],
+      "notes": "Preserve Ocean's command menu ordering, workspace trust, permission gates, versioned Skill activation and native command dispatch. File and remote suggestions do not grant tool authority. Explicit /resume selection resolves to a stable ID; /add-dir Enter submits the typed path rather than implicitly selecting another directory. Status remains partial until contract and real-product acceptance are verified."
     }
   ]
 }
