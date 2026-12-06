@@ -514,10 +514,12 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    content: 'FORK_PRIVATE_GUIDANCE $target', manifest: { context: 'fork', arguments: ['target'], 'allowed-tools': [] }, tags: [], triggerKws: [] } });
   registry.register(createRegistrySkillTool(db));
   const restorePolicy = restrictFixtureSkillsToManagedPolicy([slug]);
+  let fixtureRunId: string | undefined;
   try {
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
     .send({ space: { id: spaceId, type: 'work' }, input: 'Gateway fork fixture: ' + slug, metadata: { nonInteractive: true, toolNames: ['activate_skill', 'echo'] } }).expect(201);
-   const runId = response.body.run.id;
+   const runId: string = response.body.run.id;
+   fixtureRunId = runId;
    worker.start(); await waitFor(runId, 'succeeded');
    const child = await db.agentRun.findFirstOrThrow({ where: { parentRunId: runId, parentToolCallId: 'fork-fixture' } });
    expect(child).toMatchObject({ input: 'FORK_PRIVATE_GUIDANCE two files', status: 'succeeded' });
@@ -528,7 +530,16 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    const journal = await new PrismaRuntimeEventStore(db).read(runId);
    expect(journal).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'tool.settled', outcome: 'succeeded', result: expect.objectContaining({ result: 'FORK_CHILD_RESULT' }) })]));
    expect(replayRuntime(runId, journal).activeSkills).not.toContain(skill.id);
-  } finally { worker.stop(); restorePolicy(); await db.skill.deleteMany({ where: { id: skill.id } }); }
+  } finally {
+   worker.stop();
+   try {
+    if (fixtureRunId) {
+     const run = await db.agentRun.findUnique({ where: { id: fixtureRunId } });
+     if (run && !['succeeded', 'failed', 'cancelled'].includes(run.status))
+      await request(app.getHttpServer()).post(`/api/runs/${fixtureRunId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+    }
+   } finally { restorePolicy(); await db.skill.deleteMany({ where: { id: skill.id } }); }
+  }
  }, 20000);
 
  it('persists creation and runs a real model/tool continuation through the worker queue', async () => {
@@ -3285,14 +3296,17 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 20000);
 
- it('enforces named MCP server scope and once-only approval in an actual Worker child and stdio transport', async () => {
+ it.each(['named', 'inline'] as const)('enforces %s MCP server scope and once-only approval in an actual Worker child and stdio transport', async (kind) => {
   const previous = process.env.OCEAN_SUBAGENT_POLICIES;
-  process.env.OCEAN_SUBAGENT_POLICIES = JSON.stringify({ 'scoped-mcp-reader': { mcpServers: ['docs'] } });
-  const mcp = new MCPClientPool({ loadConfig: (_workspace: unknown, options: { userHome: string }) => ({
+  const spec = { command: process.execPath, args: [resolve('../cli/src/mcp/fixtures/echo.mjs')] };
+  const policy = (servers: unknown[]) => JSON.stringify({ 'scoped-mcp-reader': { mcpServers: servers } });
+  process.env.OCEAN_SUBAGENT_POLICIES = policy(kind === 'inline' ? [{ docs: spec }] : ['docs']);
+  const loadConfig = jest.fn((_workspace: unknown, options: { userHome: string }) => ({
    mcpServers: options.userHome === mcpUserHome({ userId }) ? ['docs', 'other'].map(id => ({
-    id, name: id, enabled: true, command: process.execPath, args: [resolve('../cli/src/mcp/fixtures/echo.mjs')],
+    id, name: id, enabled: true, ...spec,
    })) : [],
-  }) } as any, new ConfigService(), {} as any, {} as any);
+  }));
+  const mcp = new MCPClientPool({ loadConfig } as any, new ConfigService(), {} as any, {} as any);
   const call = createMcpResourceTools(mcp).find(tool => tool.name === 'mcp_call_tool')!;
   const execute = jest.fn(call.execute);
   const fixtureTool = { ...call, execute };
@@ -3319,6 +3333,13 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await waitFor(allowed, 'succeeded');
    expect(execute).toHaveBeenCalledTimes(1);
    expect(execute.mock.calls[0][0]).toMatchObject({ server: 'docs', name: 'echo' });
+   if (kind === 'inline') {
+    expect(execute.mock.calls[0][1]).toMatchObject({ inlineMcpServer: { id: 'docs', ...spec }, signal: expect.any(AbortSignal) });
+    expect(loadConfig).not.toHaveBeenCalled(); // no shared tenant fallback, even with the same name
+    const child = await db.agentRun.findUniqueOrThrow({ where: { id: allowed } });
+    expect(child.metadata).toMatchObject({ subagentPolicy: { inlineMcpBindings: { docs: { agent: 'scoped-mcp-reader', digest: expect.stringMatching(/^[a-f0-9]{64}$/) } } } });
+    expect(JSON.stringify(child.metadata)).not.toContain(spec.args[0]);
+   } else expect(loadConfig).toHaveBeenCalled();
    expect(await db.runStep.findFirstOrThrow({ where: { runId: allowed, kind: 'tool_call', status: 'succeeded' } }))
     .toMatchObject({ output: { content: [{ type: 'text', text: 'SCOPED_MCP_RESULT' }] } });
    await waitFor(parents[0], 'succeeded');
@@ -3328,6 +3349,19 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(execute).toHaveBeenCalledTimes(1);
    expect(await db.runApproval.count({ where: { runId: denied } })).toBe(0);
    await waitFor(parents[1], 'failed');
+   if (kind === 'inline') {
+    worker.stop();
+    const changed = await create('docs');
+    worker.start(); await waitFor(changed, 'waiting_for_approval');
+    const stale = await db.runApproval.findFirstOrThrow({ where: { runId: changed, status: 'pending' } });
+    process.env.OCEAN_SUBAGENT_POLICIES = policy([{ docs: { ...spec, args: [...spec.args, '--changes-catalog'] } }]);
+    await request(app.getHttpServer()).post(`/api/runs/${changed}/approvals/${stale.id}/decide`)
+     .auth(auth(), { type: 'bearer' }).send({ decision: 'approved', scope: 'once' }).expect(201);
+    await waitFor(changed, 'failed');
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(loadConfig).not.toHaveBeenCalled();
+    await waitFor(parents[2], 'failed');
+   }
   } finally {
    worker.stop();
    for (const id of parents) {
@@ -3338,7 +3372,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    getSpy.mockRestore(); listSpy.mockRestore(); await mcp.onModuleDestroy();
    if (previous === undefined) delete process.env.OCEAN_SUBAGENT_POLICIES; else process.env.OCEAN_SUBAGENT_POLICIES = previous;
   }
- }, 30000);
+ }, 45000);
 
  it('prevents child agents from bypassing their tool policy through HTTP tool requests', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
