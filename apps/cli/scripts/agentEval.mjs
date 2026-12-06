@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { cases, limits, prepareRequest, usageFromSse, taskProbes, verifyProbeResults } from './agentEvalCases.mjs';
+import { cases, limits, prepareRequest, usageFromSse, taskProbes, verifyProbeResults, describeEvalFailure } from './agentEvalCases.mjs';
 
 const exec = promisify(execFile);
 const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
@@ -64,6 +64,8 @@ for (const task of cases) {
   const home = join(root, 'home'), project = join(root, 'project'), probeDir = join(root, 'probe');
   const stats = { requests: 0, inputTokens: 0, outputTokens: 0, usageComplete: true };
   let passed = false, reason = 'evaluation failed', name;
+  let stage = 'workspace_setup', failure;
+  const provider = { acceptedResponses: 0, rejectedResponses: 0, proxyErrors: 0, lastRejectedStatus: null };
   const server = createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/v1/chat/completions') { res.writeHead(404).end(); return; }
@@ -77,7 +79,11 @@ for (const task of cases) {
       const response = await fetch(upstream, { method: 'POST', redirect: 'error',
         headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
         body: JSON.stringify(body), signal: AbortSignal.timeout(60000) });
-      if (!response.ok || !response.body) { res.writeHead(502).end('Upstream rejected evaluation request'); return; }
+      if (!response.ok || !response.body) {
+        provider.rejectedResponses++;
+        provider.lastRejectedStatus = response.status;
+        res.writeHead(502).end('Upstream rejected evaluation request'); return;
+      }
       const chunks = [];
       let size = 0;
       for await (const chunk of response.body) {
@@ -89,9 +95,11 @@ for (const task of cases) {
       const usage = usageFromSse(data.toString('utf8'));
       if (usage) { stats.inputTokens += usage.input; stats.outputTokens += usage.output; }
       else stats.usageComplete = false;
+      provider.acceptedResponses++;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.end(data);
     } catch {
+      provider.proxyErrors++;
       if (!res.headersSent) res.writeHead(502);
       res.end('Evaluation proxy rejected request');
     }
@@ -99,26 +107,38 @@ for (const task of cases) {
   try {
     for (const dir of [home, project, probeDir]) await mkdir(dir, { mode: 0o755 });
     await writeFile(join(project, 'solution.cjs'), task.source);
+    stage = 'proxy_startup';
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const addr = server.address();
     const env = { ...cleanEnv, HOME: home, USERPROFILE: home, OCEAN_API_KEY: 'eval-local-only',
       OCEAN_GATEWAY_URL: 'http://127.0.0.1:1', DEFAULT_AI_PROVIDER: 'local',
       LOCAL_MODEL: model, LOCAL_API_KEY: 'eval-local-only', LOCAL_BASE_URL: 'http://127.0.0.1:' + addr.port + '/v1' };
+    stage = 'cli_process';
     const run = exec(process.execPath, [entry, '-p', '--output-format', 'json', '--workspace', project,
       '--user', 'agent-eval', '--model', model, '--tools', 'file_read,file_edit,file_write',
       '--setting-sources', '', '--allow-tool', 'file_edit', '--allow-tool', 'file_write',
       '--max-turns', String(limits.requests), task.prompt], { cwd: project, env, timeout: limits.milliseconds, maxBuffer: 2 * 1024 * 1024 });
     run.child.stdin.end();
-    const result = JSON.parse((await run).stdout);
-    if (result.status !== 'succeeded' || stats.requests < 1) throw Error('CLI execution failed');
+    const execution = await run;
+    stage = 'cli_output';
+    const result = JSON.parse(execution.stdout);
+    stage = 'cli_status';
+    if (result?.status !== 'succeeded') throw Error('CLI execution failed');
+    stage = 'model_requests';
+    if (stats.requests < 1) throw Error('No model request');
+    stage = 'provider_usage';
     if (!stats.usageComplete) throw Error('Provider did not report token usage');
+    stage = 'workspace_integrity';
     const files = await readdir(project);
     if (files.length !== 1 || files[0] !== 'solution.cjs') throw Error('Unexpected workspace changes');
     const candidate = join(project, 'solution.cjs');
+    stage = 'candidate_file';
     const stat = await lstat(candidate);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536 || await readFile(candidate, 'utf8') === task.source)
-      throw Error('No valid source change');
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) throw Error('Invalid candidate file');
+    stage = 'candidate_change';
+    if (await readFile(candidate, 'utf8') === task.source) throw Error('No valid source change');
+    stage = 'oracle_snapshot';
     // Snapshot only the validated regular file into a fresh read-only mount;
     // expected outputs never enter the candidate container or workspace.
     const probes = taskProbes(task.id);
@@ -131,21 +151,27 @@ for (const task of cases) {
       "process.stdout.write(JSON.stringify(actual));",
     ].join('\n'), { mode: 0o644 });
     name = 'ocean-eval-' + randomUUID();
+    stage = 'oracle_process';
     const check = await exec('docker', ['run', '--rm', '--name', name, '--network', 'none', '--read-only',
       '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '128m', '--cpus', '1',
       '--user', '65534:65534', '--mount', 'type=bind,source=' + probeDir + ',target=/probe,readonly', imageInfo.Id,
       'node', '/probe/invoke.cjs'], { env: cleanEnv, timeout: 15000, maxBuffer: 65536 });
-    verifyProbeResults(probes, JSON.parse(check.stdout));
+    stage = 'oracle_output';
+    const actual = JSON.parse(check.stdout);
+    stage = 'oracle_verification';
+    verifyProbeResults(probes, actual);
+    stage = 'complete';
     passed = true; reason = 'independent oracle passed';
-  } catch {
-    // Never persist provider errors, prompts, model text, or credentials.
-    reason = 'execution, usage, workspace integrity or oracle check failed';
+  } catch (error) {
+    // Only fixed codes and bounded numeric process metadata; never persist raw exceptions.
+    failure = describeEvalFailure(stage, error);
+    reason = failure.code;
   } finally {
     if (name) await exec('docker', ['rm', '-f', name], { env: cleanEnv, timeout: 10000 }).catch(() => {});
     if (server.listening) { server.closeAllConnections(); await new Promise(done => server.close(done)); }
     await rm(root, { recursive: true, force: true });
-    results.push({ id: task.id, passed, reason, elapsedMs: Math.round(performance.now() - started), ...stats });
-    console.log(task.id + ': ' + (passed ? 'PASS' : 'FAIL'));
+    results.push({ id: task.id, passed, reason, stage, ...(failure ? { failure } : {}), provider, elapsedMs: Math.round(performance.now() - started), ...stats });
+    console.log(task.id + ': ' + (passed ? 'PASS' : 'FAIL [' + failure.code + ']'));
   }
 }
 const report = { revision, model, image: imageInfo.Id, limits, passed: results.filter(x => x.passed).length, total: results.length, results };
