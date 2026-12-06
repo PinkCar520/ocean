@@ -143,6 +143,8 @@ it('routes paginated resource templates through an authenticated Gateway tool an
   const tools = createMcpResourceTools(pool);
   const list = tools.find(tool => tool.name === 'mcp_list_resource_templates')!;
   const read = tools.find(tool => tool.name === 'mcp_read_resource')!;
+  const prompts = tools.find(tool => tool.name === 'mcp_list_prompts')!;
+  const getPrompt = tools.find(tool => tool.name === 'mcp_get_prompt')!;
   const ctx = { ...owner, runId: 'fixture-run' };
   try {
     expect(list.permissionServer?.({ server: 'docs' })).toBe('docs');
@@ -157,6 +159,10 @@ it('routes paginated resource templates through an authenticated Gateway tool an
       contents: [{ uri: 'fixture://docs/42', text: 'Fixture document' }],
     });
     await expect(list.execute({ server: 'docs' }, { ...ctx, userId: 'another-user' })).rejects.toThrow('does not expose resources');
+    await expect(prompts.execute({ server: 'docs' }, ctx)).resolves.toMatchObject({ nextCursor: 'next', prompts: [{ name: 'review' }] });
+    await expect(prompts.execute({ server: 'docs', cursor: 'next' }, ctx)).resolves.toMatchObject({ prompts: [{ name: 'archive' }] });
+    await expect(getPrompt.execute({ server: 'docs', name: 'review', arguments: { target: 'file' } }, ctx)).resolves.toMatchObject({ messages: [{ role: 'user', content: { type: 'text', text: 'Review file' } }] });
+    await expect(getPrompt.execute({ server: 'docs', name: 'review' }, { ...ctx, userId: 'another-user' })).rejects.toThrow('does not expose prompts');
   } finally {
     await pool.onModuleDestroy();
   }

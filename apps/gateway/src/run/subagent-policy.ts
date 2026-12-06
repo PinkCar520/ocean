@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { wildcardToRegex, skillScopesAllowTool, type RuntimeSnapshot } from '@ocean/core';
 export interface SubagentPolicy {
   toolScopes: string[][];
+  /** Explicit, operator-selected names in the authenticated tenant pool. */
+  mcpServers?: string[];
   /** Exact inherited Skill restrictions; never interpret these as wildcards or grants. */
   skillToolScopes?: string[][];
   skillApprovalTools?: string[];
@@ -10,11 +12,17 @@ export interface SubagentPolicy {
   modelId?: string;
 }
 const readonlyTools = ['echo', 'local_file_read', 'local_notebook_read', 'grep', 'glob', 'ls', 'cat'];
+const mcpOperations = ['mcp_list_tools', 'mcp_call_tool', 'mcp_list_resources', 'mcp_list_resource_templates', 'mcp_read_resource', 'mcp_list_prompts', 'mcp_get_prompt'];
+const isMcpOperation = (name: string) => mcpOperations.includes(name) || name.startsWith('mcp__');
+function validMcpServers(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= 32 && value.every(name => typeof name === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(name)) && new Set(value).size === value.length;
+}
 export function policyForRun(parentRunId: string | null | undefined, metadata: unknown): SubagentPolicy | undefined {
   if (!parentRunId) return undefined;
   const value = (metadata as any)?.subagentPolicy ?? { toolScopes: [readonlyTools], maxTurns: 8 };
   if (!Array.isArray(value.toolScopes) || value.toolScopes.length < 1 || value.toolScopes.length > 4
     || value.toolScopes.some((scope: unknown) => !Array.isArray(scope) || scope.length > 128 || scope.some(pattern => typeof pattern !== 'string' || pattern.length < 1 || pattern.length > 512))
+    || (value.mcpServers !== undefined && !validMcpServers(value.mcpServers))
     || (value.skillToolScopes !== undefined && (!Array.isArray(value.skillToolScopes) || value.skillToolScopes.length > 32 || value.skillToolScopes.some((scope: unknown) => !validSkillNames(scope))))
     || (value.skillApprovalTools !== undefined && !validSkillNames(value.skillApprovalTools, 1024))
     || !Number.isSafeInteger(value.maxTurns) || value.maxTurns < 1 || value.maxTurns > 20
@@ -26,9 +34,25 @@ function validSkillNames(value: unknown, limit = 128): value is string[] {
   return Array.isArray(value) && value.length <= limit && value.every(name => typeof name === 'string' && name.length > 0 && name.length <= 512);
 }
 export function permitsSubagentTool(policy: SubagentPolicy | undefined, tool: string): boolean {
-  return !policy || (policy.toolScopes.every(scope => scope.some(pattern => wildcardToRegex(pattern).test(tool))) &&
+  return !policy || ((!isMcpOperation(tool) || (policy.mcpServers?.length ?? 0) > 0) &&
+    policy.toolScopes.every(scope => scope.some(pattern => wildcardToRegex(pattern).test(tool))) &&
     skillScopesAllowTool(tool, policy.skillToolScopes ?? []));
 }
+/** Check the resolved server as well as the generic and concrete tool names. */
+export function permitsSubagentMcpServer(policy: SubagentPolicy | undefined, tool: string, server: string | undefined): boolean {
+  if (!policy || !isMcpOperation(tool)) return true;
+  return typeof server === 'string' && (policy.mcpServers ?? []).includes(server);
+}
+
+/** Project the exact server choices into the model-facing input schema. The
+ * execution fence still independently validates the resolved server. */
+export function subagentToolInputSchema(policy: SubagentPolicy | undefined, tool: string, schema: z.ZodTypeAny): z.ZodTypeAny {
+  if (!policy || !mcpOperations.includes(tool)) return schema;
+  const servers = policy.mcpServers ?? [];
+  if (!servers.length || !(schema instanceof z.ZodObject)) throw new Error('Invalid scoped MCP tool schema');
+  return schema.extend({ server: z.enum(servers as [string, ...string[]]) });
+}
+
 /** Server operator configuration, not an agent/model-supplied list. */
 export function configuredSubagentSkills(agent: string): string[] {
   const config = JSON.parse(process.env.OCEAN_SUBAGENT_POLICIES ?? '{}');
@@ -55,7 +79,13 @@ export function childPolicy(agent: string, parentRunId: string | null, parentMet
     .map(([, scope]) => [...scope!])];
   const approvals = [...new Set([...(parent?.skillApprovalTools ?? []), ...(staticApprovals as string[] | undefined ?? []),
     ...Object.values(runtime?.skillApprovalTools ?? {}).flat()])];
-  const value: SubagentPolicy = { toolScopes: [selected.allowedTools ?? readonlyTools, ...(parent?.toolScopes ?? [])],
+  if (selected.mcpServers !== undefined && !validMcpServers(selected.mcpServers))
+    throw new Error('Invalid configured subagent MCP server references');
+  const mcpServers: string[] = (selected.mcpServers ?? []).filter((name: string) =>
+    !parent || (parent.mcpServers ?? []).includes(name));
+  const defaultTools = [...readonlyTools, ...(mcpServers.length ? mcpOperations : []),
+    ...mcpServers.map(name => 'mcp__' + name + ':*')];
+  const value: SubagentPolicy = { toolScopes: [selected.allowedTools ?? defaultTools, ...(parent?.toolScopes ?? [])], mcpServers,
     ...(restrictions.length ? { skillToolScopes: restrictions } : {}),
     ...(approvals.length ? { skillApprovalTools: approvals } : {}),
     maxTurns: Math.min(selected.maxTurns ?? 8, parent?.maxTurns ?? 20),

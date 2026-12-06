@@ -1,4 +1,4 @@
-import { childPolicy, permitsSubagentTool, policyForRun } from './subagent-policy';
+import { childPolicy, permitsSubagentTool, policyForRun, permitsSubagentMcpServer, subagentToolInputSchema } from './subagent-policy';
 import { replayRuntime } from '@ocean/core';
 const previous = process.env.OCEAN_SUBAGENT_POLICIES;
 afterEach(() => { if (previous === undefined) delete process.env.OCEAN_SUBAGENT_POLICIES; else process.env.OCEAN_SUBAGENT_POLICIES = previous; });
@@ -34,4 +34,28 @@ it('inherits restrictive Skill scope and mandatory approval through nested child
  expect(() => policyForRun('child', { subagentPolicy: { ...child, skillToolScopes: ['*'] } })).toThrow('Invalid persisted subagent policy');
  const empty = childPolicy('broad', null, {}, { ...runtime, skillToolConstraints: { dynamic: [] } });
  expect(permitsSubagentTool(empty, 'echo')).toBe(false);
+});
+
+import { z } from 'zod';
+it('composes named MCP servers without expanding parent, Skill or explicit tool scope', () => {
+ process.env.OCEAN_SUBAGENT_POLICIES = JSON.stringify({ reader: { mcpServers: ['docs'] }, broad: { mcpServers: ['docs', 'other'], allowedTools: ['*'] }, default: { allowedTools: ['*'] }, invalid: { mcpServers: [{ docs: { command: 'node' } }] } });
+ const parent = childPolicy('reader', null, {});
+ expect(parent.mcpServers).toEqual(['docs']);
+ expect(permitsSubagentTool(parent, 'mcp_call_tool')).toBe(true);
+ expect(permitsSubagentTool(parent, 'mcp__docs:search')).toBe(true);
+ expect(permitsSubagentTool(parent, 'mcp__other:search')).toBe(false);
+ const child = childPolicy('broad', 'parent', { subagentPolicy: parent });
+ expect(child.mcpServers).toEqual(['docs']);
+ for (const name of ['mcp_call_tool','mcp_read_resource','mcp_list_prompts','mcp_get_prompt']) {
+  expect(permitsSubagentMcpServer(child, name, 'docs')).toBe(true);
+  expect(permitsSubagentMcpServer(child, name, 'other')).toBe(false);
+  expect(permitsSubagentMcpServer(child, name, undefined)).toBe(false);
+ }
+ const schema = subagentToolInputSchema(child, 'mcp_get_prompt', z.object({ server: z.string(), name: z.string() }));
+ expect(schema.safeParse({ server: 'docs', name: 'review' }).success).toBe(true);
+ expect(schema.safeParse({ server: 'other', name: 'review' }).success).toBe(false);
+ expect(permitsSubagentTool(childPolicy('default', null, {}), 'mcp_call_tool')).toBe(false);
+ expect(permitsSubagentTool({ ...child, skillToolScopes: [[]] }, 'mcp_call_tool')).toBe(false);
+ expect(() => childPolicy('invalid', null, {})).toThrow('MCP server references');
+ expect(() => policyForRun('child', { subagentPolicy: { ...child, mcpServers: ['../other'] } })).toThrow('Invalid persisted');
 });

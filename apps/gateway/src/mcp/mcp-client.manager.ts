@@ -407,6 +407,18 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
     throw new Error('MCP tool not found on this server.');
   }
 
+  async listServerPrompts(serverId: string, cursor?: string) {
+    const client = this.clients.get(serverId)?.client;
+    if (!client?.getServerCapabilities()?.prompts) throw new Error('MCP server does not expose prompts.');
+    return client.listPrompts(cursor === undefined ? {} : { cursor }, { timeout: 10_000 });
+  }
+
+  async getServerPrompt(serverId: string, name: string, args: Record<string, string>) {
+    const client = this.clients.get(serverId)?.client;
+    if (!client?.getServerCapabilities()?.prompts) throw new Error('MCP server does not expose prompts.');
+    return client.getPrompt({ name, arguments: args }, { timeout: 10_000 });
+  }
+
   async listServerResources(serverId: string, cursor?: string) {
     const client = this.resourceClient(serverId);
     return client.listResources(cursor ? { cursor } : {}, { timeout: 10_000 });

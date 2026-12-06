@@ -4,7 +4,7 @@ import { skillScopesAllowTool, recordSkillBindings } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
-import { policyForRun, permitsSubagentTool, type SubagentPolicy } from '../run/subagent-policy';
+import { policyForRun, permitsSubagentTool, subagentToolInputSchema, type SubagentPolicy } from '../run/subagent-policy';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { acknowledgeTerminalModelDelivery, claimRun, verifyRun, LostRunOwnership } from './run-ownership';
 import { GatewayHooks } from './gateway-hooks';
@@ -997,7 +997,7 @@ export class RunRunner {
       .map((tool) => ({
         name: tool.name,
         description: tool.description,
-        inputSchema: tool.inputSchema,
+        inputSchema: subagentToolInputSchema(policy, tool.name, tool.inputSchema!),
       }));
 
     if (allowInquiry && !policy && (toolNames === undefined || toolNames.includes(RUN_INQUIRY_TOOL))) tools.push({

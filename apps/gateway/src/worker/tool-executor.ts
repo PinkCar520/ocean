@@ -5,7 +5,7 @@ import { runUntilCancellation } from './run-cancellation';
 import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
 import { SubagentRunsService, type SubagentCreationEvidence } from '../run/subagent-runs.service';
-import { DELEGATE_TASK_TOOL, delegateTaskSchema, policyForRun, permitsSubagentTool } from '../run/subagent-policy';
+import { DELEGATE_TASK_TOOL, delegateTaskSchema, policyForRun, permitsSubagentTool, permitsSubagentMcpServer } from '../run/subagent-policy';
 import { recordSkillActivation, recordSubagentLifecycle, recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { Inject, Injectable, Optional } from '@nestjs/common';
@@ -206,7 +206,11 @@ export class ToolExecutor {
       // 本执行器从检查点（已 approved 的审批记录）续跑执行。
       const server = tool.permissionServer?.(toolCall.input);
       const permissionName = tool.permissionName?.(toolCall.input) ?? toolCall.name;
-      if (!permitsSubagentTool(policyForRun(runCheck.parentRunId, runCheck.metadata), permissionName)) {
+      const childMcpPolicy = policyForRun(runCheck.parentRunId, runCheck.metadata);
+      if (!permitsSubagentMcpServer(childMcpPolicy, toolCall.name, server))
+        throw new TerminalToolError('Subagent MCP server scope denied the requested server.');
+      const childMcpCall = !!childMcpPolicy && server !== undefined && toolCall.name.startsWith('mcp_');
+      if (!permitsSubagentTool(childMcpPolicy, permissionName)) {
         throw new TerminalToolError('Subagent permission scope denied the requested tool.');
       }
       const decision = server === undefined
@@ -277,15 +281,15 @@ export class ToolExecutor {
       let commandAllowed = false;
       try {
         const command = skillCommandAllows([toolCall.name], commandScopes(), decision,
-          Boolean(tool.requiresApproval || skillRequiresApproval || activationRequiresApproval || priorSDKApproval), toolCall.input, undefined, server);
+          Boolean(tool.requiresApproval || childMcpCall || skillRequiresApproval || activationRequiresApproval || priorSDKApproval), toolCall.input, undefined, server);
         commandAllowed = toolCall.name !== REGISTRY_SKILL_TOOL && command;
       } catch (error) { throw new TerminalToolError((error as Error).message); }
-      const requiresApproval = tool.requiresApproval || skillRequiresApproval || activationRequiresApproval ||
+      const requiresApproval = tool.requiresApproval || childMcpCall || skillRequiresApproval || activationRequiresApproval ||
         (decision.action === 'ask' && !commandAllowed) || Boolean(priorSDKApproval);
       // Bind approval artifacts to the frozen, server-validated Skill selection.
       // Keep the live host policy version separate for hook and replacement checks.
       const inherited = policyForRun(runCheck.parentRunId, runCheck.metadata);
-      const hasSkillSelection = inherited?.skillApprovalTools !== undefined || inherited?.skillToolScopes !== undefined || metadata?.selectedSkillBindings !== undefined ||
+      const hasSkillSelection = childMcpCall || inherited?.skillApprovalTools !== undefined || inherited?.skillToolScopes !== undefined || metadata?.selectedSkillBindings !== undefined ||
         metadata?.selectedSkillGuidance !== undefined || metadata?.selectedSkillApprovalTools !== undefined ||
         dynamicSkills.length > 0 || toolCall.name === REGISTRY_SKILL_TOOL;
       // Registry binding has already been validated against frozen guidance.
@@ -300,6 +304,7 @@ export class ToolExecutor {
           metadata?.toolNames ?? null, (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillCommandPolicyVersion ?? null,
           (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillActivationPolicyVersion ?? null,
           (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillActivationApprovalId ?? null,
+          ...(childMcpCall ? [['agent-mcp-v1', inherited?.mcpServers ?? [], inherited?.toolScopes ?? []]] : []),
           ...(inherited?.skillToolScopes || inherited?.skillApprovalTools ? [[inherited.skillToolScopes ?? null, inherited.skillApprovalTools ?? null]] : []),
           ...(dynamicSkills.length || dynamicReceipt ? [dynamicSkills.map(skill => [skill.id, skill.revision, skill.policyVersion, skill.allowedTools ?? null, skill.requiresApproval ?? null]),
             dynamicReceipt ? [dynamicReceipt.id, dynamicReceipt.skillRevision] : null] : []),
@@ -370,8 +375,8 @@ export class ToolExecutor {
         }
       }
 
-      if (!permissionDenial && updatedInput !== undefined && !isDeepStrictEqual(updatedInput, toolCall.input) && toolCall.name === REGISTRY_SKILL_TOOL)
-        permissionDenial = 'Skill activation approval cannot replace the bound input.';
+      if (!permissionDenial && updatedInput !== undefined && !isDeepStrictEqual(updatedInput, toolCall.input) && (toolCall.name === REGISTRY_SKILL_TOOL || childMcpCall))
+        permissionDenial = 'Skill activation or child MCP approval cannot replace the bound input.';
       if (!permissionDenial && updatedInput !== undefined && !isDeepStrictEqual(updatedInput, toolCall.input)) {
         const parsed = await tool.inputSchema?.safeParseAsync(updatedInput);
         if (!parsed?.success || !parsed.data || typeof parsed.data !== 'object' || Array.isArray(parsed.data)) {
@@ -382,6 +387,7 @@ export class ToolExecutor {
           const replacementServer = tool.permissionServer?.(replacement);
           const replacementDecision = this.permissions.evaluateToolDecision(name, undefined, replacement, replacementServer);
           if (!permitsSubagentTool(policyForRun(runCheck.parentRunId, runCheck.metadata), name)
+            || !permitsSubagentMcpServer(childMcpPolicy, toolCall.name, replacementServer)
             || replacementDecision.action === 'deny' || replacementDecision.policyVersion !== decision.policyVersion) {
             permissionDenial = 'Permission policy denied the replacement tool input.';
           } else {

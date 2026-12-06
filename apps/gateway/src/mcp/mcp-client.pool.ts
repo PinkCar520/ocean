@@ -108,6 +108,14 @@ export class MCPClientPool implements OnModuleDestroy {
     return (await this.managerFor(scope)).callServerTool(server, name, args);
   }
 
+  async listServerPrompts(scope: MCPToolScope, server: string, cursor?: string) {
+    return (await this.managerFor(scope)).listServerPrompts(server, cursor);
+  }
+
+  async getServerPrompt(scope: MCPToolScope, server: string, name: string, args: Record<string, string>) {
+    return (await this.managerFor(scope)).getServerPrompt(server, name, args);
+  }
+
   async listServerResources(scope: MCPToolScope, server: string, cursor?: string) {
     return (await this.managerFor(scope)).listServerResources(server, cursor);
   }
