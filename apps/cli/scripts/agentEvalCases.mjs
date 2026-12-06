@@ -48,6 +48,7 @@ const failureCodes = Object.freeze({
   oracle_process: 'ORACLE_PROCESS_FAILED',
   oracle_output: 'ORACLE_OUTPUT_INVALID',
   oracle_verification: 'ORACLE_ASSERTION_FAILED',
+  oracle_cleanup: 'ORACLE_CLEANUP_FAILED',
 });
 export function describeEvalFailure(stage, error) {
   const known = typeof stage === 'string' && Object.hasOwn(failureCodes, stage);

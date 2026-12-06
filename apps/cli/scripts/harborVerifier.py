@@ -14,17 +14,35 @@ SCRIPT = Path(__file__).with_name("agentEvalHarborOracle.mjs")
 SOURCE = "/app/solution.cjs"
 
 
-def snapshot(source: Path) -> bytes:
-    # Refuse symlinks, nonregular files, hardlinks and oversized inputs.
-    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 65536:
-            raise RuntimeError("Invalid candidate artifact")
-        data = stream.read(65537)
-        if not data or len(data) > 65536:
-            raise RuntimeError("Invalid candidate size")
-        return data
+def snapshot(root: Path, source: Path) -> bytes:
+    relative = source.relative_to(root)
+    if not relative.parts or any(p in (".", "..") for p in relative.parts):
+        raise RuntimeError("Invalid artifact path")
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in relative.parts[:-1]:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        fd = os.open(relative.parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= 65536:
+                raise RuntimeError("Invalid candidate artifact")
+            data = stream.read(65537)
+            after = os.fstat(stream.fileno())
+            if len(data) != info.st_size or (info.st_size, info.st_mtime_ns, info.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                raise RuntimeError("Candidate changed during snapshot")
+            return data
+    finally:
+        os.close(directory)
+
+
+def write_evidence(trial_dir: Path, evidence: dict) -> None:
+    # Store outside the Agent/Verifier bind-mounted log directories.
+    fd = os.open(trial_dir / "ocean-oracle.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        json.dump(evidence, stream)
 
 
 class OceanSeparateVerifier(BaseVerifier):
@@ -38,10 +56,7 @@ class OceanSeparateVerifier(BaseVerifier):
         if self.task.short_name not in ("bug-fix", "feature"):
             raise RuntimeError("Unexpected task")
         source = self.trial_paths.host_artifact_path("main", SOURCE)
-        root = self.trial_paths.artifacts_dir.resolve()
-        if not source.parent.resolve().is_relative_to(root):
-            raise RuntimeError("Invalid artifact location")
-        data = snapshot(source)
+        data = snapshot(self.trial_paths.artifacts_dir, source)
         with tempfile.TemporaryDirectory(prefix="ocean-harbor-oracle-") as temp:
             candidate = Path(temp) / "solution.cjs"
             candidate.write_bytes(data)
@@ -65,5 +80,5 @@ class OceanSeparateVerifier(BaseVerifier):
             ):
                 raise RuntimeError("Oracle infrastructure failure")
         evidence = {**result, "candidateSha256": hashlib.sha256(data).hexdigest()}
-        (self.trial_paths.verifier_dir / "ocean-oracle.json").write_text(json.dumps(evidence))
+        write_evidence(self.trial_paths.trial_dir, evidence)
         return VerifierResult(rewards={"reward": result["reward"]})

@@ -1,5 +1,6 @@
 """Harbor 0.28.0 adapter for the two existing Ocean offline fixtures only."""
 import json
+import ipaddress
 import re
 import shlex
 from importlib.metadata import version
@@ -17,11 +18,15 @@ CLEAN = "env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8"
 class OceanInstalledAgent(BaseInstalledAgent):
     """Prebuilt Ocean CLI; never invokes a remote model or assigns a reward."""
 
-    def __init__(self, *args, negative=False, model_name=None, **kwargs):
+    def __init__(self, *args, negative=False, model_name=None, probe_host=None, probe_port=None, **kwargs):
         if version("harbor") != HARBOR_VERSION:
             raise RuntimeError("Unsupported Harbor version")
         if type(negative) is not bool or model_name not in (None, "ocean-eval-offline-fixture"):
             raise ValueError("Ocean offline fixtures only")
+        if probe_host is None or not isinstance(ipaddress.ip_address(probe_host), ipaddress.IPv4Address) or type(probe_port) is not int or not 1 <= probe_port <= 65535:
+            raise ValueError("Controlled IPv4 egress probe required")
+        self.probe_host = probe_host
+        self.probe_port = probe_port
         self.negative = negative
         kwargs.pop("skip_model_parsing", None)
         super().__init__(*args, model_name=model_name, skip_model_parsing=True, **kwargs)
@@ -50,6 +55,14 @@ class OceanInstalledAgent(BaseInstalledAgent):
         )
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
+        security = await self.exec_as_agent(
+            environment,
+            command=f"node /opt/ocean/apps/cli/scripts/agentEvalHarborSecurity.mjs {shlex.quote(self.probe_host)} {self.probe_port}",
+            cwd=WORKSPACE, timeout_sec=15,
+        )
+        checks = json.loads(security.stdout)
+        if checks != {"nonRoot": True, "runtimeReadOnly": True, "oracleAbsent": True, "dockerSocketAbsent": True, "credentialsAbsent": True, "loopbackReachable": True, "egressDenied": True} or not all(value is True for value in checks.values()):
+            raise RuntimeError("Isolation probe failed")
         mode = "--offline-negative" if self.negative else "--offline"
         result = await self.exec_as_agent(
             environment,
@@ -77,4 +90,4 @@ class OceanInstalledAgent(BaseInstalledAgent):
         ):
             raise RuntimeError("Invalid Ocean execution evidence")
         # Keep synthetic usage outside Harbor's actual token/cost accounting.
-        context.metadata = {**(context.metadata or {}), "ocean_offline_execution": report}
+        context.metadata = {**(context.metadata or {}), "ocean_offline_execution": report, "ocean_security": checks}

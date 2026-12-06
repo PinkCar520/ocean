@@ -76,7 +76,7 @@ jobs:
           python3 -m venv "$work/venv"
           "$work/venv/bin/python" -m pip install 'harbor==0.28.0'
           export PYTHONPATH="$PWD/apps/cli/scripts"
-          "$work/venv/bin/python" -m unittest discover -s apps/cli/scripts -p harborAdapterTest.py
+          "$work/venv/bin/python" -m unittest discover -s apps/cli/scripts -p 'harbor*Test.py'
           node apps/cli/scripts/harborPrepare.mjs "$work/poc"
           "$work/venv/bin/python" apps/cli/scripts/harborOfflineSuite.py "$work/poc"
           cp "$work/poc/harbor-offline-report.json" "$RUNNER_TEMP/harbor-offline-report.json"

@@ -13,7 +13,7 @@ const stage = join(root, 'runtime');
 mkdirSync(stage);
 const exec = (cmd,args) => execFileSync(cmd,args,{stdio:'inherit'});
 exec('node',[join(scriptDir,'packageCli.mjs'),join(stage,'cli.tar.gz')]);
-for (const file of ['agentEvalTask.mjs','agentEvalExecution.mjs','agentEvalOffline.mjs','agentEvalHarbor.mjs']) {
+for (const file of ['agentEvalTask.mjs','agentEvalExecution.mjs','agentEvalOffline.mjs','agentEvalHarbor.mjs','agentEvalHarborSecurity.mjs']) {
   copyFileSync(join(scriptDir,file),join(stage,file));
 }
 const base = 'node:24-bookworm-slim';
@@ -26,7 +26,7 @@ writeFileSync(join(stage,'Dockerfile'), [
   'FROM '+base,
   'RUN mkdir -p /opt/ocean/apps/cli/scripts /app && chown node:node /app',
   'ADD cli.tar.gz /opt/ocean/apps/cli/',
-  'COPY agentEvalTask.mjs agentEvalExecution.mjs agentEvalOffline.mjs agentEvalHarbor.mjs /opt/ocean/apps/cli/scripts/',
+  'COPY agentEvalTask.mjs agentEvalExecution.mjs agentEvalOffline.mjs agentEvalHarbor.mjs agentEvalHarborSecurity.mjs /opt/ocean/apps/cli/scripts/',
   'RUN chmod -R a-w /opt/ocean',
   'WORKDIR /app',
 ].join('\n')+'\n');
