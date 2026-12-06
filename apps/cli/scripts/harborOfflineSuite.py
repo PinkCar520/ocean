@@ -13,19 +13,7 @@ from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
 from harborRealEvidence import RealJournal, atomic_report, supervise_real
-
-
-async def docker(*args):
-    proc = await asyncio.create_subprocess_exec("docker", *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(), 30)
-    finally:
-        if proc.returncode is None:
-            proc.kill()
-            await proc.wait()
-    if proc.returncode != 0:
-        raise RuntimeError("Docker preflight/cleanup failed")
-    return out.decode().strip()
+from harborDocker import docker, docker_run, container_name, owned_running
 
 
 async def resources():
@@ -38,8 +26,10 @@ async def main(root: Path, real_config=None, journal=None):
     data = json.loads((root / "input.json").read_text())
     reports = []
     cancellation = None
+    verifier_cancellation = None
+    oracle_attribution = None
     # Verify packaged dependencies/startup independently of Harbor orchestration.
-    await docker("run", "--rm", "--network", "none", "--user", "node", data["image"], "node", "/opt/ocean/apps/cli/dist/index.js", "--version")
+    await docker_run("--network", "none", "--user", "node", data["image"], "node", "/opt/ocean/apps/cli/dist/index.js", "--version")
     print("Packaged CLI startup: PASS", flush=True)
     bridge = json.loads(await docker("network", "inspect", "bridge"))[0]
     host = next(c["Gateway"] for c in bridge["IPAM"]["Config"] if c.get("Gateway") and ":" not in c["Gateway"])
@@ -56,12 +46,14 @@ async def main(root: Path, real_config=None, journal=None):
     # Test reachability from a normal container, then deny it in the Agent.
     control = "const s=require('node:net').connect(+process.argv[2],process.argv[1]);s.on('connect',()=>{s.destroy();process.exit(0)});s.on('error',()=>process.exit(1));s.setTimeout(3000,()=>process.exit(1))"
     try:
-        await docker("run", "--rm", "--network", "bridge", data["imageId"], "node", "-e", control, host, str(port))
+        await docker_run("--network", "bridge", data["imageId"], "node", "-e", control, host, str(port))
         if await resources() != baseline:
             raise RuntimeError("Positive control cleanup failed")
         await run_trials(root, data, reports, host, port, baseline, real_config, journal)
         if real_config is None:
             cancellation = await cancellation_probe(root, data, host, port, baseline)
+            verifier_cancellation = await cancellation_probe(root, data, host, port, baseline, verifier_phase=True)
+            oracle_attribution = await oracle_attribution_probe(root, data, baseline)
     finally:
         server.close()
         await server.wait_closed()
@@ -73,6 +65,8 @@ async def main(root: Path, real_config=None, journal=None):
         journal.finish(report)
         return 0 if len(reports) == 2 and report["passed"] == 2 else 1
     report["cancellation"] = cancellation
+    report["verifierCancellation"] = verifier_cancellation
+    report["oracleAttribution"] = oracle_attribution
     (root / "harbor-offline-report.json").write_text(json.dumps(report, indent=2))
     return 0
 
@@ -112,10 +106,12 @@ async def model_socket(task, negative, real_config=None, *, hold_first=False):
                     await proc.wait()
 
 
-async def create_trial(root, data, task, name, socket, host, port, negative=False, real_config=None):
+async def create_trial(root, data, task, name, socket, host, port, negative=False, real_config=None, *, oracle_name=None, hold_oracle=False):
     from harbor.models.trial.config import TrialConfig
     from harbor.trial.trial import Trial
     real = real_config is not None
+    if hold_oracle and (negative or real or oracle_name is None):
+        raise ValueError("Oracle hold is offline-positive only")
     task_path = root / "relay-tasks" / name / task
     shutil.copytree(root / "tasks" / task, task_path)
     # JSON is valid YAML. Preserve native network isolation and mount
@@ -131,29 +127,30 @@ async def create_trial(root, data, task, name, socket, host, port, negative=Fals
         "trial_name": name, "trials_dir": root / "trials",
         "agent": {"import_path": "harborAdapter:OceanInstalledAgent", "kwargs": {"negative": negative, "probe_host": host, "probe_port": port, **({"real_model": real_config["OCEAN_EVAL_MODEL"]} if real else {})}},
         "environment": {"type": "docker", "delete": True},
-        "verifier": {"import_path": "harborVerifier:OceanSeparateVerifier", "kwargs": {"oracle_image": data["imageId"]}},
+        "verifier": {"import_path": "harborVerifier:OceanSeparateVerifier", "kwargs": {"oracle_image": data["imageId"], "oracle_name": oracle_name, "hold_oracle": hold_oracle}},
     })
     trial = await Trial.create(config)
     return trial
 
 
-async def cancellation_probe(root, data, host, port, baseline):
+async def cancellation_probe(root, data, host, port, baseline, *, verifier_phase=False):
     # Use exactly the same adapter, task, network namespace, CLI and host model
     # as a normal trial. The first valid fixture request is held, not graded.
     task = "bug-fix"
     name = "ocean-" + uuid.uuid4().hex[:10] + "-cancel"
-    async with model_socket(task, False, hold_first=True) as (socket, accounting):
-        trial = await create_trial(root, data, task, name, socket, host, port)
+    oracle_name = container_name() if verifier_phase else None
+    async with model_socket(task, False, hold_first=not verifier_phase) as (socket, accounting):
+        trial = await create_trial(root, data, task, name, socket, host, port, oracle_name=oracle_name, hold_oracle=verifier_phase)
         running = asyncio.create_task(trial.run())
         marker = socket.parent / "first-request"
         try:
             async def wait_for_request():
-                while not marker.is_file():
+                while not (await owned_running(oracle_name) if verifier_phase else marker.is_file()):
                     if running.done():
                         raise RuntimeError("Trial ended before cancellation point")
                     await asyncio.sleep(0.1)
             await asyncio.wait_for(wait_for_request(), 120)
-            if marker.read_text() != "1" or running.done():
+            if (not verifier_phase and marker.read_text() != "1") or running.done():
                 raise RuntimeError("No active first model request")
             live_containers, _ = await resources()
             if not live_containers - baseline[0]:
@@ -185,20 +182,42 @@ async def cancellation_probe(root, data, host, port, baseline):
     if socket.exists() or socket.parent.exists() or await resources() != baseline:
         raise RuntimeError("Cancelled trial leaked resources")
     if (
-        accounting.get("requests") != 1
-        or accounting.get("inputTokens") != 0
-        or accounting.get("outputTokens") != 0
-        or accounting.get("provider") != {"acceptedResponses": 0, "rejectedResponses": 0, "proxyErrors": 0, "lastRejectedStatus": None}
+        accounting.get("requests") != (3 if verifier_phase else 1)
+        or accounting.get("inputTokens") != (36 if verifier_phase else 0)
+        or accounting.get("outputTokens") != (9 if verifier_phase else 0)
+        or accounting.get("provider") != {"acceptedResponses": 3 if verifier_phase else 0, "rejectedResponses": 0, "proxyErrors": 0, "lastRejectedStatus": None}
         or accounting.get("diagnostics")
     ):
         raise RuntimeError("Cancelled request accounting mismatch")
-    print("Harbor cancellation: active CLI request cancelled; no reward; socket, process, container and network cleanup verified", flush=True)
-    return {"task": task, "usageKind": "synthetic", "activeRequestObserved": True,
+    if verifier_phase:
+        print("Harbor verifier cancellation: active Oracle container cancelled; no reward; owned resources cleaned", flush=True)
+    else:
+        print("Harbor cancellation: active CLI request cancelled; no reward; socket, process, container and network cleanup verified", flush=True)
+    return {"task": task, "usageKind": "synthetic", **({"activeOracleObserved": True} if verifier_phase else {"activeRequestObserved": True}),
             "exceptionType": "CancelledError", "rewardValid": False, "oracleAbsent": True,
             "containerNetworkCleanup": True, "hostSocketCleanup": True, "hostAccounting": accounting}
 
 
+
+async def oracle_attribution_probe(root, data, baseline):
+    from harborVerifier import run_oracle
+    unchanged = (root / "tasks" / "bug-fix" / "environment" / "solution.cjs").read_bytes()
+    original = await run_oracle("bug-fix", unchanged, data["imageId"])
+    thrown = await run_oracle("bug-fix", b"module.exports = () => { throw Error('candidate failure'); }", data["imageId"])
+    try:
+        await run_oracle("bug-fix", b"module.exports = () => 0;", "sha256:" + "0" * 64)
+    except RuntimeError:
+        infra = "ORACLE_INFRASTRUCTURE_FAILED"
+    else:
+        raise RuntimeError("Missing image was incorrectly graded")
+    if original != {"reward": 0, "code": "ORACLE_CANDIDATE_UNCHANGED"} or thrown != {"reward": 0, "code": "ORACLE_CANDIDATE_RUNTIME_FAILED"} or await resources() != baseline:
+        raise RuntimeError("Oracle attribution regression")
+    print("Harbor Oracle attribution: unchanged and runtime failure graded zero; missing image infrastructure failure; cleanup verified", flush=True)
+    return {"unchanged": original, "runtime": thrown, "infrastructure": infra, "cleanupVerified": True}
+
+
 async def run_trials(root, data, reports, host, port, baseline, real_config=None, journal=None):
+    from harborVerifier import FUNCTIONAL_CODES
     real = real_config is not None
     for negative in ((False,) if real else (False, True)):
         for task in ("bug-fix", "feature"):
@@ -221,7 +240,7 @@ async def run_trials(root, data, reports, host, port, baseline, real_config=None
                 print(f"{task}: provider diagnostics " + json.dumps(accounting["diagnostics"], separators=(",", ":")), flush=True)
             if result.exception_info is not None:
                 if real:
-                    reports.append({"id": task, "passed": False, "failure": {"code": "HARBOR_TRIAL_FAILED"}, "hostAccounting": accounting})
+                    reports.append({"id": task, "passed": False, "failure": {"code": "HARBOR_TRIAL_FAILED", "classification": "execution_or_infrastructure_unknown"}, "hostAccounting": accounting})
                     journal.complete(reports[-1])
                     print(f"{task}: FAIL [HARBOR_TRIAL_FAILED]", flush=True)
                     continue
@@ -238,7 +257,7 @@ async def run_trials(root, data, reports, host, port, baseline, real_config=None
                 valid = (
                     reward in (0, 1)
                     and result.verifier_result.rewards == {"reward": reward}
-                    and oracle.get("code") == ("ORACLE_PASS" if reward == 1 else "ORACLE_ASSERTION_FAILED")
+                    and (oracle.get("code") == "ORACLE_PASS" if reward == 1 else oracle.get("code") in FUNCTIONAL_CODES)
                     and oracle.get("candidateSha256") == execution.get("candidateSha256")
                     and execution.get("entrySha256") == data["entrySha256"]
                     and execution.get("taskId") == task
@@ -257,7 +276,7 @@ async def run_trials(root, data, reports, host, port, baseline, real_config=None
                     and 1 <= execution["workspaceEvidence"]["checkpointCount"] <= 64
                 )
                 passed = bool(valid and reward == 1)
-                code = "ORACLE_ASSERTION_FAILED" if valid else "HARBOR_EVIDENCE_MISMATCH"
+                code = oracle["code"] if valid else "HARBOR_EVIDENCE_MISMATCH"
                 reports.append({"id": task, "passed": passed, **({} if passed else {"failure": {"code": code}}), "reward": reward, "oracle": oracle, "execution": execution, "security": security, "hostAccounting": accounting, "cleanupVerified": True})
                 journal.complete(reports[-1])
                 print(f"{task}: " + ("PASS" if passed else f"FAIL [{code}]"), flush=True)

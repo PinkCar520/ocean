@@ -44,6 +44,8 @@ const failureCodes = Object.freeze({
   workspace_integrity: 'WORKSPACE_INTEGRITY_FAILED',
   candidate_file: 'CANDIDATE_FILE_INVALID',
   candidate_change: 'CANDIDATE_UNCHANGED_OR_UNREADABLE',
+  oracle_candidate_unchanged: 'ORACLE_CANDIDATE_UNCHANGED',
+  oracle_candidate_runtime: 'ORACLE_CANDIDATE_RUNTIME_FAILED',
   oracle_snapshot: 'ORACLE_SNAPSHOT_FAILED',
   oracle_process: 'ORACLE_PROCESS_FAILED',
   oracle_output: 'ORACLE_OUTPUT_INVALID',

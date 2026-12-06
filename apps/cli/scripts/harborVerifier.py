@@ -7,11 +7,13 @@ import re
 import stat
 import tempfile
 from pathlib import Path
+from harborDocker import container_name, owned_container, run_process
 from harbor.verifier.base import BaseVerifier
 from harbor.models.verifier.result import VerifierResult
 
 SCRIPT = Path(__file__).with_name("agentEvalHarborOracle.mjs")
 SOURCE = "/app/solution.cjs"
+FUNCTIONAL_CODES = {"ORACLE_ASSERTION_FAILED", "ORACLE_CANDIDATE_UNCHANGED", "ORACLE_CANDIDATE_RUNTIME_FAILED"}
 
 
 def snapshot(root: Path, source: Path) -> bytes:
@@ -45,12 +47,40 @@ def write_evidence(trial_dir: Path, evidence: dict) -> None:
         json.dump(evidence, stream)
 
 
+
+async def run_oracle(task, data, image, *, name=None, hold=False):
+    name = name or container_name()
+    with tempfile.TemporaryDirectory(prefix="ocean-harbor-oracle-") as temp:
+        candidate = Path(temp) / "solution.cjs"
+        candidate.write_bytes(data)
+        probe = Path(temp) / "probe"
+        probe.mkdir(mode=0o755)
+        # The enclosing candidate directory is host-only; Docker mounts only
+        # the probe directory. Python retains ownership even if Node is killed.
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8"}
+        async with owned_container(name):
+            code, output = await run_process(
+                "node", str(SCRIPT), task, str(candidate), image, name, str(probe),
+                *(["--hold-oracle"] if hold else []), timeout=45, env=env,
+            )
+        if len(output) > 4096:
+            raise RuntimeError("Invalid Oracle output")
+        result = json.loads(output)
+        if code == 0 and result == {"reward": 1, "code": "ORACLE_PASS"}:
+            return result
+        if code == 1 and any(result == {"reward": 0, "code": c} for c in FUNCTIONAL_CODES):
+            return result
+        raise RuntimeError("Oracle infrastructure failure")
+
+
 class OceanSeparateVerifier(BaseVerifier):
-    def __init__(self, *, oracle_image, **kwargs):
+    def __init__(self, *, oracle_image, oracle_name=None, hold_oracle=False, **kwargs):
         super().__init__(**kwargs)
         if not re.fullmatch(r"sha256:[a-f0-9]{64}", oracle_image):
             raise ValueError("Oracle image must be resolved by ID")
         self.oracle_image = oracle_image
+        self.oracle_name = oracle_name
+        self.hold_oracle = hold_oracle
 
     async def verify(self) -> VerifierResult:
         if self.task.short_name not in ("bug-fix", "feature"):
@@ -61,28 +91,7 @@ class OceanSeparateVerifier(BaseVerifier):
             raise RuntimeError("Verifier model socket isolation failed")
         source = self.trial_paths.host_artifact_path("main", SOURCE)
         data = snapshot(self.trial_paths.artifacts_dir, source)
-        with tempfile.TemporaryDirectory(prefix="ocean-harbor-oracle-") as temp:
-            candidate = Path(temp) / "solution.cjs"
-            candidate.write_bytes(data)
-            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8"}
-            proc = await asyncio.create_subprocess_exec(
-                "node", str(SCRIPT), self.task.short_name, str(candidate), self.oracle_image,
-                env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-            )
-            try:
-                output, _ = await asyncio.wait_for(proc.communicate(), 45)
-            finally:
-                if proc.returncode is None:
-                    proc.kill()
-                    await proc.wait()
-            if len(output) > 4096:
-                raise RuntimeError("Invalid Oracle output")
-            result = json.loads(output)
-            if (proc.returncode, result) not in (
-                (0, {"reward": 1, "code": "ORACLE_PASS"}),
-                (1, {"reward": 0, "code": "ORACLE_ASSERTION_FAILED"}),
-            ):
-                raise RuntimeError("Oracle infrastructure failure")
+        result = await run_oracle(self.task.short_name, data, self.oracle_image, name=self.oracle_name, hold=self.hold_oracle)
         evidence = {**result, "candidateSha256": hashlib.sha256(data).hexdigest(), "modelSocketAbsent": True}
         write_evidence(self.trial_paths.trial_dir, evidence)
         return VerifierResult(rewards={"reward": result["reward"]})

@@ -58,7 +58,16 @@ export function verifyHarborEvidence(report, identity) {
   assert.equal(cancelled.hostAccounting.outputTokens,0);
   assert.deepEqual(cancelled.hostAccounting.provider,{acceptedResponses:0,rejectedResponses:0,proxyErrors:0,lastRejectedStatus:null});
   assert.equal(cancelled.hostAccounting.diagnostics,undefined);
-  return {schemaVersion:1,cancellation:cancelled,revision:report.revision,entrySha256:report.entrySha256,oracleImage:report.imageId,harbor:report.harbor,usageKind:'synthetic',checks,passed:checks.length,total:cases.length*2};
+  const verifierCancelled=report.verifierCancellation;
+  assert.equal(verifierCancelled.task,'bug-fix');
+  assert.equal(verifierCancelled.usageKind,'synthetic');
+  assert.equal(verifierCancelled.activeOracleObserved,true);
+  assert.equal(verifierCancelled.exceptionType,'CancelledError');
+  assert.equal(verifierCancelled.rewardValid,false);
+  for (const flag of ['oracleAbsent','containerNetworkCleanup','hostSocketCleanup']) assert.equal(verifierCancelled[flag],true);
+  assert.deepEqual(verifierCancelled.hostAccounting,{requests:3,inputTokens:36,outputTokens:9,usageComplete:true,provider:{acceptedResponses:3,rejectedResponses:0,proxyErrors:0,lastRejectedStatus:null}});
+  assert.deepEqual(report.oracleAttribution,{unchanged:{reward:0,code:'ORACLE_CANDIDATE_UNCHANGED'},runtime:{reward:0,code:'ORACLE_CANDIDATE_RUNTIME_FAILED'},infrastructure:'ORACLE_INFRASTRUCTURE_FAILED',cleanupVerified:true});
+  return {schemaVersion:1,cancellation:cancelled,verifierCancellation:verifierCancelled,oracleAttribution:report.oracleAttribution,revision:report.revision,entrySha256:report.entrySha256,oracleImage:report.imageId,harbor:report.harbor,usageKind:'synthetic',checks,passed:checks.length,total:cases.length*2};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

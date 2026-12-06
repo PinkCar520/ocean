@@ -5,6 +5,9 @@ import { offlineCandidateSha256 } from './agentEvalOffline.mjs';
 const identity={revision:'a'.repeat(40),entrySha256:'b'.repeat(64),imageId:'sha256:'+'c'.repeat(64)};
 function fixture() {
   const report={...identity,harbor:'0.28.0',cleanupVerified:true,controlledEgressPositive:true,trials:[],cancellation:{task:'bug-fix',usageKind:'synthetic',activeRequestObserved:true,exceptionType:'CancelledError',rewardValid:false,oracleAbsent:true,containerNetworkCleanup:true,hostSocketCleanup:true,hostAccounting:{requests:1,inputTokens:0,outputTokens:0,usageComplete:true,provider:{acceptedResponses:0,rejectedResponses:0,proxyErrors:0,lastRejectedStatus:null}}}};
+  report.verifierCancellation={...structuredClone(report.cancellation),activeOracleObserved:true,hostAccounting:{requests:3,inputTokens:36,outputTokens:9,usageComplete:true,provider:{acceptedResponses:3,rejectedResponses:0,proxyErrors:0,lastRejectedStatus:null}}};
+  delete report.verifierCancellation.activeRequestObserved;
+  report.oracleAttribution={unchanged:{reward:0,code:'ORACLE_CANDIDATE_UNCHANGED'},runtime:{reward:0,code:'ORACLE_CANDIDATE_RUNTIME_FAILED'},infrastructure:'ORACLE_INFRASTRUCTURE_FAILED',cleanupVerified:true};
   for(const negative of [false,true]) for(const task of ['bug-fix','feature']) {
     const candidateSha256=offlineCandidateSha256(task,negative), reward=negative?0:1;
     const hostAccounting={requests:3,inputTokens:36,outputTokens:9,usageComplete:true,provider:{acceptedResponses:3,rejectedResponses:0,proxyErrors:0,lastRejectedStatus:null}};
@@ -35,4 +38,10 @@ for (const [label,mutate] of [
   ['cancel socket leak',f=>f.cancellation.hostSocketCleanup=false],
   ['cancel container leak',f=>f.cancellation.containerNetworkCleanup=false],
   ['cancel request completed',f=>f.cancellation.hostAccounting.provider.acceptedResponses=1],
+  ['missing verifier cancellation',f=>delete f.verifierCancellation],
+  ['Oracle not active',f=>f.verifierCancellation.activeOracleObserved=false],
+  ['verifier cancelled but graded',f=>f.verifierCancellation.rewardValid=true],
+  ['verifier cleanup leak',f=>f.verifierCancellation.containerNetworkCleanup=false],
+  ['runtime error attributed to infrastructure',f=>f.oracleAttribution.runtime.code='ORACLE_INFRASTRUCTURE_FAILED'],
+  ['infrastructure incorrectly graded',f=>f.oracleAttribution.infrastructure='ORACLE_ASSERTION_FAILED'],
 ]) test('rejects '+label,()=>{const f=fixture();mutate(f);assert.throws(()=>verifyHarborEvidence(f,identity));});
