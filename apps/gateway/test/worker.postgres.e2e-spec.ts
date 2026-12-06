@@ -1,3 +1,5 @@
+import { NodeSDK } from '@opentelemetry/sdk-node';
+import { trace, context } from '@opentelemetry/api';
 import { claimRun, verifyRun } from '../src/worker/run-ownership';
 import { countTextTokens, replayRuntime } from '@ocean/core';
 import { SkillController as RegistrySkillController } from '../src/skill-registry/skill.controller';
@@ -1106,6 +1108,62 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await db.skill.delete({ where: { slug } });
   }
  }, 25000);
+
+ it('exports real approval lifecycle and authorization from HTTP and Worker over PostgreSQL', async () => {
+  const exported: Array<{ name: string; attrs: Record<string, unknown>; events: Array<{ name: string; attributes?: Record<string, unknown> }> }> = [];
+  const sdk = new NodeSDK({
+   autoDetectResources: false, instrumentations: [], metricReaders: [], logRecordProcessors: [],
+   traceExporter: {
+    export(batch, callback) {
+     for (const span of batch) exported.push({ name: span.name, attrs: { ...span.attributes }, events: span.events.map(event => ({ name: event.name, attributes: event.attributes })) });
+     callback({ code: 0 });
+    },
+    async shutdown() {},
+   },
+  });
+  sdk.start();
+  const echo = registry.get('echo')!;
+  const execute = jest.fn(echo.execute);
+  registry.register({ ...echo, requiresApproval: true, execute });
+  const marker = 'private-approval-oracle-' + randomUUID();
+  let runId: string | undefined;
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 ' + marker, metadata: { toolNames: ['echo'] } }).expect(201);
+   runId = response.body.run.id as string;
+   worker.start();
+   await waitFor(runId, 'waiting_for_approval');
+   const approval = await db.runApproval.findFirstOrThrow({ where: { runId, status: 'pending' } });
+   expect(execute).not.toHaveBeenCalled();
+   await request(app.getHttpServer()).post(`/api/runs/${runId}/approvals/${approval.id}/decide`)
+    .auth(auth(), { type: 'bearer' }).send({ decision: 'approved' }).expect(201);
+   await waitFor(runId, 'succeeded');
+   expect(execute).toHaveBeenCalledTimes(1);
+   const decided = await db.runApproval.findUniqueOrThrow({ where: { id: approval.id } });
+   const step = await db.runStep.findFirstOrThrow({ where: { runId, kind: 'tool_call', status: 'succeeded' } });
+   expect(decided.status).toBe('approved');
+   expect(decided.decidedAt).not.toBeNull();
+   // Allow the active delivery to close; the persisted run can become terminal first.
+   worker.stop();
+   await new Promise(resolve => setTimeout(resolve, 200));
+   await sdk.shutdown();
+   const lifecycle = exported.filter(span => span.name === 'ocean.approval.lifecycle' && span.attrs['ocean.approval.id'] === approval.id);
+   expect(lifecycle.map(span => span.attrs['ocean.approval.state']).sort()).toEqual(['approved', 'requested']);
+   expect(lifecycle.find(span => span.attrs['ocean.approval.state'] === 'approved')?.attrs).toMatchObject({
+    'ocean.run.id': runId, 'ocean.approval.wait_ms': decided.decidedAt!.getTime() - decided.createdAt.getTime(),
+   });
+   const tool = exported.find(span => span.name === 'ocean.tool.execute' && span.attrs['ocean.step.id'] === step.id);
+   expect(tool?.events).toEqual(expect.arrayContaining([expect.objectContaining({
+    name: 'ocean.tool.authorization', attributes: expect.objectContaining({ 'ocean.authorization.source': 'approval', 'ocean.run.id': runId }),
+   })]));
+   expect(JSON.stringify(exported)).not.toContain(marker);
+   expect(JSON.stringify(exported)).not.toContain(approval.policyVersion);
+  } finally {
+   worker.stop(); registry.register(echo);
+   await sdk.shutdown();
+   trace.disable(); context.disable();
+  }
+ }, 22000);
 
  it('requires a persisted session approval before tool execution and resumes via HTTP', async () => {
   const echo = registry.get('echo')!;
