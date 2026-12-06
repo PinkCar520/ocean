@@ -240,3 +240,13 @@ export function recordToolAuthorization(host: 'core' | 'worker', ids: Identity, 
     });
   });
 }
+
+/** Actual committed cancellation count, not a user rejection or per-approval receipt. */
+export function recordApprovalCancellation(host: 'gateway' | 'worker', ids: Identity, count: number): void {
+  observe(() => {
+    if (!Number.isSafeInteger(count) || count <= 0) return;
+    trace.getTracer(scope, version).startSpan('ocean.approval.cancel_batch', { attributes: {
+      ...identityAttrs(ids), 'ocean.approval.host': host, 'ocean.approval.cancelled_count': count,
+    } }).end();
+  });
+}

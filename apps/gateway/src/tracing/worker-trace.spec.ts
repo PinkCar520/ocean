@@ -2,7 +2,7 @@ import { NodeSDK } from '@opentelemetry/sdk-node';
 import { context, trace, SpanStatusCode } from '@opentelemetry/api';
 import { traceWorkerDelivery, traceWorkerModel, traceWorkerTool } from './worker-trace';
 import { createTraceSdk } from './otel-runtime';
-import { recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, traceApprovalWait, traceContextCompaction, traceContextSummary } from '@ocean/core';
+import { recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, traceApprovalWait, traceContextCompaction, traceContextSummary } from '@ocean/core';
 
 describe('content-free Worker OpenTelemetry', () => {
   const runId = '11111111-1111-4111-8111-111111111111';
@@ -80,7 +80,13 @@ describe('content-free Worker OpenTelemetry', () => {
     recordApprovalLifecycle('gateway', undefined, 'rejected', stepId, new Date(1000), new Date(1100));
     recordApprovalLifecycle('gateway', { runId }, 'expired', stepId, new Date(3500), new Date(1000));
     await traceWorkerTool({ runId, stepId }, async () => { recordToolAuthorization('worker', { runId, stepId, invocationId: stepId }, 'approval'); return {}; });
+    recordApprovalCancellation('gateway', { runId }, 3);
+    recordApprovalCancellation('gateway', { runId }, 0);
+    recordApprovalCancellation('worker', { runId }, -1);
     await sdk.shutdown();
+    const cancellations = spans.filter(s => s.name === 'ocean.approval.cancel_batch');
+    expect(cancellations).toHaveLength(1);
+    expect(cancellations[0].attrs).toMatchObject({ 'ocean.run.id': runId, 'ocean.approval.cancelled_count': 3 });
     const lifecycle = spans.filter(s => s.name === 'ocean.approval.lifecycle');
     expect(lifecycle).toHaveLength(4);
     expect(lifecycle.find(s => s.attrs['ocean.approval.state'] === 'rejected')?.attrs).toMatchObject({ 'ocean.approval.wait_ms': 100 });

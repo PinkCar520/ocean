@@ -221,3 +221,5 @@ export { traceContextCompaction, traceContextSummary, type ContextCompactionObse
 export { recordPermissionDecision, traceApprovalWait, recordApprovalGate } from './observability/agentTrace.js';
 
 export { recordApprovalLifecycle, recordToolAuthorization } from './observability/agentTrace.js';
+
+export { recordApprovalCancellation } from './observability/agentTrace.js';

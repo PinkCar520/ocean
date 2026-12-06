@@ -6,7 +6,7 @@ import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
 import { SubagentRunsService } from '../run/subagent-runs.service';
 import { DELEGATE_TASK_TOOL, delegateTaskSchema, policyForRun, permitsSubagentTool } from '../run/subagent-policy';
-import { recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
+import { recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
@@ -322,7 +322,8 @@ export class ToolExecutor {
           if (verdict.interrupt) {
             const runs = this.runs;
             if (!runs) throw new TerminalToolError(verdict.reason);
-            await this.fencedTransaction(tx => runs.cancelInTransaction(tx, runId, userId));
+            const cancelledCount = await this.fencedTransaction(tx => runs.cancelInTransaction(tx, runId, userId));
+            recordApprovalCancellation('worker', { runId, jobId: job.id }, cancelledCount);
             return { jobId: job.id, runId, status: 'succeeded' };
           }
           hookGranted = verdict.permission === 'allow';
