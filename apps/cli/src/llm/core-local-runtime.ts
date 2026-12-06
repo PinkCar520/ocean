@@ -261,15 +261,13 @@ async function executeCoreLocal(
     ? '\n\nA previous tool operation in this session has an unknown outcome. ' +
       'Do not assume it succeeded or retry its side effects automatically. Verify the outcome before proposing a retry.'
     : '');
-  const definitions = options.delegation && !Object.hasOwn(options.tools, 'delegate_task')
-    ? loadSubagents(options.workspace)
-    : [];
+  const hasForkSkills = !!options.tools.activate_skill && !!options.skills?.some(skill => skill.manifest.context === 'fork');
+  const definitions = (options.delegation && !Object.hasOwn(options.tools, 'delegate_task')) || hasForkSkills
+    ? loadSubagents(options.workspace) : [];
   // Reference: restored-src/src/tools/AgentTool/runAgent.ts calls the same
   // query() as QueryEngine. Ocean children likewise use the same execution
   // entrypoint, with independent context and the parent's live authorization.
-  const tools = definitions.length ? {
-    ...options.tools,
-    delegate_task: createDelegationTool(definitions, {
+  const delegationTool = (definitions.length || hasForkSkills) ? createDelegationTool(definitions, {
       model: options.model,
       tools: options.tools,
       systemPrompt,
@@ -331,8 +329,9 @@ async function executeCoreLocal(
         }, sessionStore ? events : new MemoryRuntimeEventStore());
       },
       ...(sessions && { persistence: { store: sessions, sessionId: options.sessionId, workspace: options.workspace } }),
-    }),
-  } : options.tools;
+    }) : undefined;
+  const tools = options.delegation && definitions.length && delegationTool && !Object.hasOwn(options.tools, 'delegate_task')
+    ? { ...options.tools, delegate_task: delegationTool } : options.tools;
   // The reserved user prompt (or the explicit ephemeral user message) is
   // the only manual command authority. A model cannot supply this channel.
   const promptMessage = reserved && saved?.coreTurn?.promptIndex !== undefined
@@ -352,6 +351,18 @@ async function executeCoreLocal(
         !('args' in invocation.input) || invocation.input.args !== manual.args) return false;
     manualDispatched = true;
     return true;
+  }, async (invocation, skill, instructions) => {
+    if (!delegationTool || !hasForkSkills || !instructions.trim() || instructions.length > 16000)
+      throw new Error('Fork Skill child execution is unavailable or exceeds the task budget.');
+    const selected = skill.manifest.agent;
+    const agent = (selected && definitions.find(definition => definition.name === selected)) ||
+      (!selected || selected === 'general-purpose' ? { name: 'general-purpose', description: 'Fork Skill', prompt: '', tools: ['file_read', 'grep', 'glob'], maxSteps: 8 } : undefined);
+    if (!agent) throw new Error('Unknown Fork Skill agent: ' + selected);
+    return delegationTool.execute({ agent: agent.name, task: instructions }, {
+      toolCallId: invocation.id, abortSignal: options.signal, forkAgent: agent,
+      forkBinding: { id: skill.manifest.name, source: skill.source ?? 'project', revision: skillRevision(skill, skill.content),
+        allowedTools: skill.manifest['allowed-tools'], requiresApproval: skill.manifest['requires-approval'] },
+    });
   });
   const conditionalSkills = (options.skills ?? []).filter(skill => skill.manifest.paths?.length);
   let conditionalNames = new Set<string>();
@@ -430,7 +441,7 @@ async function executeCoreLocal(
             message.content.some(part => part.type === 'tool-call' && part.toolCallId === manualId && part.toolName === 'activate_skill'));
           manualIssued = true;
           if (hasCall) {
-            manualSucceeded = skillPort.restoreSkills(persisted, manualId).some(skill => skill.id === manual.skill_name);
+            manualSucceeded = skillPort.restoreSkills(persisted, manualId, true).some(skill => skill.id === manual.skill_name);
             manualDispatched = true;
           } else {
             if (!tools.activate_skill) throw new Error('Skill activation tool is unavailable.');
@@ -451,7 +462,7 @@ async function executeCoreLocal(
           const input=activation.input;
           if(!input||typeof input!=='object'||!('skill_name' in input)||typeof input.skill_name!=='string')continue;
           const selected=options.skills?.find(skill=>skill.manifest.name===input.skill_name);
-          if(!selected?.pluginCommand)continue;
+          if(!selected?.pluginCommand || selected.manifest.context === 'fork')continue;
           const args='args' in input&&typeof input.args==='string'?input.args:undefined;
           const body=selected.content;
           const plan=pluginShellPlan(selected,body,args,options.sessionId,options.runId,activation.id);
@@ -525,7 +536,7 @@ async function executeCoreLocal(
     activatedSkill: (name, result) => {
       const isManual = !!manual && manualDispatched && !manualSucceeded && name === 'activate_skill';
       const binding = skillPort.activatedSkill(name, result, false, isManual);
-      if (isManual && binding?.id === manual.skill_name) manualSucceeded = true;
+      if (isManual && (binding?.id === manual.skill_name || skillPort.completedFork(name, result, false, true) === manual.skill_name)) manualSucceeded = true;
       return binding ?? options.activatedSkill?.(name, result);
     },
     resolveTool,

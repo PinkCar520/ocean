@@ -114,3 +114,27 @@ it('binds plugin session variables to the host session and rejects cross-session
   expect(()=>createSessionSkillPort([plugin],'session-two').activatedSkill('activate_skill',receipt,true)).toThrow('version changed');
   await expect(createSkillActivationTool([plugin]).execute({skill_name:'review'})).rejects.toThrow('session identity');
 });
+
+it('runs fork Skills only through a trusted child channel and never restores their policy into the parent', async () => {
+  const fork: LoadedSkill = { ...skill, manifest: { ...skill.manifest, context: 'fork', agent: 'reviewer', arguments: ['target'] }, content: 'PRIVATE $target' };
+  const input = { skill_name: 'review', args: 'file.ts' };
+  const tool = createSkillActivationTool([fork]);
+  await expect(tool.execute(input)).resolves.toMatchObject({ error: expect.stringContaining('Core child') });
+  const receipt = await tool.execute(input, { skillInvocation: 'user', skillFork: async (selected, instructions) => {
+    expect(selected).toBe(fork); expect(instructions).toBe('PRIVATE file.ts');
+    return { taskId: 'child', agent: 'reviewer', result: 'REVIEW_RESULT' };
+  } });
+  expect(receipt).toMatchObject({ status: 'forked', result: 'REVIEW_RESULT', taskId: 'child', invocation: 'user' });
+  expect(JSON.stringify(receipt)).not.toContain('PRIVATE');
+  const port = createSessionSkillPort([fork]);
+  expect(port.activatedSkill('activate_skill', receipt, false, true)).toBeUndefined();
+  expect(port.completedFork('activate_skill', receipt, false, true)).toBe('review');
+  const messages = [
+    { role: 'user', content: '/review file.ts' },
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'manual-skill-fork', toolName: 'activate_skill', input }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'manual-skill-fork', toolName: 'activate_skill', output: { type: 'json', value: receipt } }] },
+  ] as ModelMessage[];
+  expect(port.restoreSkills(messages)).toEqual([]);
+  expect(port.restoreSkills(messages, 'manual-skill-fork', true)).toEqual([{ id: 'review', source: 'project' }]);
+  expect(() => createSessionSkillPort([{ ...fork, content: 'Changed' }]).restoreSkills(messages)).toThrow('Fork Skill');
+});

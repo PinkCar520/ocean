@@ -104,3 +104,59 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
     await rm(root, { recursive: true, force: true });
   }
 }, 65000);
+
+it('executes a fork Skill in the compiled CLI child context and returns only the child result', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-cli-skill-fork-'));
+  const home = join(root, 'home');
+  const requests: Array<{ messages: unknown[]; tools: string[] }> = [];
+  const server = createServer(async (req, res) => {
+    try {
+      let body = ''; for await (const part of req) body += part;
+      const { model, messages, tools } = JSON.parse(body);
+      const names = (tools ?? []).map((tool: { function: { name: string } }) => tool.function.name);
+      requests.push({ messages, tools: names });
+      const serialized = JSON.stringify(messages);
+      const child = serialized.includes('FORK_PRIVATE_INSTRUCTIONS');
+      const result = serialized.includes('FORK_CHILD_RESULT');
+      const delta = child ? { role: 'assistant', content: 'FORK_CHILD_RESULT' } :
+        result ? { role: 'assistant', content: 'FORK_PARENT_RESULT' } :
+        { role: 'assistant', tool_calls: [{ index: 0, id: 'fork-skill-call', type: 'function',
+          function: { name: 'activate_skill', arguments: JSON.stringify({ skill_name: 'fork-fixture' }) } }] };
+      const chunk = (d: object, finish_reason: string | null) => 'data: ' + JSON.stringify({
+        id: 'fork-fixture', object: 'chat.completion.chunk', created: 1, model,
+        choices: [{ index: 0, delta: d, finish_reason }],
+      }) + '\n\n';
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(chunk(delta, null) + chunk({}, child || result ? 'stop' : 'tool_calls') + 'data: [DONE]\n\n');
+    } catch { res.destroy(); }
+  });
+  server.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening'); const addr = server.address();
+    if (!addr || typeof addr === 'string') throw Error('Expected loopback provider');
+    await mkdir(home);
+    const skillDir = join(root, '.ocean', 'skills', 'fork-fixture');
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(join(skillDir, 'SKILL.md'), ['---', 'name: fork-fixture', 'description: Fork fixture',
+      'context: fork', 'allowed-tools: []', '---', 'FORK_PRIVATE_INSTRUCTIONS'].join('\n'));
+    const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
+      OCEAN_API_KEY: 'fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1', DEFAULT_AI_PROVIDER: 'local',
+      LOCAL_API_KEY: 'fixture', LOCAL_BASE_URL: `http://127.0.0.1:${addr.port}/v1`, LOCAL_MODEL: 'fork-fixture' };
+    const proc = promisify(execFile)(process.execPath, [...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', root,
+      '--user', 'fork-fixture', '--model', 'fork-fixture', '--tools', 'activate_skill,file_read', '--setting-sources', '',
+      'Run the fork fixture.'], { cwd: root, env, timeout: 20000 });
+    proc.child.stdin?.end();
+    const result = JSON.parse((await proc).stdout);
+    expect(result).toMatchObject({ status: 'succeeded', text: 'FORK_PARENT_RESULT' });
+    expect(requests).toHaveLength(3);
+    expect(JSON.stringify(requests[0].messages)).not.toContain('FORK_PRIVATE_INSTRUCTIONS');
+    expect(JSON.stringify(requests[1].messages)).toContain('FORK_PRIVATE_INSTRUCTIONS');
+    expect(requests[1].tools).toEqual([]);
+    expect(JSON.stringify(requests[2].messages)).not.toContain('FORK_PRIVATE_INSTRUCTIONS');
+    expect(JSON.stringify(requests[2].messages)).toContain('FORK_CHILD_RESULT');
+    expect(requests[2].tools).toEqual(expect.arrayContaining(['activate_skill', 'file_read']));
+  } finally {
+    server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+}, 35000);

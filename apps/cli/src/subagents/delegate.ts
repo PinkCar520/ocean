@@ -74,7 +74,7 @@ async function preloadAgentSkills(names: readonly string[], catalog: readonly Lo
     if (seen.has(id)) continue;
     seen.add(id);
     // A delegated model cannot bypass manual-only or conditional activation.
-    if (skill.manifest['disable-model-invocation'] || skill.manifest.paths?.length)
+    if (skill.manifest['disable-model-invocation'] || skill.manifest.paths?.length || skill.manifest.context === 'fork')
       throw new Error('Subagent Skill requires a separate activation channel: ' + id);
     if (!authorize || !await authorize(id)) throw new Error('Subagent Skill requires explicit Host authorization: ' + id);
     const body = skill.content;
@@ -167,12 +167,12 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
   return {
     description: `Delegate an independent restricted task. Available agents: ${definitions.map((agent) => `${agent.name}: ${agent.description}`).join('; ')}`,
     inputSchema: z.object({ agent: z.string().min(1), task: z.string().min(1).max(16000) }),
-    async execute(input: { agent: string; task: string }, execution: { toolCallId?: string; abortSignal?: AbortSignal } = {}): Promise<any> {
+    async execute(input: { agent: string; task: string }, execution: { toolCallId?: string; abortSignal?: AbortSignal; forkAgent?: SubagentDefinition; forkBinding?: SessionSkillActivation } = {}): Promise<any> {
       const signal = parent.signal && execution.abortSignal ? AbortSignal.any([parent.signal, execution.abortSignal]) : parent.signal ?? execution.abortSignal;
       signal?.throwIfAborted();
       if (!execution.toolCallId) throw new Error('Delegation requires a stable tool call id');
       const id = execution.toolCallId;
-      const fingerprint = JSON.stringify(input);
+      const fingerprint = JSON.stringify(execution.forkBinding ? [input, execution.forkAgent, execution.forkBinding] : input);
       const existing = pending.get(id);
       if (existing) {
         if (existing.fingerprint !== fingerprint) throw new Error('Delegation id reused with different input');
@@ -184,7 +184,7 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
         const result = message.content.find((part) => part.type === 'tool-result' && part.toolName === 'delegate_task' && part.toolCallId === id);
         if (result && result.type === 'tool-result') return (result.output as any)?.value ?? result.output;
       }
-      const definition = definitions.find((agent) => agent.name === input.agent);
+      const definition = execution.forkAgent ?? definitions.find((agent) => agent.name === input.agent);
       if (!definition) throw new Error('Unknown subagent');
       if (busy) throw new Error('Subagent concurrency limit reached');
       if (remaining-- <= 0) throw new Error('Delegation budget exhausted');
@@ -231,6 +231,18 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
           const inherited = await parent.inheritSkills?.() ?? [];
           const preloaded = await preloadAgentSkills(definition.skills ?? [], parent.skills ?? [], inherited, parent.authorizeSkillPreload);
           const inheritedSkills = preloaded.bindings;
+          if (execution.forkBinding) {
+            const fork = execution.forkBinding;
+            const existing = inheritedSkills.findIndex(binding => binding.id === fork.id);
+            if (existing >= 0) {
+              const previous = inheritedSkills[existing];
+              const scope = previous.allowedTools === undefined && fork.allowedTools === undefined ? undefined :
+                Object.keys(parent.tools).filter(name => skillScopesAllowTool(name, [previous.allowedTools, fork.allowedTools]));
+              inheritedSkills[existing] = { ...fork, revision: skillRevisionDigest(['fork-child-v1', previous.revision ?? null, fork.revision ?? null]),
+                ...(scope === undefined ? {} : { allowedTools: scope }),
+                requiresApproval: [...new Set([...(previous.requiresApproval ?? []), ...(fork.requiresApproval ?? [])])] };
+            } else inheritedSkills.push(fork);
+          }
           const scopes = inheritedSkills.map(skill => skill.allowedTools);
           const servers = definition.mcpServers ?? [];
           const tools = Object.fromEntries(Object.entries(parent.tools).filter(([name, tool]) =>

@@ -29,6 +29,21 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[],sessionId?
       ...(approval === undefined ? {} : { requiresApproval: [...approval] }),
     };
   };
+  const completedFork = (toolName: string, output: unknown, restoring = false, manual = false): string | undefined => {
+    if (toolName !== 'activate_skill' || !output || typeof output !== 'object' || Array.isArray(output)) return;
+    const result = output as Record<string, unknown>;
+    if (result.status !== 'forked' || result.error) return;
+    const skill = typeof result.skill === 'string' ? catalog.get(result.skill) : undefined;
+    if (!skill || skill.manifest.context !== 'fork' || skill.sourcePath !== result.sourcePath ||
+        (manual ? result.invocation !== 'user' || skill.manifest['user-invocable'] === false : result.invocation === 'user' || skill.manifest['disable-model-invocation']) ||
+        result.skillRevision !== skillRevision(skill, skill.content) || typeof result.taskId !== 'string' || !result.taskId ||
+        typeof result.agent !== 'string' || (skill.manifest.agent !== undefined && skill.manifest.agent !== result.agent) ||
+        typeof result.result !== 'string' || (result.args !== undefined && typeof result.args !== 'string')) {
+      if (restoring) throw new Error('Previously completed Fork Skill evidence is invalid or changed.');
+      return;
+    }
+    return skill.manifest.name;
+  };
   const activatedSkill = (toolName: string, output: unknown, restoring = false, manual = false): SessionSkillActivation | undefined => {
     if (toolName !== 'activate_skill' || !output || typeof output !== 'object' || Array.isArray(output))
       return undefined;
@@ -41,6 +56,12 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[],sessionId?
       if (restoring) throw new Error('Previously activated Skill source is unavailable; start a new session.');
       return undefined;
     }
+    if (skill.manifest.context === 'fork') {
+      completedFork(toolName, result, restoring, manual);
+      if (restoring && result.status !== 'forked') throw new Error('Previously activated Fork Skill has no child completion evidence.');
+      return undefined;
+    }
+    if (result.status === 'forked') { if (restoring) throw new Error('Previously completed Fork Skill context changed.'); return; }
     if (result.skillRevision === undefined) {
       // Old results did not record the policy version. Live compatibility
       // adapters may still emit them, but recovery must not infer old scope
@@ -56,7 +77,7 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[],sessionId?
       throw new Error('Previously activated Skill version changed; start a new session.');
     return describe(result.skill, result.skillRevision);
   };
-  const restoreSkills = (messages: readonly ModelMessage[], onlyInvocationId?: string): SessionSkillActivation[] => {
+  const restoreSkills = (messages: readonly ModelMessage[], onlyInvocationId?: string, includeForkCompletion = false): SessionSkillActivation[] => {
     const calls = new Map<string, { name: string; args?: string; manual: boolean }>();
     let userInput: ReturnType<typeof manualSkillInput>;
     const active = new Map<string, SessionSkillActivation>();
@@ -80,6 +101,15 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[],sessionId?
               'skill' in value && value.skill === requested.name) {
             const receiptArgs = 'args' in value ? value.args : undefined;
             if (receiptArgs !== requested.args) throw new Error('Previously activated Skill arguments changed; start a new session.');
+            const fork = completedFork('activate_skill', value, true, requested.manual);
+            if (fork) {
+              if (includeForkCompletion && onlyInvocationId === part.toolCallId) {
+                const receipt = describe(fork);
+                if (receipt) active.set(fork, { id: receipt.id, source: receipt.source });
+              }
+              calls.delete(part.toolCallId);
+              continue;
+            }
             const skill = activatedSkill('activate_skill', value, true, requested.manual);
             if (skill && (onlyInvocationId === undefined || onlyInvocationId === part.toolCallId)) active.set(skill.id, skill);
           }
@@ -89,5 +119,5 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[],sessionId?
     }
     return [...active.values()];
   };
-  return { activatedSkill, restoreSkills };
+  return { activatedSkill, restoreSkills, completedFork };
 }

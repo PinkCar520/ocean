@@ -39,6 +39,8 @@ export interface ToolContext {
   toolCallId?: string;
   /** Host-only invocation channel, never part of a tool input schema. */
   skillInvocation?: 'user';
+  /** Host-only child execution channel; never a model input. */
+  skillFork?: (skill: LoadedSkill, instructions: string) => Promise<{ taskId: string; agent: string; result: string }>;
   signal?: AbortSignal;
 }
 
@@ -65,6 +67,8 @@ export interface SkillManifest {
   arguments?: string[];
   paths?: string[];
   compatibility?: string;
+  context?: 'inline' | 'fork';
+  agent?: string;
   /** Plugin command author selects a supported shell; host policy still applies. */
   shell?: 'bash'|'powershell';
   locales?: Record<string, {
