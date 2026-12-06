@@ -18,18 +18,19 @@ async function close(server) {
     await new Promise(resolve => server.close(resolve));
   }
 }
-async function withRelay(action) {
+async function withRelay(action, injected = async () => new Response(sse,{headers:{'content-type':'text/event-stream'}})) {
   const dir=await mkdtemp(join(tmpdir(),'ocean-relay-'));
   const socket=join(dir,'model.sock');
   const stats={requests:0,inputTokens:0,outputTokens:0,usageComplete:true};
   const provider={acceptedResponses:0,rejectedResponses:0,proxyErrors:0,lastRejectedStatus:null};
-  const calls=[];
+  const calls=[], diagnostics=[];
   let host, relay;
   try {
     host=createEvalProvider({task:cases[0],mode:'real',model,key:fakeKey,upstream,stats,provider,
+      onDiagnostic: entry=>diagnostics.push(entry),
       fetchUpstream:async (url,options)=>{
         calls.push({url,options,body:JSON.parse(options.body)});
-        return new Response(sse,{headers:{'content-type':'text/event-stream'}});
+        return injected(url,options);
       }});
     host.listen(socket);
     await once(host,'listening');
@@ -38,7 +39,7 @@ async function withRelay(action) {
     await once(relay,'listening');
     const base='http://127.0.0.1:'+relay.address().port;
     const send=(body={model,messages:[],stream:true},path=modelRoute,headers={})=>fetch(base+path,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)});
-    await action({send,base,calls,stats,provider});
+    await action({send,base,calls,stats,provider,diagnostics});
   } finally {
     await close(relay);
     await close(host);
@@ -88,4 +89,48 @@ unixTest('host request budget cannot be exceeded through relay',async()=>{
 test('real host provider rejects untrusted endpoint schemes and URL credentials',()=>{
   const config={task:cases[0],mode:'real',model,key:fakeKey,stats:{},provider:{}};
   for(const url of ['http://example.invalid/chat/completions','https://u:p@example.invalid/chat/completions','https://example.invalid/chat/completions?redirect=1']) assert.throws(()=>createEvalProvider({...config,upstream:url}));
+});
+
+const secretMarker='PRIVATE_RAW_ERROR_TEXT';
+const failWith = (code) => async () => { throw new TypeError(secretMarker, {cause:Object.assign(new Error(secretMarker),{code})}); };
+for(const [label,inject,stage,code] of [
+  ['DNS',failWith('ENOTFOUND'),'upstream_fetch','UPSTREAM_DNS'],
+  ['TLS',failWith('CERT_HAS_EXPIRED'),'upstream_fetch','UPSTREAM_TLS'],
+  ['connection',failWith('ECONNRESET'),'upstream_fetch','UPSTREAM_CONNECTION'],
+  ['timeout',async()=>{throw new DOMException(secretMarker,'TimeoutError')},'upstream_fetch','UPSTREAM_TIMEOUT'],
+  ['aggregate connection',async()=>{throw new TypeError(secretMarker,{cause:new AggregateError([Object.assign(new Error(secretMarker),{code:'ECONNREFUSED'})])})},'upstream_fetch','UPSTREAM_CONNECTION'],
+  ['unknown cause',failWith(secretMarker),'upstream_fetch','UPSTREAM_FETCH_FAILED'],
+  ['stream read',async()=>new Response(new ReadableStream({start(c){c.error(new Error(secretMarker))}})),'upstream_read','UPSTREAM_READ_FAILED'],
+  ['stream size',async()=>new Response(new Uint8Array(limits.responseBytes+1)),'upstream_size','UPSTREAM_RESPONSE_LIMIT'],
+  ['invalid SSE',async()=>new Response('data: '+secretMarker+'\n\n'),'upstream_sse','UPSTREAM_SSE_INVALID'],
+]) unixTest('redacts '+label+' failure and preserves host accounting',async()=>{
+  await withRelay(async({send,calls,stats,provider,diagnostics})=>{
+    const response=await send();
+    assert.equal(response.status,502);
+    assert.doesNotMatch(await response.text(),/PRIVATE_RAW_ERROR_TEXT|test-host-only-key/);
+    assert.equal(calls.length,1);
+    assert.equal(stats.requests,1);
+    assert.equal(provider.acceptedResponses,0);
+    assert.equal(provider.proxyErrors,1);
+    assert.deepEqual(diagnostics,[{stage,code,attempt:1}]);
+    assert.doesNotMatch(JSON.stringify(diagnostics),/PRIVATE_RAW_ERROR_TEXT|test-host-only-key/);
+  },inject);
+});
+unixTest('records fixed HTTP status without response content',async()=>{
+  await withRelay(async({send,provider,diagnostics})=>{
+    const response=await send();
+    assert.equal(response.status,502);
+    assert.equal(provider.rejectedResponses,1);
+    assert.equal(provider.proxyErrors,0);
+    assert.deepEqual(diagnostics,[{stage:'upstream_http',code:'UPSTREAM_HTTP_REJECTED',attempt:1,status:429}]);
+    assert.doesNotMatch(await response.text(),/PRIVATE_RAW_ERROR_TEXT/);
+  },async()=>new Response(secretMarker,{status:429}));
+});
+unixTest('records missing usage without making the response a successful Eval',async()=>{
+  await withRelay(async({send,stats,provider,diagnostics})=>{
+    assert.equal((await send()).status,200);
+    assert.equal(stats.usageComplete,false);
+    assert.equal(provider.acceptedResponses,1);
+    assert.deepEqual(diagnostics,[{stage:'upstream_sse',code:'UPSTREAM_USAGE_MISSING',attempt:1}]);
+  },async()=>new Response('data: {"choices":[]}\n\ndata: [DONE]\n\n'));
 });

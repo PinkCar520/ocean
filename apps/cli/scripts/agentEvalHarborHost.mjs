@@ -25,7 +25,10 @@ try {
   const upstream = real ? base.href.replace(/\/$/, '') + '/chat/completions' : undefined;
   const stats = {requests:0,inputTokens:0,outputTokens:0,usageComplete:true};
   const provider = {acceptedResponses:0,rejectedResponses:0,proxyErrors:0,lastRejectedStatus:null};
-  server = createEvalProvider({task,mode,model,key,upstream,stats,provider});
+  const diagnostics = [];
+  server = createEvalProvider({task,mode,model,key,upstream,stats,provider,
+    onDiagnostic: entry => { if (diagnostics.length < 16) diagnostics.push(entry); }});
+
   server.listen(socket);
   await once(server,'listening');
   // Only this inode is bind-mounted in the container. Its host parent is 0700.
@@ -34,7 +37,7 @@ try {
   for await (const _chunk of process.stdin) { /* parent retains only the lifetime pipe */ }
   server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));
-  console.log(JSON.stringify({...stats,provider}));
+  console.log(JSON.stringify({...stats,provider,...(diagnostics.length ? {diagnostics} : {})}));
 } catch {
   console.error('OCEAN_HOST_RELAY_FAILED');
   process.exitCode = 1;

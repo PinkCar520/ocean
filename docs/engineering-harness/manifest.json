@@ -80,7 +80,7 @@
       "remaining": [
         "Run shared primitive browser tests and verify screenshot evidence; establish reviewed pixel baselines",
         "Production host end-to-end coverage, native verification and remaining workspace test gaps",
-        "D2.4 exact head 7f0aa2c actual unified Harbor offline 4/4, real-model 2/2, CLI 754/754 and CLI Reliability PASS (47621020062). Required Quality blocked by legacy configuration test invocation and Desktop login language transition failure. Configuration preflight and interactive-readiness repair submitted; exact-head CI, cancellation, dependency lock, interrupted-attempt evidence and independent closure outstanding; no VERIFIED promotion"
+        "D2.4 head 7f0aa2c unified Harbor offline 4/4 and paid 2/2 passed. At 1f39351 all required deterministic gates including Infrastructure and visual passed; paid 0/2 HARBOR_TRIAL_FAILED, host proxy error stage unknown. Provider stage/cause diagnostic candidate with 11 injected fault regressions pending exact-head CI. No root-cause claim, no added paid trigger or retry; cancellation, dependency lock, interrupted-attempt evidence and independent closure outstanding; no VERIFIED promotion"
       ]
     },
     {

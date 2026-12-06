@@ -134,6 +134,9 @@ async def run_trials(root, data, reports, host, port, baseline, real_config=None
                 result = await trial.run()
             if await resources() != baseline:
                 raise RuntimeError("Trial container/network cleanup incomplete")
+            if real and accounting.get("diagnostics"):
+                # Host records only fixed enums and bounded numeric metadata.
+                print(f"{task}: provider diagnostics " + json.dumps(accounting["diagnostics"], separators=(",", ":")), flush=True)
             if result.exception_info is not None:
                 if real:
                     reports.append({"id": task, "passed": False, "failure": {"code": "HARBOR_TRIAL_FAILED"}, "hostAccounting": accounting})
