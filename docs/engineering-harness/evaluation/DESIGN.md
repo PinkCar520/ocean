@@ -1,0 +1,159 @@
+# Ocean Agent Evaluation — Technical Design
+
+- Version: v0.1 / Design candidate, not implementation approval
+- Date: 2026-12-06
+- Requirement: [PRD v0.2](./PRD.md)
+- Source audit: 4df4c9129db3381e37972ddacbed9819759b64a9
+- Governance: #168 architecture, #176 product acceptance, #175 current integration; existing EH-05/EH-08 only.
+- Reference scope: Anthropic evaluation methodology, Claude Code official documentation and local reference source, Harbor, OpenTelemetry, and current GitHub documentation for GitHub work.
+
+## 1. Architecture and decision boundaries (EV-01)
+
+Separate evaluation from product execution. No new Agent Loop, Runtime, persistence store, or duplicate general-purpose evaluator.
+
+```text
+Engineering Harness / T03
+  Task + Suite + fixed artifact + budget
+                    |
+            Trial coordinator
+             /              \
+  existing smoke runner      Harbor (candidate)
+             |               OceanInstalledAgent (adapter)
+             +---------------+
+                    |
+       actual Ocean CLI artifact (print / separate PTY tests)
+                    |
+        Ocean Core / Harness / Session / Tools
+                    |
+              final workspace
+                    |
+   trusted snapshot --> separate independent verifier
+                    |
+              Trial outcome + evidence
+
+  Runtime / model / tool boundaries --> OTel API
+                --> Host-owned SDK --> approved OTLP sink
+  existing journal / transcript --> authoritative recovery evidence
+  trial/report --> trace correlation (not dependent on export success)
+```
+
+The CLI and remote Worker own actual execution spans; Desktop and Web may own UI/transport spans, not a second copy of an execution span. Gateway HTTP and Worker are independent processes. OpenTelemetry is for observability, not a scoring engine. Harbor ATIF, OTel, and durable transcripts have different semantics; conversions are explicit, versioned and optional.
+
+## 2. Source findings and fixed candidate references
+
+| Item | Verified source | Design consequence |
+| --- | --- | --- |
+| Anthropic | [Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents), Jan 9 2026 | Independent task outcome/grader and repeated trials; capability and regression suites; preserve failed attempts |
+| Claude Code | [Monitoring](https://code.claude.com/docs/en/monitoring-usage); restored-src/src/utils/telemetry/instrumentation.ts, events.ts, telemetryAttributes.ts, entrypoints/init.ts in the Ocean reference tree | Explicit user/configured export, lifecycle, privacy filtering, event correlation; no private analytics port or identity collection |
+| Harbor | v0.28.0 candidate, commit [5e11705](https://github.com/harbor-framework/harbor/commit/5e117052dfa4a6262c93fc5d5655473b0ce38969); BaseAgent and BaseInstalledAgent blobs verified against commit; Apache-2.0 LICENSE from tag | Custom installed Agent, reuse framework scheduling, environment and result model; do not copy its provider-specific adapter or use default shared verifier |
+| Harbor task config | [Pinned configuration](https://github.com/harbor-framework/harbor/blob/5e117052dfa4a6262c93fc5d5655473b0ce38969/docs-mintlify/tasks/configuration.mdx) | verifier.environment_mode defaults to shared absent override; require separate; network defaults may be public, configure explicitly and test actual enforcement |
+| OTel GenAI | Candidate v0.1.0, commit [d0e74ba](https://github.com/open-telemetry/semantic-conventions-genai/commit/d0e74ba6c48bcc4ded473b1828a8212f06b23753); docs/gen-ai/gen-ai-spans.md and gen-ai-metrics.md read at this commit | Development semantics; pin mapping and update intentionally. Do not assume older metric names still apply. |
+| GitHub | [Contents API](https://docs.github.com/en/rest/repos/contents), [Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) | Read current official documentation before modifying workflows or API integration; current proposal does not modify workflows. |
+
+Observed Ocean implementation:
+- apps/cli/scripts/agentEval.mjs and agentEvalCases.mjs: compiled CLI subprocess, three allowed file tools, per-task budget, separate Docker oracle, strict checkpoint hash chain, redacted failure codes. Keep this working baseline.
+- packages/shared/core/src/runtime-contract.ts: run.created, run.transitioned, tool.proposed/prepared/settled/reconciled/rejected, run.completion_verified, skill.activated. These are authoritative lifecycle facts, not an exhaustive model instrumentation stream.
+- apps/cli/src/llm/core-local-runtime.ts: FileRuntimeEventStore for durable execution, MemoryRuntimeEventStore for ephemeral execution; onToolCall/onToolResult callbacks. apps/cli/src/repl.ts emits tool events. Do not capture raw input/result arguments from these callbacks.
+- apps/gateway/src/main.ts imports existing tracing/otel-sdk.ts. SDK starts on explicitly resolved endpoint; existing HTTP/Nest/Express auto-instrumentation and TracingService. startChatTrace currently ends its span immediately, so it cannot stand in for a full run span.
+- apps/gateway/src/worker/main.ts does not directly import the SDK; worker.module.ts includes MetricsModule. RunRunner and ToolExecutor increment counters. Actual exported Worker metrics/traces and indirect initialization remain unverified; do not claim they are absent based solely on imports.
+- apps/gateway/src/runtime/tool.runtime.ts passes raw RAG query to traceCall; tracing.service.ts records raw error.message and exception; skill.orchestrator.ts also records exceptions. Fix export privacy before expanding trace collection. Existing metrics.service.ts uses process-local snapshots plus OTel counters; confirm actual configured readers/exporters rather than assuming metrics reach a collector.
+- Full repository and every Host call-site enumeration, dependency lock and backend enforcement are still outstanding. Candidate design is limited to verified boundaries; no selection or production rollout approved.
+
+## 3. Task, suite and trial contract (EV-02, EV-06, EV-07)
+
+Use a single canonical task definition, independent of runner. Proposed fields: taskId, taskVersion, suite, sourceEvidence, instruction, initialFixtureDigest, permittedEntryMode, permissionProfile, toolProfile, resourceBudget, verifierVersion, forbiddenEffects, expectedEvidence, environmentDigest. Store task fixtures, trusted oracle and reference solution separately. If Harbor task folders are introduced, generate or reuse its native task format (instruction.md, task.toml, environment, tests); no separate duplicate task registry. Prefer native Harbor format if parity is proven; until then agentEvalCases.mjs remains canonical for existing tasks.
+
+Suites:
+- smoke: existing bug-fix and feature; constrained tools and explicit grants, not realistic default-tool behavior.
+- capability: representative user tasks with normal available tools and normal permission mode, including explicit user approval where needed. Report all attempts and outcomes.
+- regression: independently reviewed tasks promoted only after sufficient repeat evidence. Security invariants must pass deterministic checks irrespective of probabilistic score.
+- held-out: protected fixtures and independent graders; no answer material in prompts, agent filesystem, package archives or logs.
+
+A Trial binds immutable task/config/artifact/verifier/model/environment identity, one independent attempt, start/end times and result. Reset HOME, project, temp dirs and local dependencies for every attempt. Compare the same task/version/model/permission profile; report variability and provider failures explicitly. Model/provider version unknown must remain unknown. Current 2/2 is not a statistically established regression pass rate. Report k/n and uncertainty where samples permit, no silently dropped trials. Stability thresholds, sample count, frequency and spend require owner approval after measured pilot.
+
+## 4. Harbor adapter candidate (EV-03)
+
+Do not import Harbor into the npm product runtime. Keep Python dependency/toolchain isolated in engineering tooling. Proposed adapter boundary is a small custom installed agent, using Harbor import-path registration only after the actual pinned CLI/API and package dependencies are verified.
+
+BaseAgent contract at pinned source:
+- name(), version(): report actual installed product identity; version alone is insufficient, record artifact digest/SHA.
+- setup(environment): prepare isolated test identity and workspace; BaseInstalledAgent setup delegates to install then configure. Install exact prebuilt Ocean portable artifact and verify digest, never fetch arbitrary latest CLI from network.
+- run(instruction, environment, context): invoke installed executable as non-root environment user, pass user instruction safely as data, preserve normal authorization. Record structured status and bounded usage. Do not build executable shell commands from untrusted text; if environment.exec requires a shell, use fixed runner script plus safe argument/file transport.
+- populate_context_post_run(context): optional extraction of redacted metrics after logs sync. Do not infer success from terminal text or status alone.
+- resume/load/trajectory conversion: explicitly unsupported until real Ocean recovery fixtures and capability-specific acceptance. ATIF conversion is a later optional bridge, not required for independent outcome validation.
+
+Execution profile:
+1. Build exact CLI artifact once, install in private sandbox outside source checkout. Initial PoC may use the same compiled artifact as the current runner but must record which path.
+2. Reuse exact two existing task inputs and assertions, including randomized oracle probes and verified session checkpoint chain. Move shared helpers only when both runners actually use them.
+3. Model endpoint is an externally trusted bounded proxy with trial-scoped credential. Provider API key remains outside agent/verifier; no production secrets, Docker socket, repository token, or writable verifier mounted.
+4. Allow agent egress only to the approved proxy/explicit task service; verifier no-network and separate environment. Set verifier.environment_mode=separate and verifier.network_mode=no-network, verify support in chosen backend (not just accepted TOML). Set agent network policy explicitly. Fail closed if backend cannot enforce.
+5. After agent exit, stop writers and copy only validated declared candidate files as regular bounded files, verify no symlink/hardlink/extra writes. Independent verifier receives no mutable expected answers in agent container. Run current oracle/host assertions under existing security isolation. Never trust candidate-emitted reward or success marker. Do not rely on container separation alone to prevent result forgery.
+6. Sanitize before log persistence; inspect Harbor stdout/stderr, commands, context, trajectory, exception messages and synchronized artifact paths for secret/content leakage. Disable or confine unsafe upstream logs. No raw provider request/response exports. Use synthetic canaries for tests.
+7. Clean containers, proxy tokens, scratch, workspace and trial state on success, failure, cancellation and timeout. Preserve only allowlisted evidence.
+
+Harbor may simplify scheduling, but not all required security guarantees are proven. If separate verifier file transfer, egress policy, non-root execution, budget, evidence redaction, or cleanup cannot meet baseline, retain current runner and revise adapter or reject candidate. No broad permission bypass. Do not enable paid Harbor automatically.
+
+## 5. Graders and outcome (EV-04)
+
+Reuse independent code-based probes and actual environment checks. Task passes only if product execution succeeds, required evidence is present, workspace/effect policy passes and every required grader passes. Model-based or human grading optional, explicitly scoped and versioned; never substitute for deterministic safety or functional assertions.
+
+Outcome taxonomy (proposed report values):
+- passed: all required assertions pass.
+- task_failed: valid execution and grader evidence shows failure to meet task requirements.
+- product_failed: product execution/state/contract failure with evidence.
+- evaluator_failed: verifier/config/fixture/infrastructure failure; unknown task ability.
+- provider_failed: API/usage/protocol failure; unknown task ability.
+- budget_exhausted / cancelled: incomplete trial, not pass.
+- indeterminate: missing required evidence or cannot attribute cause; not pass.
+
+Preserve existing stage/code evidence. WORKSPACE_INTEGRITY_FAILED alone does not prove model violation; distinguish actual unauthorized effect from evaluator schema mismatch. A failure to upload proof is not a success. Separate verifier crashes from incorrect code execution results with explicit trusted wrapper and exit/status checks.
+
+Test the evaluator itself with known good/bad solutions, extra workspace files, valid/forged checkpoints, hardlink/symlink, forged reward, unavailable model, malformed response, quota and cleanup. Original expected outputs must never enter candidate environment.
+
+## 6. OpenTelemetry architecture (EV-05)
+
+Do not create a second runtime event bus. Reuse existing shared Core call boundaries and Host-specific instrumentation. Design candidate: small optional typed instrumentation port or existing suitable hook (first check actual caller); Core stays independent of SDK lifecycle and no-op when disabled. Host owns one SDK per actual process and propagator configuration. For Gateway extend existing tracing/otel-sdk.ts, TracingService and MetricsService; avoid duplicate SDK. CLI lazy initializes only after trusted config/consent, analogous to Claude Code. Worker explicitly initialize its own process integration only after verifying current indirect imports and lifecycle. Do not add an exporter to UI Hosts that do not own execution just to duplicate counts.
+
+| Semantic unit | Instrumentation owner | Evidence |
+| --- | --- | --- |
+| invocation/run | actual Core execution host | committed run identity, lifecycle status |
+| model call | actual provider dispatch/stream completion boundary | requested and reported model, status, observed token usage, latency |
+| tool | authorization and actual executor | invocation ID, normalized name, permission decision, actual terminal status |
+| Skill/MCP/Subagent | existing activation, connection and delegation boundaries | bounded metadata, parent-child/link identity |
+| compaction/recovery | existing context and recovery boundaries | counts, reason category, duration, no transcript text |
+| trial/verification | external Eval Harness | trial ID, independent grader result, artifact reference |
+
+Use official pinned GenAI field definitions and stability status, not a homemade trace protocol. Confirm exact span kinds, names and required fields before implementation. Verified candidate names include gen_ai.operation.name, gen_ai.provider.name, gen_ai.request.model, gen_ai.response.model; verify token usage attributes and applicable inference/tool/agent metrics against pinned specification. In particular pinned gen-ai-metrics.md excludes inference, embeddings, execute-tool and invoke-agent from generic operation.duration when dedicated metrics apply. Do not emit both for one call. Preserve unknown usage rather than treating it as zero.
+
+For Ocean-specific facts without standard attributes, use an explicitly documented ocean.* namespace. Session/run/trial/invocation identifiers only in restricted trace/log context, never default metric dimensions. Use allowlisted bounded dimensions for metric names and tags. W3C trace context across trusted HTTP/queue boundaries; do not accept incoming baggage as authorization or forward it to arbitrary external tools. For asynchronous continuation/recovery, use span links or new spans tied to existing durable IDs, not reopen an ended span. Count real provider attempts and tool execution once, not twice due to adapters/replay. Keep trace IDs separate from durable authority, do not mutate a persisted journal to add tracing side effects.
+
+Privacy and reliability:
+- No implicit telemetry endpoint. Disabled export by default for CLI and no unapproved remote destination. Retain existing explicit Gateway configuration semantics pending migration review.
+- Allowlist scalar attributes and normalized errors before span/event construction. Do not merely redact after export. Replace raw RAG query and exception/message recording for existing exported traces with safe counts/status/error category; inspect auto-instrumentation headers, URLs, query strings, DB metadata and error stack paths. No raw prompts, source, file paths, tool args/results, secrets, credentials, system messages, identity or reasoning by default.
+- Bounded buffering/timeouts, sampling/cardinality limits, exporter failures never change task behavior or approval. Host shutdown flush with deadline; never use OTel shutdown to override product exit status. Confirm SDK version and compatible exporters; use one shutdown lifecycle per process. No production collector deployment in this phase.
+- Offline test exporter validates parent/child/link semantics, recorded durations/token unit, failure paths, propagation, sampling and zero leakage with canaries. A missing trace is observable as missing evidence, not task success or recovery authority.
+
+## 7. Reports and CI (EV-09, EV-10)
+
+Proposed versioned normalized report is a small extension of current evidence, not a second durable state store: artifact SHA/digest, suite/task/version, trialId, attempt, runner/version, host/entry mode, permission/tool profile version, verifier/environment digest, model/provider ID, budget config, status/stage/code, grader summaries, allowed-effect evidence, elapsed time, measured tokens/usageComplete, cost or unknown, optional trace ID/export status. Bound data size; do not persist raw agent text. Validate schema and reject unknown mandatory values; report failed setup and cleanup separately; aggregation keeps every attempt.
+
+Current CI remains unchanged: approved PR #175 ready same-repo allowlist, explicit named Eval secret in ocean-cli-eval, early parallel Eval, full independent deterministic Quality Gate. Existing smoke budgets remain 8 requests/task, 2048 output tokens/request, 180s CLI timeout, bounded request/response bytes. Actual end-to-end total token and USD budget for expansion requires approval; current proxy does not establish a USD ceiling. Future dedup key must include exact tested artifact, model/runner/task/verifier/budget configuration, not only Git SHA; retain historical failure evidence. No automatic retries of task failures; infrastructure retry only if separately authorized and budgeted, preserve each attempt. Do not widen branch/secret access, alter rulesets, change required check names or introduce paid CI before independent review and current official GitHub documentation. Environment rules and actual merge requirements remain unverified.
+
+## 8. Delivery plan and PoC acceptance
+
+| Stage | Concrete implementation / exit |
+| --- | --- |
+| D0 (this draft) | Review design, fix reference version/lock, verify backend and current Host coverage; no status promotion |
+| D1 offline PoC | Actual pinned Harbor installed in disposable engineering environment; invoke exact Ocean CLI with deterministic local provider; reuse two tasks and trusted oracle; positive and deliberately failing cases; compare existing runner; measure artifact identity, separate verifier, egress, credentials, permissions, cleanup and report |
+| D2 paid parity | Only after D1 independent PASS and approved cost; execute existing two Qwen4-Max tasks under matching constraints; retain both actual reports; no additional automatic paid suites |
+| D3 OTel minimum slice | Add one optional instrumentation boundary, reuse Host SDK; end-to-end CLI run -> model -> tool -> report in-memory exporter tests; fix verified raw-data export issues; extend Worker/Gateway after lifecycle proof |
+| D4 behavioral and engineering pilot | 5–10 candidate tasks drawn from #176 real gaps; multi-file, build/test, real approval, Skill/MCP/Subagent, session recovery, denial; reuse existing product E2E harness, not Harbor for all UI checks |
+| D5 independent acceptance | Exact artifact + all relevant T01–T05 evidence; repeated trials, approved budgets, staged regression promotion; no general claim of complete CLI or all Hosts |
+
+D1 acceptance matrix: actual CLI binary identity; correct and incorrect task outcomes; same model fixture with same tool/permission constraints; separate verifier cannot be influenced by candidate reward; no secret or raw contents in exported evidence; egress deny probe; timeout/cancel cleanup; checkpoint valid and tamper rejection; deterministic reproduction instructions. A D1 offline success cannot establish real-model parity; D2 must use real provider and explicitly approved budget. If adapter requires changes to product authorization, stop and review rather than bypassing.
+
+Unresolved blockers: exact Harbor package/lock and runtime backend setup; separate environment snapshot/transfer and network enforcement; all-host telemetry inventory and SDK compatibility; official specification field-by-field mapping; owner approval for paid expansion, retention and real services; branch rules/access; independent PoC execution. Current environment has not run Harbor, installed new dependencies, or invoked real model in this task. This candidate is not an implementation claim.
+
+## 9. Governance
+
+Use existing PR #175 and #176; maintain docs/engineering-harness/manifest.json as sole Engineering Harness state ledger. No new migration tracker, no duplicated roadmap. Implementation paths are proposals until inventory confirms no existing equivalent. Update only relevant existing modules after exact-revision evidence. No automatic merge; retain all previous baseline tests and acceptance evidence. Do not change PRD approval or promote any capability on the basis of this document.
