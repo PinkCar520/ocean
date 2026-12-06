@@ -1,7 +1,7 @@
 import { generateText, type ModelMessage } from 'ai';
 import { isNativeDeepSeek, providerMessages, anthropicContinuation, providerMessageIdentity } from './provider-continuation.js';
 import { canRetryInitialRequest, withProviderRetry } from './providerRetry.js';
-import { assertModelResponseComplete, skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
+import { recordAgentUsage, assertModelResponseComplete, skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
 
 /** AI SDK adapter for the portable Agent Core. The model never executes tools.
  * Tool effects are exclusively dispatched by the host ToolRuntime.
@@ -35,6 +35,7 @@ export function createAiSdkModelPort(options: {
       }), canRetryInitialRequest(messages), signal);
       signal?.throwIfAborted();
       assertModelResponseComplete(result.finishReason, result.toolCalls.length);
+      try { recordAgentUsage(result.totalUsage); } catch { /* usage observation only */ }
       const continuation = { ...providerMessageIdentity(result.response?.id), ...anthropicContinuation(options.model, result.content),
         ...(isNativeDeepSeek(options.model) && result.reasoningText ? { deepseekReasoning: result.reasoningText } : {}) };
       if (result.toolCalls.length) {

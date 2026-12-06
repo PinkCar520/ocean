@@ -213,3 +213,5 @@ export type { SessionPermissionUpdate, SessionPermissionContext } from './permis
 export { parseArguments, parseArgumentNames, generateProgressiveArgumentHint, substituteArguments } from './skills/argumentSubstitution.js';
 
 export { parseSkillPaths, matchesSkillPaths } from './skills/conditionalSkills.js';
+
+export { traceWorkerDelivery, traceWorkerModel, traceWorkerTool, traceCliRun, traceCliModel, traceCliTool, recordAgentUsage } from './observability/agentTrace.js';

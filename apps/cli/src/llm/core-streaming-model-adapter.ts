@@ -2,7 +2,7 @@ import { streamText, type ModelMessage } from 'ai';
 import { isNativeDeepSeek, isNativeAnthropic, anthropicMetadata, anthropicContinuation, providerMessages, modelStreamError, providerMessageIdentity } from './provider-continuation.js';
 import { canRetryInitialRequest, withProviderRetry } from './providerRetry.js';
 import { observeContentStream, type ContentStreamEvent, type ContentBlockKind } from './contentStream.js';
-import { assertModelResponseComplete, skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
+import { recordAgentUsage, assertModelResponseComplete, skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
 
 /** Streaming AI SDK adapter. No tool execute callbacks are exposed to the model. */
 export function createAiSdkStreamingModelPort(options: {
@@ -21,6 +21,7 @@ export function createAiSdkStreamingModelPort(options: {
       const requestMessages = providerMessages(options.model, messages);
       return withProviderRetry(async markContentStarted => {
       let responseId: string | undefined;
+      let reportedUsage: { inputTokens?: number; outputTokens?: number } | undefined;
       const blocks = new Map<string, { kind: ContentBlockKind; text: string; ended: boolean; metadata?: { signature?: string; redactedData?: string } }>();
       const anthropic = isNativeAnthropic(options.model);
       const rememberMetadata = (id: string, metadata: unknown) => {
@@ -87,7 +88,7 @@ export function createAiSdkStreamingModelPort(options: {
             case 'tool-input-start': start('tool-input', part.id, part.toolName); break;
             case 'tool-input-delta': delta('tool-input', part.id, part.delta); break;
             case 'tool-input-end': stop('tool-input', part.id); break;
-            case 'finish-step': responseId = part.response.id; break;
+            case 'finish-step': responseId = part.response.id; reportedUsage = part.usage; break;
             case 'tool-call': markContentStarted(); break;
             case 'error': captureError(part.error); break;
             case 'abort': throw new Error('Model stream aborted');
@@ -106,6 +107,7 @@ export function createAiSdkStreamingModelPort(options: {
       }
       const text = [...blocks.values()].filter(block => block.kind === 'text').map(block => block.text).join('');
       const reasoning = [...blocks.values()].filter(block => block.kind === 'thinking').map(block => block.text).join('');
+      recordAgentUsage(reportedUsage);
       emit({ type: 'request-end' });
       const continuation = {
         ...providerMessageIdentity(responseId),

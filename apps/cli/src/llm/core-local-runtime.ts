@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { ModelMessage } from 'ai';
 import {
   AgentExecutionEngine,
+  traceCliRun, traceCliModel, traceCliTool,
   AgentRuntime,
   MemoryRuntimeEventStore,
   type RuntimeEventStore,
@@ -32,6 +33,7 @@ import { createAiSdkModelPort } from './core-model-adapter.js';
 import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js';
 import { assistantMessageFromDecision, messagesFromDecision } from './messages.js';
 import type { ContentStreamEvent } from './contentStream.js';
+import { flushCliTracing } from '../observability/cliTracing.js';
 
 /**
  * Programmatic local execution entrypoint for Ocean Core v2.
@@ -361,7 +363,7 @@ async function executeCoreLocal(
           if (conditionalBlocked(invocation.toolName, invocation.input)) return { error: 'Conditional Skill is not available for the files used in this session.' };
           const blocked = await options.beforeToolUse?.(invocation.toolName, invocation.input, invocation.id);
           if (blocked) return { error: blocked };
-          const output = await rawHost.execute(invocation);
+          const output = await traceCliTool({ runId: options.runId, sessionId: options.sessionId }, () => rawHost.execute(invocation));
           return options.afterToolUse
             ? await options.afterToolUse(invocation.toolName, invocation.input, invocation.id, output)
             : output;
@@ -415,7 +417,7 @@ async function executeCoreLocal(
         const modelPort = options.streaming
           ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onText: options.onText, onStreamEvent: options.onStreamEvent })
           : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools });
-        return modelPort.next(messages, signal, policy);
+        return traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next(messages, signal, policy));
       },
     },
     transcript: {
@@ -469,7 +471,13 @@ async function executeCoreLocal(
     toMessages: messagesFromDecision,
     completion: options.completion,
   });
-  return options.resume
-    ? engine.resume(options.sessionId, options.runId, options.maxSteps, options.signal)
-    : engine.run(options.sessionId, options.runId, options.maxSteps, options.signal);
+  try {
+    return await traceCliRun({ runId: options.runId, sessionId: options.sessionId }, options.signal, () => options.resume
+      ? engine.resume(options.sessionId, options.runId, options.maxSteps, options.signal)
+      : engine.run(options.sessionId, options.runId, options.maxSteps, options.signal));
+  } finally {
+    // Some native REPL exit paths exit immediately. Flush completed turn
+    // evidence here; do not depend on process exit handlers.
+    await flushCliTracing();
+  }
 }

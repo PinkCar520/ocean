@@ -20,6 +20,7 @@ import chalk from 'chalk';
 import * as os from 'node:os';
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
+import { startCliTracing, stopCliTracing } from './observability/cliTracing.js';
 
 // ESM __dirname replacement
 const __filename = fileURLToPath(import.meta.url);
@@ -31,6 +32,8 @@ const __dirname = path.dirname(__filename);
 const envRoot = path.resolve(__dirname, '../../..');
 // Explicit process environment wins over project .env, which wins over root .env.
 const explicitEnv = { ...process.env };
+// Configure exporter before loading any workspace dotenv.
+await startCliTracing(explicitEnv);
 // Only the launcher may select the managed settings file.
 const managedSettingsPath = process.env.OCEAN_MANAGED_SETTINGS_PATH;
 // The repository fallback is only valid for a workspace checkout, not a relocated CLI.
@@ -408,4 +411,4 @@ registerSessionCommands(program);
 await program.parseAsync(process.argv).catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
-});
+}).finally(stopCliTracing);

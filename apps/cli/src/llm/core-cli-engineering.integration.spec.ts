@@ -19,6 +19,17 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     { name: 'bash', arguments: { command: 'node --test sum.test.cjs' } },
   ];
   const requests: Array<Array<{ role: string; content: unknown }>> = [];
+  const telemetry: any[] = [];
+  const collector = createServer(async (req, res) => {
+    if (req.method !== 'POST' || req.url !== '/v1/traces') { res.writeHead(404).end(); return; }
+    try {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const decoded = JSON.parse(raw);
+      telemetry.push(...decoded.resourceSpans.flatMap((r: any) => r.scopeSpans.flatMap((s: any) => s.spans)));
+      res.writeHead(200, {'content-type': 'application/json'}).end('{}');
+    } catch { res.writeHead(400).end(); }
+  });
   const server = createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
@@ -56,11 +67,18 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     git('add', 'sum.cjs', 'sum.test.cjs');
     // Compare against the staged original; do not depend on a user's Git identity or hooks.
     expect(() => execFileSync(process.execPath, ['--test', 'sum.test.cjs'], { cwd: workspace, stdio: 'pipe' })).toThrow();
+    collector.listen(0, '127.0.0.1');
+    await once(collector, 'listening');
+    const otlp = collector.address();
+    if (!otlp || typeof otlp === 'string') throw Error('Expected local collector');
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const addr = server.address();
     if (!addr || typeof addr === 'string') throw Error('Expected loopback provider');
     const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
+      OCEAN_ENABLE_TELEMETRY: 'true', OTEL_SDK_DISABLED: 'false', OTEL_TRACES_EXPORTER: 'otlp',
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://127.0.0.1:' + otlp.port + '/v1/traces',
+      OTEL_EXPORTER_OTLP_COMPRESSION: 'none', OTEL_EXPORTER_OTLP_TRACES_COMPRESSION: 'none',
       OCEAN_API_KEY: 'engineering-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture', LOCAL_MODEL: 'engineering-fixture',
       LOCAL_BASE_URL: 'http://127.0.0.1:' + addr.port + '/v1' };
@@ -76,6 +94,20 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     const result = JSON.parse(stdout);
     expect(result).toMatchObject({ status: 'succeeded', text: 'ENGINEERING_FIX_COMPLETE', sessionId: expect.any(String) });
     expect(requests).toHaveLength(4);
+    const parent = telemetry.find(s => s.name === 'ocean.agent.run');
+    expect(parent).toBeDefined();
+    const models = telemetry.filter(s => s.name === 'ocean.model.call');
+    const tools = telemetry.filter(s => s.name === 'ocean.tool.execute');
+    expect(models).toHaveLength(4);
+    expect(tools).toHaveLength(3);
+    for (const span of [...models, ...tools]) {
+      expect(span.traceId).toBe(parent.traceId);
+      expect(span.parentSpanId).toBe(parent.spanId);
+    }
+    const wire = JSON.stringify(telemetry);
+    for (const privateValue of ['engineering-fixture', 'ENGINEERING_FIX_COMPLETE', 'sum.cjs', 'a - b', 'a + b', workspace, 'Fix the sum implementation']) {
+      expect(wire).not.toContain(privateValue);
+    }
     const toolResult = (request: typeof requests[number]) =>
       JSON.stringify(request.filter(message => message.role === 'tool').at(-1)?.content);
     expect(toolResult(requests[1])).toContain('a - b');
@@ -98,6 +130,10 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     expect(requests).toHaveLength(4);
 
   } finally {
+    if (collector.listening) {
+      collector.closeAllConnections();
+      await new Promise<void>(resolve => collector.close(() => resolve()));
+    }
     if (server.listening) {
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
