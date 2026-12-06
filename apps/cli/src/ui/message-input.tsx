@@ -12,7 +12,7 @@ import { useArrowKeyHistory } from '../hooks/useArrowKeyHistory.js';
 import { useHistorySearch } from '../hooks/useHistorySearch.js';
 import { HistorySearchDialog } from './HistorySearchDialog.js';
 
-import { rankExtraReferences, type ReferenceExtra } from './referenceExtras.js';
+import { unifiedReferenceSuggestions, type ReferenceExtra } from './referenceExtras.js';
 import { FileSuggestionIndex } from './fileSuggestionIndex.js';
 
 type InputSuggestion = SuggestionItem;
@@ -147,9 +147,8 @@ export function MessageInput({
     if (historyNav.isActive() || searchRecall.current || dismissedRef.current === val) return [];
     const reference = activeReference(val, offset);
     if (reference) {
-      const files = fileSuggestionIndex.current.search(reference.query).map(path => ({ name: formatReference(path), desc: path.endsWith('/') ? 'Directory' : 'File', path }));
-      const extras = rankExtraReferences(extraReferencesRef.current, reference.query).map(item => ({ name: formatReference(item.path), desc: item.description, path: item.path }));
-      return [...files, ...extras.filter(item => !files.some(file => file.path === item.path))];
+      return unifiedReferenceSuggestions(fileSuggestionIndex.current.searchWithScores(reference.query,15),extraReferencesRef.current,reference.query)
+        .map(item=>({name:formatReference(item.path),desc:item.description,path:item.path}));
     }
     const midCommand = findMidInputSlashCommand(val, offset);
     if (!midCommand && (!val.startsWith('/') || val.includes(' ') || offset !== val.length)) return [];

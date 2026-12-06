@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { agentReferenceSuggestions, mcpReferenceSuggestions, resolveExtraReference, rankExtraReferences } from './referenceExtras.js';
+import { agentReferenceSuggestions, mcpReferenceSuggestions, resolveExtraReference, rankExtraReferences, unifiedReferenceSuggestions } from './referenceExtras.js';
 import { attachReferences, allowedReferenceTool, referenceSummaries } from './contextReferences.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 
@@ -36,4 +36,16 @@ it('fails closed before MCP resource discovery/read when server-specific permiss
   expect(policy.evaluate).toHaveBeenCalledWith('mcp_list_resources',{server:'docs'},'docs');
   expect(execute).not.toHaveBeenCalled();
   expect(await mcpReferenceSuggestions(['docs'],async()=>{throw Error('denied')})).toEqual([]);
+});
+
+
+it('interleaves Fuse-ranked extras with Nucleo files and caps the unified list',()=>{
+  const files=Array.from({length:20},(_,i)=>({path:'src/review'+i+'.ts',score:0.7+i/100}));
+  const extras=agentReferenceSuggestions([{name:'reviewer',description:'Review changes'}]);
+  const result=unifiedReferenceSuggestions(files,extras,'reviewer');
+  expect(result).toHaveLength(15);
+  expect(result[0]).toMatchObject({path:'reviewer (agent)',kind:'agent'});
+  expect(unifiedReferenceSuggestions([{path:'reviewer (agent)',score:0}],extras,'reviewer'))
+    .toMatchObject([{path:'reviewer (agent)',kind:'agent'}]);
+  expect(unifiedReferenceSuggestions([],extras,'revewer')).toMatchObject([{kind:'agent'}]);
 });

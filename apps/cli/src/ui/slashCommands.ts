@@ -1,3 +1,4 @@
+import Fuse from 'fuse.js';
 import { generateProgressiveArgumentHint, parseArguments } from '@ocean/core';
 
 /** Reference commands.ts and commandSuggestions.ts: a single catalog for native and
@@ -57,40 +58,65 @@ export function commandCatalog(dynamic: readonly CommandDescriptor[] = []): Comm
   return result;
 }
 
-/** Reference priority: exact name, exact alias, name prefix, alias prefix,
- * then command-part / description matches. No dependency on an uninstalled
- * Fuse index; deterministic tie order preserves the Ocean command menu. */
+/** Port the reference command search keys and scoring. Cache only immutable
+ * searchable metadata; dispatch and availability always use the live catalog. */
+type CommandSearchItem = {
+  commandName: string;
+  partKey?: string[];
+  descriptionKey: string[];
+  aliasKey?: string[];
+};
+let fuseCache: {signature:string;fuse:Fuse<CommandSearchItem>} | undefined;
+function getCommandFuse(catalog: readonly CommandDescriptor[]): Fuse<CommandSearchItem> {
+  const data=catalog.filter(cmd=>!cmd.hidden).map(cmd=>{
+    const commandName=cmd.name.slice(1);
+    const parts=commandName.split(/[:_-]/g).filter(Boolean);
+    return {commandName,partKey:parts.length>1?parts:undefined,
+      descriptionKey:cmd.desc.split(' ').map(word=>word.toLowerCase().replace(/[^a-z0-9]/g,'')).filter(Boolean),
+      aliasKey:cmd.aliases?.map(alias=>alias.replace(/^\//,''))};
+  });
+  const signature=JSON.stringify(data);
+  if(fuseCache?.signature===signature)return fuseCache.fuse;
+  const fuse=new Fuse(data,{includeScore:true,threshold:0.3,location:0,distance:100,
+    keys:[{name:'commandName',weight:3},{name:'partKey',weight:2},
+      {name:'aliasKey',weight:2},{name:'descriptionKey',weight:0.5}]});
+  fuseCache={signature,fuse};
+  return fuse;
+}
+
 export function commandSuggestions(input: string, dynamic: readonly CommandDescriptor[] = [], prefixOnly = false, usage: ReadonlyMap<string,number> = new Map()): CommandDescriptor[] {
   if (!input.startsWith('/') || /\s/.test(input)) return [];
-  const query = input.toLowerCase();
-  const word = query.slice(1);
-  const score = (command: CommandDescriptor) => {
-    const name = command.name.toLowerCase();
-    const aliases = command.aliases?.map(alias => alias.toLowerCase()) ?? [];
-    if (name === query) return 0;
-    if (command.hidden) return 9;
-    if (aliases.includes(query)) return 1;
-    if (name.startsWith(query)) return 2;
-    if (aliases.some(alias => alias.startsWith(query))) return 3;
-    if (prefixOnly || !word) return 9;
-    if (name.slice(1).split(/[:_-]/).some(part => part.startsWith(word))) return 4;
-    if (name.includes(word)) return 5;
-    if (command.desc.toLowerCase().split(/\s+/).some(part => part.startsWith(word))) return 6;
-    return 9;
-  };
-  const catalog = commandCatalog(dynamic);
-  const usageScore = (command: CommandDescriptor) => BUILTINS.includes(command) ? 0 : usage.get(command.name) ?? 0;
-  // Preserve Ocean's native order while putting up to five recent prompt
-  // commands first, as in the reference empty-query command menu.
-  if (!word) {
-    const visible = catalog.filter(command => !command.hidden);
-    const recent = visible.filter(command=>usageScore(command)>0).sort((a,b)=>usageScore(b)-usageScore(a)).slice(0,5);
+  const query=input.toLowerCase(),word=query.slice(1);
+  const catalog=commandCatalog(dynamic);
+  const usageScore=(command:CommandDescriptor)=>BUILTINS.includes(command)?0:usage.get(command.name)??0;
+  // Preserve Ocean's existing native menu order for an empty query.
+  if(!word){
+    const visible=catalog.filter(command=>!command.hidden);
+    const recent=visible.filter(command=>usageScore(command)>0).sort((a,b)=>usageScore(b)-usageScore(a)).slice(0,5);
     return [...recent,...visible.filter(command=>!recent.includes(command))];
   }
-  return catalog.map((command,index)=>({command,index,score:score(command)}))
-    .filter(item=>item.score<9).sort((a,b)=>a.score-b.score||
-      (a.score===2 ? a.command.name.length-b.command.name.length : 0) ||
-      usageScore(b.command)-usageScore(a.command)||a.index-b.index).map(item=>item.command);
+  const fuzzy=new Map<string,number>();
+  if(!prefixOnly)for(const result of getCommandFuse(catalog).search(word))
+    fuzzy.set('/'+result.item.commandName.toLowerCase(),result.score??0.5);
+  const priority=(command:CommandDescriptor)=>{
+    const name=command.name.toLowerCase(),aliases=command.aliases?.map(alias=>alias.toLowerCase())??[];
+    if(name===query)return 0;
+    if(command.hidden)return 9;
+    if(aliases.includes(query))return 1;
+    if(name.startsWith(query))return 2;
+    if(aliases.some(alias=>alias.startsWith(query)))return 3;
+    return !prefixOnly&&fuzzy.has(name)?4:9;
+  };
+  const aliasLength=(command:CommandDescriptor)=>Math.min(...(command.aliases??[]).filter(alias=>alias.toLowerCase().startsWith(query)).map(alias=>alias.length));
+  return catalog.map((command,index)=>({command,index,priority:priority(command),score:fuzzy.get(command.name.toLowerCase())??0}))
+    .filter(item=>item.priority<9).sort((a,b)=>{
+      if(a.priority!==b.priority)return a.priority-b.priority;
+      if(a.priority===2&&a.command.name.length!==b.command.name.length)return a.command.name.length-b.command.name.length;
+      if(a.priority===3&&aliasLength(a.command)!==aliasLength(b.command))return aliasLength(a.command)-aliasLength(b.command);
+      const difference=a.score-b.score;
+      if(Math.abs(difference)>0.1)return difference;
+      return usageScore(b.command)-usageScore(a.command)||a.index-b.index;
+    }).map(item=>item.command);
 }
 
 export function commandHelp(dynamic: readonly CommandDescriptor[] = []): string {

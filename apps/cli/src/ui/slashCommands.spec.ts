@@ -57,3 +57,13 @@ it('ranks recently used prompt commands ahead of native rows and preserves exact
   expect(commandSuggestions('/',dynamic,false,usage).slice(0,3).map(cmd=>cmd.name)).toEqual(['/review-code','/review-old','/help']);
   expect(commandSuggestions('/review-old',dynamic,false,usage)[0]?.name).toBe('/review-old');
 });
+
+
+it('uses reference Fuse search for typos and description keys without changing exact and prefix priority',()=>{
+  const dynamic=[{name:'/deployment-audit',desc:'Inspect release provenance'},{name:'/review-code',desc:'Check modifications'}];
+  expect(commandSuggestions('/deplyment',dynamic).map(cmd=>cmd.name)).toContain('/deployment-audit');
+  expect(commandSuggestions('/provenance',dynamic).map(cmd=>cmd.name)).toContain('/deployment-audit');
+  expect(commandSuggestions('/deplyment',dynamic,true)).toEqual([]);
+  expect(commandSuggestions('/review-code',dynamic)[0]?.name).toBe('/review-code');
+  expect(commandSuggestions('/deplyment',[]).map(cmd=>cmd.name)).not.toContain('/deployment-audit');
+});

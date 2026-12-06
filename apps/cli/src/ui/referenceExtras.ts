@@ -1,27 +1,50 @@
+import Fuse from 'fuse.js';
+import type { SearchResult } from '../utils/fileIndex/index.js';
 /**
  * Agent and MCP resource sources adapted from restored-src/src/hooks/unifiedSuggestions.ts
  * and restored-src/src/utils/attachments.ts. All resource I/O uses the caller's
  * authorized tool adapter. Mentions never authorize agent execution or resource reads.
  */
-export type ReferenceExtra = { path: string; description: string; kind: 'agent' | 'mcp_resource' };
+export type ReferenceExtra = { path: string; description: string; kind: 'agent' | 'mcp_resource'; name?: string; server?: string; agentType?: string };
 export type ReferenceAgent = { name: string; description: string };
 const safeDescription = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 240);
 type ResourceReader = (name: 'mcp_list_resources' | 'mcp_read_resource', input: Record<string, unknown>) => Promise<any>;
 type ResourceMetadata = { uri: string; name?: string; description?: string };
 
 export function agentReferenceSuggestions(agents: readonly ReferenceAgent[]): ReferenceExtra[] {
-  return agents.map(agent => ({ path: agent.name + ' (agent)', description: safeDescription(agent.description), kind: 'agent' }));
+  return agents.map(agent => ({ path: agent.name + ' (agent)', description: safeDescription(agent.description), agentType: agent.name, kind: 'agent' }));
+}
+
+const MAX_UNIFIED_SUGGESTIONS=15;
+const safeExtras=(extras:readonly ReferenceExtra[])=>extras.filter(item=>! /[\x00-\x1f\x7f-\x9f"]/.test(item.path));
+function scoredExtras(extras:readonly ReferenceExtra[],query:string) {
+  const data=safeExtras(extras).map(extra=>({...extra,displayText:extra.path}));
+  if(!query)return data.map(item=>({item,score:0}));
+  const fuse=new Fuse(data,{includeScore:true,threshold:0.6,keys:[
+    {name:'displayText',weight:2},{name:'name',weight:3},{name:'server',weight:1},
+    {name:'description',weight:1},{name:'agentType',weight:3},
+  ]});
+  return fuse.search(query,{limit:MAX_UNIFIED_SUGGESTIONS}).map(result=>({item:result.item,score:result.score??0.5}));
 }
 
 export function rankExtraReferences(extras: readonly ReferenceExtra[], query: string): ReferenceExtra[] {
-  const lower = query.toLowerCase();
-  const score = (item: ReferenceExtra) => {
-    const path = item.path.toLowerCase();
-    return path === lower ? 0 : path.startsWith(lower) ? 1 : path.includes(lower) ? 2 :
-      item.description.toLowerCase().includes(lower) ? 3 : 4;
-  };
-  return extras.filter(item => !/[\x00-\x1f\x7f-\x9f"]/.test(item.path) && score(item) < 4)
-    .sort((a,b) => score(a)-score(b) || a.path.localeCompare(b.path)).slice(0,15);
+  return scoredExtras(extras,query).slice(0,MAX_UNIFIED_SUGGESTIONS).map(result=>result.item);
+}
+
+export type UnifiedReference = {path:string;description:string;kind:'file'|'agent'|'mcp_resource'};
+/** Reference unifiedSuggestions.ts: score files using Nucleo and remote/agent
+ * metadata using Fuse, then merge by score. Exclude ambiguous duplicate
+ * paths rather than showing a file that resolves to an extra reference. */
+export function unifiedReferenceSuggestions(files:readonly SearchResult[],extras:readonly ReferenceExtra[],query:string):UnifiedReference[] {
+  const available=safeExtras(extras);
+  const extraPaths=new Set(available.map(item=>item.path));
+  const counts=new Map<string,number>();
+  for(const item of available)counts.set(item.path,(counts.get(item.path)??0)+1);
+  const rankedFiles=files.filter(file=>!extraPaths.has(file.path)).map(file=>({
+    item:{path:file.path,description:file.path.endsWith('/')?'Directory':'File',kind:'file' as const},score:file.score
+  }));
+  const rankedExtras=scoredExtras(available.filter(item=>counts.get(item.path)===1),query);
+  return [...rankedFiles,...rankedExtras].sort((a,b)=>a.score-b.score).slice(0,MAX_UNIFIED_SUGGESTIONS).map(result=>result.item);
 }
 
 async function listResources(server: string, read: ResourceReader): Promise<ResourceMetadata[]> {
@@ -53,6 +76,7 @@ export async function mcpReferenceSuggestions(servers: readonly string[], read: 
     ? entry.value.resources.map(resource => ({
         path: entry.value.server + ':' + resource.uri,
         description: safeDescription(resource.description || resource.name || resource.uri),
+        server: entry.value.server, name: resource.name || resource.uri,
         kind: 'mcp_resource' as const,
       })) : []);
 }
