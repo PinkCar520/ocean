@@ -2,6 +2,9 @@ name: Ocean CLI Agent Evaluation
 on:
   workflow_dispatch:
   workflow_call:
+    secrets:
+      OCEAN_EVAL_API_KEY:
+        required: true
 permissions:
   contents: read
   actions: read
