@@ -35,8 +35,9 @@ function upstreamError(stage, error) {
     upstream_sse:'UPSTREAM_SSE_INVALID', response_write:'RELAY_RESPONSE_FAILED',
   })[stage] ?? 'PROVIDER_UNKNOWN_FAILURE';
 }
-export function createEvalProvider({ task, mode, model, key, upstream, stats, provider, fetchUpstream = fetch, onDiagnostic = () => {} }) {
+export function createEvalProvider({ task, mode, model, key, upstream, stats, provider, fetchUpstream = fetch, onDiagnostic = () => {}, beforeFixtureResponse }) {
   const offline = mode !== 'real';
+  if (!offline && beforeFixtureResponse !== undefined) throw Error('Fixture control is offline-only');
   if (offline && (!['--offline', '--offline-negative'].includes(mode) || model !== offlineModel || key !== undefined || upstream !== undefined)) throw Error('Invalid offline provider configuration');
   if (!offline) {
     if (typeof key !== 'string' || !key.trim() || typeof model !== 'string' || !model.trim()) throw Error('Missing real provider configuration');
@@ -55,6 +56,7 @@ export function createEvalProvider({ task, mode, model, key, upstream, stats, pr
       if (offline) {
         stage = 'fixture';
         const data = offlineResponse(task, body, stats.requests - 1, mode === '--offline-negative');
+        if (beforeFixtureResponse) await beforeFixtureResponse(stats.requests);
         const usage = usageFromSse(data);
         if (!usage) throw Error('Fixture usage missing');
         stats.inputTokens += usage.input; stats.outputTokens += usage.output;

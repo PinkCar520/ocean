@@ -1,4 +1,4 @@
-"""Execute four real Harbor trials, preserving failure vs infrastructure distinction."""
+"""Single Harbor harness: deterministic, real-model and cancellation evidence."""
 import asyncio
 import json
 import ipaddress
@@ -36,6 +36,7 @@ async def main(root: Path, real_config=None, output=None):
         raise RuntimeError("Wrong Harbor version")
     data = json.loads((root / "input.json").read_text())
     reports = []
+    cancellation = None
     # Verify packaged dependencies/startup independently of Harbor orchestration.
     await docker("run", "--rm", "--network", "none", "--user", "node", data["image"], "node", "/opt/ocean/apps/cli/dist/index.js", "--version")
     print("Packaged CLI startup: PASS", flush=True)
@@ -58,6 +59,8 @@ async def main(root: Path, real_config=None, output=None):
         if await resources() != baseline:
             raise RuntimeError("Positive control cleanup failed")
         await run_trials(root, data, reports, host, port, baseline, real_config)
+        if real_config is None:
+            cancellation = await cancellation_probe(root, data, host, port, baseline)
     finally:
         server.close()
         await server.wait_closed()
@@ -68,18 +71,21 @@ async def main(root: Path, real_config=None, output=None):
         report.update({"mode": "real", "usageKind": "actual", "model": real_config["OCEAN_EVAL_MODEL"], "total": 2, "passed": sum(r["passed"] for r in reports), "results": reports})
         output.write_text(json.dumps(report, indent=2))
         return 0 if len(reports) == 2 and report["passed"] == 2 else 1
+    report["cancellation"] = cancellation
     (root / "harbor-offline-report.json").write_text(json.dumps(report, indent=2))
     return 0
 
 
 @asynccontextmanager
-async def model_socket(task, negative, real_config=None):
+async def model_socket(task, negative, real_config=None, *, hold_first=False):
+    if hold_first and (negative or real_config is not None):
+        raise ValueError("Cancellation probe is offline-positive only")
     # Private host directory; only the single socket inode is mounted in main.
     with tempfile.TemporaryDirectory(prefix="oe-") as directory:
         path = Path(directory) / "model.sock"
         mode = "real" if real_config is not None else ("--offline-negative" if negative else "--offline")
         proc = await asyncio.create_subprocess_exec(
-            "node", str(Path(__file__).with_name("agentEvalHarborHost.mjs")), str(path), task, mode,
+            "node", str(Path(__file__).with_name("agentEvalHarborHost.mjs")), str(path), task, mode, *(["--hold-first-fixture"] if hold_first else []),
             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", **(real_config or {})},
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
@@ -104,32 +110,99 @@ async def model_socket(task, negative, real_config=None):
                     await proc.wait()
 
 
-async def run_trials(root, data, reports, host, port, baseline, real_config=None):
+async def create_trial(root, data, task, name, socket, host, port, negative=False, real_config=None):
     from harbor.models.trial.config import TrialConfig
     from harbor.trial.trial import Trial
+    real = real_config is not None
+    task_path = root / "relay-tasks" / name / task
+    shutil.copytree(root / "tasks" / task, task_path)
+    # JSON is valid YAML. Preserve native network isolation and mount
+    # only the read-only socket; never a directory or Docker socket.
+    (task_path / "environment" / "docker-compose.yaml").write_text(json.dumps({
+        "services": {"main": {"network_mode": "none", "volumes": [{
+            "type": "bind", "source": str(socket), "target": "/run/ocean-model.sock",
+            "read_only": True, "bind": {"create_host_path": False},
+        }]}}
+    }))
+    config = TrialConfig.model_validate({
+        "task": {"path": task_path},
+        "trial_name": name, "trials_dir": root / "trials",
+        "agent": {"import_path": "harborAdapter:OceanInstalledAgent", "kwargs": {"negative": negative, "probe_host": host, "probe_port": port, **({"real_model": real_config["OCEAN_EVAL_MODEL"]} if real else {})}},
+        "environment": {"type": "docker", "delete": True},
+        "verifier": {"import_path": "harborVerifier:OceanSeparateVerifier", "kwargs": {"oracle_image": data["imageId"]}},
+    })
+    trial = await Trial.create(config)
+    return trial
+
+
+async def cancellation_probe(root, data, host, port, baseline):
+    # Use exactly the same adapter, task, network namespace, CLI and host model
+    # as a normal trial. The first valid fixture request is held, not graded.
+    task = "bug-fix"
+    name = "ocean-" + uuid.uuid4().hex[:10] + "-cancel"
+    async with model_socket(task, False, hold_first=True) as (socket, accounting):
+        trial = await create_trial(root, data, task, name, socket, host, port)
+        running = asyncio.create_task(trial.run())
+        marker = socket.parent / "first-request"
+        try:
+            async def wait_for_request():
+                while not marker.is_file():
+                    if running.done():
+                        raise RuntimeError("Trial ended before cancellation point")
+                    await asyncio.sleep(0.1)
+            await asyncio.wait_for(wait_for_request(), 120)
+            if marker.read_text() != "1" or running.done():
+                raise RuntimeError("No active first model request")
+            live_containers, _ = await resources()
+            if not live_containers - baseline[0]:
+                raise RuntimeError("Cancellation did not observe active container")
+            running.cancel()
+            # wait() does not repeatedly inject cancellation during Harbor cleanup.
+            done, _ = await asyncio.wait({running}, timeout=60)
+            if not done:
+                raise RuntimeError("Trial cancellation cleanup timed out")
+            try:
+                running.result()
+            except asyncio.CancelledError:
+                pass
+            else:
+                raise RuntimeError("Cancelled trial returned normally")
+            result = json.loads(trial.paths.result_path.read_text())
+            if (
+                (result.get("exception_info") or {}).get("exception_type") != "CancelledError"
+                or result.get("verifier_result") is not None
+                or result.get("reward_valid") is not False
+                or not result.get("finished_at")
+                or (trial.paths.trial_dir / "ocean-oracle.json").exists()
+            ):
+                raise RuntimeError("Cancelled trial incorrectly graded or missing result")
+        finally:
+            if not running.done():
+                running.cancel()
+                await asyncio.gather(running, return_exceptions=True)
+    if socket.exists() or socket.parent.exists() or await resources() != baseline:
+        raise RuntimeError("Cancelled trial leaked resources")
+    if (
+        accounting.get("requests") != 1
+        or accounting.get("inputTokens") != 0
+        or accounting.get("outputTokens") != 0
+        or accounting.get("provider") != {"acceptedResponses": 0, "rejectedResponses": 0, "proxyErrors": 0, "lastRejectedStatus": None}
+        or accounting.get("diagnostics")
+    ):
+        raise RuntimeError("Cancelled request accounting mismatch")
+    print("Harbor cancellation: active CLI request cancelled; no reward; socket, process, container and network cleanup verified", flush=True)
+    return {"task": task, "usageKind": "synthetic", "activeRequestObserved": True,
+            "exceptionType": "CancelledError", "rewardValid": False, "oracleAbsent": True,
+            "containerNetworkCleanup": True, "hostSocketCleanup": True, "hostAccounting": accounting}
+
+
+async def run_trials(root, data, reports, host, port, baseline, real_config=None):
     real = real_config is not None
     for negative in ((False,) if real else (False, True)):
         for task in ("bug-fix", "feature"):
             name = "ocean-" + uuid.uuid4().hex[:10] + "-" + task + ("-negative" if negative else "-positive")
             async with model_socket(task, negative, real_config) as (socket, accounting):
-                task_path = root / "relay-tasks" / name / task
-                shutil.copytree(root / "tasks" / task, task_path)
-                # JSON is valid YAML. Preserve native network isolation and mount
-                # only the read-only socket; never a directory or Docker socket.
-                (task_path / "environment" / "docker-compose.yaml").write_text(json.dumps({
-                    "services": {"main": {"network_mode": "none", "volumes": [{
-                        "type": "bind", "source": str(socket), "target": "/run/ocean-model.sock",
-                        "read_only": True, "bind": {"create_host_path": False},
-                    }]}}
-                }))
-                config = TrialConfig.model_validate({
-                    "task": {"path": task_path},
-                    "trial_name": name, "trials_dir": root / "trials",
-                    "agent": {"import_path": "harborAdapter:OceanInstalledAgent", "kwargs": {"negative": negative, "probe_host": host, "probe_port": port, **({"real_model": real_config["OCEAN_EVAL_MODEL"]} if real else {})}},
-                    "environment": {"type": "docker", "delete": True},
-                    "verifier": {"import_path": "harborVerifier:OceanSeparateVerifier", "kwargs": {"oracle_image": data["imageId"]}},
-                })
-                trial = await Trial.create(config)
+                trial = await create_trial(root, data, task, name, socket, host, port, negative, real_config)
                 print(f"{task} {'negative' if negative else 'positive'}: trial started", flush=True)
                 result = await trial.run()
             if await resources() != baseline:

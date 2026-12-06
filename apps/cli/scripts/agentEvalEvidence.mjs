@@ -47,7 +47,18 @@ export function verifyHarborEvidence(report, identity) {
       checks.push({task,mode,reward,candidateSha256,requests:e.requests,checkpointCount:1});
     }
   }
-  return {schemaVersion:1,revision:report.revision,entrySha256:report.entrySha256,oracleImage:report.imageId,harbor:report.harbor,usageKind:'synthetic',checks,passed:checks.length,total:cases.length*2};
+  const cancelled=report.cancellation;
+  assert.equal(cancelled.task,'bug-fix');
+  assert.equal(cancelled.usageKind,'synthetic');
+  assert.equal(cancelled.exceptionType,'CancelledError');
+  assert.equal(cancelled.rewardValid,false);
+  for (const flag of ['activeRequestObserved','oracleAbsent','containerNetworkCleanup','hostSocketCleanup']) assert.equal(cancelled[flag],true);
+  assert.equal(cancelled.hostAccounting.requests,1);
+  assert.equal(cancelled.hostAccounting.inputTokens,0);
+  assert.equal(cancelled.hostAccounting.outputTokens,0);
+  assert.deepEqual(cancelled.hostAccounting.provider,{acceptedResponses:0,rejectedResponses:0,proxyErrors:0,lastRejectedStatus:null});
+  assert.equal(cancelled.hostAccounting.diagnostics,undefined);
+  return {schemaVersion:1,cancellation:cancelled,revision:report.revision,entrySha256:report.entrySha256,oracleImage:report.imageId,harbor:report.harbor,usageKind:'synthetic',checks,passed:checks.length,total:cases.length*2};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

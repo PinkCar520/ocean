@@ -2,8 +2,8 @@
 // The parent closes stdin after Trial.run; the fixed real endpoint and key stay here.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { chmod, lstat } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { chmod, lstat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { cases } from './agentEvalTask.mjs';
 import { offlineModel } from './agentEvalOffline.mjs';
 import { createEvalProvider } from './agentEvalProvider.mjs';
@@ -11,7 +11,8 @@ import { createEvalProvider } from './agentEvalProvider.mjs';
 const [socket, taskId, mode, ...extra] = process.argv.slice(2);
 let server;
 try {
-  assert.ok(process.platform === 'linux' && socket?.startsWith('/') && !extra.length);
+  const holdFirst = extra.length === 1 && extra[0] === '--hold-first-fixture' && mode === '--offline';
+  assert.ok(process.platform === 'linux' && socket?.startsWith('/') && (!extra.length || holdFirst));
   const parent = await lstat(dirname(socket));
   assert.ok(parent.isDirectory() && !parent.isSymbolicLink() && parent.uid === process.getuid() && (parent.mode & 0o077) === 0);
   await assert.rejects(lstat(socket), {code:'ENOENT'});
@@ -27,7 +28,15 @@ try {
   const provider = {acceptedResponses:0,rejectedResponses:0,proxyErrors:0,lastRejectedStatus:null};
   const diagnostics = [];
   server = createEvalProvider({task,mode,model,key,upstream,stats,provider,
-    onDiagnostic: entry => { if (diagnostics.length < 16) diagnostics.push(entry); }});
+    onDiagnostic: entry => { if (diagnostics.length < 16) diagnostics.push(entry); },
+    ...(holdFirst ? {beforeFixtureResponse: async attempt => {
+      assert.equal(attempt,1);
+      // Only the socket inode is mounted. This readiness marker stays host-only.
+      await writeFile(join(dirname(socket),'first-request'), '1', {flag:'wx',mode:0o600});
+      // Deliberately keep the valid fixture response in flight until the trial
+      // is cancelled. Closing the host lifetime pipe destroys the connection.
+      await new Promise(() => {});
+    }} : {})});
 
   server.listen(socket);
   await once(server,'listening');
