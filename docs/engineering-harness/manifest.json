@@ -64,11 +64,15 @@
         "scripts/engineering/verification.test.mjs",
         "scripts/engineering/verification-matrix.json",
         ".github/workflows/engineering-browser.yml",
-        "scripts/engineering/browser/primitive-browser.spec.mjs"
+        "scripts/engineering/browser/primitive-browser.spec.mjs",
+        "apps/cli/scripts/agentEvalOracle.mjs",
+        "apps/cli/scripts/harborVerifier.py",
+        "apps/cli/scripts/harborOfflineSuite.py"
       ],
       "remaining": [
         "Run shared primitive browser tests and verify screenshot evidence; establish reviewed pixel baselines",
-        "Production host end-to-end coverage, native verification and remaining workspace test gaps"
+        "Production host end-to-end coverage, native verification and remaining workspace test gaps",
+        "Harbor D1.3 candidate: exact-revision separate verifier trial, D1.4 isolation/cleanup and D1.5 parity pending; no VERIFIED promotion"
       ]
     },
     {

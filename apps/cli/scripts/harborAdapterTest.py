@@ -14,7 +14,7 @@ def evidence(mode="offline"):
     return {
         "schemaVersion": 1, "taskId": "bug-fix", "mode": mode,
         "executionSucceeded": True, "usageKind": "synthetic",
-        "entrySha256": "a" * 64, "requests": 3, "usageComplete": True,
+        "entrySha256": "a" * 64, "candidateSha256": "b" * 64, "requests": 3, "usageComplete": True,
         "workspaceEvidence": {"checkpointCount": 1},
         "provider": {"acceptedResponses": 3, "proxyErrors": 0},
     }

@@ -71,6 +71,7 @@ class OceanInstalledAgent(BaseInstalledAgent):
             and report.get("provider", {}).get("acceptedResponses") == 3
             and report.get("provider", {}).get("proxyErrors") == 0
             and re.fullmatch(r"[0-9a-f]{64}", report.get("entrySha256", ""))
+            and re.fullmatch(r"[0-9a-f]{64}", report.get("candidateSha256", ""))
             and "reward" not in report
             and "passed" not in report
         ):

@@ -67,6 +67,19 @@ jobs:
           set -e
           test "$status" -eq 1
           node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; const [good,bad]=process.argv.slice(1).map(p=>JSON.parse(readFileSync(p,"utf8"))); assert.equal(good.mode,"offline"); assert.equal(bad.mode,"offline-negative"); assert.equal(good.total,2); assert.equal(bad.total,2); assert.equal(good.passed,2); assert.equal(bad.passed,0); for(const r of [good,bad]) { assert.equal(r.usageKind,"synthetic"); assert.equal(r.results.length,2); assert.ok(r.results.every(x=>x.requests===3 && x.usageComplete && x.workspaceEvidence.checkpointCount===1 && x.provider.acceptedResponses===3 && x.provider.proxyErrors===0)); } assert.ok(bad.results.every(x=>x.failure?.code==="ORACLE_ASSERTION_FAILED"));' "$RUNNER_TEMP/agent-eval-offline.json" "$RUNNER_TEMP/agent-eval-offline-negative.json"
+      - name: Harbor offline separate verifier PoC
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/ocean-harbor.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/python" -m pip install 'harbor==0.28.0'
+          export PYTHONPATH="$PWD/apps/cli/scripts"
+          "$work/venv/bin/python" -m unittest discover -s apps/cli/scripts -p harborAdapterTest.py
+          node apps/cli/scripts/harborPrepare.mjs "$work/poc"
+          "$work/venv/bin/python" apps/cli/scripts/harborOfflineSuite.py "$work/poc"
+          cp "$work/poc/harbor-offline-report.json" "$RUNNER_TEMP/harbor-offline-report.json"
       - name: CLI performance and concurrent session smoke
         run: node apps/cli/scripts/reliabilityCli.mjs smoke
       - name: Gateway HTTP E2E

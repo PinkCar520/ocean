@@ -31,7 +31,7 @@ try {
     stats, provider, onStage: value => { stage = value; } });
   assert.equal(workspaceEvidence.checkpointCount, 1);
   const result = { schemaVersion: 1, taskId: task.id, mode: mode.slice(2), executionSucceeded: true,
-    usageKind: 'synthetic', entrySha256, workspaceEvidence, provider, ...stats };
+    usageKind: 'synthetic', entrySha256, candidateSha256: createHash('sha256').update(await readFile(candidate)).digest('hex'), workspaceEvidence, provider, ...stats };
   await rm(home, { recursive: true, force: true });
   home = undefined;
   process.stdout.write(JSON.stringify(result) + '\n');
