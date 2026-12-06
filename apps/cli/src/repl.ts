@@ -589,6 +589,9 @@ async function runSingleQuery(
   try {
     const model = modelRouter.getModel(options.modelId);
     const hooks = LifecycleHooks.load(options.workspace);
+    const submitted = await hooks.run('UserPromptSubmit', { prompt: query }, signal);
+    signal?.throwIfAborted();
+    if (submitted.blocked) throw new Error(submitted.reason || 'UserPromptSubmit hook blocked submission.');
     const approvalHandler: Parameters<typeof runChatLoop>[1]['approvalHandler'] = options.print
       ? async (toolName, input, context) => {
         try {
@@ -863,6 +866,8 @@ async function runReadlineRepl(options: ReplOptions) {
         const model = modelRouter.getModel();
         let streamedText = '';
         const hooks = LifecycleHooks.load(options.workspace);
+        const submitted = await hooks.run('UserPromptSubmit', { prompt: trimmed });
+        if (submitted.blocked) throw new Error(submitted.reason || 'UserPromptSubmit hook blocked submission.');
         const handler = approvalHandler ? normalizeApprovalHandler(approvalHandler) : undefined;
         const authorization = createCliToolAuthorization(
           approvalPolicy,

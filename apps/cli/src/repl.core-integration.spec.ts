@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
     return { text: 'verified', snapshot: { state: 'completed' } };
   }),
   legacy: vi.fn(),
+  hook: vi.fn(async (_event: string, _input: Record<string, unknown>, _signal?: AbortSignal) => ({ blocked: false, reason: '' })),
 }));
 vi.mock('./llm/core-local-runtime.js', () => ({ runOceanCoreLocal: mocks.shared }));
 vi.mock('./llm/chat.js', () => ({
@@ -35,7 +36,7 @@ vi.mock('./utils/permission-policy.js', () => ({
   defaultSessionPermissionGrants: {},
 }));
 vi.mock('./utils/lifecycle-hooks.js', () => ({
-  LifecycleHooks: { load: () => ({ run: async () => ({ blocked: false }) }) },
+  LifecycleHooks: { load: () => ({ run: mocks.hook }) },
 }));
 vi.mock('./utils/session-store.js', () => ({
   SessionStore: class {
@@ -69,6 +70,18 @@ describe('default local single-query entrypoint routes through shared Agent Core
 });
 
 describe('real CLI print entrypoint routes through shared Agent Core', () => {
+ it('does not dispatch Core or legacy model loop after a UserPromptSubmit block', async () => {
+  mocks.shared.mockClear();
+  mocks.legacy.mockClear();
+  mocks.hook.mockClear();
+  mocks.hook.mockResolvedValueOnce({ blocked: true, reason: 'submission blocked by hook' });
+  await expect(runRepl({ userId: 'test-user', workspace: process.cwd(), singleQuery: 'blocked', print: 'json' }))
+    .rejects.toThrow('submission blocked by hook');
+  expect(mocks.hook).toHaveBeenCalledOnce();
+  expect(mocks.hook.mock.calls[0].slice(0, 2)).toEqual(['UserPromptSubmit', { prompt: 'blocked' }]);
+  expect(mocks.shared).not.toHaveBeenCalled();
+  expect(mocks.legacy).not.toHaveBeenCalled();
+ });
  it('dispatches the main persisted print request through AgentExecutionEngine host path', async () => {
   mocks.shared.mockClear();
   mocks.legacy.mockClear();

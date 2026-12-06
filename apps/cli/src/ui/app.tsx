@@ -276,6 +276,10 @@ export function InkApp(props: InkAppProps) {
       const model = props.modelRouter.getModel();
       const systemPrompt = props.skillAvailability ? buildSystemPrompt(userId, props.skills, props.workspace) : props.systemPrompt;
       const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
+      // Check the submitted prompt before resolving references or dispatching Core.
+      const submitted = await hooks.run('UserPromptSubmit', { prompt: trimmed }, abortController.signal);
+      abortController.signal.throwIfAborted();
+      if (submitted.blocked) throw new Error(submitted.reason || 'UserPromptSubmit hook blocked submission.');
       const sessionId = props.activeSession.session.id;
       const referencePolicyVersion = permissionPolicy.getPolicyVersion();
       const readReference: import('./contextReferences.js').ReferenceReader = async (name, args) => {
