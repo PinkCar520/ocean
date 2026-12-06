@@ -65,3 +65,31 @@ export function verifyProbeResults(probes, actual) {
     assert.deepEqual(actual[i], { value: probes[i].expected, after: probes[i].input });
   }
 }
+
+const failureCodes = Object.freeze({
+  workspace_setup: 'WORKSPACE_SETUP_FAILED',
+  proxy_startup: 'PROXY_STARTUP_FAILED',
+  cli_process: 'CLI_PROCESS_FAILED',
+  cli_output: 'CLI_OUTPUT_INVALID',
+  cli_status: 'CLI_STATUS_NOT_SUCCEEDED',
+  model_requests: 'NO_MODEL_REQUEST',
+  provider_usage: 'PROVIDER_USAGE_INCOMPLETE',
+  workspace_integrity: 'WORKSPACE_INTEGRITY_FAILED',
+  candidate_file: 'CANDIDATE_FILE_INVALID',
+  candidate_change: 'CANDIDATE_UNCHANGED_OR_UNREADABLE',
+  oracle_snapshot: 'ORACLE_SNAPSHOT_FAILED',
+  oracle_process: 'ORACLE_PROCESS_FAILED',
+  oracle_output: 'ORACLE_OUTPUT_INVALID',
+  oracle_verification: 'ORACLE_ASSERTION_FAILED',
+});
+export function describeEvalFailure(stage, error) {
+  const known = typeof stage === 'string' && Object.hasOwn(failureCodes, stage);
+  const result = { stage: known ? stage : 'unknown', code: known ? failureCodes[stage] : 'UNKNOWN_EVAL_FAILURE' };
+  if (stage === 'cli_process' || stage === 'oracle_process') {
+    if (Number.isInteger(error?.code) && error.code >= 0 && error.code <= 255) result.exitCode = error.code;
+    if (error?.killed === true) result.killed = true;
+    if (error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') result.outputLimitExceeded = true;
+    if (['SIGTERM', 'SIGKILL', 'SIGINT', 'SIGABRT'].includes(error?.signal)) result.signal = error.signal;
+  }
+  return result;
+}
