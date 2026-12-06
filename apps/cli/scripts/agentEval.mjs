@@ -10,12 +10,17 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { cases, limits, prepareRequest, usageFromSse, taskProbes, verifyProbeResults, describeEvalFailure, verifyEvalWorkspace } from './agentEvalCases.mjs';
 
+import { offlineModel, offlineResponse } from './agentEvalOffline.mjs';
+
 const exec = promisify(execFile);
 const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 const output = resolve(process.argv[2] ?? 'agent-eval.json');
-const key = process.env.OCEAN_EVAL_API_KEY;
-const model = process.env.OCEAN_EVAL_MODEL;
-const baseUrl = process.env.OCEAN_EVAL_BASE_URL;
+const mode = process.argv[3] ?? 'real';
+if (!['real', '--offline', '--offline-negative'].includes(mode) || process.argv.length > 4) throw Error('Invalid evaluation mode');
+const offline = mode !== 'real';
+const key = offline ? undefined : process.env.OCEAN_EVAL_API_KEY;
+const model = offline ? offlineModel : process.env.OCEAN_EVAL_MODEL;
+const baseUrl = offline ? undefined : process.env.OCEAN_EVAL_BASE_URL;
 const image = 'node:24-bookworm-slim';
 const cleanEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' };
 
@@ -30,9 +35,9 @@ async function failInitialization(stage, issues, revision = null) {
 }
 
 const issues = [];
-if (!key?.trim()) issues.push('MISSING_OCEAN_EVAL_API_KEY');
+if (!offline && !key?.trim()) issues.push('MISSING_OCEAN_EVAL_API_KEY');
 if (!model?.trim()) issues.push('MISSING_OCEAN_EVAL_MODEL');
-if (!baseUrl?.trim()) issues.push('MISSING_OCEAN_EVAL_BASE_URL');
+if (!offline && !baseUrl?.trim()) issues.push('MISSING_OCEAN_EVAL_BASE_URL');
 let endpoint;
 if (baseUrl?.trim()) {
   try {
@@ -44,7 +49,7 @@ if (baseUrl?.trim()) {
   }
 }
 if (issues.length) await failInitialization('configuration', issues, process.env.GITHUB_SHA ?? null);
-const upstream = endpoint.href.replace(/\/$/, '') + '/chat/completions';
+const upstream = offline ? undefined : endpoint.href.replace(/\/$/, '') + '/chat/completions';
 let revision, imageInfo;
 try {
   revision = (await exec('git', ['rev-parse', 'HEAD'], { env: cleanEnv })).stdout.trim();
@@ -76,6 +81,16 @@ for (const task of cases) {
       }
       const body = prepareRequest(raw, model, stats.requests);
       stats.requests++;
+      if (offline) {
+        const data = offlineResponse(task, body, stats.requests - 1, mode === '--offline-negative');
+        const usage = usageFromSse(data);
+        if (!usage) throw Error('Fixture usage missing');
+        stats.inputTokens += usage.input; stats.outputTokens += usage.output;
+        provider.acceptedResponses++;
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end(data);
+        return;
+      }
       const response = await fetch(upstream, { method: 'POST', redirect: 'error',
         headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
         body: JSON.stringify(body), signal: AbortSignal.timeout(60000) });
@@ -126,7 +141,7 @@ for (const task of cases) {
     stage = 'cli_status';
     if (result?.status !== 'succeeded') throw Error('CLI execution failed');
     stage = 'model_requests';
-    if (stats.requests < 1) throw Error('No model request');
+    if (stats.requests < 1 || (offline && (stats.requests !== 3 || provider.acceptedResponses !== 3 || provider.proxyErrors !== 0))) throw Error('Incomplete model requests');
     stage = 'provider_usage';
     if (!stats.usageComplete) throw Error('Provider did not report token usage');
     stage = 'workspace_integrity';
@@ -173,6 +188,6 @@ for (const task of cases) {
     console.log(task.id + ': ' + (passed ? 'PASS' : 'FAIL [' + failure.code + ']'));
   }
 }
-const report = { revision, model, image: imageInfo.Id, limits, passed: results.filter(x => x.passed).length, total: results.length, results };
+const report = { revision, model, ...(offline ? { mode: mode.slice(2), usageKind: 'synthetic' } : {}), image: imageInfo.Id, limits, passed: results.filter(x => x.passed).length, total: results.length, results };
 await writeFile(output, JSON.stringify(report, null, 2) + '\n');
 if (report.passed !== report.total) process.exitCode = 1;

@@ -113,3 +113,22 @@ test('workspace verifier accepts only the current session checkpoint chain and r
     assert.deepEqual(await verifyEvalWorkspace(project, identity), { checkpointCount: 2 });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('offline fixture is bounded, uses explicit tool receipts and cannot contact a provider', async () => {
+  const { offlineModel, offlineResponse } = await import('./agentEvalOffline.mjs');
+  for (const task of cases) {
+    const body = { model: offlineModel, messages: [], tools: ['file_read','file_write'].map(name => ({ function: { name } })) };
+    assert.equal(usageFromSse(offlineResponse(task, body, 0)).input, 12);
+    assert.match(offlineResponse(task, body, 0), /file_read/);
+    assert.throws(() => offlineResponse(task, body, 1));
+    body.messages.push({role:'tool', tool_call_id:'offline-0', content:task.source});
+    const positive = offlineResponse(task, body, 1), negative = offlineResponse(task, body, 1, true);
+    assert.notEqual(positive, negative);
+    assert.match(positive, /file_write/);
+    body.messages.push({role:'tool', tool_call_id:'offline-1', content:{checkpointId:'fixture'}});
+    assert.match(offlineResponse(task, body, 2), /OFFLINE_FIXTURE_COMPLETE/);
+    assert.throws(() => offlineResponse(task, body, 3));
+    assert.throws(() => offlineResponse(task, {...body,model:'external'}, 2));
+    assert.throws(() => offlineResponse(task, {...body,messages:[...body.messages,{role:'tool',tool_call_id:'unexpected'}]}, 2));
+  }
+});
