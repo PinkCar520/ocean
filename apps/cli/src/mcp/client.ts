@@ -269,7 +269,7 @@ export class McpClientManager {
 
     try {
       await traceMcpOperation('cli', 'connect', () => client.connect(transport, { timeout: 10_000, signal }), signal);
-      if (client.getServerCapabilities()?.tools) await client.listTools({}, { timeout: 10_000, signal });
+      if (client.getServerCapabilities()?.tools) await traceMcpOperation('cli', 'list_tools', () => client.listTools({}, { timeout: 10_000, signal }), signal);
       signal?.throwIfAborted();
       this.clients.set(server.id, client);
       client.onclose = () => {
@@ -303,7 +303,7 @@ export class McpClientManager {
     for (const [serverId, client] of [...this.clients]) {
       if (!client.getServerCapabilities()?.tools) continue;
       try {
-        const discovered = await collectMcpTools(cursor => client.listTools({ cursor }, { timeout: 10_000 }));
+        const discovered = await collectMcpTools(cursor => traceMcpOperation('cli', 'list_tools', () => client.listTools({ cursor }, { timeout: 10_000 })));
         const names = new Set<string>();
         const definitions = discovered.map(tool => {
           const toolName = tool.name;
@@ -402,7 +402,7 @@ export class McpClientManager {
 
   async listPrompts(serverId: string, cursor?: string, signal?: AbortSignal) {
     const client = this.promptClient(serverId);
-    const result = await client.listPrompts(cursor ? {cursor} : {}, {signal,timeout:10_000});
+    const result = await traceMcpOperation('cli', 'list_prompts', () => client.listPrompts(cursor ? {cursor} : {}, {signal,timeout:10_000}), signal);
     if (this.promptClient(serverId) !== client) throw Error('MCP prompt connection changed');
     signal?.throwIfAborted();
     return result;
@@ -410,7 +410,7 @@ export class McpClientManager {
 
   async getPrompt(serverId: string, name: string, args: Record<string,string>, signal?: AbortSignal) {
     const client = this.promptClient(serverId);
-    const result = await client.getPrompt({name,arguments:args},{signal,timeout:10_000});
+    const result = await traceMcpOperation('cli', 'get_prompt', () => client.getPrompt({name,arguments:args},{signal,timeout:10_000}), signal);
     if (this.promptClient(serverId) !== client) throw Error('MCP prompt connection changed');
     signal?.throwIfAborted();
     return result;
@@ -424,15 +424,17 @@ export class McpClientManager {
 
   async listResources(serverId: string, cursor?: string, signal?: AbortSignal) {
     const client = this.resourceClient(serverId);
-    return client.listResources(cursor ? { cursor } : {}, { signal, timeout: 10_000 });
+    return traceMcpOperation('cli', 'list_resources', () => client.listResources(cursor ? { cursor } : {}, { signal, timeout: 10_000 }), signal);
   }
 
   async listResourceTemplates(serverId: string, cursor?: string, signal?: AbortSignal) {
-    return this.resourceClient(serverId).listResourceTemplates(cursor ? { cursor } : {}, { signal, timeout: 10_000 });
+    const client = this.resourceClient(serverId);
+    return traceMcpOperation('cli', 'list_resource_templates', () => client.listResourceTemplates(cursor ? { cursor } : {}, { signal, timeout: 10_000 }), signal);
   }
 
   async readResource(serverId: string, uri: string, signal?: AbortSignal) {
-    return this.resourceClient(serverId).readResource({ uri }, { signal, timeout: 10_000 });
+    const client = this.resourceClient(serverId);
+    return traceMcpOperation('cli', 'read_resource', () => client.readResource({ uri }, { signal, timeout: 10_000 }), signal);
   }
 
   private resourceClient(serverId: string): Client {

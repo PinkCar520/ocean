@@ -212,7 +212,7 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
     for (const [serverId, managed] of this.clients.entries()) {
       if (!managed.client.getServerCapabilities()?.tools) continue;
       try {
-        const tools = await collectMcpTools(cursor => managed.client.listTools({ cursor }, { timeout: 10_000 }));
+        const tools = await collectMcpTools(cursor => traceMcpOperation('gateway', 'list_tools', () => managed.client.listTools({ cursor }, { timeout: 10_000 })));
 
         for (const toolDef of tools) {
           const namespacedName = mcpToolName(serverId, toolDef.name);
@@ -385,7 +385,7 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
   async listServerTools(serverId: string, cursor?: string) {
     const client = this.clients.get(serverId)?.client;
     if (!client?.getServerCapabilities()?.tools) throw new Error('MCP server does not expose tools.');
-    return client.listTools(cursor === undefined ? {} : { cursor }, { timeout: 10_000 });
+    return traceMcpOperation('gateway', 'list_tools', () => client.listTools(cursor === undefined ? {} : { cursor }, { timeout: 10_000 }));
   }
 
   async callServerTool(serverId: string, name: string, args: Record<string, unknown>) {
@@ -421,15 +421,17 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
 
   async listServerResources(serverId: string, cursor?: string) {
     const client = this.resourceClient(serverId);
-    return client.listResources(cursor ? { cursor } : {}, { timeout: 10_000 });
+    return traceMcpOperation('gateway', 'list_resources', () => client.listResources(cursor ? { cursor } : {}, { timeout: 10_000 }));
   }
 
   async listServerResourceTemplates(serverId: string, cursor?: string) {
-    return this.resourceClient(serverId).listResourceTemplates(cursor ? { cursor } : {}, { timeout: 10_000 });
+    const client = this.resourceClient(serverId);
+    return traceMcpOperation('gateway', 'list_resource_templates', () => client.listResourceTemplates(cursor ? { cursor } : {}, { timeout: 10_000 }));
   }
 
   async readServerResource(serverId: string, uri: string) {
-    return this.resourceClient(serverId).readResource({ uri }, { timeout: 10_000 });
+    const client = this.resourceClient(serverId);
+    return traceMcpOperation('gateway', 'read_resource', () => client.readResource({ uri }, { timeout: 10_000 }));
   }
 
   private resourceClient(serverId: string): Client {
@@ -444,7 +446,7 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
     const allResources: MCPResource[] = [];
     for (const [serverId, managed] of this.clients.entries()) {
       try {
-        const { resources } = await managed.client.listResources();
+        const { resources } = await traceMcpOperation('gateway', 'list_resources', () => managed.client.listResources());
         allResources.push(
           ...(resources || []).map((r: any) => ({ ...r, serverId })),
         );
@@ -462,7 +464,7 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
     for (const [serverId, managed] of this.clients.entries()) {
       try {
         const { resourceTemplates } =
-          await managed.client.listResourceTemplates();
+          await traceMcpOperation('gateway', 'list_resource_templates', () => managed.client.listResourceTemplates());
         allTemplates.push(
           ...(resourceTemplates || []).map((t: any) => ({ ...t, serverId })),
         );
@@ -490,7 +492,7 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
 
     for (const [sid, managed] of targetClients) {
       try {
-        const result = await managed.client.readResource({ uri });
+        const result = await traceMcpOperation('gateway', 'read_resource', () => managed.client.readResource({ uri }));
         const contents = result.contents?.[0];
         if (contents) return contents;
       } catch (err) {
@@ -510,7 +512,7 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
     const allPrompts: MCPPrompt[] = [];
     for (const [serverId, managed] of this.clients.entries()) {
       try {
-        const { prompts } = await managed.client.listPrompts();
+        const { prompts } = await traceMcpOperation('gateway', 'list_prompts', () => managed.client.listPrompts());
         allPrompts.push(
           ...(prompts || []).map((p: any) => ({ ...p, serverId })),
         );
@@ -539,10 +541,10 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
 
     for (const [sid, managed] of targetClients) {
       try {
-        const result = await managed.client.getPrompt({
+        const result = await traceMcpOperation('gateway', 'get_prompt', () => managed.client.getPrompt({
           name,
           arguments: args || {},
-        });
+        }));
         return result;
       } catch (err) {
         this.logger.debug(
@@ -618,7 +620,7 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
       });
 
       this.invalidateToolCatalog();
-      const tools = client.getServerCapabilities()?.tools ? (await client.listTools()).tools : [];
+      const tools = client.getServerCapabilities()?.tools ? (await traceMcpOperation('gateway', 'list_tools', () => client.listTools())).tools : [];
       this.logger.log(
         `[${resolvedConfig.id}] Connected via ${transportType}. Tools: [${tools.map((t) => t.name).join(', ')}]`,
       );

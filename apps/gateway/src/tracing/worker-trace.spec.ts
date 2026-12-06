@@ -90,6 +90,10 @@ describe('content-free Worker OpenTelemetry', () => {
       recordSubagentLifecycle('worker', runId, stepId, stepId, 'queued');
       recordSubagentLifecycle('gateway', runId, stepId, stepId, 'succeeded');
       recordSubagentLifecycle('gateway', runId, 'private invalid id', stepId, 'failed');
+      for (const operation of ['list_tools', 'list_prompts', 'get_prompt', 'list_resources', 'list_resource_templates', 'read_resource'] as const) {
+        const response = { content: 'private protocol payload' };
+        expect(await traceMcpOperation('cli', operation, async () => response)).toBe(response);
+      }
       const reply = { isError: true, content: 'private MCP response' };
       expect(await traceMcpOperation('gateway', 'call_tool', async () => reply)).toBe(reply);
       await expect(traceMcpOperation('cli', 'connect', async () => { throw error; })).rejects.toBe(error);
@@ -97,6 +101,8 @@ describe('content-free Worker OpenTelemetry', () => {
       return { status: 'succeeded' as const };
     });
     await sdk.shutdown();
+    for (const operation of ['list_tools', 'list_prompts', 'get_prompt', 'list_resources', 'list_resource_templates', 'read_resource'])
+      expect(spans.filter(s => s.name === 'ocean.mcp.' + operation)).toHaveLength(1);
     const child = spans.find(s => s.name === 'ocean.subagent.execute')!;
     expect(child.attrs['ocean.child.session.id']).toBe(stepId);
     expect(spans.some(s => s.name === 'ocean.tool.execute' && s.parentId === child.spanId)).toBe(true);

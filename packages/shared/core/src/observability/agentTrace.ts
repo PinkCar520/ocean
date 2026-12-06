@@ -260,7 +260,7 @@ export function recordSkillActivation(host: 'core' | 'worker', ids: Identity, mo
 }
 
 /** Observe actual SDK protocol calls, not local routing, validation or cached clients. */
-export function traceMcpOperation<T>(host: 'cli' | 'gateway', operation: 'connect' | 'call_tool', work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+export function traceMcpOperation<T>(host: 'cli' | 'gateway', operation: 'connect' | 'call_tool' | 'list_tools' | 'list_prompts' | 'get_prompt' | 'list_resources' | 'list_resource_templates' | 'read_resource', work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   return withSpan('ocean.mcp.' + operation, { 'ocean.host': host }, work,
     (span, value) => outcome(span, signal?.aborted ? 'cancelled' : value && typeof value === 'object' && 'isError' in value && value.isError === true ? 'failed' : 'succeeded'), signal);
 }

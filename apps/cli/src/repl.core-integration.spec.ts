@@ -26,7 +26,7 @@ vi.mock('./mcp/client.js', () => ({
     async disconnectAll() {}
   },
 }));
-vi.mock('./tools/index.js', () => ({ toAgentToolSet: async () => ({}) }));
+vi.mock('./tools/index.js', () => ({ toAgentToolSet: async () => ({}), createAgentMcpHost: () => async () => ({ tools: {}, close: async () => {} }) }));
 vi.mock('./utils/permission-policy.js', () => ({
   PermissionPolicy: class {
     evaluate() { return 'allow'; }
