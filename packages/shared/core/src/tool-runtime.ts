@@ -99,7 +99,8 @@ export class ToolRuntime {
     }
     if (decision === 'ask') {
       const approve = this.authorization.approve;
-      const verdict = approve ? await traceApprovalWait({ runId, invocationId }, () => approve.call(this.authorization, context)) : undefined;
+      const verdict = approve ? await traceApprovalWait<Awaited<ReturnType<NonNullable<ToolAuthorization['approve']>>>>(
+        { runId, invocationId }, () => approve.call(this.authorization, context)) : undefined;
       if (verdict && typeof verdict === 'object' && verdict.kind === 'explicit_denial') {
         throw new ExplicitToolDenial();
       }
