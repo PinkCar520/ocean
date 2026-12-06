@@ -81,6 +81,25 @@ export async function mcpReferenceSuggestions(servers: readonly string[], read: 
       })) : []);
 }
 
+/** Reference messages.ts mcp_resource: preserve text, describe binary
+ * content instead of inserting raw base64, and make empty results explicit.
+ * Never turn server-controlled metadata into system instructions. */
+export function projectMcpResourceContents(value:unknown):Record<string,unknown>[] {
+  if(!value||typeof value!=='object'||!('contents' in value)||!Array.isArray(value.contents))
+    throw Error('Invalid or truncated MCP resource result');
+  const projected:Record<string,unknown>[]=[];
+  if(value.contents.length>512)throw Error('MCP resource contains too many content items');
+  for(const item of value.contents){
+    if(!item||typeof item!=='object')continue;
+    const mimeType=typeof item.mimeType==='string'?safeDescription(item.mimeType):'application/octet-stream';
+    const uri=typeof item.uri==='string'?item.uri.slice(0,4096):undefined;
+    if(typeof item.text==='string')projected.push({kind:'text',uri,mimeType,text:item.text});
+    else if(typeof item.blob==='string')projected.push({kind:'binary',uri,mimeType,text:'[Binary content: '+mimeType+']'});
+  }
+  if(!projected.length)projected.push({kind:'empty',text:value.contents.length?'(No displayable content)':'(No content)'});
+  return projected;
+}
+
 export async function resolveExtraReference(path: string, agents: () => readonly ReferenceAgent[],
   servers: readonly string[], read: ResourceReader): Promise<Record<string, unknown> | undefined> {
   const explicitAgent = /^([\w:.@-]+) \(agent\)$/.exec(path);
@@ -99,6 +118,6 @@ export async function resolveExtraReference(path: string, agents: () => readonly
   const resource = (await listResources(server, read)).find(item => item.uri === uri);
   if (!resource) throw Error('MCP resource not found in authorized catalog: ' + path);
   const content = await read('mcp_read_resource', {server, uri});
-  if (!Array.isArray(content?.contents)) throw Error('Invalid MCP resource result: ' + path);
-  return {path, kind:'mcp_resource', server, uri, name:resource.name || uri, content};
+  return {path, kind:'mcp_resource', server, uri, name:resource.name || uri, description:resource.description,
+    content:{contents:projectMcpResourceContents(content)}};
 }

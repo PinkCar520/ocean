@@ -137,7 +137,7 @@ export async function attachReferences(prompt: string, read: ReferenceReader,
   const parts: ReferencePart[] = [];
   let imageBytes = 0;
   const appendImage = (data: { mediaType: string; base64: string }, path: string) => {
-    if (typeof data.base64 !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data.base64)) throw Error('Invalid reference image: ' + path);
+    if (typeof data.base64 !== 'string' || data.base64.length > Math.ceil(maxImageBytes/3)*4+4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data.base64)) throw Error('Invalid reference image: ' + path);
     const bytes = Buffer.from(data.base64, 'base64');
     if (!bytes.length || imageMediaType(bytes) !== data.mediaType) throw Error('Invalid reference image: ' + path);
     imageBytes += bytes.length;
@@ -210,6 +210,9 @@ export function attachMcpPrompt(prompt: string, path: string, result: unknown): 
       messages.push({role:message.role,imageIndex:images.length,mediaType:content.mimeType});
     } else if (content.type === 'resource' && content.resource && typeof content.resource.text === 'string') {
       messages.push({role:message.role,resource:{uri:content.resource.uri,text:content.resource.text}});
+    } else if (content.type === 'resource' && content.resource && typeof content.resource.blob === 'string') {
+      const mimeType=typeof content.resource.mimeType==='string'?content.resource.mimeType.replace(/[\x00-\x1f\x7f-\x9f]/g,' ').slice(0,240):'application/octet-stream';
+      messages.push({role:message.role,resource:{uri:content.resource.uri,mimeType,text:'[Binary content: '+mimeType+']'}});
     } else if (content.type === 'resource_link' && typeof content.uri === 'string') {
       messages.push({role:message.role,resourceLink:{uri:content.uri,name:content.name}});
     } else throw Error('Unsupported MCP prompt content: '+String(content.type));

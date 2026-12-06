@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { activeReference, attachReferences, completeReference, completeReferenceAt, parseReferences, rankReferences, allowedReferenceTool, parseReferenceRange, referencePromptForHistory } from './contextReferences.js';
+import { activeReference, attachReferences, completeReference, completeReferenceAt, parseReferences, rankReferences, allowedReferenceTool, parseReferenceRange, referencePromptForHistory, attachMcpPrompt } from './contextReferences.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 
 it('parses multiple quoted references, ignores email and ranks relative paths', () => {
@@ -73,4 +73,13 @@ it('completes the whole reference token at the cursor without dropping following
     value:'read @"space dir/new.txt" and explain', cursorOffset:'read @"space dir/new.txt" '.length,
   });
   expect(activeReference('mail a@b.com', 8)).toBeUndefined();
+});
+
+
+it('bounds image input before decoding and describes embedded binary MCP prompt resources',async()=>{
+  await expect(attachReferences('@large.png',async()=>({kind:'image',mediaType:'image/png',base64:'A'.repeat(3*1024*1024)}))).rejects.toThrow('Invalid reference image');
+  const output=attachMcpPrompt('/mcp__docs__review','/mcp__docs__review',{messages:[{role:'user',content:{type:'resource',resource:{uri:'doc://image',mimeType:'image/png',blob:'RAW_BINARY_MARKER'}}}]});
+  expect(output).toContain('[Binary content: image/png]');
+  expect(output).not.toContain('RAW_BINARY_MARKER');
+  expect(referencePromptForHistory(output)).toBe('/mcp__docs__review');
 });

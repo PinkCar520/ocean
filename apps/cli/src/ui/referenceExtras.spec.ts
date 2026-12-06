@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { agentReferenceSuggestions, mcpReferenceSuggestions, resolveExtraReference, rankExtraReferences, unifiedReferenceSuggestions } from './referenceExtras.js';
+import { agentReferenceSuggestions, mcpReferenceSuggestions, resolveExtraReference, rankExtraReferences, unifiedReferenceSuggestions, projectMcpResourceContents } from './referenceExtras.js';
 import { attachReferences, allowedReferenceTool, referenceSummaries } from './contextReferences.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 
@@ -48,4 +48,18 @@ it('interleaves Fuse-ranked extras with Nucleo files and caps the unified list',
   expect(unifiedReferenceSuggestions([{path:'reviewer (agent)',score:0}],extras,'reviewer'))
     .toMatchObject([{path:'reviewer (agent)',kind:'agent'}]);
   expect(unifiedReferenceSuggestions([],extras,'revewer')).toMatchObject([{kind:'agent'}]);
+});
+
+
+it('projects text and binary MCP resource content without forwarding raw bytes or inventing tool receipts',async()=>{
+  const read=vi.fn(async(name:string)=>name==='mcp_list_resources'
+    ? {resources:[{uri:'doc://mixed',name:'Mixed'}]}
+    : {contents:[{uri:'doc://mixed',text:'VISIBLE_TEXT'},{uri:'doc://image',mimeType:'image/png',blob:'RAW_BINARY_MARKER'}]});
+  const prompt='inspect @docs:doc://mixed';
+  const content=await attachReferences(prompt,read,path=>resolveExtraReference(path,()=>[],['docs'],read));
+  expect(content).toContain('VISIBLE_TEXT');
+  expect(content).toContain('[Binary content: image/png]');
+  expect(content).not.toContain('RAW_BINARY_MARKER');
+  expect(projectMcpResourceContents({contents:[]})).toEqual([{kind:'empty',text:'(No content)'}]);
+  expect(()=>projectMcpResourceContents({truncated:true,preview:'raw'})).toThrow('truncated');
 });

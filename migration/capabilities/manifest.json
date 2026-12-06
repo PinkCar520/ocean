@@ -631,7 +631,8 @@
         "apps/cli/src/ui/PromptInputFooterSuggestions.tsx",
         "apps/cli/src/skills/loader.ts",
         "apps/cli/src/plugins/registry.ts",
-        "apps/cli/src/mcp/client.ts"
+        "apps/cli/src/mcp/client.ts",
+        "apps/cli/src/utils/permissions/directoryCompletion.ts"
       ],
       "contractTests": [
         "apps/cli/src/ui/typeaheadTokens.spec.ts",
@@ -642,13 +643,15 @@
         "apps/cli/src/ui/mcpPromptCommands.spec.ts",
         "apps/cli/src/skills/loader.spec.ts",
         "apps/cli/src/mcp/client.spec.ts",
-        "apps/cli/src/ui/design/terminal-render.spec.tsx"
+        "apps/cli/src/ui/design/terminal-render.spec.tsx",
+        "apps/cli/src/ui/contextReferenceIndex.spec.ts",
+        "apps/cli/src/utils/permissions/directoryCompletion.spec.ts"
       ],
-      "testResult": "2026-12-06: PR #175 source migration, exact source blob verified for the TypeScript Nucleo-style index (11e4dbda57d22a00178f7c7c4a8725e9c280516a). Fuse and unified ranking committed at 3e23cafe8cbba1596fc34eae754b56982e60363d; common-prefix/session-title/directory completion at e860cf749f74e0456038b812757a69d1181b4215. Latest CLI Reliability run 47636855303 pending at inspection; no final pass or independent real-model acceptance claimed.",
+      "testResult": "2026-12-06: PR #175 source migration, exact source blob verified for the TypeScript Nucleo-style index (11e4dbda57d22a00178f7c7c4a8725e9c280516a). Fuse and unified ranking committed at 3e23cafe8cbba1596fc34eae754b56982e60363d; common-prefix/session-title/directory completion at e860cf749f74e0456038b812757a69d1181b4215. Latest CLI Reliability run 47636855303 pending at inspection; no final pass or independent real-model acceptance claimed. 2026-12-06: explicit directory picker connected (12adc960c437395f49a71f3c9d8d4c6377422030); Git metadata refresh/cache (065d8eaea206c21673dd00d3346a6d380c1854dd); MCP resource text/binary projection and image bounds added. Fresh CI and independent real-model acceptance pending.",
       "gaps": [
         "Reference attachment lifecycle and all content variants not fully migrated; MCP interactive ask approval is not implemented in the reference resolver.",
-        "Directory argument candidates currently derived from permission-filtered workspace files or already registered session directories, not full external/empty-directory traversal.",
-        "Reference file-index refresh cache and shell completion lifecycle are not fully migrated.",
+        "Explicit /add-dir now uses the host directory picker for external/empty directories; ordinary @ discovery still excludes empty directories and does not traverse external paths.",
+        "Git metadata cache has a 5-second refresh and index fingerprint invalidation; full reference ignore/config-file behavior and shell completion lifecycle remain partial.",
         "Usage ranking uses bounded Ocean prompt history rather than reference persistent per-skill counters.",
         "Plugin advanced metadata, variable expansion and embedded shell execution remain partial."
       ],
