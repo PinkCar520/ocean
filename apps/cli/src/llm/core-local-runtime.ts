@@ -379,7 +379,7 @@ async function executeCoreLocal(
     },
   };
   const recovery = sessions && createCliRuntimeRecovery(sessions, options.workspace, events);
-  const skillPort = createSessionSkillPort(options.skills ?? []);
+  const skillPort = createSessionSkillPort(options.skills ?? [],options.sessionId);
   const durableTranscript = sessions && new SessionTranscriptPort(sessions, options.workspace);
   let ephemeralMessages = structuredClone([...(options.initialMessages ?? [])]);
   const transcript = durableTranscript ?? {

@@ -77,6 +77,8 @@ export interface LoadedSkill {
   manifest: SkillManifest;
   content: string;
   sourcePath: string;
+  /** Host-derived metadata for installed plugin commands, not frontmatter. */
+  pluginCommand?: { dataDirectory?: string };
 }
 
 // ─── LLM System ──────────────────────────────────────────────

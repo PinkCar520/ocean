@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { substituteArguments } from '@ocean/core';
+import { renderSkillInstructions, ensurePluginDataDirectory } from '../skills/pluginCommandContent.js';
 import type { LoadedSkill } from '../types.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import { activateBundledSkill, type BundledSkillSession } from '../skills/bundledSkills.js';
@@ -20,8 +20,10 @@ export function createSkillActivationTool(skills: LoadedSkill[], session?: () =>
       if (manual && skill.manifest['user-invocable'] === false) return { error: 'Skill is not user-invocable.' };
       if (!manual && skill.manifest['disable-model-invocation']) return { error: `Skill "${input.skill_name}" cannot be used with activate_skill due to disable-model-invocation.` };
       const body = skill.content;
-      const instructions = substituteArguments(body, input.args, true, skill.manifest.arguments);
-      const resourceDirectory = session ? await activateBundledSkill(skill, session()) : undefined;
+      const identity=session?.();
+      const instructions = renderSkillInstructions(skill,body,input.args,identity?.sessionId);
+      await ensurePluginDataDirectory(skill);
+      const resourceDirectory = identity ? await activateBundledSkill(skill, identity) : undefined;
       return {
         skill: skill.manifest.name,
         instructions,

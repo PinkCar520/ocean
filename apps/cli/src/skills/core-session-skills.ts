@@ -1,5 +1,6 @@
 import type { ModelMessage } from 'ai';
-import { substituteArguments, type SkillBinding } from '@ocean/core';
+import type { SkillBinding } from '@ocean/core';
+import { renderSkillInstructions } from './pluginCommandContent.js';
 import type { LoadedSkill } from '../types.js';
 import { skillRevision } from './skill-revision.js';
 import { manualSkillInput } from './manualInvocation.js';
@@ -13,7 +14,7 @@ export interface SessionSkillActivation extends Omit<SkillBinding, 'source' | 'r
 /** Skills are discovered by the host. Activation results can only identify a
  * discovered skill; transcript text cannot introduce tools or permissions.
  */
-export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
+export function createSessionSkillPort(skills: readonly LoadedSkill[],sessionId?:string) {
   const catalog = new Map(skills.map(skill => [skill.manifest.name, skill]));
   const describe = (name: string, revision?: string): SessionSkillActivation | undefined => {
     const skill = catalog.get(name);
@@ -50,7 +51,7 @@ export function createSessionSkillPort(skills: readonly LoadedSkill[]) {
     const body = skill.content;
     if (typeof result.skillRevision !== 'string' || typeof result.instructions !== 'string' ||
         (result.args !== undefined && typeof result.args !== 'string') ||
-        substituteArguments(body, result.args as string | undefined, true, skill.manifest.arguments) !== result.instructions ||
+        renderSkillInstructions(skill,body,result.args as string|undefined,sessionId) !== result.instructions ||
         skillRevision(skill, body) !== result.skillRevision)
       throw new Error('Previously activated Skill version changed; start a new session.');
     return describe(result.skill, result.skillRevision);

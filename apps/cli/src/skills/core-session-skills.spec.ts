@@ -104,3 +104,13 @@ describe('durable session Skill activation', () => {
   expect(() => createSessionSkillPort([skill]).restoreSkills(messagesFor({ skill: 'review', sourcePath: skill.sourcePath }))).toThrow('no version evidence');
  });
 });
+
+
+it('binds plugin session variables to the host session and rejects cross-session replay',async()=>{
+  const plugin={...skill,source:'plugin' as const,pluginCommand:{},content:'Session: ${CLAUDE_SESSION_ID}; Args: $ARGUMENTS'};
+  const receipt=await createSkillActivationTool([plugin],()=>({workspace:process.cwd(),userId:'fixture',sessionId:'session-one'})).execute({skill_name:'review',args:'${CLAUDE_SESSION_ID}'});
+  expect(receipt).toMatchObject({instructions:'Session: session-one; Args: ${CLAUDE_SESSION_ID}'});
+  expect(createSessionSkillPort([plugin],'session-one').activatedSkill('activate_skill',receipt)?.id).toBe('review');
+  expect(()=>createSessionSkillPort([plugin],'session-two').activatedSkill('activate_skill',receipt,true)).toThrow('version changed');
+  await expect(createSkillActivationTool([plugin]).execute({skill_name:'review'})).rejects.toThrow('session identity');
+});

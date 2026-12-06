@@ -188,10 +188,12 @@ export function getSkillByName(skills: LoadedSkill[], name: string): LoadedSkill
 /** Reference loadPluginCommands.ts: recursive namespaced Markdown prompt
  * commands, stopping at SKILL.md directories. Reuse versioned activation;
  * embedded shell snippets are not executed during discovery. */
-export function loadPluginCommands(directory: string, pluginId: string, pluginRoot = directory): LoadedSkill[] {
+export function loadPluginCommands(directory: string, pluginId: string, pluginRoot = directory, home = homedir()): LoadedSkill[] {
   const result: LoadedSkill[] = [];
   const root = fs.realpathSync(directory);
   const packageRoot=fs.realpathSync(pluginRoot);
+  if(!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(pluginId))return [];
+  const dataDirectory=path.join(fs.realpathSync(home),'.ocean','plugin-data',pluginId);
   const contributionScope=path.relative(packageRoot,root);
   if(path.isAbsolute(contributionScope)||contributionScope==='..'||contributionScope.startsWith('..'+path.sep))return [];
   let scanned=0;
@@ -219,15 +221,17 @@ export function loadPluginCommands(directory: string, pluginId: string, pluginRo
         // and recovery. Expansion precedes argument substitution so inputs
         // containing placeholder syntax remain literal user data.
         parsed.body=parsed.body.replace(/\$\{(?:CLAUDE|OCEAN)_PLUGIN_ROOT\}/g,()=>packageRoot.split(path.sep).join('/'));
+        const needsData=/\$\{(?:CLAUDE|OCEAN)_PLUGIN_DATA\}/.test(parsed.body);
+        parsed.body=parsed.body.replace(/\$\{(?:CLAUDE|OCEAN)_PLUGIN_DATA\}/g,()=>dataDirectory.split(path.sep).join('/'));
         if(skillFile)parsed.body=parsed.body.replace(/\$\{(?:CLAUDE|OCEAN)_SKILL_DIR\}/g,()=>path.dirname(file).split(path.sep).join('/'));
-        return parsed;
+        return {...parsed,needsData};
       };
       try {
-        const {manifest} = read();
+        const {manifest,needsData} = read();
         if (!manifest) return;
-        result.push({source:'plugin',manifest,sourcePath:file,get content() {
+        result.push({source:'plugin',manifest,sourcePath:file,pluginCommand:needsData?{dataDirectory}:{},get content() {
           const current = read();
-          if (!current.manifest || JSON.stringify(current.manifest)!==JSON.stringify(manifest))
+          if (!current.manifest || current.needsData!==needsData || JSON.stringify(current.manifest)!==JSON.stringify(manifest))
             throw Error('Plugin command metadata changed; reload catalog');
           return current.body;
         }});
@@ -261,7 +265,7 @@ export function discoverSkills(workspace: string, home = homedir(), additionalDi
   };
   for (const directory of pluginContributions('skills', home)) addDirectory(directory, 'plugin', 0);
   for (const {id,directory,root} of pluginContributionEntries('commands',home)) {
-    for (const skill of loadPluginCommands(directory,id,root))
+    for (const skill of loadPluginCommands(directory,id,root,home))
       entries.push({descriptor:{id:skill.sourcePath,name:skill.manifest.name,source:'plugin'},skill,rank:0});
   }
   // Reference loadSkillsDir: explicitly added directories contribute project skills.
