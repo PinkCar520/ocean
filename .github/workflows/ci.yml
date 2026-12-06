@@ -208,6 +208,8 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/cli-agent-eval.yml
+    secrets:
+      OCEAN_EVAL_API_KEY: ${{ secrets.OCEAN_EVAL_API_KEY }}
 
   # Preserve the required check name; conditional jobs may skip only when scope says so.
   required-quality:
