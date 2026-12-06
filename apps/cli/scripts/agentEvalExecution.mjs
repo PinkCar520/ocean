@@ -1,65 +1,16 @@
 // Shared real CLI and model-protocol execution. No grading or reward writes.
-import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { limits, prepareRequest, usageFromSse, verifyEvalWorkspace } from './agentEvalTask.mjs';
-import { offlineModel, offlineResponse } from './agentEvalOffline.mjs';
+import { limits, verifyEvalWorkspace } from './agentEvalTask.mjs';
+import { createEvalProvider } from './agentEvalProvider.mjs';
 const exec = promisify(execFile);
 export const cleanEvalEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' };
 export async function executeEvalTask({ task, project, home, entry, mode, model, key, upstream, stats, provider, onStage }) {
   const offline = mode !== 'real';
-  if (offline && (!['--offline', '--offline-negative'].includes(mode) || model !== offlineModel || key !== undefined || upstream !== undefined)) throw Error('Invalid offline provider configuration');
   const cleanEnv = cleanEvalEnv;
   let workspaceEvidence;
-  const server = createServer(async (req, res) => {
-    try {
-      if (req.method !== 'POST' || req.url !== '/v1/chat/completions') { res.writeHead(404).end(); return; }
-      let raw = '';
-      for await (const part of req) {
-        raw += part;
-        if (Buffer.byteLength(raw) > limits.requestBytes) throw Error('Request too large');
-      }
-      const body = prepareRequest(raw, model, stats.requests);
-      stats.requests++;
-      if (offline) {
-        const data = offlineResponse(task, body, stats.requests - 1, mode === '--offline-negative');
-        const usage = usageFromSse(data);
-        if (!usage) throw Error('Fixture usage missing');
-        stats.inputTokens += usage.input; stats.outputTokens += usage.output;
-        provider.acceptedResponses++;
-        res.writeHead(200, { 'content-type': 'text/event-stream' });
-        res.end(data);
-        return;
-      }
-      const response = await fetch(upstream, { method: 'POST', redirect: 'error',
-        headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(60000) });
-      if (!response.ok || !response.body) {
-        provider.rejectedResponses++;
-        provider.lastRejectedStatus = response.status;
-        res.writeHead(502).end('Upstream rejected evaluation request'); return;
-      }
-      const chunks = [];
-      let size = 0;
-      for await (const chunk of response.body) {
-        size += chunk.length;
-        if (size > limits.responseBytes) throw Error('Response too large');
-        chunks.push(Buffer.from(chunk));
-      }
-      const data = Buffer.concat(chunks);
-      const usage = usageFromSse(data.toString('utf8'));
-      if (usage) { stats.inputTokens += usage.input; stats.outputTokens += usage.output; }
-      else stats.usageComplete = false;
-      provider.acceptedResponses++;
-      res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.end(data);
-    } catch {
-      provider.proxyErrors++;
-      if (!res.headersSent) res.writeHead(502);
-      res.end('Evaluation proxy rejected request');
-    }
-  });
+  const server = createEvalProvider({ task, mode, model, key, upstream, stats, provider });
   try {
     onStage('proxy_startup');
     server.listen(0, '127.0.0.1');
