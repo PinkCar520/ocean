@@ -200,7 +200,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      const catalog = req.messages.find(message => message.role === 'user' && message.text?.startsWith('Available registry Skills (metadata only; use activate_skill with exact name and revision):'));
      if (!catalog || catalog.role !== 'user' || !catalog.text) throw new Error('Missing Fork Skill catalog');
      const entry = JSON.parse(catalog.text.slice(catalog.text.indexOf('\n') + 1)).find((item: { name: string }) => item.name === forkPrompt.text!.slice('Gateway fork fixture: '.length));
-     return Promise.resolve({ text: '', toolCalls: [{ id: 'fork-fixture', name: 'activate_skill', input: { skill_name: entry.name, revision: entry.revision, args: 'two files' } }] });
+     return Promise.resolve({ text: '', toolCalls: [{ id: 'fork-fixture', name: 'activate_skill', input: { skill_name: entry.name, revision: entry.revision, args: '"two files"' } }] });
     }
     const scopedMcpPrompt = req.messages.find(message => message.role === 'user' && message.text.startsWith('Gateway scoped MCP fixture: '));
     if (scopedMcpPrompt?.role === 'user') {

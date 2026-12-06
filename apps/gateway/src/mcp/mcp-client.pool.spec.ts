@@ -167,3 +167,18 @@ it('routes paginated resource templates through an authenticated Gateway tool an
     await pool.onModuleDestroy();
   }
 });
+
+it('owns a fresh inline transport per approved delivery and never replaces the shared tenant connection', async () => {
+ const owner = { userId: 'inline-owner' };
+ const config = { id: 'docs', name: 'Docs', command: process.execPath, args: [resolve('../cli/src/mcp/fixtures/echo.mjs')], enabled: true };
+ const pool = new MCPClientPool({ loadConfig: () => ({ mcpServers: [config] }) } as any, { get: () => undefined } as any, {} as any, {} as any);
+ const inline = { ...owner, inlineServer: config };
+ try {
+  await expect(pool.callServerTool(owner, 'docs', 'echo', { text: 'parent' })).resolves.toMatchObject({ content: [{ text: 'parent' }] });
+  await expect(pool.callServerTool(inline, 'docs', 'echo', { text: 'child' })).resolves.toMatchObject({ content: [{ text: 'child' }] });
+  await expect(pool.callServerTool(inline, 'other', 'echo', { text: 'no' })).rejects.toThrow('target mismatch');
+  const abort = new AbortController(); abort.abort();
+  await expect(pool.listServerTools({ ...inline, signal: abort.signal }, 'docs')).rejects.toThrow();
+  await expect(pool.callServerTool(owner, 'docs', 'echo', { text: 'parent survives' })).resolves.toMatchObject({ content: [{ text: 'parent survives' }] });
+ } finally { await pool.onModuleDestroy(); }
+}, 30000);

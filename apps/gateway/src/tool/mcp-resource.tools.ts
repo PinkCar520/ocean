@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { MCPClientPool } from '../mcp/mcp-client.pool';
-import { TerminalToolError, type Tool } from './tool.types';
+import type { MCPClientPool, MCPToolScope } from '../mcp/mcp-client.pool';
+import { TerminalToolError, type Tool, type ToolContext } from './tool.types';
 
 const server = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
 const listSchema = z.object({ server, cursor: z.string().max(4096).optional() });
@@ -12,6 +12,10 @@ const callSchema = z.object({
 }).strict();
 const promptSchema = z.object({ server, name: z.string().min(1).max(128), arguments: z.record(z.string(), z.string().max(16000)).default({}) }).strict();
 const resourceServer = (input: Record<string, unknown>) => server.parse(input.server);
+
+function mcpScope(ctx: ToolContext): MCPToolScope {
+  return { userId: ctx.userId, ...(ctx.inlineMcpServer && { inlineServer: ctx.inlineMcpServer, signal: ctx.signal }) };
+}
 
 function capResourceResult(result: unknown) {
   const serialized = JSON.stringify(result);
@@ -27,7 +31,7 @@ export function createMcpResourceTools(pool: MCPClientPool): Tool[] {
       async execute(input, ctx) {
         if (!ctx) throw new TerminalToolError('Missing authenticated MCP context.');
         const args = listSchema.parse(input);
-        return capResourceResult(await pool.listServerPrompts({ userId: ctx.userId }, args.server, args.cursor));
+        return capResourceResult(await pool.listServerPrompts(mcpScope(ctx), args.server, args.cursor));
       },
     },
     {
@@ -37,7 +41,7 @@ export function createMcpResourceTools(pool: MCPClientPool): Tool[] {
       async execute(input, ctx) {
         if (!ctx) throw new TerminalToolError('Missing authenticated MCP context.');
         const args = promptSchema.parse(input);
-        return capResourceResult(await pool.getServerPrompt({ userId: ctx.userId }, args.server, args.name, args.arguments));
+        return capResourceResult(await pool.getServerPrompt(mcpScope(ctx), args.server, args.name, args.arguments));
       },
     },
     {
@@ -49,7 +53,7 @@ export function createMcpResourceTools(pool: MCPClientPool): Tool[] {
       async execute(input, ctx) {
         if (!ctx) throw new TerminalToolError('Missing authenticated MCP context.');
         const args = listSchema.parse(input);
-        const page = await pool.listServerTools({ userId: ctx.userId }, args.server, args.cursor);
+        const page = await pool.listServerTools(mcpScope(ctx), args.server, args.cursor);
         return capResourceResult(page);
       },
     },
@@ -67,7 +71,7 @@ export function createMcpResourceTools(pool: MCPClientPool): Tool[] {
         if (!ctx) throw new TerminalToolError('Missing authenticated MCP context.');
         const args = callSchema.parse(input);
         try {
-          return capResourceResult(await pool.callServerTool({ userId: ctx.userId }, args.server, args.name, args.arguments));
+          return capResourceResult(await pool.callServerTool(mcpScope(ctx), args.server, args.name, args.arguments));
         } catch (error) {
           throw new TerminalToolError(error instanceof Error ? error.message : 'MCP tool call failed.');
         }
@@ -82,7 +86,7 @@ export function createMcpResourceTools(pool: MCPClientPool): Tool[] {
       async execute(input, ctx) {
         if (!ctx) throw new TerminalToolError('Missing authenticated MCP context.');
         const args = listSchema.parse(input);
-        return capResourceResult(await pool.listServerResources({ userId: ctx.userId }, args.server, args.cursor));
+        return capResourceResult(await pool.listServerResources(mcpScope(ctx), args.server, args.cursor));
       },
     },
     {
@@ -94,7 +98,7 @@ export function createMcpResourceTools(pool: MCPClientPool): Tool[] {
       async execute(input, ctx) {
         if (!ctx) throw new TerminalToolError('Missing authenticated MCP context.');
         const args = listSchema.parse(input);
-        return capResourceResult(await pool.listServerResourceTemplates({ userId: ctx.userId }, args.server, args.cursor));
+        return capResourceResult(await pool.listServerResourceTemplates(mcpScope(ctx), args.server, args.cursor));
       },
     },
     {
@@ -106,7 +110,7 @@ export function createMcpResourceTools(pool: MCPClientPool): Tool[] {
       async execute(input, ctx) {
         if (!ctx) throw new TerminalToolError('Missing authenticated MCP context.');
         const args = readSchema.parse(input);
-        return capResourceResult(await pool.readServerResource({ userId: ctx.userId }, args.server, args.uri));
+        return capResourceResult(await pool.readServerResource(mcpScope(ctx), args.server, args.uri));
       },
     },
   ];

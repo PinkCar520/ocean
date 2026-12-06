@@ -592,14 +592,18 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
   // 动态连接管理
   // ──────────────────────────────────────────────
 
-  async connectServer(config: MCPServerConfig): Promise<void> {
+  async connectServer(config: MCPServerConfig, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     const resolvedConfig = this.resolveServerConfig(config);
     const transportType = resolvedConfig.transport || 'stdio';
 
+    let transport: Transport | undefined;
+    let client: Client | undefined;
     try {
-      const transport = await createTransport(resolvedConfig);
+      transport = await createTransport(resolvedConfig);
+      signal?.throwIfAborted();
 
-      const client = new Client(
+      client = new Client(
         { name: 'ocean-gateway', version: '1.0.0' },
         // Match the reference MCP client: no sampling capability until a
         // parent Run-bound, authorized model callback exists.
@@ -609,7 +613,10 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
       client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
         if (this.clients.get(resolvedConfig.id)?.client === client) this.invalidateToolCatalog();
       });
-      await traceMcpOperation('gateway', 'connect', () => client.connect(transport));
+      const connectingClient = client;
+      const connectingTransport = transport;
+      await traceMcpOperation('gateway', 'connect', () => connectingClient.connect(connectingTransport, { timeout: 10_000, signal }));
+      signal?.throwIfAborted();
       this.clients.set(resolvedConfig.id, {
         client,
         transport,
@@ -620,11 +627,15 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
       });
 
       this.invalidateToolCatalog();
-      const tools = client.getServerCapabilities()?.tools ? (await traceMcpOperation('gateway', 'list_tools', () => client.listTools())).tools : [];
+      const tools = connectingClient.getServerCapabilities()?.tools ? (await traceMcpOperation('gateway', 'list_tools', () => connectingClient.listTools({}, { timeout: 10_000, signal }))).tools : [];
+      signal?.throwIfAborted();
       this.logger.log(
         `[${resolvedConfig.id}] Connected via ${transportType}. Tools: [${tools.map((t) => t.name).join(', ')}]`,
       );
     } catch (err) {
+      if (this.clients.get(resolvedConfig.id)?.client === client) this.clients.delete(resolvedConfig.id);
+      try { if (client) await client.close(); else await transport?.close(); } catch { /* preserve original failure */ }
+      this.invalidateToolCatalog();
       this.logger.error(
         `[${resolvedConfig.id}] Failed to connect via ${transportType}: remote operation failed`,
       );

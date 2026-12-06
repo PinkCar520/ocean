@@ -1,4 +1,4 @@
-import { childPolicy, permitsSubagentTool, policyForRun, permitsSubagentMcpServer, subagentToolInputSchema } from './subagent-policy';
+import { childPolicy, permitsSubagentTool, policyForRun, permitsSubagentMcpServer, subagentToolInputSchema, resolveInlineMcp } from './subagent-policy';
 import { replayRuntime } from '@ocean/core';
 const previous = process.env.OCEAN_SUBAGENT_POLICIES;
 afterEach(() => { if (previous === undefined) delete process.env.OCEAN_SUBAGENT_POLICIES; else process.env.OCEAN_SUBAGENT_POLICIES = previous; });
@@ -38,7 +38,7 @@ it('inherits restrictive Skill scope and mandatory approval through nested child
 
 import { z } from 'zod';
 it('composes named MCP servers without expanding parent, Skill or explicit tool scope', () => {
- process.env.OCEAN_SUBAGENT_POLICIES = JSON.stringify({ reader: { mcpServers: ['docs'] }, broad: { mcpServers: ['docs', 'other'], allowedTools: ['*'] }, default: { allowedTools: ['*'] }, invalid: { mcpServers: [{ docs: { command: 'node' } }] } });
+ process.env.OCEAN_SUBAGENT_POLICIES = JSON.stringify({ reader: { mcpServers: ['docs'] }, broad: { mcpServers: ['docs', 'other'], allowedTools: ['*'] }, default: { allowedTools: ['*'] }, invalid: { mcpServers: [{ docs: { args: [] } }] } });
  const parent = childPolicy('reader', null, {});
  expect(parent.mcpServers).toEqual(['docs']);
  expect(permitsSubagentTool(parent, 'mcp_call_tool')).toBe(true);
@@ -56,6 +56,24 @@ it('composes named MCP servers without expanding parent, Skill or explicit tool 
  expect(schema.safeParse({ server: 'other', name: 'review' }).success).toBe(false);
  expect(permitsSubagentTool(childPolicy('default', null, {}), 'mcp_call_tool')).toBe(false);
  expect(permitsSubagentTool({ ...child, skillToolScopes: [[]] }, 'mcp_call_tool')).toBe(false);
- expect(() => childPolicy('invalid', null, {})).toThrow('MCP server references');
+ expect(() => childPolicy('invalid', null, {})).toThrow('MCP transport');
  expect(() => policyForRun('child', { subagentPolicy: { ...child, mcpServers: ['../other'] } })).toThrow('Invalid persisted');
+});
+
+it('freezes operator-only inline identities, excludes secrets from Run metadata and rejects changed or rebound configuration', () => {
+ const configure = (command: string) => process.env.OCEAN_SUBAGENT_POLICIES = JSON.stringify({
+  parent: { mcpServers: [{ docs: { command, args: ['fixture.mjs'], env: { TOKEN: 'private-test-value' } } }] },
+  nested: { mcpServers: ['docs'] },
+  rebound: { mcpServers: [{ docs: { command: 'different' } }] },
+ });
+ configure('node');
+ const parent = childPolicy('parent', null, {});
+ expect(parent.mcpServers).toEqual(['docs']);
+ expect(JSON.stringify(parent)).not.toContain('private-test-value');
+ expect(resolveInlineMcp(parent, 'docs')).toMatchObject({ command: 'node', transport: 'stdio' });
+ const nested = childPolicy('nested', 'parent', { subagentPolicy: parent });
+ expect(resolveInlineMcp(nested, 'docs')).toMatchObject({ command: 'node' });
+ expect(() => childPolicy('rebound', 'parent', { subagentPolicy: parent })).toThrow('replace');
+ configure('changed');
+ expect(() => resolveInlineMcp(parent, 'docs')).toThrow('configuration changed');
 });

@@ -5,7 +5,7 @@ import { runUntilCancellation } from './run-cancellation';
 import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
 import { SubagentRunsService, type SubagentCreationEvidence } from '../run/subagent-runs.service';
-import { DELEGATE_TASK_TOOL, delegateTaskSchema, policyForRun, permitsSubagentTool, permitsSubagentMcpServer } from '../run/subagent-policy';
+import { DELEGATE_TASK_TOOL, delegateTaskSchema, policyForRun, permitsSubagentTool, permitsSubagentMcpServer, resolveInlineMcp } from '../run/subagent-policy';
 import { recordSkillActivation, recordSubagentLifecycle, recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { Inject, Injectable, Optional } from '@nestjs/common';
@@ -210,6 +210,7 @@ export class ToolExecutor {
       if (!permitsSubagentMcpServer(childMcpPolicy, toolCall.name, server))
         throw new TerminalToolError('Subagent MCP server scope denied the requested server.');
       const childMcpCall = !!childMcpPolicy && server !== undefined && toolCall.name.startsWith('mcp_');
+      const inlineMcpServer = childMcpCall ? resolveInlineMcp(childMcpPolicy, server) : undefined;
       if (!permitsSubagentTool(childMcpPolicy, permissionName)) {
         throw new TerminalToolError('Subagent permission scope denied the requested tool.');
       }
@@ -304,7 +305,7 @@ export class ToolExecutor {
           metadata?.toolNames ?? null, (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillCommandPolicyVersion ?? null,
           (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillActivationPolicyVersion ?? null,
           (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillActivationApprovalId ?? null,
-          ...(childMcpCall ? [['agent-mcp-v1', inherited?.mcpServers ?? [], inherited?.toolScopes ?? []]] : []),
+          ...(childMcpCall ? [['agent-mcp-v2', inherited?.mcpServers ?? [], inherited?.toolScopes ?? [], inherited?.inlineMcpBindings ?? null]] : []),
           ...(inherited?.skillToolScopes || inherited?.skillApprovalTools ? [[inherited.skillToolScopes ?? null, inherited.skillApprovalTools ?? null]] : []),
           ...(dynamicSkills.length || dynamicReceipt ? [dynamicSkills.map(skill => [skill.id, skill.revision, skill.policyVersion, skill.allowedTools ?? null, skill.requiresApproval ?? null]),
             dynamicReceipt ? [dynamicReceipt.id, dynamicReceipt.skillRevision] : null] : []),
@@ -528,7 +529,19 @@ export class ToolExecutor {
         try {
           output = await traceWorkerTool({ runId, stepId: step.id, invocationId: toolCall.id }, async () => {
             recordToolAuthorization('worker', { runId, stepId: step.id, invocationId: toolCall.id }, commandAllowed ? 'command' : sessionGranted ? 'session' : hookGranted ? 'hook' : requiresApproval ? 'approval' : 'policy');
-            return normalizeToolOutput(await tool.execute(executionInput, { runId, userId, spaceId: runCheck.spaceId, toolCallId: toolCall.id })) as Prisma.InputJsonValue;
+            const context = { runId, userId, spaceId: runCheck.spaceId, toolCallId: toolCall.id };
+            if (inlineMcpServer) {
+              // Re-read the operator config at the actual execution boundary.
+              const current = resolveInlineMcp(childMcpPolicy, server);
+              if (!current) throw new TerminalToolError('Missing bound inline MCP configuration');
+              const result = await runUntilCancellation(
+                async () => (await this.prisma.agentRun.findUnique({ where: { id: runId }, select: { status: true } }))?.status,
+                async signal => ({ output: await tool.execute(executionInput, { ...context, inlineMcpServer: current, signal }) }),
+              );
+              if (!result) throw new TerminalToolError('Inline MCP Run cancelled');
+              return normalizeToolOutput(result.output) as Prisma.InputJsonValue;
+            }
+            return normalizeToolOutput(await tool.execute(executionInput, context)) as Prisma.InputJsonValue;
           });
           if (dynamicReceipt) {
             if (!isDeepStrictEqual(output, dynamicReceipt)) throw new TerminalToolError('Registry Skill changed before activation.');

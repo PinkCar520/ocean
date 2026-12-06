@@ -1,9 +1,13 @@
 import { z } from 'zod';
-import { wildcardToRegex, skillScopesAllowTool, type RuntimeSnapshot } from '@ocean/core';
+import { wildcardToRegex, skillScopesAllowTool, canonicalPermissionInput, type RuntimeSnapshot } from '@ocean/core';
+import { createHash } from 'node:crypto';
+import type { MCPServerConfig } from '../mcp/mcp.types';
 export interface SubagentPolicy {
   toolScopes: string[][];
   /** Explicit, operator-selected names in the authenticated tenant pool. */
   mcpServers?: string[];
+  /** Only operator config identity is persisted, never transport secrets. */
+  inlineMcpBindings?: Record<string, { agent: string; digest: string }>;
   /** Exact inherited Skill restrictions; never interpret these as wildcards or grants. */
   skillToolScopes?: string[][];
   skillApprovalTools?: string[];
@@ -17,12 +21,57 @@ const isMcpOperation = (name: string) => mcpOperations.includes(name) || name.st
 function validMcpServers(value: unknown): value is string[] {
   return Array.isArray(value) && value.length <= 32 && value.every(name => typeof name === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(name)) && new Set(value).size === value.length;
 }
+const serverId = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
+const inlineBinding = z.object({ agent: z.string().min(1).max(128), digest: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+const inlineSpec = z.object({
+  type: z.enum(['stdio', 'http', 'sse']).optional(),
+  command: z.string().min(1).max(4096).optional(),
+  args: z.array(z.string().max(16000)).max(128).optional(),
+  url: z.string().url().max(4096).optional(),
+  env: z.record(z.string(), z.string().max(8192)).optional(),
+  headers: z.record(z.string(), z.string().max(8192)).optional(),
+}).strict();
+function configuredMcp(agent: string): { names: string[]; inline: Map<string, MCPServerConfig> } {
+  const config = JSON.parse(process.env.OCEAN_SUBAGENT_POLICIES ?? '{}');
+  const raw = Object.hasOwn(config, agent) ? config[agent]?.mcpServers : undefined;
+  if (raw === undefined) return { names: [], inline: new Map() };
+  if (!Array.isArray(raw) || raw.length > 32) throw new Error('Invalid configured subagent MCP server references');
+  const names: string[] = []; const inline = new Map<string, MCPServerConfig>();
+  for (const entry of raw) {
+    if (typeof entry === 'string' && serverId.safeParse(entry).success) {
+      if (names.includes(entry)) throw new Error('Duplicate configured MCP server');
+      names.push(entry); continue;
+    }
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).length !== 1)
+      throw new Error('Invalid configured subagent MCP server references');
+    const [id, value] = Object.entries(entry)[0];
+    const parsed = inlineSpec.safeParse(value);
+    if (!serverId.safeParse(id).success || !parsed.success || names.includes(id)) throw new Error('Invalid configured subagent MCP server references');
+    const { type, ...spec } = parsed.data;
+    const transport = type ?? (spec.url ? 'http' : 'stdio');
+    if (transport === 'stdio' ? !spec.command || !!spec.url || !!spec.headers : !spec.url || !!spec.command || !!spec.args || !!spec.env || !/^https?:$/.test(new URL(spec.url).protocol))
+      throw new Error('Invalid configured subagent MCP transport');
+    // Inline configurations are supplied only by the server operator, not
+    // user registry Skills, project files, requests or model input.
+    inline.set(id, { id, name: id, enabled: true, transport, ...spec }); names.push(id);
+  }
+  return { names, inline };
+}
+const configDigest = (config: MCPServerConfig) => createHash('sha256').update(canonicalPermissionInput(config)).digest('hex');
+export function resolveInlineMcp(policy: SubagentPolicy | undefined, server: string | undefined): MCPServerConfig | undefined {
+  if (!policy || !server || !Object.hasOwn(policy.inlineMcpBindings ?? {}, server)) return;
+  const binding = policy.inlineMcpBindings![server];
+  const config = configuredMcp(binding.agent).inline.get(server);
+  if (!config || configDigest(config) !== binding.digest) throw new Error('Inline MCP configuration changed; start a new child Run');
+  return config;
+}
 export function policyForRun(parentRunId: string | null | undefined, metadata: unknown): SubagentPolicy | undefined {
   if (!parentRunId) return undefined;
   const value = (metadata as any)?.subagentPolicy ?? { toolScopes: [readonlyTools], maxTurns: 8 };
   if (!Array.isArray(value.toolScopes) || value.toolScopes.length < 1 || value.toolScopes.length > 4
     || value.toolScopes.some((scope: unknown) => !Array.isArray(scope) || scope.length > 128 || scope.some(pattern => typeof pattern !== 'string' || pattern.length < 1 || pattern.length > 512))
     || (value.mcpServers !== undefined && !validMcpServers(value.mcpServers))
+    || (value.inlineMcpBindings !== undefined && (!value.inlineMcpBindings || typeof value.inlineMcpBindings !== 'object' || Array.isArray(value.inlineMcpBindings) || Object.entries(value.inlineMcpBindings).some(([name, binding]) => !(value.mcpServers ?? []).includes(name) || !inlineBinding.safeParse(binding).success)))
     || (value.skillToolScopes !== undefined && (!Array.isArray(value.skillToolScopes) || value.skillToolScopes.length > 32 || value.skillToolScopes.some((scope: unknown) => !validSkillNames(scope))))
     || (value.skillApprovalTools !== undefined && !validSkillNames(value.skillApprovalTools, 1024))
     || !Number.isSafeInteger(value.maxTurns) || value.maxTurns < 1 || value.maxTurns > 20
@@ -79,13 +128,21 @@ export function childPolicy(agent: string, parentRunId: string | null, parentMet
     .map(([, scope]) => [...scope!])];
   const approvals = [...new Set([...(parent?.skillApprovalTools ?? []), ...(staticApprovals as string[] | undefined ?? []),
     ...Object.values(runtime?.skillApprovalTools ?? {}).flat()])];
-  if (selected.mcpServers !== undefined && !validMcpServers(selected.mcpServers))
-    throw new Error('Invalid configured subagent MCP server references');
-  const mcpServers: string[] = (selected.mcpServers ?? []).filter((name: string) =>
-    !parent || (parent.mcpServers ?? []).includes(name));
+  const configured = configuredMcp(agent);
+  const mcpServers = configured.names.filter(name => !parent || (parent.mcpServers ?? []).includes(name));
+  const inlineMcpBindings: NonNullable<SubagentPolicy['inlineMcpBindings']> = Object.create(null);
+  for (const name of mcpServers) {
+    const inline = configured.inline.get(name);
+    const inherited = parent?.inlineMcpBindings && Object.hasOwn(parent.inlineMcpBindings, name) ? parent.inlineMcpBindings[name] : undefined;
+    if (parent && inline && (!inherited || inherited.digest !== configDigest(inline)))
+      throw new Error('Nested agent cannot replace the parent MCP connection identity');
+    if (inherited) inlineMcpBindings[name] = inherited;
+    else if (inline) inlineMcpBindings[name] = { agent, digest: configDigest(inline) };
+  }
   const defaultTools = [...readonlyTools, ...(mcpServers.length ? mcpOperations : []),
     ...mcpServers.map(name => 'mcp__' + name + ':*')];
   const value: SubagentPolicy = { toolScopes: [selected.allowedTools ?? defaultTools, ...(parent?.toolScopes ?? [])], mcpServers,
+    ...(Object.keys(inlineMcpBindings).length ? { inlineMcpBindings } : {}),
     ...(restrictions.length ? { skillToolScopes: restrictions } : {}),
     ...(approvals.length ? { skillApprovalTools: approvals } : {}),
     maxTurns: Math.min(selected.maxTurns ?? 8, parent?.maxTurns ?? 20),

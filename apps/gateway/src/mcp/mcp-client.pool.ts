@@ -8,12 +8,16 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import { MCPClientManager } from './mcp-client.manager';
 import { MCPConfigLoader } from './mcp-config.loader';
+import type { MCPServerConfig } from './mcp.types';
 import { RpcGateway } from '../chat/rpc.gateway';
 
 /** Logical tenant boundary for an MCP connection set. */
 export interface MCPToolScope {
   userId: string;
   workspacePath?: string;
+  /** Ephemeral connection owned by one authorized Worker tool delivery. */
+  inlineServer?: MCPServerConfig;
+  signal?: AbortSignal;
 }
 
 /** Stable, path-safe cache key; different users or workspaces never share a manager. */
@@ -95,37 +99,63 @@ export class MCPClientPool implements OnModuleDestroy {
     return new MCPClientManager(this.configService, this.moduleRef, this.rpcGateway);
   }
 
+  /** Never put an inline connection in a shared tenant cache. A new Worker
+   * delivery can reestablish its approved config, but cannot replay a tool
+   * invocation whose durable claim has an unknown outcome. */
+  private async withServer<T>(scope: MCPToolScope, server: string, operation: (manager: MCPClientManager) => Promise<T>): Promise<T> {
+    if (!scope.inlineServer) return operation(await this.managerFor(scope));
+    mcpScopeKey(scope);
+    if (scope.inlineServer.id !== server) throw new Error('Inline MCP target mismatch');
+    scope.signal?.throwIfAborted();
+    const manager = this.createManager();
+    const config = structuredClone(scope.inlineServer);
+    const abort = () => { void manager.dispose().catch(() => undefined); };
+    scope.signal?.addEventListener('abort', abort, { once: true });
+    try {
+      // The operator supplied the config and Worker already checked exact
+      // approval/revision. Do not reuse a tenant connection or its OAuth token.
+      await manager.connectServer(config, scope.signal);
+      scope.signal?.throwIfAborted();
+      const result = await operation(manager);
+      scope.signal?.throwIfAborted();
+      return result;
+    } finally {
+      scope.signal?.removeEventListener('abort', abort);
+      await manager.dispose();
+    }
+  }
+
   /** Lazily initialize the tenant's config and return only its tools. */
   async getAITools(scope: MCPToolScope): Promise<Record<string, any>> {
     return (await this.managerFor(scope)).getAITools();
   }
 
   async listServerTools(scope: MCPToolScope, server: string, cursor?: string) {
-    return (await this.managerFor(scope)).listServerTools(server, cursor);
+    return this.withServer(scope, server, manager => manager.listServerTools(server, cursor));
   }
 
   async callServerTool(scope: MCPToolScope, server: string, name: string, args: Record<string, unknown>) {
-    return (await this.managerFor(scope)).callServerTool(server, name, args);
+    return this.withServer(scope, server, manager => manager.callServerTool(server, name, args));
   }
 
   async listServerPrompts(scope: MCPToolScope, server: string, cursor?: string) {
-    return (await this.managerFor(scope)).listServerPrompts(server, cursor);
+    return this.withServer(scope, server, manager => manager.listServerPrompts(server, cursor));
   }
 
   async getServerPrompt(scope: MCPToolScope, server: string, name: string, args: Record<string, string>) {
-    return (await this.managerFor(scope)).getServerPrompt(server, name, args);
+    return this.withServer(scope, server, manager => manager.getServerPrompt(server, name, args));
   }
 
   async listServerResources(scope: MCPToolScope, server: string, cursor?: string) {
-    return (await this.managerFor(scope)).listServerResources(server, cursor);
+    return this.withServer(scope, server, manager => manager.listServerResources(server, cursor));
   }
 
   async listServerResourceTemplates(scope: MCPToolScope, server: string, cursor?: string) {
-    return (await this.managerFor(scope)).listServerResourceTemplates(server, cursor);
+    return this.withServer(scope, server, manager => manager.listServerResourceTemplates(server, cursor));
   }
 
   async readServerResource(scope: MCPToolScope, server: string, uri: string) {
-    return (await this.managerFor(scope)).readServerResource(server, uri);
+    return this.withServer(scope, server, manager => manager.readServerResource(server, uri));
   }
 
   private async managerFor(scope: MCPToolScope): Promise<MCPClientManager> {
