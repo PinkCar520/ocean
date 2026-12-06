@@ -1,0 +1,32 @@
+import { test } from 'vitest';
+import assert from 'node:assert/strict';
+import { verifyHarborEvidence } from './agentEvalEvidence.mjs';
+import { offlineCandidateSha256 } from './agentEvalOffline.mjs';
+const identity={revision:'a'.repeat(40),entrySha256:'b'.repeat(64),imageId:'sha256:'+'c'.repeat(64)};
+function fixture() {
+  const report={...identity,harbor:'0.28.0',cleanupVerified:true,controlledEgressPositive:true,trials:[]};
+  for(const negative of [false,true]) for(const task of ['bug-fix','feature']) {
+    const candidateSha256=offlineCandidateSha256(task,negative), reward=negative?0:1;
+    const hostAccounting={requests:3,inputTokens:36,outputTokens:9,usageComplete:true,provider:{acceptedResponses:3,rejectedResponses:0,proxyErrors:0,lastRejectedStatus:null}};
+    report.trials.push({task,negative,reward,cleanupVerified:true,oracle:{reward,code:negative?'ORACLE_ASSERTION_FAILED':'ORACLE_PASS',candidateSha256,modelSocketAbsent:true},hostAccounting,security:Object.fromEntries(['nonRoot','runtimeReadOnly','oracleAbsent','dockerSocketAbsent','credentialsAbsent','loopbackReachable','egressDenied'].map(x=>[x,true])),execution:{...structuredClone(hostAccounting),schemaVersion:1,candidateSha256,workspaceEvidence:{checkpointCount:1},taskId:task,mode:negative?'offline-negative':'offline',entrySha256:identity.entrySha256,usageKind:'synthetic',executionSucceeded:true,transport:'unix-socket'}});
+  }
+  return report;
+}
+test('requires every canonical positive and negative Harbor trial',()=>assert.equal(verifyHarborEvidence(fixture(),identity).passed,4));
+for (const [label,mutate] of [
+  ['wrong revision',f=>f.revision='f'.repeat(40)],
+  ['wrong CLI digest',f=>f.entrySha256='f'.repeat(64)],
+  ['wrong image ID',f=>f.imageId='sha256:'+'f'.repeat(64)],
+  ['wrong candidate',f=>f.trials[0].oracle.candidateSha256='f'.repeat(64)],
+  ['both candidate digests forged',f=>{f.trials[0].oracle.candidateSha256='f'.repeat(64);f.trials[0].execution.candidateSha256='f'.repeat(64)}],
+  ['infrastructure failure',f=>f.trials[2].oracle.code='ORACLE_PROCESS_FAILED'],
+  ['missing trial',f=>f.trials.pop()],
+  ['duplicate trial',f=>f.trials[1]=structuredClone(f.trials[0])],
+  ['egress',f=>f.trials[0].security.egressDenied=false],
+  ['usage mismatch',f=>f.trials[0].execution.inputTokens++],
+  ['host accounting',f=>f.trials[0].hostAccounting.requests++],
+  ['both usage counters forged',f=>{f.trials[0].hostAccounting.inputTokens++;f.trials[0].execution.inputTokens++}],
+  ['missing socket transport',f=>delete f.trials[0].execution.transport],
+  ['verifier socket exposed',f=>f.trials[0].oracle.modelSocketAbsent=false],
+  ['resource cleanup',f=>f.cleanupVerified=false],
+]) test('rejects '+label,()=>{const f=fixture();mutate(f);assert.throws(()=>verifyHarborEvidence(f,identity));});

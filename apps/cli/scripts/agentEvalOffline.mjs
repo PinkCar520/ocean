@@ -1,5 +1,6 @@
 // Deterministic OpenAI-compatible model fixture. Not a model capability evaluation.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { offlineModel } from './agentEvalTask.mjs';
 export { offlineModel };
 const solutions = Object.freeze({
@@ -10,6 +11,11 @@ const wrongSolutions = Object.freeze({
   'bug-fix': 'module.exports = () => 0;\n',
   feature: 'module.exports = () => ({});\n',
 });
+// Host-only expected deterministic bytes; not a grader and never packaged in Agent.
+export function offlineCandidateSha256(taskId, negative) {
+  assert.ok(Object.hasOwn(solutions, taskId) && typeof negative === 'boolean');
+  return createHash('sha256').update((negative ? wrongSolutions : solutions)[taskId]).digest('hex');
+}
 export function offlineResponse(task, body, attempt, negative = false) {
   assert.ok(Object.hasOwn(solutions, task.id));
   assert.equal(body.model, offlineModel);

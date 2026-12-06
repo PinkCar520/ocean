@@ -5,15 +5,13 @@ import { promisify } from 'node:util';
 import { limits, verifyEvalWorkspace } from './agentEvalTask.mjs';
 import { createEvalRelay } from './agentEvalTransport.mjs';
 const exec = promisify(execFile);
-export const cleanEvalEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' };
-export async function executeEvalTask({ task, project, home, entry, mode, model, key, upstream, stats, provider, onStage, relaySocket }) {
+const cleanEvalEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' };
+export async function executeEvalTask({ task, project, home, entry, mode, model, stats, provider, onStage, relaySocket }) {
   const offline = mode !== 'real';
   const cleanEnv = cleanEvalEnv;
   let workspaceEvidence;
-  if (relaySocket && (key !== undefined || upstream !== undefined)) throw Error('Relay cannot receive provider credentials');
-  const server = relaySocket
-    ? createEvalRelay(relaySocket, {stats, provider})
-    : (await import('./agentEvalProvider.mjs')).createEvalProvider({ task, mode, model, key, upstream, stats, provider });
+  if (!relaySocket) throw Error('Harbor model socket required');
+  const server = createEvalRelay(relaySocket, {stats, provider});
   try {
     onStage('proxy_startup');
     server.listen(0, '127.0.0.1');
