@@ -1,14 +1,14 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, lstat, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, lstat, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { cases, limits, prepareRequest, usageFromSse, taskProbes, verifyProbeResults, describeEvalFailure } from './agentEvalCases.mjs';
+import { cases, limits, prepareRequest, usageFromSse, taskProbes, verifyProbeResults, describeEvalFailure, verifyEvalWorkspace } from './agentEvalCases.mjs';
 
 const exec = promisify(execFile);
 const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
@@ -64,7 +64,7 @@ for (const task of cases) {
   const home = join(root, 'home'), project = join(root, 'project'), probeDir = join(root, 'probe');
   const stats = { requests: 0, inputTokens: 0, outputTokens: 0, usageComplete: true };
   let passed = false, reason = 'evaluation failed', name;
-  let stage = 'workspace_setup', failure;
+  let stage = 'workspace_setup', failure, workspaceEvidence;
   const provider = { acceptedResponses: 0, rejectedResponses: 0, proxyErrors: 0, lastRejectedStatus: null };
   const server = createServer(async (req, res) => {
     try {
@@ -130,8 +130,7 @@ for (const task of cases) {
     stage = 'provider_usage';
     if (!stats.usageComplete) throw Error('Provider did not report token usage');
     stage = 'workspace_integrity';
-    const files = await readdir(project);
-    if (files.length !== 1 || files[0] !== 'solution.cjs') throw Error('Unexpected workspace changes');
+    workspaceEvidence = await verifyEvalWorkspace(project, { sessionId: result.sessionId, userId: 'agent-eval', source: task.source });
     const candidate = join(project, 'solution.cjs');
     stage = 'candidate_file';
     const stat = await lstat(candidate);
@@ -170,7 +169,7 @@ for (const task of cases) {
     if (name) await exec('docker', ['rm', '-f', name], { env: cleanEnv, timeout: 10000 }).catch(() => {});
     if (server.listening) { server.closeAllConnections(); await new Promise(done => server.close(done)); }
     await rm(root, { recursive: true, force: true });
-    results.push({ id: task.id, passed, reason, stage, ...(failure ? { failure } : {}), provider, elapsedMs: Math.round(performance.now() - started), ...stats });
+    results.push({ id: task.id, passed, reason, stage, ...(failure ? { failure } : {}), ...(workspaceEvidence ? { workspaceEvidence } : {}), provider, elapsedMs: Math.round(performance.now() - started), ...stats });
     console.log(task.id + ': ' + (passed ? 'PASS' : 'FAIL [' + failure.code + ']'));
   }
 }
