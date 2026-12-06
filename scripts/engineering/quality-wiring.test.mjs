@@ -222,6 +222,8 @@ test('paid Eval follows successful deterministic quality only for the approved r
  assert.match(block,/needs: required-quality/);
  assert.equal(block.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && needs.required-quality.result == 'success' && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}");
  assert.match(block,/uses: \.\/\.github\/workflows\/cli-agent-eval\.yml/);
+ assert.equal(block.match(/^    secrets:\n((?: {6}[^\n]+\n)+)/m)?.[1], "      OCEAN_EVAL_API_KEY: ${{ secrets.OCEAN_EVAL_API_KEY }}\n");
+ assert.doesNotMatch(block,/secrets: inherit|secrets\.(?!OCEAN_EVAL_API_KEY\b)/);
  const wf=read('.github/workflows/cli-agent-eval.yml');
  assert.match(wf,/group: ocean-real-eval-\$\{\{ github\.sha \}\}/);
  assert.match(wf,/cancel-in-progress: false/);
