@@ -34,11 +34,11 @@ jobs:
           set -euo pipefail
           echo "skip=false" >> "$GITHUB_OUTPUT"
           if [[ "$EVENT" != pull_request ]]; then exit 0; fi
-          for status in failure success; do
+          for status in failure cancelled success; do
             count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="agent-eval-$REVISION-$status" --jq '.total_count')
             if [[ "$count" -gt 0 ]]; then
-              if [[ "$status" == failure ]]; then
-                echo "Previous evaluation failed; repair or explicitly rerun manually."
+              if [[ "$status" != success ]]; then
+                echo "Previous evaluation failed or was interrupted; repair or explicitly rerun manually."
                 exit 1
               fi
               echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -80,10 +80,10 @@ jobs:
           OCEAN_EVAL_BASE_URL: ${{ vars.OCEAN_EVAL_BASE_URL }}
         run: |
           export PYTHONPATH="$PWD/apps/cli/scripts"
-          "$RUNNER_TEMP/ocean-real-harbor-venv/bin/python" apps/cli/scripts/harborOfflineSuite.py "$RUNNER_TEMP/ocean-real-harbor" --real "$RUNNER_TEMP/agent-eval.json"
+          exec "$RUNNER_TEMP/ocean-real-harbor-venv/bin/python" apps/cli/scripts/harborOfflineSuite.py "$RUNNER_TEMP/ocean-real-harbor" --real "$RUNNER_TEMP/agent-eval.json"
       - uses: actions/upload-artifact@v6
-        if: ${{ always() && (steps.eval.outcome == 'success' || steps.eval.outcome == 'failure') }}
+        if: ${{ always() && (steps.eval.outcome == 'success' || steps.eval.outcome == 'failure' || steps.eval.outcome == 'cancelled') }}
         with:
           name: agent-eval-${{ github.sha }}-${{ steps.eval.outcome }}
           path: ${{ runner.temp }}/agent-eval.json
-          if-no-files-found: error
+          if-no-files-found: ${{ steps.eval.outcome == 'cancelled' && 'warn' || 'error' }}

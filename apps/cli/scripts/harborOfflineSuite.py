@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
+from harborRealEvidence import RealJournal, atomic_report, supervise_real
 
 
 async def docker(*args):
@@ -31,7 +32,7 @@ async def resources():
     return set((await docker("ps", "-aq")).splitlines()), set((await docker("network", "ls", "--format", "{{.ID}}")).splitlines())
 
 
-async def main(root: Path, real_config=None, output=None):
+async def main(root: Path, real_config=None, journal=None):
     if version("harbor") != "0.28.0":
         raise RuntimeError("Wrong Harbor version")
     data = json.loads((root / "input.json").read_text())
@@ -58,7 +59,7 @@ async def main(root: Path, real_config=None, output=None):
         await docker("run", "--rm", "--network", "bridge", data["imageId"], "node", "-e", control, host, str(port))
         if await resources() != baseline:
             raise RuntimeError("Positive control cleanup failed")
-        await run_trials(root, data, reports, host, port, baseline, real_config)
+        await run_trials(root, data, reports, host, port, baseline, real_config, journal)
         if real_config is None:
             cancellation = await cancellation_probe(root, data, host, port, baseline)
     finally:
@@ -69,7 +70,7 @@ async def main(root: Path, real_config=None, output=None):
     report = {**data, "harbor": version("harbor"), "controlledEgressPositive": True, "cleanupVerified": True, "trials": reports}
     if real_config is not None:
         report.update({"mode": "real", "usageKind": "actual", "model": real_config["OCEAN_EVAL_MODEL"], "total": 2, "passed": sum(r["passed"] for r in reports), "results": reports})
-        output.write_text(json.dumps(report, indent=2))
+        journal.finish(report)
         return 0 if len(reports) == 2 and report["passed"] == 2 else 1
     report["cancellation"] = cancellation
     (root / "harbor-offline-report.json").write_text(json.dumps(report, indent=2))
@@ -88,6 +89,7 @@ async def model_socket(task, negative, real_config=None, *, hold_first=False):
             "node", str(Path(__file__).with_name("agentEvalHarborHost.mjs")), str(path), task, mode, *(["--hold-first-fixture"] if hold_first else []),
             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", **(real_config or {})},
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True,
         )
         evidence = {}
         try:
@@ -196,15 +198,22 @@ async def cancellation_probe(root, data, host, port, baseline):
             "containerNetworkCleanup": True, "hostSocketCleanup": True, "hostAccounting": accounting}
 
 
-async def run_trials(root, data, reports, host, port, baseline, real_config=None):
+async def run_trials(root, data, reports, host, port, baseline, real_config=None, journal=None):
     real = real_config is not None
     for negative in ((False,) if real else (False, True)):
         for task in ("bug-fix", "feature"):
             name = "ocean-" + uuid.uuid4().hex[:10] + "-" + task + ("-negative" if negative else "-positive")
-            async with model_socket(task, negative, real_config) as (socket, accounting):
-                trial = await create_trial(root, data, task, name, socket, host, port, negative, real_config)
-                print(f"{task} {'negative' if negative else 'positive'}: trial started", flush=True)
-                result = await trial.run()
+            if journal is not None:
+                journal.begin(task)
+            accounting = {}
+            try:
+                async with model_socket(task, negative, real_config) as (socket, accounting):
+                    trial = await create_trial(root, data, task, name, socket, host, port, negative, real_config)
+                    print(f"{task} {'negative' if negative else 'positive'}: trial started", flush=True)
+                    result = await trial.run()
+            finally:
+                if journal is not None:
+                    journal.account(task, accounting)
             if await resources() != baseline:
                 raise RuntimeError("Trial container/network cleanup incomplete")
             if real and accounting.get("diagnostics"):
@@ -213,6 +222,7 @@ async def run_trials(root, data, reports, host, port, baseline, real_config=None
             if result.exception_info is not None:
                 if real:
                     reports.append({"id": task, "passed": False, "failure": {"code": "HARBOR_TRIAL_FAILED"}, "hostAccounting": accounting})
+                    journal.complete(reports[-1])
                     print(f"{task}: FAIL [HARBOR_TRIAL_FAILED]", flush=True)
                     continue
                 raise RuntimeError(f"{name}: {result.exception_info.exception_type}")
@@ -249,6 +259,7 @@ async def run_trials(root, data, reports, host, port, baseline, real_config=None
                 passed = bool(valid and reward == 1)
                 code = "ORACLE_ASSERTION_FAILED" if valid else "HARBOR_EVIDENCE_MISMATCH"
                 reports.append({"id": task, "passed": passed, **({} if passed else {"failure": {"code": code}}), "reward": reward, "oracle": oracle, "execution": execution, "security": security, "hostAccounting": accounting, "cleanupVerified": True})
+                journal.complete(reports[-1])
                 print(f"{task}: " + ("PASS" if passed else f"FAIL [{code}]"), flush=True)
                 continue
             if not (
@@ -310,14 +321,13 @@ if __name__ == "__main__":
     # Docker, Harbor or verifier subprocess. Only model_socket receives them.
     real_config = {key: os.environ.pop(key, "") for key in ("OCEAN_EVAL_API_KEY", "OCEAN_EVAL_MODEL", "OCEAN_EVAL_BASE_URL")}
     issues = configuration_issues(real_config)
-    if issues:
-        output.write_text(json.dumps({"mode": "real", "usageKind": "actual", "status": "failed", "stage": "configuration", "issues": issues, "total": 2, "passed": 0, "results": []}, indent=2))
-        print("Real-model evaluation blocked at configuration: " + ", ".join(issues), file=sys.stderr)
-        sys.exit(1)
     try:
-        sys.exit(asyncio.run(main(root, real_config, output)))
-    except Exception:
-        # Never persist raw exception text, prompts, secrets or upstream URL.
-        output.write_text(json.dumps({"mode": "real", "usageKind": "actual", "status": "failed", "stage": "harbor_setup_or_execution", "issues": ["HARBOR_INFRASTRUCTURE_FAILED"], "total": 2, "passed": 0, "results": []}, indent=2))
-        print("Real-model evaluation blocked [HARBOR_INFRASTRUCTURE_FAILED]", file=sys.stderr)
+        if issues:
+            atomic_report(output, {"mode": "real", "usageKind": "actual", "status": "failed", "stage": "configuration", "issues": issues, "total": 2, "passed": 0, "results": []}, initial=True)
+            print("Real-model evaluation blocked at configuration: " + ", ".join(issues), file=sys.stderr)
+            sys.exit(1)
+        journal = RealJournal(output)
+    except FileExistsError:
+        print("Real-model evaluation blocked [EXISTING_ATTEMPT_EVIDENCE]", file=sys.stderr)
         sys.exit(1)
+    sys.exit(asyncio.run(supervise_real(journal, lambda: main(root, real_config, journal))))

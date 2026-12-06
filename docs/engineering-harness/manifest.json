@@ -75,12 +75,14 @@
         "apps/cli/scripts/agentEvalProvider.mjs",
         "apps/cli/scripts/agentEvalTransport.mjs",
         "apps/cli/scripts/agentEvalTransport.test.mjs",
-        "apps/cli/scripts/agentEvalHarborHost.mjs"
+        "apps/cli/scripts/agentEvalHarborHost.mjs",
+        "apps/cli/scripts/harborRealEvidence.py",
+        "apps/cli/scripts/harborRealEvidenceTest.py"
       ],
       "remaining": [
         "Run shared primitive browser tests and verify screenshot evidence; establish reviewed pixel baselines",
         "Production host end-to-end coverage, native verification and remaining workspace test gaps",
-        "D2.4 unified Harbor 4/4, paid 2/2, 765 CLI tests and full Quality/CLI Reliability PASS at 6a5f93f (47622891995); original transient provider fault not reproduced, diagnostics retained. Active CLI first-request Trial cancellation probe candidate pending exact-head CI; process-level SIGINT/SIGTERM/forced kill, verifier interruption, dependency lock, interrupted-attempt evidence and independent closure still outstanding; no VERIFIED promotion"
+        "D3.1 actual active CLI Trial cancellation, 4/4 offline, paid 2/2, 771 CLI tests and full CI PASS at acbaa49 (47623925900). D3.2 atomic real-attempt journal and cooperative SIGINT/SIGTERM candidate, seven local regressions; exact-head CI pending. Actual Docker/Verifier-phase process signal cleanup, forced termination/remote artifact availability limitations, dependency lock and independent closure outstanding; no VERIFIED promotion"
       ]
     },
     {
