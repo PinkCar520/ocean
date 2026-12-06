@@ -12,17 +12,51 @@ import { cases, limits, prepareRequest, usageFromSse, taskProbes, verifyProbeRes
 
 const exec = promisify(execFile);
 const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+const output = resolve(process.argv[2] ?? 'agent-eval.json');
 const key = process.env.OCEAN_EVAL_API_KEY;
 const model = process.env.OCEAN_EVAL_MODEL;
-const endpoint = new URL(process.env.OCEAN_EVAL_BASE_URL ?? 'https://api.openai.com/v1/');
-if (!key || !model || endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
-  throw Error('Real-model evaluation requires OCEAN_EVAL_API_KEY, OCEAN_EVAL_MODEL and an HTTPS OpenAI-compatible endpoint');
-const upstream = endpoint.href.replace(/\/$/, '') + '/chat/completions';
-const output = resolve(process.argv[2] ?? 'agent-eval.json');
+const baseUrl = process.env.OCEAN_EVAL_BASE_URL;
 const image = 'node:24-bookworm-slim';
 const cleanEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' };
-const revision = (await exec('git', ['rev-parse', 'HEAD'], { env: cleanEnv })).stdout.trim();
-const imageInfo = JSON.parse((await exec('docker', ['image', 'inspect', image], { env: cleanEnv })).stdout)[0];
+
+async function failInitialization(stage, issues, revision = null) {
+  // Only fixed diagnostic codes are persisted: never raw environment values or exceptions.
+  await writeFile(output, JSON.stringify({
+    revision, status: 'failed', stage, issues, limits,
+    passed: 0, total: cases.length, results: [],
+  }, null, 2) + '\n');
+  console.error('Real-model evaluation blocked at ' + stage + ': ' + issues.join(', '));
+  process.exit(1);
+}
+
+const issues = [];
+if (!key?.trim()) issues.push('MISSING_OCEAN_EVAL_API_KEY');
+if (!model?.trim()) issues.push('MISSING_OCEAN_EVAL_MODEL');
+if (!baseUrl?.trim()) issues.push('MISSING_OCEAN_EVAL_BASE_URL');
+let endpoint;
+if (baseUrl?.trim()) {
+  try {
+    endpoint = new URL(baseUrl);
+    if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
+      issues.push('INVALID_OCEAN_EVAL_BASE_URL');
+  } catch {
+    issues.push('INVALID_OCEAN_EVAL_BASE_URL');
+  }
+}
+if (issues.length) await failInitialization('configuration', issues, process.env.GITHUB_SHA ?? null);
+const upstream = endpoint.href.replace(/\/$/, '') + '/chat/completions';
+let revision, imageInfo;
+try {
+  revision = (await exec('git', ['rev-parse', 'HEAD'], { env: cleanEnv })).stdout.trim();
+} catch {
+  await failInitialization('setup', ['REVISION_UNAVAILABLE'], process.env.GITHUB_SHA ?? null);
+}
+try {
+  imageInfo = JSON.parse((await exec('docker', ['image', 'inspect', image], { env: cleanEnv })).stdout)[0];
+  if (!imageInfo?.Id) throw Error('Missing image ID');
+} catch {
+  await failInitialization('setup', ['ORACLE_IMAGE_UNAVAILABLE'], revision);
+}
 const results = [];
 for (const task of cases) {
   const started = performance.now();
