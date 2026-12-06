@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { readFileSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 test('all image publishing jobs require the same reusable quality gate', () => {
  const deploy = read('.github/workflows/deploy.yml');
@@ -166,4 +169,33 @@ test('real-model evaluation is isolated from production credentials and untruste
  assert.match(wf, /environment:\n      name: ocean-cli-eval\n      deployment: false/);
  assert.doesNotMatch(wf, /^  pull_request(?:_target)?:|schedule:|contents: write|secrets\.(?!OCEAN_EVAL_API_KEY\b)/m);
  assert.match(wf, /OCEAN_EVAL_API_KEY: \$\{\{ secrets.OCEAN_EVAL_API_KEY \}\}/);
+});
+
+test('real-model Eval fails closed and writes redacted evidence for invalid configuration', () => {
+ const dir = mkdtempSync(join(tmpdir(), 'ocean-eval-config-'));
+ const script = fileURLToPath(new URL('../apps/cli/scripts/agentEval.mjs', import.meta.url));
+ try {
+  for (const [index, env, expected] of [
+   [0, {}, ['MISSING_OCEAN_EVAL_API_KEY', 'MISSING_OCEAN_EVAL_MODEL', 'MISSING_OCEAN_EVAL_BASE_URL']],
+   [1, { OCEAN_EVAL_API_KEY: 'sentinel-secret', OCEAN_EVAL_MODEL: 'test-model', OCEAN_EVAL_BASE_URL: 'https://user:sentinel-password@example.invalid/v1' }, ['INVALID_OCEAN_EVAL_BASE_URL']],
+   [2, { OCEAN_EVAL_API_KEY: 'sentinel-secret', OCEAN_EVAL_MODEL: 'test-model', OCEAN_EVAL_BASE_URL: 'not-a-url' }, ['INVALID_OCEAN_EVAL_BASE_URL']],
+   [3, { OCEAN_EVAL_API_KEY: 'sentinel-secret', OCEAN_EVAL_MODEL: 'test-model' }, ['MISSING_OCEAN_EVAL_BASE_URL']],
+  ]) {
+   const output = join(dir, index + '.json');
+   const result = spawnSync(process.execPath, [script, output], { env, encoding: 'utf8', timeout: 5000 });
+   assert.equal(result.status, 1);
+   const raw = readFileSync(output, 'utf8');
+   const report = JSON.parse(raw);
+   assert.equal(report.status, 'failed');
+   assert.equal(report.stage, 'configuration');
+   assert.deepEqual(report.issues, expected);
+   assert.equal(report.passed, 0);
+   assert.ok(report.total > 0);
+   assert.deepEqual(report.results, []);
+   assert.doesNotMatch(raw + result.stdout + result.stderr, /sentinel-secret|sentinel-password|test-model/);
+  }
+ } finally { rmSync(dir, { recursive: true, force: true }); }
+ const wf = read('.github/workflows/cli-agent-eval.yml');
+ assert.match(wf, /OCEAN_EVAL_BASE_URL: \$\{\{ vars\.OCEAN_EVAL_BASE_URL \}\}/);
+ assert.doesNotMatch(wf, /api\.openai\.com/);
 });
