@@ -68,7 +68,7 @@ import { resolveApiKey, removeCredentials, getAutoUserId } from '../utils/auth.j
 import { ensureAuth } from '../utils/interactiveAuth.js';
 import { builtinCommandName, commandHelp, commandUsageScores } from './slashCommands.js';
 import { allowedReferenceTool, attachReferences, referencePromptForHistory } from './contextReferences.js';
-import { filterReferenceFiles } from './contextReferenceIndex.js';
+import { filterReferenceFiles, ReferenceGitIndexCache } from './contextReferenceIndex.js';
 import { loadSubagents } from '../subagents/delegate.js';
 import { agentReferenceSuggestions, mcpReferenceSuggestions, resolveExtraReference, type ReferenceExtra } from './referenceExtras.js';
 import { createMcpPromptReader, discoverMcpPromptCommands, isMcpPromptCommand, resolveMcpPromptCommand } from './mcpPromptCommands.js';
@@ -173,6 +173,7 @@ export function InkApp(props: InkAppProps) {
     }
   };
 
+  const referenceGitCache=useMemo(()=>new ReferenceGitIndexCache(),[props.workspace,userId]);
   const listReferenceFiles = useCallback(async (onProgress?: (files: string[]) => void, signal?: AbortSignal) => {
     const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
     const version = permissionPolicy.getPolicyVersion();
@@ -180,10 +181,10 @@ export function InkApp(props: InkAppProps) {
     const files = Array.isArray(data.files) ? data.files.filter((file: unknown): file is string => typeof file === 'string') : [];
     const filtered = await filterReferenceFiles(props.workspace, files, signal, stage => {
       if (!signal?.aborted && permissionPolicy.getPolicyVersion() === version) onProgress?.(stage);
-    });
+    },referenceGitCache);
     if (permissionPolicy.getPolicyVersion() !== version) return [];
     return filtered;
-  }, [props.workspace, props.tools, props.toolContext.verifyWorkspaceTrust, permissionPolicy]);
+  }, [props.workspace, props.tools, props.toolContext.verifyWorkspaceTrust, permissionPolicy,referenceGitCache]);
 
   const listReferenceExtras = useCallback(async (onProgress?: (items: ReferenceExtra[]) => void, signal?: AbortSignal) => {
     props.toolContext.verifyWorkspaceTrust?.();

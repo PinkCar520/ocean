@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { filterReferenceFiles } from './contextReferenceIndex.js';
+import { filterReferenceFiles, ReferenceGitIndexCache } from './contextReferenceIndex.js';
 
 it('filters actual Git tracked and untracked entries without widening read permissions', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-reference-index-'));
@@ -23,4 +23,25 @@ it('filters actual Git tracked and untracked entries without widening read permi
     await rm(join(root,'new.txt'));
     expect(await filterReferenceFiles(root,['new.txt'])).toEqual([]);
   } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+
+it('reuses Git metadata within the refresh window but never reuses granted paths',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ocean-reference-cache-'));
+  try{
+    const git=(...args:string[])=>execFileSync('git',args,{cwd:root,stdio:'pipe'});
+    git('init','-q');
+    await writeFile(join(root,'tracked.txt'),'a');
+    await writeFile(join(root,'secret.txt'),'b');
+    git('add','tracked.txt');
+    const cache=new ReferenceGitIndexCache();
+    expect(await filterReferenceFiles(root,['tracked.txt','secret.txt'],undefined,undefined,cache)).toEqual(['tracked.txt','secret.txt']);
+    expect(await filterReferenceFiles(root,['tracked.txt'],undefined,undefined,cache)).toEqual(['tracked.txt']);
+    await writeFile(join(root,'new.txt'),'c');
+    expect(await filterReferenceFiles(root,['new.txt'],undefined,undefined,cache)).toEqual([]);
+    git('add','new.txt');
+    expect(await filterReferenceFiles(root,['new.txt'],undefined,undefined,cache)).toEqual(['new.txt']);
+    cache.clear();
+    expect(await filterReferenceFiles(root,['secret.txt'],undefined,undefined,cache)).toEqual(['secret.txt']);
+  }finally{await rm(root,{recursive:true,force:true});}
 });

@@ -1,18 +1,51 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { realpath } from 'node:fs/promises';
-import { isAbsolute, relative, sep } from 'node:path';
+import { realpath, stat } from 'node:fs/promises';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 const exec = promisify(execFile);
 const normalize = (name: string) => name.split(sep).join('/');
+
+const REFRESH_THROTTLE_MS=5_000;
+type GitSnapshot={cwd:string;indexPath:string;fingerprint:string;refreshedAt:number;tracked:ReadonlySet<string>;all:ReadonlySet<string>};
+async function indexFingerprint(path:string):Promise<string|undefined>{
+  try {const info=await stat(path);return info.isFile()?[info.dev,info.ino,info.size,info.mtimeMs,info.ctimeMs].join(':'):undefined;}
+  catch{return undefined;}
+}
+
+/** Per-host cache of discovery metadata only. Never cache permitted file
+ * paths or bypass the caller's fresh guarded glob/permission evaluation. */
+export class ReferenceGitIndexCache {
+  private snapshot?:GitSnapshot;
+  private generation=0;
+  clear(){this.generation++;this.snapshot=undefined;}
+  begin(){return ++this.generation;}
+  async read(cwd:string,signal?:AbortSignal){
+    const snapshot=this.snapshot;
+    if(!snapshot||snapshot.cwd!==cwd||Date.now()-snapshot.refreshedAt>=REFRESH_THROTTLE_MS)return;
+    const fingerprint=await indexFingerprint(snapshot.indexPath);
+    signal?.throwIfAborted();
+    if(snapshot===this.snapshot&&fingerprint&&fingerprint===snapshot.fingerprint)return snapshot;
+  }
+  commit(generation:number,snapshot:GitSnapshot){
+    if(generation===this.generation)this.snapshot=snapshot;
+  }
+}
 
 /**
  * Use tracked and nonignored untracked files, as in the reference git
  * discovery path. Git is a filter, never an authority for Read permissions.
  * Do not publish raw index entries: only intersect with live safe glob output.
  */
-export async function filterReferenceFiles(workspace: string, permittedFiles: readonly string[], signal?: AbortSignal, onProgress?: (files: string[]) => void): Promise<string[]> {
+export async function filterReferenceFiles(workspace: string, permittedFiles: readonly string[], signal?: AbortSignal, onProgress?: (files: string[]) => void, cache?:ReferenceGitIndexCache): Promise<string[]> {
+  signal?.throwIfAborted();
   const cwd = await realpath(workspace);
+  const cached=await cache?.read(cwd,signal);
+  if(cached){
+    onProgress?.(permittedFiles.filter(file=>cached.tracked.has(normalize(file))));
+    return permittedFiles.filter(file=>cached.all.has(normalize(file)));
+  }
+  const generation=cache?.begin();
   const options = { cwd, signal, timeout: 5000, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8' as const };
   let root: string;
   try {
@@ -28,14 +61,27 @@ export async function filterReferenceFiles(workspace: string, permittedFiles: re
   }
   const scope = relative(root, cwd);
   if (isAbsolute(scope) || scope === '..' || scope.startsWith('..' + sep)) throw Error('Invalid Git workspace.');
+  // Resolve Git's index path (also works for linked worktrees). Observe
+  // its state before discovery so a mid-refresh change invalidates reuse.
+  let indexPath:string|undefined,fingerprint:string|undefined;
+  if(cache){
+    const index=await exec('git',['-c','core.fsmonitor=false','rev-parse','--git-path','index'],options);
+    indexPath=resolve(cwd,index.stdout.trim());
+    fingerprint=await indexFingerprint(indexPath);
+  }
   // Reference fileSuggestions.ts exposes tracked paths first, then merges
   // nonignored untracked paths. Both stages intersect the live guarded glob.
   const tracked = await exec('git', ['-c', 'core.fsmonitor=false', 'ls-files', '-z', '--cached', '--', '.'], options);
   const indexed = new Set(tracked.stdout.split('\0').filter(Boolean).map(normalize));
   signal?.throwIfAborted();
   onProgress?.(permittedFiles.filter(file => indexed.has(normalize(file))));
+  const trackedNames=new Set(indexed);
   const untracked = await exec('git', ['-c', 'core.fsmonitor=false', 'ls-files', '-z', '--others', '--exclude-standard', '--', '.'], options);
   for (const file of untracked.stdout.split('\0').filter(Boolean)) indexed.add(normalize(file));
   signal?.throwIfAborted();
+  if(cache&&generation!==undefined&&indexPath&&fingerprint&&await indexFingerprint(indexPath)===fingerprint){
+    signal?.throwIfAborted();
+    cache.commit(generation,{cwd,indexPath,fingerprint,refreshedAt:Date.now(),tracked:trackedNames,all:indexed});
+  }
   return permittedFiles.filter(file => indexed.has(normalize(file)));
 }

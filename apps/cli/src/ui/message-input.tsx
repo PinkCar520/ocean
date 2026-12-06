@@ -301,10 +301,20 @@ export function MessageInput({
     const controller = new AbortController();
     const publish = (files: string[]) => { if (!controller.signal.aborted) setReferenceFiles(files); };
     setReferenceFiles([]);
-    if (referenceActive && isActive && listReferenceFiles) {
-      void listReferenceFiles(publish, controller.signal).then(publish).catch(() => publish([]));
-    }
-    return () => controller.abort();
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const refresh=async()=>{
+      if(controller.signal.aborted||!listReferenceFiles)return;
+      try{
+        // On refresh keep the current index until the fresh authorization-
+        // filtered list arrives. Only the initial load publishes tracked-first
+        // partial results so unchanged snapshots do not rebuild twice.
+        const initial=!referenceFilesRef.current.length;
+        publish(await listReferenceFiles(initial?publish:undefined,controller.signal));
+      }catch{publish([]);}
+      if(!controller.signal.aborted)timer=setTimeout(()=>void refresh(),5_000);
+    };
+    if (referenceActive && isActive && listReferenceFiles) void refresh();
+    return () => {controller.abort();if(timer!==undefined)clearTimeout(timer);};
   }, [referenceActive, isActive, listReferenceFiles]);
   useEffect(() => {
     const controller = new AbortController();
