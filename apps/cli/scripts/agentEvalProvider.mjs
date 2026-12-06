@@ -37,11 +37,8 @@ function upstreamError(stage, error) {
 }
 export function createEvalProvider({ task, mode, model, key, upstream, stats, provider, fetchUpstream = fetch, onDiagnostic = () => {}, beforeFixtureResponse }) {
   const offline = mode !== 'real';
-  const recovery = mode === '--offline-recovery';
-  let firstRequest;
-  if (recovery && (task.id !== 'bug-fix' || beforeFixtureResponse !== undefined)) throw Error('Invalid recovery fixture');
   if (!offline && beforeFixtureResponse !== undefined) throw Error('Fixture control is offline-only');
-  if (offline && (!['--offline', '--offline-negative', '--offline-recovery'].includes(mode) || model !== offlineModel || key !== undefined || upstream !== undefined)) throw Error('Invalid offline provider configuration');
+  if (offline && (!['--offline', '--offline-negative'].includes(mode) || model !== offlineModel || key !== undefined || upstream !== undefined)) throw Error('Invalid offline provider configuration');
   if (!offline) {
     if (typeof key !== 'string' || !key.trim() || typeof model !== 'string' || !model.trim()) throw Error('Missing real provider configuration');
     const endpoint = new URL(upstream);
@@ -58,19 +55,7 @@ export function createEvalProvider({ task, mode, model, key, upstream, stats, pr
       stats.requests++;
       if (offline) {
         stage = 'fixture';
-        if (recovery && stats.requests === 1) {
-          // Validate the initial fixture request before reproducing the host's
-          // pre-response timeout classification and HTTP 502. No network call.
-          offlineResponse(task, body, 0);
-          firstRequest = JSON.stringify(body);
-          stage = 'upstream_fetch';
-          throw new DOMException('Injected offline initial request timeout', 'TimeoutError');
-        }
-        if (recovery && stats.requests === 2) {
-          if (firstRequest !== JSON.stringify(body)) throw Error('Recovery request differs from initial request');
-          firstRequest = undefined;
-        }
-        const data = offlineResponse(task, body, stats.requests - (recovery ? 2 : 1), mode === '--offline-negative');
+        const data = offlineResponse(task, body, stats.requests - 1, mode === '--offline-negative');
         if (beforeFixtureResponse) await beforeFixtureResponse(stats.requests);
         const usage = usageFromSse(data);
         if (!usage) throw Error('Fixture usage missing');

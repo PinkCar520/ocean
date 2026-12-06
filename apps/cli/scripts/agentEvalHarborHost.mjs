@@ -17,7 +17,7 @@ try {
   assert.ok(parent.isDirectory() && !parent.isSymbolicLink() && parent.uid === process.getuid() && (parent.mode & 0o077) === 0);
   await assert.rejects(lstat(socket), {code:'ENOENT'});
   const task = cases.find(c => c.id === taskId);
-  assert.ok(task && ['--offline','--offline-negative','--offline-recovery','real'].includes(mode));
+  assert.ok(task && ['--offline','--offline-negative','real'].includes(mode));
   const real = mode === 'real';
   const model = real ? process.env.OCEAN_EVAL_MODEL : offlineModel;
   const key = real ? process.env.OCEAN_EVAL_API_KEY : undefined;

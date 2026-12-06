@@ -47,26 +47,6 @@ export function verifyHarborEvidence(report, identity) {
       checks.push({task,mode,reward,candidateSha256,requests:e.requests,checkpointCount:1});
     }
   }
-  const recovery=report.recoveryProbe, recovered=recovery.execution;
-  const recoveryAccounting={requests:4,inputTokens:36,outputTokens:9,usageComplete:true,provider:{acceptedResponses:3,rejectedResponses:0,proxyErrors:1,lastRejectedStatus:null}};
-  assert.equal(recovery.task,'bug-fix');
-  assert.equal(recovery.negative,false);
-  assert.equal(recovery.reward,1);
-  assert.equal(recovery.strictProviderGateWouldReject,true);
-  assert.equal(recovery.cleanupVerified,true);
-  assert.deepEqual(recovery.oracle,{reward:1,code:'ORACLE_PASS',candidateSha256:offlineCandidateSha256('bug-fix',false),modelSocketAbsent:true});
-  assert.equal(recovered.candidateSha256,recovery.oracle.candidateSha256);
-  assert.equal(recovered.entrySha256,identity.entrySha256);
-  assert.equal(recovered.schemaVersion,1);
-  assert.equal(recovered.taskId,'bug-fix');
-  assert.equal(recovered.mode,'offline-recovery');
-  assert.equal(recovered.usageKind,'synthetic');
-  assert.equal(recovered.executionSucceeded,true);
-  assert.equal(recovered.transport,'unix-socket');
-  assert.deepEqual(recovered.workspaceEvidence,{checkpointCount:1});
-  for(const field of ['nonRoot','runtimeReadOnly','oracleAbsent','dockerSocketAbsent','credentialsAbsent','loopbackReachable','egressDenied']) assert.equal(recovery.security[field],true);
-  assert.deepEqual(recovery.hostAccounting,{...recoveryAccounting,diagnostics:[{stage:'upstream_fetch',code:'UPSTREAM_TIMEOUT',attempt:1}]});
-  assert.deepEqual(Object.fromEntries(Object.keys(recoveryAccounting).map(k=>[k,recovered[k]])),recoveryAccounting);
   const cancelled=report.cancellation;
   assert.equal(cancelled.task,'bug-fix');
   assert.equal(cancelled.usageKind,'synthetic');
@@ -87,7 +67,7 @@ export function verifyHarborEvidence(report, identity) {
   for (const flag of ['oracleAbsent','containerNetworkCleanup','hostSocketCleanup']) assert.equal(verifierCancelled[flag],true);
   assert.deepEqual(verifierCancelled.hostAccounting,{requests:3,inputTokens:36,outputTokens:9,usageComplete:true,provider:{acceptedResponses:3,rejectedResponses:0,proxyErrors:0,lastRejectedStatus:null}});
   assert.deepEqual(report.oracleAttribution,{unchanged:{reward:0,code:'ORACLE_CANDIDATE_UNCHANGED'},runtime:{reward:0,code:'ORACLE_CANDIDATE_RUNTIME_FAILED'},infrastructure:'ORACLE_INFRASTRUCTURE_FAILED',cleanupVerified:true});
-  return {schemaVersion:1,recoveryProbe:recovery,cancellation:cancelled,verifierCancellation:verifierCancelled,oracleAttribution:report.oracleAttribution,revision:report.revision,entrySha256:report.entrySha256,oracleImage:report.imageId,harbor:report.harbor,usageKind:'synthetic',checks,passed:checks.length,total:cases.length*2};
+  return {schemaVersion:1,cancellation:cancelled,verifierCancellation:verifierCancelled,oracleAttribution:report.oracleAttribution,revision:report.revision,entrySha256:report.entrySha256,oracleImage:report.imageId,harbor:report.harbor,usageKind:'synthetic',checks,passed:checks.length,total:cases.length*2};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -101,5 +81,4 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const result=verifyHarborEvidence(JSON.parse(readFileSync(reportPath,'utf8')),identity);
   writeFileSync(out,JSON.stringify(result,null,2)+'\n');
   console.log('Harbor evidence: '+result.passed+'/'+result.total+' matched canonical fixture and independent Oracle');
-  console.log('Harbor recovery evidence: 1/1; synthetic timeout, recovered CLI, independent Oracle, strict gate rejection');
 }

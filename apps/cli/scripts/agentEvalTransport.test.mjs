@@ -134,10 +134,3 @@ unixTest('records missing usage without making the response a successful Eval',a
     assert.deepEqual(diagnostics,[{stage:'upstream_sse',code:'UPSTREAM_USAGE_MISSING',attempt:1}]);
   },async()=>new Response('data: {"choices":[]}\n\ndata: [DONE]\n\n'));
 });
-
-test('recovery fixture cannot select a real model or feature task',()=>{
-  const config={task:cases[0],mode:'--offline-recovery',model:'ocean-eval-offline-fixture',stats:{},provider:{}};
-  assert.throws(()=>createEvalProvider({...config,key:fakeKey,upstream}));
-  assert.throws(()=>createEvalProvider({...config,model:'qwen4-max'}));
-  assert.throws(()=>createEvalProvider({...config,task:cases[1]}));
-});

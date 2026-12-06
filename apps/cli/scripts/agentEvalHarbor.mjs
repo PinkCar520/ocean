@@ -16,7 +16,7 @@ let stage = 'preflight';
 let home;
 try {
   assert.equal(process.versions.node.split('.')[0], '24');
-  assert.ok(['--offline', '--offline-negative', '--offline-recovery', '--real'].includes(mode) && extra.length === (real ? 1 : 0));
+  assert.ok(['--offline', '--offline-negative', '--real'].includes(mode) && extra.length === (real ? 1 : 0));
   assert.ok(!real || (/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(model) && model !== offlineModel));
   assert.ok((await lstat(relaySocket)).isSocket(), 'Required model socket missing');
   const task = cases.find(c => c.prompt === instruction?.trim());
