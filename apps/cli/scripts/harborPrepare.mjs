@@ -27,7 +27,7 @@ writeFileSync(join(stage,'Dockerfile'), [
   'RUN mkdir -p /opt/ocean/apps/cli/scripts /app && chown node:node /app',
   'ADD cli.tar.gz /opt/ocean/apps/cli/',
   'COPY agentEvalTask.mjs agentEvalExecution.mjs agentEvalOffline.mjs agentEvalHarbor.mjs agentEvalHarborSecurity.mjs /opt/ocean/apps/cli/scripts/',
-  'RUN chmod -R a-w /opt/ocean',
+  'RUN chown -R root:root /opt/ocean && chmod -R a-w /opt/ocean',
   'WORKDIR /app',
 ].join('\n')+'\n');
 exec('docker',['build','--network','none','-t',image,stage]);

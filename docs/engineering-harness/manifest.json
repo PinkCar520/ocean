@@ -69,12 +69,14 @@
         "apps/cli/scripts/harborVerifier.py",
         "apps/cli/scripts/harborOfflineSuite.py",
         "apps/cli/scripts/agentEvalHarborSecurity.mjs",
-        "apps/cli/scripts/harborSecurityTest.py"
+        "apps/cli/scripts/harborSecurityTest.py",
+        "apps/cli/scripts/agentEvalParity.mjs",
+        "apps/cli/scripts/agentEvalParity.test.mjs"
       ],
       "remaining": [
         "Run shared primitive browser tests and verify screenshot evidence; establish reviewed pixel baselines",
         "Production host end-to-end coverage, native verification and remaining workspace test gaps",
-        "Harbor D1.3/D1.4 candidates: actual separate trial, isolation/cleanup, cancellation and D1.5 parity pending; no VERIFIED promotion"
+        "Harbor D1.3–D1.5 candidates: first actual trial failed NonZeroAgentExitCodeError; exact diagnosis, four-trial parity, isolation/cancellation and dependency lock pending; no VERIFIED promotion"
       ]
     },
     {

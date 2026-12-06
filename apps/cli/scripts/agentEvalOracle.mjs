@@ -5,11 +5,11 @@ import { constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { taskProbes, verifyProbeResults } from './agentEvalCases.mjs';
 const exec = promisify(execFile);
 const cleanEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' };
-export async function verifyCandidate({ task, candidate, imageInfo, onStage }) {
+export async function verifyCandidate({ task, candidate, imageInfo, onStage, onSnapshot = () => {} }) {
   const probeDir = await mkdtemp(join(tmpdir(), 'ocean-oracle-'));
   let name;
   try {
@@ -29,6 +29,7 @@ export async function verifyCandidate({ task, candidate, imageInfo, onStage }) {
     onStage('candidate_change');
     if (bytes.toString('utf8') === task.source) throw Error('No valid source change');
     onStage('oracle_snapshot');
+    onSnapshot(createHash('sha256').update(bytes).digest('hex'));
     // Snapshot only the validated regular file into a fresh read-only mount;
     // expected outputs never enter the candidate container or workspace.
     const probes = taskProbes(task.id);

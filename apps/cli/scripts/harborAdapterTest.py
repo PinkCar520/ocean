@@ -61,6 +61,13 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(agent.exec_as_agent.await_count, 1)
             self.assertIsNone(context.metadata)
 
+    async def test_failure_diagnostic_excludes_raw_output(self):
+        with TemporaryDirectory() as root:
+            agent = OceanInstalledAgent(logs_dir=Path(root), **PROBE)
+            agent.exec_as_agent = AsyncMock(side_effect=RuntimeError("sensitive raw text OCEAN_HARBOR_SECURITY:egress"))
+            with self.assertRaisesRegex(RuntimeError, "^OCEAN_HARBOR_SECURITY:egress$"):
+                await agent.run("fixture", object(), AgentContext())
+
     def test_refuses_paid_model(self):
         with TemporaryDirectory() as root:
             with self.assertRaises(ValueError):

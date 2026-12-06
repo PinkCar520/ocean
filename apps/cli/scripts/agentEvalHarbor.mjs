@@ -35,7 +35,14 @@ try {
   await rm(home, { recursive: true, force: true });
   home = undefined;
   process.stdout.write(JSON.stringify(result) + '\n');
-} catch {
+} catch (error) {
+  // Emit only a fixed diagnostic subtype, never the original exception/output.
+  const stderr = typeof error?.stderr === 'string' ? error.stderr : '';
+  const subtype = stage === 'cli_process' && /ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/.test(stderr) ? 'module_missing'
+    : stage === 'cli_process' && /EACCES|EPERM/.test(stderr) ? 'permission'
+    : stage === 'cli_process' && error?.killed ? 'timeout'
+    : 'unspecified';
+  console.error('OCEAN_HARBOR_EXEC:' + stage + ':' + subtype);
   // No exception text, secrets, prompts, candidate contents or self-assigned reward.
   console.error('Harbor agent execution failed at ' + stage);
   process.exitCode = 1;

@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { performance } from 'node:perf_hooks';
+import { createHash } from 'node:crypto';
 import { cases, limits, describeEvalFailure } from './agentEvalCases.mjs';
 
 import { offlineModel } from './agentEvalOffline.mjs';
@@ -61,6 +62,7 @@ try {
 } catch {
   await failInitialization('setup', ['ORACLE_IMAGE_UNAVAILABLE'], revision);
 }
+const entrySha256 = offline ? createHash('sha256').update(await readFile(entry)).digest('hex') : undefined;
 const results = [];
 for (const task of cases) {
   const started = performance.now();
@@ -68,14 +70,14 @@ for (const task of cases) {
   const home = join(root, 'home'), project = join(root, 'project');
   const stats = { requests: 0, inputTokens: 0, outputTokens: 0, usageComplete: true };
   let passed = false, reason = 'evaluation failed';
-  let stage = 'workspace_setup', failure, workspaceEvidence;
+  let stage = 'workspace_setup', failure, workspaceEvidence, candidateSha256;
   const provider = { acceptedResponses: 0, rejectedResponses: 0, proxyErrors: 0, lastRejectedStatus: null };
   try {
     for (const dir of [home, project]) await mkdir(dir, { mode: 0o755 });
     await writeFile(join(project, 'solution.cjs'), task.source);
     workspaceEvidence = await executeEvalTask({ task, project, home, entry, mode, model, key, upstream,
       stats, provider, onStage: value => { stage = value; } });
-    await verifyCandidate({ task, candidate: join(project, 'solution.cjs'), imageInfo, onStage: value => { stage = value; } });
+    await verifyCandidate({ task, candidate: join(project, 'solution.cjs'), imageInfo, onStage: value => { stage = value; }, onSnapshot: digest => { if (offline) candidateSha256 = digest; } });
     stage = 'complete';
     passed = true; reason = 'independent oracle passed';
   } catch (error) {
@@ -84,10 +86,10 @@ for (const task of cases) {
     reason = failure.code;
   } finally {
     await rm(root, { recursive: true, force: true });
-    results.push({ id: task.id, passed, reason, stage, ...(failure ? { failure } : {}), ...(workspaceEvidence ? { workspaceEvidence } : {}), provider, elapsedMs: Math.round(performance.now() - started), ...stats });
+    results.push({ id: task.id, passed, reason, stage, ...(failure ? { failure } : {}), ...(workspaceEvidence ? { workspaceEvidence } : {}), ...(candidateSha256 ? { candidateSha256 } : {}), provider, elapsedMs: Math.round(performance.now() - started), ...stats });
     console.log(task.id + ': ' + (passed ? 'PASS' : 'FAIL [' + failure.code + ']'));
   }
 }
-const report = { revision, model, ...(offline ? { mode: mode.slice(2), usageKind: 'synthetic' } : {}), image: imageInfo.Id, limits, passed: results.filter(x => x.passed).length, total: results.length, results };
+const report = { revision, model, ...(offline ? { mode: mode.slice(2), usageKind: 'synthetic', entrySha256 } : {}), image: imageInfo.Id, limits, passed: results.filter(x => x.passed).length, total: results.length, results };
 await writeFile(output, JSON.stringify(report, null, 2) + '\n');
 if (report.passed !== report.total) process.exitCode = 1;

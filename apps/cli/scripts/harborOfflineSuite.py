@@ -32,6 +32,9 @@ async def main(root: Path):
         raise RuntimeError("Wrong Harbor version")
     data = json.loads((root / "input.json").read_text())
     reports = []
+    # Verify packaged dependencies/startup independently of Harbor orchestration.
+    await docker("run", "--rm", "--network", "none", "--user", "node", data["image"], "node", "/opt/ocean/apps/cli/dist/index.js", "--version")
+    print("Packaged CLI startup: PASS", flush=True)
     bridge = json.loads(await docker("network", "inspect", "bridge"))[0]
     host = next(c["Gateway"] for c in bridge["IPAM"]["Config"] if c.get("Gateway") and ":" not in c["Gateway"])
     if not isinstance(ipaddress.ip_address(host), ipaddress.IPv4Address):
@@ -71,6 +74,7 @@ async def run_trials(root, data, reports, host, port, baseline):
                 "verifier": {"import_path": "harborVerifier:OceanSeparateVerifier", "kwargs": {"oracle_image": data["imageId"]}},
             })
             trial = await Trial.create(config)
+            print(f"{task} {'negative' if negative else 'positive'}: trial started", flush=True)
             result = await trial.run()
             if await resources() != baseline:
                 raise RuntimeError("Trial container/network cleanup incomplete")
