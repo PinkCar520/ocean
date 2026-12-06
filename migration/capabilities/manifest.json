@@ -365,7 +365,7 @@
         "CLI delegate_task remains locally persisted; automatic CLI-to-Gateway delegation routing is not wired.",
         "Gateway agent names label work but do not yet select per-agent tool/policy templates.",
         "Failure/cancellation reconciliation branches are implemented but have not received separate real-process fault injection.",
-        "2026-12-06: CLI fork Skill execution and named MCP child composition implemented in bc1ad64 / 1ff31fc; exact-head CI and independent acceptance pending. Gateway fork dispatch, child inline MCP connection lifecycle and fork plugin shell directives remain open."
+        "2026-12-06: CLI fork Skill execution and named MCP child composition bc1ad64 / 1ff31fc passed Quality Gate 47644589865 and CLI Reliability 47644589828 at 63b0b6a; fork compiled CLI integration explicitly passed. Inline lifecycle f68f873 implementation awaits new exact-head CI and complete child transport/approval acceptance. Gateway fork dispatch and fork plugin shell directives remain open."
       ]
     },
     {
@@ -496,7 +496,12 @@
         "apps/gateway/src/mcp/mcp-transport.factory.ts",
         "migration/capabilities/mcp-oauth.md",
         "apps/cli/src/subagents/delegate.ts",
-        "apps/cli/src/llm/core-local-runtime.ts"
+        "apps/cli/src/llm/core-local-runtime.ts",
+        "apps/cli/src/mcp/client.ts",
+        "apps/cli/src/tools/index.ts",
+        "apps/cli/src/tools/core-tool-adapter.ts",
+        "apps/cli/src/repl.ts",
+        "apps/cli/src/ui/app.tsx"
       ],
       "contractTests": [
         "apps/gateway/src/mcp/mcp-client.pool.spec.ts",
@@ -506,7 +511,8 @@
         "apps/gateway/src/mcp/mcp-credentials.service.spec.ts",
         "apps/gateway/test/worker.postgres.e2e-spec.ts",
         "apps/gateway/src/mcp/mcp-oauth.service.spec.ts",
-        "apps/cli/src/subagents/delegate.spec.ts"
+        "apps/cli/src/subagents/delegate.spec.ts",
+        "apps/cli/src/mcp/client.spec.ts"
       ],
       "testResult": "2026-11-16: pre-registered MCP OAuth implemented: authenticated authorization and disconnect; public callback bound to encrypted one-time state, PKCE S256, ten-minute TTL, provider configuration and persistent revocation epoch. AES-256-GCM per-principal/server records with AAD, private permissions, atomic writes/fsync. Cross-instance rotating refresh serialized with exclusive directory locks. HTTP/SSE transports resolve principal tokens on each request and reject cross-origin/resource mismatch/redirects without replaying tool requests. Real local OAuth/token server covers PKCE, callback replay, expired/config-changed state, tenant isolation, wrong key, restart, refresh deduplication/rotation and disconnect invalidating pending callbacks. Authenticated HTTP E2E covers public callback and identity spoof rejection. Full isolated acceptance passed: all 21 migrations; Gateway 46 suites / 297 tests, E2E 21, CLI 170; zero skipped; CLI/Gateway tsc, Prisma validate and diff check passed.",
       "gaps": [
@@ -514,7 +520,7 @@
         "Provider-side token revocation is not implemented; disconnect deletes local tokens and revokes pending local callbacks.",
         "A process killed during a refresh leaves a fail-closed lock requiring operator verification/removal; refresh outcome reconciliation is not implemented.",
         "No external live-provider OAuth acceptance; real network contracts use an isolated local OAuth endpoint.",
-        "2026-12-06: named MCP tool composition in CLI child added with fresh approval boundary; full real-transport child integration, inline server lifecycle and Gateway agent-specific MCP assembly not yet accepted."
+        "2026-12-06: named CLI child MCP composition tests passed at 63b0b6a. Inline scoped manager, startup approval, same-name isolation and cleanup added in f68f873; added real stdio manager lifecycle regression. New CI and compiled CLI approval/cancellation/transport end-to-end proof pending; Gateway agent-specific MCP assembly remains open."
       ],
       "notes": "Each logical user/workspace owns a separate MCPClientManager, per-user config home, env overlay, tool cache and lifecycle. Config priority is built-in < user < project < workspace-local; tool names align with the permission namespace. Environment refresh is lazy at the next tool-discovery request; no idle filesystem watcher is claimed. OAuth API and encryption-key/provider configuration are documented in migration/capabilities/mcp-oauth.md. New provisioning and OAuth flows do not return token/secret values through public APIs."
     },
