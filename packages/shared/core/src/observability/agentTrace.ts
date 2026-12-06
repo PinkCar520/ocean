@@ -250,3 +250,29 @@ export function recordApprovalCancellation(host: 'gateway' | 'worker', ids: Iden
     } }).end();
   });
 }
+
+/** Committed activation evidence, never Skill identity, revision, policy or content. */
+export function recordSkillActivation(host: 'core' | 'worker', ids: Identity, mode: 'restored' | 'invoked'): void {
+  observe(() => {
+    if (mode !== 'restored' && mode !== 'invoked') return;
+    trace.getActiveSpan()?.addEvent('ocean.skill.activated', { ...identityAttrs(ids), 'ocean.host': host, 'ocean.skill.mode': mode });
+  });
+}
+
+/** Observe actual SDK protocol calls, not local routing, validation or cached clients. */
+export function traceMcpOperation<T>(host: 'cli' | 'gateway', operation: 'connect' | 'call_tool', work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  return withSpan('ocean.mcp.' + operation, { 'ocean.host': host }, work,
+    (span, value) => outcome(span, signal?.aborted ? 'cancelled' : value && typeof value === 'object' && 'isError' in value && value.isError === true ? 'failed' : 'succeeded'), signal);
+}
+
+/** Inline child execution is nested in the existing parent context. Never export task text or agent name. */
+export function traceSubagentExecution<T>(childSessionId: string | undefined, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
+  return withSpan('ocean.subagent.execute', {
+    'ocean.host': 'cli', ...(childSessionId && uuid.test(childSessionId) ? { 'ocean.child.session.id': childSessionId } : {}),
+  }, work, span => outcome(span, signal?.aborted ? 'cancelled' : 'succeeded'), signal);
+}
+
+/** A committed delegation request is not completion of a queued child. */
+export function recordSubagentDelegation(ids: Identity): void {
+  observe(() => trace.getActiveSpan()?.addEvent('ocean.subagent.delegated', { ...identityAttrs(ids), 'ocean.host': 'worker' }));
+}

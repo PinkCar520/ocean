@@ -6,7 +6,7 @@ import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
 import { SubagentRunsService } from '../run/subagent-runs.service';
 import { DELEGATE_TASK_TOOL, delegateTaskSchema, policyForRun, permitsSubagentTool } from '../run/subagent-policy';
-import { recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
+import { recordSkillActivation, recordSubagentDelegation, recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
@@ -433,6 +433,7 @@ export class ToolExecutor {
             toolCallId: toolCall.id, agent: args.agent, prompt: args.task,
           }, true);
         });
+        recordSubagentDelegation({ runId, jobId: job.id, invocationId: toolCall.id });
         return { jobId: job.id, runId, status: 'succeeded' };
       }
 
@@ -523,6 +524,7 @@ export class ToolExecutor {
       // 6) 完成：step succeeded + step_completed + tool.completed；
       //    Agent Loop 驱动的 Run（存在 model_call 步骤）→ Run queued + 重投
       //    run.requested 回喂模型续跑；纯工具 Run → Run succeeded（现状）。
+      let skillActivated = false;
       await this.fencedTransaction(async (tx) => {
         const active = await tx.agentRun.updateMany({ where: { id: runId, userId, status: 'running' }, data: { status: 'running' } });
         if (!active.count) return;
@@ -570,10 +572,13 @@ export class ToolExecutor {
           userId,
           runCheck.priority,
         );
-        if (this.core && dynamicReceipt && !permissionDenial) await this.core.activateRegistrySkill(tx, runId, {
-          id: dynamicReceipt.id, source: 'registry', revision: dynamicReceipt.skillRevision,
-          allowedTools: dynamicReceipt.allowedTools, requiresApproval: dynamicReceipt.requiresApproval,
-        });
+        if (this.core && dynamicReceipt && !permissionDenial) {
+          await this.core.activateRegistrySkill(tx, runId, {
+            id: dynamicReceipt.id, source: 'registry', revision: dynamicReceipt.skillRevision,
+            allowedTools: dynamicReceipt.allowedTools, requiresApproval: dynamicReceipt.requiresApproval,
+          });
+          skillActivated = true;
+        }
         if (this.core) await this.core.settleQueuedTool(
           tx, runId, toolCall.id,
           permissionDenial || (output && typeof output === 'object' && !Array.isArray(output) && 'error' in output)
@@ -608,6 +613,7 @@ export class ToolExecutor {
           });
         }
       });
+      if (skillActivated) recordSkillActivation('worker', { runId, stepId: step.id, invocationId: toolCall.id }, 'invoked');
 
       return { jobId: job.id, runId, status: 'succeeded' };
     } catch (error) {

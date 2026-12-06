@@ -1,4 +1,4 @@
-import { collectMcpTools, mcpToolPages } from '@ocean/core';
+import { collectMcpTools, mcpToolPages, traceMcpOperation } from '@ocean/core';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js';
 import {
   Injectable,
@@ -260,10 +260,10 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
     this.logger.debug(`[MCP:${serverId}] Calling tool: ${toolDef.name}`);
     signal?.throwIfAborted();
     try {
-      const result = await managed.client.callTool({
+      const result = await traceMcpOperation('gateway', 'call_tool', () => managed.client.callTool({
         name: toolDef.name,
         arguments: params,
-      }, undefined, { signal, timeout: 60_000 });
+      }, undefined, { signal, timeout: 60_000 }), signal);
 
       const content = result.content as Array<{ type: string; text?: string }>;
       const textContent = content.find((c) => c.type === 'text');
@@ -398,7 +398,7 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
         const check = validator(args);
         if (!check.valid) throw new Error(`Invalid MCP tool arguments: ${check.errorMessage}`);
         try {
-          return await managed.client.callTool({ name, arguments: args }, undefined, { timeout: 60_000 });
+          return await traceMcpOperation('gateway', 'call_tool', () => managed.client.callTool({ name, arguments: args }, undefined, { timeout: 60_000 }));
         } catch {
           throw new Error('MCP execution outcome unknown; automatic replay prohibited.');
         }
@@ -595,7 +595,7 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
       client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
         if (this.clients.get(resolvedConfig.id)?.client === client) this.invalidateToolCatalog();
       });
-      await client.connect(transport);
+      await traceMcpOperation('gateway', 'connect', () => client.connect(transport));
       this.clients.set(resolvedConfig.id, {
         client,
         transport,

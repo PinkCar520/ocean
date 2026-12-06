@@ -1,3 +1,4 @@
+import { recordSkillActivation } from './observability/agentTrace.js';
 import { AgentRuntime } from './agent-runtime.js';
 import { skillScopesAllowTool, skillRequiresToolApproval, skillPermissionContextDigest, skillCommandRulesMatch } from './skills-runtime.js';
 import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor, type SkillActivationApproval } from './tool-runtime.js';
@@ -664,14 +665,18 @@ export class AgentExecutionEngine<Message> {
       // or before restoring skills at the start of a fresh run. Keep any
       // constraints already recorded for this run.
       for (const skill of await ports.restoreSkills?.(sessionId) ?? []) {
-        if (!snapshot.activeSkills.includes(skill.id))
+        if (!snapshot.activeSkills.includes(skill.id)) {
           await runtime.activateSkill(runId, skill.id, skill.source, skill.allowedTools, skill.revision, skill.requiresApproval);
+          recordSkillActivation('core', { runId, sessionId }, 'restored');
+        }
       }
     } else {
       await runtime.create(runId, sessionId, maxSteps ?? 30);
       try {
-        for (const skill of await ports.restoreSkills?.(sessionId) ?? [])
+        for (const skill of await ports.restoreSkills?.(sessionId) ?? []) {
           await runtime.activateSkill(runId, skill.id, skill.source, skill.allowedTools, skill.revision, skill.requiresApproval);
+          recordSkillActivation('core', { runId, sessionId }, 'restored');
+        }
       } catch (error) {
         await runtime.markInterrupted(runId);
         await runtime.transition(runId, 'failed');
@@ -881,6 +886,7 @@ export class AgentExecutionEngine<Message> {
               ? commandVersion : undefined;
             await runtime.activateSkill(runId, activated.id, activated.source, activated.allowedTools, activated.revision, activated.requiresApproval,
               interactive?.policyVersion ?? authorized, interactive ? 'interactive' : undefined);
+            recordSkillActivation('core', { runId, sessionId, invocationId: call.id }, 'invoked');
           }
         }
       } catch (error) {

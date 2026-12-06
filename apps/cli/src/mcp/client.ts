@@ -1,5 +1,5 @@
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { collectMcpTools } from '@ocean/core';
+import { collectMcpTools, traceMcpOperation } from '@ocean/core';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js';
 import type { JsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/types.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -251,7 +251,7 @@ export class McpClientManager {
     );
 
     try {
-      await client.connect(transport, { timeout: 10_000 });
+      await traceMcpOperation('cli', 'connect', () => client.connect(transport, { timeout: 10_000 }));
       if (client.getServerCapabilities()?.tools) await client.listTools({}, { timeout: 10_000 });
       this.clients.set(server.id, client);
       client.onclose = () => {
@@ -360,10 +360,10 @@ export class McpClientManager {
     }
 
     try {
-    const result = await client.callTool({
+    const result = await traceMcpOperation('cli', 'call_tool', () => client.callTool({
       name: remoteToolName,
       arguments: args,
-    }, undefined, { signal: options.signal, timeout: 60_000 });
+    }, undefined, { signal: options.signal, timeout: 60_000 }), options.signal);
 
     return result;
     } catch (error) {

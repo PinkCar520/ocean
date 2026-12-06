@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { skillScopesAllowTool, skillRequiresToolApproval, skillRevisionDigest, substituteArguments } from '@ocean/core';
+import { traceSubagentExecution, skillScopesAllowTool, skillRequiresToolApproval, skillRevisionDigest, substituteArguments } from '@ocean/core';
 import type { LoadedSkill } from '../types.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import type { SessionSkillActivation } from '../skills/core-session-skills.js';
@@ -262,15 +262,16 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
             ...preloaded.messages,
             { role: 'user', content: input.task },
           ];
-          const result = await parent.run(childMessages, {
+          const childSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+          const result = await traceSubagentExecution(childId, childSignal, () => parent.run(childMessages, {
             model: parent.model, tools, inheritedSkills,
             systemPrompt: `${parent.systemPrompt}\nYou are ${servers.length ? 'a restricted subagent; MCP actions require separate authorization' : 'a read-only subagent'}. Complete only the delegated task.\n${definition.prompt}`,
             maxSteps: definition.maxSteps,
             ...(persistence && childId ? { journal: { store: persistence.store, sessionId: childId, workspace: persistence.workspace }, serializeSessionWrite } : {}),
             approvalHandler: parent.approvalHandler,
-            signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+            signal: childSignal,
             // No delegation context: nesting is disabled.
-          });
+          }));
           signal?.throwIfAborted(); controller.signal.throwIfAborted();
           const output = { taskId: childId ?? id, agent: definition.name, result: result.text.slice(0, 32000) };
           if (persistence && childId && task) { task.status = 'succeeded'; task.result = output; await persistTask(); }
