@@ -22,6 +22,9 @@ import { SkillsPanel } from './skills-panel.js';
 import { ModelPicker } from './ModelPicker.js';
 import { PermissionRuleList } from './permissions/PermissionRuleList.js';
 import { RecentDenials } from '../utils/permissions/recentDenials.js';
+import { getDirectoryCompletions } from '../utils/permissions/directoryCompletion.js';
+import { resolveWorkingDirectory } from '../utils/permissions/sessionContext.js';
+import { homedir } from 'node:os';
 import { preferencePath, type ModelEffort } from '../llm/modelSelection.js';
 import { McpClientManager } from '../mcp/client.js';
 import { SessionStore, type StoredSession } from '../utils/session-store.js';
@@ -195,7 +198,7 @@ export function InkApp(props: InkAppProps) {
     return !signal?.aborted && permissionPolicy.getPolicyVersion() === version ? [...agents, ...resources] : [];
   }, [props.workspace, props.tools, props.mcpManager, props.toolContext.verifyWorkspaceTrust, permissionPolicy]);
 
-  const listCommandArguments=useCallback(async (command:'/resume'|'/add-dir'|'/remove-dir',signal?:AbortSignal)=>{
+  const listCommandArguments=useCallback(async (command:'/resume'|'/add-dir'|'/remove-dir',signal?:AbortSignal,query='')=>{
     props.toolContext.verifyWorkspaceTrust?.();
     const version=permissionPolicy.getPolicyVersion();
     const safe=(value:string)=>value.replace(/[\x00-\x1f\x7f-\x9f]/g,' ');
@@ -207,16 +210,15 @@ export function InkApp(props: InkAppProps) {
     }
     if(command==='/remove-dir')return [...permissionPolicy.getAdditionalWorkingDirectories().keys()]
       .filter(directory=>safe(directory)===directory).map(directory=>({value:directory,label:directory,description:'Session directory'}));
-    const files=await listReferenceFiles(undefined,signal);
+    // The explicit add-directory picker is a host-only user operation.
+    // It does not widen the model's working roots or emit a tool receipt.
+    const directories=await getDirectoryCompletions(query,props.workspace,homedir(),signal);
     signal?.throwIfAborted();
+    props.toolContext.verifyWorkspaceTrust?.();
     if(permissionPolicy.getPolicyVersion()!==version)return [];
-    const directories=new Set<string>();
-    for(const file of files){
-      const parts=file.split('/');
-      for(let i=1;i<parts.length;i++)directories.add(parts.slice(0,i).join('/')+'/');
-    }
-    return [...directories].filter(directory=>safe(directory)===directory).sort().map(directory=>({value:directory,label:directory,description:'Directory'}));
-  },[props.workspace,props.sessionStore,props.toolContext.verifyWorkspaceTrust,permissionPolicy,listReferenceFiles]);
+    return directories.filter(directory=>safe(directory.path)===directory.path)
+      .map(directory=>({value:directory.path,label:directory.path,description:'Directory'}));
+  },[props.workspace,props.sessionStore,props.toolContext.verifyWorkspaceTrust,permissionPolicy]);
 
   const listMcpCommands = useCallback(async (signal?:AbortSignal) => {
     const servers=props.mcpManager.listPromptServers?.() ?? [];
@@ -378,7 +380,7 @@ export function InkApp(props: InkAppProps) {
   const handleCommand = useCallback(async (cmd: string) => {
     const parts = cmd.slice(1).trim().split(/\s+/);
     const command = (builtinCommandName('/' + parts[0]) ?? '/' + parts[0].toLowerCase()).slice(1);
-    const args = parts.slice(1).join(' ');
+    const args = cmd.trim().slice(parts[0].length+1).trim();
 
     switch (command) {
       case 'help':
@@ -475,7 +477,9 @@ export function InkApp(props: InkAppProps) {
       case 'remove-dir': {
         try {
           if (!args.trim()) throw new Error('Provide a directory path.');
-          const directory = path.resolve(props.workspace, args.trim());
+          const directory = command === 'add-dir'
+            ? resolveWorkingDirectory(args,props.workspace,homedir())
+            : path.resolve(props.workspace,args);
           permissionPolicy.applySessionUpdates([{ type: command === 'add-dir' ? 'addDirectories' : 'removeDirectories', destination: 'session', directories: [directory] }]);
           const directories = [...permissionPolicy.getAdditionalWorkingDirectories().keys()];
           props.skillAvailability?.refresh(props.workspace, directories);

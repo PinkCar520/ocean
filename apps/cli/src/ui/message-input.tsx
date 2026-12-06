@@ -37,7 +37,7 @@ interface MessageInputProps {
   skillCommands?: readonly CommandDescriptor[];
   listMcpCommands?: (signal?: AbortSignal)=>Promise<CommandDescriptor[]>;
   commandUsage?: ReadonlyMap<string,number>;
-  listCommandArguments?: (target:CommandArgumentTarget['command'],signal?:AbortSignal)=>Promise<{value:string;label:string;description:string}[]>;
+  listCommandArguments?: (target:CommandArgumentTarget['command'],signal?:AbortSignal,query?:string)=>Promise<{value:string;label:string;description:string}[]>;
 }
 
 import { commandSuggestions, commandArgumentHint, type CommandDescriptor } from './slashCommands.js';
@@ -144,18 +144,18 @@ export function MessageInput({
   const setExtraReferences = (items: ReferenceExtra[]) => { extraReferencesRef.current = items; renderExtraReferences(items); };
   const mcpCommandsRef = useRef<CommandDescriptor[]>([]);
   const [mcpCommands, setMcpCommands] = useState<CommandDescriptor[]>([]);
-  const argumentsRef=useRef<{command:string;items:{value:string;label:string;description:string}[]}>({command:'',items:[]});
+  const argumentsRef=useRef<{command:string;query?:string;items:{value:string;label:string;description:string}[]}>({command:'',items:[]});
   const [argumentItems,setArgumentItems]=useState(argumentsRef.current);
   // Real filtered suggestions logic
   const getMatches = (val: string, offset: number): InputSuggestion[] => {
     if (historyNav.isActive() || searchRecall.current || dismissedRef.current === val) return [];
     const argument=commandArgumentTarget(val,offset);
     if(argument){
-      if(argumentsRef.current.command!==argument.command)return [];
+      if(argumentsRef.current.command!==argument.command || (argument.command==='/add-dir'&&argumentsRef.current.query!==argument.query))return [];
       const q=argument.query.toLowerCase();
       return argumentsRef.current.items.filter(item=>argument.command==='/resume'
         ? item.label.toLowerCase().includes(q)||item.value.toLowerCase().startsWith(q)
-        : item.value.toLowerCase().startsWith(q))
+        : argument.command==='/add-dir' || item.value.toLowerCase().startsWith(q))
         .slice(0,15).map(item=>({name:item.label,desc:item.description,completionValue:argument.command+' '+item.value}));
     }
     const reference = activeReference(val, offset);
@@ -323,16 +323,22 @@ export function MessageInput({
     if (commandActive && isActive && listMcpCommands) void listMcpCommands(controller.signal).then(publish).catch(()=>publish([]));
     return ()=>controller.abort();
   },[commandActive,isActive,listMcpCommands]);
-  const argumentCommand=commandArgumentTarget(value,cursorOffset)?.command;
+  const argumentTarget=commandArgumentTarget(value,cursorOffset);
+  const argumentCommand=argumentTarget?.command;
+  const directoryQuery=argumentCommand==='/add-dir'?argumentTarget?.query:undefined;
   useEffect(()=>{
     const controller=new AbortController();
     const publish=(items:{value:string;label:string;description:string}[])=>{
-      if(!controller.signal.aborted){const next={command:argumentCommand??'',items};argumentsRef.current=next;setArgumentItems(next);}
+      if(!controller.signal.aborted){const next={command:argumentCommand??'',query:directoryQuery,items};argumentsRef.current=next;setArgumentItems(next);}
     };
     publish([]);
-    if(argumentCommand&&isActive&&listCommandArguments)void listCommandArguments(argumentCommand,controller.signal).then(publish).catch(()=>publish([]));
-    return ()=>controller.abort();
-  },[argumentCommand,isActive,listCommandArguments]);
+    const refresh=()=>{if(argumentCommand&&isActive&&listCommandArguments)void listCommandArguments(argumentCommand,controller.signal,directoryQuery).then(publish).catch(()=>publish([]));};
+    // Directory traversal is query-specific. Cancel pending work and debounce
+    // rapid typing; session lists are still loaded once per command entry.
+    const timer=argumentCommand==='/add-dir'?setTimeout(refresh,100):undefined;
+    if(timer===undefined)refresh();
+    return ()=>{if(timer!==undefined)clearTimeout(timer);controller.abort();};
+  },[argumentCommand,directoryQuery,isActive,listCommandArguments]);
   const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, extraReferences, skillCommands, mcpCommands, commandUsage, argumentItems, historyNav.active, dismissed]);
 
   const selectedIndex = selectedFor(activeMatches, selection);

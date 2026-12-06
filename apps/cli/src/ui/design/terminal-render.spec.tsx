@@ -749,3 +749,21 @@ it('resumes a title match using its stable session ID',async()=>{
     await vi.waitFor(()=>expect(submit).toHaveBeenCalledWith('/resume session-123'));
   });
 });
+
+
+it('requests explicit directory queries and completes an external directory without submitting',async()=>{
+  const submit=vi.fn();
+  const listCommandArguments=vi.fn(async (_command:string,_signal?:AbortSignal,query?:string)=>query==='../ext'
+    ? [{value:'/tmp/external dir/',label:'/tmp/external dir/',description:'Directory'}]:[]);
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} listCommandArguments={listCommandArguments}/>,120,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toContain('Type your query'));
+    await t.key('/add-dir ../ext');
+    await vi.waitFor(()=>expect(t.read()).toContain('/tmp/external dir/'));
+    expect(listCommandArguments).toHaveBeenCalledWith('/add-dir',expect.anything(),'../ext');
+    t.reset();await t.key('\t');
+    await vi.waitFor(()=>expect(t.read()).toContain('/add-dir /tmp/external dir/'));
+    expect(submit).not.toHaveBeenCalled();
+    await t.key('\r');
+    await vi.waitFor(()=>expect(submit).toHaveBeenCalledWith('/add-dir /tmp/external dir/'));
+  });
+});

@@ -17,8 +17,9 @@ export function parsePartialDirectory(partial: string, workspace: string, home =
 }
 
 /** User-operated directory picker only. No tool grant or model input is produced. */
-export async function getDirectoryCompletions(partial: string, workspace: string, home = homedir()): Promise<DirectorySuggestion[]> {
+export async function getDirectoryCompletions(partial: string, workspace: string, home = homedir(), signal?: AbortSignal): Promise<DirectorySuggestion[]> {
   if (/[\u0000-\u001f\u007f]/.test(partial)) return [];
+  signal?.throwIfAborted();
   const { directory, prefix } = parsePartialDirectory(partial, workspace, home);
   try {
     let hit = cache.get(directory);
@@ -28,6 +29,7 @@ export async function getDirectoryCompletions(partial: string, workspace: string
       const dir = await opendir(directory);
       let scanned = 0;
       for await (const entry of dir) {
+        signal?.throwIfAborted();
         if (++scanned > 10000 || entries.length >= 100) break;
         if (entry.isDirectory() && !entry.name.startsWith('.') && !/[\u0000-\u001f\u007f]/.test(entry.name)) {
           entries.push({ name: entry.name + path.sep, path: path.join(directory, entry.name) + path.sep });
@@ -37,8 +39,9 @@ export async function getDirectoryCompletions(partial: string, workspace: string
       cache.delete(directory); cache.set(directory, hit);
       while (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value!);
     }
+    signal?.throwIfAborted();
     return hit.entries.filter(entry => entry.name.toLowerCase().startsWith(prefix.toLowerCase())).slice(0, 10);
-  } catch { return []; }
+  } catch { signal?.throwIfAborted(); return []; }
 }
 export function clearDirectoryCache() { cache.clear(); }
 

@@ -20,3 +20,10 @@ it('completes directories only, handles spaces and rejects redundant workspace g
     expect(() => validateNewWorkspaceDirectory('../external-file', workspace, [])).toThrow();
   } finally { clearDirectoryCache(); await rm(root, { recursive: true, force: true }); }
 });
+
+
+it('does not publish cancelled directory traversals',async()=>{
+  const controller=new AbortController();
+  controller.abort();
+  await expect(getDirectoryCompletions('',process.cwd(),os.homedir(),controller.signal)).rejects.toThrow();
+});
