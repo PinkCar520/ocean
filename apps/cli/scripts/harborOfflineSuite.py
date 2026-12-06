@@ -7,6 +7,8 @@ import sys
 import os
 import shutil
 import tempfile
+import re
+from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
@@ -31,7 +33,7 @@ async def resources():
     return set((await docker("ps", "-aq")).splitlines()), set((await docker("network", "ls", "--format", "{{.ID}}")).splitlines())
 
 
-async def main(root: Path):
+async def main(root: Path, real_config=None, output=None):
     if version("harbor") != "0.28.0":
         raise RuntimeError("Wrong Harbor version")
     data = json.loads((root / "input.json").read_text())
@@ -57,24 +59,30 @@ async def main(root: Path):
         await docker("run", "--rm", "--network", "bridge", data["imageId"], "node", "-e", control, host, str(port))
         if await resources() != baseline:
             raise RuntimeError("Positive control cleanup failed")
-        await run_trials(root, data, reports, host, port, baseline)
+        await run_trials(root, data, reports, host, port, baseline, real_config)
     finally:
         server.close()
         await server.wait_closed()
         if await resources() != baseline:
             raise RuntimeError("Trial resource cleanup incomplete")
-    (root / "harbor-offline-report.json").write_text(json.dumps({**data, "harbor": version("harbor"), "controlledEgressPositive": True, "cleanupVerified": True, "trials": reports}, indent=2))
+    report = {**data, "harbor": version("harbor"), "controlledEgressPositive": True, "cleanupVerified": True, "trials": reports}
+    if real_config is not None:
+        report.update({"mode": "real", "usageKind": "actual", "model": real_config["OCEAN_EVAL_MODEL"], "total": 2, "passed": sum(r["passed"] for r in reports), "results": reports})
+        output.write_text(json.dumps(report, indent=2))
+        return 0 if len(reports) == 2 and report["passed"] == 2 else 1
+    (root / "harbor-offline-report.json").write_text(json.dumps(report, indent=2))
+    return 0
 
 
 @asynccontextmanager
-async def model_socket(task, negative):
+async def model_socket(task, negative, real_config=None):
     # Private host directory; only the single socket inode is mounted in main.
     with tempfile.TemporaryDirectory(prefix="oe-") as directory:
         path = Path(directory) / "model.sock"
-        mode = "--offline-negative" if negative else "--offline"
+        mode = "real" if real_config is not None else ("--offline-negative" if negative else "--offline")
         proc = await asyncio.create_subprocess_exec(
             "node", str(Path(__file__).with_name("agentEvalHarborHost.mjs")), str(path), task, mode,
-            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8"},
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", **(real_config or {})},
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
         evidence = {}
@@ -98,11 +106,12 @@ async def model_socket(task, negative):
                     await proc.wait()
 
 
-async def run_trials(root, data, reports, host, port, baseline):
-    for negative in (False, True):
+async def run_trials(root, data, reports, host, port, baseline, real_config=None):
+    real = real_config is not None
+    for negative in ((False,) if real else (False, True)):
         for task in ("bug-fix", "feature"):
             name = "ocean-" + uuid.uuid4().hex[:10] + "-" + task + ("-negative" if negative else "-positive")
-            async with model_socket(task, negative) as (socket, accounting):
+            async with model_socket(task, negative, real_config) as (socket, accounting):
                 task_path = root / "relay-tasks" / name / task
                 shutil.copytree(root / "tasks" / task, task_path)
                 # JSON is valid YAML. Preserve native network isolation and mount
@@ -116,7 +125,7 @@ async def run_trials(root, data, reports, host, port, baseline):
                 config = TrialConfig.model_validate({
                     "task": {"path": task_path},
                     "trial_name": name, "trials_dir": root / "trials",
-                    "agent": {"import_path": "harborAdapter:OceanInstalledAgent", "kwargs": {"negative": negative, "probe_host": host, "probe_port": port}},
+                    "agent": {"import_path": "harborAdapter:OceanInstalledAgent", "kwargs": {"negative": negative, "probe_host": host, "probe_port": port, **({"real_model": real_config["OCEAN_EVAL_MODEL"]} if real else {})}},
                     "environment": {"type": "docker", "delete": True},
                     "verifier": {"import_path": "harborVerifier:OceanSeparateVerifier", "kwargs": {"oracle_image": data["imageId"]}},
                 })
@@ -126,13 +135,46 @@ async def run_trials(root, data, reports, host, port, baseline):
             if await resources() != baseline:
                 raise RuntimeError("Trial container/network cleanup incomplete")
             if result.exception_info is not None:
+                if real:
+                    reports.append({"id": task, "passed": False, "failure": {"code": "HARBOR_TRIAL_FAILED"}, "hostAccounting": accounting})
+                    print(f"{task}: FAIL [HARBOR_TRIAL_FAILED]", flush=True)
+                    continue
                 raise RuntimeError(f"{name}: {result.exception_info.exception_type}")
             if result.verifier_environment_mode != "separate" or result.verifier_result is None or result.agent_result is None:
                 raise RuntimeError("Missing separate verifier result")
-            execution = (result.agent_result.metadata or {}).get("ocean_offline_execution", {})
+            execution = (result.agent_result.metadata or {}).get("ocean_real_execution" if real else "ocean_offline_execution", {})
             security = (result.agent_result.metadata or {}).get("ocean_security", {})
             oracle = json.loads((trial.paths.trial_dir / "ocean-oracle.json").read_text())
             expected = 0 if negative else 1
+            if real:
+                # A zero reward is a valid functional failure, not an infra pass.
+                reward = oracle.get("reward")
+                valid = (
+                    reward in (0, 1)
+                    and result.verifier_result.rewards == {"reward": reward}
+                    and oracle.get("code") == ("ORACLE_PASS" if reward == 1 else "ORACLE_ASSERTION_FAILED")
+                    and oracle.get("candidateSha256") == execution.get("candidateSha256")
+                    and execution.get("entrySha256") == data["entrySha256"]
+                    and execution.get("taskId") == task
+                    and execution.get("mode") == "real"
+                    and execution.get("usageKind") == "actual"
+                    and execution.get("model") == real_config["OCEAN_EVAL_MODEL"]
+                    and execution.get("executionSucceeded") is True
+                    and execution.get("transport") == "unix-socket"
+                    and security == {"nonRoot": True, "runtimeReadOnly": True, "oracleAbsent": True, "dockerSocketAbsent": True, "credentialsAbsent": True, "loopbackReachable": True, "egressDenied": True}
+                    and oracle.get("modelSocketAbsent") is True
+                    and accounting == {k: execution.get(k) for k in ("requests", "inputTokens", "outputTokens", "usageComplete", "provider")}
+                    and type(accounting.get("requests")) is int and 1 <= accounting["requests"] <= 8
+                    and accounting["provider"] == {"acceptedResponses": accounting["requests"], "rejectedResponses": 0, "proxyErrors": 0, "lastRejectedStatus": None}
+                    and accounting["usageComplete"] is True
+                    and type(execution.get("workspaceEvidence", {}).get("checkpointCount")) is int
+                    and 1 <= execution["workspaceEvidence"]["checkpointCount"] <= 64
+                )
+                passed = bool(valid and reward == 1)
+                code = "ORACLE_ASSERTION_FAILED" if valid else "HARBOR_EVIDENCE_MISMATCH"
+                reports.append({"id": task, "passed": passed, **({} if passed else {"failure": {"code": code}}), "reward": reward, "oracle": oracle, "execution": execution, "security": security, "hostAccounting": accounting, "cleanupVerified": True})
+                print(f"{task}: " + ("PASS" if passed else f"FAIL [{code}]"), flush=True)
+                continue
             if not (
                 result.verifier_result.rewards == {"reward": expected}
                 and oracle["reward"] == expected
@@ -157,4 +199,23 @@ async def run_trials(root, data, reports, host, port, baseline):
 
 
 if __name__ == "__main__":
-    asyncio.run(main(Path(sys.argv[1]).resolve()))
+    root = Path(sys.argv[1]).resolve()
+    if len(sys.argv) == 2:
+        sys.exit(asyncio.run(main(root)))
+    if len(sys.argv) != 4 or sys.argv[2] != "--real":
+        raise SystemExit("Invalid evaluation invocation")
+    output = Path(sys.argv[3]).resolve()
+    # Strip credentials from the coordinator's environment before starting any
+    # Docker, Harbor or verifier subprocess. Only model_socket receives them.
+    real_config = {key: os.environ.pop(key, "") for key in ("OCEAN_EVAL_API_KEY", "OCEAN_EVAL_MODEL", "OCEAN_EVAL_BASE_URL")}
+    try:
+        model = real_config["OCEAN_EVAL_MODEL"]
+        base = urlsplit(real_config["OCEAN_EVAL_BASE_URL"])
+        if not real_config["OCEAN_EVAL_API_KEY"].strip() or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model) or model == "ocean-eval-offline-fixture" or base.scheme != "https" or not base.hostname or base.username or base.password or base.query or base.fragment:
+            raise ValueError("Invalid configuration")
+        sys.exit(asyncio.run(main(root, real_config, output)))
+    except Exception:
+        # Never persist raw exception text, prompts, secrets or upstream URL.
+        output.write_text(json.dumps({"mode": "real", "usageKind": "actual", "status": "failed", "stage": "harbor_setup_or_execution", "issues": ["HARBOR_INFRASTRUCTURE_FAILED"], "total": 2, "passed": 0, "results": []}, indent=2))
+        print("Real-model evaluation blocked [HARBOR_INFRASTRUCTURE_FAILED]", file=sys.stderr)
+        sys.exit(1)

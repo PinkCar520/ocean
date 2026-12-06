@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+export const offlineModel = 'ocean-eval-offline-fixture';
 export const cases = [
   {
     id: 'bug-fix',

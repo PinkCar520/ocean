@@ -80,7 +80,7 @@
       "remaining": [
         "Run shared primitive browser tests and verify screenshot evidence; establish reviewed pixel baselines",
         "Production host end-to-end coverage, native verification and remaining workspace test gaps",
-        "D1 exact head d0156b0: four actual trials and parity passed; cancellation, dependency lock and independent closure outstanding. D2.1 unit/baseline and real-model 2/2 passed at c82ca08; full Quality run not yet complete at review. D2.2 actual offline Harbor socket integration candidate: four-trial host accounting, verifier socket absence, cleanup and parity pending exact-head CI; paid cutover remains disabled; no VERIFIED promotion"
+        "D1 bounded four-trial PASS at d0156b0; cancellation, dependency lock and independent closure outstanding. D2.2 c088879 full CI and actual host socket four-trial parity passed (47619307242). D2.3 candidate replaces existing paid workflow execution with Harbor, removes answers/provider from Agent, requires real host accounting and independent grading; exact-head dynamic paid and offline validation pending; no VERIFIED promotion"
       ]
     },
     {

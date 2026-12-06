@@ -3,7 +3,6 @@ import { once } from 'node:events';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { limits, verifyEvalWorkspace } from './agentEvalTask.mjs';
-import { createEvalProvider } from './agentEvalProvider.mjs';
 import { createEvalRelay } from './agentEvalTransport.mjs';
 const exec = promisify(execFile);
 export const cleanEvalEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' };
@@ -14,7 +13,7 @@ export async function executeEvalTask({ task, project, home, entry, mode, model,
   if (relaySocket && (key !== undefined || upstream !== undefined)) throw Error('Relay cannot receive provider credentials');
   const server = relaySocket
     ? createEvalRelay(relaySocket, {stats, provider})
-    : createEvalProvider({ task, mode, model, key, upstream, stats, provider });
+    : (await import('./agentEvalProvider.mjs')).createEvalProvider({ task, mode, model, key, upstream, stats, provider });
   try {
     onStage('proxy_startup');
     server.listen(0, '127.0.0.1');

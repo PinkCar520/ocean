@@ -1,6 +1,7 @@
 // Deterministic OpenAI-compatible model fixture. Not a model capability evaluation.
 import assert from 'node:assert/strict';
-export const offlineModel = 'ocean-eval-offline-fixture';
+import { offlineModel } from './agentEvalTask.mjs';
+export { offlineModel };
 const solutions = Object.freeze({
   'bug-fix': 'module.exports = (value, min, max) => Math.min(max, Math.max(min, value));\n',
   feature: 'module.exports = (items, key) => { const out = Object.create(null); for (const item of items) (out[String(item[key])] ??= []).push(item); return out; };\n',

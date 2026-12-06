@@ -68,6 +68,17 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "^OCEAN_HARBOR_SECURITY:egress$"):
                 await agent.run("fixture", object(), AgentContext())
 
+    async def test_real_mode_only_passes_nonsecret_model_identity(self):
+        with TemporaryDirectory() as root:
+            agent = OceanInstalledAgent(logs_dir=Path(root), real_model="qwen4-max", **PROBE)
+            actual = {**evidence("real"), "usageKind": "actual", "model": "qwen4-max", "requests": 5, "workspaceEvidence": {"checkpointCount": 2}, "provider": {"acceptedResponses": 5, "rejectedResponses": 0, "proxyErrors": 0}}
+            agent.exec_as_agent = AsyncMock(side_effect=[SimpleNamespace(stdout=json.dumps(SECURITY)), SimpleNamespace(stdout=json.dumps(actual))])
+            context = AgentContext()
+            await agent.run("fixture", object(), context)
+            self.assertEqual(context.metadata["ocean_real_execution"], actual)
+            self.assertIn("--real fixture qwen4-max", agent.exec_as_agent.call_args.kwargs["command"])
+            self.assertIsNone(context.cost_usd)
+
     def test_refuses_paid_model(self):
         with TemporaryDirectory() as root:
             with self.assertRaises(ValueError):

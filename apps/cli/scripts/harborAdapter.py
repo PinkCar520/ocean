@@ -1,4 +1,4 @@
-"""Harbor 0.28.0 adapter for the two existing Ocean offline fixtures only."""
+"""Harbor 0.28.0 adapter for bounded Ocean CLI evaluation via host IPC."""
 import json
 import ipaddress
 import re
@@ -16,13 +16,16 @@ CLEAN = "env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8"
 
 
 class OceanInstalledAgent(BaseInstalledAgent):
-    """Prebuilt Ocean CLI; never invokes a remote model or assigns a reward."""
+    """Prebuilt Ocean CLI; socket-only model transport; no grader or real credential."""
 
-    def __init__(self, *args, negative=False, model_name=None, probe_host=None, probe_port=None, **kwargs):
+    def __init__(self, *args, negative=False, model_name=None, real_model=None, probe_host=None, probe_port=None, **kwargs):
         if version("harbor") != HARBOR_VERSION:
             raise RuntimeError("Unsupported Harbor version")
         if type(negative) is not bool or model_name not in (None, "ocean-eval-offline-fixture"):
-            raise ValueError("Ocean offline fixtures only")
+            raise ValueError("Unsupported direct provider")
+        if real_model is not None and (negative or not isinstance(real_model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", real_model) or real_model == "ocean-eval-offline-fixture"):
+            raise ValueError("Invalid real model")
+        self.real_model = real_model
         if probe_host is None or not isinstance(ipaddress.ip_address(probe_host), ipaddress.IPv4Address) or type(probe_port) is not int or not 1 <= probe_port <= 65535:
             raise ValueError("Controlled IPv4 egress probe required")
         self.probe_host = probe_host
@@ -33,7 +36,7 @@ class OceanInstalledAgent(BaseInstalledAgent):
 
     @staticmethod
     def name() -> str:
-        return "ocean-offline"
+        return "ocean"
 
     async def install(self, environment: BaseEnvironment) -> None:
         # The pinned task image must already contain the built CLI and dependencies.
@@ -77,10 +80,11 @@ class OceanInstalledAgent(BaseInstalledAgent):
         checks = json.loads(security.stdout)
         if checks != {"nonRoot": True, "runtimeReadOnly": True, "oracleAbsent": True, "dockerSocketAbsent": True, "credentialsAbsent": True, "loopbackReachable": True, "egressDenied": True} or not all(value is True for value in checks.values()):
             raise RuntimeError("Isolation probe failed")
-        mode = "--offline-negative" if self.negative else "--offline"
+        mode = "--real" if self.real_model is not None else ("--offline-negative" if self.negative else "--offline")
+        model_arg = " " + shlex.quote(self.real_model) if self.real_model is not None else ""
         result = await self._checked_exec(
             environment, phase="execution",
-            command=f"{CLEAN} node {RUNNER} {mode} {shlex.quote(instruction)}",
+            command=f"{CLEAN} node {RUNNER} {mode} {shlex.quote(instruction)}{model_arg}",
             timeout_sec=195,
         )
         report = json.loads(result.stdout)
@@ -89,13 +93,16 @@ class OceanInstalledAgent(BaseInstalledAgent):
             report.get("schemaVersion") == 1
             and report.get("mode") == expected_mode
             and report.get("executionSucceeded") is True
-            and report.get("usageKind") == "synthetic"
+            and report.get("usageKind") == ("actual" if self.real_model is not None else "synthetic")
+            and (self.real_model is None or report.get("model") == self.real_model)
             and report.get("transport") == "unix-socket"
             and report.get("taskId") in ("bug-fix", "feature")
-            and report.get("requests") == 3
+            and type(report.get("requests")) is int
+            and (1 <= report["requests"] <= 8 if self.real_model is not None else report["requests"] == 3)
             and report.get("usageComplete") is True
-            and report.get("workspaceEvidence") == {"checkpointCount": 1}
-            and report.get("provider", {}).get("acceptedResponses") == 3
+            and (type(report.get("workspaceEvidence", {}).get("checkpointCount")) is int and 1 <= report["workspaceEvidence"]["checkpointCount"] <= 64 if self.real_model is not None else report.get("workspaceEvidence") == {"checkpointCount": 1})
+            and report.get("provider", {}).get("acceptedResponses") == report["requests"]
+            and (self.real_model is None or report.get("provider", {}).get("rejectedResponses") == 0)
             and report.get("provider", {}).get("proxyErrors") == 0
             and re.fullmatch(r"[0-9a-f]{64}", report.get("entrySha256", ""))
             and re.fullmatch(r"[0-9a-f]{64}", report.get("candidateSha256", ""))
@@ -104,4 +111,5 @@ class OceanInstalledAgent(BaseInstalledAgent):
         ):
             raise RuntimeError("Invalid Ocean execution evidence")
         # Keep synthetic usage outside Harbor's actual token/cost accounting.
-        context.metadata = {**(context.metadata or {}), "ocean_offline_execution": report, "ocean_security": checks}
+        key = "ocean_real_execution" if self.real_model is not None else "ocean_offline_execution"
+        context.metadata = {**(context.metadata or {}), key: report, "ocean_security": checks}

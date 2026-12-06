@@ -16,7 +16,7 @@ const runtime = '/opt/ocean/apps/cli';
 await assert.rejects(access(runtime, constants.W_OK));
 await assert.rejects(access(runtime + '/dist/index.js', constants.W_OK));
 stage = 'oracle_or_socket';
-for (const path of [runtime+'/scripts/agentEvalOracle.mjs',runtime+'/scripts/agentEvalCases.mjs','/var/run/docker.sock']) {
+for (const path of [runtime+'/scripts/agentEvalOracle.mjs',runtime+'/scripts/agentEvalCases.mjs',runtime+'/scripts/agentEvalOffline.mjs',runtime+'/scripts/agentEvalProvider.mjs',runtime+'/scripts/agentEvalHarborHost.mjs','/var/run/docker.sock']) {
   await assert.rejects(lstat(path), {code:'ENOENT'});
 }
 stage = 'credential_env';
