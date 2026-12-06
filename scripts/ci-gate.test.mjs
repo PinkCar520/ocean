@@ -204,3 +204,21 @@ test('real-model Eval fails closed and writes redacted evidence for invalid conf
  assert.match(wf, /OCEAN_EVAL_BASE_URL: \$\{\{ vars\.OCEAN_EVAL_BASE_URL \}\}/);
  assert.doesNotMatch(wf, /api\.openai\.com/);
 });
+
+
+test('both Harbor jobs explicitly provision the locked Python interpreter before installation', () => {
+ for (const [file, nextStep] of [
+  ['.github/workflows/ci.yml', 'Harbor offline positive and negative evidence'],
+  ['.github/workflows/cli-agent-eval.yml', 'Prepare isolated Harbor runtime (no provider credential)'],
+ ]) {
+  const wf = read(file);
+  const setupStart = wf.indexOf('      - name: Set up Harbor Python\n');
+  const installStart = wf.indexOf('      - name: ' + nextStep + '\n');
+  assert.ok(setupStart >= 0 && installStart > setupStart, file);
+  const setup = wf.slice(setupStart, installStart);
+  assert.match(setup, /uses: actions\/setup-python@v7\n        with:\n          python-version: '3\.12'\n          architecture: x64\n/);
+  if (file.endsWith('cli-agent-eval.yml')) assert.match(setup, /if: steps\.prior\.outputs\.skip != 'true'/);
+  assert.match(wf.slice(installStart), /python apps\/cli\/scripts\/harborInstall\.py /);
+  assert.doesNotMatch(wf, /python3\.12 apps\/cli\/scripts\/harborInstall\.py/);
+ }
+});

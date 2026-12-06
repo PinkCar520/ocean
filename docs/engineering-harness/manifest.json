@@ -85,7 +85,7 @@
       "remaining": [
         "Run shared primitive browser tests and verify screenshot evidence; establish reviewed pixel baselines",
         "Production host end-to-end coverage, native verification and remaining workspace test gaps",
-        "D3.2 journal/process-signal regressions (15 Harbor Python tests overall), actual Trial cancellation, offline 4/4, paid 2/2 and full CI PASS at 6b30032 (47624837109). D3.3 candidate shares 114 exact dependency versions recovered from matching successful offline/paid install logs; fresh CPython 3.12 Linux x86_64 wheel-only install, pip check and exact distribution-set verification; seven tests, exact-head CI pending. Version lock only, not artifact hashes. Actual OS-signal Docker/Verifier interruption, forced termination/remote artifact limitations and independent closure still outstanding; no VERIFIED promotion"
+        "D3.3 head f71fc09 paid locked installation 114/114 and Qwen4-Max 2/2 PASS; offline gate failed before installation (python3.12 not on PATH, exit 127). Both workflows now provision CPython 3.12 x64 with official setup-python and invoke python from PATH; workflow regression added. Exact-head CI pending. Version lock only, not wheel hashes. Actual OS-signal Docker/Verifier interruption, forced termination/remote artifact limitations and independent closure outstanding; no VERIFIED promotion"
       ]
     },
     {

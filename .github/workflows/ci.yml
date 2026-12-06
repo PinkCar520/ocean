@@ -57,6 +57,11 @@ jobs:
         env:
           OCEAN_CLI_TEST_TARGET: dist
         run: pnpm run ci:unit
+      - name: Set up Harbor Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          architecture: x64
       - name: Harbor offline positive and negative evidence
         timeout-minutes: 12
         run: |
@@ -64,7 +69,7 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/ocean-harbor.XXXXXX")"
           trap 'rm -rf "$work"' EXIT
           docker pull node:24-bookworm-slim
-          python3.12 apps/cli/scripts/harborInstall.py "$work/venv"
+          python apps/cli/scripts/harborInstall.py "$work/venv"
           export PYTHONPATH="$PWD/apps/cli/scripts"
           "$work/venv/bin/python" -m unittest discover -s apps/cli/scripts -p 'harbor*Test.py'
           node apps/cli/scripts/harborPrepare.mjs "$work/poc"

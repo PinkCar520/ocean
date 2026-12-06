@@ -65,10 +65,16 @@ jobs:
         run: pnpm --filter '@ocean/cli...' build
       - if: steps.prior.outputs.skip != 'true'
         run: docker pull node:24-bookworm-slim
+      - name: Set up Harbor Python
+        if: steps.prior.outputs.skip != 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          architecture: x64
       - name: Prepare isolated Harbor runtime (no provider credential)
         if: steps.prior.outputs.skip != 'true'
         run: |
-          python3.12 apps/cli/scripts/harborInstall.py "$RUNNER_TEMP/ocean-real-harbor-venv"
+          python apps/cli/scripts/harborInstall.py "$RUNNER_TEMP/ocean-real-harbor-venv"
           node apps/cli/scripts/harborPrepare.mjs "$RUNNER_TEMP/ocean-real-harbor"
       - name: Evaluate real model through Harbor with bounded calls and independent oracle
         id: eval
