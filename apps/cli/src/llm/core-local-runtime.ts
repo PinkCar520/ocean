@@ -26,6 +26,7 @@ import { conditionalSkillNames } from '../skills/conditionalSkills.js';
 import { manualSkillInput } from '../skills/manualInvocation.js';
 import { pluginShellPlan, settledPluginShellOutputs, projectPluginShellPrompt } from '../skills/pluginPromptShell.js';
 import { skillRevision } from '../skills/skill-revision.js';
+import { explicitShellCommand } from '../ui/shellCompletion.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
 import type { AnyApprovalHandler } from './chat.js';
@@ -327,6 +328,8 @@ async function executeCoreLocal(
     ? saved.messages[saved.coreTurn.promptIndex]
     : !sessions ? options.initialMessages?.[0] : undefined;
   const manual = promptMessage?.role === 'user' ? manualSkillInput(promptMessage.content, options.skills ?? []) : undefined;
+  const directShell=promptMessage?.role==='user'?explicitShellCommand(promptMessage.content):undefined;
+  const directShellId='manual-shell-'+options.runId;
   const manualId = 'manual-skill-' + options.runId;
   let manualIssued = false;
   let manualDispatched = false;
@@ -400,6 +403,16 @@ async function executeCoreLocal(
     host,
     model: {
       next: async (messages, signal, policy) => {
+        if(directShell){
+          const call={id:directShellId,name:'bash' as const,input:{command:directShell}};
+          const persisted=await transcript.load(options.sessionId);
+          const outputs=settledPluginShellOutputs(persisted,[call]);
+          if(!outputs.length){
+            if(!resolveTool('bash'))throw Error('Bash tool is unavailable.');
+            return {kind:'tools' as const,calls:[call]};
+          }
+          return {kind:'complete' as const,text:outputs[0]||'(Command completed with no output)'};
+        }
         if (manual && !manualIssued) {
           const persisted = await transcript.load(options.sessionId);
           const hasCall = persisted.some(message => message.role === 'assistant' && Array.isArray(message.content) &&
@@ -456,7 +469,7 @@ async function executeCoreLocal(
           ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onText: options.onText, onStreamEvent: options.onStreamEvent })
           : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools });
         const decision=await traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next(modelMessages, signal, policy));
-        if(decision.kind==='tools'&&decision.calls.some(call=>call.id.startsWith('plugin-shell-')||call.id.startsWith('manual-skill-')))
+        if(decision.kind==='tools'&&decision.calls.some(call=>call.id.startsWith('plugin-shell-')||call.id.startsWith('manual-skill-')||call.id.startsWith('manual-shell-')))
           throw Error('Provider tool call uses a reserved host invocation identity.');
         return decision;
       },
@@ -479,6 +492,7 @@ async function executeCoreLocal(
       (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history)),
     }),
     prepareContext: async (messages, signal) => {
+      if(directShell)return messages;
       if (conditionalSkills.length) {
         conditionalNames = conditionalSkillNames(conditionalSkills, messages, options.workspace);
         requestSystemPrompt = systemPrompt.replace(baseCatalog, buildCatalogXml(options.skills ?? [], conditionalNames).trimEnd());

@@ -767,3 +767,19 @@ it('requests explicit directory queries and completes an external directory with
     await vi.waitFor(()=>expect(submit).toHaveBeenCalledWith('/add-dir /tmp/external dir/'));
   });
 });
+
+
+it('completes an explicit shell path without executing it or opening @ suggestions',async()=>{
+  const submit=vi.fn();
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit}
+    listReferenceFiles={async()=>['src/space file.ts']} />,120,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toContain('Type your query'));
+    await t.key('!cat src/sp');
+    await vi.waitFor(()=>expect(t.read()).toContain('src/space file.ts'));
+    t.reset();await t.key('\t');
+    await vi.waitFor(()=>expect(t.read()).toContain("!cat 'src/space file.ts'"));
+    expect(submit).not.toHaveBeenCalled();
+    await t.key('\r');
+    await vi.waitFor(()=>expect(submit).toHaveBeenCalledWith("!cat 'src/space file.ts' "));
+  });
+});

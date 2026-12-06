@@ -84,3 +84,20 @@ it('processes a current model-activated plugin once, before the next provider re
     authorization:{evaluate},completion:{verify:async()=>['verified']},runtimeDirectory:join(root,'runtime')});
   expect(execute).toHaveBeenCalledTimes(1);
 });
+
+
+it('dispatches an explicit shell prompt through Core without asking the provider to execute it',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ocean-direct-shell-'));roots.push(root);
+  const sessionStore=new SessionStore(join(root,'sessions'));
+  const session=await sessionStore.create(root);
+  const execute=vi.fn(async()=>({data:{stdout:'SHELL_FIXTURE',stderr:''}}));
+  const evaluate=vi.fn(async()=> 'allow' as const);
+  const result=await runOceanCoreLocal({sessionStore,sessionId:session.id,prompt:'!printf fixture',workspace:root,model:{} as any,systemPrompt:'test',
+    tools:{bash:{inputSchema:z.object({command:z.string()}),execute}},
+    authorization:{evaluate},completion:{verify:async()=>['verified']},runtimeDirectory:join(root,'runtime')});
+  expect(result.snapshot.state).toBe('completed');
+  expect(modelNext).not.toHaveBeenCalled();
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(evaluate).toHaveBeenCalledWith(expect.objectContaining({toolName:'bash',input:{command:'printf fixture'}}));
+  expect((await sessionStore.load(session.id,root)).messages.at(-1)).toEqual({role:'assistant',content:'SHELL_FIXTURE'});
+});

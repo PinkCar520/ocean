@@ -34,6 +34,7 @@ import { StatusBar } from './status-bar.js';
 import { MessageList, RunStatus } from './message-list.js';
 import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent } from './message-view.js';
 import { MessageInput } from './message-input.js';
+import { explicitShellCommand } from './shellCompletion.js';
 import { PromptHistory } from '../history.js';
 import type { OceanInputHandler } from '../hooks/useOceanInput.js';
 import * as path from 'node:path';
@@ -281,7 +282,7 @@ export function InkApp(props: InkAppProps) {
         if (permissionPolicy.getPolicyVersion() !== referencePolicyVersion) throw Error('Permission policy changed during reference resolution.');
         return allowedReferenceTool(name, args, props.tools, permissionPolicy, hooks, abortController.signal);
       };
-      const prompt = manualSkill ? trimmed : mcpPrompt
+      const prompt = manualSkill || explicitShellCommand(trimmed) ? trimmed : mcpPrompt
         ? await resolveMcpPromptCommand(trimmed,props.mcpManager.listPromptServers?.() ?? [],createMcpPromptReader(props.mcpManager,permissionPolicy,hooks,abortController.signal))
         : await attachReferences(trimmed, readReference,
         path => resolveExtraReference(path, () => loadSubagents(props.workspace), (props.mcpManager.listResourceServers?.() ?? []), readReference));

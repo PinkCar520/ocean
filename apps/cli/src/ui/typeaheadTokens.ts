@@ -10,7 +10,7 @@ const PATH_CHAR_HEAD_RE = /^[\p{L}\p{N}\p{M}_\-./\\()[\]~:#]+/u;
 export type ReferenceToken = { token: string; startPos: number; isQuoted: boolean; query: string };
 
 export function extractReferenceToken(text: string, cursorPos: number): ReferenceToken | undefined {
-  if (!text || text.startsWith('/')) return;
+  if (!text || text.startsWith('/') || text.startsWith('!')) return;
   const before = text.slice(0, cursorPos);
   const after = text.slice(cursorPos);
   const quoted = /(?:^|\s)@"([^"\r\n]*)$/.exec(before);
@@ -34,7 +34,7 @@ export function extractReferenceToken(text: string, cursorPos: number): Referenc
 
 /** Adapted from findMidInputSlashCommand in the reference commandSuggestions.ts. */
 export function findMidInputSlashCommand(input: string, cursorOffset: number) {
-  if (input.startsWith('/')) return;
+  if (input.startsWith('/') || input.startsWith('!')) return;
   const match = input.slice(0, cursorOffset).match(/\s\/([a-zA-Z0-9_:-]*)$/);
   if (!match || match.index === undefined) return;
   const startPos = match.index + 1;

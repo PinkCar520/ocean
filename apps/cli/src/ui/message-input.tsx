@@ -14,6 +14,7 @@ import { HistorySearchDialog } from './HistorySearchDialog.js';
 
 import { unifiedReferenceSuggestions, type ReferenceExtra } from './referenceExtras.js';
 import { FileSuggestionIndex } from './fileSuggestionIndex.js';
+import { shellTarget,shellCompletionValue,shellNames,shellHistoryMatch } from './shellCompletion.js';
 
 type InputSuggestion = SuggestionItem;
 
@@ -146,9 +147,12 @@ export function MessageInput({
   const [mcpCommands, setMcpCommands] = useState<CommandDescriptor[]>([]);
   const argumentsRef=useRef<{command:string;query?:string;items:{value:string;label:string;description:string}[]}>({command:'',items:[]});
   const [argumentItems,setArgumentItems]=useState(argumentsRef.current);
+  const shellMatchesRef=useRef<{key:string;items:InputSuggestion[]}>({key:'',items:[]});
+  const [shellMatches,setShellMatches]=useState(shellMatchesRef.current);
   // Real filtered suggestions logic
   const getMatches = (val: string, offset: number): InputSuggestion[] => {
     if (historyNav.isActive() || searchRecall.current || dismissedRef.current === val) return [];
+    if(val.startsWith('!'))return shellMatchesRef.current.key===JSON.stringify([val,offset])?shellMatchesRef.current.items:[];
     const argument=commandArgumentTarget(val,offset);
     if(argument){
       if(argumentsRef.current.command!==argument.command || (argument.command==='/add-dir'&&argumentsRef.current.query!==argument.query))return [];
@@ -210,6 +214,10 @@ export function MessageInput({
       if (!isWaiting) return true;
       const matches = getMatches(val, offset);
       const selected = matches[selectedFor(matches)] ?? matches[0];
+      if(val.startsWith('!')){
+        if(val.slice(1).trim()){historyNav.reset();searchRecall.current=false;onSubmit(val);}
+        return;
+      }
       const argument=commandArgumentTarget(val,offset);
       if(argument?.command==='/resume'&&selected?.completionValue){
         historyNav.reset();searchRecall.current=false;onSubmit(selected.completionValue);return;
@@ -241,6 +249,17 @@ export function MessageInput({
       }
     },
     onTab: (val, offset) => {
+      if(val.startsWith('!')){
+        const previous=offset===val.length?shellHistoryMatch(val,loadSearchHistory?.()??loadHistory?.()??[...history].reverse()):undefined;
+        if(previous&&!selectionRef.current.key){setValue(previous);setCursorOffset(previous.length);dismissFor(previous);return;}
+        const target=shellTarget(val,offset),items=getMatches(val,offset);
+        const candidate=items[selectedFor(items)]?.completionValue;
+        if(target&&candidate){
+          const completed=shellCompletionValue(val,target,candidate);
+          if(completed){setValue(completed.value);setCursorOffset(completed.offset);dismissFor(completed.value);}
+        }
+        return;
+      }
       const ms = getMatches(val, offset);
       if (ms.length > 0) {
         const selected = ms[selectedFor(ms)] || ms[0];
@@ -296,7 +315,30 @@ export function MessageInput({
     }
   });
 
-  const referenceActive = !historyNav.active && !searchRecall.current && !!activeReference(value, cursorOffset);
+  const shellMode=value.startsWith('!');
+  const shellKey=JSON.stringify([value,cursorOffset]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    const publish=(items:InputSuggestion[])=>{if(!controller.signal.aborted){const next={key:shellKey,items};shellMatchesRef.current=next;setShellMatches(next);}};
+    publish([]);
+    const target=shellTarget(value,cursorOffset);
+    if(!shellMode||!target||!isActive||!isWaiting||historyNav.active)return ()=>controller.abort();
+    const timer=setTimeout(()=>{void (async()=>{
+      try{
+        let names:string[]=[];
+        if(target.kind==='file'&&listReferenceFiles){
+          const files=await listReferenceFiles(undefined,controller.signal);
+          const prefix=target.prefix.replace(/^\.\//,'');
+          const candidates=new Set<string>();
+          for(const file of files){const path=file.replace(/^\.\//,'');const parts=path.split('/');for(let i=1;i<parts.length;i++)candidates.add(parts.slice(0,i).join('/')+'/');candidates.add(path);}
+          names=[...candidates].filter(path=>path.startsWith(prefix)).sort().slice(0,15).map(path=>target.prefix.startsWith('./')?'./'+path:path);
+        }else if(target.kind!=='file')names=await shellNames(target.kind,target.prefix,controller.signal);
+        publish(names.map(name=>({name,desc:target.kind,completionValue:name})));
+      }catch{publish([]);}
+    })();},100);
+    return ()=>{clearTimeout(timer);controller.abort();};
+  },[shellKey,shellMode,isActive,isWaiting,historyNav.active,listReferenceFiles]);
+  const referenceActive = !shellMode && !historyNav.active && !searchRecall.current && !!activeReference(value, cursorOffset);
   useEffect(() => {
     const controller = new AbortController();
     const publish = (files: string[]) => { if (!controller.signal.aborted) setReferenceFiles(files); };
@@ -349,15 +391,16 @@ export function MessageInput({
     if(timer===undefined)refresh();
     return ()=>{if(timer!==undefined)clearTimeout(timer);controller.abort();};
   },[argumentCommand,directoryQuery,isActive,listCommandArguments]);
-  const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, extraReferences, skillCommands, mcpCommands, commandUsage, argumentItems, historyNav.active, dismissed]);
+  const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, extraReferences, skillCommands, mcpCommands, commandUsage, argumentItems, shellMatches, historyNav.active, dismissed]);
 
   const selectedIndex = selectedFor(activeMatches, selection);
   const startIndex = Math.max(0, Math.min(selection.start, selectedIndex, Math.max(0, activeMatches.length - MAX_VISIBLE)));
   const slashSuggestions = activeMatches.length > 0 && typeof activeMatches[0]?.path !== 'string' && !activeMatches[0]?.completionValue;
   const hint = !historyNav.active && !searchRecall.current && dismissed !== value && cursorOffset === value.length
     ? commandArgumentHint(value,[...skillCommands,...mcpCommands]) : undefined;
-  const ghost = slashSuggestions && cursorOffset === value.length && activeMatches[selectedIndex]?.name.startsWith(value)
-    ? activeMatches[selectedIndex].name.slice(value.length) : hint ?? '';
+  const shellGhost=shellMode&&cursorOffset===value.length&&dismissed!==value?shellHistoryMatch(value,loadSearchHistory?.()??loadHistory?.()??[...history].reverse())?.slice(value.length):undefined;
+  const ghost = shellGhost??(slashSuggestions && cursorOffset === value.length && activeMatches[selectedIndex]?.name.startsWith(value)
+    ? activeMatches[selectedIndex].name.slice(value.length) : hint ?? '');
   const firstSpace = value.indexOf(' ');
   const highlightEnd = value.startsWith('/') ? (firstSpace === -1 ? value.length : firstSpace) : 0;
   const maxLines = Math.max(1, Math.floor(terminalRows / 2) - 3);
