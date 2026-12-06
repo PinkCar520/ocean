@@ -181,7 +181,12 @@ export function InkApp(props: InkAppProps) {
     const files = Array.isArray(data.files) ? data.files.filter((file: unknown): file is string => typeof file === 'string') : [];
     const filtered = await filterReferenceFiles(props.workspace, files, signal, stage => {
       if (!signal?.aborted && permissionPolicy.getPolicyVersion() === version) onProgress?.(stage);
-    },referenceGitCache);
+    },referenceGitCache,async ignorePath=>{
+      try{
+        const result=await allowedReferenceTool('file_read',{path:ignorePath},props.tools,permissionPolicy,hooks,signal);
+        return typeof result.content==='string'&&!result.truncated?result.content:undefined;
+      }catch{signal?.throwIfAborted();return undefined;}
+    });
     if (permissionPolicy.getPolicyVersion() !== version) return [];
     return filtered;
   }, [props.workspace, props.tools, props.toolContext.verifyWorkspaceTrust, permissionPolicy,referenceGitCache]);

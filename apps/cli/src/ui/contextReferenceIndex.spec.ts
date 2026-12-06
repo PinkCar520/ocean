@@ -45,3 +45,24 @@ it('reuses Git metadata within the refresh window but never reuses granted paths
     expect(await filterReferenceFiles(root,['secret.txt'],undefined,undefined,cache)).toEqual(['secret.txt']);
   }finally{await rm(root,{recursive:true,force:true});}
 });
+
+
+it('applies ripgrep ignore rules to tracked and untracked candidates even on cache hits',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ocean-reference-ignore-'));
+  try{
+    const git=(...args:string[])=>execFileSync('git',args,{cwd:root,stdio:'pipe'});
+    git('init','-q');
+    for(const name of ['tracked.log','untracked.log','keep.log','private.txt','public.txt'])await writeFile(join(root,name),'fixture');
+    git('add','tracked.log');
+    const cache=new ReferenceGitIndexCache();
+    const files=['tracked.log','untracked.log','keep.log','public.txt'];
+    let rules='*.log\n!keep.log';
+    const read=async(file:string)=>file===join(root,'.ignore')?rules:undefined;
+    const stages:string[][]=[];
+    expect(await filterReferenceFiles(root,files,undefined,items=>stages.push(items),cache,read)).toEqual(['keep.log','public.txt']);
+    expect(stages).toEqual([[]]);
+    rules='public.txt';
+    expect(await filterReferenceFiles(root,files,undefined,undefined,cache,read)).toEqual(['tracked.log','untracked.log','keep.log']);
+    expect(await filterReferenceFiles(root,['keep.log'],undefined,undefined,cache,read)).toEqual(['keep.log']);
+  }finally{await rm(root,{recursive:true,force:true});}
+});
