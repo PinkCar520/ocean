@@ -13,7 +13,8 @@ export const registrySkillInput = z.object({
   revision: z.string().regex(/^[a-f0-9]{64}$/),
   args: z.string().max(16000).optional(),
 }).strict();
-type ActivationInput = z.infer<typeof registrySkillInput>;
+export type ActivationInput = z.infer<typeof registrySkillInput>;
+export interface RegistryForkBinding { input: ActivationInput; skillId: string; policyVersion: string }
 type SkillDb = Pick<Prisma.TransactionClient, 'skill'>;
 const select = { id: true, slug: true, name: true, description: true, content: true, manifest: true } as const;
 type SkillRow = Prisma.SkillGetPayload<{ select: typeof select }>;
@@ -27,10 +28,13 @@ function candidate(row: SkillRow) {
   if (!row.content?.trim() || row.content.length > 16000 || countTextTokens(row.content) > MAX_GUIDANCE_TOKENS ||
       !row.slug || row.slug.length > 128 || /[\u0000-\u001f\u007f]/.test(row.slug) ||
       parseBooleanFrontmatter(fm['disable-model-invocation'])) return;
-  // Do not silently execute unsupported conditional/fork/hook/model overrides
-  // inline in the server host. These require their own reference assembly.
-  if (fm.context === 'fork' || fm.hooks !== undefined || fm.agent !== undefined || fm.model !== undefined ||
-      fm.effort !== undefined || (fm.paths !== undefined && parseSkillPaths(fm.paths as string | string[]))) return;
+  // Unsupported overrides must never silently become inline instructions.
+  if ((fm.context !== undefined && fm.context !== 'inline' && fm.context !== 'fork') ||
+      fm.hooks !== undefined || fm.model !== undefined || fm.effort !== undefined ||
+      (fm.paths !== undefined && parseSkillPaths(fm.paths as string | string[]))) return;
+  const forkAgent = fm.context === 'fork' ? (fm.agent ?? 'general-purpose') : undefined;
+  if ((fm.context !== 'fork' && fm.agent !== undefined) ||
+      (forkAgent !== undefined && (typeof forkAgent !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(forkAgent)))) return;
   if (fm.arguments !== undefined && typeof fm.arguments !== 'string' &&
       (!Array.isArray(fm.arguments) || fm.arguments.some(name => typeof name !== 'string'))) return;
   const argumentNames = parseArgumentNames(fm.arguments as string | string[] | undefined);
@@ -39,8 +43,8 @@ function candidate(row: SkillRow) {
   const description = (row.description ?? row.name).slice(0, 512);
   const argumentHint = typeof fm['argument-hint'] === 'string' ? fm['argument-hint'].slice(0, 256) : undefined;
   const revision = skillRevisionDigest(['ocean-registry-dynamic-skill-v1',
-    registryRevision(row.id, row.slug, row.content, allowedTools, requiresApproval), description, argumentNames, argumentHint ?? null]);
-  return { id: row.id, slug: row.slug, description, argumentHint, revision, allowedTools, requiresApproval, argumentNames, content: row.content };
+    registryRevision(row.id, row.slug, row.content, allowedTools, requiresApproval), description, argumentNames, argumentHint ?? null, ...(forkAgent ? ['fork-v1', forkAgent] : [])]);
+  return { id: row.id, slug: row.slug, description, argumentHint, revision, allowedTools, requiresApproval, argumentNames, content: row.content, forkAgent: forkAgent as string | undefined };
 }
 export type RegistrySkillCandidate = NonNullable<ReturnType<typeof candidate>>;
 export async function registrySkillCatalog(db: SkillDb, userId: string, authorize: (slug: string) => PermissionDecision) {
@@ -50,7 +54,7 @@ export async function registrySkillCatalog(db: SkillDb, userId: string, authoriz
     try {
       const item = candidate(row);
       if (!item || authorize(item.slug).action === 'deny') continue;
-      const entry = { name: item.slug, description: item.description, revision: item.revision, ...(item.argumentHint && { argumentHint: item.argumentHint }) };
+      const entry = { name: item.slug, description: item.description, revision: item.revision, ...(item.argumentHint && { argumentHint: item.argumentHint }), ...(item.forkAgent && { context: 'fork', agent: item.forkAgent }) };
       if (countTextTokens(JSON.stringify([...catalog, entry])) > MAX_GUIDANCE_TOKENS) break;
       catalog.push(entry);
     } catch { /* Invalid manifest must not become a model-executable Skill. */ }
@@ -70,6 +74,7 @@ export function registrySkillReceipt(item: RegistrySkillCandidate, input: Activa
   if (countTextTokens(instructions) > MAX_GUIDANCE_TOKENS) throw new Error('Activated Skill guidance exceeds the Run budget.');
   return {
     source: 'registry' as const, id: item.id, skill: item.slug, skillRevision: item.revision, instructions,
+    ...(item.forkAgent && { forkAgent: item.forkAgent }),
     ...(input.args !== undefined && { args: input.args }),
     ...(item.allowedTools !== undefined && { allowedTools: item.allowedTools }),
     ...(item.requiresApproval !== undefined && { requiresApproval: item.requiresApproval }),
@@ -84,7 +89,7 @@ export function createRegistrySkillTool(db: SkillDb): Tool {
       if (!context?.userId || !context.runId || !context.toolCallId) return { error: 'Skill activation requires authenticated Run context.' };
       const parsed = registrySkillInput.parse(input);
       const item = await findRegistrySkill(db, context.userId, parsed);
-      return item ? registrySkillReceipt(item, parsed) : { error: 'Skill is unavailable, changed or not model-invocable.' };
+      return item && !item.forkAgent ? registrySkillReceipt(item, parsed) : { error: 'Skill is unavailable, changed or requires the durable fork host.' };
     },
   };
 }
@@ -139,6 +144,7 @@ export function validateRegistryActivation(bindings: readonly ActiveRegistrySkil
   const existing = bindings.find(binding => binding.id === item.id);
   if (existing && existing.revision !== item.revision) throw new Error('Skill revision cannot change within a Run.');
   const next = registrySkillReceipt(item, input);
+  if (item.forkAgent) return next; // Fork guidance belongs only to the child Run.
   const instructions = [...bindings.filter(binding => binding.id !== item.id).map(binding => binding.instructions), next.instructions];
   if ((!existing && bindings.length >= MAX_ACTIVE) || countTextTokens(JSON.stringify(instructions)) > MAX_GUIDANCE_TOKENS)
     throw new Error('Activated Skill guidance exceeds the Run budget.');
@@ -162,7 +168,7 @@ export async function preloadRegistrySubagentSkills(db: SkillDb, userId: string,
   for (const slug of [...new Set(names)]) {
     const rows = await db.skill.findMany({ where: { slug, ...visible(userId) }, select, take: 2 });
     const item = rows.length === 1 ? candidate(rows[0]) : undefined;
-    if (!item) throw new Error('Subagent Skill is unavailable or not model-invocable');
+    if (!item || item.forkAgent) throw new Error('Subagent Skill is unavailable or not model-invocable');
     const decision = authorize(item.slug);
     if (decision.action !== 'allow' || !decision.policyVersion || (version !== undefined && version !== decision.policyVersion))
       throw new Error('Subagent Skill requires explicit Host authorization');
@@ -194,6 +200,14 @@ export async function assertSubagentSkillPreloads(db: SkillDb, userId: string, p
   metadata: unknown, authorize: (slug: string) => PermissionDecision): Promise<void> {
   if (!parentRunId || !metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return;
   const saved = metadata as Record<string, unknown>;
+  if (saved.registryFork !== undefined) {
+    const fork = saved.registryFork as Partial<RegistryForkBinding> | null;
+    const parsed = registrySkillInput.safeParse(fork?.input);
+    const item = parsed.success ? await findRegistrySkill(db, userId, parsed.data) : undefined;
+    const decision = item && authorize(item.slug);
+    if (!item?.forkAgent || item.id !== fork?.skillId || !decision || decision.action === 'deny' ||
+        decision.policyVersion !== fork?.policyVersion) throw new Error('Fork Skill revision, visibility or authorization changed; start a new Run');
+  }
   if (saved.selectedSkillBindings === undefined && saved.subagentSkillPolicyVersion === undefined) return;
   assertSelectedSkillBindings(saved);
   if (!Array.isArray(saved.selectedSkillBindings) || typeof saved.subagentSkillPolicyVersion !== 'string' ||

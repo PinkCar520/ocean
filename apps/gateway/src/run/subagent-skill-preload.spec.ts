@@ -1,4 +1,4 @@
-import { preloadRegistrySubagentSkills, assertSubagentSkillPreloads } from './registry-skill-activation';
+import { preloadRegistrySubagentSkills, assertSubagentSkillPreloads, registrySkillCatalog, findRegistrySkill, registrySkillReceipt } from './registry-skill-activation';
 import { assertSelectedSkillBindings } from './selected-run-skills';
 
 describe('Gateway configured subagent Skill preload', () => {
@@ -28,4 +28,20 @@ describe('Gateway configured subagent Skill preload', () => {
     db.skill.findMany.mockResolvedValueOnce([{ ...row, manifest: { 'disable-model-invocation': true } }]);
     await expect(preloadRegistrySubagentSkills(db as never, 'owner', ['review'], undefined, allow)).rejects.toThrow('not model-invocable');
   });
+});
+
+it('binds fork context and agent to a revision and rejects inline or preload fallback', async () => {
+  const row = { id: 'fork-id', slug: 'fork-review', name: 'Fork review', description: 'Fork review', content: 'Private $target', manifest: { context: 'fork', agent: 'reviewer', arguments: ['target'], 'allowed-tools': [] } };
+  const db = { skill: { findMany: jest.fn().mockResolvedValue([row]), findFirst: jest.fn().mockResolvedValue(row) } };
+  const allow = () => ({ action: 'allow' as const, source: 'rule' as const, reason: 'explicit', policyVersion: 'v1' });
+  const [entry] = await registrySkillCatalog(db as never, 'owner', allow);
+  const input = { skill_name: entry.name, revision: entry.revision, args: 'file' };
+  const item = await findRegistrySkill(db as never, 'owner', input);
+  expect(item?.forkAgent).toBe('reviewer');
+  expect(registrySkillReceipt(item!, input)).toMatchObject({ instructions: 'Private file', allowedTools: [], forkAgent: 'reviewer' });
+  await expect(preloadRegistrySubagentSkills(db as never, 'owner', [entry.name], undefined, allow)).rejects.toThrow('not model-invocable');
+  const binding = { registryFork: { input, skillId: row.id, policyVersion: 'v1' } };
+  await expect(assertSubagentSkillPreloads(db as never, 'owner', 'parent', binding, allow)).resolves.toBeUndefined();
+  db.skill.findFirst.mockResolvedValue({ ...row, manifest: { ...row.manifest, agent: 'other' } });
+  await expect(assertSubagentSkillPreloads(db as never, 'owner', 'parent', binding, allow)).rejects.toThrow('changed');
 });

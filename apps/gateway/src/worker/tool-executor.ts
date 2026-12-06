@@ -238,7 +238,10 @@ export class ToolExecutor {
           const item = proposed ? await findRegistrySkill(this.prisma, userId, parsed) : undefined;
           if (!item) permissionDenial = 'Skill is unavailable, changed or not model-invocable.';
           else {
-            try { dynamicReceipt = validateRegistryActivation(dynamicSkills, item, parsed); }
+            try {
+              if (item.forkAgent && (!Array.isArray(calls) || calls.length !== 1)) throw new Error('Fork Skill requires a separate model turn');
+              dynamicReceipt = validateRegistryActivation(dynamicSkills, item, parsed);
+            }
             catch (error) { permissionDenial = (error as Error).message; }
           }
         }
@@ -410,6 +413,22 @@ export class ToolExecutor {
           select: { id: true },
         });
         if (!modelStep) throw new TerminalToolError(permissionDenial);
+      }
+
+      if (dynamicReceipt?.forkAgent && !permissionDenial) {
+        if (!this.subagents || !this.core) throw new TerminalToolError('Durable Fork Skill execution is unavailable.');
+        const subagents = this.subagents; const core = this.core; const receipt = dynamicReceipt;
+        const input = registrySkillInput.parse(executionInput);
+        const evidence: SubagentCreationEvidence[] = [];
+        await this.fencedTransaction(async tx => {
+          // Both durable claim and child/outbox creation commit together.
+          await core.prepareToolExecution(tx, runId, { id: toolCall.id, name: toolCall.name, input });
+          await subagents.createInTransaction(tx, runId, userId, {
+            toolCallId: toolCall.id, agent: receipt.forkAgent!, prompt: 'Fork Skill: ' + input.skill_name,
+          }, true, evidence, { input, skillId: receipt.id, policyVersion: decision.policyVersion });
+        });
+        for (const item of evidence) recordSubagentLifecycle('worker', runId, item.childRunId, item.stepId, 'queued');
+        return { jobId: job.id, runId, status: 'succeeded' };
       }
 
       if (toolCall.name === DELEGATE_TASK_TOOL && !permissionDenial) {

@@ -350,7 +350,11 @@
         "migration/capabilities/subagents-checkpoints-tokenizer.md",
         "apps/cli/src/llm/core-local-runtime.ts",
         "apps/cli/src/tools/skill-tool.ts",
-        "apps/cli/src/skills/core-session-skills.ts"
+        "apps/cli/src/skills/core-session-skills.ts",
+        "apps/gateway/src/run/registry-skill-activation.ts",
+        "apps/gateway/src/run/selected-run-skills.ts",
+        "apps/gateway/src/worker/tool-executor.ts",
+        "apps/gateway/src/worker/run-runner.ts"
       ],
       "contractTests": [
         "apps/cli/src/subagents/delegate.spec.ts",
@@ -358,14 +362,16 @@
         "apps/gateway/src/run/subagent-runs.service.spec.ts",
         "apps/gateway/test/worker.postgres.e2e-spec.ts",
         "apps/cli/src/skills/core-session-skills.spec.ts",
-        "apps/cli/src/llm/core-cli-skill-scope.integration.spec.ts"
+        "apps/cli/src/llm/core-cli-skill-scope.integration.spec.ts",
+        "apps/gateway/src/run/subagent-skill-preload.spec.ts"
       ],
       "testResult": "2026-11-17: all 22 migrations applied to isolated pgvector PG16; Gateway 49 suites / 303 tests, E2E 2 suites / 24 tests, CLI 28 files / 176 tests passed, zero skipped; CLI/Gateway tsc, Prisma validate, diff check passed. Separate real Worker SIGKILL/resume now runs a persisted child Run, reuses the original child model step, completes the parent subagent step and requeues/completes the parent. Duplicate child creation returns the same Run; changed input and premature parent resume reject.",
       "gaps": [
         "CLI delegate_task remains locally persisted; automatic CLI-to-Gateway delegation routing is not wired.",
         "Gateway agent names label work but do not yet select per-agent tool/policy templates.",
         "Failure/cancellation reconciliation branches are implemented but have not received separate real-process fault injection.",
-        "2026-12-06: CLI fork Skill execution and named MCP child composition bc1ad64 / 1ff31fc passed Quality Gate 47644589865 and CLI Reliability 47644589828 at 63b0b6a; fork compiled CLI integration explicitly passed. Inline lifecycle f68f873 implementation awaits new exact-head CI and complete child transport/approval acceptance. Gateway fork dispatch and fork plugin shell directives remain open."
+        "2026-12-06: CLI fork Skill execution and named MCP child composition bc1ad64 / 1ff31fc passed Quality Gate 47644589865 and CLI Reliability 47644589828 at 63b0b6a; fork compiled CLI integration explicitly passed. Inline lifecycle f68f873 implementation awaits new exact-head CI and complete child transport/approval acceptance. Gateway fork dispatch and fork plugin shell directives remain open.",
+        "2026-12-06: Gateway registry model-invoked fork implemented using transactional Core claim and durable child Run; source revision/visibility/policy checked on child dispatch. Exact-head CI and independent acceptance pending. Explicit preselected fork, mixed batches and fork shell/model overrides not delivered; Gateway agent-specific MCP remains open."
       ]
     },
     {

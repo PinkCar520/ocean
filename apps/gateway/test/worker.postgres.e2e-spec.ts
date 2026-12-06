@@ -173,7 +173,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const spaces = new SpaceService(db);
   const service = runService = new RunService(db, outbox, spaces, artifacts, metrics);
   schedules = new RunScheduleService(db, spaces, service);
-  const subagents = new SubagentRunsService(db, outbox);
+  const subagents = new SubagentRunsService(db, outbox, new PermissionService(policyHome));
   providerContract = await startProviderContract();
   const provider = new AiSdkModelGateway(new ConfigService({
    DEFAULT_AI_PROVIDER: 'local',
@@ -187,6 +187,20 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   runRunner = new RunRunner(db, {
    generate: req => {
     if (req.modelId === providerModelId) return provider.generate(req);
+    if (req.messages.some(message => message.role === 'user' && message.text === 'FORK_PRIVATE_GUIDANCE two files')) {
+     if (req.tools?.length) throw new Error('Fork child must respect the empty tool scope');
+     return Promise.resolve({ text: 'FORK_CHILD_RESULT', toolCalls: [] });
+    }
+    const forkPrompt = req.messages.find(message => message.role === 'user' && message.text?.startsWith('Gateway fork fixture: '));
+    if (forkPrompt?.role === 'user' && forkPrompt.text) {
+     if (JSON.stringify(req.messages).includes('FORK_PRIVATE_GUIDANCE')) throw new Error('Fork guidance leaked into parent context');
+     const result = req.messages.find(message => message.role === 'tool' && message.toolName === 'activate_skill');
+     if (result) return Promise.resolve({ text: JSON.stringify(result).includes('FORK_CHILD_RESULT') ? 'FORK_PARENT_RESULT' : 'FORK_FAILED', toolCalls: [] });
+     const catalog = req.messages.find(message => message.role === 'user' && message.text?.startsWith('Available registry Skills (metadata only; use activate_skill with exact name and revision):'));
+     if (!catalog || catalog.role !== 'user' || !catalog.text) throw new Error('Missing Fork Skill catalog');
+     const entry = JSON.parse(catalog.text.slice(catalog.text.indexOf('\n') + 1)).find((item: { name: string }) => item.name === forkPrompt.text!.slice('Gateway fork fixture: '.length));
+     return Promise.resolve({ text: '', toolCalls: [{ id: 'fork-fixture', name: 'activate_skill', input: { skill_name: entry.name, revision: entry.revision, args: 'two files' } }] });
+    }
     if (req.messages.some(message => message.role === 'user' && message.text === 'Gateway delegation fixture')) {
      const result = req.messages.find(message => message.role === 'tool' && message.toolName === 'delegate_task');
      if (result) return Promise.resolve({ text: 'Delegation result received', toolCalls: [] });
@@ -480,6 +494,29 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(steps.some(step => step.kind === 'subagent' && step.status === 'succeeded')).toBe(true);
   expect(steps.at(-1)?.output).toMatchObject({ text: 'Delegation result received' });
  }, 15000);
+
+ it('executes a registry Fork Skill in a durable isolated child and settles the parent Core claim', async () => {
+  const slug = 'fork-skill-' + randomUUID();
+  const skill = await db.skill.create({ data: { slug, name: slug, description: 'Fork fixture', userId, isPublic: false,
+   content: 'FORK_PRIVATE_GUIDANCE $target', manifest: { context: 'fork', arguments: ['target'], 'allowed-tools': [] }, tags: [], triggerKws: [] } });
+  registry.register(createRegistrySkillTool(db));
+  const restorePolicy = restrictFixtureSkillsToManagedPolicy([slug]);
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Gateway fork fixture: ' + slug, metadata: { nonInteractive: true, toolNames: ['activate_skill', 'echo'] } }).expect(201);
+   const runId = response.body.run.id;
+   worker.start(); await waitFor(runId, 'succeeded');
+   const child = await db.agentRun.findFirstOrThrow({ where: { parentRunId: runId, parentToolCallId: 'fork-fixture' } });
+   expect(child).toMatchObject({ input: 'FORK_PRIVATE_GUIDANCE two files', status: 'succeeded' });
+   expect(child.metadata).toMatchObject({ registryFork: { skillId: skill.id }, subagentPolicy: { skillToolScopes: [[]] } });
+   const steps = await db.runStep.findMany({ where: { runId }, orderBy: { seq: 'asc' } });
+   expect(steps.at(-1)?.output).toMatchObject({ text: 'FORK_PARENT_RESULT' });
+   expect(JSON.stringify(steps)).not.toContain('FORK_PRIVATE_GUIDANCE');
+   const journal = await new PrismaRuntimeEventStore(db).read(runId);
+   expect(journal).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'tool.settled', outcome: 'succeeded', result: expect.objectContaining({ result: 'FORK_CHILD_RESULT' }) })]));
+   expect(replayRuntime(runId, journal).activeSkills).not.toContain(skill.id);
+  } finally { worker.stop(); restorePolicy(); await db.skill.deleteMany({ where: { id: skill.id } }); }
+ }, 20000);
 
  it('persists creation and runs a real model/tool continuation through the worker queue', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })

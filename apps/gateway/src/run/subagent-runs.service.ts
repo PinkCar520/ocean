@@ -1,7 +1,7 @@
 import { childPolicy, configuredSubagentSkills } from './subagent-policy';
-import { preloadRegistrySubagentSkills } from './registry-skill-activation';
+import { preloadRegistrySubagentSkills, findRegistrySkill, registrySkillReceipt, type RegistryForkBinding } from './registry-skill-activation';
 import { PermissionService } from '../skill/permission.service';
-import { replayRuntime, recordSubagentLifecycle } from '@ocean/core';
+import { AgentExecutionEngine, canonicalPermissionInput, replayRuntime, recordSubagentLifecycle } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import { assertSelectedSkillBindings } from './selected-run-skills';
 import { runEventSchema } from '@ocean/contracts';
@@ -42,6 +42,7 @@ export class SubagentRunsService {
     input: SubagentRequest,
     modelDelegation = false,
     evidence?: SubagentCreationEvidence[],
+    fork?: RegistryForkBinding,
   ) {
     if (
       !input ||
@@ -59,6 +60,15 @@ export class SubagentRunsService {
     const parent = await tx.agentRun.findUnique({ where: { id: parentId } });
     if (!parent || parent.userId !== userId)
       throw new NotFoundException('Parent Run not found');
+    let forkReceipt: ReturnType<typeof registrySkillReceipt> | undefined;
+    if (fork) {
+      if (!modelDelegation || parent.parentRunId) throw new BadRequestException('Fork Skill requires a top-level model invocation');
+      const item = await findRegistrySkill(tx, userId, fork.input);
+      const decision = this.permissions.evaluateToolDecision('activate_skill', undefined, fork.input);
+      if (!item?.forkAgent || item.id !== fork.skillId || item.forkAgent !== input.agent || decision.action === 'deny' || decision.policyVersion !== fork.policyVersion)
+        throw new BadRequestException('Fork Skill revision or authorization changed');
+      forkReceipt = registrySkillReceipt(item, fork.input);
+    }
     const existing = await tx.agentRun.findUnique({
       where: {
         parentRunId_parentToolCallId: {
@@ -69,8 +79,9 @@ export class SubagentRunsService {
     });
     if (existing) {
       if (
-        existing.input !== input.prompt ||
-        (existing.metadata as any)?.agent !== input.agent
+        existing.input !== (forkReceipt?.instructions ?? input.prompt) ||
+        (existing.metadata as any)?.agent !== input.agent ||
+        canonicalPermissionInput((existing.metadata as any)?.registryFork ?? null) !== canonicalPermissionInput(fork ?? null)
       )
         throw new BadRequestException(
           'Subagent call identity reused with different input',
@@ -99,6 +110,8 @@ export class SubagentRunsService {
     const history = await new PrismaRuntimeEventStore(tx).read(parentId);
     const parentRuntime = history.length ? replayRuntime(parentId, history) : undefined;
     const policy = childPolicy(input.agent, parent.parentRunId, parent.metadata, parentRuntime);
+    if (forkReceipt?.allowedTools !== undefined) policy.skillToolScopes = [...(policy.skillToolScopes ?? []), [...forkReceipt.allowedTools]];
+    if (forkReceipt?.requiresApproval !== undefined) policy.skillApprovalTools = [...new Set([...(policy.skillApprovalTools ?? []), ...forkReceipt.requiresApproval])];
     const inheritedTools = Array.isArray(parentSettings?.toolNames)
       ? parentSettings.toolNames.filter((name): name is string => typeof name === 'string') : undefined;
     const preload = await preloadRegistrySubagentSkills(tx, userId, configuredSubagentSkills(input.agent),
@@ -108,13 +121,14 @@ export class SubagentRunsService {
         userId,
         spaceId: parent.spaceId,
         spaceType: parent.spaceType,
-        input: input.prompt,
+        input: forkReceipt?.instructions ?? input.prompt,
         priority: parent.priority,
         parentRunId: parentId,
         parentToolCallId: input.toolCallId,
         metadata: {
           agent: input.agent,
           subagentPolicy: policy as any,
+          ...(fork && { registryFork: fork as unknown as Prisma.InputJsonObject }),
           ...(parentSettings?.nonInteractive === true && { nonInteractive: true }),
           ...(inheritedTools !== undefined && { toolNames: inheritedTools }),
           ...preload,
@@ -133,7 +147,7 @@ export class SubagentRunsService {
         status: 'started',
         idempotencyKey: `subagent:${input.toolCallId}`,
         input: input as any,
-        checkpoint: { childRunId: child.id, ...(modelDelegation && { modelDelegation: true }) },
+        checkpoint: { childRunId: child.id, ...(modelDelegation && { modelDelegation: true }), ...(fork && { forkSkill: true }) },
       },
     });
     await this.stepEvent(tx, parentStep, 'run.step_started');
@@ -301,15 +315,21 @@ export class SubagentRunsService {
           where: { runId: child.id, kind: 'model_call', status: 'succeeded' },
           orderBy: { seq: 'desc' },
         });
+        const fork = checkpoint?.forkSkill === true;
+        const childText = (result?.output as Prisma.JsonObject | null | undefined)?.text;
+        const output = fork ? { status: child.status, childRunId: child.id,
+          ...(child.status === 'succeeded' && typeof childText === 'string' ? { result: childText.slice(0, 32000) } : { error: 'Fork Skill child did not complete successfully' }) }
+          : { childRunId: child.id, status: child.status, result: result?.output ?? null };
+        if (fork && !terminal.includes(parent.status)) {
+          if (!child.parentToolCallId) throw new Error('Missing Fork Skill invocation identity');
+          await AgentExecutionEngine.durable(new PrismaRuntimeEventStore(tx)).settleDurableTool(parentId, child.parentToolCallId,
+            child.status === 'succeeded' && typeof childText === 'string' ? 'succeeded' : 'failed', output, false);
+        }
         const updated = await tx.runStep.update({
           where: { id: step.id },
           data: {
             status: child.status === 'succeeded' ? 'succeeded' : 'failed',
-            output: {
-              childRunId: child.id,
-              status: child.status,
-              result: result?.output ?? null,
-            },
+            output,
             completedAt: new Date(),
           },
         });
