@@ -777,8 +777,8 @@ export class RunService {
       if (!await this.lockWaitingApprovalRun(tx, runId, userId)) return false;
       return this.expireLockedRunApproval(tx, runId, approvalId, userId, new Date());
     });
-    if (expired) recordApprovalLifecycle('gateway', { runId }, 'expired', approvalId);
-    return expired;
+    if (expired) recordApprovalLifecycle('gateway', { runId }, 'expired', approvalId, expired.startedAt, expired.decidedAt);
+    return !!expired;
   }
 
   private async lockWaitingApprovalRun(tx: Prisma.TransactionClient, runId: string, userId: string): Promise<boolean> {
@@ -793,7 +793,7 @@ export class RunService {
 
   private async expireLockedRunApproval(
     tx: Prisma.TransactionClient, runId: string, approvalId: string, userId: string, now: Date,
-  ): Promise<boolean> {
+  ): Promise<false | { startedAt?: Date; decidedAt: Date }> {
     const expiry = await tx.runApproval.updateMany({
       where: { id: approvalId, runId, userId, source: 'run', status: 'pending', expiresAt: { lte: now } },
       data: { status: 'expired', decidedAt: now },
@@ -825,7 +825,7 @@ export class RunService {
       }
     }
     await this.cancelInTransaction(tx, runId, userId);
-    return true;
+    return { startedAt: step?.runId === runId && step.kind === 'approval' ? step.startedAt : undefined, decidedAt: now };
   }
 
   /**
@@ -1013,7 +1013,7 @@ export class RunService {
       throw new BadRequestException('Invalid external approval binding');
     }
     const argsHash = createHash('sha256').update(canonicalPermissionInput(input.args)).digest('hex');
-    return this.prisma.runApproval.create({
+    const created = await this.prisma.runApproval.create({
       data: {
         userId,
         toolName: input.toolName,
@@ -1026,6 +1026,8 @@ export class RunService {
         expiresAt: new Date(Date.now() + EXTERNAL_APPROVAL_TTL_MS),
       },
     });
+    recordApprovalLifecycle('gateway', undefined, 'requested', created.id);
+    return created;
   }
 
   /** Exact-argument session grant lookup used by the CLI before creating an approval. */
@@ -1103,21 +1105,25 @@ export class RunService {
     }
     if (approval.status !== 'pending') return approval;
     if (approval.expiresAt && approval.expiresAt.getTime() < Date.now()) {
-      await this.prisma.runApproval.updateMany({
+      const now = new Date();
+      const expired = await this.prisma.runApproval.updateMany({
         where: { id: approvalId, userId, runId: null, status: 'pending' },
-        data: { status: 'expired', decidedAt: new Date() },
+        data: { status: 'expired', decidedAt: now },
       });
+      if (expired.count) recordApprovalLifecycle('gateway', undefined, 'expired', approvalId, approval.createdAt, now);
       return this.getExternalApproval(approvalId, userId);
     }
-    await this.prisma.runApproval.updateMany({
+    const now = new Date();
+    const changed = await this.prisma.runApproval.updateMany({
       where: { id: approvalId, userId, runId: null, status: 'pending' },
       data: {
         status: decision === 'approved' ? 'approved' : 'rejected',
         scope,
         decidedBy: userId,
-        decidedAt: new Date(),
+        decidedAt: now,
       },
     });
+    if (changed.count) recordApprovalLifecycle('gateway', undefined, decision === 'approved' ? 'approved' : 'rejected', approvalId, approval.createdAt, now);
     return this.getExternalApproval(approvalId, userId);
   }
 }

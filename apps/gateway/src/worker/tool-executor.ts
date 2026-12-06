@@ -212,7 +212,7 @@ export class ToolExecutor {
       const decision = server === undefined
         ? this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input)
         : this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input, server);
-      recordPermissionDecision('worker', { runId, jobId: job.id }, decision.action);
+      recordPermissionDecision('worker', { runId, jobId: job.id, invocationId: toolCall.id }, decision.action);
       const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown; selectedSkillApprovalTools?: unknown; selectedSkillBindings?: unknown; selectedSkillGuidance?: unknown } | null;
       const nonInteractive = metadata?.nonInteractive === true;
       const authorizeSkill = (slug: string) => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug });
@@ -338,7 +338,7 @@ export class ToolExecutor {
           if (!hookGranted && !permissionDenial) {
             if (sdkApproval && !verdict.blocked && !verdict.permission) {
               const gate = await this.ensureApproval(runId, userId, toolCall, approvalDecision, argsHash, sessionId);
-              recordApprovalGate({ runId, jobId: job.id }, gate);
+              recordApprovalGate({ runId, jobId: job.id, invocationId: toolCall.id }, gate);
               if (gate.approvalId && (gate.executable || gate.rejected)) {
                 const step = await this.prisma.runStep.findUnique({
                   where: { id: gate.approvalId }, select: { runId: true, kind: true, checkpoint: true },
@@ -361,7 +361,7 @@ export class ToolExecutor {
           }
         } else if (!sessionGranted) {
           const gate = await this.ensureApproval(runId, userId, toolCall, approvalDecision, argsHash, sessionId);
-              recordApprovalGate({ runId, jobId: job.id }, gate);
+              recordApprovalGate({ runId, jobId: job.id, invocationId: toolCall.id }, gate);
           if (!gate.executable) return { jobId: job.id, runId, status: 'succeeded' };
         }
       }
@@ -498,8 +498,8 @@ export class ToolExecutor {
         }
         invocationStarted = true;
         try {
-          output = await traceWorkerTool({ runId, stepId: step.id }, async () => {
-            recordToolAuthorization('worker', { runId, stepId: step.id }, commandAllowed ? 'command' : sessionGranted ? 'session' : hookGranted ? 'hook' : requiresApproval ? 'approval' : 'policy');
+          output = await traceWorkerTool({ runId, stepId: step.id, invocationId: toolCall.id }, async () => {
+            recordToolAuthorization('worker', { runId, stepId: step.id, invocationId: toolCall.id }, commandAllowed ? 'command' : sessionGranted ? 'session' : hookGranted ? 'hook' : requiresApproval ? 'approval' : 'policy');
             return normalizeToolOutput(await tool.execute(executionInput, { runId, userId, spaceId: runCheck.spaceId, toolCallId: toolCall.id })) as Prisma.InputJsonValue;
           });
           if (dynamicReceipt) {
@@ -759,7 +759,7 @@ export class ToolExecutor {
       });
       return { executable: false };
     });
-    if (createdId) recordApprovalLifecycle('worker', { runId }, 'requested', createdId);
+    if (createdId) recordApprovalLifecycle('worker', { runId, invocationId: toolCall.id }, 'requested', createdId);
     return result;
   }
 
@@ -788,8 +788,8 @@ export class ToolExecutor {
       return { executable: false };
     });
     if (createdId) {
-      recordApprovalLifecycle('worker', { runId }, 'superseded', existing.id);
-      recordApprovalLifecycle('worker', { runId }, 'requested', createdId);
+      recordApprovalLifecycle('worker', { runId, invocationId: toolCall.id }, 'superseded', existing.id);
+      recordApprovalLifecycle('worker', { runId, invocationId: toolCall.id }, 'requested', createdId);
     }
     return result;
   }

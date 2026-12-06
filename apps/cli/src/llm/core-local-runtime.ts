@@ -363,7 +363,7 @@ async function executeCoreLocal(
           if (conditionalBlocked(invocation.toolName, invocation.input)) return { error: 'Conditional Skill is not available for the files used in this session.' };
           const blocked = await options.beforeToolUse?.(invocation.toolName, invocation.input, invocation.id);
           if (blocked) return { error: blocked };
-          const output = await traceCliTool({ runId: options.runId, sessionId: options.sessionId }, () => rawHost.execute(invocation));
+          const output = await traceCliTool({ runId: options.runId, sessionId: options.sessionId, invocationId: invocation.id }, () => rawHost.execute(invocation));
           return options.afterToolUse
             ? await options.afterToolUse(invocation.toolName, invocation.input, invocation.id, output)
             : output;

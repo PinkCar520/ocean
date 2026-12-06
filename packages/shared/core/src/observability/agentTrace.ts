@@ -7,7 +7,7 @@ const scope = 'ocean.agent';
 const version = '1.0.0';
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
-type Identity = { runId: string; stepId?: string; jobId?: string; sessionId?: string };
+type Identity = { runId: string; stepId?: string; jobId?: string; sessionId?: string; invocationId?: string };
 type Usage = { inputTokens?: number; outputTokens?: number };
 
 function identityAttrs(ids: Identity): Attributes {
@@ -16,6 +16,7 @@ function identityAttrs(ids: Identity): Attributes {
   if (ids.stepId && uuid.test(ids.stepId)) attrs['ocean.step.id'] = ids.stepId;
   if (ids.jobId && uuid.test(ids.jobId)) attrs['ocean.job.id'] = ids.jobId;
   if (ids.sessionId && uuid.test(ids.sessionId)) attrs['ocean.session.id'] = ids.sessionId;
+  if (ids.invocationId && uuid.test(ids.invocationId)) attrs['ocean.tool.invocation.id'] = ids.invocationId;
   return attrs;
 }
 
@@ -217,10 +218,10 @@ export function recordApprovalGate(ids: Identity, gate: { executable: boolean; r
 }
 
 /** Committed lifecycle observations; no fabricated span across asynchronous delivery. */
-export function recordApprovalLifecycle(host: 'gateway' | 'worker', ids: Identity, state: 'requested' | 'approved' | 'rejected' | 'expired' | 'superseded', approvalId: string, startedAt?: Date, decidedAt?: Date): void {
+export function recordApprovalLifecycle(host: 'gateway' | 'worker', ids: Identity | undefined, state: 'requested' | 'approved' | 'rejected' | 'expired' | 'superseded', approvalId: string, startedAt?: Date, decidedAt?: Date): void {
   observe(() => {
     if (!['requested', 'approved', 'rejected', 'expired', 'superseded'].includes(state)) return;
-    const attrs: Attributes = { ...identityAttrs(ids), 'ocean.approval.host': host, 'ocean.approval.state': state };
+    const attrs: Attributes = { ...(ids ? identityAttrs(ids) : {}), 'ocean.approval.host': host, 'ocean.approval.state': state };
     if (uuid.test(approvalId)) attrs['ocean.approval.id'] = approvalId;
     if (startedAt instanceof Date && decidedAt instanceof Date) {
       const elapsed = decidedAt.getTime() - startedAt.getTime();
