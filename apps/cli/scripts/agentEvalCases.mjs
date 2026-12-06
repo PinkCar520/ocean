@@ -1,5 +1,7 @@
 // Fixed original tasks; expected outputs remain in the evaluator process.
-import { randomInt } from 'node:crypto';
+import { randomInt, createHash } from 'node:crypto';
+import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 export const cases = [
   {
@@ -92,4 +94,91 @@ export function describeEvalFailure(stage, error) {
     if (['SIGTERM', 'SIGKILL', 'SIGINT', 'SIGABRT'].includes(error?.signal)) result.signal = error.signal;
   }
   return result;
+}
+
+const digestText = text => createHash('sha256').update(text).digest('hex');
+const checkpointIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const shaPattern = /^[a-f0-9]{64}$/;
+
+async function requirePrivateEntry(path, directory) {
+  const info = await lstat(path);
+  assert.ok(!info.isSymbolicLink() && (directory ? info.isDirectory() : info.isFile() && info.nlink === 1));
+  if (process.platform !== 'win32') {
+    assert.equal(info.mode & 0o077, 0);
+    if (process.getuid) assert.equal(info.uid, process.getuid());
+  }
+  return info;
+}
+
+async function requireEntries(path, expected) {
+  assert.deepEqual((await readdir(path)).sort(), [...expected].sort());
+}
+
+/** Validate the exact Host-owned checkpoint format; never ignore .ocean wholesale.
+ * A valid directed trail must consume every record from original to final bytes.
+ * No raw paths, file contents or checkpoint records enter the Eval report.
+ */
+export async function verifyEvalWorkspace(project, { sessionId, userId, source }) {
+  assert.ok(typeof sessionId === 'string' && checkpointIdPattern.test(sessionId));
+  assert.equal(userId, 'agent-eval');
+  const root = await realpath(project);
+  const candidate = join(root, 'solution.cjs');
+  await requireEntries(root, ['solution.cjs', '.ocean']);
+  const ocean = join(root, '.ocean');
+  const checkpoints = join(ocean, 'checkpoints');
+  const scope = digestText(JSON.stringify([userId, sessionId]));
+  const journal = join(checkpoints, scope);
+  for (const dir of [ocean, checkpoints, journal]) await requirePrivateEntry(dir, true);
+  await requireEntries(ocean, ['checkpoints']);
+  await requireEntries(checkpoints, [scope]);
+  const names = await readdir(journal);
+  assert.ok(names.length >= 1 && names.length <= 64);
+  const graph = new Map();
+  for (const name of names) {
+    const id = name.slice(0, -5);
+    assert.ok(name.endsWith('.json') && checkpointIdPattern.test(id));
+    const file = join(journal, name);
+    const info = await requirePrivateEntry(file, false);
+    assert.ok(info.size <= 256 * 1024);
+    const record = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(record.version, 1);
+    assert.equal(record.id, id);
+    assert.equal(record.userId, userId);
+    assert.equal(record.sessionId, sessionId);
+    assert.equal(record.status, 'applied');
+    assert.ok(Array.isArray(record.files) && record.files.length === 1);
+    const entry = record.files[0];
+    assert.equal(entry.path, candidate);
+    assert.ok(typeof entry.before === 'string' && Buffer.byteLength(entry.before) <= 65536);
+    assert.equal(entry.beforeHash, digestText(entry.before));
+    assert.ok(typeof entry.after === 'string' && shaPattern.test(entry.after));
+    const next = graph.get(entry.beforeHash) ?? [];
+    next.push(entry.after);
+    graph.set(entry.beforeHash, next);
+  }
+  // Hierholzer trail verification also handles repeated content hashes and no-op edits.
+  // Check adjacency explicitly: disconnected or branching non-trails must fail.
+  const start = digestText(source);
+  const fileInfo = await lstat(candidate);
+  assert.ok(fileInfo.isFile() && !fileInfo.isSymbolicLink() && fileInfo.nlink === 1 && fileInfo.size <= 65536);
+  const final = digestText(await readFile(candidate, 'utf8'));
+  const edges = new Map([...graph].map(([key, values]) => [key, [...values]]));
+  const stack = [start], trail = [];
+  while (stack.length) {
+    const next = edges.get(stack.at(-1));
+    if (next?.length) stack.push(next.pop());
+    else trail.push(stack.pop());
+  }
+  trail.reverse();
+  assert.equal(trail.length, names.length + 1);
+  assert.equal(trail[0], start);
+  assert.equal(trail.at(-1), final);
+  for (let i = 1; i < trail.length; i++) {
+    const next = graph.get(trail[i - 1]);
+    const index = next?.indexOf(trail[i]) ?? -1;
+    assert.ok(index >= 0);
+    next.splice(index, 1);
+  }
+  assert.ok([...graph.values()].every(next => next.length === 0));
+  return { checkpointCount: names.length };
 }
