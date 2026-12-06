@@ -37,11 +37,12 @@ interface MessageInputProps {
   skillCommands?: readonly CommandDescriptor[];
   listMcpCommands?: (signal?: AbortSignal)=>Promise<CommandDescriptor[]>;
   commandUsage?: ReadonlyMap<string,number>;
+  listCommandArguments?: (target:CommandArgumentTarget['command'],signal?:AbortSignal)=>Promise<{value:string;label:string;description:string}[]>;
 }
 
 import { commandSuggestions, commandArgumentHint, type CommandDescriptor } from './slashCommands.js';
 import { activeReference, completeReferenceAt, formatReference } from './contextReferences.js';
-import { findMidInputSlashCommand, replaceCompletionToken } from './typeaheadTokens.js';
+import { findMidInputSlashCommand, replaceCompletionToken, extendReferencePrefix, commandArgumentTarget, type CommandArgumentTarget } from './typeaheadTokens.js';
 
 
 export function MessageInput({
@@ -59,6 +60,7 @@ export function MessageInput({
   skillCommands = [],
   listMcpCommands,
   commandUsage,
+  listCommandArguments,
 }: MessageInputProps) {
   // Selection is updated synchronously before any subsequent key handler.
   // React state mirrors this model for rendering; callbacks never read a stale index.
@@ -142,13 +144,24 @@ export function MessageInput({
   const setExtraReferences = (items: ReferenceExtra[]) => { extraReferencesRef.current = items; renderExtraReferences(items); };
   const mcpCommandsRef = useRef<CommandDescriptor[]>([]);
   const [mcpCommands, setMcpCommands] = useState<CommandDescriptor[]>([]);
+  const argumentsRef=useRef<{command:string;items:{value:string;label:string;description:string}[]}>({command:'',items:[]});
+  const [argumentItems,setArgumentItems]=useState(argumentsRef.current);
   // Real filtered suggestions logic
   const getMatches = (val: string, offset: number): InputSuggestion[] => {
     if (historyNav.isActive() || searchRecall.current || dismissedRef.current === val) return [];
+    const argument=commandArgumentTarget(val,offset);
+    if(argument){
+      if(argumentsRef.current.command!==argument.command)return [];
+      const q=argument.query.toLowerCase();
+      return argumentsRef.current.items.filter(item=>argument.command==='/resume'
+        ? item.label.toLowerCase().includes(q)||item.value.toLowerCase().startsWith(q)
+        : item.value.toLowerCase().startsWith(q))
+        .slice(0,15).map(item=>({name:item.label,desc:item.description,completionValue:argument.command+' '+item.value}));
+    }
     const reference = activeReference(val, offset);
     if (reference) {
       return unifiedReferenceSuggestions(fileSuggestionIndex.current.searchWithScores(reference.query,15),extraReferencesRef.current,reference.query)
-        .map(item=>({name:formatReference(item.path),desc:item.description,path:item.path}));
+        .map(item=>({name:formatReference(item.path),desc:item.description,path:item.path,referenceKind:item.kind}));
     }
     const midCommand = findMidInputSlashCommand(val, offset);
     if (!midCommand && (!val.startsWith('/') || val.includes(' ') || offset !== val.length)) return [];
@@ -197,6 +210,13 @@ export function MessageInput({
       if (!isWaiting) return true;
       const matches = getMatches(val, offset);
       const selected = matches[selectedFor(matches)] ?? matches[0];
+      const argument=commandArgumentTarget(val,offset);
+      if(argument?.command==='/resume'&&selected?.completionValue){
+        historyNav.reset();searchRecall.current=false;onSubmit(selected.completionValue);return;
+      }
+      if(argument){
+        historyNav.reset();searchRecall.current=false;onSubmit(val);return;
+      }
       if (activeReference(val, offset) && selected && typeof selected.path === 'string') {
         const completed = completeReferenceAt(val, selected.path, offset);
         setValue(completed.value); setCursorOffset(completed.cursorOffset); dismissFor(completed.value);
@@ -224,6 +244,16 @@ export function MessageInput({
       const ms = getMatches(val, offset);
       if (ms.length > 0) {
         const selected = ms[selectedFor(ms)] || ms[0];
+        if(selected.completionValue){
+          const completed=selected.completionValue;
+          setValue(completed);setCursorOffset(completed.length);
+          if(commandArgumentTarget(val,offset)?.command==='/resume')dismissFor(completed);
+          return;
+        }
+        if(selected.referenceKind==='file'&&!selectionRef.current.key&&ms.every(item=>item.referenceKind==='file')){
+          const partial=extendReferencePrefix(val,offset,ms.map(item=>item.path!));
+          if(partial){setValue(partial.value);setCursorOffset(partial.cursorOffset);return;}
+        }
         const midCommand = findMidInputSlashCommand(val, offset);
         if (typeof selected.path === 'string' || midCommand) {
           const completed = typeof selected.path === 'string'
@@ -293,11 +323,21 @@ export function MessageInput({
     if (commandActive && isActive && listMcpCommands) void listMcpCommands(controller.signal).then(publish).catch(()=>publish([]));
     return ()=>controller.abort();
   },[commandActive,isActive,listMcpCommands]);
-  const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, extraReferences, skillCommands, mcpCommands, commandUsage, historyNav.active, dismissed]);
+  const argumentCommand=commandArgumentTarget(value,cursorOffset)?.command;
+  useEffect(()=>{
+    const controller=new AbortController();
+    const publish=(items:{value:string;label:string;description:string}[])=>{
+      if(!controller.signal.aborted){const next={command:argumentCommand??'',items};argumentsRef.current=next;setArgumentItems(next);}
+    };
+    publish([]);
+    if(argumentCommand&&isActive&&listCommandArguments)void listCommandArguments(argumentCommand,controller.signal).then(publish).catch(()=>publish([]));
+    return ()=>controller.abort();
+  },[argumentCommand,isActive,listCommandArguments]);
+  const activeMatches = useMemo(() => getMatches(value, cursorOffset), [value, cursorOffset, referenceFiles, extraReferences, skillCommands, mcpCommands, commandUsage, argumentItems, historyNav.active, dismissed]);
 
   const selectedIndex = selectedFor(activeMatches, selection);
   const startIndex = Math.max(0, Math.min(selection.start, selectedIndex, Math.max(0, activeMatches.length - MAX_VISIBLE)));
-  const slashSuggestions = activeMatches.length > 0 && typeof activeMatches[0]?.path !== 'string';
+  const slashSuggestions = activeMatches.length > 0 && typeof activeMatches[0]?.path !== 'string' && !activeMatches[0]?.completionValue;
   const hint = !historyNav.active && !searchRecall.current && dismissed !== value && cursorOffset === value.length
     ? commandArgumentHint(value,[...skillCommands,...mcpCommands]) : undefined;
   const ghost = slashSuggestions && cursorOffset === value.length && activeMatches[selectedIndex]?.name.startsWith(value)

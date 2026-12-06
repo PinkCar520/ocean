@@ -195,6 +195,29 @@ export function InkApp(props: InkAppProps) {
     return !signal?.aborted && permissionPolicy.getPolicyVersion() === version ? [...agents, ...resources] : [];
   }, [props.workspace, props.tools, props.mcpManager, props.toolContext.verifyWorkspaceTrust, permissionPolicy]);
 
+  const listCommandArguments=useCallback(async (command:'/resume'|'/add-dir'|'/remove-dir',signal?:AbortSignal)=>{
+    props.toolContext.verifyWorkspaceTrust?.();
+    const version=permissionPolicy.getPolicyVersion();
+    const safe=(value:string)=>value.replace(/[\x00-\x1f\x7f-\x9f]/g,' ');
+    if(command==='/resume'){
+      const sessions=await props.sessionStore.list(props.workspace);
+      signal?.throwIfAborted();
+      if(permissionPolicy.getPolicyVersion()!==version)return [];
+      return sessions.slice(0,100).map(session=>({value:session.id,label:safe(session.title)+' ('+session.id+')',description:'Resume session'}));
+    }
+    if(command==='/remove-dir')return [...permissionPolicy.getAdditionalWorkingDirectories().keys()]
+      .filter(directory=>safe(directory)===directory).map(directory=>({value:directory,label:directory,description:'Session directory'}));
+    const files=await listReferenceFiles(undefined,signal);
+    signal?.throwIfAborted();
+    if(permissionPolicy.getPolicyVersion()!==version)return [];
+    const directories=new Set<string>();
+    for(const file of files){
+      const parts=file.split('/');
+      for(let i=1;i<parts.length;i++)directories.add(parts.slice(0,i).join('/')+'/');
+    }
+    return [...directories].filter(directory=>safe(directory)===directory).sort().map(directory=>({value:directory,label:directory,description:'Directory'}));
+  },[props.workspace,props.sessionStore,props.toolContext.verifyWorkspaceTrust,permissionPolicy,listReferenceFiles]);
+
   const listMcpCommands = useCallback(async (signal?:AbortSignal) => {
     const servers=props.mcpManager.listPromptServers?.() ?? [];
     if (!servers.length) return [];
@@ -647,6 +670,7 @@ export function InkApp(props: InkAppProps) {
         skillCommands={userSkillCommands(props.skills)}
         commandUsage={commandUsage}
         listMcpCommands={listMcpCommands}
+        listCommandArguments={listCommandArguments}
         frameHeight={frameHeight}
         rowsBelowInput={showExitHint ? 1 : 0}
         isActive={!pendingApproval && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen}

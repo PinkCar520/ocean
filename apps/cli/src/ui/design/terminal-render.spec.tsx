@@ -736,3 +736,16 @@ it('fills a prompt command with named args on Enter and submits only after argum
     await vi.waitFor(()=>expect(submit).toHaveBeenCalledWith('/review "a b.ts" strict'));
   });
 });
+
+
+it('resumes a title match using its stable session ID',async()=>{
+  const submit=vi.fn();
+  const listCommandArguments=async()=>[{value:'session-123',label:'Fix checkout (session-123)',description:'Resume session'}];
+  await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} listCommandArguments={listCommandArguments}/>,120,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toContain('Type your query'));
+    await t.key('/resume Fix');
+    await vi.waitFor(()=>expect(t.read()).toContain('Fix checkout'));
+    await t.key('\r');
+    await vi.waitFor(()=>expect(submit).toHaveBeenCalledWith('/resume session-123'));
+  });
+});

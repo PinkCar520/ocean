@@ -51,3 +51,31 @@ export function replaceCompletionToken(input: string, token: { token: string; st
     cursorOffset: token.startPos + replacement.length + (separator ? 1 : suffix.startsWith(' ') ? 1 : 0),
   };
 }
+
+
+/** Reference longest common prefix: extend only a literal path prefix.
+ * Keep quotes balanced and the cursor within the editable token. */
+export function extendReferencePrefix(input:string,cursorOffset:number,paths:readonly string[]) {
+  const token=extractReferenceToken(input,cursorOffset);
+  if(!token||paths.length<2)return;
+  let prefix=paths[0];
+  for(const path of paths.slice(1)){
+    let i=0;
+    while(i<prefix.length&&i<path.length&&prefix[i]===path[i])i++;
+    prefix=prefix.slice(0,i);
+  }
+  if(!prefix.startsWith(token.query)||prefix.length<=token.query.length)return;
+  const quoted=token.isQuoted||/\s/.test(prefix);
+  const replacement=quoted?'@"'+prefix+'"':'@'+prefix;
+  return {value:input.slice(0,token.startPos)+replacement+input.slice(token.startPos+token.token.length),
+    cursorOffset:token.startPos+replacement.length-(quoted?1:0)};
+}
+
+export type CommandArgumentTarget={command:'/resume'|'/add-dir'|'/remove-dir';query:string};
+export function commandArgumentTarget(input:string,cursorOffset=input.length):CommandArgumentTarget|undefined{
+  if(cursorOffset!==input.length)return;
+  const match=/^(\/resume|\/add-dir|\/remove-dir) ([^\r\n]*)$/i.exec(input);
+  if(!match)return;
+  if(match[1].toLowerCase()!=='/resume'&&match[2].endsWith(' '))return;
+  return {command:match[1].toLowerCase() as CommandArgumentTarget['command'],query:match[2]};
+}
