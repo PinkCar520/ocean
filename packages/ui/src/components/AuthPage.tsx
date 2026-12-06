@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Mail, Lock, User, 
   ArrowRight, Globe, CheckCircle2, 
@@ -23,7 +23,11 @@ export function AuthPage({ onLoginSuccess, authenticate }: AuthPageProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { t, i18n } = useTranslation();
+  const { t, i18n, ready } = useTranslation();
+  // A visible server-rendered or newly mounted control is not yet interactive.
+  // Enable language changes after the translation hook's subscriptions commit.
+  const [languageMounted, setLanguageMounted] = useState(false);
+  useEffect(() => { setLanguageMounted(true); }, []);
   const currentLanguage = i18n.resolvedLanguage?.startsWith('zh') ? 'zh' : 'en';
 
   // Form states
@@ -281,6 +285,7 @@ export function AuthPage({ onLoginSuccess, authenticate }: AuthPageProps) {
                 id="auth-language"
                 aria-label={t('auth.language_label')}
                 value={currentLanguage}
+                disabled={!languageMounted || !ready}
                 onChange={(event) => { void i18n.changeLanguage(event.target.value); }}
                 className="cursor-pointer rounded-md border border-transparent bg-transparent px-1 py-1 text-xs text-[#55504c] outline-none focus-visible:border-[#e9784b]"
               >

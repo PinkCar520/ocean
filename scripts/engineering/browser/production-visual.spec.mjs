@@ -161,8 +161,10 @@ for(const [lang,theme] of profiles){
 async function captureLogin(page,info,prefix,records){
  const language=page.locator('#auth-language');
  await expect(language).toBeVisible();
+ await expect(language).toBeEnabled();
  for(const [lang,tr] of Object.entries(locales)){
   await language.selectOption(lang);
+  await expect(language).toHaveValue(lang);
   const title=page.getByRole('heading',{name:tr.auth.login_title,exact:true});
   await expect(page.locator('input[type=password]')).toBeVisible();
   await capture(page,info,prefix+'-'+lang,title,records);

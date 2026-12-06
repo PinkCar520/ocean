@@ -80,7 +80,7 @@
       "remaining": [
         "Run shared primitive browser tests and verify screenshot evidence; establish reviewed pixel baselines",
         "Production host end-to-end coverage, native verification and remaining workspace test gaps",
-        "D1/D2.2/D2.3 bounded actual offline parity and Harbor real-model 2/2 passed at 8201f25 (47620190945). D2.4 candidate retires original Runner and local provider fallback, retains canonical offline/Oracle/security/accounting evidence gate and real paid workflow. Exact-head CI, cancellation, dependency lock, interrupted-attempt evidence and independent closure outstanding; no VERIFIED promotion"
+        "D2.4 exact head 7f0aa2c actual unified Harbor offline 4/4, real-model 2/2, CLI 754/754 and CLI Reliability PASS (47621020062). Required Quality blocked by legacy configuration test invocation and Desktop login language transition failure. Configuration preflight and interactive-readiness repair submitted; exact-head CI, cancellation, dependency lock, interrupted-attempt evidence and independent closure outstanding; no VERIFIED promotion"
       ]
     },
     {

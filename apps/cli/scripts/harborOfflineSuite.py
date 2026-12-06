@@ -12,8 +12,6 @@ from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
-from harbor.models.trial.config import TrialConfig
-from harbor.trial.trial import Trial
 
 
 async def docker(*args):
@@ -107,6 +105,8 @@ async def model_socket(task, negative, real_config=None):
 
 
 async def run_trials(root, data, reports, host, port, baseline, real_config=None):
+    from harbor.models.trial.config import TrialConfig
+    from harbor.trial.trial import Trial
     real = real_config is not None
     for negative in ((False,) if real else (False, True)):
         for task in ("bug-fix", "feature"):
@@ -198,6 +198,31 @@ async def run_trials(root, data, reports, host, port, baseline, real_config=None
             print(f"{name}: reward={expected}, host requests={accounting['requests']}, Unix socket cleanup verified", flush=True)
 
 
+def configuration_issues(config):
+    # Validate before importing Harbor, inspecting images, or starting any
+    # subprocess. Report stable codes only; never include supplied values.
+    issues = []
+    if not config["OCEAN_EVAL_API_KEY"].strip():
+        issues.append("MISSING_OCEAN_EVAL_API_KEY")
+    model = config["OCEAN_EVAL_MODEL"]
+    if not model.strip():
+        issues.append("MISSING_OCEAN_EVAL_MODEL")
+    elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model) or model == "ocean-eval-offline-fixture":
+        issues.append("INVALID_OCEAN_EVAL_MODEL")
+    base_url = config["OCEAN_EVAL_BASE_URL"]
+    if not base_url.strip():
+        issues.append("MISSING_OCEAN_EVAL_BASE_URL")
+    else:
+        try:
+            base = urlsplit(base_url)
+            if base.scheme != "https" or not base.hostname or base.username is not None or base.password is not None or base.query or base.fragment or "?" in base_url or "#" in base_url or any(c.isspace() for c in base_url):
+                raise ValueError("Invalid endpoint")
+            _ = base.port
+        except ValueError:
+            issues.append("INVALID_OCEAN_EVAL_BASE_URL")
+    return issues
+
+
 if __name__ == "__main__":
     root = Path(sys.argv[1]).resolve()
     if len(sys.argv) == 2:
@@ -208,11 +233,12 @@ if __name__ == "__main__":
     # Strip credentials from the coordinator's environment before starting any
     # Docker, Harbor or verifier subprocess. Only model_socket receives them.
     real_config = {key: os.environ.pop(key, "") for key in ("OCEAN_EVAL_API_KEY", "OCEAN_EVAL_MODEL", "OCEAN_EVAL_BASE_URL")}
+    issues = configuration_issues(real_config)
+    if issues:
+        output.write_text(json.dumps({"mode": "real", "usageKind": "actual", "status": "failed", "stage": "configuration", "issues": issues, "total": 2, "passed": 0, "results": []}, indent=2))
+        print("Real-model evaluation blocked at configuration: " + ", ".join(issues), file=sys.stderr)
+        sys.exit(1)
     try:
-        model = real_config["OCEAN_EVAL_MODEL"]
-        base = urlsplit(real_config["OCEAN_EVAL_BASE_URL"])
-        if not real_config["OCEAN_EVAL_API_KEY"].strip() or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model) or model == "ocean-eval-offline-fixture" or base.scheme != "https" or not base.hostname or base.username or base.password or base.query or base.fragment:
-            raise ValueError("Invalid configuration")
         sys.exit(asyncio.run(main(root, real_config, output)))
     except Exception:
         # Never persist raw exception text, prompts, secrets or upstream URL.

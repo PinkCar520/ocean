@@ -175,16 +175,19 @@ test('real-model evaluation is isolated from production credentials and untruste
 
 test('real-model Eval fails closed and writes redacted evidence for invalid configuration', () => {
  const dir = mkdtempSync(join(tmpdir(), 'ocean-eval-config-'));
- const script = fileURLToPath(new URL('../apps/cli/scripts/agentEval.mjs', import.meta.url));
+ const script = fileURLToPath(new URL('../apps/cli/scripts/harborOfflineSuite.py', import.meta.url));
  try {
   for (const [index, env, expected] of [
    [0, {}, ['MISSING_OCEAN_EVAL_API_KEY', 'MISSING_OCEAN_EVAL_MODEL', 'MISSING_OCEAN_EVAL_BASE_URL']],
    [1, { OCEAN_EVAL_API_KEY: 'sentinel-secret', OCEAN_EVAL_MODEL: 'test-model', OCEAN_EVAL_BASE_URL: 'https://user:sentinel-password@example.invalid/v1' }, ['INVALID_OCEAN_EVAL_BASE_URL']],
    [2, { OCEAN_EVAL_API_KEY: 'sentinel-secret', OCEAN_EVAL_MODEL: 'test-model', OCEAN_EVAL_BASE_URL: 'not-a-url' }, ['INVALID_OCEAN_EVAL_BASE_URL']],
    [3, { OCEAN_EVAL_API_KEY: 'sentinel-secret', OCEAN_EVAL_MODEL: 'test-model' }, ['MISSING_OCEAN_EVAL_BASE_URL']],
+   [4, { OCEAN_EVAL_API_KEY: 'sentinel-secret', OCEAN_EVAL_MODEL: 'test-model', OCEAN_EVAL_BASE_URL: 'http://example.invalid/v1' }, ['INVALID_OCEAN_EVAL_BASE_URL']],
+   [5, { OCEAN_EVAL_API_KEY: 'sentinel-secret', OCEAN_EVAL_MODEL: 'test-model invalid', OCEAN_EVAL_BASE_URL: 'https://example.invalid/v1' }, ['INVALID_OCEAN_EVAL_MODEL']],
   ]) {
    const output = join(dir, index + '.json');
-   const result = spawnSync(process.execPath, [script, output], { env, encoding: 'utf8', timeout: 5000 });
+   const result = spawnSync('python3', [script, join(dir, 'unprepared-runtime'), '--real', output], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...env }, encoding: 'utf8', timeout: 5000 });
+   assert.ifError(result.error);
    assert.equal(result.status, 1);
    const raw = readFileSync(output, 'utf8');
    const report = JSON.parse(raw);
