@@ -1109,7 +1109,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 25000);
 
- it('exports real approval lifecycle and authorization from HTTP and Worker over PostgreSQL', async () => {
+ it('exports real approval lifecycle, authorization and negative outcomes from HTTP and Worker over PostgreSQL', async () => {
   const exported: Array<{ name: string; attrs: Record<string, unknown>; events: Array<{ name: string; attributes?: Record<string, unknown> }> }> = [];
   const sdk = new NodeSDK({
    autoDetectResources: false, instrumentations: [], metricReaders: [], logRecordProcessors: [],
@@ -1143,6 +1143,35 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    const step = await db.runStep.findFirstOrThrow({ where: { runId, kind: 'tool_call', status: 'succeeded' } });
    expect(decided.status).toBe('approved');
    expect(decided.decidedAt).not.toBeNull();
+   const negative: Array<{ runId: string; approvalId: string; expected: 'rejected' | 'expired' | 'cancelled'; waitMs?: number }> = [];
+   for (const expected of ['rejected', 'expired', 'cancelled'] as const) {
+    execute.mockClear();
+    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+     .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 ' + marker + ' ' + expected, metadata: { toolNames: ['echo'] } }).expect(201);
+    const negativeRunId = response.body.run.id as string;
+    await waitFor(negativeRunId, 'waiting_for_approval');
+    const pending = await db.runApproval.findFirstOrThrow({ where: { runId: negativeRunId, status: 'pending' } });
+    const approvalStep = await db.runStep.findUniqueOrThrow({ where: { id: pending.id } });
+    expect(execute).not.toHaveBeenCalled();
+    if (expected === 'rejected') {
+     await request(app.getHttpServer()).post(`/api/runs/${negativeRunId}/approvals/${pending.id}/decide`)
+      .auth(auth(), { type: 'bearer' }).send({ decision: 'rejected' }).expect(201);
+    } else if (expected === 'expired') {
+     await db.runApproval.update({ where: { id: pending.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+     await new ApprovalMaintenanceService(db, runService).sweep();
+    } else {
+     await request(app.getHttpServer()).post(`/api/runs/${negativeRunId}/cancel`)
+      .auth(auth(), { type: 'bearer' }).send({}).expect(201);
+    }
+    await waitFor(negativeRunId, 'cancelled');
+    const finalApproval = await db.runApproval.findUniqueOrThrow({ where: { id: pending.id } });
+    expect(finalApproval.status).toBe(expected === 'expired' ? 'expired' : 'rejected');
+    expect(finalApproval.decidedAt).not.toBeNull();
+    expect(execute).not.toHaveBeenCalled();
+    expect(await db.runStep.count({ where: { runId: negativeRunId, kind: 'tool_call', status: 'succeeded' } })).toBe(0);
+    negative.push({ runId: negativeRunId, approvalId: pending.id, expected,
+     waitMs: expected === 'cancelled' ? undefined : finalApproval.decidedAt!.getTime() - (expected === 'expired' ? approvalStep.startedAt : pending.createdAt).getTime() });
+   }
    // Allow the active delivery to close; the persisted run can become terminal first.
    worker.stop();
    await new Promise(resolve => setTimeout(resolve, 200));
@@ -1156,6 +1185,21 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(tool?.events).toEqual(expect.arrayContaining([expect.objectContaining({
     name: 'ocean.tool.authorization', attributes: expect.objectContaining({ 'ocean.authorization.source': 'approval', 'ocean.run.id': runId }),
    })]));
+   for (const scenario of negative) {
+    const lifecycle = exported.filter(span => span.name === 'ocean.approval.lifecycle' && span.attrs['ocean.approval.id'] === scenario.approvalId);
+    expect(lifecycle.map(span => span.attrs['ocean.approval.state']).sort()).toEqual(scenario.expected === 'cancelled' ? ['requested'] : [scenario.expected, 'requested'].sort());
+    if (scenario.expected !== 'cancelled') {
+     expect(lifecycle.find(span => span.attrs['ocean.approval.state'] === scenario.expected)?.attrs).toMatchObject({
+      'ocean.run.id': scenario.runId, 'ocean.approval.wait_ms': scenario.waitMs,
+     });
+    }
+    const cancellation = exported.filter(span => span.name === 'ocean.approval.cancel_batch' && span.attrs['ocean.run.id'] === scenario.runId);
+    if (scenario.expected === 'cancelled') {
+     expect(cancellation).toHaveLength(1);
+     expect(cancellation[0].attrs['ocean.approval.cancelled_count']).toBe(1);
+    } else expect(cancellation).toHaveLength(0);
+    expect(exported.some(span => span.name === 'ocean.tool.execute' && span.attrs['ocean.run.id'] === scenario.runId)).toBe(false);
+   }
    expect(JSON.stringify(exported)).not.toContain(marker);
    expect(JSON.stringify(exported)).not.toContain(approval.policyVersion);
   } finally {
@@ -1163,7 +1207,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await sdk.shutdown();
    trace.disable(); context.disable();
   }
- }, 22000);
+ }, 60000);
 
  it('requires a persisted session approval before tool execution and resumes via HTTP', async () => {
   const echo = registry.get('echo')!;
