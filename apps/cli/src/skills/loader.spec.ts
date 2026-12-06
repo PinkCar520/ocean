@@ -232,3 +232,33 @@ it('expands verified plugin root and skill directory in templates but leaves arg
     expect(result).toMatchObject({instructions:expect.stringContaining('Args: ${CLAUDE_PLUGIN_ROOT}')});
   }finally{await rm(root,{recursive:true,force:true});}
 });
+
+
+it('substitutes only declared non-sensitive plugin options and lazily creates persistent data',async()=>{
+  const fs=await import('node:fs/promises');
+  const root=await fs.realpath(await mkdtemp(path.join(os.tmpdir(),'ocean-plugin-options-')));
+  try{
+    const home=path.join(root,'home'),bundle=path.join(root,'bundle'),commands=path.join(bundle,'commands');
+    await mkdir(path.join(home,'.ocean'),{recursive:true,mode:0o700});
+    await mkdir(commands,{recursive:true});
+    const field={type:'string',title:'Option',description:'Fixture'};
+    await writeFile(path.join(bundle,'ocean-plugin.json'),JSON.stringify({id:'demo',version:'1',userConfig:{region:field,token:{...field,sensitive:true}}}),{mode:0o600});
+    await writeFile(path.join(home,'.ocean','settings.json'),JSON.stringify({pluginConfigs:{demo:{options:{region:'test-region',token:'DO_NOT_FORWARD_SECRET',unknown:'DO_NOT_FORWARD_UNKNOWN'}}}}),{mode:0o600});
+    await writeFile(path.join(commands,'check.md'),'Region: ${user_config.region}\nToken: ${user_config.token}\nUnknown: ${user_config.unknown}\nData: ${CLAUDE_PLUGIN_DATA}\n$ARGUMENTS');
+    const [loaded]=loadPluginCommands(commands,'demo',bundle,home);
+    const directory=path.join(home,'.ocean','plugin-data','demo');
+    await expect(fs.stat(directory)).rejects.toMatchObject({code:'ENOENT'});
+    expect(loaded.content).toContain('Region: test-region');
+    expect(loaded.content).toContain("[sensitive option 'token' not available in skill content]");
+    expect(loaded.content).toContain('${user_config.unknown}');
+    expect(loaded.content).not.toContain('DO_NOT_FORWARD');
+    const output=await createSkillActivationTool([loaded]).execute({skill_name:loaded.manifest.name,args:'${user_config.region}'});
+    expect(output).toMatchObject({instructions:expect.stringContaining('${user_config.region}')});
+    expect((await fs.stat(directory)).isDirectory()).toBe(true);
+    expect(loaded.pluginCommand?.dataDirectory).toBe(directory);
+    await writeFile(path.join(directory,'state'),'persistent');
+    const [again]=loadPluginCommands(commands,'demo',bundle,home);
+    await createSkillActivationTool([again]).execute({skill_name:again.manifest.name});
+    expect(await fs.readFile(path.join(directory,'state'),'utf8')).toBe('persistent');
+  }finally{await rm(root,{recursive:true,force:true});}
+});

@@ -6,6 +6,18 @@ import { z } from 'zod';
 import { atomicWriteFile } from '../utils/file-system.js';
 
 const pluginId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
+const pluginOptionValue=z.union([z.string().max(16000),z.number().finite(),z.boolean(),z.array(z.string().max(16000)).max(128)]);
+const pluginOptionSchema=z.object({
+  type:z.enum(['string','number','boolean','directory','file']),
+  title:z.string().max(512),
+  description:z.string().max(4000),
+  required:z.boolean().optional(),
+  default:pluginOptionValue.optional(),
+  multiple:z.boolean().optional(),
+  sensitive:z.boolean().optional(),
+  min:z.number().optional(),
+  max:z.number().optional(),
+}).strict();
 const manifestSchema = z.object({
   id: pluginId,
   version: z.string().min(1).max(80),
@@ -14,6 +26,7 @@ const manifestSchema = z.object({
   commands: z.union([z.string().min(1).max(512),z.array(z.string().min(1).max(512)).max(32)]).optional(),
   agents: z.string().min(1).max(512).optional(),
   hooks: z.string().min(1).max(512).optional(),
+  userConfig: z.record(z.string().regex(/^[A-Za-z_]\w*$/),pluginOptionSchema).optional(),
 }).strict();
 const entrySchema = z.object({
   id: pluginId,
@@ -33,6 +46,44 @@ function readJsonFile(file: string): unknown {
 
 function pluginManifest(source: string) {
   return manifestSchema.parse(readJsonFile(join(source, 'ocean-plugin.json')));
+}
+
+/** The reference content-safe substitution never reads secure storage.
+ * Use only explicitly configured, declared, non-sensitive user options.
+ * Re-read the manifest so a change in sensitivity cannot reuse stale schema.
+ * Unknown or unset options retain their literal placeholder. */
+export function substitutePluginUserConfig(content:string,source:string,id:string,home=homedir()):string{
+  if(!/\$\{user_config\.[^}]+\}/.test(content))return content;
+  const manifest=pluginManifest(source);
+  if(manifest.id!==id)throw Error('Plugin identity changed.');
+  const schema=manifest.userConfig??{};
+  const canonicalHome=realpathSync(home);
+  const settingsFile=join(canonicalHome,'.ocean','settings.json');
+  let options:Record<string,unknown>={};
+  try{
+    const info=lstatSync(settingsFile);
+    if(realpathSync(settingsFile)!==settingsFile||info.nlink!==1||
+       (process.platform!=='win32'&&((info.mode&0o077)!==0||(process.getuid!==undefined&&info.uid!==process.getuid()))))
+      throw Error('Plugin option settings must be a private user file.');
+    const settings=z.object({pluginConfigs:z.record(z.string(),z.object({options:z.record(z.string(),z.unknown()).optional()})).optional()}).parse(readJsonFile(settingsFile));
+    const configs=settings.pluginConfigs;
+    if(configs&&Object.prototype.hasOwnProperty.call(configs,id))options=configs[id].options??{};
+  }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+  return content.replace(/\$\{user_config\.([^}]+)\}/g,(match,key:string)=>{
+    if(!Object.prototype.hasOwnProperty.call(schema,key))return match;
+    const field=schema[key];
+    if(field.sensitive===true)return "[sensitive option '"+key+"' not available in skill content]";
+    if(!Object.prototype.hasOwnProperty.call(options,key))return match;
+    const parsed=pluginOptionValue.safeParse(options[key]);
+    if(!parsed.success)throw Error('Invalid plugin option: '+key);
+    const value=parsed.data;
+    const valid=field.type==='number'?typeof value==='number'&&(field.min===undefined||value>=field.min)&&(field.max===undefined||value<=field.max)
+      :field.type==='boolean'?typeof value==='boolean'
+      :field.type==='string'&&field.multiple===true?typeof value==='string'||Array.isArray(value)
+      :typeof value==='string';
+    if(!valid)throw Error('Invalid plugin option type: '+key);
+    return String(value);
+  });
 }
 
 export function listPlugins(home = homedir()): InstalledPlugin[] {

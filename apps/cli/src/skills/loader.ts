@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { resolveSkills, parseSkillCommandRules, parseBooleanFrontmatter, parseArgumentNames, parseSkillPaths, type SkillDescriptor } from '@ocean/core';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { pluginContributions, pluginContributionEntries } from '../plugins/registry.js';
+import { pluginContributions, pluginContributionEntries, substitutePluginUserConfig } from '../plugins/registry.js';
 import type { SkillManifest, LoadedSkill } from '../types.js';
 import { discoverBundledSkills } from './bundled/index.js';
 
@@ -224,6 +224,7 @@ export function loadPluginCommands(directory: string, pluginId: string, pluginRo
         const needsData=/\$\{(?:CLAUDE|OCEAN)_PLUGIN_DATA\}/.test(parsed.body);
         parsed.body=parsed.body.replace(/\$\{(?:CLAUDE|OCEAN)_PLUGIN_DATA\}/g,()=>dataDirectory.split(path.sep).join('/'));
         if(skillFile)parsed.body=parsed.body.replace(/\$\{(?:CLAUDE|OCEAN)_SKILL_DIR\}/g,()=>path.dirname(file).split(path.sep).join('/'));
+        parsed.body=substitutePluginUserConfig(parsed.body,packageRoot,pluginId,home);
         return {...parsed,needsData};
       };
       try {
