@@ -309,3 +309,32 @@ it('does not preload a Skill when the live Host activation decision is not allow
   expect(authorizeSkillPreload).toHaveBeenCalledWith('review');
   expect(run).not.toHaveBeenCalled();
 });
+
+it('loads named agent MCP references and exposes only selected Host adapters through child scope', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-agent-mcp-'));
+  try {
+    const dir = join(root, '.ocean', 'agents');
+    const home = join(root, 'home');
+    await mkdir(dir, { recursive: true }); await mkdir(home);
+    await writeFile(join(dir, 'review.md'), ['---', 'name: review', 'description: Review',
+      'mcpServers: [docs]', 'tools: ["*"]', 'disallowedTools: [mcp__docs__hidden]',
+      '---', 'Review'].join('\n'));
+    await writeFile(join(dir, 'inline.md'), ['---', 'name: inline', 'description: Unsafe inline',
+      'mcpServers: [{unsafe: {command: node}}]', '---', 'Do not run'].join('\n'));
+    const definitions = loadSubagents(root, home);
+    expect(definitions).toHaveLength(1);
+    expect(definitions[0].mcpServers).toEqual(['docs']);
+    const run = vi.fn().mockResolvedValue({ text: 'done' });
+    const docs = { permissionServer: 'docs', execute: vi.fn() };
+    const tool = createDelegationTool(definitions, {
+      model: {}, systemPrompt: 'parent', run,
+      tools: { file_read: {}, mcp__docs__read: docs, mcp__docs__hidden: { permissionServer: 'docs' },
+        mcp__other__read: { permissionServer: 'other' }, mcp__docs__forged: { permissionServer: 'other' },
+        mcp__docs__unbound: {}, bash: {}, delegate_task: {} },
+      inheritSkills: async () => [{ id: 'limit', source: 'project', revision: 'a'.repeat(64),
+        allowedTools: ['mcp__docs__read', 'mcp__other__read', 'mcp__docs__hidden', 'mcp__docs__forged', 'mcp__docs__unbound'] }],
+    });
+    await tool.execute({ agent: 'review', task: 'Inspect' }, { toolCallId: 'named-mcp' });
+    expect(run.mock.calls[0][1].tools).toEqual({ mcp__docs__read: docs });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

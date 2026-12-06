@@ -19,6 +19,8 @@ export interface SubagentDefinition {
   source?: AgentDefinitionSource;
   disallowedTools?: string[];
   skills?: string[];
+  /** References to already authorized Host MCP connections. */
+  mcpServers?: string[];
 }
 const READ_ONLY = new Set(['file_read', 'grep', 'glob']);
 const REFERENCE_TOOL_NAMES: Readonly<Record<string, string>> = { Read: 'file_read', Grep: 'grep', Glob: 'glob' };
@@ -30,6 +32,9 @@ const agentFrontmatter = z.object({
   maxTurns: z.union([z.number(), z.string()]).optional(),
   memory: z.unknown().optional(),
   skills: z.union([z.string(), z.array(z.string())]).optional(),
+  // Inline server objects require independent trusted transport assembly; never
+  // execute an arbitrary command declared in agent frontmatter.
+  mcpServers: z.array(z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)).max(32).optional(),
 }).passthrough();
 
 /** Reference markdownConfigLoader tool-list semantics, adapted to the existing
@@ -120,14 +125,23 @@ export function loadSubagents(workspace: string, home = homedir()): SubagentDefi
         const maxSteps = Number(fields.maxTurns ?? 8);
         if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || maxSteps > 16) continue;
         const memory = isAgentMemoryScope(fields.memory) && agentMemoryScopeAllowed(fields.memory, source) ? fields.memory : undefined;
-        const tools = agentTools(fields.tools, [...READ_ONLY]);
+        const mcpServers = [...new Set(fields.mcpServers ?? [])];
+        const tools = agentTools(fields.tools, mcpServers.length ? ['*'] : [...READ_ONLY]);
         const disallowedTools = agentTools(fields.disallowedTools, []);
         const skills = agentSkillNames(fields.skills);
-        definitions.set(fields.name, { name: fields.name, description: fields.description.replace(/\\n/g, '\n'), prompt: match[2], tools, disallowedTools, maxSteps, source, ...(skills.length ? { skills } : {}), ...(memory ? { memory } : {}) });
+        definitions.set(fields.name, { name: fields.name, description: fields.description.replace(/\\n/g, '\n'), prompt: match[2], tools, disallowedTools, maxSteps, source, ...(skills.length ? { skills } : {}), ...(mcpServers.length ? { mcpServers } : {}), ...(memory ? { memory } : {}) });
       } catch { /* Malformed or unsupported definitions cannot contribute executable agents. */ }
     }
   }
   return [...definitions.values()];
+}
+
+/** Named MCP references reuse only Host-discovered adapters. The server identity
+ * comes from the adapter, never from model arguments or a prefix alone. */
+export function isAgentMcpTool(name: string, tool: { permissionServer?: string }, servers: readonly string[]): boolean {
+  const server = tool?.permissionServer;
+  return typeof server === 'string' && servers.includes(server) &&
+    name.startsWith('mcp__' + server + '__') && name.length > ('mcp__' + server + '__').length;
 }
 
 export function createDelegationTool(definitions: SubagentDefinition[], parent: {
@@ -151,7 +165,7 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
   let busy = false;
   let remaining = 4;
   return {
-    description: `Delegate an independent read-only task. Available agents: ${definitions.map((agent) => `${agent.name}: ${agent.description}`).join('; ')}`,
+    description: `Delegate an independent restricted task. Available agents: ${definitions.map((agent) => `${agent.name}: ${agent.description}`).join('; ')}`,
     inputSchema: z.object({ agent: z.string().min(1), task: z.string().min(1).max(16000) }),
     async execute(input: { agent: string; task: string }, execution: { toolCallId?: string; abortSignal?: AbortSignal } = {}): Promise<any> {
       const signal = parent.signal && execution.abortSignal ? AbortSignal.any([parent.signal, execution.abortSignal]) : parent.signal ?? execution.abortSignal;
@@ -218,7 +232,9 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
           const preloaded = await preloadAgentSkills(definition.skills ?? [], parent.skills ?? [], inherited, parent.authorizeSkillPreload);
           const inheritedSkills = preloaded.bindings;
           const scopes = inheritedSkills.map(skill => skill.allowedTools);
-          const tools = Object.fromEntries(Object.entries(parent.tools).filter(([name]) => READ_ONLY.has(name) &&
+          const servers = definition.mcpServers ?? [];
+          const tools = Object.fromEntries(Object.entries(parent.tools).filter(([name, tool]) =>
+            (READ_ONLY.has(name) || isAgentMcpTool(name, tool, servers)) &&
             skillScopesAllowTool(name, scopes) &&
             (definition.tools.includes('*') || definition.tools.includes(name)) &&
             !definition.disallowedTools?.includes('*') && !definition.disallowedTools?.includes(name)));
@@ -236,7 +252,7 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
           ];
           const result = await parent.run(childMessages, {
             model: parent.model, tools, inheritedSkills,
-            systemPrompt: `${parent.systemPrompt}\nYou are a read-only subagent. Complete only the delegated task.\n${definition.prompt}`,
+            systemPrompt: `${parent.systemPrompt}\nYou are ${servers.length ? 'a restricted subagent; MCP actions require separate authorization' : 'a read-only subagent'}. Complete only the delegated task.\n${definition.prompt}`,
             maxSteps: definition.maxSteps,
             ...(persistence && childId ? { journal: { store: persistence.store, sessionId: childId, workspace: persistence.workspace }, serializeSessionWrite } : {}),
             approvalHandler: parent.approvalHandler,

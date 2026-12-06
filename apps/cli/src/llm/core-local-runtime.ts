@@ -314,7 +314,18 @@ async function executeCoreLocal(
           sessionStore, sessionId, runId: randomUUID(), workspace: options.workspace,
           initialMessages, serializeSessionWrite: child.serializeSessionWrite, inheritedSkills: child.inheritedSkills,
           model: child.model, systemPrompt: child.systemPrompt, tools: child.tools,
-          authorization: options.authorization, streaming: true,
+          // A parent's session or command grant must never authorize a new child
+          // MCP side effect. Preserve explicit denial and require fresh approval.
+          authorization: { ...options.authorization,
+            evaluate: async context => {
+              const decision = await options.authorization.evaluate(context);
+              return context.toolName.startsWith('mcp__') && decision !== 'deny' ? 'ask' : decision;
+            },
+            canReuseCommandGrant: async context => !context.toolName.startsWith('mcp__') &&
+              !!await options.authorization.canReuseCommandGrant?.(context),
+            matchesSkillCommand: async (context, scopes) => !context.toolName.startsWith('mcp__') &&
+              !!await options.authorization.matchesSkillCommand?.(context, scopes),
+          }, streaming: true,
           maxSteps: child.maxSteps, signal: child.signal,
           completion: { verify: async (_, text) => text.trim() ? ['Child reply verified'] : [] },
         }, sessionStore ? events : new MemoryRuntimeEventStore());
