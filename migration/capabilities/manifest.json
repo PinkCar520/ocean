@@ -616,7 +616,9 @@
         "restored-src/src/utils/suggestions/skillUsageTracking.ts",
         "restored-src/src/utils/plugins/loadPluginCommands.ts",
         "restored-src/src/services/mcp/client.ts",
-        "restored-src/src/utils/attachments.ts"
+        "restored-src/src/utils/attachments.ts",
+        "restored-src/src/utils/promptShellExecution.ts",
+        "restored-src/src/utils/frontmatterParser.ts"
       ],
       "bEvidence": [
         "apps/cli/src/ui/typeaheadTokens.ts",
@@ -633,7 +635,9 @@
         "apps/cli/src/plugins/registry.ts",
         "apps/cli/src/mcp/client.ts",
         "apps/cli/src/utils/permissions/directoryCompletion.ts",
-        "apps/cli/src/skills/pluginCommandContent.ts"
+        "apps/cli/src/skills/pluginCommandContent.ts",
+        "apps/cli/src/skills/pluginPromptShell.ts",
+        "apps/cli/src/llm/core-local-runtime.ts"
       ],
       "contractTests": [
         "apps/cli/src/ui/typeaheadTokens.spec.ts",
@@ -648,17 +652,19 @@
         "apps/cli/src/ui/contextReferenceIndex.spec.ts",
         "apps/cli/src/utils/permissions/directoryCompletion.spec.ts",
         "apps/cli/src/plugins/plugin-skill-lifecycle.integration.spec.ts",
-        "apps/cli/src/skills/core-session-skills.spec.ts"
+        "apps/cli/src/skills/core-session-skills.spec.ts",
+        "apps/cli/src/skills/pluginPromptShell.spec.ts",
+        "apps/cli/src/llm/core-local-runtime.spec.ts"
       ],
-      "testResult": "2026-12-06: PR #175 source migration, exact source blob verified for the TypeScript Nucleo-style index (11e4dbda57d22a00178f7c7c4a8725e9c280516a). Fuse and unified ranking committed at 3e23cafe8cbba1596fc34eae754b56982e60363d; common-prefix/session-title/directory completion at e860cf749f74e0456038b812757a69d1181b4215. Latest CLI Reliability run 47636855303 pending at inspection; no final pass or independent real-model acceptance claimed. 2026-12-06: explicit directory picker connected (12adc960c437395f49a71f3c9d8d4c6377422030); Git metadata refresh/cache (065d8eaea206c21673dd00d3346a6d380c1854dd); MCP resource text/binary projection and image bounds added. Fresh CI and independent real-model acceptance pending. 2026-12-06: commit d9a7e5a CI 47637586305 confirms CLI 104 suites / 789 tests passed, native macOS/Ubuntu and real-model Eval jobs succeeded; Gateway 33 suites failed to compile traced approval verdict. Explicit generic fix 39652abb pending verification. Plugin default/custom command directories and verified root/skill-directory substitution committed at 2d51533d, acceptance pending. 2026-12-06: Plugin session and data variables implemented at e86bc0d; previous CLI Reliability 47638876954 succeeded, Quality Gate 47638876934 cancelled. Content-safe declared user config substitution and persistent data fixtures added; fresh CI pending. 2026-12-06: reference ignore matcher wired to fresh authorized reads for tracked, untracked and cached candidates; acceptance pending.",
+      "testResult": "2026-12-06: PR #175 source migration, exact source blob verified for the TypeScript Nucleo-style index (11e4dbda57d22a00178f7c7c4a8725e9c280516a). Fuse and unified ranking committed at 3e23cafe8cbba1596fc34eae754b56982e60363d; common-prefix/session-title/directory completion at e860cf749f74e0456038b812757a69d1181b4215. Latest CLI Reliability run 47636855303 pending at inspection; no final pass or independent real-model acceptance claimed. 2026-12-06: explicit directory picker connected (12adc960c437395f49a71f3c9d8d4c6377422030); Git metadata refresh/cache (065d8eaea206c21673dd00d3346a6d380c1854dd); MCP resource text/binary projection and image bounds added. Fresh CI and independent real-model acceptance pending. 2026-12-06: commit d9a7e5a CI 47637586305 confirms CLI 104 suites / 789 tests passed, native macOS/Ubuntu and real-model Eval jobs succeeded; Gateway 33 suites failed to compile traced approval verdict. Explicit generic fix 39652abb pending verification. Plugin default/custom command directories and verified root/skill-directory substitution committed at 2d51533d, acceptance pending. 2026-12-06: Plugin session and data variables implemented at e86bc0d; previous CLI Reliability 47638876954 succeeded, Quality Gate 47638876934 cancelled. Content-safe declared user config substitution and persistent data fixtures added; fresh CI pending. 2026-12-06: reference ignore matcher wired to fresh authorized reads for tracked, untracked and cached candidates; acceptance pending. 2026-12-06: 72528ce CLI Reliability 47639534568 passed; Quality Gate 47639534579 cancelled. Ripgrep ignore rules committed at 52f5e97. Explicit user plugin shell directives, shell frontmatter and durable result projection committed at ae4da75; pending CLI Reliability 47640152560 and Quality Gate 47640152577 at inspection. Added exact receipt, failure, and Core execution contract tests; no pass claimed for newest changes.",
       "gaps": [
         "Reference attachment lifecycle and all content variants not fully migrated; MCP interactive ask approval is not implemented in the reference resolver.",
         "Explicit /add-dir now uses the host directory picker for external/empty directories; ordinary @ discovery still excludes empty directories and does not traverse external paths.",
         "Git metadata cache and root/CWD .ignore/.rgignore filtering connected via permission-checked reads; ignored files never widen the guarded candidate set. Config-file discovery, nested ignore behavior and shell completion remain partial.",
         "Usage ranking uses bounded Ocean prompt history rather than reference persistent per-skill counters.",
-        "Plugin command root, skill directory, persistent data and host session variables connected. Declared non-sensitive options read from private user settings; sensitive values are never loaded from secure storage into prompts. Plugin option configuration UI/secure storage lifecycle, advanced metadata and embedded shell execution remain partial."
+        "Plugin variables and content-safe options connected. Explicit user plugin command shell directives now flow through Core tool calls and durable receipts, not nested direct shell execution. Model-activated Skill shell lifecycle, option configuration UI/secure storage, Model/Effort metadata and full real-shell acceptance remain pending."
       ],
-      "notes": "Preserve Ocean's command menu ordering, workspace trust, permission gates, versioned Skill activation and native command dispatch. File and remote suggestions do not grant tool authority. Explicit /resume selection resolves to a stable ID; /add-dir Enter submits the typed path rather than implicitly selecting another directory. Status remains partial until contract and real-product acceptance are verified."
+      "notes": "Preserve Ocean's command menu ordering, workspace trust, permission gates, versioned Skill activation and native command dispatch. File and remote suggestions do not grant tool authority. Explicit /resume selection resolves to a stable ID; /add-dir Enter submits the typed path rather than implicitly selecting another directory. Status remains partial until contract and real-product acceptance are verified. Explicit shell preprocessing uses deterministic invocation IDs, exact paired receipts, bounded outputs, and a model-request-only projection; transcript evidence remains unchanged. PowerShell requires an available authorized host tool rather than silently falling back to Bash."
     }
   ]
 }
