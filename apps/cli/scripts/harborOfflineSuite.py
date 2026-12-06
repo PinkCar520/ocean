@@ -4,6 +4,10 @@ import json
 import ipaddress
 import uuid
 import sys
+import os
+import shutil
+import tempfile
+from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
 from harbor.models.trial.config import TrialConfig
@@ -62,20 +66,63 @@ async def main(root: Path):
     (root / "harbor-offline-report.json").write_text(json.dumps({**data, "harbor": version("harbor"), "controlledEgressPositive": True, "cleanupVerified": True, "trials": reports}, indent=2))
 
 
+@asynccontextmanager
+async def model_socket(task, negative):
+    # Private host directory; only the single socket inode is mounted in main.
+    with tempfile.TemporaryDirectory(prefix="oe-") as directory:
+        path = Path(directory) / "model.sock"
+        mode = "--offline-negative" if negative else "--offline"
+        proc = await asyncio.create_subprocess_exec(
+            "node", str(Path(__file__).with_name("agentEvalHarborHost.mjs")), str(path), task, mode,
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8"},
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        )
+        evidence = {}
+        try:
+            if await asyncio.wait_for(proc.stdout.readline(), 10) != b"READY\n" or not path.is_socket():
+                raise RuntimeError("Host model socket startup failed")
+            yield path, evidence
+        finally:
+            # Close the lifetime pipe, collect only bounded numeric evidence.
+            if proc.stdin is not None:
+                proc.stdin.close()
+            try:
+                output = await asyncio.wait_for(proc.stdout.readline(), 10)
+                await asyncio.wait_for(proc.wait(), 5)
+                if proc.returncode != 0 or len(output) > 4096 or path.exists():
+                    raise RuntimeError("Host model socket cleanup failed")
+                evidence.update(json.loads(output))
+            finally:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+
+
 async def run_trials(root, data, reports, host, port, baseline):
     for negative in (False, True):
         for task in ("bug-fix", "feature"):
             name = "ocean-" + uuid.uuid4().hex[:10] + "-" + task + ("-negative" if negative else "-positive")
-            config = TrialConfig.model_validate({
-                "task": {"path": root / "tasks" / task},
-                "trial_name": name, "trials_dir": root / "trials",
-                "agent": {"import_path": "harborAdapter:OceanInstalledAgent", "kwargs": {"negative": negative, "probe_host": host, "probe_port": port}},
-                "environment": {"type": "docker", "delete": True},
-                "verifier": {"import_path": "harborVerifier:OceanSeparateVerifier", "kwargs": {"oracle_image": data["imageId"]}},
-            })
-            trial = await Trial.create(config)
-            print(f"{task} {'negative' if negative else 'positive'}: trial started", flush=True)
-            result = await trial.run()
+            async with model_socket(task, negative) as (socket, accounting):
+                task_path = root / "relay-tasks" / name / task
+                shutil.copytree(root / "tasks" / task, task_path)
+                # JSON is valid YAML. Preserve native network isolation and mount
+                # only the read-only socket; never a directory or Docker socket.
+                (task_path / "environment" / "docker-compose.yaml").write_text(json.dumps({
+                    "services": {"main": {"network_mode": "none", "volumes": [{
+                        "type": "bind", "source": str(socket), "target": "/run/ocean-model.sock",
+                        "read_only": True, "bind": {"create_host_path": False},
+                    }]}}
+                }))
+                config = TrialConfig.model_validate({
+                    "task": {"path": task_path},
+                    "trial_name": name, "trials_dir": root / "trials",
+                    "agent": {"import_path": "harborAdapter:OceanInstalledAgent", "kwargs": {"negative": negative, "probe_host": host, "probe_port": port}},
+                    "environment": {"type": "docker", "delete": True},
+                    "verifier": {"import_path": "harborVerifier:OceanSeparateVerifier", "kwargs": {"oracle_image": data["imageId"]}},
+                })
+                trial = await Trial.create(config)
+                print(f"{task} {'negative' if negative else 'positive'}: trial started", flush=True)
+                result = await trial.run()
             if await resources() != baseline:
                 raise RuntimeError("Trial container/network cleanup incomplete")
             if result.exception_info is not None:
@@ -95,12 +142,18 @@ async def run_trials(root, data, reports, host, port, baseline):
                 and execution.get("taskId") == task
                 and execution.get("mode") == ("offline-negative" if negative else "offline")
                 and security == {"nonRoot": True, "runtimeReadOnly": True, "oracleAbsent": True, "dockerSocketAbsent": True, "credentialsAbsent": True, "loopbackReachable": True, "egressDenied": True}
+                and execution.get("transport") == "unix-socket"
                 and execution.get("requests") == 3
+                and accounting == {k: execution.get(k) for k in ("requests", "inputTokens", "outputTokens", "usageComplete", "provider")}
+                and accounting["requests"] == 3
+                and accounting["provider"] == {"acceptedResponses": 3, "rejectedResponses": 0, "proxyErrors": 0, "lastRejectedStatus": None}
+                and accounting["usageComplete"] is True
+                and oracle.get("modelSocketAbsent") is True
                 and execution.get("workspaceEvidence") == {"checkpointCount": 1}
             ):
                 raise RuntimeError(f"{name}: parity mismatch")
-            reports.append({"task": task, "negative": negative, "reward": expected, "oracle": oracle, "execution": execution, "security": security, "cleanupVerified": True})
-            print(f"{name}: reward={expected}")
+            reports.append({"task": task, "negative": negative, "reward": expected, "oracle": oracle, "execution": execution, "security": security, "hostAccounting": accounting, "cleanupVerified": True})
+            print(f"{name}: reward={expected}, host requests={accounting['requests']}, Unix socket cleanup verified", flush=True)
 
 
 if __name__ == "__main__":

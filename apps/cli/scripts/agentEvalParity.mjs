@@ -45,6 +45,9 @@ export function compareRunners(good, bad, harbor) {
       assert.equal(e.mode,mode);
       assert.equal(e.usageKind,'synthetic');
       assert.equal(e.executionSucceeded,true);
+      assert.equal(e.transport,'unix-socket');
+      assert.equal(h.oracle.modelSocketAbsent,true);
+      assert.deepEqual(h.hostAccounting,Object.fromEntries(['requests','inputTokens','outputTokens','usageComplete','provider'].map(k=>[k,e[k]])));
       assert.equal(h.cleanupVerified,true);
       for (const field of ['nonRoot','runtimeReadOnly','oracleAbsent','dockerSocketAbsent','credentialsAbsent','loopbackReachable','egressDenied']) assert.equal(h.security[field],true);
       assert.deepEqual(a.workspaceEvidence,{checkpointCount:1});

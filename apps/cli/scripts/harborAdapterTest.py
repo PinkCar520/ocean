@@ -17,7 +17,7 @@ PROBE = {"probe_host": "172.17.0.1", "probe_port": 12345}
 def evidence(mode="offline"):
     return {
         "schemaVersion": 1, "taskId": "bug-fix", "mode": mode,
-        "executionSucceeded": True, "usageKind": "synthetic",
+        "executionSucceeded": True, "usageKind": "synthetic", "transport": "unix-socket",
         "entrySha256": "a" * 64, "candidateSha256": "b" * 64, "requests": 3, "usageComplete": True,
         "workspaceEvidence": {"checkpointCount": 1},
         "provider": {"acceptedResponses": 3, "proxyErrors": 0},

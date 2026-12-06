@@ -74,12 +74,13 @@
         "apps/cli/scripts/agentEvalParity.test.mjs",
         "apps/cli/scripts/agentEvalProvider.mjs",
         "apps/cli/scripts/agentEvalTransport.mjs",
-        "apps/cli/scripts/agentEvalTransport.test.mjs"
+        "apps/cli/scripts/agentEvalTransport.test.mjs",
+        "apps/cli/scripts/agentEvalHarborHost.mjs"
       ],
       "remaining": [
         "Run shared primitive browser tests and verify screenshot evidence; establish reviewed pixel baselines",
         "Production host end-to-end coverage, native verification and remaining workspace test gaps",
-        "D1 exact head d0156b0: Quality 47617778954, actual four trials and parity passed; bounded strict offline isolation/cleanup passed, cancellation and dependency lock and independent closure outstanding. D2.1 trusted host provider/Unix socket relay candidate pending CI and actual Harbor transport integration; no VERIFIED promotion"
+        "D1 exact head d0156b0: four actual trials and parity passed; cancellation, dependency lock and independent closure outstanding. D2.1 unit/baseline and real-model 2/2 passed at c82ca08; full Quality run not yet complete at review. D2.2 actual offline Harbor socket integration candidate: four-trial host accounting, verifier socket absence, cleanup and parity pending exact-head CI; paid cutover remains disabled; no VERIFIED promotion"
       ]
     },
     {

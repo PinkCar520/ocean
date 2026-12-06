@@ -9,7 +9,7 @@ function fixtures() {
     const results=['bug-fix','feature'].map((task,i)=>{
       const candidateSha256=(i===0?'d':'e').repeat(64);
       const shared={candidateSha256,requests:3,inputTokens:36,outputTokens:9,usageComplete:true,workspaceEvidence:{checkpointCount:1},provider:{acceptedResponses:3,rejectedResponses:0,proxyErrors:0,lastRejectedStatus:null}};
-      harbor.trials.push({task,negative,reward:negative?0:1,cleanupVerified:true,oracle:{reward:negative?0:1,code:negative?'ORACLE_ASSERTION_FAILED':'ORACLE_PASS',candidateSha256},security:Object.fromEntries(['nonRoot','runtimeReadOnly','oracleAbsent','dockerSocketAbsent','credentialsAbsent','loopbackReachable','egressDenied'].map(x=>[x,true])),execution:{...structuredClone(shared),taskId:task,mode,entrySha256,usageKind:'synthetic',executionSucceeded:true}});
+      harbor.trials.push({task,negative,reward:negative?0:1,cleanupVerified:true,oracle:{reward:negative?0:1,code:negative?'ORACLE_ASSERTION_FAILED':'ORACLE_PASS',candidateSha256,modelSocketAbsent:true},hostAccounting:Object.fromEntries(['requests','inputTokens','outputTokens','usageComplete','provider'].map(k=>[k,structuredClone(shared[k])])),security:Object.fromEntries(['nonRoot','runtimeReadOnly','oracleAbsent','dockerSocketAbsent','credentialsAbsent','loopbackReachable','egressDenied'].map(x=>[x,true])),execution:{...structuredClone(shared),taskId:task,mode,entrySha256,usageKind:'synthetic',executionSucceeded:true,transport:'unix-socket'}});
       return {id:task,passed:!negative,stage:negative?'oracle_verification':'complete',...(negative?{failure:{code:'ORACLE_ASSERTION_FAILED'}}:{}),...shared};
     });
     return {revision,entrySha256,image:imageId,usageKind:'synthetic',mode,total:2,passed:negative?0:2,results};
@@ -24,4 +24,7 @@ for(const [label, mutate] of [
   ['missing trial',f=>f[2].trials.pop()],
   ['egress',f=>f[2].trials[0].security.egressDenied=false],
   ['usage',f=>f[2].trials[0].execution.inputTokens++],
+  ['host accounting',f=>f[2].trials[0].hostAccounting.requests++],
+  ['missing socket transport',f=>delete f[2].trials[0].execution.transport],
+  ['verifier socket exposed',f=>f[2].trials[0].oracle.modelSocketAbsent=false],
 ]) test('rejects '+label,()=>{const f=fixtures();mutate(f);assert.throws(()=>compareRunners(...f));});

@@ -90,6 +90,7 @@ class OceanInstalledAgent(BaseInstalledAgent):
             and report.get("mode") == expected_mode
             and report.get("executionSucceeded") is True
             and report.get("usageKind") == "synthetic"
+            and report.get("transport") == "unix-socket"
             and report.get("taskId") in ("bug-fix", "feature")
             and report.get("requests") == 3
             and report.get("usageComplete") is True

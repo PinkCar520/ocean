@@ -10,11 +10,13 @@ import { offlineModel } from './agentEvalOffline.mjs';
 import { executeEvalTask } from './agentEvalExecution.mjs';
 
 const [mode, instruction, ...extra] = process.argv.slice(2);
+const relaySocket = '/run/ocean-model.sock';
 let stage = 'preflight';
 let home;
 try {
   assert.equal(process.versions.node.split('.')[0], '24');
   assert.ok(['--offline', '--offline-negative'].includes(mode) && extra.length === 0);
+  assert.ok((await lstat(relaySocket)).isSocket(), 'Required model socket missing');
   const task = cases.find(c => c.prompt === instruction?.trim());
   assert.ok(task, 'Unknown fixed task');
   const project = await realpath('/app');
@@ -28,10 +30,10 @@ try {
   const stats = { requests: 0, inputTokens: 0, outputTokens: 0, usageComplete: true };
   const provider = { acceptedResponses: 0, rejectedResponses: 0, proxyErrors: 0, lastRejectedStatus: null };
   const workspaceEvidence = await executeEvalTask({ task, project, home, entry, mode, model: offlineModel,
-    stats, provider, onStage: value => { stage = value; } });
+    stats, provider, relaySocket, onStage: value => { stage = value; } });
   assert.equal(workspaceEvidence.checkpointCount, 1);
   const result = { schemaVersion: 1, taskId: task.id, mode: mode.slice(2), executionSucceeded: true,
-    usageKind: 'synthetic', entrySha256, candidateSha256: createHash('sha256').update(await readFile(candidate)).digest('hex'), workspaceEvidence, provider, ...stats };
+    usageKind: 'synthetic', transport: 'unix-socket', entrySha256, candidateSha256: createHash('sha256').update(await readFile(candidate)).digest('hex'), workspaceEvidence, provider, ...stats };
   await rm(home, { recursive: true, force: true });
   home = undefined;
   process.stdout.write(JSON.stringify(result) + '\n');

@@ -55,6 +55,10 @@ class OceanSeparateVerifier(BaseVerifier):
     async def verify(self) -> VerifierResult:
         if self.task.short_name not in ("bug-fix", "feature"):
             raise RuntimeError("Unexpected task")
+        # The separate verifier must not inherit the Agent's model socket.
+        probe = await self.environment.exec(command="test ! -e /run/ocean-model.sock && test ! -L /run/ocean-model.sock", timeout_sec=10)
+        if probe.return_code != 0:
+            raise RuntimeError("Verifier model socket isolation failed")
         source = self.trial_paths.host_artifact_path("main", SOURCE)
         data = snapshot(self.trial_paths.artifacts_dir, source)
         with tempfile.TemporaryDirectory(prefix="ocean-harbor-oracle-") as temp:
@@ -79,6 +83,6 @@ class OceanSeparateVerifier(BaseVerifier):
                 (1, {"reward": 0, "code": "ORACLE_ASSERTION_FAILED"}),
             ):
                 raise RuntimeError("Oracle infrastructure failure")
-        evidence = {**result, "candidateSha256": hashlib.sha256(data).hexdigest()}
+        evidence = {**result, "candidateSha256": hashlib.sha256(data).hexdigest(), "modelSocketAbsent": True}
         write_evidence(self.trial_paths.trial_dir, evidence)
         return VerifierResult(rewards={"reward": result["reward"]})
