@@ -215,3 +215,5 @@ export { parseArguments, parseArgumentNames, generateProgressiveArgumentHint, su
 export { parseSkillPaths, matchesSkillPaths } from './skills/conditionalSkills.js';
 
 export { traceWorkerDelivery, traceWorkerModel, traceWorkerTool, traceCliRun, traceCliModel, traceCliTool, recordAgentUsage } from './observability/agentTrace.js';
+
+export { traceContextCompaction, traceContextSummary, type ContextCompactionObservation } from './observability/agentTrace.js';

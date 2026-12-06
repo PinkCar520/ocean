@@ -1,4 +1,4 @@
-import { countTextTokens, validateCompaction, type TokenEncoding } from '@ocean/core';
+import { countTextTokens, validateCompaction, traceContextCompaction, traceContextSummary, type TokenEncoding } from '@ocean/core';
 import { generateText, type ModelMessage } from 'ai';
 import { createHash } from 'node:crypto';
 import { microcompactMessages } from './microcompact.js';
@@ -124,13 +124,23 @@ export async function compactContext(messages: ModelMessage[], options: {
   boundary?: 'user' | 'any';
   persist: (snapshot: Compaction) => Promise<void>;
 }): Promise<ModelMessage[]> {
-  // Telemetry is observational: a consumer callback must never change
-  // compaction, persistence, or agent-loop behavior.
-  const emitMetrics = (metrics: CompactionMetrics): void => {
-    try { options.onMetrics?.(metrics); } catch { /* non-critical observer */ }
-  };
+  return traceContextCompaction('cli', 'inline', options.signal, async report => {
   const previous = options.previous;
   const valid = isValidCompaction(messages, previous);
+  const usage = options.usage;
+  const accounting = usage && Number.isSafeInteger(usage.totalTokens) && usage.totalTokens >= 0
+    && Number.isSafeInteger(usage.messageCount) && usage.messageCount >= (valid ? previous.covered : 0)
+    && usage.messageCount <= messages.length ? 'provider_prefix_plus_estimate' as const : 'local_estimate' as const;
+  const observeMetrics = (metrics: CompactionMetrics): void => report({
+    strategy: metrics.strategy === 'none' && valid ? 'cached' : metrics.strategy,
+    beforeTokens: metrics.beforeTokens, afterTokens: metrics.afterTokens, budgetTokens: metrics.budget,
+    accounting, cachedContext: valid,
+  });
+  // Preserve the original consumer callback contract and isolation.
+  const emitMetrics = (metrics: CompactionMetrics): void => {
+    observeMetrics(metrics);
+    try { options.onMetrics?.(metrics); } catch { /* non-critical observer */ }
+  };
   const effective = restoreCompactedContext(messages, previous);
   const budget = contextBudget(options);
   const systemTokens = contextTokens([{ role: 'system', content: options.systemPrompt }, ...(options.reservedMessages ?? [])]);
@@ -158,7 +168,8 @@ export async function compactContext(messages: ModelMessage[], options: {
   // If microcompaction alone cannot fit, summarize the reduced historical
   // view rather than paying again for stale tool outputs.
   const summaryView = microcompacted !== effective ? microcompacted : effective;
-  const originalFits = contextTokens(effective) + systemTokens < budget;
+  const originalEstimate = contextTokens(effective) + systemTokens;
+  const originalFits = originalEstimate < budget;
   const cannotCompactSafely = (): ModelMessage[] => {
     if (originalFits) {
       emitMetrics({ strategy: 'fallback', beforeTokens: currentTokens + systemTokens, afterTokens: contextTokens(effective) + systemTokens, budget });
@@ -200,7 +211,10 @@ export async function compactContext(messages: ModelMessage[], options: {
   // may still fit. Only fall back when the full context is safely within budget.
   // Do not silently send an oversized request after a failed compaction.
   if ((failures.get(scope) ?? 0) >= 2) {
-    if (originalFits) return effective;
+    if (originalFits) {
+      observeMetrics({ strategy: 'fallback', beforeTokens: currentTokens + systemTokens, afterTokens: originalEstimate, budget });
+      return effective;
+    }
     throw new ContextCompactionError('Context compaction failure limit reached; original context exceeds the configured budget.');
   }
   try {
@@ -210,7 +224,7 @@ export async function compactContext(messages: ModelMessage[], options: {
   let lastError: Error | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     options.signal?.throwIfAborted();
-    const result = await generateText({
+    const result = await traceContextSummary('cli', options.signal, () => generateText({
       model: options.model,
       abortSignal: options.signal,
       maxOutputTokens: Math.min(attempt === 0 ? 2000 : 700, options.outputReserve ?? 4096),
@@ -219,7 +233,7 @@ export async function compactContext(messages: ModelMessage[], options: {
         (sourceWasTrimmed ? ' Earlier history was omitted due to input limits. Do not claim knowledge of omitted messages or completed work.' : '') +
         (attempt ? ' Be extremely concise. Omit redundant descriptions, keep only essential identifiers and unfinished work.' : ''),
       messages: [{ role: 'user', content: JSON.stringify(boundedSource) }],
-    });
+    }), value => value.totalUsage);
     options.signal?.throwIfAborted();
     let parsed: unknown;
     try {
@@ -278,10 +292,14 @@ export async function compactContext(messages: ModelMessage[], options: {
     if (options.signal?.aborted) throw error;
     // Preserve the unmodified effective transcript when it still fits. This
     // can happen when provider usage triggers compaction ahead of our estimate.
-    if (originalFits) return effective;
+    if (originalFits) {
+      observeMetrics({ strategy: 'fallback', beforeTokens: currentTokens + systemTokens, afterTokens: originalEstimate, budget });
+      return effective;
+    }
     throw new ContextCompactionError(
       'Context compaction failed and original context exceeds the configured budget. Start a fresh session or reduce context before retrying.',
       { cause: error },
     );
   }
+  });
 }

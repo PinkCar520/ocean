@@ -2,6 +2,7 @@ import { NodeSDK } from '@opentelemetry/sdk-node';
 import { context, trace, SpanStatusCode } from '@opentelemetry/api';
 import { traceWorkerDelivery, traceWorkerModel, traceWorkerTool } from './worker-trace';
 import { createTraceSdk } from './otel-runtime';
+import { traceContextCompaction, traceContextSummary } from '@ocean/core';
 
 describe('content-free Worker OpenTelemetry', () => {
   const runId = '11111111-1111-4111-8111-111111111111';
@@ -48,6 +49,17 @@ describe('content-free Worker OpenTelemetry', () => {
     cancel.abort();
     await expect(traceWorkerModel({ runId }, cancel.signal, async () => { throw error; })).rejects.toBe(error);
     await traceWorkerTool({ runId: 'private user supplied value' }, async () => ({ error: 'private tool response' }));
+    const live = new AbortController();
+    await traceContextCompaction('worker', 'current_tool_history', live.signal, async report => {
+      await traceContextSummary('worker', live.signal, async () => ({
+        text: 'private summary', usage: { inputTokens: 25, outputTokens: 5 },
+      }), result => result.usage, { runId, stepId });
+      report({ strategy: 'summary', beforeTokens: 9000, afterTokens: 3000, budgetTokens: 8192, accounting: 'local_estimate', cachedContext: false });
+    }, { runId, stepId });
+    await expect(traceContextCompaction('worker', 'session_history', live.signal, async () => { throw error; })).rejects.toBe(error);
+    await traceContextCompaction('worker', 'session_history', live.signal, async report => {
+      report({ strategy: 'cached', beforeTokens: 100, afterTokens: -1, budgetTokens: Infinity, accounting: 'local_estimate', cachedContext: true });
+    });
     await sdk.shutdown();
     expect(executions).toBe(1);
     const root = spans.find(s => s.name === 'ocean.worker.model_delivery')!;
@@ -58,6 +70,17 @@ describe('content-free Worker OpenTelemetry', () => {
     expect(failedTool.status).toBe(SpanStatusCode.ERROR);
     expect(spans.some(s => s.attrs['ocean.operation.outcome'] === 'cancelled')).toBe(true);
     expect(spans.filter(s => s.name === 'ocean.tool.execute').some(s => !('ocean.run.id' in s.attrs) && s.status === SpanStatusCode.ERROR)).toBe(true);
+    const compact = spans.find(s => s.name === 'ocean.context.compact' && s.attrs['ocean.context.strategy'] === 'summary')!;
+    const summary = spans.find(s => s.name === 'ocean.context.summarize')!;
+    expect(summary.parentId).toBe(compact.spanId);
+    expect(summary.traceId).toBe(compact.traceId);
+    expect(summary.attrs).toMatchObject({ 'gen_ai.usage.input_tokens': 25, 'gen_ai.usage.output_tokens': 5 });
+    expect(compact.attrs).toMatchObject({ 'ocean.context.before_tokens_estimate': 9000, 'ocean.context.after_tokens_estimate': 3000, 'ocean.context.budget_tokens': 8192, 'ocean.context.accounting': 'local_estimate' });
+    expect(compact.attrs['gen_ai.usage.input_tokens']).toBeUndefined();
+    const cached = spans.find(s => s.attrs['ocean.context.strategy'] === 'cached')!;
+    expect(cached.attrs['ocean.context.after_tokens_estimate']).toBeUndefined();
+    expect(cached.attrs['ocean.context.budget_tokens']).toBeUndefined();
+    expect(spans.some(s => s.name === 'ocean.context.compact' && s.status === SpanStatusCode.ERROR)).toBe(true);
     expect(JSON.stringify(spans)).not.toContain('private');
   });
 });
