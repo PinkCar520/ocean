@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { startWorkerTracing, stopWorkerTracing } from '../tracing/otel-runtime';
 import { createServer } from 'node:http';
 import { NestFactory } from '@nestjs/core';
 
@@ -14,6 +15,7 @@ import { WorkerService } from './worker.service';
  * 未完成 job 的租约过期后由其他 Worker 或下次启动恢复。
  */
 async function bootstrap(): Promise<void> {
+  const tracing = startWorkerTracing();
   const app = await NestFactory.createApplicationContext(WorkerModule, {
     logger: process.env.WORKER_LOG_LEVEL
       ? [process.env.WORKER_LOG_LEVEL as 'log' | 'debug' | 'warn' | 'error']
@@ -34,7 +36,8 @@ async function bootstrap(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     readinessServer?.close();
-    await app.close();
+    try { await app.close(); }
+    finally { await stopWorkerTracing(tracing); }
     process.exit(0);
   };
 

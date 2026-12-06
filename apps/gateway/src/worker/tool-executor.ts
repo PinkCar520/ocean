@@ -26,6 +26,7 @@ import {
 import { RetryableError, type RunExecutionResult } from './run-runner';
 import { OutboxService } from '../run/outbox.service';
 import { MetricsService } from '../obs/metrics.service';
+import { traceWorkerDelivery, traceWorkerTool } from '../tracing/worker-trace';
 import { AuditService } from '../audit/audit.service';
 import { ToolRegistry } from '../tool/tool.registry';
 import { TerminalToolError } from '../tool/tool.types';
@@ -109,7 +110,7 @@ export class ToolExecutor {
     }
     return this.ownership.run({ job, token, leaseMs }, async () => {
       try {
-        return await this.executeOwned(job);
+        return await traceWorkerDelivery('tool', { runId: job.payload.runId, jobId: job.id }, () => this.executeOwned(job));
       } finally {
         await this.prisma.$executeRaw(Prisma.sql`UPDATE agent_runs SET "executionToken" = NULL, "executionJobId" = NULL WHERE id = ${job.payload.runId} AND "executionToken" = ${token}`).catch(() => undefined);
       }
@@ -494,9 +495,9 @@ export class ToolExecutor {
         }
         invocationStarted = true;
         try {
-          output = normalizeToolOutput(
+          output = await traceWorkerTool({ runId, stepId: step.id }, async () => normalizeToolOutput(
             await tool.execute(executionInput, { runId, userId, spaceId: runCheck.spaceId, toolCallId: toolCall.id }),
-          ) as Prisma.InputJsonValue;
+          ) as Prisma.InputJsonValue);
           if (dynamicReceipt) {
             if (!isDeepStrictEqual(output, dynamicReceipt)) throw new TerminalToolError('Registry Skill changed before activation.');
             output = { ...dynamicReceipt, activationPolicyVersion: decision.policyVersion };

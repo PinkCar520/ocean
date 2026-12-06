@@ -32,6 +32,7 @@ import type {
 import { OutboxService } from '../run/outbox.service';
 import { ToolRegistry } from '../tool/tool.registry';
 import { MetricsService } from '../obs/metrics.service';
+import { traceWorkerDelivery, traceWorkerModel } from '../tracing/worker-trace';
 import type { ToolCall } from '@ocean/contracts';
 
 /**
@@ -127,7 +128,7 @@ export class RunRunner {
     if (disposition === 'obsolete') return { jobId: job.id, runId: job.payload.runId, status: 'succeeded' };
     if (disposition === 'unavailable') return { jobId: job.id, runId: job.payload.runId, status: 'failed', retryable: true, error: 'Run ownership unavailable' };
     return this.ownership.run({ job, token, leaseMs }, async () => {
-      try { return await this.executeOwned(job); }
+      try { return await traceWorkerDelivery('model', { runId: job.payload.runId, jobId: job.id }, () => this.executeOwned(job)); }
       finally {
         await this.prisma.$executeRaw(Prisma.sql`UPDATE agent_runs SET "executionToken" = NULL, "executionJobId" = NULL WHERE id = ${job.payload.runId} AND "executionToken" = ${token}`);
       }
@@ -358,7 +359,7 @@ export class RunRunner {
           runId, step.id, messages, historyLength, takeover.modelId, modelAbort.signal,
         );
         if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
-        const result = await this.modelGateway.generate({
+        const result = await traceWorkerModel({ runId, stepId: step.id }, modelAbort.signal, () => this.modelGateway.generate({
           ...(system && { system }),
           signal: modelAbort.signal,
           messages: projected,
@@ -372,7 +373,7 @@ export class RunRunner {
               buffer = '';
             }
           },
-        });
+        }));
         fullText = result.text;
         reasoning = result.reasoning;
         toolCalls = result.toolCalls;
