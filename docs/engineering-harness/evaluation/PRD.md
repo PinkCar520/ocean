@@ -1,6 +1,6 @@
 # Ocean Agent Evaluation — 产品需求文档
 
-- 版本：v0.1 · Draft for review
+- 版本：v0.2 · Draft for review
 - 日期：2026-12-06
 - 归属：Ocean Engineering Harness；#168 主架构、#176 产品交付验收、#175 当前集成研发
 - 审计基线：a8acdb2ffb56a3442fd14585bd8157fdb90bcac2（PR #175）
@@ -20,12 +20,11 @@ Ocean 已有确定性测试、编译后 CLI/PTY 验收、真实模型冒烟 Eval
 | --- | --- | --- |
 | Anthropic [Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | Task、Trial、Grader、Transcript、Outcome 与两类 Harness 的职责；能力和回归评估；多次试验与独立判定 | 以任务结果和过程证据为中心，明确评估器独立性 |
 | Claude Code [官方 Monitoring](https://code.claude.com/docs/en/monitoring-usage)；仓库内 restored-src/src/utils/telemetry/instrumentation.ts、events.ts、telemetryAttributes.ts、entrypoints/init.ts | OpenTelemetry 初始化、Exporter、信任/配置后初始化、事件属性与敏感内容控制 | 参考生命周期、配置与隐私边界；不移植 Anthropic 私有分析服务或默认身份采集 |
-| Gemini CLI [evals/README.md](https://github.com/google-gemini/gemini-cli/blob/main/evals/README.md)、[场景设计](https://github.com/google-gemini/gemini-cli/blob/main/.gemini/skills/behavioral-evals/references/creating.md)、[telemetry/sdk.ts](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/telemetry/sdk.ts) | 子进程与应用内测试 rig 的区别、工具日志断言、ALWAYS_PASSES/USUALLY_PASSES、历史稳定性晋级、OTel SDK 初始化/配置 | 保留真实产品测试与行为评估区别，使用最小真实项目、负向条件、稳定性分层 |
 | Harbor [Agent adapter: claude_code.py](https://github.com/harbor-framework/harbor/blob/main/src/harbor/agents/installed/claude_code.py)、[仓库开发指南](https://github.com/harbor-framework/harbor/blob/main/AGENTS.md)、[任务格式](https://github.com/harbor-framework/docs/blob/main/guides/creating-tasks.mdx) | Installed Agent、模型接入、ATIF 轨迹能力、任务环境及 verifier 分离 | 候选 Evaluation Harness；优先验证复用路径，不把 adapter 的权限模式照搬进 Ocean |
 | OpenTelemetry [GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/)、[规范仓库](https://github.com/open-telemetry/semantic-conventions-genai) | GenAI 语义约定独立演进 | 统一可观测性语义，选定并固定版本，不假定所有字段稳定 |
 | GitHub [Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)、[Contents API](https://docs.github.com/en/rest/repos/contents) | Job 依赖、权限与文件修改约束 | 按 AGENTS.md 在实现和审查 GitHub 功能前核实最新官方文档 |
 
-说明：参考源码只读检查了上述关键文件，不是对所有外部仓库逐行审计。Gemini evals/test-helper.ts、Harbor agents/base.py 与 installed/base.py 的完整源码此次未能取得；Harbor 的旧 docs 仓库已归档，任务格式必须在选定版本重新验证。外部 main 链接为调研入口，不是锁定版本。技术设计前必须记录实际版本/commit、许可证及适配 API，完成下文 PoC。Anthropic 推荐 Harbor 不等于其所有 Claude Code 产品验收采用 Harbor。
+说明：以 Anthropic 公开评估方法、Claude Code 参考源码及官方文档、Harbor 候选框架和 OpenTelemetry 开放标准为参考范围。只读检查关键文件，不是对外部仓库逐行审计。Harbor v0.28.0 的 BaseAgent、BaseInstalledAgent、Claude Code adapter、Apache-2.0 LICENSE 和任务配置文档已读取，候选 commit 为 `5e117052dfa4a6262c93fc5d5655473b0ce38969`；设计与 PoC 须验证对应版本的安装、运行、独立 verifier、网络、凭据、日志及清理边界。外部 main 链接为调研入口，不是锁定版本。Anthropic 推荐 Harbor 不等于其所有 Claude Code 产品验收采用 Harbor。
 
 ## 3. 现有能力：保留、扩展、待验证
 
@@ -94,7 +93,7 @@ MUST 为交付要求，SHOULD 为后续优先能力，具体接口、依赖选�
 
 ### EV-05 Observability（MUST）
 
-参考 Claude Code/Gemini CLI，在现有 Runtime 事件与 Gateway OTel 能力上定义统一映射及生命周期。采用 OpenTelemetry SDK/OTLP、固定 GenAI 规范版本；与 Session、Run、Turn、Model Call、Tool Call 关联，覆盖权限、Skill、MCP、Subagent、压缩、恢复、错误、耗时及 token 使用。区分权威持久化事件、遥测和独立评估报告；Harbor ATIF 与 OTel 是不同格式，必要时建立版本化适配，不声称天然等价。
+参考 Claude Code 与 OpenTelemetry 官方规范，在现有 Runtime 事件与 Gateway OTel 能力上定义统一映射及生命周期。采用 OpenTelemetry SDK/OTLP、固定 GenAI 规范版本；与 Session、Run、Turn、Model Call、Tool Call 关联，覆盖权限、Skill、MCP、Subagent、压缩、恢复、错误、耗时及 token 使用。区分权威持久化事件、遥测和独立评估报告；Harbor ATIF 与 OTel 是不同格式，必要时建立版本化适配，不声称天然等价。
 验收：同一次真实任务可按 trace/run/trial 关联；在内存/本地测试 exporter 中断言必要 span/events/metrics；父子与传播语义正确；关停/采样/网络失败不改变 Agent 行为；无采集密钥、用户源码、原始提示或工具参数的默认外发。涉及内容采集须单独显式授权、受访问和保留策略约束。高基数 ID 不作为默认 metrics 标签；保留必要的脱敏诊断。
 
 ### EV-06 Capability Evals（MUST）
@@ -104,7 +103,7 @@ MUST 为交付要求，SHOULD 为后续优先能力，具体接口、依赖选�
 
 ### EV-07 Regression Evals（MUST）
 
-对已稳定能力持续评估。参考 Gemini CLI 的孵化与晋级流程，拟议先用夜间多次试验（例如每模型每任务 3 次、至少 7 个运行周期且持续满足批准的稳定性标准）后由独立评审晋级；实际样本、门禁阈值和成本在 DESIGN 批准，不自动将一次 2/2 转成稳定保证。对安全不变量保持确定性严格门禁，不允许概率阈值豁免。
+对已稳定能力持续评估。依据 Anthropic 对 Capability Evals 与 Regression Evals 的区分，通过独立多次 trial、固定任务与基线、可核实的通过率和失败分布确认稳定性后，由独立评审将成熟能力纳入回归集合；实际样本、运行频率、门禁阈值和成本依据 Ocean 的真实测量结果在 DESIGN 中批准，不自动将一次 2/2 转成稳定保证。对安全不变量保持确定性严格门禁，不允许概率阈值豁免。
 验收：能识别本次变更退化与既有失败；同一基线比较；保留每次试验及聚合统计；所有 required regression 与 deterministic quality 均满足才能交付。
 
 ### EV-08 Product Acceptance（MUST）
@@ -131,12 +130,12 @@ Trial/Task/Suite ID 与版本、Ocean artifact/commit、Host 与执行模式、�
 | 阶段 | 交付与退出条件 |
 | --- | --- |
 | 0 · Requirements | PRD 评审、精确源码/覆盖审计及版本/许可证核对；确认成本与隐私范围 |
-| 1 · Design + PoC | 对现有 runner、Gemini eval rig、Harbor Installed Agent 实现做完整对照；用相同两个任务验证真实 Ocean adapter、独立 grader、网络/权限、模型兼容、报告/ATIF 及清理；不得迁移旧门禁前删除现有 runner |
+| 1 · Design + PoC | 对现有 runner、Claude Code 实际执行入口和 Harbor Installed Agent 实现做完整对照；用相同两个任务验证真实 Ocean adapter、独立 grader、网络/权限、模型兼容、报告/ATIF 及清理；不得迁移旧门禁前删除现有 runner |
 | 2 · Behavioral + OTel | 复用现有共享运行时和 Gateway SDK，最小可验收端到端 trace；接入初始真实产品行为任务；故障及安全负例通过 |
 | 3 · Engineering suites | 扩展多文件/构建/测试任务，试运行 capability suite，按实际证据选择稳定回归；Harbor 若通过 PoC，适配而不是重复实现调度 |
 | 4 · Independent acceptance | 精确版本的确定性、交互、行为、工程、性能及 release evidence 汇总至既有账本；不自动宣告所有 Host 交付 |
 
-未决事项：Harbor 固定版本及许可证、是否直接适配/保留现有 runner；Gemini CLI test helper 实现细节；GenAI 规范版本与 exporter/跨进程上下文；全仓 telemetry 覆盖；成本/夜间运行额度与稳定性阈值；真实服务与交互的测试授权；现有 required checks/environment 访问策略。逐项关闭后才能批准相应 DESIGN 或实施阶段。Harbor PoC 不能为通过而使用 broad bypass permissions。
+未决事项：Harbor v0.28.0 候选版本的依赖及实际 PoC、是否直接适配/保留现有 runner；GenAI 规范版本与 exporter/跨进程上下文；全仓 telemetry 覆盖；成本/夜间运行额度与稳定性阈值；真实服务与交互的测试授权；现有 required checks/environment 访问策略。逐项关闭后才能批准相应 DESIGN 或实施阶段。Harbor PoC 不能为通过而使用 broad bypass permissions。
 
 ## 8. 治理
 
