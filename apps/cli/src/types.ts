@@ -65,6 +65,8 @@ export interface SkillManifest {
   arguments?: string[];
   paths?: string[];
   compatibility?: string;
+  /** Plugin command author selects a supported shell; host policy still applies. */
+  shell?: 'bash'|'powershell';
   locales?: Record<string, {
     displayName: string;
     description: string;

@@ -3,6 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionStore } from '../utils/session-store.js';
+import { z } from 'zod';
+import { createSkillActivationTool } from '../tools/skill-tool.js';
+import type { LoadedSkill } from '../types.js';
 
 vi.mock('./core-model-adapter.js', () => ({
   createAiSdkModelPort: () => ({ next: async () => ({ kind: 'complete', text: 'verified response' }) }),
@@ -35,4 +38,25 @@ describe('local Ocean Core SDK integration', () => {
    role: 'assistant', content: 'verified response',
   });
  });
+});
+
+
+it('executes a manually invoked plugin shell through normal Core authorization and durable receipts',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ocean-plugin-shell-'));roots.push(root);
+  const sessionStore=new SessionStore(join(root,'sessions'));
+  const session=await sessionStore.create(root);
+  await sessionStore.save(session.id,root,[{role:'user',content:'/demo:check'}]);
+  const skill:LoadedSkill={source:'plugin',sourcePath:join(root,'check.md'),manifest:{name:'demo:check',description:'Check'},pluginCommand:{},content:'Inspect !\x60printf fixture\x60'};
+  const activation=createSkillActivationTool([skill],()=>({workspace:root,userId:'fixture',sessionId:session.id}));
+  const execute=vi.fn(async()=>({data:{stdout:'FIXTURE_OUTPUT',stderr:''}}));
+  const evaluate=vi.fn(async()=> 'allow' as const);
+  const result=await runOceanCoreLocal({sessionStore,sessionId:session.id,runId:'plugin-shell-run',workspace:root,model:{} as any,systemPrompt:'test',
+    skills:[skill],tools:{activate_skill:{...activation,execute:(input:any,opts:any)=>activation.execute(input,opts)},bash:{inputSchema:z.object({command:z.string()}),execute}},
+    authorization:{evaluate},completion:{verify:async()=>['verified']},runtimeDirectory:join(root,'runtime')});
+  expect(result.snapshot.state).toBe('completed');
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute).toHaveBeenCalledWith({command:'printf fixture'},expect.objectContaining({toolCallId:expect.stringMatching(/^plugin-shell-/)}));
+  expect(evaluate).toHaveBeenCalledWith(expect.objectContaining({toolName:'bash',input:{command:'printf fixture'}}));
+  const saved=await sessionStore.load(session.id,root);
+  expect(JSON.stringify(saved.messages)).toContain('FIXTURE_OUTPUT');
 });

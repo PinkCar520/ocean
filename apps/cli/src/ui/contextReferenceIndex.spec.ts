@@ -57,7 +57,7 @@ it('applies ripgrep ignore rules to tracked and untracked candidates even on cac
     const cache=new ReferenceGitIndexCache();
     const files=['tracked.log','untracked.log','keep.log','public.txt'];
     let rules='*.log\n!keep.log';
-    const read=async(file:string)=>file===join(root,'.ignore')?rules:undefined;
+    const read=async(file:string)=>file===join(await import('node:fs/promises').then(fs=>fs.realpath(root)),'.ignore')?rules:undefined;
     const stages:string[][]=[];
     expect(await filterReferenceFiles(root,files,undefined,items=>stages.push(items),cache,read)).toEqual(['keep.log','public.txt']);
     expect(stages).toEqual([[]]);

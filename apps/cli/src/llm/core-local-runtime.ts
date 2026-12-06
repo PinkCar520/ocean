@@ -24,6 +24,8 @@ import { createSessionSkillPort, type SessionSkillActivation } from '../skills/c
 import { buildCatalogXml } from '../skills/loader.js';
 import { conditionalSkillNames } from '../skills/conditionalSkills.js';
 import { manualSkillInput } from '../skills/manualInvocation.js';
+import { pluginShellPlan, settledPluginShellOutputs, projectPluginShellPrompt } from '../skills/pluginPromptShell.js';
+import { skillRevision } from '../skills/skill-revision.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
 import type { AnyApprovalHandler } from './chat.js';
@@ -414,10 +416,33 @@ async function executeCoreLocal(
           }
         }
         if (manual && !manualSucceeded) throw new Error('User Skill activation failed.');
+        let modelMessages=messages;
+        const selected=manual&&options.skills?.find(skill=>skill.manifest.name===manual.skill_name);
+        if(manual&&selected?.pluginCommand){
+          const body=selected.content;
+          const plan=pluginShellPlan(selected,body,manual.args,options.sessionId,options.runId);
+          if(plan.calls.length){
+            signal?.throwIfAborted();
+            const persisted=await transcript.load(options.sessionId);
+            const binding=skillPort.restoreSkills(persisted,manualId).find(skill=>skill.id===selected.manifest.name);
+            if(!binding||binding.revision!==skillRevision(selected,body))throw Error('Plugin activation changed before shell execution.');
+            const outputs=settledPluginShellOutputs(persisted,plan.calls);
+            const call=plan.calls[outputs.length];
+            if(call){
+              if(!resolveTool(call.name))throw Error('Plugin shell tool is unavailable: '+call.name);
+              // Route through AgentExecutionEngine's normal tool decision,
+              // authorization, hooks, cancellation and durable tool journal.
+              return {kind:'tools' as const,calls:[call]};
+            }
+            modelMessages=projectPluginShellPrompt(messages,manualId,plan.render(outputs));
+            if(!options.prepareContext&&contextTokens([{role:'system',content:requestSystemPrompt},...modelMessages])>=contextBudget({}))
+              throw new ContextCompactionError('Plugin shell context exceeds the request budget.');
+          }
+        }
         const modelPort = options.streaming
           ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onText: options.onText, onStreamEvent: options.onStreamEvent })
           : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools });
-        return traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next(messages, signal, policy));
+        return traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next(modelMessages, signal, policy));
       },
     },
     transcript: {

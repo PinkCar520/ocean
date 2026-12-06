@@ -19,6 +19,7 @@ const skillSchema = z.object({
   arguments: z.union([z.string(), z.array(z.string())]).optional(),
   paths: z.union([z.string(), z.array(z.string())]).optional(),
   compatibility: z.string().optional(),
+  shell: z.unknown().optional(),
   locales: z.record(z.string(), z.object({
     displayName: z.string(),
     description: z.string(),
@@ -69,6 +70,8 @@ function parseFrontmatter(content: string, commandName?: string, pluginRoot?: st
         ...(parsed.data.arguments !== undefined && { arguments: parseArgumentNames(parsed.data.arguments) }),
         ...(parsed.data.paths !== undefined && { paths: parseSkillPaths(parsed.data.paths) }),
         compatibility: parsed.data.compatibility,
+        ...(commandName && typeof parsed.data.shell==='string' && ['bash','powershell'].includes(parsed.data.shell.trim().toLowerCase())
+          ? {shell:parsed.data.shell.trim().toLowerCase() as 'bash'|'powershell'}:{}),
         locales: parsed.data.locales,
       },
       body: body.trim(),
