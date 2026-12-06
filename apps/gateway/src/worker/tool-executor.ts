@@ -4,9 +4,9 @@ import { REGISTRY_SKILL_TOOL, activeRegistrySkills, findRegistrySkill, registryS
 import { runUntilCancellation } from './run-cancellation';
 import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
-import { SubagentRunsService } from '../run/subagent-runs.service';
+import { SubagentRunsService, type SubagentCreationEvidence } from '../run/subagent-runs.service';
 import { DELEGATE_TASK_TOOL, delegateTaskSchema, policyForRun, permitsSubagentTool } from '../run/subagent-policy';
-import { recordSkillActivation, recordSubagentDelegation, recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
+import { recordSkillActivation, recordSubagentLifecycle, recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
@@ -416,6 +416,7 @@ export class ToolExecutor {
         if (!this.subagents) throw new TerminalToolError('Subagent execution is unavailable.');
         const args = delegateTaskSchema.parse(executionInput);
         const subagents = this.subagents;
+        const evidence: SubagentCreationEvidence[] = [];
         await this.fencedTransaction(async (tx) => {
           const modelStep = await tx.runStep.findFirst({
             where: { runId, kind: 'model_call', status: 'succeeded' },
@@ -431,9 +432,9 @@ export class ToolExecutor {
           }
           await subagents.createInTransaction(tx, runId, userId, {
             toolCallId: toolCall.id, agent: args.agent, prompt: args.task,
-          }, true);
+          }, true, evidence);
         });
-        recordSubagentDelegation({ runId, jobId: job.id, invocationId: toolCall.id });
+        for (const item of evidence) recordSubagentLifecycle('worker', runId, item.childRunId, item.stepId, 'queued');
         return { jobId: job.id, runId, status: 'succeeded' };
       }
 

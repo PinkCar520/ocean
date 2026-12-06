@@ -1,6 +1,6 @@
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
-import { skillScopesAllowTool } from '@ocean/core';
+import { skillScopesAllowTool, recordSkillBindings } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
@@ -233,6 +233,8 @@ export class RunRunner {
           ok: true as const, input: run.input, priority: run.priority, spaceId: run.spaceId,
           policy, modelId, reasoningEffort, settings, registrySkills,
           selectedSkillGuidance: metadata?.selectedSkillGuidance,
+          verifiedSkillCount: Array.isArray(metadata?.selectedSkillBindings) ? metadata.selectedSkillBindings.length : 0,
+          skillBindingMode: run.parentRunId ? 'preloaded' as const : 'selected' as const,
           toolNames: Array.isArray(metadata?.toolNames) ? metadata.toolNames : undefined,
         };
       });
@@ -248,6 +250,8 @@ export class RunRunner {
           error: takeover.reason,
         };
       }
+
+      recordSkillBindings({ runId, jobId: job.id }, takeover.skillBindingMode, takeover.verifiedSkillCount);
 
       // A duplicate run delivery cannot overtake a persisted tool delivery.
       // Wait for the existing job, or dispatch an outstanding batch sibling,

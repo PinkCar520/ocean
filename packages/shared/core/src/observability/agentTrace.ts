@@ -272,7 +272,21 @@ export function traceSubagentExecution<T>(childSessionId: string | undefined, si
   }, work, span => outcome(span, signal?.aborted ? 'cancelled' : 'succeeded'), signal);
 }
 
-/** A committed delegation request is not completion of a queued child. */
-export function recordSubagentDelegation(ids: Identity): void {
-  observe(() => trace.getActiveSpan()?.addEvent('ocean.subagent.delegated', { ...identityAttrs(ids), 'ocean.host': 'worker' }));
+/** Durable child creation and settlement are separate observations, never a span spanning queue wait. */
+export function recordSubagentLifecycle(host: 'gateway' | 'worker', parentRunId: string, childRunId: string, stepId: string, state: 'queued' | 'succeeded' | 'failed' | 'cancelled'): void {
+  observe(() => {
+    if (!['queued', 'succeeded', 'failed', 'cancelled'].includes(state)) return;
+    if (!uuid.test(parentRunId) || !uuid.test(childRunId) || !uuid.test(stepId)) return;
+    trace.getTracer(scope, version).startSpan('ocean.subagent.lifecycle', { attributes: {
+      ...identityAttrs({ runId: parentRunId, stepId }), 'ocean.child.run.id': childRunId, 'ocean.host': host, 'ocean.subagent.state': state,
+    } }).end();
+  });
+}
+
+/** Validated frozen bindings at a model delivery boundary, not a fresh Skill activation. */
+export function recordSkillBindings(ids: Identity, mode: 'selected' | 'preloaded', count: number): void {
+  observe(() => {
+    if (!['selected', 'preloaded'].includes(mode) || !Number.isSafeInteger(count) || count <= 0) return;
+    trace.getActiveSpan()?.addEvent('ocean.skill.bindings_verified', { ...identityAttrs(ids), 'ocean.host': 'worker', 'ocean.skill.mode': mode, 'ocean.skill.count': count });
+  });
 }

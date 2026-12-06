@@ -2,7 +2,7 @@ import { NodeSDK } from '@opentelemetry/sdk-node';
 import { context, trace, SpanStatusCode } from '@opentelemetry/api';
 import { traceWorkerDelivery, traceWorkerModel, traceWorkerTool } from './worker-trace';
 import { createTraceSdk } from './otel-runtime';
-import { recordSkillActivation, traceMcpOperation, traceSubagentExecution, recordSubagentDelegation, recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, traceApprovalWait, traceContextCompaction, traceContextSummary } from '@ocean/core';
+import { recordSkillActivation, traceMcpOperation, traceSubagentExecution, recordSubagentLifecycle, recordSkillBindings, recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, traceApprovalWait, traceContextCompaction, traceContextSummary } from '@ocean/core';
 
 describe('content-free Worker OpenTelemetry', () => {
   const runId = '11111111-1111-4111-8111-111111111111';
@@ -85,7 +85,11 @@ describe('content-free Worker OpenTelemetry', () => {
     recordApprovalCancellation('worker', { runId }, -1);
     await traceWorkerDelivery('tool', { runId }, async () => {
       recordSkillActivation('worker', { runId }, 'invoked');
-      recordSubagentDelegation({ runId });
+      recordSkillBindings({ runId }, 'preloaded', 2);
+      recordSkillBindings({ runId }, 'selected', 0);
+      recordSubagentLifecycle('worker', runId, stepId, stepId, 'queued');
+      recordSubagentLifecycle('gateway', runId, stepId, stepId, 'succeeded');
+      recordSubagentLifecycle('gateway', runId, 'private invalid id', stepId, 'failed');
       const reply = { isError: true, content: 'private MCP response' };
       expect(await traceMcpOperation('gateway', 'call_tool', async () => reply)).toBe(reply);
       await expect(traceMcpOperation('cli', 'connect', async () => { throw error; })).rejects.toBe(error);
@@ -99,7 +103,12 @@ describe('content-free Worker OpenTelemetry', () => {
     expect(spans.find(s => s.name === 'ocean.mcp.call_tool')?.status).toBe(SpanStatusCode.ERROR);
     expect(spans.find(s => s.name === 'ocean.mcp.connect')?.status).toBe(SpanStatusCode.ERROR);
     expect(spans.some(s => s.events.some(e => e.name === 'ocean.skill.activated'))).toBe(true);
-    expect(spans.some(s => s.events.some(e => e.name === 'ocean.subagent.delegated'))).toBe(true);
+    const childLifecycle = spans.filter(s => s.name === 'ocean.subagent.lifecycle');
+    expect(childLifecycle.map(s => s.attrs['ocean.subagent.state'])).toEqual(['queued', 'succeeded']);
+    expect(childLifecycle.every(s => s.attrs['ocean.run.id'] === runId && s.attrs['ocean.child.run.id'] === stepId)).toBe(true);
+    const bindings = spans.flatMap(s => s.events).filter(e => e.name === 'ocean.skill.bindings_verified');
+    expect(bindings).toHaveLength(1);
+    expect(bindings[0].attributes).toMatchObject({ 'ocean.skill.mode': 'preloaded', 'ocean.skill.count': 2 });
     const cancellations = spans.filter(s => s.name === 'ocean.approval.cancel_batch');
     expect(cancellations).toHaveLength(1);
     expect(cancellations[0].attrs).toMatchObject({ 'ocean.run.id': runId, 'ocean.approval.cancelled_count': 3 });

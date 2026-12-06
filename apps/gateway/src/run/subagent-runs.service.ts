@@ -1,7 +1,7 @@
 import { childPolicy, configuredSubagentSkills } from './subagent-policy';
 import { preloadRegistrySubagentSkills } from './registry-skill-activation';
 import { PermissionService } from '../skill/permission.service';
-import { replayRuntime } from '@ocean/core';
+import { replayRuntime, recordSubagentLifecycle } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import { assertSelectedSkillBindings } from './selected-run-skills';
 import { runEventSchema } from '@ocean/contracts';
@@ -14,6 +14,7 @@ import {
 import { Prisma, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { OutboxService } from './outbox.service';
+export type SubagentCreationEvidence = { childRunId: string; stepId: string };
 type SubagentRequest = { toolCallId: string; agent: string; prompt: string };
 const terminal = ['succeeded', 'failed', 'cancelled'];
 @Injectable()
@@ -28,7 +29,10 @@ export class SubagentRunsService {
     userId: string,
     input: SubagentRequest,
   ) {
-    return this.db.$transaction(tx => this.createInTransaction(tx, parentId, userId, input));
+    const evidence: SubagentCreationEvidence[] = [];
+    const child = await this.db.$transaction(tx => this.createInTransaction(tx, parentId, userId, input, false, evidence));
+    for (const item of evidence) recordSubagentLifecycle('gateway', parentId, item.childRunId, item.stepId, 'queued');
+    return child;
   }
 
   async createInTransaction(
@@ -37,6 +41,7 @@ export class SubagentRunsService {
     userId: string,
     input: SubagentRequest,
     modelDelegation = false,
+    evidence?: SubagentCreationEvidence[],
   ) {
     if (
       !input ||
@@ -178,6 +183,7 @@ export class SubagentRunsService {
       runId: child.id,
       userId,
     });
+    evidence?.push({ childRunId: child.id, stepId: parentStep.id });
     return child;
   }
   async team(runId: string, userId: string) {
@@ -256,7 +262,8 @@ export class SubagentRunsService {
     for (const parent of parents) await this.reconcile(parent.id);
   }
   async reconcile(parentId: string) {
-    return this.db.$transaction(async (tx) => {
+    const evidence: Array<SubagentCreationEvidence & { state: 'succeeded' | 'failed' | 'cancelled' }> = [];
+    await this.db.$transaction(async (tx) => {
       await tx.$queryRaw(
         Prisma.sql`SELECT id FROM agent_runs WHERE id = ${parentId} FOR UPDATE`,
       );
@@ -307,6 +314,8 @@ export class SubagentRunsService {
           },
         });
         await this.stepEvent(tx, updated, 'run.step_completed');
+        if (child.status === 'succeeded' || child.status === 'failed' || child.status === 'cancelled')
+          evidence.push({ childRunId: child.id, stepId: step.id, state: child.status });
       }
       if (children.some((child) => !terminal.includes(child.status))) return;
       const metadata = { ...(parent.metadata as any), subagentsPending: false };
@@ -330,6 +339,7 @@ export class SubagentRunsService {
           userId: parent.userId,
         });
     });
+    for (const item of evidence) recordSubagentLifecycle('gateway', parentId, item.childRunId, item.stepId, item.state);
   }
   private async stepEvent(
     tx: Prisma.TransactionClient,

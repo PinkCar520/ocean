@@ -224,4 +224,4 @@ export { recordApprovalLifecycle, recordToolAuthorization } from './observabilit
 
 export { recordApprovalCancellation } from './observability/agentTrace.js';
 
-export { recordSkillActivation, traceMcpOperation, traceSubagentExecution, recordSubagentDelegation } from './observability/agentTrace.js';
+export { recordSkillActivation, traceMcpOperation, traceSubagentExecution, recordSubagentLifecycle, recordSkillBindings } from './observability/agentTrace.js';
