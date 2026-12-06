@@ -185,3 +185,33 @@ export function traceContextSummary<T>(
     }
   }, signal);
 }
+
+/** Observe only bounded permission outcomes, never policy rules or tool inputs. */
+export function recordPermissionDecision(host: 'core' | 'worker', ids: Identity, action: unknown): void {
+  observe(() => {
+    if (action !== 'allow' && action !== 'deny' && action !== 'ask') return;
+    trace.getActiveSpan()?.addEvent('ocean.permission.decision', {
+      ...identityAttrs(ids), 'ocean.permission.host': host, 'ocean.permission.action': action,
+    });
+  });
+}
+
+/** CLI/Core approval wait is an actual local operation. A verdict is not final authorization. */
+export function traceApprovalWait<T>(ids: Identity, work: () => Promise<T>): Promise<T> {
+  return withSpan('ocean.approval.wait', { ...identityAttrs(ids), 'ocean.approval.host': 'core' }, work,
+    (span, value) => {
+      const kind = value && typeof value === 'object' && 'kind' in value ? value.kind : undefined;
+      const result = value === true || kind === 'permission_update_allow' || kind === 'command_allow' || kind === 'skill_activation_allow'
+        ? 'allow' : kind === 'explicit_denial' ? 'deny' : 'not_granted';
+      span.setAttribute('ocean.approval.verdict', result);
+      outcome(span, 'succeeded');
+    });
+}
+
+/** A Worker gate is a delivery-local observation, not a span across user wait or a new approval. */
+export function recordApprovalGate(ids: Identity, gate: { executable: boolean; rejected?: boolean }): void {
+  observe(() => trace.getActiveSpan()?.addEvent('ocean.approval.gate', {
+    ...identityAttrs(ids), 'ocean.approval.host': 'worker',
+    'ocean.approval.gate_state': gate.executable ? 'executable' : gate.rejected ? 'rejected' : 'not_executable',
+  }));
+}

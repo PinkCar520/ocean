@@ -6,7 +6,7 @@ import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
 import { SubagentRunsService } from '../run/subagent-runs.service';
 import { DELEGATE_TASK_TOOL, delegateTaskSchema, policyForRun, permitsSubagentTool } from '../run/subagent-policy';
-import { canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
+import { recordPermissionDecision, recordApprovalGate, canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
@@ -212,6 +212,7 @@ export class ToolExecutor {
       const decision = server === undefined
         ? this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input)
         : this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input, server);
+      recordPermissionDecision('worker', { runId, jobId: job.id }, decision.action);
       const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown; selectedSkillApprovalTools?: unknown; selectedSkillBindings?: unknown; selectedSkillGuidance?: unknown } | null;
       const nonInteractive = metadata?.nonInteractive === true;
       const authorizeSkill = (slug: string) => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug });
@@ -337,6 +338,7 @@ export class ToolExecutor {
           if (!hookGranted && !permissionDenial) {
             if (sdkApproval && !verdict.blocked && !verdict.permission) {
               const gate = await this.ensureApproval(runId, userId, toolCall, approvalDecision, argsHash, sessionId);
+          recordApprovalGate({ runId, jobId: job.id }, gate);
               if (gate.approvalId && (gate.executable || gate.rejected)) {
                 const step = await this.prisma.runStep.findUnique({
                   where: { id: gate.approvalId }, select: { runId: true, kind: true, checkpoint: true },
@@ -359,6 +361,7 @@ export class ToolExecutor {
           }
         } else if (!sessionGranted) {
           const gate = await this.ensureApproval(runId, userId, toolCall, approvalDecision, argsHash, sessionId);
+              recordApprovalGate({ runId, jobId: job.id }, gate);
           if (!gate.executable) return { jobId: job.id, runId, status: 'succeeded' };
         }
       }

@@ -217,3 +217,5 @@ export { parseSkillPaths, matchesSkillPaths } from './skills/conditionalSkills.j
 export { traceWorkerDelivery, traceWorkerModel, traceWorkerTool, traceCliRun, traceCliModel, traceCliTool, recordAgentUsage } from './observability/agentTrace.js';
 
 export { traceContextCompaction, traceContextSummary, type ContextCompactionObservation } from './observability/agentTrace.js';
+
+export { recordPermissionDecision, traceApprovalWait, recordApprovalGate } from './observability/agentTrace.js';

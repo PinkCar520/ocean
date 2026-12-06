@@ -2,12 +2,12 @@ import { NodeSDK } from '@opentelemetry/sdk-node';
 import { context, trace, SpanStatusCode } from '@opentelemetry/api';
 import { traceWorkerDelivery, traceWorkerModel, traceWorkerTool } from './worker-trace';
 import { createTraceSdk } from './otel-runtime';
-import { traceContextCompaction, traceContextSummary } from '@ocean/core';
+import { recordPermissionDecision, recordApprovalGate, traceApprovalWait, traceContextCompaction, traceContextSummary } from '@ocean/core';
 
 describe('content-free Worker OpenTelemetry', () => {
   const runId = '11111111-1111-4111-8111-111111111111';
   const stepId = '22222222-2222-4222-8222-222222222222';
-  const spans: Array<{ name: string; traceId: string; spanId: string; parentId?: string; attrs: Record<string, unknown>; status: number }> = [];
+  const spans: Array<{ name: string; traceId: string; spanId: string; parentId?: string; attrs: Record<string, unknown>; status: number; events: Array<{ name: string; attributes?: Record<string, unknown> }> }> = [];
   let sdk: NodeSDK;
 
   beforeAll(() => {
@@ -18,7 +18,7 @@ describe('content-free Worker OpenTelemetry', () => {
         export(batch, callback) {
           for (const s of batch) spans.push({
             name: s.name, traceId: s.spanContext().traceId, spanId: s.spanContext().spanId,
-            parentId: s.parentSpanContext?.spanId, attrs: { ...s.attributes }, status: s.status.code,
+            parentId: s.parentSpanContext?.spanId, attrs: { ...s.attributes }, status: s.status.code, events: s.events.map(e => ({ name: e.name, attributes: e.attributes })),
           });
           callback({ code: 0 });
         },
@@ -60,7 +60,30 @@ describe('content-free Worker OpenTelemetry', () => {
     await traceContextCompaction('worker', 'session_history', live.signal, async report => {
       report({ strategy: 'cached', beforeTokens: 100, afterTokens: -1, budgetTokens: Infinity, accounting: 'local_estimate', cachedContext: true });
     });
+    await traceWorkerDelivery('tool', { runId }, async () => {
+      recordPermissionDecision('worker', { runId }, 'ask');
+      recordPermissionDecision('worker', { runId }, 'private invalid action');
+      recordApprovalGate({ runId }, { executable: false });
+      recordApprovalGate({ runId }, { executable: true });
+      recordApprovalGate({ runId }, { executable: false, rejected: true });
+      recordPermissionDecision('core', { runId }, 'deny');
+      let calls = 0;
+      const verdict = { kind: 'explicit_denial' as const, hidden: 'private detail' };
+      expect(await traceApprovalWait({ runId }, async () => { calls++; return verdict; })).toBe(verdict);
+      expect(calls).toBe(1);
+      await traceApprovalWait({ runId }, async () => true);
+      await expect(traceApprovalWait({ runId }, async () => { throw error; })).rejects.toBe(error);
+      return { status: 'succeeded' as const };
+    });
     await sdk.shutdown();
+    const permissionRoot = spans.find(s => s.name === 'ocean.worker.tool_delivery')!;
+    expect(permissionRoot.events.map(e => e.name)).toEqual(['ocean.permission.decision', 'ocean.approval.gate', 'ocean.approval.gate', 'ocean.approval.gate', 'ocean.permission.decision']);
+    expect(permissionRoot.events.filter(e => e.name === 'ocean.approval.gate').map(e => e.attributes?.['ocean.approval.gate_state'])).toEqual(['not_executable', 'executable', 'rejected']);
+    const waits = spans.filter(s => s.name === 'ocean.approval.wait');
+    expect(waits).toHaveLength(3);
+    expect(waits.every(s => s.parentId === permissionRoot.spanId)).toBe(true);
+    expect(waits.map(s => s.attrs['ocean.approval.verdict'])).toEqual(['deny', 'allow', undefined]);
+    expect(waits[2].status).toBe(SpanStatusCode.ERROR);
     expect(executions).toBe(1);
     const root = spans.find(s => s.name === 'ocean.worker.model_delivery')!;
     const modelSpan = spans.find(s => s.name === 'ocean.model.call' && s.parentId === root.spanId)!;
