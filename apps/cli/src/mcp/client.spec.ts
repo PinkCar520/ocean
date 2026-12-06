@@ -299,3 +299,26 @@ it('discovers prompt-only servers and fetches a paginated prompt over real stdio
     expect(await manager.getPrompt('docs','review',{target:'README.md'})).toMatchObject({messages:[{role:'user',content:{type:'text',text:'Review README.md'}}]});
   } finally {await manager.disconnectAll();await rm(root,{recursive:true,force:true});}
 });
+
+it('uses separate real stdio connections for inline child MCP and closes only the child', async () => {
+  const spec = normalizeMcpConfig({ mcpServers: { echo: { command: process.execPath, args: [resolve('src/mcp/fixtures/echo.mjs')] } } }).mcpServers;
+  const parent = new McpClientManager({ workspacePath: process.cwd() });
+  const child = new McpClientManager({ workspacePath: process.cwd() });
+  const denied = new McpClientManager({ workspacePath: process.cwd() });
+  try {
+    await expect(denied.connectScopedServers(spec, async () => false)).rejects.toThrow('not authorized');
+    expect(denied.getServerStatuses()).toEqual([]);
+    await parent.connectScopedServers(spec, async () => true);
+    const authorize = vi.fn(async () => true);
+    await child.connectScopedServers(spec, authorize);
+    expect(authorize).toHaveBeenCalledOnce();
+    const childTools = await child.getAllTools();
+    const parentTools = await parent.getAllTools();
+    expect(childTools.map(tool => tool.name)).toEqual(parentTools.map(tool => tool.name));
+    expect(childTools.length).toBeGreaterThan(0);
+    await child.disconnectAll();
+    expect(await child.getAllTools()).toEqual([]);
+    expect(parent.getServerStatuses()[0].status).toBe('connected');
+    expect((await parent.getAllTools()).length).toBe(parentTools.length);
+  } finally { await Promise.all([parent.disconnectAll(), child.disconnectAll(), denied.disconnectAll()]); }
+}, 30000);

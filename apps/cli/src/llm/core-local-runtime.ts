@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import type { AgentMcpHost } from '../tools/index.js';
 import type { ModelMessage } from 'ai';
 import {
   AgentExecutionEngine,
@@ -61,6 +62,7 @@ type CoreLocalOptions = {
   systemPrompt: string;
   tools: Record<string, any>;
   delegation?: { approvalHandler?: AnyApprovalHandler };
+  agentMcpHost?: AgentMcpHost;
   /** The discovery catalog is the authority for Skill allowed-tools. */
   skills?: readonly LoadedSkill[];
   authorization: ToolAuthorization;
@@ -274,6 +276,22 @@ async function executeCoreLocal(
       signal: options.signal,
       approvalHandler: options.delegation?.approvalHandler,
       skills: options.skills,
+      ...(options.agentMcpHost && { openInlineMcp: (servers: Parameters<AgentMcpHost>[0], invocationId: string, signal: AbortSignal) =>
+        options.agentMcpHost!(servers, async server => {
+          signal.throwIfAborted();
+          // Separate startup consent, immutable target; no env/header values.
+          const configDigest = createHash('sha256').update(JSON.stringify(server)).digest('hex');
+          const url = server.url ? new URL(server.url) : undefined;
+          const input = { server: server.id, transport: server.type ?? 'stdio', command: server.command, args: server.args,
+            ...(url && { endpoint: url.origin + url.pathname }), envKeys: Object.keys(server.env ?? {}), headerKeys: Object.keys(server.headers ?? {}), configDigest };
+          const policy = { runId: options.runId, invocationId: 'agent-mcp-' + createHash('sha256').update(JSON.stringify([invocationId, configDigest])).digest('hex'),
+            toolName: 'mcp__' + server.id + '__connect', input };
+          const version = await options.authorization.policyVersion?.();
+          if (!version || await options.authorization.evaluate(policy) === 'deny' || !options.authorization.approve) return false;
+          const approved = await options.authorization.approve(policy);
+          signal.throwIfAborted();
+          return approved === true && version === await options.authorization.policyVersion?.() && await options.authorization.evaluate(policy) !== 'deny';
+        }, signal) }),
       authorizeSkillPreload: async name => {
         const version = await options.authorization.policyVersion?.();
         const decision = await options.authorization.evaluate({ runId: options.runId, invocationId: 'subagent-preload:' + name,
@@ -317,7 +335,10 @@ async function executeCoreLocal(
           authorization: { ...options.authorization,
             evaluate: async context => {
               const decision = await options.authorization.evaluate(context);
-              return context.toolName.startsWith('mcp__') && decision !== 'deny' ? 'ask' : decision;
+              if (!context.toolName.startsWith('mcp__') || decision === 'deny') return decision;
+              const tool = child.tools[context.toolName];
+              if (!tool?.permissionServer || await tool.beforeApproval?.(context.input)) return 'deny';
+              return 'ask';
             },
             canReuseCommandGrant: async context => !context.toolName.startsWith('mcp__') &&
               !!await options.authorization.canReuseCommandGrant?.(context),
@@ -363,7 +384,7 @@ async function executeCoreLocal(
       forkBinding: { id: skill.manifest.name, source: skill.source ?? 'project', revision: skillRevision(skill, skill.content),
         allowedTools: skill.manifest['allowed-tools'], requiresApproval: skill.manifest['requires-approval'] },
     });
-  });
+  }, options.signal);
   const conditionalSkills = (options.skills ?? []).filter(skill => skill.manifest.paths?.length);
   let conditionalNames = new Set<string>();
   let requestSystemPrompt = systemPrompt;

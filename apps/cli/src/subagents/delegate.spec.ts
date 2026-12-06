@@ -320,7 +320,7 @@ it('loads named agent MCP references and exposes only selected Host adapters thr
       'mcpServers: [docs]', 'tools: ["*"]', 'disallowedTools: [mcp__docs__hidden]',
       '---', 'Review'].join('\n'));
     await writeFile(join(dir, 'inline.md'), ['---', 'name: inline', 'description: Unsafe inline',
-      'mcpServers: [{unsafe: {command: node}}]', '---', 'Do not run'].join('\n'));
+      'mcpServers: [{unsafe: {args: []}}]', '---', 'Do not run'].join('\n'));
     const definitions = loadSubagents(root, home);
     expect(definitions).toHaveLength(1);
     expect(definitions[0].mcpServers).toEqual(['docs']);
@@ -336,5 +336,32 @@ it('loads named agent MCP references and exposes only selected Host adapters thr
     });
     await tool.execute({ agent: 'review', task: 'Inspect' }, { toolCallId: 'named-mcp' });
     expect(run.mock.calls[0][1].tools).toEqual({ mcp__docs__read: docs });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('loads inline MCP config, rejects an absent Host, isolates same-name connections and cleans up on success and failure', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-inline-agent-mcp-'));
+  try {
+    const dir = join(root, '.ocean', 'agents');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'inline.md'), ['---', 'name: inline', 'description: Inline', 'mcpServers: [{docs: {command: node, args: [server.js]}}]', 'tools: ["*"]', '---', 'Inspect'].join('\n'));
+    const [definition] = loadSubagents(root, join(root, 'home'));
+    expect(definition.inlineMcpServers).toMatchObject([{ id: 'docs', command: 'node', args: ['server.js'] }]);
+    const old = { permissionServer: 'docs', execute: vi.fn() };
+    const fresh = { permissionServer: 'docs', execute: vi.fn() };
+    const run = vi.fn().mockResolvedValue({ text: 'done' });
+    const parent = { model: {}, systemPrompt: '', tools: { mcp__docs__old: old, mcp__docs__read: old, file_read: {} }, run };
+    await expect(createDelegationTool([definition], parent).execute({ agent: 'inline', task: 'Read' }, { toolCallId: 'blocked' })).rejects.toThrow('authorized Host');
+    expect(run).not.toHaveBeenCalled();
+    const close = vi.fn(async () => {});
+    const openInlineMcp = vi.fn(async () => ({ tools: { mcp__docs__read: fresh }, close }));
+    const tool = createDelegationTool([definition], { ...parent, openInlineMcp });
+    await tool.execute({ agent: 'inline', task: 'Read' }, { toolCallId: 'ok' });
+    expect(run.mock.calls[0][1].tools).toEqual({ mcp__docs__read: fresh, file_read: {} });
+    expect(close).toHaveBeenCalledOnce();
+    run.mockRejectedValueOnce(Error('child failed'));
+    await expect(tool.execute({ agent: 'inline', task: 'Read' }, { toolCallId: 'failed' })).rejects.toThrow('child failed');
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(old.execute).not.toHaveBeenCalled();
   } finally { await rm(root, { recursive: true, force: true }); }
 });

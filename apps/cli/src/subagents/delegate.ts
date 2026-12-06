@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { traceSubagentExecution, skillScopesAllowTool, skillRequiresToolApproval, skillRevisionDigest, substituteArguments } from '@ocean/core';
 import type { LoadedSkill } from '../types.js';
+import { normalizeMcpConfig, type McpServerEntry } from '../mcp/client.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import type { SessionSkillActivation } from '../skills/core-session-skills.js';
 import { pluginContributions } from '../plugins/registry.js';
@@ -21,6 +22,8 @@ export interface SubagentDefinition {
   skills?: string[];
   /** References to already authorized Host MCP connections. */
   mcpServers?: string[];
+  /** Inline transport configurations, never a grant to start a server. */
+  inlineMcpServers?: McpServerEntry[];
 }
 const READ_ONLY = new Set(['file_read', 'grep', 'glob']);
 const REFERENCE_TOOL_NAMES: Readonly<Record<string, string>> = { Read: 'file_read', Grep: 'grep', Glob: 'glob' };
@@ -32,9 +35,7 @@ const agentFrontmatter = z.object({
   maxTurns: z.union([z.number(), z.string()]).optional(),
   memory: z.unknown().optional(),
   skills: z.union([z.string(), z.array(z.string())]).optional(),
-  // Inline server objects require independent trusted transport assembly; never
-  // execute an arbitrary command declared in agent frontmatter.
-  mcpServers: z.array(z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)).max(32).optional(),
+  mcpServers: z.array(z.union([z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/), z.record(z.string(), z.unknown())])).max(32).optional(),
 }).passthrough();
 
 /** Reference markdownConfigLoader tool-list semantics, adapted to the existing
@@ -125,11 +126,26 @@ export function loadSubagents(workspace: string, home = homedir()): SubagentDefi
         const maxSteps = Number(fields.maxTurns ?? 8);
         if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || maxSteps > 16) continue;
         const memory = isAgentMemoryScope(fields.memory) && agentMemoryScopeAllowed(fields.memory, source) ? fields.memory : undefined;
-        const mcpServers = [...new Set(fields.mcpServers ?? [])];
+        const mcpServers: string[] = [];
+        const inlineMcpServers: McpServerEntry[] = [];
+        for (const spec of fields.mcpServers ?? []) {
+          if (typeof spec === 'string') {
+            if (inlineMcpServers.some(server => server.id === spec)) throw new Error('Conflicting MCP server definitions');
+            if (!mcpServers.includes(spec)) mcpServers.push(spec);
+            continue;
+          }
+          const entries = Object.entries(spec);
+          if (entries.length !== 1) throw new Error('Inline MCP server must have exactly one name');
+          const [id, raw] = entries[0];
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.hasOwn(raw, 'id')) throw new Error('Invalid inline MCP config');
+          const [server] = normalizeMcpConfig({ mcpServers: { [id]: raw } }).mcpServers;
+          if (mcpServers.includes(id)) throw new Error('Conflicting MCP server definitions');
+          mcpServers.push(id); inlineMcpServers.push(server);
+        }
         const tools = agentTools(fields.tools, mcpServers.length ? ['*'] : [...READ_ONLY]);
         const disallowedTools = agentTools(fields.disallowedTools, []);
         const skills = agentSkillNames(fields.skills);
-        definitions.set(fields.name, { name: fields.name, description: fields.description.replace(/\\n/g, '\n'), prompt: match[2], tools, disallowedTools, maxSteps, source, ...(skills.length ? { skills } : {}), ...(mcpServers.length ? { mcpServers } : {}), ...(memory ? { memory } : {}) });
+        definitions.set(fields.name, { name: fields.name, description: fields.description.replace(/\\n/g, '\n'), prompt: match[2], tools, disallowedTools, maxSteps, source, ...(skills.length ? { skills } : {}), ...(mcpServers.length ? { mcpServers } : {}), ...(inlineMcpServers.length ? { inlineMcpServers } : {}), ...(memory ? { memory } : {}) });
       } catch { /* Malformed or unsupported definitions cannot contribute executable agents. */ }
     }
   }
@@ -156,6 +172,7 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
   inheritSkills?: () => Promise<readonly SessionSkillActivation[]>;
   skills?: readonly LoadedSkill[];
   authorizeSkillPreload?: (name: string) => Promise<boolean>;
+  openInlineMcp?: (servers: readonly McpServerEntry[], invocationId: string, signal: AbortSignal) => Promise<{ tools: Record<string, any>; close: () => Promise<void> }>;
   history?: ModelMessage[];
   persistence?: { store: SessionStore; sessionId: string; workspace: string };
   /** Future writers must supply a separate authorization boundary; currently no write tools are exposed. */
@@ -192,6 +209,7 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
       const promise = (async () => {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(new Error('Subagent time budget exceeded')), 60_000);
+        let inlineMcp: Awaited<ReturnType<NonNullable<typeof parent.openInlineMcp>>> | undefined;
         let task: NonNullable<StoredSession['subagent']> | undefined;
         let childId: string | undefined;
         let heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -245,7 +263,15 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
           }
           const scopes = inheritedSkills.map(skill => skill.allowedTools);
           const servers = definition.mcpServers ?? [];
-          const tools = Object.fromEntries(Object.entries(parent.tools).filter(([name, tool]) =>
+          const inline = definition.inlineMcpServers ?? [];
+          const inlineIds = inline.map(server => server.id);
+          if (inline.length) {
+            if (!parent.openInlineMcp) throw new Error('Inline agent MCP requires an authorized Host connection factory');
+            inlineMcp = await parent.openInlineMcp(inline, id, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal);
+          }
+          // Never fall back to a similarly named parent connection.
+          const candidates = { ...Object.fromEntries(Object.entries(parent.tools).filter(([name, tool]) => !isAgentMcpTool(name, tool, inlineIds))), ...inlineMcp?.tools };
+          const tools = Object.fromEntries(Object.entries(candidates).filter(([name, tool]) =>
             (READ_ONLY.has(name) || isAgentMcpTool(name, tool, servers)) &&
             skillScopesAllowTool(name, scopes) &&
             (definition.tools.includes('*') || definition.tools.includes(name)) &&
@@ -282,7 +308,10 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
             await persistTask();
           }
           throw error;
-        } finally { clearTimeout(timer); if (heartbeat) clearInterval(heartbeat); busy = false; }
+        } finally {
+          try { await inlineMcp?.close(); }
+          finally { clearTimeout(timer); if (heartbeat) clearInterval(heartbeat); busy = false; }
+        }
       })();
       pending.set(id, { fingerprint, promise });
       return promise;

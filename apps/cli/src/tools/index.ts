@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import { createCheckpointTool } from './checkpoint.js';
 import { jsonSchema } from 'ai';
 import { z } from 'zod';
-import type { McpClientManager } from '../mcp/client.js';
+import { McpClientManager, type McpServerEntry } from '../mcp/client.js';
 import { createBashTool, createFileReadTool, createFileWriteTool, createFileEditTool, createFilePatchTool, createGrepTool, createGlobTool } from './core-tools.js';
 import type { LoadedSkill, ToolContext } from '../types.js';
 import { createSkillActivationTool } from './skill-tool.js';
@@ -65,6 +65,38 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
   for (const tool of createWebTools()) tools[tool.name] = tool;
   tools.activate_skill = createSkillActivationTool(skills, () => ({ workspace: context.cwd, userId: context.userId, sessionId: context.getSessionId?.() ?? context.sessionId }));
   return tools;
+}
+
+/** Host-only factory reuses ordinary MCP schemas and live permission adapters. */
+export type AgentMcpHost = (servers: readonly McpServerEntry[], authorize: (server: McpServerEntry) => Promise<boolean>, signal: AbortSignal) => Promise<{ tools: Record<string, any>; close: () => Promise<void> }>;
+export function createAgentMcpHost(context: ToolContext, planStorage?: PlanStorage, allowedNames?: ReadonlySet<string>): AgentMcpHost {
+  return async (servers, authorize, signal) => {
+    const policy = new PermissionPolicy(context.cwd, undefined, { mode: context.getPermissionMode ?? context.permissionMode,
+      verifyWorkspaceTrust: context.verifyWorkspaceTrust, settings: context.commandPermissionSettings, sources: context.permissionSources,
+      additionalDirectories: context.commandAdditionalDirectories, sessionId: context.getSessionId ?? (() => context.sessionId) });
+    const taskPlan = getTools(context, [], planStorage).task_plan;
+    const version = policy.getPolicyVersion();
+    const manager = new McpClientManager({ workspacePath: context.cwd }, context.verifyWorkspaceTrust);
+    const check = async (server: McpServerEntry) => {
+      context.verifyWorkspaceTrust?.(); signal.throwIfAborted();
+      return !['plan', 'dontAsk'].includes(policy.getMode()) && !await taskPlan.isPlanMode() &&
+        policy.getPolicyVersion() === version && policy.evaluate('mcp__' + server.id + '__connect', {}, server.id) !== 'deny' &&
+        (!allowedNames || [...allowedNames].some(name => name.startsWith('mcp__' + server.id + '__')));
+    };
+    try {
+      await manager.connectScopedServers(servers, async server => {
+        if (!await check(server) || !await authorize(server)) return false;
+        return check(server);
+      }, signal);
+      for (const server of servers) if (!await check(server)) throw new Error('MCP policy changed during child connection setup');
+      const all = await toAgentToolSet(context, manager, [], planStorage);
+      signal.throwIfAborted();
+      const tools = Object.fromEntries(Object.entries(all).filter(([name, tool]) =>
+        tool.permissionServer && servers.some(server => server.id === tool.permissionServer) &&
+        name.startsWith('mcp__' + tool.permissionServer + '__') && (!allowedNames || allowedNames.has(name))));
+      return { tools, close: () => manager.disconnectAll() };
+    } catch (error) { await manager.disconnectAll(); throw error; }
+  };
 }
 
 /** All local and remote SDK tools expose the same optional authorization gates. */

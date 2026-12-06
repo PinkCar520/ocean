@@ -24,7 +24,7 @@ import {
 } from './llm/chat.js';
 import { resolveApiKey } from './utils/auth.js';
 import { gatewayPrintSession } from './llm/gateway-session.js';
-import { toAgentToolSet } from './tools/index.js';
+import { toAgentToolSet, createAgentMcpHost } from './tools/index.js';
 import { createGatewayApprovalHandler } from './approval/gateway-approval.js';
 import { discoverSkills } from './skills/loader.js';
 import { SkillAvailability } from './skills/availability.js';
@@ -670,6 +670,7 @@ async function runSingleQuery(
       await execute({
         sessionId: executionId, prompt: query, workspace: options.workspace,
         model, tools, skills, systemPrompt, authorization, streaming: true, signal,
+        agentMcpHost: createAgentMcpHost(toolContext, sessionStore, options.toolNames),
         ...(!options.toolNames || options.toolNames.has('delegate_task') ? { delegation: { approvalHandler } } : {}),
         maxSteps: options.maxTurns,
         completion: {
@@ -890,7 +891,7 @@ async function runReadlineRepl(options: ReplOptions) {
           prompt: trimmed,
           workspace: options.workspace,
           model, tools, skills, systemPrompt, authorization, streaming: true,
-          delegation: { approvalHandler },
+          delegation: { approvalHandler }, agentMcpHost: createAgentMcpHost(toolContext, sessionStore),
           completion: {
             verify: async (_, text) => {
               if (!text.trim()) return [];

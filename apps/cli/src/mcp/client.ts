@@ -190,6 +190,22 @@ export class McpClientManager {
     }
   }
 
+  /** Child-owned connection set: approve immutable configs before transport startup. */
+  async connectScopedServers(servers: readonly McpServerEntry[], authorize: (server: McpServerEntry) => Promise<boolean>, signal?: AbortSignal): Promise<void> {
+    if (this.config || this.clients.size) throw new Error('Scoped MCP requires a fresh manager');
+    this.verifyWorkspaceTrust?.();
+    const entries = structuredClone([...servers]);
+    try {
+      for (const server of entries) {
+        signal?.throwIfAborted();
+        if (server.enabled === false || !await authorize(structuredClone(server))) throw new Error('Inline MCP connection was not authorized: ' + server.id);
+      }
+      this.config = { mcpServers: entries.map(server => ({ ...server, enabled: true })) };
+      for (const server of this.config.mcpServers) await this.connectServer(server, signal);
+      signal?.throwIfAborted();
+    } catch (error) { await this.disconnectAll(); this.config = null; throw error; }
+  }
+
   /**
    * Connect to all enabled MCP servers
    */
@@ -215,7 +231,8 @@ export class McpClientManager {
   /**
    * Connect to a single MCP server
    */
-  private async connectServer(server: McpServerEntry) {
+  private async connectServer(server: McpServerEntry, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     this.verifyWorkspaceTrust?.();
     const resolvedArgs = server.args.map(arg =>
       replaceEnvVars(arg, process.env)
@@ -251,8 +268,9 @@ export class McpClientManager {
     );
 
     try {
-      await traceMcpOperation('cli', 'connect', () => client.connect(transport, { timeout: 10_000 }));
-      if (client.getServerCapabilities()?.tools) await client.listTools({}, { timeout: 10_000 });
+      await traceMcpOperation('cli', 'connect', () => client.connect(transport, { timeout: 10_000, signal }), signal);
+      if (client.getServerCapabilities()?.tools) await client.listTools({}, { timeout: 10_000, signal });
+      signal?.throwIfAborted();
       this.clients.set(server.id, client);
       client.onclose = () => {
         if (this.clients.get(server.id) !== client) return;

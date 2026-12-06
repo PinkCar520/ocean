@@ -14,7 +14,7 @@ import { buildSystemPrompt } from '../llm/chat.js';
 import { runOceanCoreLocal } from '../llm/core-local-runtime.js';
 import { createCliToolAuthorization } from '../tools/core-tool-authorization.js';
 import { compactContext } from '../llm/compaction.js';
-import { toAgentToolSet } from '../tools/index.js';
+import { toAgentToolSet, createAgentMcpHost } from '../tools/index.js';
 import { discoverSkills } from '../skills/loader.js';
 import { SkillAvailability } from '../skills/availability.js';
 import { McpPanel, type McpPanelInput } from './mcp-panel.js';
@@ -321,7 +321,7 @@ export function InkApp(props: InkAppProps) {
         sessionId, prompt, workspace: props.workspace,
         model, tools: props.tools, skills: props.skills, systemPrompt,
         authorization, streaming: true, signal: abortController.signal,
-        delegation: { approvalHandler: props.approvalHandler },
+        delegation: { approvalHandler: props.approvalHandler }, agentMcpHost: createAgentMcpHost(props.toolContext, props.sessionStore),
         completion: {
           verify: async (_, text) => {
             if (!text.trim()) return [];
