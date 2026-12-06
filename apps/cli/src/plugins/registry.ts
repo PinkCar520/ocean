@@ -11,7 +11,7 @@ const manifestSchema = z.object({
   version: z.string().min(1).max(80),
   description: z.string().max(1000).optional(),
   skills: z.string().min(1).max(512).optional(),
-  commands: z.string().min(1).max(512).optional(),
+  commands: z.union([z.string().min(1).max(512),z.array(z.string().min(1).max(512)).max(32)]).optional(),
   agents: z.string().min(1).max(512).optional(),
   hooks: z.string().min(1).max(512).optional(),
 }).strict();
@@ -53,12 +53,27 @@ export function pluginContributionEntries(kind: 'skills' | 'commands' | 'agents'
       const manifest = pluginManifest(entry.source);
       if (manifest.id !== entry.id || manifest.version !== entry.version) throw new Error('Plugin metadata changed. Run ocean plugins update.');
       const configured = manifest[kind];
-      if (!configured) continue;
-      if (isAbsolute(configured)) throw new Error('Plugin contribution path must be relative.');
-      const contribution = realpathSync(resolve(entry.source, configured));
-      const scope = relative(entry.source, contribution);
-      if (scope === '..' || scope.startsWith(`..${sep}`) || isAbsolute(scope)) throw new Error('Plugin contribution path is outside the package.');
-      directories.push({id: entry.id, directory: contribution, root: entry.source});
+      // The reference loads conventional commands/ as well as explicitly
+      // configured paths. Other contribution kinds retain Ocean's contract.
+      const candidates=kind==='commands'
+        ? ['commands',...(Array.isArray(configured)?configured:configured?[configured]:[])]
+        : configured?[configured as string]:[];
+      const seen=new Set<string>();
+      for(const candidate of candidates){
+        try{
+          if(isAbsolute(candidate))throw Error('Plugin contribution path must be relative.');
+          const lexical=resolve(entry.source,candidate);
+          const scope=relative(entry.source,lexical);
+          if(scope==='..'||scope.startsWith('..'+sep)||isAbsolute(scope))throw Error('Plugin contribution path is outside the package.');
+          const contribution=realpathSync(lexical);
+          if(contribution!==lexical)throw Error('Symlinked plugin contribution path.');
+          if(!lstatSync(contribution).isDirectory())throw Error('Plugin contribution must be a directory.');
+          if(!seen.has(contribution)){seen.add(contribution);directories.push({id:entry.id,directory:contribution,root:entry.source});}
+        }catch(error){
+          if(kind==='commands'&&candidate==='commands'&&(error as NodeJS.ErrnoException).code==='ENOENT')continue;
+          console.warn('[Plugin '+entry.id+'] '+(error as Error).message);
+        }
+      }
     } catch (error) {
       console.warn(`[Plugin ${entry.id}] ${(error as Error).message}`);
     }

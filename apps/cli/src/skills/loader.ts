@@ -34,7 +34,7 @@ function normalizeTools(value: string | string[] | undefined): string[] | undefi
 }
 
 /** Standard YAML parser with typed frontmatter validation. */
-function parseFrontmatter(content: string, commandName?: string): { manifest: SkillManifest | null; body: string } {
+function parseFrontmatter(content: string, commandName?: string, pluginRoot?: string): { manifest: SkillManifest | null; body: string } {
   content = content.replace(/\r\n/g, '\n');
   const match = content.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!match && (!commandName || content.startsWith('---'))) return { manifest: null, body: content };
@@ -43,6 +43,15 @@ function parseFrontmatter(content: string, commandName?: string): { manifest: Sk
   try {
     const raw = yaml.load(source, { schema: yaml.JSON_SCHEMA });
     if (commandName && (!raw || typeof raw !== 'object' || Array.isArray(raw))) return { manifest: null, body };
+    // Resolve only a host-verified package root in declared command policy.
+    // Never expand environment variables or user-supplied argument text.
+    if(pluginRoot&&raw&&typeof raw==='object'&&!Array.isArray(raw)){
+      const record=raw as Record<string,unknown>;
+      const substitute=(value:string)=>value.replace(/\$\{(?:CLAUDE|OCEAN)_PLUGIN_ROOT\}/g,()=>pluginRoot.split(path.sep).join('/'));
+      const allowed=record['allowed-tools'];
+      if(typeof allowed==='string')record['allowed-tools']=substitute(allowed);
+      else if(Array.isArray(allowed))record['allowed-tools']=allowed.map(value=>typeof value==='string'?substitute(value):value);
+    }
     const parsed = skillSchema.safeParse(commandName ? {
       ...(raw as Record<string, unknown>), name: commandName,
       description: (raw as Record<string, unknown>).description ?? body.split('\n').map(line=>line.trim()).find(Boolean)?.slice(0,160) ?? 'Plugin command',
@@ -179,14 +188,21 @@ export function getSkillByName(skills: LoadedSkill[], name: string): LoadedSkill
 /** Reference loadPluginCommands.ts: recursive namespaced Markdown prompt
  * commands, stopping at SKILL.md directories. Reuse versioned activation;
  * embedded shell snippets are not executed during discovery. */
-export function loadPluginCommands(directory: string, pluginId: string): LoadedSkill[] {
+export function loadPluginCommands(directory: string, pluginId: string, pluginRoot = directory): LoadedSkill[] {
   const result: LoadedSkill[] = [];
   const root = fs.realpathSync(directory);
+  const packageRoot=fs.realpathSync(pluginRoot);
+  const contributionScope=path.relative(packageRoot,root);
+  if(path.isAbsolute(contributionScope)||contributionScope==='..'||contributionScope.startsWith('..'+path.sep))return [];
+  let scanned=0;
   const visit = (dir: string, parts: string[]) => {
-    if (parts.length > 16 || result.length >= 512) return;
-    const info = fs.lstatSync(dir);
-    if (!info.isDirectory() || info.isSymbolicLink() || fs.realpathSync(dir) !== dir) return;
-    const entries = fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name));
+    if (parts.length > 16 || result.length >= 512 || scanned>=10000) return;
+    let entries:fs.Dirent[];
+    try{
+      const info=fs.lstatSync(dir);
+      if(!info.isDirectory()||info.isSymbolicLink()||fs.realpathSync(dir)!==dir)return;
+      entries=fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name));
+    }catch{return;}
     const skillFile = parts.length ? entries.find(entry=>entry.isFile() && /^skill\.md$/i.test(entry.name)) : undefined;
     const load = (file: string, nameParts: string[]) => {
       if (result.length >= 512 || nameParts.some(part=>!/^[a-zA-Z0-9_.-]{1,80}$/.test(part))) return;
@@ -197,7 +213,14 @@ export function loadPluginCommands(directory: string, pluginId: string): LoadedS
           throw Error('Unsafe plugin command path');
         const scope = path.relative(root,file);
         if (path.isAbsolute(scope) || scope === '..' || scope.startsWith('..'+path.sep)) throw Error('Plugin command outside contribution');
-        return parseFrontmatter(fs.readFileSync(file,'utf8'),name);
+        if(fs.realpathSync(packageRoot)!==packageRoot)throw Error('Plugin root changed');
+        const parsed=parseFrontmatter(fs.readFileSync(file,'utf8'),name,packageRoot);
+        // Bind the expanded prompt to the same revision used on activation
+        // and recovery. Expansion precedes argument substitution so inputs
+        // containing placeholder syntax remain literal user data.
+        parsed.body=parsed.body.replace(/\$\{(?:CLAUDE|OCEAN)_PLUGIN_ROOT\}/g,()=>packageRoot.split(path.sep).join('/'));
+        if(skillFile)parsed.body=parsed.body.replace(/\$\{(?:CLAUDE|OCEAN)_SKILL_DIR\}/g,()=>path.dirname(file).split(path.sep).join('/'));
+        return parsed;
       };
       try {
         const {manifest} = read();
@@ -212,6 +235,7 @@ export function loadPluginCommands(directory: string, pluginId: string): LoadedS
     };
     if (skillFile) { load(path.join(dir,skillFile.name),parts); return; }
     for (const entry of entries) {
+      if(++scanned>10000||result.length>=512)break;
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) visit(path.join(dir,entry.name),[...parts,entry.name]);
       else if (entry.isFile() && /\.md$/i.test(entry.name))
@@ -236,8 +260,8 @@ export function discoverSkills(workspace: string, home = homedir(), additionalDi
     }
   };
   for (const directory of pluginContributions('skills', home)) addDirectory(directory, 'plugin', 0);
-  for (const {id,directory} of pluginContributionEntries('commands',home)) {
-    for (const skill of loadPluginCommands(directory,id))
+  for (const {id,directory,root} of pluginContributionEntries('commands',home)) {
+    for (const skill of loadPluginCommands(directory,id,root))
       entries.push({descriptor:{id:skill.sourcePath,name:skill.manifest.name,source:'plugin'},skill,rank:0});
   }
   // Reference loadSkillsDir: explicitly added directories contribute project skills.

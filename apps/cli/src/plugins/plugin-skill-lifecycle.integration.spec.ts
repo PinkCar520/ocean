@@ -16,8 +16,12 @@ it('adds and removes a local Skill contribution through the plugin CLI lifecycle
     const plugin = join(root, 'bundle');
     const skill = join(plugin, 'skills', 'fixture-review');
     await Promise.all([mkdir(home), mkdir(workspace), mkdir(skill, { recursive: true })]);
+    await mkdir(join(plugin,'commands'),{recursive:true});
+    await mkdir(join(plugin,'extra'),{recursive:true});
+    await writeFile(join(plugin,'commands','review.md'),'Review fixture from default commands.');
+    await writeFile(join(plugin,'extra','inspect.md'),'Inspect fixture from extra commands.');
     await writeFile(join(plugin, 'ocean-plugin.json'), JSON.stringify({
-      id: 'fixture-plugin', version: '1.0.0', skills: 'skills',
+      id: 'fixture-plugin', version: '1.0.0', skills: 'skills', commands:['commands','extra'],
     }), { mode: 0o600 });
     await writeFile(join(skill, 'SKILL.md'), [
       '---', 'name: fixture-review', 'description: Local plugin test fixture',
@@ -36,7 +40,9 @@ it('adds and removes a local Skill contribution through the plugin CLI lifecycle
     expect(await run('install', plugin)).toBe('fixture-plugin@1.0.0');
     expect(contribution()).toMatchObject({ source: 'plugin',
       manifest: { name: 'fixture-review', 'allowed-tools': ['file_read'] } });
+    expect(discoverSkills(workspace,home).map(s=>s.manifest.name)).toEqual(expect.arrayContaining(['fixture-plugin:review','fixture-plugin:inspect']));
     await run('disable', 'fixture-plugin');
+    expect(discoverSkills(workspace,home).some(s=>s.manifest.name.startsWith('fixture-plugin:'))).toBe(false);
     expect(contribution()).toBeUndefined();
     expect(JSON.parse(await run('list'))).toEqual([expect.objectContaining({ id: 'fixture-plugin', enabled: false })]);
     await run('enable', 'fixture-plugin');

@@ -216,3 +216,19 @@ it('preserves raw arguments with and without named captures', () => {
   expect(substituteArguments('$ARGUMENTS / $0 / $target','"a b" tail',true,['target'])).toBe('"a b" tail / a b / a b');
   expect(substituteArguments('$ARGUMENTS[1] $ARGUMENTS','a b')).toBe('b a b');
 });
+
+
+it('expands verified plugin root and skill directory in templates but leaves arguments literal',async()=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'ocean-plugin-vars-'));
+  try{
+    const canonical=await import('node:fs/promises').then(fs=>fs.realpath(root));
+    const dir=path.join(canonical,'commands','review');
+    await mkdir(dir,{recursive:true});
+    await writeFile(path.join(dir,'SKILL.md'),'---\ndescription: Review\n---\nRoot: ${CLAUDE_PLUGIN_ROOT}\nSkill: ${CLAUDE_SKILL_DIR}\nArgs: $ARGUMENTS');
+    const [skill]=loadPluginCommands(path.join(canonical,'commands'),'demo',canonical);
+    expect(skill.content).toContain(canonical.split(path.sep).join('/'));
+    expect(skill.content).toContain(dir.split(path.sep).join('/'));
+    const result=await createSkillActivationTool([skill]).execute({skill_name:skill.manifest.name,args:'${CLAUDE_PLUGIN_ROOT}'},{skillInvocation:'user'});
+    expect(result).toMatchObject({instructions:expect.stringContaining('Args: ${CLAUDE_PLUGIN_ROOT}')});
+  }finally{await rm(root,{recursive:true,force:true});}
+});
