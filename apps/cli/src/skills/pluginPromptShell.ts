@@ -20,7 +20,7 @@ export function parsePluginShellSpans(body:string):Span[]{
   }
   return spans.sort((a,b)=>a.start-b.start);
 }
-export function pluginShellPlan(skill:LoadedSkill,body:string,args:string,sessionId:string,runId:string){
+export function pluginShellPlan(skill:LoadedSkill,body:string,args:string|undefined,sessionId:string,runId:string,activationId=''){
   if(!skill.pluginCommand)return {calls:[] as Call[],render:(outputs:readonly string[])=>renderSkillInstructions(skill,body,args,sessionId)};
   const spans=parsePluginShellSpans(body);
   if(spans.length>8)throw Error('Plugin command has too many shell directives.');
@@ -28,23 +28,28 @@ export function pluginShellPlan(skill:LoadedSkill,body:string,args:string,sessio
   const calls=spans.map((span,i)=>{
     const command=renderSkillInstructions(skill,span.command,args,sessionId,false);
     if(!command.trim()||command.length>16000||command.includes('\0'))throw Error('Invalid plugin shell command.');
-    return {id:'plugin-shell-'+createHash('sha256').update(JSON.stringify([runId,i,name,command])).digest('hex').slice(0,32),name,input:{command}};
+    return {id:'plugin-shell-'+createHash('sha256').update(JSON.stringify([runId,activationId,i,name,command])).digest('hex').slice(0,32),name,input:{command}};
   });
   const render=(outputs:readonly string[])=>{
     if(outputs.length!==spans.length)throw Error('Incomplete plugin shell receipts.');
     let template='',last=0;
-    const markers=spans.map((_,i)=>'OCEAN_SHELL_OUTPUT_'+createHash('sha256').update(JSON.stringify([runId,i,body,args])).digest('hex'));
-    if(markers.some(marker=>body.includes(marker)||args.includes(marker)))throw Error('Plugin shell output marker collision.');
+    const markers=spans.map((_,i)=>'OCEAN_SHELL_OUTPUT_'+createHash('sha256').update(JSON.stringify([runId,activationId,i,body,args])).digest('hex'));
+    if(markers.some(marker=>body.includes(marker)||args?.includes(marker)))throw Error('Plugin shell output marker collision.');
     for(let i=0;i<spans.length;i++){
       template+=body.slice(last,spans[i].start)+markers[i];
       last=spans[i].end;
     }
     template+=body.slice(last);
-    const rendered=renderSkillInstructions(skill,template,args,sessionId,false);
+    const rendered=renderSkillInstructions(skill,template,args,sessionId,true);
+    // A placeholder consumed inside a directive must not cause an additional
+    // raw argument appendix in the projected prose.
+    const original=renderSkillInstructions(skill,body,args,sessionId,true);
+    const append=args?'\n\nARGUMENTS: '+args:'';
+    const prose=append&&rendered.endsWith(append)&&!original.endsWith(append)?rendered.slice(0,-append.length):rendered;
     // Single replacement pass: arbitrary shell output cannot trigger a
     // further directive or become a replacement-string expression.
     const byMarker=new Map(markers.map((marker,i)=>[marker,outputs[i]]));
-    return rendered.replace(/OCEAN_SHELL_OUTPUT_[a-f0-9]{64}/g,marker=>byMarker.get(marker)??marker);
+    return prose.replace(/OCEAN_SHELL_OUTPUT_[a-f0-9]{64}/g,marker=>byMarker.get(marker)??marker);
   };
   return {calls,render};
 }

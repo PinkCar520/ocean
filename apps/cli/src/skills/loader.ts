@@ -7,6 +7,7 @@ import * as path from 'node:path';
 import { pluginContributions, pluginContributionEntries, substitutePluginUserConfig } from '../plugins/registry.js';
 import type { SkillManifest, LoadedSkill } from '../types.js';
 import { discoverBundledSkills } from './bundled/index.js';
+import { parsePluginShellSpans } from './pluginPromptShell.js';
 
 const skillSchema = z.object({
   name: z.string().trim().min(1),
@@ -220,6 +221,7 @@ export function loadPluginCommands(directory: string, pluginId: string, pluginRo
         if (path.isAbsolute(scope) || scope === '..' || scope.startsWith('..'+path.sep)) throw Error('Plugin command outside contribution');
         if(fs.realpathSync(packageRoot)!==packageRoot)throw Error('Plugin root changed');
         const parsed=parseFrontmatter(fs.readFileSync(file,'utf8'),name,packageRoot);
+        const templateSpans=parsePluginShellSpans(parsed.body);
         // Bind the expanded prompt to the same revision used on activation
         // and recovery. Expansion precedes argument substitution so inputs
         // containing placeholder syntax remain literal user data.
@@ -228,6 +230,7 @@ export function loadPluginCommands(directory: string, pluginId: string, pluginRo
         parsed.body=parsed.body.replace(/\$\{(?:CLAUDE|OCEAN)_PLUGIN_DATA\}/g,()=>dataDirectory.split(path.sep).join('/'));
         if(skillFile)parsed.body=parsed.body.replace(/\$\{(?:CLAUDE|OCEAN)_SKILL_DIR\}/g,()=>path.dirname(file).split(path.sep).join('/'));
         parsed.body=substitutePluginUserConfig(parsed.body,packageRoot,pluginId,home);
+        if(parsePluginShellSpans(parsed.body).length!==templateSpans.length)throw Error('Plugin variable expansion changed shell directive structure.');
         return {...parsed,needsData};
       };
       try {

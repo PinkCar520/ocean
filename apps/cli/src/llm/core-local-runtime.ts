@@ -417,15 +417,28 @@ async function executeCoreLocal(
         }
         if (manual && !manualSucceeded) throw new Error('User Skill activation failed.');
         let modelMessages=messages;
-        const selected=manual&&options.skills?.find(skill=>skill.manifest.name===manual.skill_name);
-        if(manual&&selected?.pluginCommand){
+        // Process only activation calls actually prepared and settled in
+        // this Run. Prior sessions, model text and inherited Skill bindings
+        // do not constitute fresh permission to execute template commands.
+        const runEvents=await events.read(options.runId);
+        const successful=new Set(runEvents.flatMap(event=>event.type==='tool.settled'&&event.outcome==='succeeded'?[event.invocationId]:[]));
+        const activations=runEvents.flatMap(event=>event.type==='tool.prepared'&&event.invocation.toolName==='activate_skill'&&successful.has(event.invocation.id)?[event.invocation]:[]);
+        for(const activation of activations){
+          const input=activation.input;
+          if(!input||typeof input!=='object'||!('skill_name' in input)||typeof input.skill_name!=='string')continue;
+          const selected=options.skills?.find(skill=>skill.manifest.name===input.skill_name);
+          if(!selected?.pluginCommand)continue;
+          const args='args' in input&&typeof input.args==='string'?input.args:undefined;
           const body=selected.content;
-          const plan=pluginShellPlan(selected,body,manual.args,options.sessionId,options.runId);
+          const plan=pluginShellPlan(selected,body,args,options.sessionId,options.runId,activation.id);
           if(plan.calls.length){
             signal?.throwIfAborted();
             const persisted=await transcript.load(options.sessionId);
-            const binding=skillPort.restoreSkills(persisted,manualId).find(skill=>skill.id===selected.manifest.name);
-            if(!binding||binding.revision!==skillRevision(selected,body))throw Error('Plugin activation changed before shell execution.');
+            const binding=skillPort.restoreSkills(persisted,activation.id).find(skill=>skill.id===selected.manifest.name);
+            // An activation can legitimately return a denial/error receipt.
+            // Only a successfully restored, versioned binding starts shell work.
+            if(!binding)continue;
+            if(binding.revision!==skillRevision(selected,body))throw Error('Plugin activation changed before shell execution.');
             const outputs=settledPluginShellOutputs(persisted,plan.calls);
             const call=plan.calls[outputs.length];
             if(call){
@@ -434,7 +447,7 @@ async function executeCoreLocal(
               // authorization, hooks, cancellation and durable tool journal.
               return {kind:'tools' as const,calls:[call]};
             }
-            modelMessages=projectPluginShellPrompt(messages,manualId,plan.render(outputs));
+            modelMessages=projectPluginShellPrompt(modelMessages,activation.id,plan.render(outputs));
             if(!options.prepareContext&&contextTokens([{role:'system',content:requestSystemPrompt},...modelMessages])>=contextBudget({}))
               throw new ContextCompactionError('Plugin shell context exceeds the request budget.');
           }
@@ -442,7 +455,10 @@ async function executeCoreLocal(
         const modelPort = options.streaming
           ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onText: options.onText, onStreamEvent: options.onStreamEvent })
           : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools });
-        return traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next(modelMessages, signal, policy));
+        const decision=await traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next(modelMessages, signal, policy));
+        if(decision.kind==='tools'&&decision.calls.some(call=>call.id.startsWith('plugin-shell-')||call.id.startsWith('manual-skill-')))
+          throw Error('Provider tool call uses a reserved host invocation identity.');
+        return decision;
       },
     },
     transcript: {

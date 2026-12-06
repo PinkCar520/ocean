@@ -20,3 +20,11 @@ it('requires exact durable shell evidence and rejects incomplete and failed outc
   const failed={role:'tool',content:[{type:'tool-result',toolCallId:call.id,toolName:call.name,output:{type:'json',value:{error:'denied'}}}]} as ModelMessage;
   expect(()=>settledPluginShellOutputs([proposal,failed],plan.calls)).toThrow('successfully');
 });
+
+
+it('keeps separate invocation identities when the same plugin is activated twice in a Run',()=>{
+  const first=pluginShellPlan(skill,skill.content,'hello','session','run','activation-a');
+  const second=pluginShellPlan(skill,skill.content,'hello','session','run','activation-b');
+  expect(first.calls.map(call=>call.id)).not.toEqual(second.calls.map(call=>call.id));
+  expect(first.calls.map(call=>call.input)).toEqual(second.calls.map(call=>call.input));
+});
