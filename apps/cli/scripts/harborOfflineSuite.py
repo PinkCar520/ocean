@@ -28,6 +28,7 @@ async def main(root: Path, real_config=None, journal=None):
     cancellation = None
     verifier_cancellation = None
     oracle_attribution = None
+    recovery_reports = []
     # Verify packaged dependencies/startup independently of Harbor orchestration.
     await docker_run("--network", "none", "--user", "node", data["image"], "node", "/opt/ocean/apps/cli/dist/index.js", "--version")
     print("Packaged CLI startup: PASS", flush=True)
@@ -51,6 +52,7 @@ async def main(root: Path, real_config=None, journal=None):
             raise RuntimeError("Positive control cleanup failed")
         await run_trials(root, data, reports, host, port, baseline, real_config, journal)
         if real_config is None:
+            await run_trials(root, data, recovery_reports, host, port, baseline, recovery=True)
             cancellation = await cancellation_probe(root, data, host, port, baseline)
             verifier_cancellation = await cancellation_probe(root, data, host, port, baseline, verifier_phase=True)
             oracle_attribution = await oracle_attribution_probe(root, data, baseline)
@@ -64,6 +66,9 @@ async def main(root: Path, real_config=None, journal=None):
         report.update({"mode": "real", "usageKind": "actual", "model": real_config["OCEAN_EVAL_MODEL"], "total": 2, "passed": sum(r["passed"] for r in reports), "results": reports})
         journal.finish(report)
         return 0 if len(reports) == 2 and report["passed"] == 2 else 1
+    if len(recovery_reports) != 1:
+        raise RuntimeError("Missing deterministic recovery evidence")
+    report["recoveryProbe"] = recovery_reports[0]
     report["cancellation"] = cancellation
     report["verifierCancellation"] = verifier_cancellation
     report["oracleAttribution"] = oracle_attribution
@@ -72,13 +77,15 @@ async def main(root: Path, real_config=None, journal=None):
 
 
 @asynccontextmanager
-async def model_socket(task, negative, real_config=None, *, hold_first=False):
+async def model_socket(task, negative, real_config=None, *, hold_first=False, recovery=False):
+    if recovery and (negative or real_config is not None or hold_first or task != "bug-fix"):
+        raise ValueError("Recovery probe is offline-positive bug-fix only")
     if hold_first and (negative or real_config is not None):
         raise ValueError("Cancellation probe is offline-positive only")
     # Private host directory; only the single socket inode is mounted in main.
     with tempfile.TemporaryDirectory(prefix="oe-") as directory:
         path = Path(directory) / "model.sock"
-        mode = "real" if real_config is not None else ("--offline-negative" if negative else "--offline")
+        mode = "real" if real_config is not None else ("--offline-recovery" if recovery else ("--offline-negative" if negative else "--offline"))
         proc = await asyncio.create_subprocess_exec(
             "node", str(Path(__file__).with_name("agentEvalHarborHost.mjs")), str(path), task, mode, *(["--hold-first-fixture"] if hold_first else []),
             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", **(real_config or {})},
@@ -106,7 +113,9 @@ async def model_socket(task, negative, real_config=None, *, hold_first=False):
                     await proc.wait()
 
 
-async def create_trial(root, data, task, name, socket, host, port, negative=False, real_config=None, *, oracle_name=None, hold_oracle=False):
+async def create_trial(root, data, task, name, socket, host, port, negative=False, real_config=None, *, oracle_name=None, hold_oracle=False, recovery=False):
+    if recovery and (negative or real_config is not None or hold_oracle or task != "bug-fix"):
+        raise ValueError("Recovery probe is offline-positive bug-fix only")
     from harbor.models.trial.config import TrialConfig
     from harbor.trial.trial import Trial
     real = real_config is not None
@@ -125,7 +134,7 @@ async def create_trial(root, data, task, name, socket, host, port, negative=Fals
     config = TrialConfig.model_validate({
         "task": {"path": task_path},
         "trial_name": name, "trials_dir": root / "trials",
-        "agent": {"import_path": "harborAdapter:OceanInstalledAgent", "kwargs": {"negative": negative, "probe_host": host, "probe_port": port, **({"real_model": real_config["OCEAN_EVAL_MODEL"]} if real else {})}},
+        "agent": {"import_path": "harborAdapter:OceanInstalledAgent", "kwargs": {"negative": negative, "probe_host": host, "probe_port": port, **({"recovery": True} if recovery else {}), **({"real_model": real_config["OCEAN_EVAL_MODEL"]} if real else {})}},
         "environment": {"type": "docker", "delete": True},
         "verifier": {"import_path": "harborVerifier:OceanSeparateVerifier", "kwargs": {"oracle_image": data["imageId"], "oracle_name": oracle_name, "hold_oracle": hold_oracle}},
     })
@@ -216,18 +225,21 @@ async def oracle_attribution_probe(root, data, baseline):
     return {"unchanged": original, "runtime": thrown, "infrastructure": infra, "cleanupVerified": True}
 
 
-async def run_trials(root, data, reports, host, port, baseline, real_config=None, journal=None):
+async def run_trials(root, data, reports, host, port, baseline, real_config=None, journal=None, *, recovery=False):
     from harborVerifier import FUNCTIONAL_CODES
+    from harborAdapter import strict_provider_evidence
     real = real_config is not None
-    for negative in ((False,) if real else (False, True)):
-        for task in ("bug-fix", "feature"):
-            name = "ocean-" + uuid.uuid4().hex[:10] + "-" + task + ("-negative" if negative else "-positive")
+    if recovery and (real or journal is not None):
+        raise ValueError("Recovery probe cannot use real model or paid journal")
+    for negative in ((False,) if real or recovery else (False, True)):
+        for task in (("bug-fix",) if recovery else ("bug-fix", "feature")):
+            name = "ocean-" + uuid.uuid4().hex[:10] + "-" + task + ("-recovery" if recovery else ("-negative" if negative else "-positive"))
             if journal is not None:
                 journal.begin(task)
             accounting = {}
             try:
-                async with model_socket(task, negative, real_config) as (socket, accounting):
-                    trial = await create_trial(root, data, task, name, socket, host, port, negative, real_config)
+                async with model_socket(task, negative, real_config, recovery=recovery) as (socket, accounting):
+                    trial = await create_trial(root, data, task, name, socket, host, port, negative, real_config, recovery=recovery)
                     print(f"{task} {'negative' if negative else 'positive'}: trial started", flush=True)
                     result = await trial.run()
             finally:
@@ -280,6 +292,29 @@ async def run_trials(root, data, reports, host, port, baseline, real_config=None
                 reports.append({"id": task, "passed": passed, **({} if passed else {"failure": {"code": code}}), "reward": reward, "oracle": oracle, "execution": execution, "security": security, "hostAccounting": accounting, "cleanupVerified": True})
                 journal.complete(reports[-1])
                 print(f"{task}: " + ("PASS" if passed else f"FAIL [{code}]"), flush=True)
+                continue
+            if recovery:
+                expected_accounting = {"requests": 4, "inputTokens": 36, "outputTokens": 9, "usageComplete": True,
+                    "provider": {"acceptedResponses": 3, "rejectedResponses": 0, "proxyErrors": 1, "lastRejectedStatus": None}}
+                if not (
+                    result.verifier_result.rewards == {"reward": 1}
+                    and oracle["reward"] == 1 and oracle["code"] == "ORACLE_PASS"
+                    and oracle["candidateSha256"] == execution.get("candidateSha256")
+                    and execution.get("entrySha256") == data["entrySha256"]
+                    and execution.get("schemaVersion") == 1 and execution.get("executionSucceeded") is True
+                    and execution.get("mode") == "offline-recovery" and execution.get("usageKind") == "synthetic"
+                    and execution.get("taskId") == "bug-fix" and execution.get("transport") == "unix-socket"
+                    and security == {"nonRoot": True, "runtimeReadOnly": True, "oracleAbsent": True, "dockerSocketAbsent": True, "credentialsAbsent": True, "loopbackReachable": True, "egressDenied": True}
+                    and {k: execution.get(k) for k in expected_accounting} == expected_accounting
+                    and accounting == {**expected_accounting, "diagnostics": [{"stage": "upstream_fetch", "code": "UPSTREAM_TIMEOUT", "attempt": 1}]}
+                    and oracle.get("modelSocketAbsent") is True
+                    and execution.get("workspaceEvidence") == {"checkpointCount": 1}
+                    and not strict_provider_evidence(execution)
+                ):
+                    raise RuntimeError("Recovery probe parity mismatch")
+                reports.append({"task": task, "negative": False, "reward": 1, "oracle": oracle, "execution": execution,
+                    "security": security, "hostAccounting": accounting, "cleanupVerified": True, "strictProviderGateWouldReject": True})
+                print("Harbor recovery probe: first request timeout; CLI recovered; independent Oracle PASS; strict provider gate would reject", flush=True)
                 continue
             if not (
                 result.verifier_result.rewards == {"reward": expected}

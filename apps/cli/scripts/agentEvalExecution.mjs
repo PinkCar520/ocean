@@ -8,6 +8,7 @@ const exec = promisify(execFile);
 const cleanEvalEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' };
 export async function executeEvalTask({ task, project, home, entry, mode, model, stats, provider, onStage, relaySocket }) {
   const offline = mode !== 'real';
+  const recovery = mode === '--offline-recovery';
   const cleanEnv = cleanEvalEnv;
   let workspaceEvidence;
   if (!relaySocket) throw Error('Harbor model socket required');
@@ -32,7 +33,7 @@ export async function executeEvalTask({ task, project, home, entry, mode, model,
     onStage('cli_status');
     if (result?.status !== 'succeeded') throw Error('CLI execution failed');
     onStage('model_requests');
-    if (stats.requests < 1 || (offline && (stats.requests !== 3 || provider.acceptedResponses !== 3 || provider.proxyErrors !== 0))) throw Error('Incomplete model requests');
+    if (stats.requests < 1 || (offline && (stats.requests !== (recovery ? 4 : 3) || provider.acceptedResponses !== 3 || provider.proxyErrors !== (recovery ? 1 : 0) || provider.rejectedResponses !== 0))) throw Error('Incomplete model requests');
     onStage('provider_usage');
     if (!stats.usageComplete) throw Error('Provider did not report token usage');
     onStage('workspace_integrity');

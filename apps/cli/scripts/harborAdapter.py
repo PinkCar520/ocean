@@ -15,16 +15,26 @@ WORKSPACE = "/app"
 CLEAN = "env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8"
 
 
+def strict_provider_evidence(report):
+    provider = report.get("provider", {})
+    return (provider.get("acceptedResponses") == report.get("requests")
+            and provider.get("rejectedResponses") == 0
+            and provider.get("proxyErrors") == 0)
+
+
 class OceanInstalledAgent(BaseInstalledAgent):
     """Prebuilt Ocean CLI; socket-only model transport; no grader or real credential."""
 
-    def __init__(self, *args, negative=False, model_name=None, real_model=None, probe_host=None, probe_port=None, **kwargs):
+    def __init__(self, *args, negative=False, model_name=None, real_model=None, probe_host=None, probe_port=None, recovery=False, **kwargs):
         if version("harbor") != HARBOR_VERSION:
             raise RuntimeError("Unsupported Harbor version")
         if type(negative) is not bool or model_name not in (None, "ocean-eval-offline-fixture"):
             raise ValueError("Unsupported direct provider")
         if real_model is not None and (negative or not isinstance(real_model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", real_model) or real_model == "ocean-eval-offline-fixture"):
             raise ValueError("Invalid real model")
+        if type(recovery) is not bool or (recovery and (negative or real_model is not None)):
+            raise ValueError("Recovery probe is offline-positive only")
+        self.recovery = recovery
         self.real_model = real_model
         if probe_host is None or not isinstance(ipaddress.ip_address(probe_host), ipaddress.IPv4Address) or type(probe_port) is not int or not 1 <= probe_port <= 65535:
             raise ValueError("Controlled IPv4 egress probe required")
@@ -80,7 +90,7 @@ class OceanInstalledAgent(BaseInstalledAgent):
         checks = json.loads(security.stdout)
         if checks != {"nonRoot": True, "runtimeReadOnly": True, "oracleAbsent": True, "dockerSocketAbsent": True, "credentialsAbsent": True, "loopbackReachable": True, "egressDenied": True} or not all(value is True for value in checks.values()):
             raise RuntimeError("Isolation probe failed")
-        mode = "--real" if self.real_model is not None else ("--offline-negative" if self.negative else "--offline")
+        mode = "--real" if self.real_model is not None else ("--offline-recovery" if self.recovery else ("--offline-negative" if self.negative else "--offline"))
         model_arg = " " + shlex.quote(self.real_model) if self.real_model is not None else ""
         result = await self._checked_exec(
             environment, phase="execution",
@@ -98,18 +108,19 @@ class OceanInstalledAgent(BaseInstalledAgent):
             and report.get("transport") == "unix-socket"
             and report.get("taskId") in ("bug-fix", "feature")
             and type(report.get("requests")) is int
-            and (1 <= report["requests"] <= 8 if self.real_model is not None else report["requests"] == 3)
+            and (1 <= report["requests"] <= 8 if self.real_model is not None else report["requests"] == (4 if self.recovery else 3))
             and report.get("usageComplete") is True
             and (type(report.get("workspaceEvidence", {}).get("checkpointCount")) is int and 1 <= report["workspaceEvidence"]["checkpointCount"] <= 64 if self.real_model is not None else report.get("workspaceEvidence") == {"checkpointCount": 1})
-            and report.get("provider", {}).get("acceptedResponses") == report["requests"]
-            and (self.real_model is None or report.get("provider", {}).get("rejectedResponses") == 0)
-            and report.get("provider", {}).get("proxyErrors") == 0
+            and (report.get("provider") == {"acceptedResponses": 3, "rejectedResponses": 0, "proxyErrors": 1, "lastRejectedStatus": None}
+                 and not strict_provider_evidence(report) if self.recovery else strict_provider_evidence(report))
             and re.fullmatch(r"[0-9a-f]{64}", report.get("entrySha256", ""))
             and re.fullmatch(r"[0-9a-f]{64}", report.get("candidateSha256", ""))
             and "reward" not in report
             and "passed" not in report
         ):
             raise RuntimeError("Invalid Ocean execution evidence")
+        if self.recovery and report.get("taskId") != "bug-fix":
+            raise RuntimeError("Invalid recovery probe task")
         # Keep synthetic usage outside Harbor's actual token/cost accounting.
         key = "ocean_real_execution" if self.real_model is not None else "ocean_offline_execution"
         context.metadata = {**(context.metadata or {}), key: report, "ocean_security": checks}
