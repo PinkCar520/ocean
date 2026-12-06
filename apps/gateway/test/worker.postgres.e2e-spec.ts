@@ -31,7 +31,8 @@ import { MCPOAuthService } from '../src/mcp/mcp-oauth.service';
 import { MCPOAuthController } from '../src/mcp/mcp-oauth.controller';
 import { MCPCredentialsController } from '../src/mcp/mcp-credentials.controller';
 import { MCPCredentialsService } from '../src/mcp/mcp-credentials.service';
-import { mcpUserHome, readMCPUserEnv } from '../src/mcp/mcp-client.pool';
+import { MCPClientPool, mcpUserHome, readMCPUserEnv } from '../src/mcp/mcp-client.pool';
+import { createMcpResourceTools } from '../src/tool/mcp-resource.tools';
 import { GatewayHooks } from '../src/worker/gateway-hooks';
 import { PermissionService } from '../src/skill/permission.service';
 import { mkdtempSync, existsSync, readFileSync, rmSync, mkdirSync, writeFileSync, statSync, realpathSync } from 'node:fs';
@@ -200,6 +201,18 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      if (!catalog || catalog.role !== 'user' || !catalog.text) throw new Error('Missing Fork Skill catalog');
      const entry = JSON.parse(catalog.text.slice(catalog.text.indexOf('\n') + 1)).find((item: { name: string }) => item.name === forkPrompt.text!.slice('Gateway fork fixture: '.length));
      return Promise.resolve({ text: '', toolCalls: [{ id: 'fork-fixture', name: 'activate_skill', input: { skill_name: entry.name, revision: entry.revision, args: 'two files' } }] });
+    }
+    const scopedMcpPrompt = req.messages.find(message => message.role === 'user' && message.text.startsWith('Gateway scoped MCP fixture: '));
+    if (scopedMcpPrompt?.role === 'user') {
+     const server = scopedMcpPrompt.text.slice('Gateway scoped MCP fixture: '.length);
+     const descriptor = req.tools?.find(tool => tool.name === 'mcp_call_tool');
+     const schema = descriptor?.inputSchema as { safeParse(input: unknown): { success: boolean } } | undefined;
+     const args = { server: 'docs', name: 'echo', arguments: { text: 'SCOPED_MCP_RESULT' } };
+     if (!schema?.safeParse(args).success || schema.safeParse({ ...args, server: 'other' }).success)
+      throw new Error('Agent MCP server scope was not projected to model schema');
+     const result = req.messages.find(message => message.role === 'tool' && message.toolName === 'mcp_call_tool');
+     if (result) return Promise.resolve({ text: JSON.stringify(result).includes('SCOPED_MCP_RESULT') ? 'SCOPED_MCP_ACCEPTED' : 'SCOPED_MCP_FAILED', toolCalls: [] });
+     return Promise.resolve({ text: '', toolCalls: [{ id: 'scoped-mcp-fixture', name: 'mcp_call_tool', input: { ...args, server } }] });
     }
     if (req.messages.some(message => message.role === 'user' && message.text === 'Gateway delegation fixture')) {
      const result = req.messages.find(message => message.role === 'tool' && message.toolName === 'delegate_task');
@@ -3271,6 +3284,61 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    else process.env.OCEAN_SUBAGENT_POLICIES = previous;
   }
  }, 20000);
+
+ it('enforces named MCP server scope and once-only approval in an actual Worker child and stdio transport', async () => {
+  const previous = process.env.OCEAN_SUBAGENT_POLICIES;
+  process.env.OCEAN_SUBAGENT_POLICIES = JSON.stringify({ 'scoped-mcp-reader': { mcpServers: ['docs'] } });
+  const mcp = new MCPClientPool({ loadConfig: (_workspace: unknown, options: { userHome: string }) => ({
+   mcpServers: options.userHome === mcpUserHome({ userId }) ? ['docs', 'other'].map(id => ({
+    id, name: id, enabled: true, command: process.execPath, args: [resolve('../cli/src/mcp/fixtures/echo.mjs')],
+   })) : [],
+  }) } as any, new ConfigService(), {} as any, {} as any);
+  const call = createMcpResourceTools(mcp).find(tool => tool.name === 'mcp_call_tool')!;
+  const execute = jest.fn(call.execute);
+  const fixtureTool = { ...call, execute };
+  const get = registry.get.bind(registry);
+  const list = registry.list.bind(registry);
+  const getSpy = jest.spyOn(registry, 'get').mockImplementation(name => name === call.name ? fixtureTool : get(name));
+  const listSpy = jest.spyOn(registry, 'list').mockImplementation(() => [...list().filter(tool => tool.name !== call.name), fixtureTool]);
+  const parents: string[] = [];
+  const create = async (server: string) => {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'Scoped MCP parent', metadata: { toolNames: ['mcp_call_tool'] } }).expect(201);
+   const parentId = response.body.run.id; parents.push(parentId);
+   const child = await request(app.getHttpServer()).post(`/api/runs/${parentId}/subagents`).auth(auth(), { type: 'bearer' })
+    .send({ toolCallId: 'scoped-mcp-child', agent: 'scoped-mcp-reader', prompt: 'Gateway scoped MCP fixture: ' + server }).expect(201);
+   return child.body.id as string;
+  };
+  try {
+   const allowed = await create('docs');
+   worker.start(); await waitFor(allowed, 'waiting_for_approval');
+   expect(execute).not.toHaveBeenCalled();
+   const approval = await db.runApproval.findFirstOrThrow({ where: { runId: allowed, status: 'pending' } });
+   await request(app.getHttpServer()).post(`/api/runs/${allowed}/approvals/${approval.id}/decide`)
+    .auth(auth(), { type: 'bearer' }).send({ decision: 'approved', scope: 'once' }).expect(201);
+   await waitFor(allowed, 'succeeded');
+   expect(execute).toHaveBeenCalledTimes(1);
+   expect(execute.mock.calls[0][0]).toMatchObject({ server: 'docs', name: 'echo' });
+   expect(await db.runStep.findFirstOrThrow({ where: { runId: allowed, kind: 'tool_call', status: 'succeeded' } }))
+    .toMatchObject({ output: { content: [{ type: 'text', text: 'SCOPED_MCP_RESULT' }] } });
+   await waitFor(parents[0], 'succeeded');
+   worker.stop();
+   const denied = await create('other');
+   worker.start(); await waitFor(denied, 'failed');
+   expect(execute).toHaveBeenCalledTimes(1);
+   expect(await db.runApproval.count({ where: { runId: denied } })).toBe(0);
+   await waitFor(parents[1], 'failed');
+  } finally {
+   worker.stop();
+   for (const id of parents) {
+    const run = await db.agentRun.findUnique({ where: { id } });
+    if (run && !['succeeded', 'failed', 'cancelled'].includes(run.status))
+     await request(app.getHttpServer()).post(`/api/runs/${id}/cancel`).auth(auth(), { type: 'bearer' }).send({}).timeout(3000).catch(() => {});
+   }
+   getSpy.mockRestore(); listSpy.mockRestore(); await mcp.onModuleDestroy();
+   if (previous === undefined) delete process.env.OCEAN_SUBAGENT_POLICIES; else process.env.OCEAN_SUBAGENT_POLICIES = previous;
+  }
+ }, 30000);
 
  it('prevents child agents from bypassing their tool policy through HTTP tool requests', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
