@@ -219,3 +219,5 @@ export { traceWorkerDelivery, traceWorkerModel, traceWorkerTool, traceCliRun, tr
 export { traceContextCompaction, traceContextSummary, type ContextCompactionObservation } from './observability/agentTrace.js';
 
 export { recordPermissionDecision, traceApprovalWait, recordApprovalGate } from './observability/agentTrace.js';
+
+export { recordApprovalLifecycle, recordToolAuthorization } from './observability/agentTrace.js';

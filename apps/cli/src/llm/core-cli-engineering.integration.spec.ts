@@ -104,6 +104,9 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
       expect(span.traceId).toBe(parent.traceId);
       expect(span.parentSpanId).toBe(parent.spanId);
     }
+    const runEvents = parent.events ?? [];
+    expect(runEvents.filter((e: any) => e.name === 'ocean.permission.decision')).toHaveLength(3);
+    expect(runEvents.filter((e: any) => e.name === 'ocean.tool.authorization')).toHaveLength(3);
     const wire = JSON.stringify(telemetry);
     for (const privateValue of ['engineering-fixture', 'ENGINEERING_FIX_COMPLETE', 'sum.cjs', 'a - b', 'a + b', workspace, 'Fix the sum implementation']) {
       expect(wire).not.toContain(privateValue);

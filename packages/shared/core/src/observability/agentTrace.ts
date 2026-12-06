@@ -215,3 +215,27 @@ export function recordApprovalGate(ids: Identity, gate: { executable: boolean; r
     'ocean.approval.gate_state': gate.executable ? 'executable' : gate.rejected ? 'rejected' : 'not_executable',
   }));
 }
+
+/** Committed lifecycle observations; no fabricated span across asynchronous delivery. */
+export function recordApprovalLifecycle(host: 'gateway' | 'worker', ids: Identity, state: 'requested' | 'approved' | 'rejected' | 'expired' | 'superseded', approvalId: string, startedAt?: Date, decidedAt?: Date): void {
+  observe(() => {
+    if (!['requested', 'approved', 'rejected', 'expired', 'superseded'].includes(state)) return;
+    const attrs: Attributes = { ...identityAttrs(ids), 'ocean.approval.host': host, 'ocean.approval.state': state };
+    if (uuid.test(approvalId)) attrs['ocean.approval.id'] = approvalId;
+    if (startedAt instanceof Date && decidedAt instanceof Date) {
+      const elapsed = decidedAt.getTime() - startedAt.getTime();
+      if (Number.isSafeInteger(elapsed) && elapsed >= 0) attrs['ocean.approval.wait_ms'] = elapsed;
+    }
+    trace.getTracer(scope, version).startSpan('ocean.approval.lifecycle', { attributes: attrs }).end();
+  });
+}
+
+/** Existing permission fence passed; this is not evidence of completed side effects. */
+export function recordToolAuthorization(host: 'core' | 'worker', ids: Identity, source: 'policy' | 'approval' | 'command' | 'session' | 'hook'): void {
+  observe(() => {
+    if (!['policy', 'approval', 'command', 'session', 'hook'].includes(source)) return;
+    trace.getActiveSpan()?.addEvent('ocean.tool.authorization', {
+      ...identityAttrs(ids), 'ocean.authorization.host': host, 'ocean.authorization.source': source,
+    });
+  });
+}

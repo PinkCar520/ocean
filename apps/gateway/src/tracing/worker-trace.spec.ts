@@ -2,7 +2,7 @@ import { NodeSDK } from '@opentelemetry/sdk-node';
 import { context, trace, SpanStatusCode } from '@opentelemetry/api';
 import { traceWorkerDelivery, traceWorkerModel, traceWorkerTool } from './worker-trace';
 import { createTraceSdk } from './otel-runtime';
-import { recordPermissionDecision, recordApprovalGate, traceApprovalWait, traceContextCompaction, traceContextSummary } from '@ocean/core';
+import { recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, traceApprovalWait, traceContextCompaction, traceContextSummary } from '@ocean/core';
 
 describe('content-free Worker OpenTelemetry', () => {
   const runId = '11111111-1111-4111-8111-111111111111';
@@ -75,7 +75,17 @@ describe('content-free Worker OpenTelemetry', () => {
       await expect(traceApprovalWait({ runId }, async () => { throw error; })).rejects.toBe(error);
       return { status: 'succeeded' as const };
     });
+    recordApprovalLifecycle('gateway', { runId }, 'approved', stepId, new Date(1000), new Date(3500));
+    recordApprovalLifecycle('worker', { runId }, 'requested', 'private invalid identifier');
+    recordApprovalLifecycle('gateway', { runId }, 'expired', stepId, new Date(3500), new Date(1000));
+    await traceWorkerTool({ runId, stepId }, async () => { recordToolAuthorization('worker', { runId, stepId }, 'approval'); return {}; });
     await sdk.shutdown();
+    const lifecycle = spans.filter(s => s.name === 'ocean.approval.lifecycle');
+    expect(lifecycle).toHaveLength(3);
+    expect(lifecycle.find(s => s.attrs['ocean.approval.state'] === 'approved')?.attrs).toMatchObject({ 'ocean.approval.id': stepId, 'ocean.approval.wait_ms': 2500 });
+    expect(lifecycle.find(s => s.attrs['ocean.approval.state'] === 'expired')?.attrs['ocean.approval.wait_ms']).toBeUndefined();
+    expect(lifecycle.find(s => s.attrs['ocean.approval.state'] === 'requested')?.attrs['ocean.approval.id']).toBeUndefined();
+    expect(spans.some(s => s.name === 'ocean.tool.execute' && s.events.some(e => e.name === 'ocean.tool.authorization' && e.attributes?.['ocean.authorization.source'] === 'approval'))).toBe(true);
     const permissionRoot = spans.find(s => s.name === 'ocean.worker.tool_delivery')!;
     expect(permissionRoot.events.map(e => e.name)).toEqual(['ocean.permission.decision', 'ocean.approval.gate', 'ocean.approval.gate', 'ocean.approval.gate', 'ocean.permission.decision']);
     expect(permissionRoot.events.filter(e => e.name === 'ocean.approval.gate').map(e => e.attributes?.['ocean.approval.gate_state'])).toEqual(['not_executable', 'executable', 'rejected']);

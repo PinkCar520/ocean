@@ -6,7 +6,7 @@ import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
 import { SubagentRunsService } from '../run/subagent-runs.service';
 import { DELEGATE_TASK_TOOL, delegateTaskSchema, policyForRun, permitsSubagentTool } from '../run/subagent-policy';
-import { recordPermissionDecision, recordApprovalGate, canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
+import { recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
@@ -338,7 +338,7 @@ export class ToolExecutor {
           if (!hookGranted && !permissionDenial) {
             if (sdkApproval && !verdict.blocked && !verdict.permission) {
               const gate = await this.ensureApproval(runId, userId, toolCall, approvalDecision, argsHash, sessionId);
-          recordApprovalGate({ runId, jobId: job.id }, gate);
+              recordApprovalGate({ runId, jobId: job.id }, gate);
               if (gate.approvalId && (gate.executable || gate.rejected)) {
                 const step = await this.prisma.runStep.findUnique({
                   where: { id: gate.approvalId }, select: { runId: true, kind: true, checkpoint: true },
@@ -498,9 +498,10 @@ export class ToolExecutor {
         }
         invocationStarted = true;
         try {
-          output = await traceWorkerTool({ runId, stepId: step.id }, async () => normalizeToolOutput(
-            await tool.execute(executionInput, { runId, userId, spaceId: runCheck.spaceId, toolCallId: toolCall.id }),
-          ) as Prisma.InputJsonValue);
+          output = await traceWorkerTool({ runId, stepId: step.id }, async () => {
+            recordToolAuthorization('worker', { runId, stepId: step.id }, commandAllowed ? 'command' : sessionGranted ? 'session' : hookGranted ? 'hook' : requiresApproval ? 'approval' : 'policy');
+            return normalizeToolOutput(await tool.execute(executionInput, { runId, userId, spaceId: runCheck.spaceId, toolCallId: toolCall.id })) as Prisma.InputJsonValue;
+          });
           if (dynamicReceipt) {
             if (!isDeepStrictEqual(output, dynamicReceipt)) throw new TerminalToolError('Registry Skill changed before activation.');
             output = { ...dynamicReceipt, activationPolicyVersion: decision.policyVersion };
@@ -723,7 +724,8 @@ export class ToolExecutor {
       return { executable: existing.status === 'approved', approvalId: existing.id };
     }
 
-    return this.fencedTransaction(async (tx) => {
+    let createdId: string | undefined;
+    const result = await this.fencedTransaction(async (tx) => {
       const active = await tx.agentRun.updateMany({ where: { id: runId, userId, status: { in: ['queued', 'running'] } }, data: { status: 'waiting_for_approval' } });
       if (!active.count) return { executable: false };
       const fresh = await tx.runApproval.findFirst({ where: { runId, toolCallId: toolCall.id }, orderBy: { createdAt: 'desc' } });
@@ -742,7 +744,7 @@ export class ToolExecutor {
         }
         return { executable: false };
       }
-      await this.createApprovalArtifacts(tx, runId, userId, toolCall, decision, argsHash, sessionId);
+      createdId = await this.createApprovalArtifacts(tx, runId, userId, toolCall, decision, argsHash, sessionId);
       await tx.agentRun.update({
         where: { id: runId },
         data: { status: 'waiting_for_approval' },
@@ -757,6 +759,8 @@ export class ToolExecutor {
       });
       return { executable: false };
     });
+    if (createdId) recordApprovalLifecycle('worker', { runId }, 'requested', createdId);
+    return result;
   }
 
   /** Policy changed after an approval was issued: invalidate it and request a fresh one. */
@@ -769,7 +773,8 @@ export class ToolExecutor {
     argsHash: string,
     sessionId?: string,
   ): Promise<{ executable: boolean }> {
-    return this.fencedTransaction(async (tx) => {
+    let createdId: string | undefined;
+    const result = await this.fencedTransaction(async (tx) => {
       const superseded = await tx.runApproval.updateMany({
         where: { id: existing.id, status: { in: ['pending', 'approved'] } },
         data: { status: 'superseded', decidedAt: new Date() },
@@ -779,9 +784,14 @@ export class ToolExecutor {
         where: { id: runId, userId, status: { in: ['queued', 'running', 'waiting_for_approval'] } },
         data: { status: 'waiting_for_approval' },
       });
-      await this.createApprovalArtifacts(tx, runId, userId, toolCall, decision, argsHash, sessionId);
+      createdId = await this.createApprovalArtifacts(tx, runId, userId, toolCall, decision, argsHash, sessionId);
       return { executable: false };
     });
+    if (createdId) {
+      recordApprovalLifecycle('worker', { runId }, 'superseded', existing.id);
+      recordApprovalLifecycle('worker', { runId }, 'requested', createdId);
+    }
+    return result;
   }
 
   private async createApprovalArtifacts(

@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
-import { canonicalPermissionInput, replayRuntime } from '@ocean/core';
+import { recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import {
   agentRunSchema,
@@ -773,10 +773,12 @@ export class RunService {
   }
 
   async expirePendingRunApproval(runId: string, approvalId: string, userId: string): Promise<boolean> {
-    return this.prisma.$transaction(async tx => {
+    const expired = await this.prisma.$transaction(async tx => {
       if (!await this.lockWaitingApprovalRun(tx, runId, userId)) return false;
       return this.expireLockedRunApproval(tx, runId, approvalId, userId, new Date());
     });
+    if (expired) recordApprovalLifecycle('gateway', { runId }, 'expired', approvalId);
+    return expired;
   }
 
   private async lockWaitingApprovalRun(tx: Prisma.TransactionClient, runId: string, userId: string): Promise<boolean> {
@@ -882,13 +884,15 @@ export class RunService {
     }
     if (run.status !== 'waiting_for_approval') return this.get(runId, userId);
     const resumeTool = decision === 'approved' || continueOnDeny;
+    let committed: { state: 'approved' | 'rejected' | 'expired'; start: Date; end: Date } | undefined;
     await this.prisma.$transaction(async (transaction) => {
       if (!await this.lockWaitingApprovalRun(transaction, runId, userId)) return;
       const current = await transaction.runApproval.findUnique({ where: { id: approvalId } });
       if (!current || current.runId !== runId || current.status !== 'pending') return;
       const now = new Date();
       if (current.expiresAt && current.expiresAt <= now) {
-        await this.expireLockedRunApproval(transaction, runId, approvalId, userId, now);
+        if (await this.expireLockedRunApproval(transaction, runId, approvalId, userId, now))
+          committed = { state: 'expired', start: current.createdAt, end: now };
         return;
       }
       if (activation) {
@@ -961,7 +965,9 @@ export class RunService {
       } else {
         await this.appendApprovalEvent(transaction, runId, now, { type: 'run.status_changed', status: 'cancelled' });
       }
+      committed = { state: decision, start: current.createdAt, end: now };
     });
+    if (committed) recordApprovalLifecycle('gateway', { runId }, committed.state, approvalId, committed.start, committed.end);
 
     return this.get(runId, userId);
   }

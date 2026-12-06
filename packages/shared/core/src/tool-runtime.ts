@@ -1,4 +1,4 @@
-import { recordPermissionDecision, traceApprovalWait } from './observability/agentTrace.js';
+import { recordPermissionDecision, traceApprovalWait, recordToolAuthorization } from './observability/agentTrace.js';
 import { AgentRuntime } from './agent-runtime.js';
 import type { RuntimeEventStore, RuntimeHost, ToolInvocation } from './runtime-contract.js';
 
@@ -125,6 +125,7 @@ export class ToolRuntime {
     }
     if (JSON.stringify(input) !== inputFingerprint) throw new Error('Tool input changed before execution');
     if (policyVersion !== await this.authorization.policyVersion?.()) throw new Error('Tool policy changed before execution');
+    recordToolAuthorization('core', { runId }, decision === 'ask' ? 'approval' : 'policy');
     return this.agent.executeTool(runId, invocationId, descriptor.name, input, descriptor.host);
   }
 }
