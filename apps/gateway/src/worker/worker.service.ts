@@ -14,7 +14,7 @@ import { randomUUID } from 'crypto';
 import { hostname } from 'os';
 import { runEventSchema, runRequestedMessageSchema, type RunEvent } from '@ocean/contracts';
 
-import { OutboxService } from '../run/outbox.service';
+import { OutboxService, validTraceparent } from '../run/outbox.service';
 import { RunRunner, type RunExecutionResult } from './run-runner';
 import { ToolExecutor } from './tool-executor';
 import { ToolOutcomeReconciler } from './tool-outcome-reconciler';
@@ -270,6 +270,11 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
         },
       });
       if (!pendingMessage) {
+        const previous = await tx.outboxEvent.findFirst({
+          where: { aggregateId: run.id, topic: { in: ['run.requested', 'tool.requested'] }, traceparent: { not: null } },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { traceparent: true },
+        });
+        const traceparent = validTraceparent(previous?.traceparent) ? previous.traceparent : undefined;
         const payload = runRequestedMessageSchema.parse({
           version: 1,
           runId: run.id,
@@ -281,6 +286,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
             aggregateType: 'AgentRun',
             aggregateId: run.id,
             payload: payload,
+            traceparent,
           },
         });
       }

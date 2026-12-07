@@ -552,6 +552,8 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  }, 20000);
 
  it('persists creation and runs a real model/tool continuation through the worker queue', async () => {
+  const capture = startProductTraceCapture();
+  try {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 echo' }).expect(201);
   const runId = response.body.run?.id ?? response.body.id;
@@ -574,6 +576,21 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   ]));
   expect(runtimeEvents.filter(event => event.type === 'run.transitioned').at(-1))
    .toMatchObject({ type: 'run.transitioned', to: 'completed' });
+  const deliveries = await db.outboxEvent.findMany({ where: { aggregateId: runId, topic: { in: ['run.requested', 'tool.requested'] } }, orderBy: { createdAt: 'asc' } });
+  expect(deliveries).toHaveLength(3);
+  await capture.finish();
+  const spans = capture.spans.filter(s => s.attrs['ocean.run.id'] === runId && s.name.startsWith('ocean.worker.') && s.name.endsWith('_delivery'));
+  expect(spans).toHaveLength(3);
+  for (const row of deliveries.filter(row => row.traceparent !== null)) {
+   const consumer = spans.find(s => s.attrs['ocean.job.id'] === row.id)!;
+   const producer = spans.find(s => row.traceparent === `00-${s.traceId}-${s.spanId}-01`)!;
+   expect(producer).toBeDefined();
+   expect(consumer.links).toEqual([{ traceId: producer.traceId, spanId: producer.spanId }]);
+   expect(consumer.traceId).not.toBe(producer.traceId);
+  }
+  expect(deliveries.filter(row => row.traceparent !== null)).toHaveLength(2);
+  expect(JSON.stringify(spans)).not.toContain('调用工具 echo');
+  } finally { worker.stop(); await capture.close(); }
  }, 15000);
  it('acknowledges a duplicate run delivery while one persisted tool is still pending', async () => {
   const initialRequests = providerContract.requests.length;
@@ -4230,12 +4247,12 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
 
 // Capture actual host SDK exports, not synthetic calls to telemetry helpers.
 function startProductTraceCapture() {
- const spans: Array<{ name: string; attrs: Record<string, unknown>; events: Array<{ name: string; attributes?: Record<string, unknown> }> }> = [];
+ const spans: Array<{ name: string; traceId: string; spanId: string; links: Array<{ traceId: string; spanId: string }>; attrs: Record<string, unknown>; events: Array<{ name: string; attributes?: Record<string, unknown> }> }> = [];
  const sdk = new NodeSDK({
   autoDetectResources: false, instrumentations: [], metricReaders: [], logRecordProcessors: [],
   traceExporter: {
    export(batch, callback) {
-    for (const span of batch) spans.push({ name: span.name, attrs: { ...span.attributes }, events: span.events.map(event => ({ name: event.name, attributes: event.attributes })) });
+    for (const span of batch) spans.push({ name: span.name, traceId: span.spanContext().traceId, spanId: span.spanContext().spanId, links: span.links.map(link => ({ traceId: link.context.traceId, spanId: link.context.spanId })), attrs: { ...span.attributes }, events: span.events.map(event => ({ name: event.name, attributes: event.attributes })) });
     callback({ code: 0 });
    },
    async shutdown() {},

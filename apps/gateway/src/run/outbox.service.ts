@@ -22,7 +22,7 @@ function currentTraceparent(): string | undefined {
   } catch { return undefined; }
 }
 
-function validTraceparent(value: unknown): value is string {
+export function validTraceparent(value: unknown): value is string {
   return typeof value === 'string' && /^00-(?!0{32}-)[a-f0-9]{32}-(?!0{16}-)[a-f0-9]{16}-0[01]$/.test(value);
 }
 
