@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   title: { default: 'Ocean — AI agent for work', template: '%s · Ocean' },
   description: 'Explore Ocean Code, the Ocean workspace, persistent conversations, Skills and MCP integrations. Discover the open-source agent platform.',
   applicationName: 'Ocean',
-  icons: { icon: { url: '/favicon.svg?v=2', type: 'image/svg+xml', sizes: 'any' } },
+  icons: { icon: { url: '/favicon.svg?v=3', type: 'image/svg+xml', sizes: 'any' } },
   openGraph: {
     type: 'website',
     title: 'Ocean — AI agent for work',
