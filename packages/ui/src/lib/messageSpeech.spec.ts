@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { messageSpeechText, splitSpeechText, readMessageAloud } from './messageSpeech';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { messageSpeechText, splitSpeechText, readMessageAloud, playSpeechBlob } from './messageSpeech';
 
 describe('message read aloud', () => {
   it('reads visible assistant text only and keeps Unicode boundaries', () => {
@@ -39,5 +39,56 @@ describe('message read aloud', () => {
     await expect(readMessageAloud('x'.repeat(2001), fetcher, owner.signal, play)).rejects.toThrow();
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(play).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('speech player resource ownership', () => {
+  class FakeAudio extends EventTarget {
+    src = '';
+    pause = vi.fn();
+    removeAttribute = vi.fn();
+    load = vi.fn();
+    play = vi.fn(async () => {});
+  }
+  function fixture() {
+    vi.useFakeTimers();
+    const audio = new FakeAudio();
+    vi.stubGlobal('Audio', class { constructor() { return audio; } });
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:ocean-speech');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    return { audio, create, revoke, owner: new AbortController() };
+  }
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+  it('times out stalled playback and releases audio and URL exactly once', async () => {
+    const f = fixture();
+    const result = playSpeechBlob(new Blob([new Uint8Array([1])]), f.owner.signal);
+    const assertion = expect(result).rejects.toThrow('timed out');
+    await vi.advanceTimersByTimeAsync(180000);
+    await assertion;
+    f.audio.dispatchEvent(new Event('ended'));
+    f.owner.abort();
+    expect(f.audio.pause).toHaveBeenCalledTimes(1);
+    expect(f.revoke).toHaveBeenCalledTimes(1);
+    expect(f.revoke).toHaveBeenCalledWith('blob:ocean-speech');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('settles cancellation even when browser audio teardown throws', async () => {
+    const f = fixture();
+    f.audio.pause.mockImplementation(() => { throw new Error('host teardown failure'); });
+    const result = playSpeechBlob(new Blob([new Uint8Array([1])]), f.owner.signal);
+    const assertion = expect(result).rejects.toThrow('cancelled');
+    f.owner.abort();
+    await assertion;
+    expect(f.revoke).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('clears the watchdog on successful playback completion', async () => {
+    const f = fixture();
+    const result = playSpeechBlob(new Blob([new Uint8Array([1])]), f.owner.signal);
+    f.audio.dispatchEvent(new Event('ended'));
+    await result;
+    expect(f.revoke).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

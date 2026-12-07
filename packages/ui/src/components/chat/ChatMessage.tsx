@@ -370,8 +370,8 @@ export const ChatMessage = React.memo(({
       <div key="message-actions" className={cn(
         "flex items-center gap-3 mt-2 transition-opacity duration-300 w-full",
         isUser ? "px-5 flex-row-reverse" : "pr-12 flex-row",
-        isAssistant && isLoading && isLast && "invisible",
-        !isLast && "pointer-events-none opacity-0 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100"
+        isAssistant && isLoading && isLast && speakingId !== m.id && "invisible",
+        !isLast && speakingId !== m.id && "pointer-events-none opacity-0 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100"
       )}>
         {isUser && m.createdAt && (
           <span className="ml-1 shrink-0 font-mono text-[10px] tracking-tighter text-muted-foreground/40">
@@ -389,11 +389,12 @@ export const ChatMessage = React.memo(({
             </Tooltip>
           )}
 
-          {isAssistant && hasReplyText && !isStreaming && onToggleSpeech && (
+          {isAssistant && hasReplyText && (!isStreaming || speakingId === m.id) && onToggleSpeech && (
             <Tooltip delayDuration={0}>
               <TooltipTrigger asChild>
                 <button type="button" onClick={() => onToggleSpeech(m)}
                   className="p-1.5 hover:bg-muted rounded-md text-muted-foreground transition-colors"
+                  aria-pressed={speakingId === m.id}
                   aria-label={speakingId === m.id ? t('chat.stop_read_aloud', 'Stop reading') : t('chat.read_aloud', 'Read aloud')}>
                   {speakingId === m.id ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                 </button>

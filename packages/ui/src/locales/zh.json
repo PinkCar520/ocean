@@ -262,6 +262,8 @@
     "voice_dictation": "语音听写",
     "voice_transcribing": "正在转录语音…",
     "voice_transcription_failed": "语音转录失败。",
+    "read_aloud": "朗读",
+    "stop_read_aloud": "停止朗读",
     "voice_cancel": "取消语音输入",
     "voice_unsupported": "您的浏览器不支持原生的语音识别 API，请使用 Chrome 或 Edge 浏览器体验语音听写功能。",
     "voice_chat_soon": "实时语音对话功能即将上线，敬请期待！",

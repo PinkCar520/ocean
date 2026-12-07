@@ -245,6 +245,8 @@
     "voice_dictation": "Voice dictation",
     "voice_transcribing": "Transcribing voice…",
     "voice_transcription_failed": "Voice input could not be transcribed.",
+    "read_aloud": "Read aloud",
+    "stop_read_aloud": "Stop reading",
     "voice_cancel": "Cancel voice input",
     "voice_unsupported": "Your browser does not support the native speech recognition API. Please use Chrome or Edge for voice dictation.",
     "voice_chat_soon": "Real-time voice chat is coming soon!",

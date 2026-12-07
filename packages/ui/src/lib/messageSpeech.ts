@@ -3,6 +3,7 @@ import type { ChatTransport } from './chat-host';
 const MAX_TEXT = 20_000;
 const MAX_PART = 2000;
 const MAX_AUDIO = 24 * 1024 * 1024;
+const PLAYBACK_TIMEOUT_MS = 180_000;
 
 /** Only visible assistant text is eligible. Do not read reasoning/tool payloads. */
 export function messageSpeechText(message: { role?: string; content?: unknown; parts?: unknown }): string {
@@ -72,16 +73,20 @@ export function playSpeechBlob(blob: Blob, signal: AbortSignal): Promise<void> {
   const url = URL.createObjectURL(blob);
   return new Promise<void>((resolve, reject) => {
     let closed = false;
+    const timer = setTimeout(() => finish(new Error('Speech playback timed out.')), PLAYBACK_TIMEOUT_MS);
     function finish(error?: Error) {
       if (closed) return;
       closed = true;
+      clearTimeout(timer);
       signal.removeEventListener('abort', abort);
       audio.removeEventListener('ended', ended);
       audio.removeEventListener('error', failed);
-      audio.pause();
-      audio.removeAttribute('src');
-      audio.load();
-      URL.revokeObjectURL(url);
+      try {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      } catch { /* Host teardown failure must not strand the playback owner. */ }
+      try { URL.revokeObjectURL(url); } catch { /* best-effort browser cleanup */ }
       if (error) reject(error);
       else resolve();
     }
