@@ -701,7 +701,7 @@ export const ChatInput = React.memo(({
                         key={i}
                         animate={{ height: Math.max(3, (vol / 255) * 24) }}
                         transition={{ duration: 0.1, ease: 'linear' }}
-                        className="w-0.5 shrink-0 rounded-full bg-muted-foreground/50"
+                        className="w-0.5 shrink-0 rounded-full bg-primary/70"
                       />
                     ))}
                   </div>
