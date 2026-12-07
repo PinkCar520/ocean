@@ -882,6 +882,33 @@
         "Speech and broader D01 capability assembly remain open."
       ],
       "notes": "No new embedding service, index migration, or RAG permission changes. Fixed persisted dimension follows existing schema."
+    },
+    {
+      "id": "CAP-SPEECH-PROVIDER-BOUNDARY",
+      "title": "Speech transcription provider configuration and response boundary",
+      "priority": "P1",
+      "status": "partial",
+      "aEvidence": [],
+      "bEvidence": [
+        "apps/gateway/src/chat/chat.controller.ts",
+        "services/inference/routers/audio.py",
+        ".env.example",
+        "apps/cli/src/commands/voice.ts",
+        "packages/ui/src/lib/useVoiceInput.ts",
+        "products/olo/OLO/Core/Voice/VoiceService.swift",
+        "products/olo/services/api/src/olo_api/voice_pipeline.py"
+      ],
+      "contractTests": [
+        "apps/gateway/src/chat/chat.controller.spec.ts",
+        "services/inference/tests/test_inference_contract.py"
+      ],
+      "testResult": "2026-12-07 CD01 C02: actual CLI and shared UI call Gateway transcription, Python exposes internal compatibility STT; OLO has native VoiceService and separate Python voice pipeline ports. Gateway previously could send DeepSeek credential to OpenAI; Python used default chat provider credentials for Whisper and left temp file on failure. Candidate uses explicit SPEECH_API_KEY/BASE_URL pair (OpenAI-only fallback) and SPEECH_MODEL; bounded upload, sanitized errors, strict text result; Python synchronous handler with bounded bytes and SDK context cleanup. Authored Gateway and inference endpoint tests, not locally executed.",
+      "gaps": [
+        "Exact CI, actual Gateway HTTP/CLI/shared UI speech calls and external STT provider acceptance remain unverified.",
+        "Existing public Gateway speech route requires authentication-boundary review alongside existing production-security work; this change does not close that risk.",
+        "OLO native capture, TTS provider and shared product assembly are not yet validated; do not infer cross-product execution from capture-only host."
+      ],
+      "notes": "No new speech service, provider SDK upgrade, UI redesign or forced native Apple migration. Dedicated credentials intentionally no longer fall back to DeepSeek or other chat providers."
     }
   ]
 }

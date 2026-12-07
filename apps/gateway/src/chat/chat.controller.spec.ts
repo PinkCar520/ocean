@@ -193,3 +193,53 @@ describe('ChatController contract boundaries', () => {
     expect(response.setHeaders.mock.calls[0][0].get('x-vercel-ai-ui-message-stream')).toBe('v1');
   });
 });
+
+
+describe('Speech provider boundary', () => {
+  const controller = new ChatController({} as never, {} as never, {} as never, {} as never,
+    {} as never, {} as never, {} as never);
+  const audio = { buffer: Buffer.from('fixture audio'), originalname: 'recording.wav', mimetype: 'audio/wav' } as Express.Multer.File;
+  const originalEnv = process.env;
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    for (const key of ['SPEECH_API_KEY','SPEECH_BASE_URL','SPEECH_MODEL','OPENAI_API_KEY','OPENAI_BASE_URL','DEEPSEEK_API_KEY']) delete process.env[key];
+  });
+  afterEach(() => { process.env = originalEnv; jest.restoreAllMocks(); });
+
+  it('never falls back to a DeepSeek credential for OpenAI speech', async () => {
+    process.env.DEEPSEEK_API_KEY = 'chat-only';
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    await expect(controller.transcribeAudio(audio)).rejects.toThrow('Speech provider is not configured');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not borrow OpenAI credentials for a dedicated speech endpoint', async () => {
+    process.env.OPENAI_API_KEY = 'openai-only';
+    process.env.SPEECH_BASE_URL = 'https://speech.example/v1';
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    await expect(controller.transcribeAudio(audio)).rejects.toThrow('Speech provider is not configured');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('uses the dedicated endpoint, credential and model together', async () => {
+    Object.assign(process.env, { SPEECH_API_KEY: 'speech-key', SPEECH_BASE_URL: 'https://speech.example/v1/', SPEECH_MODEL: 'speech-model' });
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ text: ' hello ' })));
+    await expect(controller.transcribeAudio(audio)).resolves.toEqual({ success: true, text: 'hello' });
+    expect(fetchMock).toHaveBeenCalledWith('https://speech.example/v1/audio/transcriptions', expect.objectContaining({
+      headers: { Authorization: 'Bearer speech-key' }, signal: expect.any(AbortSignal),
+    }));
+    const form = fetchMock.mock.calls[0]?.[1]?.body as FormData;
+    expect(form.get('model')).toBe('speech-model');
+    expect(form.get('temperature')).toBe('0');
+  });
+
+  it('rejects malformed output and hides upstream error details', async () => {
+    process.env.OPENAI_API_KEY = 'fixture';
+    const fetchMock = jest.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ text: 42 })))
+      .mockResolvedValueOnce(new Response('private provider details', { status: 502 }));
+    await expect(controller.transcribeAudio(audio)).rejects.toThrow('Speech provider failed');
+    await expect(controller.transcribeAudio(audio)).rejects.toThrow('Speech provider failed');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});

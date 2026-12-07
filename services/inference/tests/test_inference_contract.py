@@ -1,4 +1,6 @@
 import unittest
+import os
+from types import SimpleNamespace
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from main import app
@@ -28,3 +30,29 @@ class InferenceContract(unittest.TestCase):
         response = TestClient(app).post("/api/internal/embedding", json={"text": "test"})
         self.assertEqual(response.status_code, 502)
         self.assertNotIn("private provider details", response.text)
+
+    @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "chat-only"}, clear=True)
+    @patch("routers.audio.OpenAI")
+    def test_speech_does_not_borrow_chat_credentials(self, client):
+        response = TestClient(app).post("/api/internal/audio/transcriptions/chunk",
+            files={"file": ("audio.wav", b"fixture", "audio/wav")})
+        self.assertEqual(response.status_code, 503)
+        client.assert_not_called()
+
+    @patch.dict(os.environ, {"SPEECH_API_KEY": "speech-key", "SPEECH_BASE_URL": "https://speech.example/v1",
+                             "SPEECH_MODEL": "speech-model"}, clear=True)
+    @patch("routers.audio.OpenAI")
+    def test_speech_provider_contract_and_failure(self, client):
+        create = client.return_value.__enter__.return_value.audio.transcriptions.create
+        create.return_value = SimpleNamespace(text=" hello ")
+        http = TestClient(app)
+        files = {"file": ("audio.wav", b"fixture", "audio/wav")}
+        response = http.post("/api/internal/audio/transcriptions/chunk", files=files)
+        self.assertEqual(response.json(), {"success": True, "text": "hello"})
+        client.assert_called_once_with(api_key="speech-key", base_url="https://speech.example/v1",
+                                       timeout=80.0, max_retries=0)
+        create.assert_called_once_with(model="speech-model", file=("audio.wav", b"fixture", "audio/wav"), temperature=0.0)
+        create.side_effect = RuntimeError("private provider details")
+        response = http.post("/api/internal/audio/transcriptions/chunk", files=files)
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json(), {"detail": "Speech provider failed"})

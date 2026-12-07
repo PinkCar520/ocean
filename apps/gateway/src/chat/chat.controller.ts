@@ -13,6 +13,8 @@ import {
   UseInterceptors,
   UploadedFile,
   BadRequestException,
+  BadGatewayException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import {
@@ -470,50 +472,39 @@ export class ChatController {
   @Post('audio/transcribe')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 24 * 1024 * 1024 } }))
   async transcribeAudio(@UploadedFile() file: Express.Multer.File) {
-    if (!file) {
-      throw new BadRequestException('No audio file provided');
+    if (!file?.buffer?.length || file.buffer.length > 24 * 1024 * 1024) {
+      throw new BadRequestException('Audio must be non-empty and at most 24 MiB.');
     }
 
-    const openaiApiKey =
-      process.env.OPENAI_API_KEY || process.env.DEEPSEEK_API_KEY; // Fallback or proper logic
-    const openaiBaseUrl =
-      process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1';
-
-    if (!openaiApiKey) {
-      throw new BadRequestException(
-        'OpenAI API key is not configured on the server',
-      );
-    }
+    // Dedicated speech credentials and endpoint belong together. Never send
+    // a chat-provider credential to an unrelated transcription endpoint.
+    const dedicated = Boolean(process.env.SPEECH_API_KEY || process.env.SPEECH_BASE_URL);
+    const apiKey = dedicated ? process.env.SPEECH_API_KEY : process.env.OPENAI_API_KEY;
+    const baseURL = (dedicated ? process.env.SPEECH_BASE_URL : process.env.OPENAI_BASE_URL)
+      || 'https://api.openai.com/v1';
+    if (!apiKey) throw new ServiceUnavailableException('Speech provider is not configured.');
 
     try {
       const formData = new FormData();
       const extension = /\.(wav|mp3|m4a|mp4|webm|ogg|flac)$/i.exec(file.originalname)?.[0] ?? '.webm';
-      const blob = new Blob([new Uint8Array(file.buffer)], {
-        type: file.mimetype || 'audio/webm',
-      });
+      const blob = new Blob([new Uint8Array(file.buffer)], { type: file.mimetype || 'audio/webm' });
       formData.append('file', blob, `audio${extension.toLowerCase()}`);
-      formData.append('model', 'whisper-1');
+      formData.append('model', process.env.SPEECH_MODEL || 'whisper-1');
+      formData.append('temperature', '0');
 
-      const response = await fetch(`${openaiBaseUrl}/audio/transcriptions`, {
+      const response = await fetch(`${baseURL.replace(/\/+$/, '')}/audio/transcriptions`, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${openaiApiKey}`,
-        },
+        headers: { Authorization: `Bearer ${apiKey}` },
         body: formData,
         signal: AbortSignal.timeout(80_000),
       });
-
-      if (!response.ok) {
-        const errorData = await response.text();
-        console.error('[Gateway] Audio transcription failed:', errorData);
-        throw new Error(`OpenAI API error: ${response.statusText}`);
-      }
-
+      if (!response.ok) throw new Error('Speech provider rejected transcription.');
       const result = await response.json();
-      return { success: true, text: result.text || '' };
-    } catch (error: any) {
-      console.error('[Gateway] Audio transcription exception:', error);
-      throw new BadRequestException(error.message);
+      if (typeof result?.text !== 'string') throw new Error('Invalid transcription response.');
+      return { success: true, text: result.text.trim() };
+    } catch {
+      // Do not log or expose provider bodies, uploaded content or credentials.
+      throw new BadGatewayException('Speech provider failed.');
     }
   }
 }

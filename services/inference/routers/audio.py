@@ -1,63 +1,41 @@
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
-import os
-import shutil
-import tempfile
-from openai import OpenAI
+from fastapi import APIRouter, UploadFile, File, HTTPException
 import logging
+import os
+from pathlib import Path
+from openai import OpenAI
 
 logger = logging.getLogger(__name__)
-
 router = APIRouter(prefix="/api/internal/audio", tags=["audio"])
+MAX_AUDIO_BYTES = 24 * 1024 * 1024
+SUPPORTED_EXTENSIONS = {".wav", ".mp3", ".m4a", ".mp4", ".webm", ".ogg", ".flac"}
+
 
 @router.post("/transcriptions/chunk")
-async def transcribe_audio_chunk(file: UploadFile = File(...)):
-    """
-    接收前端通过 MediaRecorder 切片的音频流，
-    调用 Whisper 进行快速转录，返回文本。
-    """
-    if not file:
-        raise HTTPException(status_code=400, detail="No file uploaded")
-    
-    provider = os.getenv("DEFAULT_AI_PROVIDER", "openai").upper()
-    api_key = os.getenv(f"{provider}_API_KEY") or os.getenv("OPENAI_API_KEY")
-    base_url = os.getenv(f"{provider}_BASE_URL") or os.getenv("OPENAI_BASE_URL")
-    
+def transcribe_audio_chunk(file: UploadFile = File(...)):
+    # Sync handler: FastAPI runs blocking SDK I/O in its worker thread pool.
+    # Bound the read and pass bytes directly; no orphaned temporary file.
+    dedicated = bool(os.getenv("SPEECH_API_KEY") or os.getenv("SPEECH_BASE_URL"))
+    api_key = os.getenv("SPEECH_API_KEY" if dedicated else "OPENAI_API_KEY")
+    base_url = os.getenv("SPEECH_BASE_URL" if dedicated else "OPENAI_BASE_URL") or "https://api.openai.com/v1"
     if not api_key:
-        raise HTTPException(status_code=500, detail="OpenAI API key not configured")
-        
-    client = OpenAI(
-        api_key=api_key,
-        base_url=base_url if base_url else None
-    )
+        raise HTTPException(status_code=503, detail="Speech provider is not configured")
 
-    try:
-        # Create a temporary file to save the uploaded audio
-        # Whisper requires a filename with a recognized audio extension
-        # MediaRecorder usually sends .webm or .ogg depending on browser
+    data = file.file.read(MAX_AUDIO_BYTES + 1)
+    if not data or len(data) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=400, detail="Audio must be non-empty and at most 24 MiB")
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in SUPPORTED_EXTENSIONS:
         ext = ".webm"
-        if file.filename and "." in file.filename:
-            ext = "." + file.filename.split(".")[-1]
-            
-        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp_file:
-            shutil.copyfileobj(file.file, tmp_file)
-            tmp_path = tmp_file.name
-
-        # Call OpenAI Whisper API
-        with open(tmp_path, "rb") as audio_file:
+    try:
+        with OpenAI(api_key=api_key, base_url=base_url, timeout=80.0, max_retries=0) as client:
             transcript = client.audio.transcriptions.create(
-                model="whisper-1", 
-                file=audio_file,
-                # whisper-1 is very sensitive to very short silent chunks, it might hallucinate
-                # We can optionally add a prompt parameter to guide it or set temperature to 0
-                temperature=0.0
+                model=os.getenv("SPEECH_MODEL") or "whisper-1",
+                file=("audio" + ext, data, file.content_type or "audio/webm"),
+                temperature=0.0,
             )
-
-        # Cleanup
-        os.unlink(tmp_path)
-        
-        text = transcript.text.strip() if hasattr(transcript, "text") else ""
-        return {"success": True, "text": text}
-        
-    except Exception as e:
-        logger.error(f"Failed to transcribe audio chunk: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        if not isinstance(transcript.text, str):
+            raise ValueError("Invalid transcription response")
+        return {"success": True, "text": transcript.text.strip()}
+    except Exception:
+        logger.warning("Speech provider failed or returned invalid output")
+        raise HTTPException(status_code=502, detail="Speech provider failed") from None
