@@ -7,6 +7,9 @@ const scope = 'ocean.agent';
 const version = '1.0.0';
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
+// CLI delegated sessions use a host-generated deterministic SHA-256 ID over parent session + invocation identity.
+// Only the dedicated child span and explicitly identified child run may export that canonical form.
+const delegatedSessionId = /^[a-f0-9]{64}$/;
 type Identity = { runId: string; stepId?: string; jobId?: string; sessionId?: string; invocationId?: string };
 type Usage = { inputTokens?: number; outputTokens?: number };
 
@@ -91,8 +94,10 @@ export function traceWorkerTool<T>(ids: Identity, work: () => Promise<T>): Promi
 }
 
 /** Inline CLI execution, including nested subagent runs; never create a second state machine. */
-export function traceCliRun<T>(ids: Identity, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
-  return withSpan('ocean.agent.run', { ...identityAttrs(ids), 'ocean.host': 'cli' }, work,
+export function traceCliRun<T>(ids: Identity, signal: AbortSignal | undefined, work: () => Promise<T>, persistedDelegatedSession = false): Promise<T> {
+  return withSpan('ocean.agent.run', { ...identityAttrs(ids), 'ocean.host': 'cli',
+    ...(persistedDelegatedSession && ids.sessionId && delegatedSessionId.test(ids.sessionId) ? { 'ocean.session.id': ids.sessionId } : {}),
+  }, work,
     span => outcome(span, signal?.aborted ? 'cancelled' : 'succeeded'), signal);
 }
 
@@ -268,7 +273,7 @@ export function traceMcpOperation<T>(host: 'cli' | 'gateway', operation: 'connec
 /** Inline child execution is nested in the existing parent context. Never export task text or agent name. */
 export function traceSubagentExecution<T>(childSessionId: string | undefined, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
   return withSpan('ocean.subagent.execute', {
-    'ocean.host': 'cli', ...(childSessionId && uuid.test(childSessionId) ? { 'ocean.child.session.id': childSessionId } : {}),
+    'ocean.host': 'cli', ...(childSessionId && (uuid.test(childSessionId) || delegatedSessionId.test(childSessionId)) ? { 'ocean.child.session.id': childSessionId } : {}),
   }, work, span => outcome(span, signal?.aborted ? 'cancelled' : 'succeeded'), signal);
 }
 

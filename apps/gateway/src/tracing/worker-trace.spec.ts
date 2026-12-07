@@ -2,7 +2,7 @@ import { NodeSDK } from '@opentelemetry/sdk-node';
 import { context, trace, SpanStatusCode } from '@opentelemetry/api';
 import { traceWorkerDelivery, traceWorkerModel, traceWorkerTool } from './worker-trace';
 import { createTraceSdk } from './otel-runtime';
-import { recordSkillActivation, traceMcpOperation, traceSubagentExecution, recordSubagentLifecycle, recordSkillBindings, recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, traceApprovalWait, traceContextCompaction, traceContextSummary } from '@ocean/core';
+import { traceCliRun, recordSkillActivation, traceMcpOperation, traceSubagentExecution, recordSubagentLifecycle, recordSkillBindings, recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, traceApprovalWait, traceContextCompaction, traceContextSummary } from '@ocean/core';
 
 describe('content-free Worker OpenTelemetry', () => {
   const runId = '11111111-1111-4111-8111-111111111111';
@@ -100,7 +100,18 @@ describe('content-free Worker OpenTelemetry', () => {
       await traceSubagentExecution(stepId, undefined, async () => traceWorkerTool({ runId }, async () => ({})));
       return { status: 'succeeded' as const };
     });
+    const delegatedId = 'ab'.repeat(32);
+    await traceSubagentExecution(delegatedId, undefined, () => traceCliRun({ runId, sessionId: delegatedId }, undefined, async () => ({}), true));
+    await traceCliRun({ runId, sessionId: delegatedId }, undefined, async () => ({}));
+    await traceSubagentExecution('private arbitrary session', undefined, async () => ({}));
+    await traceCliRun({ runId, sessionId: 'private arbitrary session' }, undefined, async () => ({}), true);
     await sdk.shutdown();
+    const delegated = spans.find(s => s.name === 'ocean.subagent.execute' && s.attrs['ocean.child.session.id'] === delegatedId)!;
+    expect(delegated).toBeDefined();
+    const delegatedRun = spans.find(s => s.name === 'ocean.agent.run' && s.parentId === delegated.spanId)!;
+    expect(delegatedRun.attrs['ocean.session.id']).toBe(delegatedId);
+    expect(spans.filter(s => s.name === 'ocean.agent.run' && s.attrs['ocean.session.id'] === delegatedId)).toHaveLength(1);
+    expect(spans.filter(s => s.name === 'ocean.subagent.execute' && s.attrs['ocean.child.session.id'] === undefined)).toHaveLength(1);
     for (const operation of ['list_tools', 'list_prompts', 'get_prompt', 'list_resources', 'list_resource_templates', 'read_resource'])
       expect(spans.filter(s => s.name === 'ocean.mcp.' + operation)).toHaveLength(1);
     const child = spans.find(s => s.name === 'ocean.subagent.execute')!;

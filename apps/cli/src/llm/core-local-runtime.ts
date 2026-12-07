@@ -242,6 +242,7 @@ export async function runOceanCoreEphemeral(
 async function executeCoreLocal(
   options: Omit<CoreLocalOptions, 'sessionStore'> & {
     sessionStore?: SessionStore; initialMessages?: readonly ModelMessage[];
+    persistedDelegatedSession?: boolean;
     inheritedSkills?: readonly SessionSkillActivation[];
     forkShell?: ForkShellRequest;
     forkShellTools?: Record<string, any>;
@@ -330,6 +331,7 @@ async function executeCoreLocal(
         }
         return executeCoreLocal({
           sessionStore, sessionId, runId: randomUUID(), workspace: options.workspace,
+          persistedDelegatedSession: !!child.journal,
           initialMessages, serializeSessionWrite: child.serializeSessionWrite, inheritedSkills: child.inheritedSkills,
           model: child.model, systemPrompt: child.systemPrompt, tools: child.tools,
           forkShell: child.forkShell, forkShellTools: child.forkShellTools,
@@ -606,7 +608,7 @@ async function executeCoreLocal(
   try {
     return await traceCliRun({ runId: options.runId, sessionId: options.sessionId }, options.signal, () => options.resume
       ? engine.resume(options.sessionId, options.runId, options.maxSteps, options.signal)
-      : engine.run(options.sessionId, options.runId, options.maxSteps, options.signal));
+      : engine.run(options.sessionId, options.runId, options.maxSteps, options.signal), options.persistedDelegatedSession);
   } finally {
     // Some native REPL exit paths exit immediately. Flush completed turn
     // evidence here; do not depend on process exit handlers.
