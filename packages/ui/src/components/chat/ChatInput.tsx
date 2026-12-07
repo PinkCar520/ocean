@@ -866,7 +866,7 @@ export const ChatInput = React.memo(({
             <div ref={composerRightRef} data-composer-right className={cn("flex shrink-0 items-center gap-1 sm:gap-1.5", compactComposer && "col-start-3 row-start-1")}>
               <DropdownMenu open={isModelDropdownOpen} onOpenChange={setIsModelDropdownOpen}>
               <DropdownMenuTrigger asChild>
-                <button className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-2 sm:py-2.5 rounded-full text-muted-foreground hover:bg-muted transition-all border border-transparent hover:border-border/40 shrink-0">
+                <button className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0">
                   <span className="text-[10px] sm:text-[11px] font-bold tracking-tight max-w-[60px] sm:max-w-[120px] truncate">{activeDisplayName}</span>
                   <ChevronDown className={cn("w-3 h-3 transition-transform shrink-0", isModelDropdownOpen ? "rotate-180" : "")} />
                 </button>
