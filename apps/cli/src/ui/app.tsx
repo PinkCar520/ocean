@@ -278,7 +278,6 @@ export function InkApp(props: InkAppProps) {
       for (const name of Object.keys(props.tools)) delete props.tools[name];
       Object.assign(props.tools, refreshed);
       const model = props.modelRouter.getModel();
-      const systemPrompt = props.skillAvailability ? buildSystemPrompt(userId, props.skills, props.workspace) : props.systemPrompt;
       const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust, () => props.modelRouter.getModel());
       // Check the submitted prompt before resolving references or dispatching Core.
       const submitted = await hooks.run('UserPromptSubmit', { prompt: trimmed }, abortController.signal);
@@ -295,6 +294,7 @@ export function InkApp(props: InkAppProps) {
         : await attachReferences(trimmed, readReference,
         path => resolveExtraReference(path, () => loadSubagents(props.workspace), (props.mcpManager.listResourceServers?.() ?? []), readReference));
       if (permissionPolicy.getPolicyVersion() !== referencePolicyVersion) throw Error('Permission policy changed during reference resolution.');
+      const systemPrompt = props.skillAvailability ? buildSystemPrompt(userId, props.skills, props.workspace, undefined, permissionPolicy) : props.systemPrompt;
       // Show only the resolved attachment summaries. The actual content is
       // retained in the same prompt sent to Core and its durable transcript.
       setMessages(prev => prev.map(message => message === userMsg ? { role: 'user', content: prompt } : message));
@@ -816,8 +816,6 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
 
   const tools: Record<string, any> = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
 
-  const systemPrompt = buildSystemPrompt(options.userId, skills, options.workspace);
-
   // Interactive CLI uses native terminal approval by default (no forced web jump).
   // A single PermissionPolicy instance backs both session grants and the policy
   // fingerprint used for drift detection.
@@ -828,6 +826,7 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
     additionalDirectories: options.commandAdditionalDirectories,
     sessionId: () => activeSession.session.id,
   });
+  const systemPrompt = buildSystemPrompt(options.userId, skills, options.workspace, undefined, approvalPolicy);
   const approvalCoordinator = new InkApprovalCoordinator({
     validateRequest: request => request.sessionId === activeSession.session.id &&
       request.policyVersion === approvalPolicy.getPolicyVersion(),

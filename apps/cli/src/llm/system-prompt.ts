@@ -21,6 +21,8 @@ export interface SystemPromptOptions {
   overrideSystemPrompt?: string;
   appendSystemPrompt?: string;
   projectContext?: string;
+  /** Use the active Host policy, including invocation-specific rule sources. */
+  permissionPolicy?: Pick<PermissionPolicy, 'evaluate'>;
 }
 
 const IDENTITY = `You are Ocean Code, an AI coding agent running in the user's terminal.
@@ -70,7 +72,7 @@ ${buildCatalogXml(options.skills).trimEnd()}`);
   // Automatic recall has no interactive approval channel: omit the memory
   // whenever the native tool or its backing resource requires approval.
   const projectContext = options.projectContext ?? (() => {
-    const policy = new PermissionPolicy(options.workspacePath);
+    const policy = options.permissionPolicy ?? new PermissionPolicy(options.workspacePath);
     const includeMemory = policy.evaluate('project_memory', { action: 'list' }) === 'allow';
     return loadProjectContext(options.workspacePath, undefined, includeMemory);
   })();

@@ -212,8 +212,9 @@ export function buildSystemPrompt(
   skills: LoadedSkill[],
   workspacePath: string,
   modelId?: string,
+  permissionPolicy?: import('./system-prompt.js').SystemPromptOptions['permissionPolicy'],
 ): string {
-  return buildEffectiveSystemPrompt({ userId, skills, workspacePath, modelId });
+  return buildEffectiveSystemPrompt({ userId, skills, workspacePath, modelId, permissionPolicy });
 }
 
 /**

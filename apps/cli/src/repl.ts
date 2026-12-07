@@ -565,9 +565,6 @@ async function runSingleQuery(
     ? Object.fromEntries(Object.entries(availableTools).filter(([name]) => options.toolNames!.has(name)))
     : availableTools;
 
-  const basePrompt = options.systemPrompt ?? buildSystemPrompt(options.userId, skills, options.workspace);
-  const systemPrompt = options.appendSystemPrompt ? `${basePrompt}\n\n${options.appendSystemPrompt}` : basePrompt;
-
   // 审批门：CLI 负责执行，审批弹在对话窗口（Web 审批面板）——有 API Key 时启用
   const apiKey = options.print ? null : await resolveApiKey();
   const gatewayApproval = apiKey
@@ -601,6 +598,8 @@ async function runSingleQuery(
     const submitted = await hooks.run('UserPromptSubmit', { prompt: query }, signal);
     signal?.throwIfAborted();
     if (submitted.blocked) throw new Error(submitted.reason || 'UserPromptSubmit hook blocked submission.');
+    const basePrompt = options.systemPrompt ?? buildSystemPrompt(options.userId, skills, options.workspace, undefined, approvalPolicy);
+    const systemPrompt = options.appendSystemPrompt ? `${basePrompt}\n\n${options.appendSystemPrompt}` : basePrompt;
     const approvalHandler: Parameters<typeof runChatLoop>[1]['approvalHandler'] = options.print
       ? async (toolName, input, context) => {
         try {
@@ -881,12 +880,12 @@ async function runReadlineRepl(options: ReplOptions) {
         const refreshed = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
         for (const name of Object.keys(tools)) delete tools[name];
         Object.assign(tools, refreshed);
-        const systemPrompt = buildSystemPrompt(options.userId, skills, options.workspace);
         const model = modelRouter.getModel();
         let streamedText = '';
         const hooks = LifecycleHooks.load(options.workspace, undefined, undefined, () => model);
         const submitted = await hooks.run('UserPromptSubmit', { prompt: trimmed });
         if (submitted.blocked) throw new Error(submitted.reason || 'UserPromptSubmit hook blocked submission.');
+        const systemPrompt = buildSystemPrompt(options.userId, skills, options.workspace, undefined, approvalPolicy);
         const handler = approvalHandler ? normalizeApprovalHandler(approvalHandler) : undefined;
         const authorization = createCliToolAuthorization(
           approvalPolicy,

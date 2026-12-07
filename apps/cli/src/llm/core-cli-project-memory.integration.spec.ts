@@ -54,12 +54,12 @@ it('remembers and forgets an explicit project note without a permission grant, s
       LOCAL_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LOCAL_MODEL: 'project-memory-fixture' };
 
 
-    async function run(cwd: string, prompt: string) {
+    async function run(cwd: string, prompt: string, ...extra: string[]) {
       const start = calls.length;
       const proc = promisify(execFile)(process.execPath, [
         ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', cwd,
         '--user', 'memory-fixture', '--model', 'project-memory-fixture',
-        '--tools', 'project_memory', '--setting-sources', 'user', prompt,
+        '--tools', 'project_memory', '--setting-sources', 'user', ...extra, prompt,
       ], { cwd, env, timeout: 10000 });
       proc.child.stdin?.end();
       const result = JSON.parse((await proc).stdout);
@@ -78,6 +78,10 @@ it('remembers and forgets an explicit project note without a permission grant, s
     expect(recall.id).not.toBe(first.id);
     expect(system(recall.requests[0])).toContain(note);
     expect(system(recall.requests[0])).toContain('current user instructions take precedence');
+    const invocationDenied = await run(project, 'check memory denied by invocation settings', '--settings', JSON.stringify({ deny: ['project_memory'] }));
+    expect(system(invocationDenied.requests[0])).not.toContain(note);
+    const invocationAsked = await run(project, 'check memory requiring invocation approval', '--settings', JSON.stringify({ ask: ['project_memory'] }));
+    expect(system(invocationAsked.requests[0])).not.toContain(note);
     const unrelated = await run(other, 'check isolated project context');
     expect(system(unrelated.requests[0])).not.toContain(note);
 

@@ -759,6 +759,39 @@
         "Reference marketplace/distribution/dependency resolution, managed plugin policies, MCP/LSP/output-style extensions and secure option storage not claimed; assess required scope before expanding."
       ],
       "notes": "B11 scope is local extension lifecycle and isolation per OCEAN_AGENT_PLATFORM.md, not an unapproved marketplace. Existing plugin variables and shell receipts tracked in CAP-CLI-TYPEAHEAD. No equivalence or release acceptance claim."
+    },
+    {
+      "id": "CAP-PROMPT-SYSTEM",
+      "title": "Prompt composition and lower-trust context projection",
+      "priority": "P1",
+      "status": "partial",
+      "aEvidence": [
+        "restored-src/src/constants/systemPromptSections.ts"
+      ],
+      "bEvidence": [
+        "apps/cli/src/llm/system-prompt.ts",
+        "apps/cli/src/llm/chat.ts",
+        "apps/cli/src/repl.ts",
+        "apps/cli/src/ui/app.tsx",
+        "apps/cli/src/llm/core-cli-project-memory.integration.spec.ts",
+        "apps/cli/src/llm/core-local-runtime.ts",
+        "apps/cli/src/llm/core-cli-prompt-contract.integration.spec.ts",
+        "apps/gateway/src/worker/run-runner.ts",
+        "apps/gateway/src/runtime/prompt.composer.ts",
+        "apps/gateway/src/ai/ai-sdk-model-gateway.ts"
+      ],
+      "contractTests": [
+        "apps/cli/src/llm/system-prompt.spec.ts",
+        "apps/cli/src/llm/core-cli-project-memory.integration.spec.ts",
+        "apps/cli/src/llm/core-cli-prompt-contract.integration.spec.ts"
+      ],
+      "testResult": "2026-12-07 B12: existing CLI layered identity, catalog, trusted replacement/addendum and project memory context reviewed, reference systemPromptSections.ts inspected. Actual Gateway Worker projects selected/activated guidance at user authority and forwards validated explicit system/addendum; compatibility PromptComposer is not evidence of default Worker use. Confirmed CLI automatic memory recall created a separate default policy, losing invocation-specific settings/rule sources. Candidate passes active Host policy to composer, builds production turn prompt after submit hook (Ink after reference resolution), preserves explicit full override and raw append. Extended actual compiled CLI provider fixture for invocation deny/ask omission; authored only, not locally executed.",
+      "gaps": [
+        "Exact-head compiled CLI regression and complete cross-host default prompt acceptance pending.",
+        "Gateway default system prompt and user preferences projection require acceptance review; do not assume compatibility composer executes on default path.",
+        "Full reference caching and prompt section parity not claimed; existing tool-level authorization remains authoritative."
+      ],
+      "notes": "Scope is layered effective prompt, actual host projection and trust boundaries. Avoid a second prompt engine or unapproved reference-wide expansion."
     }
   ]
 }
