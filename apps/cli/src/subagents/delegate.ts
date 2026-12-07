@@ -192,7 +192,7 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
       signal?.throwIfAborted();
       if (!execution.toolCallId) throw new Error('Delegation requires a stable tool call id');
       const id = execution.toolCallId;
-      const fingerprint = JSON.stringify(execution.forkBinding ? [input, execution.forkAgent, execution.forkBinding, execution.forkShell ? [execution.forkShell.revision, execution.forkShell.args ?? null, execution.forkShell.sessionId] : null] : input);
+      const fingerprint = JSON.stringify(execution.forkBinding ? [input, execution.forkAgent, execution.forkBinding, ...(execution.forkShell ? [[execution.forkShell.revision, execution.forkShell.args ?? null, execution.forkShell.sessionId]] : [])] : input);
       const existing = pending.get(id);
       if (existing) {
         if (existing.fingerprint !== fingerprint) throw new Error('Delegation id reused with different input');

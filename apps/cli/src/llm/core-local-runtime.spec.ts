@@ -11,6 +11,8 @@ const { modelNext }=vi.hoisted(()=>({modelNext:vi.fn(async (_messages:unknown)=>
 vi.mock('./core-model-adapter.js', () => ({
   createAiSdkModelPort: () => ({ next: modelNext }),
 }));
+const { childNext } = vi.hoisted(() => ({ childNext: vi.fn(async (_messages: unknown) => ({ kind: 'complete' as const, text: 'CHILD_COMPLETE' })) }));
+vi.mock('./core-streaming-model-adapter.js', () => ({ createAiSdkStreamingModelPort: () => ({ next: childNext }) }));
 import { runOceanCoreLocal } from './core-local-runtime.js';
 
 const roots: string[] = [];
@@ -100,4 +102,55 @@ it('dispatches an explicit shell prompt through Core without asking the provider
   expect(execute).toHaveBeenCalledTimes(1);
   expect(evaluate).toHaveBeenCalledWith(expect.objectContaining({toolName:'bash',input:{command:'printf fixture'}}));
   expect((await sessionStore.load(session.id,root)).messages.at(-1)).toEqual({role:'assistant',content:'SHELL_FIXTURE'});
+});
+
+it('executes fork plugin shell in the child Core journal, not the parent transcript', async () => {
+ const root = await mkdtemp(join(tmpdir(), 'ocean-fork-shell-')); roots.push(root);
+ const store = new SessionStore(join(root, 'sessions'));
+ const session = await store.create(root);
+ const skill: LoadedSkill = { source: 'plugin', sourcePath: join(root, 'check.md'), pluginCommand: {},
+  manifest: { name: 'demo:fork', description: 'Fork fixture', context: 'fork', 'allowed-tools': ['bash'] },
+  content: 'Private !\x60printf private\x60' };
+ const activation = createSkillActivationTool([skill], () => ({ workspace: root, userId: 'fixture', sessionId: session.id }));
+ const execute = vi.fn(async () => ({ data: { stdout: 'PRIVATE_SHELL_OUTPUT', stderr: '' } }));
+ const evaluate = vi.fn(async () => 'allow' as const);
+ childNext.mockClear();
+ const result = await runOceanCoreLocal({ sessionStore: store, sessionId: session.id, prompt: '/demo:fork',
+  workspace: root, model: {} as any, systemPrompt: 'test', skills: [skill],
+  tools: { activate_skill: activation, bash: { inputSchema: z.object({ command: z.string() }), execute } },
+  authorization: { evaluate }, completion: { verify: async () => ['verified'] }, runtimeDirectory: join(root, 'runtime') });
+ expect(result.snapshot.state).toBe('completed');
+ expect(execute).toHaveBeenCalledTimes(1);
+ expect(evaluate).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'bash', input: { command: 'printf private' } }));
+ expect(childNext).toHaveBeenCalledTimes(1);
+ expect(JSON.stringify(childNext.mock.calls[0][0])).toContain('Private PRIVATE_SHELL_OUTPUT');
+ expect(JSON.stringify(childNext.mock.calls[0][0])).not.toContain('printf private');
+ const parent = await store.load(session.id, root);
+ expect(JSON.stringify(parent.messages)).toContain('CHILD_COMPLETE');
+ expect(JSON.stringify(parent.messages)).not.toContain('PRIVATE_SHELL_OUTPUT');
+ expect(JSON.stringify(parent.messages)).not.toContain('printf private');
+ expect(JSON.stringify(modelNext.mock.calls.at(-1)?.[0])).not.toContain('PRIVATE_SHELL_OUTPUT');
+ const receipt = parent.messages.flatMap(message => message.role === 'tool' ? message.content : []).find(part => part.type === 'tool-result' && part.toolName === 'activate_skill');
+ const childId = (receipt as any)?.output?.value?.taskId;
+ expect(typeof childId).toBe('string');
+ const child = await store.load(childId, root);
+ expect(JSON.stringify(child.messages)).toContain('PRIVATE_SHELL_OUTPUT');
+ expect(JSON.stringify(child.messages)).toContain('plugin-shell-');
+});
+
+it('fails closed before executing shell when a fork Skill excludes the shell tool', async () => {
+ const root = await mkdtemp(join(tmpdir(), 'ocean-fork-shell-denied-')); roots.push(root);
+ const store = new SessionStore(join(root, 'sessions'));
+ const session = await store.create(root);
+ const skill: LoadedSkill = { source: 'plugin', sourcePath: join(root, 'check.md'), pluginCommand: {},
+  manifest: { name: 'demo:fork', description: 'Fork fixture', context: 'fork', 'allowed-tools': [] },
+  content: 'Private !\x60printf private\x60' };
+ const execute = vi.fn(async () => ({ data: { stdout: 'BAD', stderr: '' } }));
+ childNext.mockClear();
+ await expect(runOceanCoreLocal({ sessionStore: store, sessionId: session.id, prompt: '/demo:fork',
+  workspace: root, model: {} as any, systemPrompt: 'test', skills: [skill],
+  tools: { activate_skill: createSkillActivationTool([skill]), bash: { inputSchema: z.object({ command: z.string() }), execute } },
+  authorization: { evaluate: async () => 'allow' }, completion: { verify: async () => ['verified'] }, runtimeDirectory: join(root, 'runtime') })).rejects.toThrow();
+ expect(execute).not.toHaveBeenCalled();
+ expect(childNext).not.toHaveBeenCalled();
 });
