@@ -839,7 +839,7 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
   const apiKey = await resolveApiKey();
   const displayName = await resolveDisplayName(apiKey);
 
-  let action: 'login' | 'exit' = 'exit';
+  const terminalExit: { action: 'login' | 'exit' } = { action: 'exit' };
   const loadHooks = () => LifecycleHooks.load(options.workspace, undefined, verifyWorkspaceTrust, () => modelRouter.getModel());
   const sessionLifecycle = {
     start: (id: string, source: SessionStartSource) => runSessionLifecycle(loadHooks, 'SessionStart', { session_id: id, source }),
@@ -868,7 +868,7 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
       approvalCoordinator={approvalCoordinator}
       approvalHandler={approvalHandler}
       getPolicyVersion={() => approvalPolicy.getPolicyVersion()}
-      requestLogin={() => { action = 'login'; }}
+      requestLogin={() => { terminalExit.action = 'login'; }}
       sessionLifecycle={sessionLifecycle}
     />,
     { exitOnCtrlC: false },
@@ -877,7 +877,7 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
   await waitUntilExit();
   } finally {
     try {
-      await sessionLifecycle.end(activeSession.session.id, action === 'login' ? 'logout' : 'prompt_input_exit');
+      await sessionLifecycle.end(activeSession.session.id, terminalExit.action === 'login' ? 'logout' : 'prompt_input_exit');
     } finally {
       await mcpManager.disconnectAll();
     }
@@ -885,7 +885,7 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
   if (activeSession.session.messages.length > 0) {
     process.stdout.write(`\nResume this session with:\nocean --resume ${activeSession.session.id}\n`);
   }
-  return action;
+  return terminalExit.action;
 }
 
 function findSkillsDir(startDir: string): string | null {
