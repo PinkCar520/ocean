@@ -30,3 +30,30 @@ export async function transcribeSpeech(audio: SpeechAudio, signal?: AbortSignal)
   if (typeof result?.text !== 'string') throw new Error('Invalid transcription response.');
   return result.text.trim();
 }
+
+// The HTTP dialogue stream is for settled text. v4 Turbo requires its own
+// realtime WebSocket protocol and must not be substituted on this route.
+export const MAX_SPEECH_TEXT_LENGTH = 2000;
+export async function synthesizeSpeech(text: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  signal.throwIfAborted();
+  if (!text.trim() || text.length > MAX_SPEECH_TEXT_LENGTH) throw new Error('Invalid speech text.');
+  const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
+  const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim();
+  if (!apiKey || !voiceId) throw new SpeechProviderUnavailableError();
+  const baseURL = (process.env.ELEVENLABS_BASE_URL || 'https://api.elevenlabs.io/v1').replace(/\/+$/, '');
+  const response = await fetch(`${baseURL}/text-to-dialogue/stream?output_format=mp3_44100_128`, {
+    method: 'POST', redirect: 'error',
+    headers: { 'xi-api-key': apiKey, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+    body: JSON.stringify({ model_id: 'eleven_v4', inputs: [{ text, voice_id: voiceId }] }),
+    signal,
+  });
+  if (!response.ok || !response.body || !response.headers.get('content-type')?.toLowerCase().startsWith('audio/mpeg')) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error('Speech provider failed.');
+  }
+  if (signal.aborted) {
+    await response.body.cancel().catch(() => undefined);
+    signal.throwIfAborted();
+  }
+  return response.body;
+}

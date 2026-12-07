@@ -17,7 +17,9 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { MAX_SPEECH_AUDIO_BYTES, SpeechProviderUnavailableError, transcribeSpeech } from '../ai/elevenlabsSpeech';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { MAX_SPEECH_AUDIO_BYTES, MAX_SPEECH_TEXT_LENGTH, SpeechProviderUnavailableError, transcribeSpeech, synthesizeSpeech } from '../ai/elevenlabsSpeech';
 import {
   createUIMessageStream,
   pipeUIMessageStreamToResponse,
@@ -491,4 +493,54 @@ export class ChatController {
       response?.off('close', disconnect);
     }
   }
+  /** Authenticated settled-text speech stream; voice and model are server-owned. */
+  @Post('audio/synthesize')
+  async synthesizeAudio(@Body() body: unknown, @Res() response: Response) {
+    const text = body && typeof body === 'object' && 'text' in body ? body.text : undefined;
+    if (typeof text !== 'string' || !text.trim() || text.length > MAX_SPEECH_TEXT_LENGTH) {
+      throw new BadRequestException('Speech text must be non-empty and at most 2000 characters.');
+    }
+    const owner = new AbortController();
+    const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(120_000)]);
+    const disconnect = () => { if (!response.writableFinished) owner.abort(); };
+    response.once('close', disconnect);
+    if (response.destroyed) owner.abort();
+    try {
+      const audio = await synthesizeSpeech(text, signal);
+      const reader = audio.getReader();
+      async function* chunks() {
+        let total = 0;
+        try {
+          while (true) {
+            signal.throwIfAborted();
+            const next = await reader.read();
+            signal.throwIfAborted();
+            if (next.done) {
+              if (!total) throw new Error('Empty speech stream.');
+              return;
+            }
+            total += next.value.byteLength;
+            if (total > MAX_SPEECH_AUDIO_BYTES) throw new Error('Speech output too large.');
+            yield next.value;
+          }
+        } finally {
+          await reader.cancel().catch(() => undefined);
+          reader.releaseLock();
+        }
+      }
+      response.status(200);
+      response.setHeader('Content-Type', 'audio/mpeg');
+      response.setHeader('Cache-Control', 'no-store');
+      await pipeline(Readable.from(chunks()), response, { signal });
+    } catch (error) {
+      owner.abort();
+      if (response.destroyed) return;
+      if (response.headersSent) { response.destroy(); return; }
+      if (error instanceof SpeechProviderUnavailableError) throw new ServiceUnavailableException(error.message);
+      throw new BadGatewayException('Speech provider failed.');
+    } finally {
+      response.off('close', disconnect);
+    }
+  }
+
 }

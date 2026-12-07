@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { authFetch } from './api-client';
 
 interface UseVoiceInputProps {
   onResult: (text: string, isFinal: boolean) => void;
@@ -98,7 +99,7 @@ export function useVoiceInput({ onResult, onError }: UseVoiceInputProps) {
           const extension = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
           const form = new FormData();
           form.append('file', new Blob(chunks, { type: mime }), `audio.${extension}`);
-          const response = await fetch('/api/chat/audio/transcribe', {
+          const response = await authFetch('/api/chat/audio/transcribe', {
             method: 'POST',
             body: form,
             signal: recording.controller.signal,

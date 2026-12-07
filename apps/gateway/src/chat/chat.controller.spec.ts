@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { IS_PUBLIC_KEY } from '../auth/sso.guard';
 
 jest.mock('@ocean/mcp-im', () => ({ UpChatHandler: class {} }));
@@ -260,5 +261,71 @@ describe('ElevenLabs speech provider boundary', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(signal?.aborted).toBe(true);
     expect(response.listenerCount('close')).toBe(0);
+  });
+});
+
+
+describe('Eleven v4 HTTP dialogue audio', () => {
+  const controller = new ChatController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+  const originalEnv = process.env;
+  beforeEach(() => {
+    process.env = { ...originalEnv, ELEVENLABS_API_KEY: 'fixture-key', ELEVENLABS_VOICE_ID: 'fixed-voice' };
+    delete process.env.ELEVENLABS_BASE_URL;
+  });
+  afterEach(() => { process.env = originalEnv; jest.restoreAllMocks(); });
+  function sink() {
+    const response = Object.assign(new PassThrough(), { status: jest.fn(), setHeader: jest.fn() });
+    const bytes: Buffer[] = [];
+    response.on('data', chunk => bytes.push(Buffer.from(chunk)));
+    return { response, bytes };
+  }
+
+  it('streams binary audio through the authenticated controller using the server-owned voice', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'audio/mpeg' } }));
+    const { response, bytes } = sink();
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, ChatController.prototype.synthesizeAudio)).not.toBe(true);
+    await controller.synthesizeAudio({ text: 'Hello', voice_id: 'untrusted', model_id: 'untrusted' }, response as never);
+    expect(fetchMock).toHaveBeenCalledWith('https://api.elevenlabs.io/v1/text-to-dialogue/stream?output_format=mp3_44100_128', expect.objectContaining({
+      headers: { 'xi-api-key': 'fixture-key', 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+      body: JSON.stringify({ model_id: 'eleven_v4', inputs: [{ text: 'Hello', voice_id: 'fixed-voice' }] }),
+      signal: expect.any(AbortSignal), redirect: 'error',
+    }));
+    expect(response.setHeader).toHaveBeenCalledWith('Content-Type', 'audio/mpeg');
+    expect(Buffer.concat(bytes)).toEqual(Buffer.from([1, 2, 3]));
+  });
+
+  it('rejects oversized or empty text before a paid request', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    for (const text of [' ', 'x'.repeat(2001)]) {
+      await expect(controller.synthesizeAudio({ text }, sink().response as never)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not dispatch without the configured voice', async () => {
+    delete process.env.ELEVENLABS_VOICE_ID;
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    await expect(controller.synthesizeAudio({ text: 'hello' }, sink().response as never)).rejects.toThrow('Speech provider is not configured');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects upstream non-audio output without streaming private error details', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('private upstream error', { headers: { 'Content-Type': 'application/json' } }));
+    const { response, bytes } = sink();
+    await expect(controller.synthesizeAudio({ text: 'hello' }, response as never)).rejects.toThrow('Speech provider failed');
+    expect(bytes).toEqual([]);
+  });
+
+  it('aborts an active upstream request when the client closes', async () => {
+    const { response, bytes } = sink();
+    let providerSignal: AbortSignal | null | undefined;
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      providerSignal = init?.signal;
+      response.destroy();
+      return new Response(new Uint8Array([9]), { headers: { 'Content-Type': 'audio/mpeg' } });
+    });
+    await controller.synthesizeAudio({ text: 'hello' }, response as never);
+    expect(providerSignal?.aborted).toBe(true);
+    expect(bytes).toEqual([]);
   });
 });
