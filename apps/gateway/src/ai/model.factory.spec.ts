@@ -70,11 +70,11 @@ it('resolves comma-separated defaults, provider aliases and exact secondary IDs 
   };
   const config = { get: (key: string) => values[key] };
   createChatModel(config as never);
-  expect((createDeepSeek as jest.Mock).mock.results.at(-1).value).toHaveBeenCalledWith('primary');
+  expect((createDeepSeek as jest.Mock).mock.results.at(-1)?.value).toHaveBeenCalledWith('primary');
   createChatModel(config as never, 'deepseek');
-  expect((createDeepSeek as jest.Mock).mock.results.at(-1).value).toHaveBeenCalledWith('primary');
+  expect((createDeepSeek as jest.Mock).mock.results.at(-1)?.value).toHaveBeenCalledWith('primary');
   createChatModel(config as never, 'secondary');
-  expect((createDeepSeek as jest.Mock).mock.results.at(-1).value).toHaveBeenCalledWith('secondary');
+  expect((createDeepSeek as jest.Mock).mock.results.at(-1)?.value).toHaveBeenCalledWith('secondary');
   expect(createChatProviderOptions(config as never, 'other')).toBeUndefined();
   expect(() => createChatModel(config as never, 'unconfigured')).toThrow('Requested model is not configured');
   expect(() => createChatProviderOptions(config as never, 'gemini')).toThrow('No model configured');
