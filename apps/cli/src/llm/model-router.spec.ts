@@ -81,3 +81,18 @@ describe('DeepSeek reasoning effort configuration', () => {
     expect(body.reasoning_effort).toBe('low');
   });
 });
+
+ describe('shared configured model selection', () => {
+  it('selects the first model of the default provider and exact secondary model', () => {
+    const router = createModelRouter({ defaultAiProvider: 'openai', openaiModel: ' primary, secondary, primary ', deepseekModel: 'deepseek-chat' });
+    expect(router.resolveModel()).toMatchObject({ id: 'primary', provider: 'openai' });
+    expect(router.resolveModel('secondary')).toMatchObject({ id: 'secondary', provider: 'openai' });
+    expect(router.listModels().map(model => model.id)).toEqual(['deepseek-chat', 'primary', 'secondary']);
+  });
+  it('preserves explicit CLI custom IDs and empty-default fallback without leaking credentials', () => {
+    const router = createModelRouter({ defaultAiProvider: 'local', localApiKey: 'fixture', openaiModel: 'configured' });
+    expect(router.resolveModel()).toMatchObject({ id: 'configured', provider: 'openai' });
+    expect(router.resolveModel('custom-local')).toMatchObject({ id: 'custom-local', provider: 'local' });
+    expect(router.listModels()).toEqual([{ id: 'configured', provider: 'openai' }]);
+  });
+});

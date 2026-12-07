@@ -826,6 +826,33 @@
         "OS sandbox runtime enforcement belongs to C04; permission policy remains B05, not duplicated."
       ],
       "notes": "B13 scoped review and focused defect fix, not full reference equivalence. Keep existing runtime and permission engines, no new policy layer or broader unrelated capability expansion."
+    },
+    {
+      "id": "CAP-MODEL-PROVIDER-SELECTION",
+      "title": "Shared configured model catalog and selection boundary",
+      "priority": "P1",
+      "status": "partial",
+      "aEvidence": [
+        "restored-src/src/utils/model/model.ts"
+      ],
+      "bEvidence": [
+        "packages/shared/core/src/modelCatalog.ts",
+        "packages/shared/core/src/index.ts",
+        "apps/cli/src/llm/model-router.ts",
+        "apps/gateway/src/ai/model.factory.ts",
+        "apps/gateway/src/worker/run-runner.ts"
+      ],
+      "contractTests": [
+        "apps/cli/src/llm/model-router.spec.ts",
+        "apps/gateway/src/ai/model.factory.spec.ts"
+      ],
+      "testResult": "2026-12-07 CD01 C01/D01 first slice from merged Phase B main 0aac113. Reference parseUserSpecifiedModel inspected; reuse existing SDK adapters. Gateway previously passed whole comma-separated default as model ID and silently substituted configured default for unknown explicit model. Shared provider-neutral catalog parses list, selects exact ID or first provider default; Gateway permits configured provider aliases only, rejects unconfigured explicit selection and Worker classifies selection error as nonretryable. CLI retains deliberate local custom ID and first configured fallback. Authored host-specific regression cases; no local repository test execution. Source review https://ai-sdk.dev/docs/reference/ai-sdk-core/stream-text; no SDK upgrade or dependency change.",
+      "gaps": [
+        "Exact candidate CI, actual HTTP/SDK wire routing and unknown model rejection need validation.",
+        "Cross-provider response/usage/stream/error/cancellation semantics and replay binding remain to audit; no full provider parity claim.",
+        "C02 speech and C03 embedding consumers and D01 minimal actual capability contracts remain open."
+      ],
+      "notes": "CD01 is a real consumer-driven slice of shared selection metadata, not a universal provider registry or completion of D01. Gateway configuration is server-owned; CLI custom selection remains intentionally local."
     }
   ]
 }

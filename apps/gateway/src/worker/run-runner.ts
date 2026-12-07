@@ -1,6 +1,6 @@
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
-import { skillScopesAllowTool, recordSkillBindings } from '@ocean/core';
+import { skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
@@ -386,7 +386,7 @@ export class RunRunner {
         contextBreakdown = result.contextBreakdown;
       } catch (error) {
         if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
-        if (!modelPhaseStarted || error instanceof ModelRequestRejectedError || error instanceof ContextBudgetError || error instanceof IncompleteModelResponseError) throw error;
+        if (!modelPhaseStarted || error instanceof ModelRequestRejectedError || error instanceof ModelSelectionError || error instanceof ContextBudgetError || error instanceof IncompleteModelResponseError) throw error;
         // 模型调用多为网络/上游瞬时问题，放回队列退避重试（第 4 项再细化失败分类）
         throw new RetryableError(
           `model call failed: ${error instanceof Error ? error.message : String(error)}`,

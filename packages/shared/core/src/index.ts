@@ -225,3 +225,6 @@ export { recordApprovalLifecycle, recordToolAuthorization } from './observabilit
 export { recordApprovalCancellation } from './observability/agentTrace.js';
 
 export { recordSkillActivation, traceMcpOperation, traceSubagentExecution, recordSubagentLifecycle, recordSkillBindings } from './observability/agentTrace.js';
+
+export { MODEL_PROVIDER_IDS, buildModelCatalog, resolveConfiguredModel, ModelSelectionError } from './modelCatalog.js';
+export type { ModelProviderId, ConfiguredModel } from './modelCatalog.js';

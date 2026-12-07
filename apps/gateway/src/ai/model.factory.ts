@@ -6,7 +6,7 @@ import {
 } from '@ai-sdk/deepseek';
 import { createOpenAI } from '@ai-sdk/openai';
 import { wrapLanguageModel } from 'ai';
-import { chatImageMiddleware } from '@ocean/core';
+import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel } from '@ocean/core';
 
 interface ChatModelConfig {
   apiKey?: string;
@@ -58,34 +58,13 @@ function resolveChatModel(
     },
   };
 
-  let provider = defaultProvider;
-  let selectedModelId = configs[provider]?.model;
-
-  if (modelId) {
-    if (configs[modelId]) {
-      provider = modelId;
-      selectedModelId = configs[modelId].model;
-    } else {
-      for (const [key, providerConfig] of Object.entries(configs)) {
-        if (
-          providerConfig.model === modelId ||
-          providerConfig.model
-            ?.split(',')
-            .map((candidate) => candidate.trim())
-            .includes(modelId)
-        ) {
-          provider = key;
-          selectedModelId = modelId;
-          break;
-        }
-      }
-    }
-  }
-
+  // Gateway accepts only administrator-configured model IDs or provider
+  // aliases. Never silently route an unknown request to another provider.
+  const selected = resolveConfiguredModel(buildModelCatalog(configs), defaultProvider, modelId, { providerAliases: true });
   return {
-    provider,
-    modelId: selectedModelId,
-    config: configs[provider] ?? {},
+    provider: selected.provider,
+    modelId: selected.id,
+    config: configs[selected.provider],
   };
 }
 

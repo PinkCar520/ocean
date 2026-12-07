@@ -3,7 +3,7 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createDeepSeek } from '@ai-sdk/deepseek';
 import { wrapLanguageModel } from 'ai';
-import { chatImageMiddleware } from '@ocean/core';
+import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel } from '@ocean/core';
 import type { ModelConfig, ModelProvider, CliConfig } from '../types.js';
 import type { LanguageModel } from 'ai';
 import { type ModelSelection, type ModelEffort, effortLevels, readModelSelection, writeModelSelection } from './modelSelection.js';
@@ -24,43 +24,19 @@ interface ModelRouter {
 export function createModelRouter(config: CliConfig, options: { preferenceFile?: string; initialModel?: string } = {}): ModelRouter {
   const defaultProvider = config.defaultAiProvider || 'deepseek';
   
-  const allModels: Array<{ id: string; provider: ModelProvider }> = [];
-
-  const addModel = (modelStr: string | undefined, provider: ModelProvider) => {
-    if (!modelStr) return;
-    const models = modelStr.split(',').map(m => m.trim()).filter(Boolean);
-    for (const id of models) {
-      if (!allModels.some(m => m.id === id)) {
-        allModels.push({ id, provider });
-      }
-    }
-  };
-
-  addModel(config.deepseekModel, 'deepseek');
-  addModel(config.anthropicModel, 'anthropic');
-  addModel(config.geminiModel, 'gemini');
-  addModel(config.dashscopeModel, 'dashscope');
-  addModel(config.openaiModel, 'openai');
-  addModel(config.localModel, 'local');
+  const catalog = buildModelCatalog({
+    deepseek: { model: config.deepseekModel }, anthropic: { model: config.anthropicModel },
+    gemini: { model: config.geminiModel }, dashscope: { model: config.dashscopeModel },
+    openai: { model: config.openaiModel }, local: { model: config.localModel },
+  });
+  // The CLI picker keeps its historical single entry per model ID. Local
+  // explicit --model overrides remain supported against the configured provider.
+  const allModels = catalog.filter((model, index) => catalog.findIndex(entry => entry.id === model.id) === index);
 
   function resolveModel(modelId?: string): ModelConfig {
-    let selectedId = modelId;
-    let selectedProviderStr = defaultProvider;
-
-    if (modelId) {
-      const found = allModels.find(m => m.id === modelId);
-      if (found) {
-        selectedProviderStr = found.provider;
-      }
-    } else {
-      const found = allModels.find(m => m.provider === defaultProvider);
-      if (found) {
-        selectedId = found.id;
-      } else if (allModels.length > 0) {
-        selectedId = allModels[0].id;
-        selectedProviderStr = allModels[0].provider;
-      }
-    }
+    const { id: selectedId, provider: selectedProviderStr } = resolveConfiguredModel(catalog, defaultProvider, modelId, {
+      allowUnlistedModel: true, fallbackToFirst: true,
+    });
 
     const providerMap: Record<string, { baseURL: string; apiKey: string }> = {
       deepseek: {
@@ -94,7 +70,7 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
 
     return {
       id: selectedId,
-      provider: selectedProviderStr as ModelProvider,
+      provider: selectedProviderStr,
       baseURL: prov.baseURL,
       apiKey: prov.apiKey,
     };
