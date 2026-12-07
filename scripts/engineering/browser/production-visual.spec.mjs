@@ -129,6 +129,8 @@ async function shell(page,host,lang,theme,info,records){
     return dest.stream;
    }});
   });
+  // Explicitly fixture the deployment's default recorded-mode negotiation.
+  await page.route('**/api/chat/audio/realtime-session',route=>route.fulfill({json:{mode:'recorded'}}));
   const microphone=composer.getByRole('button',{name:tr.chat.voice_dictation,exact:true});
   await microphone.click();
   await expect(composerSurface).toHaveAttribute('data-composer-voice','recording');
@@ -157,6 +159,7 @@ async function shell(page,host,lang,theme,info,records){
   await editor.fill('');
   await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
   await page.unroute('**/api/chat/audio/transcribe');
+  await page.unroute('**/api/chat/audio/realtime-session');
  }
 
 

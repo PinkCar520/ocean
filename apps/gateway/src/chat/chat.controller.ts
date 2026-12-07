@@ -15,10 +15,12 @@ import {
   BadRequestException,
   BadGatewayException,
   ServiceUnavailableException,
+  HttpException,
+  HttpStatus,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { Readable } from 'node:stream';
-import { REALTIME_PCM_MIN_BYTES, REALTIME_PCM_MAX_BYTES, transcribeRealtimeSpeech } from '../ai/elevenlabsRealtimeSpeech';
+import { REALTIME_PCM_MIN_BYTES, REALTIME_PCM_MAX_BYTES, transcribeRealtimeSpeech, createRealtimeSpeechToken, RealtimeSpeechTokenBudget } from '../ai/elevenlabsRealtimeSpeech';
 import { pipeline } from 'node:stream/promises';
 import { MAX_SPEECH_AUDIO_BYTES, MAX_SPEECH_TEXT_LENGTH, SpeechProviderUnavailableError, transcribeSpeech, synthesizeSpeech } from '../ai/elevenlabsSpeech';
 import {
@@ -100,6 +102,7 @@ function messagePath(
 @Controller('api/chat')
 export class ChatController {
   private imHandler = new UpChatHandler();
+  private readonly speechTokenBudget = new RealtimeSpeechTokenBudget();
 
   constructor(
     private readonly skillOrchestrator: SkillOrchestrator,
@@ -494,6 +497,33 @@ export class ChatController {
       response?.off('close', disconnect);
     }
   }
+  /** Explicitly enabled browser direct STT: purpose-bound single-use token only. */
+  @Post('audio/realtime-session')
+  async createRealtimeAudioSession(@Req() req: ChatRequestContext, @Res({ passthrough: true }) response: Response) {
+    if (!req.user?.dbId) throw new UnauthorizedException();
+    response.setHeader('Cache-Control', 'no-store');
+    if (process.env.ELEVENLABS_REALTIME_BROWSER_ENABLED !== 'true') return { mode: 'recorded' };
+    const base = (process.env.ELEVENLABS_BASE_URL || 'https://api.elevenlabs.io/v1').replace(/\/+$/, '');
+    if (base !== 'https://api.elevenlabs.io/v1') throw new ServiceUnavailableException('Realtime browser speech is not configured.');
+    if (!this.speechTokenBudget.take(req.user.dbId)) {
+      throw new HttpException('Realtime speech session limit reached.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const owner = new AbortController();
+    const disconnect = () => { if (!response.writableFinished) owner.abort(); };
+    response.once('close', disconnect);
+    if (response.destroyed) owner.abort();
+    try {
+      const { token } = await createRealtimeSpeechToken(owner.signal);
+      return { mode: 'realtime', token };
+    } catch (error) {
+      if (error instanceof SpeechProviderUnavailableError) throw new ServiceUnavailableException(error.message);
+      throw new BadGatewayException('Realtime speech authorization failed.');
+    } finally {
+      owner.abort();
+      response.off('close', disconnect);
+    }
+  }
+
   /** Bounded PCM replay through the realtime STT protocol (not live microphone capture). */
   @Post('audio/transcribe-live')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: REALTIME_PCM_MAX_BYTES } }))

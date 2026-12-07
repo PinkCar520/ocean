@@ -345,3 +345,34 @@ describe('realtime STT HTTP boundary', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+
+describe('browser realtime speech token boundary', () => {
+  const originalEnv = process.env;
+  beforeEach(() => { process.env = { ...originalEnv }; delete process.env.ELEVENLABS_REALTIME_BROWSER_ENABLED; });
+  afterEach(() => { process.env = originalEnv; jest.restoreAllMocks(); });
+  const fixture = () => ({
+    controller: new ChatController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never),
+    response: Object.assign(new EventEmitter(), { setHeader: jest.fn(), destroyed: false, writableFinished: false }),
+  });
+  it('requires identity and does not mint a token in recorded mode', async () => {
+    const { controller, response } = fixture();
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    await expect(controller.createRealtimeAudioSession({}, response as never)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, ChatController.prototype.createRealtimeAudioSession)).not.toBe(true);
+    await expect(controller.createRealtimeAudioSession({ user: { dbId: 'u1' } }, response as never)).resolves.toEqual({ mode: 'recorded' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(response.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+  });
+  it('returns only a single-use token and bounds issuance per principal', async () => {
+    Object.assign(process.env, { ELEVENLABS_REALTIME_BROWSER_ENABLED: 'true', ELEVENLABS_API_KEY: 'server-key', ELEVENLABS_BASE_URL: 'https://api.elevenlabs.io/v1' });
+    const { controller, response } = fixture();
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ token: 'sutkn_fixture' })));
+    for (let i = 0; i < 6; i++) {
+      await expect(controller.createRealtimeAudioSession({ user: { dbId: 'u1' } }, response as never)).resolves.toEqual({ mode: 'realtime', token: 'sutkn_fixture' });
+    }
+    await expect(controller.createRealtimeAudioSession({ user: { dbId: 'u1' } }, response as never)).rejects.toThrow('session limit');
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(response.listenerCount('close')).toBe(0);
+  });
+});

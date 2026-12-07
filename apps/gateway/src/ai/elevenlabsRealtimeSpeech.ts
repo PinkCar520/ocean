@@ -118,13 +118,10 @@ export function transcribeRealtimePcm(
   });
 }
 
-/** Obtain a bounded single-use token inside Gateway, never return it to a host.
- * The native WebSocket transport needs no long-lived API key in its URL. */
-export async function transcribeRealtimeSpeech(pcm: Uint8Array, signal: AbortSignal): Promise<string> {
+/** Mint a single-use realtime_scribe token. Server replay retains it; an explicit
+ * authenticated browser opt-in may receive it. The API key never leaves Gateway. */
+export async function createRealtimeSpeechToken(signal: AbortSignal): Promise<{ token: string; endpoint: string }> {
   signal.throwIfAborted();
-  if (pcm.length < REALTIME_PCM_MIN_BYTES || pcm.length > REALTIME_PCM_MAX_BYTES || pcm.length % 2) {
-    throw new Error('Invalid PCM16 audio length.');
-  }
   const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
   if (!apiKey) throw new SpeechProviderUnavailableError();
   const base = new URL((process.env.ELEVENLABS_BASE_URL || 'https://api.elevenlabs.io/v1').replace(/\/+$/, ''));
@@ -139,7 +136,30 @@ export async function transcribeRealtimeSpeech(pcm: Uint8Array, signal: AbortSig
   if (typeof result?.token !== 'string' || !result.token || result.token.length > 4096) throw new Error('Invalid realtime speech authorization.');
   const url = new URL(base.href + '/speech-to-text/realtime');
   url.protocol = 'wss:';
+  return { token: result.token, endpoint: url.href };
+}
+
+export async function transcribeRealtimeSpeech(pcm: Uint8Array, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted();
+  if (pcm.length < REALTIME_PCM_MIN_BYTES || pcm.length > REALTIME_PCM_MAX_BYTES || pcm.length % 2) {
+    throw new Error('Invalid PCM16 audio length.');
+  }
+  const { token, endpoint } = await createRealtimeSpeechToken(signal);
+  const url = new URL(endpoint);
   url.search = new URLSearchParams({ model_id: 'scribe_v3_live', audio_format: 'pcm_16000',
-    commit_strategy: 'manual', token: result.token }).toString();
+    commit_strategy: 'manual', token }).toString();
   return transcribeRealtimePcm(pcm, url.href, signal);
 }
+
+/** Process-local issuance budget; production multi-instance quotas need a shared store. */
+export class RealtimeSpeechTokenBudget {
+  private entries: Array<{ userId: string; at: number }> = [];
+  take(userId: string, now = Date.now()): boolean {
+    this.entries = this.entries.filter(entry => now - entry.at < 15 * 60_000);
+    if (this.entries.length >= 120 || this.entries.filter(entry => entry.userId === userId).length >= 30 ||
+        this.entries.filter(entry => entry.userId === userId && now - entry.at < 60_000).length >= 6) return false;
+    this.entries.push({ userId, at: now });
+    return true;
+  }
+}
+

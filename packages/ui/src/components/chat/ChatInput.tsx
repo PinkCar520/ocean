@@ -192,19 +192,21 @@ export const ChatInput = React.memo(({
     }
   };
   const voiceEditorRef = useRef<Editor | null>(null);
-  const { isStarting, isRecording, isTranscribing, isSupported, audioVolumes, toggle, stop, cancel } = useVoiceInput({
+  const voiceAnchor = useRef<{ editor: Editor; doc: Editor['state']['doc']; from: number; to: number } | null>(null);
+  const { isStarting, isRecording, isTranscribing, isSupported, audioVolumes, partialTranscript, toggle, stop, cancel } = useVoiceInput({
     onResult: (text) => {
+      const anchor = voiceAnchor.current;
+      voiceAnchor.current = null;
       const currentEditor = voiceEditorRef.current;
-      if (currentEditor && !currentEditor.isDestroyed) {
-        // Insert plain text into the existing document, retaining draft nodes and mentions.
-        const addition = (currentEditor.getText() ? ' ' : '') + text;
-        currentEditor.chain().setTextSelection(currentEditor.state.doc.content.size - 1)
-          .insertContent({ type: 'text', text: addition }).run();
-      } else {
-        setLocalInput(localInput ? `${localInput} ${text}` : text);
-      }
+      // Draft ownership: late transcripts cannot restore a submitted or edited draft.
+      if (!anchor || !currentEditor || currentEditor !== anchor.editor || currentEditor.isDestroyed || !currentEditor.state.doc.eq(anchor.doc)) return;
+      const before = anchor.doc.textBetween(Math.max(0, anchor.from - 1), anchor.from, ' ');
+      const after = anchor.doc.textBetween(anchor.to, Math.min(anchor.doc.content.size, anchor.to + 1), ' ');
+      const addition = (before && !/\s$/.test(before) ? ' ' : '') + text + (after && !/^\s/.test(after) ? ' ' : '');
+      currentEditor.chain().setTextSelection({ from: anchor.from, to: anchor.to })
+        .insertContent({ type: 'text', text: addition }).run();
     },
-    onError: () => globalToast(t('chat.voice_transcription_failed', 'Voice input could not be transcribed.')),
+    onError: () => { voiceAnchor.current = null; globalToast(t('chat.voice_transcription_failed', 'Voice input could not be transcribed.')); },
   });
 
 
@@ -687,13 +689,14 @@ export const ChatInput = React.memo(({
               <div data-voice-controls className="flex h-10 w-full min-w-0 items-center gap-2">
                 <button
                   type="button"
-                  onClick={cancel}
+                  onClick={() => { voiceAnchor.current = null; cancel(); }}
                   className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                   aria-label={t('chat.voice_cancel', 'Cancel voice input')}
                   title={t('chat.voice_cancel', 'Cancel voice input')}
                 >
                   <CloseIcon className="size-5" />
                 </button>
+                <span className="sr-only" aria-live="polite">{partialTranscript}</span>
                 {isRecording ? (
                   <div data-voice-waveform className="flex h-8 min-w-0 flex-1 items-center justify-between gap-px px-2" aria-hidden="true">
                     {audioVolumes.map((vol, i) => (
@@ -934,6 +937,8 @@ export const ChatInput = React.memo(({
                     alert(t('chat.voice_unsupported'));
                     return;
                   }
+                  const current = voiceEditorRef.current;
+                  if (current && !current.isDestroyed) voiceAnchor.current = { editor: current, doc: current.state.doc, from: current.state.selection.from, to: current.state.selection.to };
                   toggle();
                 }}
                 className={cn(
