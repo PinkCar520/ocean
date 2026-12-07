@@ -376,3 +376,36 @@ describe('browser realtime speech token boundary', () => {
     expect(response.listenerCount('close')).toBe(0);
   });
 });
+
+
+describe('Eleven v4 Turbo Gateway mode', () => {
+  const controller = new ChatController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+  const originalEnv = process.env;
+  const previous = globalThis.WebSocket;
+  beforeEach(() => { process.env = { ...originalEnv, ELEVENLABS_API_KEY: 'fixture-key', ELEVENLABS_VOICE_ID: 'fixed-voice', ELEVENLABS_BASE_URL: 'https://api.elevenlabs.io/v1' }; });
+  afterEach(() => { process.env = originalEnv; globalThis.WebSocket = previous; jest.restoreAllMocks(); });
+  it('routes selected mode through Turbo and streams actual binary response without HTTP provider fallback', async () => {
+    const sent: any[] = [];
+    const socket = Object.assign(new EventTarget(), {
+      readyState: 1,
+      close: jest.fn(),
+      send: (raw: string) => {
+        const frame = JSON.parse(raw); sent.push(frame);
+        if (frame.close_socket) queueMicrotask(() => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ audio: 'AQID', is_final: true }) })));
+      },
+    });
+    globalThis.WebSocket = function () { queueMicrotask(() => socket.dispatchEvent(new Event('open'))); return socket; } as unknown as typeof WebSocket;
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    const response = Object.assign(new PassThrough(), { status: jest.fn(), setHeader: jest.fn() });
+    const bytes: Buffer[] = []; response.on('data', chunk => bytes.push(Buffer.from(chunk)));
+    await controller.synthesizeAudio({ text: 'Hello', mode: 'realtime', voice_id: 'untrusted' }, response as never);
+    expect(sent).toEqual([{ voices: ['fixed-voice'], xi_api_key: 'fixture-key' }, { inputs: [{ text: 'Hello', voice_id: 'fixed-voice' }] }, { close_socket: true }]);
+    expect(Buffer.concat(bytes)).toEqual(Buffer.from([1,2,3]));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('rejects an arbitrary provider mode before any provider I/O', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    await expect(controller.synthesizeAudio({ text: 'Hello', mode: 'untrusted' }, new PassThrough() as never)).rejects.toBeInstanceOf(BadRequestException);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

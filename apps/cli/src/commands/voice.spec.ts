@@ -61,3 +61,21 @@ it('sends bounded raw PCM to the authenticated realtime Gateway consumer', async
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+
+it('selects the Turbo mode on the existing authenticated audio consumer', async () => {
+  const output = new PassThrough();
+  const chunks: Buffer[] = [];
+  output.on('data', chunk => chunks.push(Buffer.from(chunk)));
+  const fetchMock = vi.fn(async () => new Response(new Uint8Array([7,8]), { headers: { 'Content-Type': 'audio/mpeg' } }));
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    const program = new Command();
+    registerVoiceCommands(program, output);
+    await program.parseAsync(['voice','synthesize','hello','--realtime'], { from: 'user' });
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/chat/audio/synthesize'), expect.objectContaining({
+      body: JSON.stringify({ text: 'hello', mode: 'realtime' }), signal: expect.any(AbortSignal),
+    }));
+    expect(Buffer.concat(chunks)).toEqual(Buffer.from([7,8]));
+  } finally { vi.unstubAllGlobals(); }
+});

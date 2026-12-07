@@ -20,6 +20,7 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { Readable } from 'node:stream';
+import { synthesizeRealtimeSpeech } from '../ai/elevenlabsDialogue';
 import { REALTIME_PCM_MIN_BYTES, REALTIME_PCM_MAX_BYTES, transcribeRealtimeSpeech, createRealtimeSpeechToken, RealtimeSpeechTokenBudget } from '../ai/elevenlabsRealtimeSpeech';
 import { pipeline } from 'node:stream/promises';
 import { MAX_SPEECH_AUDIO_BYTES, MAX_SPEECH_TEXT_LENGTH, SpeechProviderUnavailableError, transcribeSpeech, synthesizeSpeech } from '../ai/elevenlabsSpeech';
@@ -557,17 +558,32 @@ export class ChatController {
     if (typeof text !== 'string' || !text.trim() || text.length > MAX_SPEECH_TEXT_LENGTH) {
       throw new BadRequestException('Speech text must be non-empty and at most 2000 characters.');
     }
+    const mode = body && typeof body === 'object' && 'mode' in body ? body.mode : 'narration';
+    if (mode !== 'narration' && mode !== 'realtime') throw new BadRequestException('Unsupported speech mode.');
     const owner = new AbortController();
     const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(120_000)]);
     const disconnect = () => { if (!response.writableFinished) owner.abort(); };
     response.once('close', disconnect);
     if (response.destroyed) owner.abort();
     try {
-      const audio = await synthesizeSpeech(text, signal);
+      const audio = mode === 'realtime' ? synthesizeRealtimeSpeech(text, signal) : await synthesizeSpeech(text, signal);
       const reader = audio.getReader();
+      let first: ReadableStreamReadResult<Uint8Array>;
+      try {
+        // Detect provider failure before writing binary response headers.
+        first = await reader.read();
+        signal.throwIfAborted();
+        if (first.done || !first.value.byteLength || first.value.byteLength > MAX_SPEECH_AUDIO_BYTES) throw new Error('Invalid speech stream.');
+      } catch (error) {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+        throw error;
+      }
       async function* chunks() {
-        let total = 0;
+        let total = first.value!.byteLength;
         try {
+          signal.throwIfAborted();
+          yield first.value!;
           while (true) {
             signal.throwIfAborted();
             const next = await reader.read();
@@ -596,6 +612,7 @@ export class ChatController {
       if (error instanceof SpeechProviderUnavailableError) throw new ServiceUnavailableException(error.message);
       throw new BadGatewayException('Speech provider failed.');
     } finally {
+      owner.abort();
       response.off('close', disconnect);
     }
   }

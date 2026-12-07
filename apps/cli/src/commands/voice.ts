@@ -97,7 +97,7 @@ export function registerVoiceCommands(program: Command, output: Writable = proce
       }
     });
   voice.command('synthesize').description('Stream MP3 to stdout (redirect to a file or audio player)')
-    .argument('<text>').action(async (text: string) => {
+    .argument('<text>').option('--realtime', 'Use Eleven v4 Turbo WebSocket output').action(async (text: string, options: { realtime?: boolean }) => {
       if (!text.trim() || text.length > 2000) throw new Error('Speech text must be non-empty and at most 2000 characters.');
       if (output === process.stdout && process.stdout.isTTY) throw new Error('Redirect MP3 output to a file or audio player.');
       const apiKey = await resolveApiKey();
@@ -111,7 +111,7 @@ export function registerVoiceCommands(program: Command, output: Writable = proce
         const response = await fetch(`${gateway}/api/chat/audio/synthesize`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text }), signal,
+          body: JSON.stringify(options.realtime ? { text, mode: 'realtime' } : { text }), signal,
         });
         if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('audio/mpeg')) {
           await response.body?.cancel().catch(() => undefined);
