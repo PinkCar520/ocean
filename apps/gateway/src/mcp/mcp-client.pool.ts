@@ -168,11 +168,14 @@ export class MCPClientPool implements OnModuleDestroy {
       scope.signal?.throwIfAborted();
       await active.ready;
       if (!await session.renew()) throw new Error('Inline MCP ownership lost');
+      scope.signal?.throwIfAborted();
       active.controller.signal.throwIfAborted();
       const result = await operation(active.manager);
       scope.signal?.throwIfAborted();
       active.controller.signal.throwIfAborted();
       if (!await session.renew()) throw new Error('Inline MCP ownership lost');
+      scope.signal?.throwIfAborted();
+      active.controller.signal.throwIfAborted();
       return result;
     } catch (error) {
       await this.closeInline(key, active);

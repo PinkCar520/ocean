@@ -204,14 +204,15 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     }
     const scopedMcpPrompt = req.messages.find(message => message.role === 'user' && message.text.startsWith('Gateway scoped MCP fixture: '));
     if (scopedMcpPrompt?.role === 'user') {
-     const server = scopedMcpPrompt.text.slice('Gateway scoped MCP fixture: '.length);
+     const [server, mode] = scopedMcpPrompt.text.slice('Gateway scoped MCP fixture: '.length).split(' ');
      const descriptor = req.tools?.find(tool => tool.name === 'mcp_call_tool');
      const schema = descriptor?.inputSchema as { safeParse(input: unknown): { success: boolean } } | undefined;
      const args = { server: 'docs', name: 'echo', arguments: { text: 'SCOPED_MCP_RESULT' } };
      if (!schema?.safeParse(args).success || schema.safeParse({ ...args, server: 'other' }).success)
       throw new Error('Agent MCP server scope was not projected to model schema');
-     const result = req.messages.find(message => message.role === 'tool' && message.toolName === 'mcp_call_tool');
-     if (result) return Promise.resolve({ text: JSON.stringify(result).includes('SCOPED_MCP_RESULT') ? 'SCOPED_MCP_ACCEPTED' : 'SCOPED_MCP_FAILED', toolCalls: [] });
+     const receipts = req.messages.filter(message => message.role === 'tool' && message.toolName === 'mcp_call_tool');
+     if (mode === 'stateful' && receipts.length === 1) return Promise.resolve({ text: '', toolCalls: [{ id: 'scoped-mcp-second', name: 'mcp_call_tool', input: { ...args, server } }] });
+     if (receipts.length) return Promise.resolve({ text: JSON.stringify(receipts).includes('SCOPED_MCP_RESULT') ? 'SCOPED_MCP_ACCEPTED' : 'SCOPED_MCP_FAILED', toolCalls: [] });
      return Promise.resolve({ text: '', toolCalls: [{ id: 'scoped-mcp-fixture', name: 'mcp_call_tool', input: { ...args, server } }] });
     }
     if (req.messages.some(message => message.role === 'user' && message.text === 'Gateway delegation fixture')) {
@@ -3298,7 +3299,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
 
  it.each(['named', 'inline'] as const)('enforces %s MCP server scope and once-only approval in an actual Worker child and stdio transport', async (kind) => {
   const previous = process.env.OCEAN_SUBAGENT_POLICIES;
-  const spec = { command: process.execPath, args: [resolve('../cli/src/mcp/fixtures/echo.mjs')] };
+  const spec = { command: process.execPath, args: [resolve('../cli/src/mcp/fixtures/echo.mjs'), ...(kind === 'inline' ? ['--stateful-counter'] : [])] };
   const policy = (servers: unknown[]) => JSON.stringify({ 'scoped-mcp-reader': { mcpServers: servers } });
   process.env.OCEAN_SUBAGENT_POLICIES = policy(kind === 'inline' ? [{ docs: spec }] : ['docs']);
   const loadConfig = jest.fn((_workspace: unknown, options: { userHome: string }) => ({
@@ -3324,14 +3325,39 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    return child.body.id as string;
   };
   try {
-   const allowed = await create('docs');
+   const allowed = await create(kind === 'inline' ? 'docs stateful' : 'docs');
    worker.start(); await waitFor(allowed, 'waiting_for_approval');
    expect(execute).not.toHaveBeenCalled();
    const approval = await db.runApproval.findFirstOrThrow({ where: { runId: allowed, status: 'pending' } });
    await request(app.getHttpServer()).post(`/api/runs/${allowed}/approvals/${approval.id}/decide`)
     .auth(auth(), { type: 'bearer' }).send({ decision: 'approved', scope: 'once' }).expect(201);
+   if (kind === 'inline') {
+    // Wait for the second invocation's *new* approval, not the first
+    // waiting state. Its connection must remain owned between deliveries.
+    const deadline = Date.now() + 15_000;
+    let second = await db.runApproval.findFirst({ where: { runId: allowed, toolCallId: 'scoped-mcp-second', status: 'pending' } });
+    while (!second) {
+     if (Date.now() > deadline) throw new Error('Second stateful MCP approval did not arrive');
+     await new Promise(resolve => setTimeout(resolve, 100));
+     second = await db.runApproval.findFirst({ where: { runId: allowed, toolCallId: 'scoped-mcp-second', status: 'pending' } });
+    }
+    worker.stop();
+    expect(execute).toHaveBeenCalledTimes(1);
+    const before = await db.agentRun.findUniqueOrThrow({ where: { id: allowed } });
+    expect(before.metadata).toMatchObject({ inlineMcpOwner: { workerId: expect.any(String), leaseUntil: expect.any(Number), servers: ['docs'] } });
+    await request(app.getHttpServer()).post(`/api/runs/${allowed}/approvals/${second.id}/decide`)
+     .auth(auth(), { type: 'bearer' }).send({ decision: 'approved', scope: 'once' }).expect(201);
+    const competing = new OutboxService(db);
+    const claimed = await competing.claimRunRequests('competing-inline-worker', 100);
+    try { expect(claimed.some(job => job.payload.runId === allowed)).toBe(false); }
+    finally {
+     for (const job of claimed) await competing.markFailed(job.id, 'competing-inline-worker', 'Affinity fixture release', 1000);
+    }
+    worker.start();
+   }
    await waitFor(allowed, 'succeeded');
-   expect(execute).toHaveBeenCalledTimes(1);
+   const executed = kind === 'inline' ? 2 : 1;
+   expect(execute).toHaveBeenCalledTimes(executed);
    expect(execute.mock.calls[0][0]).toMatchObject({ server: 'docs', name: 'echo' });
    if (kind === 'inline') {
     expect(execute.mock.calls[0][1]).toMatchObject({ inlineMcpServer: { id: 'docs', ...spec }, signal: expect.any(AbortSignal) });
@@ -3340,13 +3366,17 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect(child.metadata).toMatchObject({ subagentPolicy: { inlineMcpBindings: { docs: { agent: 'scoped-mcp-reader', digest: expect.stringMatching(/^[a-f0-9]{64}$/) } } } });
     expect(JSON.stringify(child.metadata)).not.toContain(spec.args[0]);
    } else expect(loadConfig).toHaveBeenCalled();
-   expect(await db.runStep.findFirstOrThrow({ where: { runId: allowed, kind: 'tool_call', status: 'succeeded' } }))
-    .toMatchObject({ output: { content: [{ type: 'text', text: 'SCOPED_MCP_RESULT' }] } });
+   const receipts = await db.runStep.findMany({ where: { runId: allowed, kind: 'tool_call', status: 'succeeded' }, orderBy: { seq: 'asc' } });
+   expect(receipts.map(step => step.output)).toMatchObject((kind === 'inline' ? ['1:', '2:'] : ['']).map(prefix => ({ content: [{ type: 'text', text: prefix + 'SCOPED_MCP_RESULT' }] })));
+   if (kind === 'inline') {
+    expect(execute.mock.calls[0][1]).toMatchObject({ inlineMcpSession: { runId: allowed, firstUse: true } });
+    expect(execute.mock.calls[1][1]).toMatchObject({ inlineMcpSession: { runId: allowed, firstUse: false } });
+   }
    await waitFor(parents[0], 'succeeded');
    worker.stop();
    const denied = await create('other');
    worker.start(); await waitFor(denied, 'failed');
-   expect(execute).toHaveBeenCalledTimes(1);
+   expect(execute).toHaveBeenCalledTimes(executed);
    expect(await db.runApproval.count({ where: { runId: denied } })).toBe(0);
    await waitFor(parents[1], 'failed');
    if (kind === 'inline') {
@@ -3358,7 +3388,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     await request(app.getHttpServer()).post(`/api/runs/${changed}/approvals/${stale.id}/decide`)
      .auth(auth(), { type: 'bearer' }).send({ decision: 'approved', scope: 'once' }).expect(201);
     await waitFor(changed, 'failed');
-    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledTimes(executed);
     expect(loadConfig).not.toHaveBeenCalled();
     await waitFor(parents[2], 'failed');
    }
