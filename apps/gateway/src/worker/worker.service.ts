@@ -32,7 +32,7 @@ import { ToolOutcomeReconciler } from './tool-outcome-reconciler';
 @Injectable()
 export class WorkerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WorkerService.name);
-  private readonly workerId = `worker-${hostname()}-${process.pid}`;
+  private readonly workerId = `worker-${hostname()}-${process.pid}-${randomUUID()}`;
   private running = false;
   private ready = false;
   private timer: NodeJS.Timeout | null = null;

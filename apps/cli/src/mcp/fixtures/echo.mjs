@@ -4,6 +4,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 
 const changesCatalog = process.argv.includes('--changes-catalog');
 let name = 'echo';
+let calls = 0;
 const server = new Server({ name: 'test-echo', version: '1' }, {
   capabilities: { tools: changesCatalog ? { listChanged: true } : {} },
 });
@@ -28,6 +29,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     name = 'echo_updated';
     await server.sendToolListChanged();
   }
-  return { content: [{ type: 'text', text: request.params.arguments.text }] };
+  const text = request.params.arguments.text;
+  return { content: [{ type: 'text', text: process.argv.includes('--stateful-counter') ? (++calls) + ':' + text : text }] };
 });
 await server.connect(new StdioServerTransport());

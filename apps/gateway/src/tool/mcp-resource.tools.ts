@@ -14,7 +14,7 @@ const promptSchema = z.object({ server, name: z.string().min(1).max(128), argume
 const resourceServer = (input: Record<string, unknown>) => server.parse(input.server);
 
 function mcpScope(ctx: ToolContext): MCPToolScope {
-  return { userId: ctx.userId, ...(ctx.inlineMcpServer && { inlineServer: ctx.inlineMcpServer, signal: ctx.signal }) };
+  return { userId: ctx.userId, ...(ctx.inlineMcpServer && { inlineServer: ctx.inlineMcpServer, inlineSession: ctx.inlineMcpSession, signal: ctx.signal }) };
 }
 
 function capResourceResult(result: unknown) {

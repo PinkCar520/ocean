@@ -19,7 +19,7 @@ export async function selectedRunSkillMetadata(
   if (!metadata) return;
   const { selectedSkillRefs: raw, selectedSkillGuidance: _guidance,
     selectedSkillApprovalTools: _approval, selectedSkillBindings: _bindings, selectedSkillCommandPolicyVersion: _command, selectedSkillActivationPolicyVersion: _activation,
-    selectedSkillActivationApprovalId: _activationApproval, registryFork: _registryFork, ...result } = metadata;
+    selectedSkillActivationApprovalId: _activationApproval, registryFork: _registryFork, inlineMcpOwner: _inlineMcpOwner, ...result } = metadata;
   if (raw === undefined) return result as Prisma.InputJsonObject;
   if (!Array.isArray(raw) || raw.length > MAX_SKILLS ||
       !raw.every((ref): ref is string => typeof ref === 'string' && ref.length <= 128 && ref.trim() === ref && ref.length > 0 && !/[\u0000-\u001f\u007f]/.test(ref))) {

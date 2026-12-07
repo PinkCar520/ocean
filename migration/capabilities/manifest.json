@@ -513,7 +513,10 @@
         "apps/gateway/src/run/subagent-policy.ts",
         "apps/gateway/src/worker/run-runner.ts",
         "apps/gateway/src/worker/tool-executor.ts",
-        "apps/gateway/src/tool/mcp-resource.tools.ts"
+        "apps/gateway/src/tool/mcp-resource.tools.ts",
+        "apps/gateway/src/worker/inline-mcp-owner.ts",
+        "apps/gateway/src/run/outbox.service.ts",
+        "apps/gateway/src/worker/worker.service.ts"
       ],
       "contractTests": [
         "apps/gateway/src/mcp/mcp-client.pool.spec.ts",
@@ -538,7 +541,8 @@
         "2026-12-06: added PostgreSQL Worker test for named agent MCP schema projection, once-only approval, real stdio call and out-of-scope server denial. Await exact-head execution; no new PASS claimed.",
         "2026-12-06: ce4c14f PostgreSQL named MCP real stdio Worker approval/isolation test PASS. Gateway inline operator config accepts named/inline definitions, persists only config identity, checks live revision, opens fresh delivery-owned connection and disposes on completion/failure/cancellation. Stateful child-wide connection continuity across durable Worker deliveries remains open; tests and exact-head CI pending.",
         "2026-12-06: ce4c14f PG job 146076255859 named MCP E2E PASS. 5a31000 operator-only inline per-delivery transport binds config digest without persisting secrets, closes in finally; added Worker inline stdio/approval/same-name non-fallback and config-drift rejection E2E. Not yet run; per-delivery reconnect differs from child-long connection lifetime and does not establish stateful MCP session parity.",
-        "2026-12-07: e65327e Quality Gate 47653713795 failed Gateway Transport TS2345/TS2322 and inline MCP configuration drift E2E (Run queued rather than failed). Corrected typed transport local and terminal classification before tool preparation. Fork and SIGKILL E2E no longer failed in job 146095376308. Reverify exact head; upstream Eval timeout retained; stateful child lifetime remains open."
+        "2026-12-07: e65327e Quality Gate 47653713795 failed Gateway Transport TS2345/TS2322 and inline MCP configuration drift E2E (Run queued rather than failed). Corrected typed transport local and terminal classification before tool preparation. Fork and SIGKILL E2E no longer failed in job 146095376308. Reverify exact head; upstream Eval timeout retained; stateful child lifetime remains open.",
+        "2026-12-07: implement child-run-owned inline MCP session cache with durable Worker affinity, lease renewal, bounded idle cleanup and fail-closed lost-session semantics; real stdio counter regression added, exact-head CI and cross-process ownership/recovery E2E pending. External server state cannot be restored after Worker death; no transparent reconnect or replay claimed."
       ],
       "notes": "Each logical user/workspace owns a separate MCPClientManager, per-user config home, env overlay, tool cache and lifecycle. Config priority is built-in < user < project < workspace-local; tool names align with the permission namespace. Environment refresh is lazy at the next tool-discovery request; no idle filesystem watcher is claimed. OAuth API and encryption-key/provider configuration are documented in migration/capabilities/mcp-oauth.md. New provisioning and OAuth flows do not return token/secret values through public APIs."
     },

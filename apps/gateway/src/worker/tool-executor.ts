@@ -2,6 +2,7 @@ import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelected
 import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalPolicyVersion, skillCommandAllows, skillScopesAllowTool, skillActivationAuthorizesCommand } from '@ocean/core';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, findRegistrySkill, registrySkillInput, validateRegistryActivation, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
 import { runUntilCancellation } from './run-cancellation';
+import { bindInlineMcpOwner, renewInlineMcpOwner } from './inline-mcp-owner';
 import { RunService } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
 import { SubagentRunsService, type SubagentCreationEvidence } from '../run/subagent-runs.service';
@@ -532,6 +533,14 @@ export class ToolExecutor {
           if (live.action === 'deny' || live.policyVersion !== decision.policyVersion)
             throw new TerminalToolError('Permission settings changed before Skill tool execution.');
         }
+        const inlineMcpSession = inlineMcpServer && server ? await this.fencedTransaction(async tx => {
+          const owner = this.ownership.getStore()!;
+          const binding = await bindInlineMcpOwner(tx, runId, userId, owner.job.id, server);
+          return { ...binding, runId, renew: async () => {
+            try { if (!resolveInlineMcp(childMcpPolicy, server)) return false; } catch { return false; }
+            return renewInlineMcpOwner(this.prisma, runId, userId, binding.workerId);
+          } };
+        }) : undefined;
         invocationStarted = true;
         try {
           output = await traceWorkerTool({ runId, stepId: step.id, invocationId: toolCall.id }, async () => {
@@ -543,7 +552,7 @@ export class ToolExecutor {
               if (!current) throw new TerminalToolError('Missing bound inline MCP configuration');
               const result = await runUntilCancellation(
                 async () => (await this.prisma.agentRun.findUnique({ where: { id: runId }, select: { status: true } }))?.status,
-                async signal => ({ output: await tool.execute(executionInput, { ...context, inlineMcpServer: current, signal }) }),
+                async signal => ({ output: await tool.execute(executionInput, { ...context, inlineMcpServer: current, inlineMcpSession, signal }) }),
               );
               if (!result) throw new TerminalToolError('Inline MCP Run cancelled');
               return normalizeToolOutput(result.output) as Prisma.InputJsonValue;

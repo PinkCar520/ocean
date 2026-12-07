@@ -182,3 +182,20 @@ it('owns a fresh inline transport per approved delivery and never replaces the s
   await expect(pool.callServerTool(owner, 'docs', 'echo', { text: 'parent survives' })).resolves.toMatchObject({ content: [{ text: 'parent survives' }] });
  } finally { await pool.onModuleDestroy(); }
 }, 30000);
+
+it('reuses the same child-owned stdio session across approved deliveries and never silently reconnects a lost session', async () => {
+ const config = { id: 'docs', name: 'Docs', command: process.execPath, args: [resolve('../cli/src/mcp/fixtures/echo.mjs'), '--stateful-counter'], enabled: true };
+ const pool = new MCPClientPool({ loadConfig: () => ({ mcpServers: [] }) } as any, { get: () => undefined } as any, {} as any, {} as any);
+ const renew = jest.fn(async () => true);
+ const session = { runId: 'child-a', workerId: 'worker-a', firstUse: true, renew };
+ const scope = { userId: 'owner', inlineServer: config, inlineSession: session };
+ try {
+  await expect(pool.callServerTool(scope, 'docs', 'echo', { text: 'first' })).resolves.toMatchObject({ content: [{ text: '1:first' }] });
+  const continuation = { ...scope, inlineSession: { ...session, firstUse: false } };
+  await expect(pool.callServerTool(continuation, 'docs', 'echo', { text: 'second' })).resolves.toMatchObject({ content: [{ text: '2:second' }] });
+  await expect(pool.callServerTool({ ...continuation, userId: 'another' }, 'docs', 'echo', { text: 'bad' })).rejects.toThrow('session lost');
+  await expect(pool.callServerTool({ ...continuation, inlineSession: { ...session, firstUse: false, workerId: 'another-worker' } }, 'docs', 'echo', { text: 'bad' })).rejects.toThrow('session lost');
+  await pool.invalidateAll();
+  await expect(pool.callServerTool(continuation, 'docs', 'echo', { text: 'not replayed' })).rejects.toThrow('session lost');
+ } finally { await pool.onModuleDestroy(); }
+}, 30000);

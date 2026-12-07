@@ -9,6 +9,7 @@
  */
 import type { z } from 'zod';
 import type { MCPServerConfig } from '../mcp/mcp.types';
+import type { InlineMcpSession } from '../mcp/mcp-client.pool';
 
 export interface ToolContext {
   runId: string;
@@ -17,6 +18,7 @@ export interface ToolContext {
   toolCallId?: string;
   /** Trusted Worker-only connection descriptor, not a tool input. */
   inlineMcpServer?: MCPServerConfig;
+  inlineMcpSession?: InlineMcpSession;
   signal?: AbortSignal;
 }
 
