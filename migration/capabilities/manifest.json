@@ -896,19 +896,21 @@
         "apps/cli/src/commands/voice.ts",
         "packages/ui/src/lib/useVoiceInput.ts",
         "products/olo/OLO/Core/Voice/VoiceService.swift",
-        "products/olo/services/api/src/olo_api/voice_pipeline.py"
+        "products/olo/services/api/src/olo_api/voice_pipeline.py",
+        "apps/gateway/src/ai/elevenlabsSpeech.ts"
       ],
       "contractTests": [
         "apps/gateway/src/chat/chat.controller.spec.ts",
         "services/inference/tests/test_inference_contract.py"
       ],
-      "testResult": "2026-12-07 CD01 C02: actual CLI and shared UI call Gateway transcription, Python exposes internal compatibility STT; OLO has native VoiceService and separate Python voice pipeline ports. Gateway previously could send DeepSeek credential to OpenAI; Python used default chat provider credentials for Whisper and left temp file on failure. Candidate uses explicit SPEECH_API_KEY/BASE_URL pair (OpenAI-only fallback) and SPEECH_MODEL; bounded upload, sanitized errors, strict text result; Python synchronous handler with bounded bytes and SDK context cleanup. Authored Gateway and inference endpoint tests, not locally executed.",
+      "testResult": "2026-12-07 CD01 C02: actual CLI and shared UI call Gateway transcription, Python exposes internal compatibility STT; OLO has native VoiceService and separate Python voice pipeline ports. Gateway previously could send DeepSeek credential to OpenAI; Python used default chat provider credentials for Whisper and left temp file on failure. Candidate uses explicit SPEECH_API_KEY/BASE_URL pair (OpenAI-only fallback) and SPEECH_MODEL; bounded upload, sanitized errors, strict text result; Python synchronous handler with bounded bytes and SDK context cleanup. Authored Gateway and inference endpoint tests, not locally executed. 2026-12-07 c22ba4e exact Quality Gate 47760130534 SUCCESS. Owner confirms ElevenLabs only cloud provider. Candidate replaces Whisper wire protocol in both actual Gateway and internal Python transcription with POST /v1/speech-to-text multipart model_id=scribe_v3, xi-api-key, no unrelated credentials or redirects; same response shape for existing CLI/shared UI. Gateway paid route protected by existing global SsoAuthGuard (removed Public metadata), binds client disconnect to provider cancellation; Python compatibility route retains bounded read and httpx context. Replaced prior provider fixture tests with ElevenLabs protocol, credential, failure and disconnect regressions. No Apple changes. Official docs https://elevenlabs.io/docs/api-reference/speech-to-text/convert and https://elevenlabs.io/docs/overview/models; GitHub https://docs.github.com/en/rest/guides/using-the-rest-api-to-interact-with-your-git-database. Exact candidate CI/live paid acceptance not yet verified.",
       "gaps": [
-        "Exact CI, actual Gateway HTTP/CLI/shared UI speech calls and external STT provider acceptance remain unverified.",
-        "Existing public Gateway speech route requires authentication-boundary review alongside existing production-security work; this change does not close that risk.",
-        "OLO native capture, TTS provider and shared product assembly are not yet validated; do not infer cross-product execution from capture-only host."
+        "Exact candidate CI and authenticated HTTP/CLI/shared UI end-to-end acceptance; actual ElevenLabs credentials not configured or used by this task.",
+        "Realtime scribe_v3_live and streaming TTS remain to implement with actual consumers, server-owned voice selection and cancellation.",
+        "Native OLO remains separate; shared product assembly and D01 full contract still pending.",
+        "Python compatibility endpoint is internal only; confirm deployed network exposure and production secret wiring. No cloud retention guarantee asserted."
       ],
-      "notes": "No new speech service, provider SDK upgrade, UI redesign or forced native Apple migration. Dedicated credentials intentionally no longer fall back to DeepSeek or other chat providers."
+      "notes": "Owner-confirmed ElevenLabs cloud speech replaces prior OpenAI-compatible target. Retain prior limits and sanitized errors. Deploy ELEVENLABS_API_KEY through existing server secrets; old SPEECH_* keys no longer used. No new dependency or SDK upgrade."
     }
   ]
 }

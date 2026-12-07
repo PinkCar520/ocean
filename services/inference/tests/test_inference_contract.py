@@ -1,6 +1,5 @@
 import unittest
 import os
-from types import SimpleNamespace
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from main import app
@@ -31,28 +30,33 @@ class InferenceContract(unittest.TestCase):
         self.assertEqual(response.status_code, 502)
         self.assertNotIn("private provider details", response.text)
 
-    @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "chat-only"}, clear=True)
-    @patch("routers.audio.OpenAI")
-    def test_speech_does_not_borrow_chat_credentials(self, client):
+    @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "chat-only", "OPENAI_API_KEY": "openai-only",
+                             "SPEECH_API_KEY": "old-stt"}, clear=True)
+    @patch("routers.audio.httpx.Client")
+    def test_speech_does_not_borrow_other_credentials(self, client):
         response = TestClient(app).post("/api/internal/audio/transcriptions/chunk",
             files={"file": ("audio.wav", b"fixture", "audio/wav")})
         self.assertEqual(response.status_code, 503)
         client.assert_not_called()
 
-    @patch.dict(os.environ, {"SPEECH_API_KEY": "speech-key", "SPEECH_BASE_URL": "https://speech.example/v1",
-                             "SPEECH_MODEL": "speech-model"}, clear=True)
-    @patch("routers.audio.OpenAI")
+    @patch.dict(os.environ, {"ELEVENLABS_API_KEY": "speech-key"}, clear=True)
+    @patch("routers.audio.httpx.Client")
     def test_speech_provider_contract_and_failure(self, client):
-        create = client.return_value.__enter__.return_value.audio.transcriptions.create
-        create.return_value = SimpleNamespace(text=" hello ")
+        post = client.return_value.__enter__.return_value.post
+        post.return_value.json.return_value = {"text": " hello "}
         http = TestClient(app)
         files = {"file": ("audio.wav", b"fixture", "audio/wav")}
         response = http.post("/api/internal/audio/transcriptions/chunk", files=files)
         self.assertEqual(response.json(), {"success": True, "text": "hello"})
-        client.assert_called_once_with(api_key="speech-key", base_url="https://speech.example/v1",
-                                       timeout=80.0, max_retries=0)
-        create.assert_called_once_with(model="speech-model", file=("audio.wav", b"fixture", "audio/wav"), temperature=0.0)
-        create.side_effect = RuntimeError("private provider details")
+        client.assert_called_once_with(timeout=80.0, follow_redirects=False)
+        post.assert_called_once_with("https://api.elevenlabs.io/v1/speech-to-text",
+            headers={"xi-api-key": "speech-key"},
+            data={"model_id": "scribe_v3", "tag_audio_events": "false", "timestamps_granularity": "none"},
+            files=files)
+        post.return_value.json.return_value = {"text": 42}
+        response = http.post("/api/internal/audio/transcriptions/chunk", files=files)
+        self.assertEqual(response.status_code, 502)
+        post.side_effect = RuntimeError("private provider details")
         response = http.post("/api/internal/audio/transcriptions/chunk", files=files)
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response.json(), {"detail": "Speech provider failed"})

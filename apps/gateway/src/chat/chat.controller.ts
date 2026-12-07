@@ -17,6 +17,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { MAX_SPEECH_AUDIO_BYTES, SpeechProviderUnavailableError, transcribeSpeech } from '../ai/elevenlabsSpeech';
 import {
   createUIMessageStream,
   pipeUIMessageStreamToResponse,
@@ -464,47 +465,30 @@ export class ChatController {
     return { completion };
   }
 
-  /**
-   * POST /api/chat/audio/transcribe
-   * 接收前端切片传来的音频 Blob，调用 Whisper API 进行转录
-   */
-  @Public()
+  /** Authenticated cloud transcription shared by CLI and browser hosts. */
   @Post('audio/transcribe')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 24 * 1024 * 1024 } }))
-  async transcribeAudio(@UploadedFile() file: Express.Multer.File) {
-    if (!file?.buffer?.length || file.buffer.length > 24 * 1024 * 1024) {
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_SPEECH_AUDIO_BYTES } }))
+  async transcribeAudio(
+    @UploadedFile() file: Express.Multer.File,
+    @Res({ passthrough: true }) response?: Response,
+  ) {
+    if (!file?.buffer?.length || file.buffer.length > MAX_SPEECH_AUDIO_BYTES) {
       throw new BadRequestException('Audio must be non-empty and at most 24 MiB.');
     }
-
-    // Dedicated speech credentials and endpoint belong together. Never send
-    // a chat-provider credential to an unrelated transcription endpoint.
-    const dedicated = Boolean(process.env.SPEECH_API_KEY || process.env.SPEECH_BASE_URL);
-    const apiKey = dedicated ? process.env.SPEECH_API_KEY : process.env.OPENAI_API_KEY;
-    const baseURL = (dedicated ? process.env.SPEECH_BASE_URL : process.env.OPENAI_BASE_URL)
-      || 'https://api.openai.com/v1';
-    if (!apiKey) throw new ServiceUnavailableException('Speech provider is not configured.');
-
+    const controller = new AbortController();
+    const disconnect = () => { if (!response?.writableFinished) controller.abort(); };
+    response?.once('close', disconnect);
+    if (response?.destroyed) controller.abort();
     try {
-      const formData = new FormData();
-      const extension = /\.(wav|mp3|m4a|mp4|webm|ogg|flac)$/i.exec(file.originalname)?.[0] ?? '.webm';
-      const blob = new Blob([new Uint8Array(file.buffer)], { type: file.mimetype || 'audio/webm' });
-      formData.append('file', blob, `audio${extension.toLowerCase()}`);
-      formData.append('model', process.env.SPEECH_MODEL || 'whisper-1');
-      formData.append('temperature', '0');
-
-      const response = await fetch(`${baseURL.replace(/\/+$/, '')}/audio/transcriptions`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}` },
-        body: formData,
-        signal: AbortSignal.timeout(80_000),
-      });
-      if (!response.ok) throw new Error('Speech provider rejected transcription.');
-      const result = await response.json();
-      if (typeof result?.text !== 'string') throw new Error('Invalid transcription response.');
-      return { success: true, text: result.text.trim() };
-    } catch {
-      // Do not log or expose provider bodies, uploaded content or credentials.
+      const text = await transcribeSpeech({
+        bytes: new Uint8Array(file.buffer), filename: file.originalname, mediaType: file.mimetype,
+      }, controller.signal);
+      return { success: true, text };
+    } catch (error) {
+      if (error instanceof SpeechProviderUnavailableError) throw new ServiceUnavailableException(error.message);
       throw new BadGatewayException('Speech provider failed.');
+    } finally {
+      response?.off('close', disconnect);
     }
   }
 }
