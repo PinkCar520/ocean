@@ -516,6 +516,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   registry.register(createRegistrySkillTool(db));
   const restorePolicy = restrictFixtureSkillsToManagedPolicy([slug]);
   let fixtureRunId: string | undefined;
+  const capture = startProductTraceCapture();
   try {
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
     .send({ space: { id: spaceId, type: 'work' }, input: 'Gateway fork fixture: ' + slug, metadata: { nonInteractive: true, toolNames: ['activate_skill', 'echo'] } }).expect(201);
@@ -531,6 +532,13 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    const journal = await new PrismaRuntimeEventStore(db).read(runId);
    expect(journal).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'tool.settled', outcome: 'succeeded', result: expect.objectContaining({ result: 'FORK_CHILD_RESULT' }) })]));
    expect(replayRuntime(runId, journal).activeSkills).not.toContain(skill.id);
+   const delegation = steps.find(step => step.kind === 'subagent')!;
+   expect(delegation).toBeDefined();
+   worker.stop(); await capture.finish();
+   const lifecycle = capture.spans.filter(span => span.name === 'ocean.subagent.lifecycle' && span.attrs['ocean.child.run.id'] === child.id);
+   expect(lifecycle.map(span => span.attrs['ocean.subagent.state']).sort()).toEqual(['queued', 'succeeded']);
+   for (const span of lifecycle) expect(span.attrs).toMatchObject({ 'ocean.run.id': runId, 'ocean.step.id': delegation.id });
+   for (const secret of [slug, skill.id, 'FORK_PRIVATE_GUIDANCE', 'FORK_CHILD_RESULT']) expect(JSON.stringify(capture.spans)).not.toContain(secret);
   } finally {
    worker.stop();
    try {
@@ -539,7 +547,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      if (run && !['succeeded', 'failed', 'cancelled'].includes(run.status))
       await request(app.getHttpServer()).post(`/api/runs/${fixtureRunId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
     }
-   } finally { restorePolicy(); await db.skill.deleteMany({ where: { id: skill.id } }); }
+   } finally { await capture.close(); restorePolicy(); await db.skill.deleteMany({ where: { id: skill.id } }); }
   }
  }, 20000);
 
@@ -922,6 +930,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   registry.register(createRegistrySkillTool(db));
   const restorePolicy = restrictFixtureSkillsToManagedPolicy([slug, foreignSlug, manualSlug]);
   const before = providerContract.requests.length;
+  const capture = startProductTraceCapture();
   try {
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' }).send({
     space: { id: spaceId, type: 'work' }, input: 'OCEAN_DYNAMIC_SKILL: ' + slug,
@@ -944,6 +953,12 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect.objectContaining({ type: 'tool.settled', outcome: 'succeeded', result: expect.objectContaining({ instructions: 'DYNAMIC_GUIDANCE two files' }) })]));
    expect(replayRuntime(runId, journal).activeSkills).toContain(owned.id);
    expect(await db.runApproval.count({ where: { runId } })).toBe(0);
+   worker.stop();
+   await capture.finish();
+   const activations = capture.spans.flatMap(span => span.events).filter(event => event.name === 'ocean.skill.activated' && event.attributes?.['ocean.run.id'] === runId);
+   expect(activations).toHaveLength(1);
+   expect(activations[0].attributes).toMatchObject({ 'ocean.host': 'worker', 'ocean.skill.mode': 'invoked' });
+   for (const secret of [slug, owned.id, 'DYNAMIC_GUIDANCE', 'FOREIGN_CATALOG_SECRET', 'MANUAL_CATALOG_SECRET']) expect(JSON.stringify(capture.spans)).not.toContain(secret);
    // Restoring the durable binding must not consult a newer body or widen the
    // original empty scope. Withdrawal still invalidates its visibility.
    const policy = new PermissionService(policyHome);
@@ -953,7 +968,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await db.skill.delete({ where: { id: owned.id } });
    await expect(activeRegistrySkills(db, runId, userId, authorize)).rejects.toThrow('visibility changed');
   } finally {
-   worker.stop(); restorePolicy();
+   worker.stop(); await capture.close(); restorePolicy();
    await db.skill.deleteMany({ where: { slug: { in: [slug, foreignSlug, manualSlug] } } });
    await db.user.delete({ where: { id: foreign } });
   }
@@ -3243,6 +3258,8 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  }, 30000);
 
  it('cancels descendants immediately with the parent before another Worker poll', async () => {
+  const capture = startProductTraceCapture();
+  try {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'cancel tree' }).expect(201);
   const parentId = response.body.run.id;
@@ -3256,7 +3273,19 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect((await db.agentRun.findMany({ where: { id: { in: ids } } })).every(run => run.status === 'cancelled' && run.executionToken === null)).toBe(true);
   expect(await db.outboxEvent.count({ where: { aggregateId: { in: ids }, status: 'pending', topic: { in: ['run.requested', 'tool.requested'] } } })).toBe(0);
   expect(await db.runStep.findFirstOrThrow({ where: { runId: grandchild.body.id, kind: 'tool_call' } })).toMatchObject({ status: 'unknown', output: null });
-  expect((await db.runStep.findMany({ where: { runId: { in: ids }, kind: 'subagent' } })).every(step => step.status === 'failed')).toBe(true);
+  const steps = await db.runStep.findMany({ where: { runId: { in: ids }, kind: 'subagent' } });
+  expect(steps).toHaveLength(2);
+  expect(steps.every(step => step.status === 'failed')).toBe(true);
+  await request(app.getHttpServer()).post(`/api/runs/${parentId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+  await capture.finish();
+  for (const step of steps) {
+   const childId = (step.checkpoint as { childRunId: string }).childRunId;
+   const lifecycle = capture.spans.filter(span => span.name === 'ocean.subagent.lifecycle' && span.attrs['ocean.child.run.id'] === childId);
+   expect(lifecycle.map(span => span.attrs['ocean.subagent.state']).sort()).toEqual(['cancelled', 'queued']);
+   for (const span of lifecycle) expect(span.attrs).toMatchObject({ 'ocean.run.id': step.runId, 'ocean.step.id': step.id });
+  }
+  for (const secret of ['cancel tree', 'child work', 'grandchild work']) expect(JSON.stringify(capture.spans)).not.toContain(secret);
+  } finally { await capture.close(); }
  });
 
  it('closes the active child provider stream when its parent is cancelled', async () => {
@@ -3337,6 +3366,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     .send({ toolCallId: 'scoped-mcp-child', agent: 'scoped-mcp-reader', prompt: 'Gateway scoped MCP fixture: ' + server }).expect(201);
    return child.body.id as string;
   };
+  const capture = startProductTraceCapture();
   try {
    const allowed = await create(kind === 'inline' ? 'docs stateful' : 'docs');
    worker.start(); await waitFor(allowed, 'waiting_for_approval');
@@ -3405,6 +3435,17 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect(loadConfig).not.toHaveBeenCalled();
     await waitFor(parents[2], 'failed');
    }
+   worker.stop(); await capture.finish();
+   const calls = capture.spans.filter(span => span.name === 'ocean.mcp.call_tool');
+   expect(calls).toHaveLength(executed);
+   for (const span of calls) expect(span.attrs).toMatchObject({ 'ocean.host': 'gateway' });
+   expect(capture.spans.some(span => span.name === 'ocean.mcp.connect')).toBe(true);
+   expect(capture.spans.some(span => span.name === 'ocean.mcp.list_tools')).toBe(true);
+   for (const [childId, state] of [[allowed, 'succeeded'], [denied, 'failed']] as const) {
+    const lifecycle = capture.spans.filter(span => span.name === 'ocean.subagent.lifecycle' && span.attrs['ocean.child.run.id'] === childId);
+    expect(lifecycle.map(span => span.attrs['ocean.subagent.state']).sort()).toEqual(['queued', state].sort());
+   }
+   for (const secret of ['SCOPED_MCP_RESULT', 'scoped-mcp-reader', spec.args[0], 'Gateway scoped MCP fixture']) expect(JSON.stringify(capture.spans)).not.toContain(secret);
   } finally {
    worker.stop();
    for (const id of parents) {
@@ -3412,7 +3453,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     if (run && !['succeeded', 'failed', 'cancelled'].includes(run.status))
      await request(app.getHttpServer()).post(`/api/runs/${id}/cancel`).auth(auth(), { type: 'bearer' }).send({}).timeout(3000).catch(() => {});
    }
-   getSpy.mockRestore(); listSpy.mockRestore(); await mcp.onModuleDestroy();
+   getSpy.mockRestore(); listSpy.mockRestore(); await mcp.onModuleDestroy(); await capture.close();
    if (previous === undefined) delete process.env.OCEAN_SUBAGENT_POLICIES; else process.env.OCEAN_SUBAGENT_POLICIES = previous;
   }
  }, 45000);
@@ -4161,3 +4202,24 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  }, 30000);
 
 });
+
+
+// Capture actual host SDK exports, not synthetic calls to telemetry helpers.
+function startProductTraceCapture() {
+ const spans: Array<{ name: string; attrs: Record<string, unknown>; events: Array<{ name: string; attributes?: Record<string, unknown> }> }> = [];
+ const sdk = new NodeSDK({
+  autoDetectResources: false, instrumentations: [], metricReaders: [], logRecordProcessors: [],
+  traceExporter: {
+   export(batch, callback) {
+    for (const span of batch) spans.push({ name: span.name, attrs: { ...span.attributes }, events: span.events.map(event => ({ name: event.name, attributes: event.attributes })) });
+    callback({ code: 0 });
+   },
+   async shutdown() {},
+  },
+ });
+ sdk.start();
+ let stopped: Promise<void> | undefined;
+ return { spans, finish: () => stopped ??= sdk.shutdown(), close: async () => {
+  try { await (stopped ??= sdk.shutdown()); } finally { trace.disable(); context.disable(); }
+ } };
+}
