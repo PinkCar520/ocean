@@ -106,6 +106,26 @@ async function shell(page,host,lang,theme,info,records){
   await composer.getByRole('button',{name:tr.chat.voice_cancel,exact:true}).click();
   await expect(composerSurface).toHaveAttribute('data-composer-voice','idle');
   await expect(editor).toBeVisible();
+
+  // Completing dictation must populate the existing editor, not send a message.
+  const draft=lang==='zh'?'草稿':'Draft';
+  const transcript=lang==='zh'?'继续':'continue';
+  await page.route('**/api/chat/autocomplete',route=>route.fulfill({json:{completion:''}}));
+  await page.route('**/api/chat/audio/transcribe',route=>route.fulfill({json:{success:true,text:transcript}}));
+  await editor.fill(draft);
+  await microphone.click();
+  await expect(composerSurface).toHaveAttribute('data-composer-voice','recording');
+  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
+  await expect(editor).toBeHidden();
+  // A visual capture also gives the real MediaRecorder time to collect samples.
+  await capture(page,info,prefix+'-composer-dictation-draft',composer.locator('[data-voice-waveform]'),records);
+  await composer.getByRole('button',{name:tr.chat.voice_finish,exact:true}).click();
+  await expect(composerSurface).toHaveAttribute('data-composer-voice','idle');
+  await expect(editor).toHaveText(draft+' '+transcript);
+  await editor.fill('');
+  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
+  await page.unroute('**/api/chat/audio/transcribe');
+  await page.unroute('**/api/chat/autocomplete');
  }
 
 
