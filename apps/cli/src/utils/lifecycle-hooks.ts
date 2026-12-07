@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pluginContributions } from '../plugins/registry.js';
 import { generateText, type LanguageModel } from 'ai';
-export type HookEvent = 'UserPromptSubmit' | 'PreToolUse' | 'PostToolUse' | 'Stop' | 'ToolUseFailure' | 'PermissionRequest' | 'PreCompact' | 'PostCompact';
+export type HookEvent = 'UserPromptSubmit' | 'PreToolUse' | 'PostToolUse' | 'Stop' | 'ToolUseFailure' | 'PermissionRequest' | 'PreCompact' | 'PostCompact' | 'SessionStart' | 'SessionEnd';
 type HookConfig = Partial<Record<HookEvent, Array<{ matcher?: string; hooks: Array<{ type: 'command' | 'prompt'; command?: string; prompt?: string; timeout?: number }> }>>>;
 
 export class LifecycleHooks {
@@ -53,7 +53,8 @@ export class LifecycleHooks {
   async run(event: HookEvent, input: Record<string, unknown>, signal?: AbortSignal): Promise<PermissionHookOutcome> {
     signal?.throwIfAborted();
     this.options.verifyWorkspaceTrust?.();
-    const match = event === 'PreCompact' || event === 'PostCompact' ? input.trigger : input.tool_name;
+    const match = event === 'SessionStart' ? input.source : event === 'SessionEnd' ? input.reason
+      : event === 'PreCompact' || event === 'PostCompact' ? input.trigger : input.tool_name;
     for (const group of this.config[event] ?? []) {
       if (group.matcher && group.matcher !== '*' && !new RegExp(group.matcher).test(String(match ?? ''))) continue;
       for (const hook of group.hooks) {
@@ -144,4 +145,25 @@ export function createPromptHookEvaluator(getModel: () => LanguageModel) {
     if (typeof value.ok !== 'boolean' || (value.reason !== undefined && typeof value.reason !== 'string') || Object.keys(value).some(key => key !== 'ok' && key !== 'reason')) throw new Error('Invalid prompt hook verdict');
     return value.ok ? {} : { decision: 'block', reason: value.reason || 'Blocked by prompt hook' };
   };
+}
+
+
+export type SessionStartSource = 'startup' | 'resume' | 'clear';
+export type SessionEndReason = 'clear' | 'logout' | 'prompt_input_exit' | 'other';
+
+/** Session boundaries are observational; failure must not undo a committed
+ * session transition or prevent bounded host shutdown. Reload trusted config
+ * for each event and pass only the active session identity and boundary metadata. */
+export async function runSessionLifecycle(
+  load: () => Pick<LifecycleHooks, 'run'>,
+  event: 'SessionStart' | 'SessionEnd',
+  input: Record<string, unknown>,
+): Promise<void> {
+  const signal = AbortSignal.timeout(event === 'SessionEnd' ? 1500 : 10000);
+  try {
+    const result = await load().run(event, input, signal);
+    if (result.blocked) process.stderr.write(event + ' hook reported a failure.\n');
+  } catch {
+    process.stderr.write(event + ' hook failed.\n');
+  }
 }

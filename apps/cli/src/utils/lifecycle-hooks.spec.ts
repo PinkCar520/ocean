@@ -1,8 +1,8 @@
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { describe, it, expect } from 'vitest';
-import { LifecycleHooks } from './lifecycle-hooks.js';
+import { describe, it, expect, vi } from 'vitest';
+import { LifecycleHooks, runSessionLifecycle } from './lifecycle-hooks.js';
 describe('lifecycle command hooks', () => {
   it('matches tool names and blocks on exit 2', async () => {
     const hooks = new LifecycleHooks({ PreToolUse: [{ matcher: '^write$', hooks: [{ type: 'command', command: 'exit 2' }] }] }, process.cwd());
@@ -83,4 +83,36 @@ it('rechecks workspace trust before an already loaded Hook can dispatch', async 
     trusted = false;
     await expect(hooks.run('Stop', {})).rejects.toThrow('revoked');
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+it('matches session source and end reason, with active session identity', async () => {
+  const events: Record<string, unknown>[] = [];
+  const hooks = new LifecycleHooks({
+    SessionStart: [{ matcher: '^resume$', hooks: [{ type: 'prompt', prompt: 'start' }] }],
+    SessionEnd: [{ matcher: '^clear$', hooks: [{ type: 'prompt', prompt: 'end' }] }],
+  }, process.cwd(), { evaluatePrompt: async (_prompt, input) => { events.push(input); return {}; } });
+  await runSessionLifecycle(() => hooks, 'SessionStart', { session_id: 'first', source: 'startup' });
+  await runSessionLifecycle(() => hooks, 'SessionStart', { session_id: 'second', source: 'resume' });
+  await runSessionLifecycle(() => hooks, 'SessionEnd', { session_id: 'second', reason: 'clear' });
+  await runSessionLifecycle(() => hooks, 'SessionEnd', { session_id: 'second', reason: 'prompt_input_exit' });
+  expect(events).toEqual([
+    expect.objectContaining({ hook_event_name: 'SessionStart', source: 'resume', session_id: 'second' }),
+    expect.objectContaining({ hook_event_name: 'SessionEnd', reason: 'clear', session_id: 'second' }),
+  ]);
+});
+
+it('bounds SessionEnd and isolates lifecycle failure from shutdown', async () => {
+  const warn = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  try {
+    const run = vi.fn(async (_event: string, _input: Record<string, unknown>, signal?: AbortSignal) => {
+      expect(signal).toBeDefined();
+      throw new Error('private fixture failure');
+    });
+    await expect(runSessionLifecycle(() => ({ run }), 'SessionEnd', { reason: 'clear' })).resolves.toBeUndefined();
+    expect(run).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith('SessionEnd hook failed.\n');
+    await expect(runSessionLifecycle(() => { throw new Error('trust revoked'); }, 'SessionStart', { source: 'resume' })).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith('SessionStart hook failed.\n');
+  } finally { warn.mockRestore(); }
 });

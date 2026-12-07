@@ -1,7 +1,7 @@
 import { manualSkillInput, userSkillCommands } from '../skills/manualInvocation.js';
 import { cliColors } from './design/tokens.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
-import { LifecycleHooks } from '../utils/lifecycle-hooks.js';
+import { LifecycleHooks, runSessionLifecycle, type SessionStartSource, type SessionEndReason } from '../utils/lifecycle-hooks.js';
 import { ensureWorkspaceTrust, confirmWorkspaceTrust } from '../utils/permissions/workspaceTrust.js';
 import React, { useState, useCallback, useEffect, useRef, useMemo, useLayoutEffect } from 'react';
 import { Box, Text, useInput, useApp, useStdin, measureElement, type DOMElement } from 'ink';
@@ -63,6 +63,10 @@ export interface InkAppProps {
   /** Returns the current policy fingerprint for drift detection. */
   getPolicyVersion: () => string;
   requestLogin?: () => void;
+  sessionLifecycle?: {
+    start(id: string, source: SessionStartSource): Promise<void>;
+    end(id: string, reason: SessionEndReason): Promise<void>;
+  };
 }
 
 import { resolveApiKey, removeCredentials, getAutoUserId } from '../utils/auth.js';
@@ -435,25 +439,29 @@ export function InkApp(props: InkAppProps) {
         }
         break;
 
-      case 'clear':
+      case 'clear': {
+        const id = props.activeSession.session.id;
+        await props.sessionLifecycle?.end(id, 'clear');
+        props.activeSession.session = await props.sessionStore.save(id, props.workspace, []);
         setMessages([]);
-        props.activeSession.session = await props.sessionStore.save(
-          props.activeSession.session.id,
-          props.workspace,
-          [],
-        );
+        await props.sessionLifecycle?.start(id, 'clear');
         setCommandOutput('Conversation cleared');
         setCommandType('help');
         break;
+      }
 
-      case 'new':
-        props.activeSession.session = props.sessionStore.createDraft(props.workspace);
+      case 'new': {
+        const next = props.sessionStore.createDraft(props.workspace);
+        await props.sessionLifecycle?.end(props.activeSession.session.id, 'other');
+        props.activeSession.session = next;
+        await props.sessionLifecycle?.start(next.id, 'startup');
         props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
         refreshSkills(n => n + 1);
         setMessages([]);
         setCommandOutput(`Started session ${props.activeSession.session.id}`);
         setCommandType('help');
         break;
+      }
 
       case 'sessions': {
         const saved = await props.sessionStore.list(props.workspace);
@@ -464,19 +472,27 @@ export function InkApp(props: InkAppProps) {
         break;
       }
 
-      case 'resume':
+      case 'resume': {
         if (!args) {
           setCommandOutput('Usage: /resume <session-id>');
           setCommandType('error');
           break;
         }
-        props.activeSession.session = await props.sessionStore.load(args, props.workspace);
+        const next = await props.sessionStore.load(args, props.workspace);
+        if (next.id !== props.activeSession.session.id) {
+          await props.sessionLifecycle?.end(props.activeSession.session.id, 'other');
+          props.activeSession.session = next;
+          await props.sessionLifecycle?.start(next.id, 'resume');
+        } else {
+          props.activeSession.session = next;
+        }
         props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
         refreshSkills(n => n + 1);
         setMessages(props.activeSession.session.messages);
         setCommandOutput(`Resumed ${props.activeSession.session.title}`);
         setCommandType('help');
         break;
+      }
 
       case 'tasks': {
         const session = await props.sessionStore.load(props.activeSession.session.id, props.workspace);
@@ -824,6 +840,14 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
   const displayName = await resolveDisplayName(apiKey);
 
   let action: 'login' | 'exit' = 'exit';
+  const loadHooks = () => LifecycleHooks.load(options.workspace, undefined, verifyWorkspaceTrust, () => modelRouter.getModel());
+  const sessionLifecycle = {
+    start: (id: string, source: SessionStartSource) => runSessionLifecycle(loadHooks, 'SessionStart', { session_id: id, source }),
+    end: (id: string, reason: SessionEndReason) => runSessionLifecycle(loadHooks, 'SessionEnd', { session_id: id, reason }),
+  };
+  await sessionLifecycle.start(activeSession.session.id,
+    options.resume || options.forkSession || (options.continueSession && activeSession.session.messages.length > 0) ? 'resume' : 'startup');
+  try {
   const { waitUntilExit } = await renderTerminal(
     <InkApp
       userId={options.userId}
@@ -845,12 +869,19 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
       approvalHandler={approvalHandler}
       getPolicyVersion={() => approvalPolicy.getPolicyVersion()}
       requestLogin={() => { action = 'login'; }}
+      sessionLifecycle={sessionLifecycle}
     />,
     { exitOnCtrlC: false },
   );
 
   await waitUntilExit();
-  await mcpManager.disconnectAll();
+  } finally {
+    try {
+      await sessionLifecycle.end(activeSession.session.id, action === 'login' ? 'logout' : 'prompt_input_exit');
+    } finally {
+      await mcpManager.disconnectAll();
+    }
+  }
   if (activeSession.session.messages.length > 0) {
     process.stdout.write(`\nResume this session with:\nocean --resume ${activeSession.session.id}\n`);
   }
