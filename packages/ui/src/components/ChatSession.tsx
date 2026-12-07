@@ -36,6 +36,8 @@ import { UIRenderer } from './UIRenderer';
 import { RunInteractionPanel } from './chat/RunInteractionPanel';
 import { useRunInteractions } from '../lib/useRunInteractions';
 import { useMessageActions } from '../lib/useMessageActions';
+import { useMessageSpeech } from '../lib/useMessageSpeech';
+import { globalToast } from './GlobalToast';
 import {
   Tooltip,
   TooltipTrigger,
@@ -187,6 +189,8 @@ export function ChatSession({
     isSearchMode, isKnowledgeMode, onStreamFinished, spaceId
   });
 
+  const speech = useMessageSpeech(host.transport.fetch, JSON.stringify([sessionId, currentLeafId, spaceId, user?.id]),
+    () => globalToast(t('chat.read_aloud_failed', 'Read aloud failed.')));
   const tokenUsage = useSessionUsage(sessionId, selectedModelId, currentLeafId, token, isLoading, host.transport.api);
 
   // ── 标准 UI message data parts 中的 Artifact 去重渲染 ──
@@ -503,6 +507,7 @@ export function ChatSession({
                   handleRetry={handleRetry}
                   messageProps={{
                     client: host.transport.api,
+                    speakingId: speech.speakingId, onToggleSpeech: speech.toggle,
                     reducedMotion, t, getLocalizedName, copyToClipboard, copiedId,
                     messageFeedback, setMessageFeedback, handleRegenerate, startEditing,
                     editingMessageId, editText, setEditText, submitEdit, cancelEdit,
