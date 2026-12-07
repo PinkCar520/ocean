@@ -17,7 +17,7 @@ export function recorderCommand(platform: NodeJS.Platform): { command: string; a
 }
 
 /** Explicitly owned microphone capture; no disk files, shell, or auto restart. */
-export function startMicrophoneCapture(signal: AbortSignal, launch: SpawnRecorder = spawnRecorder, platform = process.platform) {
+export function startMicrophoneCapture(signal: AbortSignal, launch: SpawnRecorder = spawnRecorder, platform = process.platform, onChunk?: (chunk: Buffer) => void) {
   signal.throwIfAborted();
   const { command, args } = recorderCommand(platform);
   const child = launch(command, args);
@@ -46,7 +46,11 @@ export function startMicrophoneCapture(signal: AbortSignal, launch: SpawnRecorde
     child.stdout.on('data', (chunk: Buffer) => {
       if (stopping || signal.aborted) return;
       const take = Math.min(chunk.length, MAX_BYTES - size);
-      if (take > 0) { chunks.push(Buffer.from(chunk.subarray(0, take))); size += take; }
+      if (take > 0) {
+        const frame = Buffer.from(chunk.subarray(0, take));
+        chunks.push(frame); size += take;
+        onChunk?.(frame);
+      }
       if (size >= MAX_BYTES) stop();
     });
     // Drain without logging potentially private device or environment details.

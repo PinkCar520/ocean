@@ -501,11 +501,21 @@ export class ChatController {
   /** Explicitly enabled browser direct STT: purpose-bound single-use token only. */
   @Post('audio/realtime-session')
   async createRealtimeAudioSession(@Req() req: ChatRequestContext, @Res({ passthrough: true }) response: Response) {
+    return this.issueRealtimeSpeechSession(req, response, process.env.ELEVENLABS_REALTIME_BROWSER_ENABLED === 'true');
+  }
+
+  /** Same authenticated token budget, separately opt-in CLI direct STT. */
+  @Post('audio/realtime-cli-session')
+  async createRealtimeCliAudioSession(@Req() req: ChatRequestContext, @Res({ passthrough: true }) response: Response) {
+    return this.issueRealtimeSpeechSession(req, response, process.env.ELEVENLABS_REALTIME_CLI_ENABLED === 'true');
+  }
+
+  private async issueRealtimeSpeechSession(req: ChatRequestContext, response: Response, enabled: boolean) {
     if (!req.user?.dbId) throw new UnauthorizedException();
     response.setHeader('Cache-Control', 'no-store');
-    if (process.env.ELEVENLABS_REALTIME_BROWSER_ENABLED !== 'true') return { mode: 'recorded' };
+    if (!enabled) return { mode: 'recorded' };
     const base = (process.env.ELEVENLABS_BASE_URL || 'https://api.elevenlabs.io/v1').replace(/\/+$/, '');
-    if (base !== 'https://api.elevenlabs.io/v1') throw new ServiceUnavailableException('Realtime browser speech is not configured.');
+    if (base !== 'https://api.elevenlabs.io/v1') throw new ServiceUnavailableException('Realtime direct speech is not configured.');
     if (!this.speechTokenBudget.take(req.user.dbId)) {
       throw new HttpException('Realtime speech session limit reached.', HttpStatus.TOO_MANY_REQUESTS);
     }

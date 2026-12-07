@@ -14,6 +14,7 @@ import { HistorySearchDialog } from './HistorySearchDialog.js';
 import { resolveApiKey } from '../utils/auth.js';
 import { startMicrophoneCapture, transcribeCapturedPcm, insertVoiceTranscript } from '../voice/microphoneCapture.js';
 import { HoldReleaseTimer, isVoiceSpace, SpaceHoldDetector } from '../voice/pushToTalk.js';
+import { requestCliVoiceSession, streamMicrophoneTranscript } from '../voice/realtimeMicrophone.js';
 
 import { unifiedReferenceSuggestions, type ReferenceExtra } from './referenceExtras.js';
 import { FileSuggestionIndex } from './fileSuggestionIndex.js';
@@ -296,16 +297,46 @@ export function MessageInput({
             owner.controller.signal.throwIfAborted();
             if (!apiKey) throw new Error('Voice input requires authentication. Run ocean login first.');
             if (owner.finishRequested) throw new Error('Release detected before microphone was ready. Hold Space again.');
-            const capture = startMicrophoneCapture(owner.controller.signal);
-            owner.stop = capture.stop;
-            setVoiceNotice(held ? 'Recording… Release Space to finish · Esc to cancel' : 'Recording… Enter to finish · Esc to cancel');
-            const pcm = await capture.result;
-            owner.hold?.cancel();
-            owner.finishRequested = true;
-            owner.stop = undefined;
-            owner.controller.signal.throwIfAborted();
-            setVoiceNotice('Transcribing… Esc to cancel');
-            const transcript = await transcribeCapturedPcm(pcm, apiKey, owner.controller.signal);
+            const signal = owner.controller.signal;
+            const token = await requestCliVoiceSession(apiKey, signal);
+            signal.throwIfAborted();
+            if (owner.finishRequested) throw new Error('Release detected before microphone was ready. Hold Space again.');
+            const recordingNotice = held ? 'Recording… Release Space to finish · Esc to cancel' : 'Recording… Enter to finish · Esc to cancel';
+            let transcript: string;
+            if (token) {
+              transcript = await streamMicrophoneTranscript(token, signal, {
+                onReady: stop => {
+                  if (voiceOwner.current !== owner || signal.aborted || owner.finishRequested) {
+                    owner.controller.abort();
+                    return;
+                  }
+                  owner.stop = stop;
+                  setVoiceNotice(recordingNotice);
+                },
+                onPartial: text => {
+                  if (voiceOwner.current === owner && !signal.aborted && !owner.finishRequested)
+                    setVoiceNotice(text ? recordingNotice + ' · ' + text : recordingNotice);
+                },
+                onFinalizing: () => {
+                  if (voiceOwner.current !== owner || signal.aborted) return;
+                  owner.hold?.cancel();
+                  owner.finishRequested = true;
+                  owner.stop = undefined;
+                  setVoiceNotice('Transcribing… Esc to cancel');
+                },
+              });
+            } else {
+              const capture = startMicrophoneCapture(signal);
+              owner.stop = capture.stop;
+              setVoiceNotice(recordingNotice);
+              const pcm = await capture.result;
+              owner.hold?.cancel();
+              owner.finishRequested = true;
+              owner.stop = undefined;
+              signal.throwIfAborted();
+              setVoiceNotice('Transcribing… Esc to cancel');
+              transcript = await transcribeCapturedPcm(pcm, apiKey, signal);
+            }
             if (voiceOwner.current !== owner || owner.controller.signal.aborted) return;
             const next = insertVoiceTranscript(draft.value, draft.offset, transcript);
             setValue(next.value);

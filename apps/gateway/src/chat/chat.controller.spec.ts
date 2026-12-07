@@ -349,7 +349,7 @@ describe('realtime STT HTTP boundary', () => {
 
 describe('browser realtime speech token boundary', () => {
   const originalEnv = process.env;
-  beforeEach(() => { process.env = { ...originalEnv }; delete process.env.ELEVENLABS_REALTIME_BROWSER_ENABLED; });
+  beforeEach(() => { process.env = { ...originalEnv }; delete process.env.ELEVENLABS_REALTIME_BROWSER_ENABLED; delete process.env.ELEVENLABS_REALTIME_CLI_ENABLED; });
   afterEach(() => { process.env = originalEnv; jest.restoreAllMocks(); });
   const fixture = () => ({
     controller: new ChatController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never),
@@ -363,6 +363,23 @@ describe('browser realtime speech token boundary', () => {
     await expect(controller.createRealtimeAudioSession({ user: { dbId: 'u1' } }, response as never)).resolves.toEqual({ mode: 'recorded' });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(response.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+  });
+  it('keeps CLI opt-in independent and shares the issuance budget across hosts', async () => {
+    const { controller, response } = fixture();
+    const req = { user: { dbId: 'u1' } };
+    Object.assign(process.env, { ELEVENLABS_REALTIME_BROWSER_ENABLED: 'true', ELEVENLABS_API_KEY: 'server-key', ELEVENLABS_BASE_URL: 'https://api.elevenlabs.io/v1' });
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ token: 'sutkn_fixture' })));
+    await expect(controller.createRealtimeCliAudioSession({}, response as never)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, ChatController.prototype.createRealtimeCliAudioSession)).not.toBe(true);
+    await expect(controller.createRealtimeCliAudioSession(req, response as never)).resolves.toEqual({ mode: 'recorded' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    process.env.ELEVENLABS_REALTIME_CLI_ENABLED = 'true';
+    for (let i = 0; i < 3; i++) {
+      await expect(controller.createRealtimeCliAudioSession(req, response as never)).resolves.toEqual({ mode: 'realtime', token: 'sutkn_fixture' });
+      await expect(controller.createRealtimeAudioSession(req, response as never)).resolves.toEqual({ mode: 'realtime', token: 'sutkn_fixture' });
+    }
+    await expect(controller.createRealtimeCliAudioSession(req, response as never)).rejects.toThrow('session limit');
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   });
   it('returns only a single-use token and bounds issuance per principal', async () => {
     Object.assign(process.env, { ELEVENLABS_REALTIME_BROWSER_ENABLED: 'true', ELEVENLABS_API_KEY: 'server-key', ELEVENLABS_BASE_URL: 'https://api.elevenlabs.io/v1' });
