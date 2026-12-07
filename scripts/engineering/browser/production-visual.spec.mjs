@@ -82,6 +82,32 @@ async function shell(page,host,lang,theme,info,records){
  await editor.fill('');
  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
  await expect(editor).toBeFocused();
+ // Use a synthetic audio stream only for deterministic UI evidence. The real
+ // browser recorder is exercised; the transcription endpoint is intercepted.
+ if(host==='web'){
+  await page.evaluate(()=>{
+   Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{
+    const audio=new AudioContext();
+    await audio.resume();
+    const source=audio.createOscillator(),dest=audio.createMediaStreamDestination();
+    source.connect(dest);source.start();
+    const track=dest.stream.getAudioTracks()[0],stop=track.stop.bind(track);
+    track.stop=()=>{stop();source.stop();void audio.close();};
+    return dest.stream;
+   }});
+  });
+  const microphone=composer.getByRole('button',{name:tr.chat.voice_dictation,exact:true});
+  await microphone.click();
+  await expect(composerSurface).toHaveAttribute('data-composer-voice','recording');
+  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
+  await expect(editor).toBeHidden();
+  await expect.poll(()=>composerSurface.evaluate((el,baseline)=>Math.abs(el.getBoundingClientRect().height-baseline),compactHeight)).toBeLessThanOrEqual(1);
+  await capture(page,info,prefix+'-composer-dictation',composer.locator('[data-voice-waveform]'),records);
+  await composer.getByRole('button',{name:tr.chat.voice_cancel,exact:true}).click();
+  await expect(composerSurface).toHaveAttribute('data-composer-voice','idle');
+  await expect(editor).toBeVisible();
+ }
+
 
  await composer.getByTitle(tr.chat.approval_center,{exact:true}).click();
  const picker=page.getByRole('heading',{name:tr.approval_center.mode_title,exact:true});

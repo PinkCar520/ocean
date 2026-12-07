@@ -22,7 +22,7 @@ import { useWorkspace } from '../../contexts/WorkspaceContext';
 import { globalToast } from '../GlobalToast';
 import { api } from '../../lib/api-client';
 import { useVoiceInput } from '../../lib/useVoiceInput';
-import { useEditor, EditorContent } from '@tiptap/react';
+import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import Mention from '@tiptap/extension-mention';
@@ -191,9 +191,18 @@ export const ChatInput = React.memo(({
       globalToast(t('approval_center.save_failed'));
     }
   };
-  const { isRecording, isTranscribing, isSupported, audioVolumes, toggle, stop, cancel } = useVoiceInput({
+  const voiceEditorRef = useRef<Editor | null>(null);
+  const { isStarting, isRecording, isTranscribing, isSupported, audioVolumes, toggle, stop, cancel } = useVoiceInput({
     onResult: (text) => {
-      setLocalInput(localInput ? `${localInput} ${text}` : text);
+      const currentEditor = voiceEditorRef.current;
+      if (currentEditor && !currentEditor.isDestroyed) {
+        // Insert plain text into the existing document, retaining draft nodes and mentions.
+        const addition = (currentEditor.getText() ? ' ' : '') + text;
+        currentEditor.chain().setTextSelection(currentEditor.state.doc.content.size - 1)
+          .insertContent({ type: 'text', text: addition }).run();
+      } else {
+        setLocalInput(localInput ? `${localInput} ${text}` : text);
+      }
     },
     onError: () => globalToast(t('chat.voice_transcription_failed', 'Voice input could not be transcribed.')),
   });
@@ -203,12 +212,14 @@ export const ChatInput = React.memo(({
   // Measure intrinsic text and control widths, not the expanded editor width:
   // the latter would oscillate as text wraps in compact mode.
   const requiresExpanded = attachments.length > 0 || !!selectedSkill ||
-    isSearchMode || isKnowledgeMode || isRecording || isTranscribing ||
+    isSearchMode || isKnowledgeMode ||
     /[\r\n]/.test(localInput);
   const compactComposer = !requiresExpanded && fitsCompact;
+  const voiceActive = isStarting || isRecording || isTranscribing;
+  const compactVoice = compactComposer && voiceActive;
 
   React.useLayoutEffect(() => {
-    if (isRecording || isTranscribing) return;
+    if (voiceActive) return;
     const layout = composerLayoutRef.current;
     const left = composerLeftRef.current;
     const right = composerRightRef.current;
@@ -224,7 +235,7 @@ export const ChatInput = React.memo(({
     const observer = new ResizeObserver(update);
     [layout, left, right, measure].forEach(element => observer.observe(element));
     return () => observer.disconnect();
-  }, [localInput, ghostText, isRecording, isTranscribing]);
+  }, [localInput, ghostText, voiceActive]);
 
   const { projects, fetchProjects } = useProjects(undefined, client);
   const { installedSkills } = useInstalledSkills(client);
@@ -402,6 +413,11 @@ export const ChatInput = React.memo(({
     }
   }, [isEmpty, t, ghostText, selectedSkill, lastUserMessage, installedSkills]);
 
+  React.useLayoutEffect(() => {
+    voiceEditorRef.current = editor;
+    return () => { voiceEditorRef.current = null; };
+  }, [editor]);
+
   React.useEffect(() => {
     if (editor && localInput === '' && !editor.isDestroyed && editor.getText() !== '') {
        editor.commands.clearContent();
@@ -548,7 +564,7 @@ export const ChatInput = React.memo(({
           )
         )}
 
-        <div data-composer-layout={compactComposer ? 'compact' : 'expanded'} className={cn(
+        <div data-composer-layout={compactComposer ? 'compact' : 'expanded'} data-composer-voice={isStarting ? 'starting' : isRecording ? 'recording' : isTranscribing ? 'transcribing' : 'idle'} className={cn(
           "bg-card/70 backdrop-blur-md p-2 flex flex-col shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] ring-1 transition-[border-radius,box-shadow] duration-200",
           compactComposer ? "rounded-full" : "rounded-2xl",
           isFocused ? "ring-primary/30 shadow-ocean-focus" : "ring-foreground/5"
@@ -602,7 +618,7 @@ export const ChatInput = React.memo(({
 
           <div ref={composerLayoutRef} className={cn(
             "relative min-w-0",
-            compactComposer ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2" : "flex flex-col"
+            compactComposer && !voiceActive ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2" : "flex flex-col"
           )}>
             <div aria-hidden="true" className="pointer-events-none invisible absolute inset-0 overflow-hidden">
               <span ref={composerTextMeasureRef} className="inline-block w-max whitespace-pre text-[15px] leading-relaxed font-sans">
@@ -612,7 +628,8 @@ export const ChatInput = React.memo(({
           <div data-composer-editor className={cn(
             "relative flex min-w-0 items-baseline",
             compactComposer ? "col-start-2 row-start-1 px-2 py-1" : "w-full px-4",
-            !compactComposer && (attachments.length > 0 ? "pt-1 pb-3" : "py-3")
+            !compactComposer && (attachments.length > 0 ? "pt-1 pb-3" : "py-3"),
+            compactVoice && "hidden"
           )}>
             {selectedSkill && (
               
@@ -664,50 +681,47 @@ export const ChatInput = React.memo(({
             </div>
           </div>
           <div className={cn(
-            compactComposer ? "contents" : "flex min-h-[52px] flex-wrap items-center justify-between gap-y-1 px-2 pb-2 sm:px-4"
+            compactVoice ? "flex h-10 min-w-0 items-center" : compactComposer ? "contents" : "flex min-h-[52px] flex-wrap items-center justify-between gap-y-1 px-2 pb-2 sm:px-4"
           )}>
-            {isRecording ? (
-              <motion.div 
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0 }}
-                className="flex items-center w-full justify-between"
-              >
-                <div className="flex-1 flex items-center justify-center gap-1 opacity-70">
-                  {audioVolumes.map((vol, i) => (
-                    <motion.div
-                      key={i}
-                      animate={{ height: Math.max(4, (vol / 255) * 24) }}
-                      transition={{ duration: 0.1, ease: "linear" }}
-                      className="w-1 bg-primary rounded-full"
-                    />
-                  ))}
-                </div>
-                <div className="flex items-center gap-3 shrink-0 ml-4">
-                  <button
-                    onClick={cancel}
-                    className="w-8 h-8 flex items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-status-danger transition-colors"
-                    title="取消"
-                  >
-                    <CloseIcon className="w-5 h-5" />
-                  </button>
-                  <button
-                    onClick={stop}
-                    className="w-8 h-8 flex items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90 transition-colors shadow-sm"
-                    title="完成"
-                  >
-                    <Check className="w-4 h-4 stroke-[3]" />
-                  </button>
-                </div>
-              </motion.div>
-            ) : isTranscribing ? (
-              <div className="flex w-full items-center justify-between px-2 text-sm text-muted-foreground" role="status">
-                <span className="flex items-center gap-2">
-                  <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-                  {t('chat.voice_transcribing', 'Transcribing voice…')}
-                </span>
-                <button type="button" onClick={cancel} aria-label={t('chat.voice_cancel', 'Cancel voice input')} className="rounded-full p-2 hover:bg-muted">
-                  <CloseIcon className="size-4" />
+            {voiceActive ? (
+              <div data-voice-controls className="flex h-10 w-full min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={cancel}
+                  className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                  aria-label={t('chat.voice_cancel', 'Cancel voice input')}
+                  title={t('chat.voice_cancel', 'Cancel voice input')}
+                >
+                  <CloseIcon className="size-5" />
+                </button>
+                {isRecording ? (
+                  <div data-voice-waveform className="flex h-8 min-w-0 flex-1 items-center justify-between gap-px px-2" aria-hidden="true">
+                    {audioVolumes.map((vol, i) => (
+                      <motion.div
+                        key={i}
+                        animate={{ height: Math.max(3, (vol / 255) * 24) }}
+                        transition={{ duration: 0.1, ease: 'linear' }}
+                        className="w-0.5 shrink-0 rounded-full bg-muted-foreground/50"
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex min-w-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
+                    <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+                    <span className="truncate">{isStarting
+                      ? t('chat.voice_starting', 'Starting microphone…')
+                      : t('chat.voice_transcribing', 'Transcribing voice…')}</span>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={stop}
+                  disabled={!isRecording}
+                  className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-action text-primary-foreground hover:bg-brand-action-hover transition-colors disabled:opacity-40"
+                  aria-label={t('chat.voice_finish', 'Finish dictation')}
+                  title={t('chat.voice_finish', 'Finish dictation')}
+                >
+                  <Check className="size-4" />
                 </button>
               </div>
             ) : (
@@ -926,7 +940,8 @@ export const ChatInput = React.memo(({
                   "w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full flex items-center justify-center transition-all duration-300 relative text-muted-foreground hover:bg-muted hover:text-foreground",
                   !isSupported && "opacity-50 cursor-not-allowed"
                 )}
-                title={!isSupported ? "浏览器不支持语音输入" : "语音听写"}
+                title={!isSupported ? t('chat.voice_unsupported') : t('chat.voice_dictation', 'Voice dictation')}
+                aria-label={t('chat.voice_dictation', 'Voice dictation')}
               >
                 <Mic className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>

@@ -257,6 +257,9 @@
       "current": "当前分支",
       "total": "总分支"
     },
+    "voice_starting": "正在启动麦克风…",
+    "voice_finish": "完成听写",
+    "voice_dictation": "语音听写",
     "voice_transcribing": "正在转录语音…",
     "voice_transcription_failed": "语音转录失败。",
     "voice_cancel": "取消语音输入",
