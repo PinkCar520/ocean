@@ -1,9 +1,9 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { mkdir, rmdir } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
-import { atomicWriteFile } from '../utils/file-system.js';
+import { atomicWriteFile, withProcessFileLock } from '../utils/file-system.js';
 
 const pluginId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
 const pluginOptionValue=z.union([z.string().max(16000),z.number().finite(),z.boolean(),z.array(z.string().max(16000)).max(128)]);
@@ -155,17 +155,14 @@ export async function updatePluginRegistry(
   const dir = join(home, '.ocean');
   await mkdir(dir, { recursive: true, mode: 0o700 });
   if (lstatSync(dir).isSymbolicLink()) throw new Error('Unsafe Ocean configuration directory.');
-  const lock = join(dir, 'plugins.lock');
-  await mkdir(lock, { mode: 0o700 });
-  try {
+  // Retain plugins.lock; ownerless legacy locks fail closed in the shared protocol.
+  return withProcessFileLock(join(dir, 'plugins'), async () => {
     const entries = listPlugins(home);
     update(entries);
     registrySchema.parse(entries);
     await atomicWriteFile(join(dir, 'plugins.json'), `${JSON.stringify(entries, null, 2)}\n`, { defaultMode: 0o600 });
     return entries;
-  } finally {
-    await rmdir(lock);
-  }
+  }, { timeoutMs: 500 });
 }
 
 export function readPluginSource(directory: string) {

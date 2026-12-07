@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, writeFile, symlink } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -57,6 +57,16 @@ it('adds and removes a local Skill contribution through the plugin CLI lifecycle
     expect(await hookBlocked('Stop')).toBe(true);
     expect(await hookBlocked('UserPromptSubmit')).toBe(true);
     expect(await hookBlocked('PreToolUse')).toBe(false);
+    // Terminate a genuine registry writer before publication; the next CLI
+    // operation must reclaim only the exited owner and preserve the entry.
+    const registry = new URL('./registry.ts', import.meta.url).href;
+    const script = "import { updatePluginRegistry } from " + JSON.stringify(registry)
+      + "; await updatePluginRegistry(entries => { entries.length = 0; process.exit(77); }, process.argv[1]);";
+    try {
+      execFileSync(process.execPath, ['--import', tsx, '--input-type=module', '-e', script, home], { cwd: workspace, env, timeout: 8000 });
+      throw new Error('Expected interrupted registry writer');
+    } catch (error) { expect((error as {status?:number}).status).toBe(77); }
+    expect(JSON.parse(await run('list'))).toEqual([expect.objectContaining({ id: 'fixture-plugin', enabled: true })]);
     await run('disable', 'fixture-plugin');
     expect(await hookBlocked('Stop')).toBe(false);
     expect(discoverSkills(workspace,home).some(s=>s.manifest.name.startsWith('fixture-plugin:'))).toBe(false);

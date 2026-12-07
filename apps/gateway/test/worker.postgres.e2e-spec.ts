@@ -3225,9 +3225,22 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   await expect(service.tools()[1].execute({ checkpointId }, { runId: run.id, userId, toolCallId: 'rollback' })).rejects.toThrow('conflict');
   expect(readFileSync(resolve(workspace, 'file.txt'), 'utf8')).toBe('external');
   writeFileSync(resolve(workspace, 'file.txt'), 'after');
-  await service.tools()[1].execute({ checkpointId }, { runId: run.id, userId, toolCallId: 'rollback' });
-  expect(readFileSync(resolve(workspace, 'file.txt'), 'utf8')).toBe('before');
- }, 20000);
+  // A separate Run in the same owned session must acquire a fresh approval.
+  const rollback = await db.agentRun.create({ data: { userId, spaceId, spaceType: 'work', input: 'rollback checkpoint', metadata: { sessionId: 'checkpoint-session' } } });
+  await request(app.getHttpServer()).post(`/api/runs/${rollback.id}/tool-calls`).auth(auth(), { type: 'bearer' })
+    .send({ id: 'rollback-call', name: 'checkpoint.rollback', input: { checkpointId }, idempotencyKey: 'rollback-call' }).expect(201);
+  worker.start();
+  try {
+    await waitFor(rollback.id, 'waiting_for_approval');
+    expect(readFileSync(resolve(workspace, 'file.txt'), 'utf8')).toBe('after');
+    const approval = await db.runApproval.findFirstOrThrow({ where: { runId: rollback.id, status: 'pending' } });
+    await request(app.getHttpServer()).post(`/api/runs/${rollback.id}/approvals/${approval.id}/decide`).auth(auth(), { type: 'bearer' }).send({ decision: 'approved' }).expect(201);
+    await waitFor(rollback.id, 'succeeded');
+    const receipt = await db.runStep.findFirstOrThrow({ where: { runId: rollback.id, kind: 'tool_call' } });
+    expect(receipt).toMatchObject({ status: 'succeeded', output: { rolledBack: true } });
+    expect(readFileSync(resolve(workspace, 'file.txt'), 'utf8')).toBe('before');
+  } finally { worker.stop(); }
+ }, 30000);
 
  it('cancels descendants immediately with the parent before another Worker poll', async () => {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
