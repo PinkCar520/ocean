@@ -1,4 +1,4 @@
-import { RAGService } from './rag.service';
+import { RAGService } from '../src/rag/rag.service';
 
 describe('RAG actual AI SDK embedding wire', () => {
   const originalFetch = globalThis.fetch;
