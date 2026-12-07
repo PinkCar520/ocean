@@ -3288,6 +3288,30 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   } finally { await capture.close(); }
  });
 
+ it('exports direct child cancellation only after durable parent delegation settlement', async () => {
+  const capture = startProductTraceCapture();
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'direct child private parent' }).expect(201);
+   const parentId = response.body.run.id;
+   const child = await request(app.getHttpServer()).post(`/api/runs/${parentId}/subagents`).auth(auth(), { type: 'bearer' })
+    .send({ toolCallId: 'direct-child-cancel', agent: 'worker', prompt: 'direct child private prompt' }).expect(201);
+   const childId = child.body.id;
+   await request(app.getHttpServer()).post(`/api/runs/${childId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   worker.start();
+   await waitFor(parentId, 'failed');
+   worker.stop();
+   const step = await db.runStep.findFirstOrThrow({ where: { runId: parentId, kind: 'subagent' } });
+   expect(step).toMatchObject({ status: 'failed', output: { childRunId: childId, status: 'cancelled' } });
+   expect((await db.agentRun.findUniqueOrThrow({ where: { id: childId } })).status).toBe('cancelled');
+   await capture.finish();
+   const lifecycle = capture.spans.filter(span => span.name === 'ocean.subagent.lifecycle' && span.attrs['ocean.child.run.id'] === childId);
+   expect(lifecycle.map(span => span.attrs['ocean.subagent.state']).sort()).toEqual(['cancelled', 'queued']);
+   for (const span of lifecycle) expect(span.attrs).toMatchObject({ 'ocean.run.id': parentId, 'ocean.step.id': step.id });
+   expect(JSON.stringify(capture.spans)).not.toContain('direct child private');
+  } finally { worker.stop(); await capture.close(); }
+ }, 15000);
+
  it('closes the active child provider stream when its parent is cancelled', async () => {
   const previous = process.env.OCEAN_SUBAGENT_POLICIES;
   let parentId: string | undefined;

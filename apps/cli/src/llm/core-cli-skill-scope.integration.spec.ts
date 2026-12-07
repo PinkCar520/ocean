@@ -11,6 +11,16 @@ import { expect, it } from 'vitest';
 it('distinguishes absent and empty Skill allowlists in the default CLI execution path', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-cli-skill-scope-'));
   const home = join(root, 'home');
+  const telemetry: any[] = [];
+  const collector = createServer(async (req, res) => {
+    try {
+      if (req.method !== 'POST' || req.url !== '/v1/traces') { res.writeHead(404).end(); return; }
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      telemetry.push(...JSON.parse(raw).resourceSpans.flatMap((r: any) => r.scopeSpans.flatMap((s: any) => s.spans)));
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    } catch { res.writeHead(400).end(); }
+  });
   const requests: unknown[][] = [];
   const visibleTools: string[][] = [];
   let obeyEmptyScope = false;
@@ -49,7 +59,15 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
     if (!addr || typeof addr === 'string') throw new Error('Expected loopback provider');
 
 
+    collector.listen(0, '127.0.0.1');
+    await once(collector, 'listening');
+    const otlp = collector.address();
+    if (!otlp || typeof otlp === 'string') throw Error('Expected loopback collector');
     const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
+      OCEAN_ENABLE_TELEMETRY: 'true', OTEL_SDK_DISABLED: 'false', OTEL_TRACES_EXPORTER: 'otlp',
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://127.0.0.1:' + otlp.port + '/v1/traces',
+      OTEL_EXPORTER_OTLP_COMPRESSION: 'none', OTEL_EXPORTER_OTLP_TRACES_COMPRESSION: 'none',
+
       OCEAN_API_KEY: 'fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture',
       LOCAL_BASE_URL: `http://127.0.0.1:${addr.port}/v1`, LOCAL_MODEL: 'scope-fixture' };
@@ -67,6 +85,7 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
         ...(empty ? ['allowed-tools: []'] : []), '---', 'SCOPE_ACTIVATION_GUIDANCE',
       ].join('\n'));
       const start = requests.length;
+      const traceStart = telemetry.length;
       const proc = promisify(execFile)(process.execPath, [
         ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
         '--user', 'scope-fixture', '--model', 'scope-fixture',
@@ -76,6 +95,11 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
       const outcome = await proc.then(result => ({ ok: true, stdout: result.stdout }),
         error => ({ ok: false, stdout: String(error.stdout ?? '') }));
       const result = JSON.parse(outcome.stdout);
+      const spans = telemetry.slice(traceStart);
+      const activations = spans.flatMap(s => s.events ?? []).filter(e => e.name === 'ocean.skill.activated');
+      expect(activations).toHaveLength(1);
+      expect(activations[0].attributes).toEqual(expect.arrayContaining([{ key: 'ocean.skill.mode', value: { stringValue: 'invoked' } }]));
+      for (const secret of ['SCOPE_ACTIVATION_GUIDANCE', 'SCOPE_FILE_CONTENT', 'Check the scope fixture.', 'scope-fixture', workspace]) expect(JSON.stringify(spans)).not.toContain(secret);
       const calls = requests.slice(start);
       expect(calls.length, JSON.stringify(result)).toBeGreaterThanOrEqual(2);
       expect(JSON.stringify(calls[0])).not.toContain('SCOPE_ACTIVATION_GUIDANCE');
@@ -99,6 +123,8 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
       }
     }
   } finally {
+    collector.closeAllConnections();
+    if (collector.listening) await new Promise<void>(resolve => collector.close(() => resolve()));
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
