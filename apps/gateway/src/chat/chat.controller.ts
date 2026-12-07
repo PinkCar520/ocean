@@ -20,10 +20,10 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { Readable } from 'node:stream';
-import { synthesizeRealtimeSpeech } from '../ai/elevenlabsDialogue';
-import { REALTIME_PCM_MIN_BYTES, REALTIME_PCM_MAX_BYTES, transcribeRealtimeSpeech, createRealtimeSpeechToken, RealtimeSpeechTokenBudget } from '../ai/elevenlabsRealtimeSpeech';
+import { speechProvider } from '../ai/speech.provider';
+import { REALTIME_PCM_MIN_BYTES, REALTIME_PCM_MAX_BYTES, createRealtimeSpeechToken, RealtimeSpeechTokenBudget } from '../ai/elevenlabsRealtimeSpeech';
 import { pipeline } from 'node:stream/promises';
-import { MAX_SPEECH_AUDIO_BYTES, MAX_SPEECH_TEXT_LENGTH, SpeechProviderUnavailableError, transcribeSpeech, synthesizeSpeech } from '../ai/elevenlabsSpeech';
+import { MAX_SPEECH_AUDIO_BYTES, MAX_SPEECH_TEXT_LENGTH, SpeechProviderUnavailableError } from '../ai/elevenlabsSpeech';
 import {
   createUIMessageStream,
   pipeUIMessageStreamToResponse,
@@ -488,7 +488,7 @@ export class ChatController {
     response?.once('close', disconnect);
     if (response?.destroyed) controller.abort();
     try {
-      const text = await transcribeSpeech({
+      const text = await speechProvider.transcribe({
         bytes: new Uint8Array(file.buffer), filename: file.originalname, mediaType: file.mimetype,
       }, controller.signal);
       return { success: true, text };
@@ -551,7 +551,7 @@ export class ChatController {
     response?.once('close', disconnect);
     if (response?.destroyed) owner.abort();
     try {
-      const text = await transcribeRealtimeSpeech(new Uint8Array(file.buffer), signal);
+      const text = await speechProvider.transcribePcm(new Uint8Array(file.buffer), signal);
       return { success: true, text };
     } catch (error) {
       if (error instanceof SpeechProviderUnavailableError) throw new ServiceUnavailableException(error.message);
@@ -571,7 +571,7 @@ export class ChatController {
     }
     const mode = body && typeof body === 'object' && 'mode' in body ? body.mode : 'narration';
     if (mode !== 'narration' && mode !== 'realtime') throw new BadRequestException('Unsupported speech mode.');
-    await this.streamSpeechAudio(response, signal => mode === 'realtime' ? synthesizeRealtimeSpeech(text, signal) : synthesizeSpeech(text, signal));
+    await this.streamSpeechAudio(response, signal => mode === 'realtime' ? speechProvider.synthesizeRealtime(text, signal) : speechProvider.synthesize(text, signal));
   }
 
   /** Explicit read-out of an owned Run; no new Run or automatic narration. */
@@ -583,7 +583,7 @@ export class ChatController {
     if (process.env.ELEVENLABS_REALTIME_RUN_ENABLED !== 'true') throw new ServiceUnavailableException('Run speech is disabled.');
     const source = await this.chatService.openRunSpeechText(runId, req.user.dbId);
     if (!this.runSpeechBudget.take(req.user.dbId)) throw new HttpException('Run speech session limit reached.', HttpStatus.TOO_MANY_REQUESTS);
-    await this.streamSpeechAudio(response, signal => synthesizeRealtimeSpeech(source, signal));
+    await this.streamSpeechAudio(response, signal => speechProvider.synthesizeRealtime(source, signal));
   }
 
   private async streamSpeechAudio(response: Response, createAudio: (signal: AbortSignal) => ReadableStream<Uint8Array> | Promise<ReadableStream<Uint8Array>>) {

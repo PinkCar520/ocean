@@ -2,7 +2,7 @@ import { Injectable, Inject, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import type { PrismaClient } from '@prisma/client';
-import { validatePersistedEmbedding, type SkillContext } from '@ocean/core';
+import { bindPersistedEmbedding, type SkillContext } from '@ocean/core';
 
 export interface SkillResolveResult {
   injectedPrompt?: string;
@@ -155,29 +155,26 @@ export class SkillResolver {
       match_type: string;
     }>,
   ): Promise<void> {
-    let embedding: number[] | null = null;
+    let embedding: number[];
     try {
-      const res = await globalThis.fetch(
-        `${this.inferenceUrl}/api/internal/embedding`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: message }),
-          signal: AbortSignal.timeout(10_000),
-        },
-      );
-      if (!res.ok) {
-        this.logger.warn(`Embedding Job failed: ${res.statusText}`);
-        return;
-      }
-      const data = (await res.json()) as { embedding?: number[] };
-      embedding = validatePersistedEmbedding(data.embedding);
-    } catch (err) {
-      this.logger.warn(`Embedding Job unreachable: ${err}`);
+      const endpoint = this.inferenceUrl.replace(/\/+$/, '') + '/api/internal/embedding';
+      const port = bindPersistedEmbedding(async (text, signal) => {
+        const res = await globalThis.fetch(endpoint, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }), signal, redirect: 'error',
+        });
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => undefined);
+          throw new Error('Embedding Job failed.');
+        }
+        const data = await res.json() as { embedding?: unknown };
+        return data?.embedding;
+      });
+      embedding = await port.embed(message, AbortSignal.timeout(10_000));
+    } catch {
+      this.logger.warn('Embedding Job unavailable or returned an invalid vector.');
       return;
     }
-
-    if (!embedding || embedding.length === 0) return;
 
     try {
       const embJson = JSON.stringify(embedding);

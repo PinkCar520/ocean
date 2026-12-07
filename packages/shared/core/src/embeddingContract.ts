@@ -20,3 +20,41 @@ export function validatePersistedEmbeddingBatch(value: unknown, expectedCount: n
   }
   return Array.from(value, validatePersistedEmbedding);
 }
+
+/** A separately bound port for each persisted index's vector space.
+ * Shape compatibility does not grant permission to substitute a different model. */
+export interface EmbeddingProviderPort {
+  embed(text: string, signal: AbortSignal): Promise<number[]>;
+}
+export interface BatchEmbeddingProviderPort extends EmbeddingProviderPort {
+  embedMany(texts: readonly string[], signal: AbortSignal): Promise<number[][]>;
+}
+type SingleEmbeddingRequest = (text: string, signal: AbortSignal) => Promise<unknown>;
+type BatchEmbeddingRequest = (texts: readonly string[], signal: AbortSignal) => Promise<unknown>;
+
+/** Validate and cancel at the provider boundary, before a consumer can persist
+ * or query an invalid vector. Transport/configuration remain host-owned. */
+export function bindPersistedEmbedding(request: SingleEmbeddingRequest): EmbeddingProviderPort {
+  return {
+    async embed(text, signal) {
+      signal.throwIfAborted();
+      const value = await request(text, signal);
+      signal.throwIfAborted();
+      return validatePersistedEmbedding(value);
+    },
+  };
+}
+
+export function bindPersistedEmbeddingBatch(single: SingleEmbeddingRequest, batch: BatchEmbeddingRequest): BatchEmbeddingProviderPort {
+  return {
+    ...bindPersistedEmbedding(single),
+    async embedMany(texts, signal) {
+      signal.throwIfAborted();
+      if (!texts.length) return [];
+      const expectedCount = texts.length;
+      const value = await batch([...texts], signal);
+      signal.throwIfAborted();
+      return validatePersistedEmbeddingBatch(value, expectedCount);
+    },
+  };
+}

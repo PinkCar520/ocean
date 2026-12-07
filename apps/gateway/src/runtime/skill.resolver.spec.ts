@@ -112,6 +112,7 @@ describe('SkillResolver (第 4 条本地化)', () => {
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(body).toEqual({ text: '合同合规审查' });
     expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+    expect(fetchMock.mock.calls[0][1].redirect).toBe('error');
     // pgvector 查询骨架正确（参数插值由 Prisma 引擎负责，真实冒烟覆盖）
     const sql = queryRaw.mock.calls[0][0].join('');
     expect(sql).toContain('SELECT id, name, content');

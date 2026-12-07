@@ -1,10 +1,7 @@
 /** Server-owned ElevenLabs transcription adapter. No chat-provider fallback. */
 export const MAX_SPEECH_AUDIO_BYTES = 24 * 1024 * 1024;
-export interface SpeechAudio {
-  bytes: Uint8Array<ArrayBuffer>;
-  filename: string;
-  mediaType: string;
-}
+import type { SpeechAudioInput } from '@ocean/core';
+export type SpeechAudio = SpeechAudioInput;
 export class SpeechProviderUnavailableError extends Error {
   constructor() { super('Speech provider is not configured.'); }
 }

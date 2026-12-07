@@ -229,4 +229,6 @@ export { recordSkillActivation, traceMcpOperation, traceSubagentExecution, recor
 export { MODEL_PROVIDER_IDS, buildModelCatalog, resolveConfiguredModel, ModelSelectionError } from './modelCatalog.js';
 export type { ModelProviderId, ConfiguredModel } from './modelCatalog.js';
 
-export { PERSISTED_EMBEDDING_DIMENSIONS, validatePersistedEmbedding, validatePersistedEmbeddingBatch } from './embeddingContract.js';
+export { PERSISTED_EMBEDDING_DIMENSIONS, validatePersistedEmbedding, validatePersistedEmbeddingBatch, bindPersistedEmbedding, bindPersistedEmbeddingBatch } from './embeddingContract.js';
+export type { EmbeddingProviderPort, BatchEmbeddingProviderPort } from './embeddingContract.js';
+export type { SpeechAudioInput, SpeechTextSource, SpeechProviderPort } from './speechContract.js';

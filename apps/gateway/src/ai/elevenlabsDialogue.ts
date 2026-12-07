@@ -5,7 +5,8 @@ const MAX_FRAME_CHARS = 512 * 1024;
 const READY_TIMEOUT_MS = 10000;
 const AUDIO_TIMEOUT_MS = 30000;
 type SocketFactory = (url: string) => WebSocket;
-export type SpeechTextSource = (signal: AbortSignal) => AsyncIterable<string>;
+import type { SpeechTextSource } from '@ocean/core';
+export type { SpeechTextSource } from '@ocean/core';
 
 /** Separate Text to Dialogue protocol, not the legacy TTS socket.
  * One fixed voice, one text turn (settled or incrementally supplied). Never replay a paid turn after failure.

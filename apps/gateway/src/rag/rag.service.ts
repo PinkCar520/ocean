@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { embed, embedMany, generateText } from 'ai';
 import { createOpenAI } from '@ai-sdk/openai';
 import { PIIService } from './pii.service';
-import { PERSISTED_EMBEDDING_DIMENSIONS, validatePersistedEmbedding, validatePersistedEmbeddingBatch } from '@ocean/core';
+import { PERSISTED_EMBEDDING_DIMENSIONS, bindPersistedEmbeddingBatch, type BatchEmbeddingProviderPort } from '@ocean/core';
 import * as fs from 'fs';
 import { randomUUID } from 'crypto';
 
@@ -16,7 +16,7 @@ export class RAGService {
     private readonly piiService: PIIService,
   ) {}
 
-  private getEmbeddingModel() {
+  private getEmbeddingPort(): BatchEmbeddingProviderPort {
     const baseURL =
       this.configService.get<string>('RAG_EMBEDDING_API_BASE') ||
       'https://dashscope.aliyuncs.com/compatible-mode/v1';
@@ -28,10 +28,16 @@ export class RAGService {
     if (!model) throw new Error('RAG_EMBEDDING_MODEL must explicitly identify the index embedding model.');
     if (model === 'text-embedding-v3') throw new Error('text-embedding-v3 does not support the persisted 1536-dimensional index. Configure a compatible model and reindex before switching.');
     if (!apiKey) throw new Error('RAG embedding credentials are missing.');
-    return createOpenAI({
-      baseURL,
-      apiKey,
-    }).embedding(model);
+    const sdkModel = createOpenAI({ baseURL, apiKey }).embedding(model);
+    const options = {
+      model: sdkModel,
+      providerOptions: { openai: { dimensions: PERSISTED_EMBEDDING_DIMENSIONS } },
+      maxRetries: 0,
+    };
+    return bindPersistedEmbeddingBatch(
+      async (value, abortSignal) => (await embed({ ...options, value, abortSignal })).embedding,
+      async (values, abortSignal) => (await embedMany({ ...options, values: [...values], abortSignal })).embeddings,
+    );
   }
 
   private getChatModel() {
@@ -107,7 +113,7 @@ export class RAGService {
     if (!doc) throw new Error('Document record not found');
 
     const title = doc.title;
-    const embeddingModel = this.getEmbeddingModel();
+    const embeddingPort = this.getEmbeddingPort();
 
     const content = this.piiService.mask(rawContent);
     const chunkSize = 800;
@@ -141,14 +147,7 @@ export class RAGService {
     const allEmbeddings: number[][] = [];
     for (let i = 0; i < contextualChunks.length; i += embeddingBatchSize) {
       const batch = contextualChunks.slice(i, i + embeddingBatchSize);
-      const { embeddings } = await embedMany({
-        model: embeddingModel,
-        values: batch,
-        providerOptions: { openai: { dimensions: PERSISTED_EMBEDDING_DIMENSIONS } },
-        abortSignal: AbortSignal.timeout(30_000),
-        maxRetries: 0,
-      });
-      allEmbeddings.push(...validatePersistedEmbeddingBatch(embeddings, batch.length));
+      allEmbeddings.push(...await embeddingPort.embedMany(batch, AbortSignal.timeout(30_000)));
     }
 
     // Because 'embedding' is Unsupported("vector(1536)") in Prisma, it cannot be written using createMany.
@@ -188,14 +187,8 @@ export class RAGService {
   }
 
   async searchSimilarity(query: string, limit: number = 5) {
-    const { embedding } = await embed({
-      model: this.getEmbeddingModel(),
-      value: query,
-      providerOptions: { openai: { dimensions: PERSISTED_EMBEDDING_DIMENSIONS } },
-      abortSignal: AbortSignal.timeout(30_000),
-      maxRetries: 0,
-    });
-    const vectorStr = `[${validatePersistedEmbedding(embedding).join(',')}]`;
+    const embedding = await this.getEmbeddingPort().embed(query, AbortSignal.timeout(30_000));
+    const vectorStr = `[${embedding.join(',')}]`;
 
     const results: any[] = await this.prisma.$queryRawUnsafe(
       `

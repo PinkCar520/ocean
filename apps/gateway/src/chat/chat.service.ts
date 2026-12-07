@@ -5,7 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import type { UIMessageChunk } from 'ai';
 import { RunService } from '../run/run.service';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { SpeechTextSource } from '../ai/elevenlabsDialogue';
+import type { SpeechTextSource } from '@ocean/core';
 
 const RUN_POLL_MS = 150;
 const RUN_TIMEOUT_MS = 5 * 60 * 1000;
