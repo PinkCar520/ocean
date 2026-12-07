@@ -1,6 +1,6 @@
 import { cliSymbols, terminalRule } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import React, { useMemo, useState, useEffect, useRef, useLayoutEffect } from 'react';
 import { Box, Text, useStdout } from 'ink';
 import { Cursor } from '../utils/input/Cursor.js';
 import { editCursor } from '../utils/input/editCursor.js';
@@ -11,6 +11,8 @@ import { PromptInputFooterSuggestions, type SuggestionItem } from './PromptInput
 import { useArrowKeyHistory } from '../hooks/useArrowKeyHistory.js';
 import { useHistorySearch } from '../hooks/useHistorySearch.js';
 import { HistorySearchDialog } from './HistorySearchDialog.js';
+import { resolveApiKey } from '../utils/auth.js';
+import { startMicrophoneCapture, transcribeCapturedPcm, insertVoiceTranscript } from '../voice/microphoneCapture.js';
 
 import { unifiedReferenceSuggestions, type ReferenceExtra } from './referenceExtras.js';
 import { FileSuggestionIndex } from './fileSuggestionIndex.js';
@@ -33,6 +35,7 @@ interface MessageInputProps {
   /** When false, the input ignores keystrokes (e.g. while an approval prompt is active). */
   isActive?: boolean;
   inputRouter?: React.MutableRefObject<OceanInputHandler | null>;
+  voiceCancelRef?: React.MutableRefObject<(() => boolean) | null>;
   listReferenceFiles?: (onProgress?: (files: string[]) => void, signal?: AbortSignal) => Promise<string[]>;
   listReferenceExtras?: (onProgress?: (items: ReferenceExtra[]) => void, signal?: AbortSignal) => Promise<ReferenceExtra[]>;
   skillCommands?: readonly CommandDescriptor[];
@@ -56,6 +59,7 @@ export function MessageInput({
   loadSearchHistory,
   isActive = true,
   inputRouter,
+  voiceCancelRef,
   listReferenceFiles,
   listReferenceExtras,
   skillCommands = [],
@@ -182,6 +186,29 @@ export function MessageInput({
     setSelection(next);
   };
 
+  const voiceOwner = useRef<{ controller: AbortController; stop?: () => void } | null>(null);
+  const [voiceNotice, setVoiceNotice] = useState('');
+  const cancelVoice = () => {
+    const owner = voiceOwner.current;
+    if (!owner) return false;
+    voiceOwner.current = null;
+    owner.controller.abort();
+    setVoiceNotice('');
+    return true;
+  };
+  useLayoutEffect(() => {
+    if (voiceCancelRef) voiceCancelRef.current = cancelVoice;
+    return () => {
+      if (voiceCancelRef) voiceCancelRef.current = null;
+      const owner = voiceOwner.current;
+      voiceOwner.current = null;
+      owner?.controller.abort();
+    };
+  }, [voiceCancelRef]);
+  useLayoutEffect(() => {
+    if (!isActive || !isWaiting || isThinking) cancelVoice();
+  }, [isActive, isWaiting, isThinking]);
+
   // 1. Core State & Logic using our Hook
   const { value, cursorOffset, setValue, setCursorOffset } = useOceanInput({
     isActive,
@@ -190,6 +217,17 @@ export function MessageInput({
     inputRouter,
     onChange: resetSelection,
     onKey: (input, key, currentValue, offset) => {
+      const activeVoice = voiceOwner.current;
+      if (activeVoice) {
+        if (key.escape || (key.ctrl && input === 'c')) cancelVoice();
+        else if (key.return && activeVoice.stop) {
+          activeVoice.stop();
+          activeVoice.stop = undefined;
+          setVoiceNotice('Transcribing… Esc to cancel');
+        }
+        // Lock the anchored draft while recording/finalizing; Enter never submits.
+        return true;
+      }
       const search = historySearch.current();
       if (search) {
         if (key.escape || (key.ctrl && input === 'c')) historySearch.cancel();
@@ -204,6 +242,40 @@ export function MessageInput({
         }
         return true;
       }
+      if (isWaiting && !isThinking && key.ctrl && input === 'x') {
+        const owner: { controller: AbortController; stop?: () => void } = { controller: new AbortController() };
+        voiceOwner.current = owner;
+        setVoiceNotice('Opening microphone… Esc to cancel');
+        void (async () => {
+          try {
+            const apiKey = await resolveApiKey();
+            owner.controller.signal.throwIfAborted();
+            if (!apiKey) throw new Error('Voice input requires authentication. Run ocean login first.');
+            const capture = startMicrophoneCapture(owner.controller.signal);
+            owner.stop = capture.stop;
+            setVoiceNotice('Recording… Enter to finish · Esc to cancel');
+            const pcm = await capture.result;
+            owner.stop = undefined;
+            owner.controller.signal.throwIfAborted();
+            setVoiceNotice('Transcribing… Esc to cancel');
+            const transcript = await transcribeCapturedPcm(pcm, apiKey, owner.controller.signal);
+            if (voiceOwner.current !== owner || owner.controller.signal.aborted) return;
+            const next = insertVoiceTranscript(currentValue, offset, transcript);
+            setValue(next.value);
+            setCursorOffset(next.offset);
+            setVoiceNotice('');
+          } catch (error) {
+            if (voiceOwner.current === owner && !owner.controller.signal.aborted) {
+              setVoiceNotice(error instanceof Error ? error.message : 'Voice input failed.');
+            }
+          } finally {
+            if (voiceOwner.current === owner) voiceOwner.current = null;
+            owner.controller.abort();
+          }
+        })();
+        return true;
+      }
+      if (voiceNotice) setVoiceNotice('');
       if (isWaiting && key.ctrl && input === 'r') { historySearch.open(); return true; }
       if (key.escape && getMatches(currentValue, offset).length) {
         resetSelection(); dismissedRef.current = currentValue; setDismissed(currentValue); return true;
@@ -423,6 +495,7 @@ export function MessageInput({
         <Text color={cliColors.muted}>{rule}</Text>
       </Box>
 
+      {voiceNotice && <Text color={cliColors.muted}>{voiceNotice}</Text>}
       <PromptInputFooterSuggestions items={activeMatches} selected={selectedIndex}
         columns={terminalColumns} rows={terminalRows} variant={slashSuggestions ? 'command' : 'reference'}
         referenceStart={startIndex} />

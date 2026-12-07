@@ -144,6 +144,7 @@ export function InkApp(props: InkAppProps) {
   const pendingApproval = pendingApprovals[0];
   const approvalInput = useRef<ApprovalPromptInput | null>(null);
   const composerInput = useRef<OceanInputHandler | null>(null);
+  const composerVoiceCancel = useRef<(() => boolean) | null>(null);
   const skillsInput = useRef<OceanInputHandler | null>(null);
   const appInput = useRef<OceanInputHandler>(() => {});
 
@@ -621,6 +622,7 @@ export function InkApp(props: InkAppProps) {
       activeAbortController.current?.abort(new Error('Stopped by user'));
       return;
     }
+    if (input === 'c' && key.ctrl && composerVoiceCancel.current?.()) return;
     if (input === 'c' && key.ctrl) {
       // 连续按两次 Ctrl-C 才退出，第一次给出提示。
       if (exitHintArmed.current) exit();
@@ -715,6 +717,7 @@ export function InkApp(props: InkAppProps) {
         rowsBelowInput={showExitHint ? 1 : 0}
         isActive={!pendingApproval && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen}
         inputRouter={composerInput}
+        voiceCancelRef={composerVoiceCancel}
       />
 
       </Box>
