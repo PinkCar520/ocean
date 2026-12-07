@@ -13,6 +13,7 @@ import { useHistorySearch } from '../hooks/useHistorySearch.js';
 import { HistorySearchDialog } from './HistorySearchDialog.js';
 import { resolveApiKey } from '../utils/auth.js';
 import { startMicrophoneCapture, transcribeCapturedPcm, insertVoiceTranscript } from '../voice/microphoneCapture.js';
+import { HoldReleaseTimer, isVoiceSpace, SpaceHoldDetector } from '../voice/pushToTalk.js';
 
 import { unifiedReferenceSuggestions, type ReferenceExtra } from './referenceExtras.js';
 import { FileSuggestionIndex } from './fileSuggestionIndex.js';
@@ -36,6 +37,7 @@ interface MessageInputProps {
   isActive?: boolean;
   inputRouter?: React.MutableRefObject<OceanInputHandler | null>;
   voiceCancelRef?: React.MutableRefObject<(() => boolean) | null>;
+  voiceEnabled?: boolean;
   listReferenceFiles?: (onProgress?: (files: string[]) => void, signal?: AbortSignal) => Promise<string[]>;
   listReferenceExtras?: (onProgress?: (items: ReferenceExtra[]) => void, signal?: AbortSignal) => Promise<ReferenceExtra[]>;
   skillCommands?: readonly CommandDescriptor[];
@@ -60,6 +62,7 @@ export function MessageInput({
   isActive = true,
   inputRouter,
   voiceCancelRef,
+  voiceEnabled = false,
   listReferenceFiles,
   listReferenceExtras,
   skillCommands = [],
@@ -186,12 +189,16 @@ export function MessageInput({
     setSelection(next);
   };
 
-  const voiceOwner = useRef<{ controller: AbortController; stop?: () => void } | null>(null);
+  type VoiceOwner = { controller: AbortController; stop?: () => void; hold?: HoldReleaseTimer; finishRequested: boolean };
+  const voiceOwner = useRef<VoiceOwner | null>(null);
+  const holdDetector = useRef(new SpaceHoldDetector());
   const [voiceNotice, setVoiceNotice] = useState('');
   const cancelVoice = () => {
     const owner = voiceOwner.current;
     if (!owner) return false;
     voiceOwner.current = null;
+    owner.hold?.cancel();
+    holdDetector.current.reset();
     owner.controller.abort();
     setVoiceNotice('');
     return true;
@@ -202,12 +209,18 @@ export function MessageInput({
       if (voiceCancelRef) voiceCancelRef.current = null;
       const owner = voiceOwner.current;
       voiceOwner.current = null;
+      owner?.hold?.cancel();
+      holdDetector.current.reset();
       owner?.controller.abort();
     };
   }, [voiceCancelRef]);
   useLayoutEffect(() => {
-    if (!isActive || !isWaiting || isThinking) cancelVoice();
+    if (!isActive || !isWaiting || isThinking) { holdDetector.current.reset(); cancelVoice(); }
   }, [isActive, isWaiting, isThinking]);
+  useLayoutEffect(() => {
+    holdDetector.current.reset();
+    if (!voiceEnabled && voiceOwner.current?.hold) cancelVoice();
+  }, [voiceEnabled]);
 
   // 1. Core State & Logic using our Hook
   const { value, cursorOffset, setValue, setCursorOffset } = useOceanInput({
@@ -220,8 +233,11 @@ export function MessageInput({
       const activeVoice = voiceOwner.current;
       if (activeVoice) {
         if (key.escape || (key.ctrl && input === 'c')) cancelVoice();
-        else if (key.return && activeVoice.stop) {
-          activeVoice.stop();
+        else if (activeVoice.hold && !activeVoice.finishRequested && isVoiceSpace(input, key)) activeVoice.hold.pulse();
+        else if (key.return && !activeVoice.finishRequested) {
+          activeVoice.finishRequested = true;
+          activeVoice.hold?.cancel();
+          activeVoice.stop?.();
           activeVoice.stop = undefined;
           setVoiceNotice('Transcribing… Esc to cancel');
         }
@@ -242,25 +258,56 @@ export function MessageInput({
         }
         return true;
       }
-      if (isWaiting && !isThinking && key.ctrl && input === 'x') {
-        const owner: { controller: AbortController; stop?: () => void } = { controller: new AbortController() };
+      let anchor: { value: string; offset: number } | undefined;
+      let held = false;
+      if (voiceEnabled && isWaiting && !isThinking && isVoiceSpace(input, key)) {
+        const decision = holdDetector.current.press(input, { value: currentValue, offset }, performance.now());
+        if (decision.kind === 'suppress') return true;
+        if (decision.kind === 'start') {
+          anchor = decision.draft;
+          held = true;
+          setValue(anchor.value);
+          setCursorOffset(anchor.offset);
+        }
+      } else {
+        holdDetector.current.reset();
+      }
+      if (!anchor && isWaiting && !isThinking && key.ctrl && input === 'x') anchor = { value: currentValue, offset };
+      if (anchor) {
+        const draft = anchor;
+        const owner: VoiceOwner = { controller: new AbortController(), finishRequested: false };
         voiceOwner.current = owner;
+        const finish = () => {
+          if (voiceOwner.current !== owner || owner.finishRequested) return;
+          owner.finishRequested = true;
+          owner.hold?.cancel();
+          owner.stop?.();
+          owner.stop = undefined;
+          setVoiceNotice('Transcribing… Esc to cancel');
+        };
+        if (held) {
+          owner.hold = new HoldReleaseTimer(finish);
+          owner.hold.pulse();
+        }
         setVoiceNotice('Opening microphone… Esc to cancel');
         void (async () => {
           try {
             const apiKey = await resolveApiKey();
             owner.controller.signal.throwIfAborted();
             if (!apiKey) throw new Error('Voice input requires authentication. Run ocean login first.');
+            if (owner.finishRequested) throw new Error('Release detected before microphone was ready. Hold Space again.');
             const capture = startMicrophoneCapture(owner.controller.signal);
             owner.stop = capture.stop;
-            setVoiceNotice('Recording… Enter to finish · Esc to cancel');
+            setVoiceNotice(held ? 'Recording… Release Space to finish · Esc to cancel' : 'Recording… Enter to finish · Esc to cancel');
             const pcm = await capture.result;
+            owner.hold?.cancel();
+            owner.finishRequested = true;
             owner.stop = undefined;
             owner.controller.signal.throwIfAborted();
             setVoiceNotice('Transcribing… Esc to cancel');
             const transcript = await transcribeCapturedPcm(pcm, apiKey, owner.controller.signal);
             if (voiceOwner.current !== owner || owner.controller.signal.aborted) return;
-            const next = insertVoiceTranscript(currentValue, offset, transcript);
+            const next = insertVoiceTranscript(draft.value, draft.offset, transcript);
             setValue(next.value);
             setCursorOffset(next.offset);
             setVoiceNotice('');
@@ -269,6 +316,7 @@ export function MessageInput({
               setVoiceNotice(error instanceof Error ? error.message : 'Voice input failed.');
             }
           } finally {
+            owner.hold?.cancel();
             if (voiceOwner.current === owner) voiceOwner.current = null;
             owner.controller.abort();
           }
@@ -495,7 +543,7 @@ export function MessageInput({
         <Text color={cliColors.muted}>{rule}</Text>
       </Box>
 
-      {voiceNotice && <Text color={cliColors.muted}>{voiceNotice}</Text>}
+      {(voiceNotice || (voiceEnabled && isWaiting && !isThinking)) && <Text color={cliColors.muted}>{voiceNotice || 'Hold Space to speak · /voice to disable'}</Text>}
       <PromptInputFooterSuggestions items={activeMatches} selected={selectedIndex}
         columns={terminalColumns} rows={terminalRows} variant={slashSuggestions ? 'command' : 'reference'}
         referenceStart={startIndex} />

@@ -29,6 +29,7 @@ export const COMMANDS = [
   { name: '/skills', desc: 'List active skills' },
   { name: '/tools', desc: 'List built-in tools' },
   { name: '/mcp', desc: 'List MCP servers' },
+  { name: '/voice', desc: 'Toggle hold-to-talk voice mode' },
   { name: '/add-dir', desc: 'Add a session working directory' },
   { name: '/remove-dir', desc: 'Remove a session working directory' },
   { name: '/mode', desc: 'Show or set the permission mode' },

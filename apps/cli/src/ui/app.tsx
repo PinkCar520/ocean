@@ -145,6 +145,8 @@ export function InkApp(props: InkAppProps) {
   const approvalInput = useRef<ApprovalPromptInput | null>(null);
   const composerInput = useRef<OceanInputHandler | null>(null);
   const composerVoiceCancel = useRef<(() => boolean) | null>(null);
+  const voiceEnabledRef = useRef(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
   const skillsInput = useRef<OceanInputHandler | null>(null);
   const appInput = useRef<OceanInputHandler>(() => {});
 
@@ -412,6 +414,15 @@ export function InkApp(props: InkAppProps) {
         setCommandOutput(commandHelp([...userSkillCommands(props.skills),...await listMcpCommands()]));
         setCommandType('help');
         break;
+
+      case 'voice': {
+        const enabled = !voiceEnabledRef.current;
+        voiceEnabledRef.current = enabled;
+        setVoiceEnabled(enabled);
+        setCommandOutput(enabled ? 'Voice mode enabled. Hold Space to speak; release to transcribe. Esc cancels.' : 'Voice mode disabled.');
+        setCommandType('help');
+        break;
+      }
 
       case 'login':
         if (process.env.OCEAN_API_KEY) {
@@ -718,6 +729,7 @@ export function InkApp(props: InkAppProps) {
         isActive={!pendingApproval && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen}
         inputRouter={composerInput}
         voiceCancelRef={composerVoiceCancel}
+        voiceEnabled={voiceEnabled}
       />
 
       </Box>
