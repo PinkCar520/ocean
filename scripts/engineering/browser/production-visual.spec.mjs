@@ -186,3 +186,21 @@ test('signed-out production entrypoints',async({page},info)=>{
   await captureLogin(desktop,info,'desktop-login',records);
  }finally{writeFileSync(info.outputPath('evidence.json'),JSON.stringify({records,status:'candidate-not-approved'},null,2));await electron.close();}
 });
+
+test('Gateway unavailable production entrypoint',async({browser},info)=>{
+ const context=await browser.newContext({viewport:{width:1280,height:800},locale:'zh-CN',reducedMotion:'reduce'});
+ const records=[];
+ try{
+  await context.addCookies([{name:'ocean_session',value:'visual-unavailable',url:'http://127.0.0.1:5191',httpOnly:true}]);
+  const page=await context.newPage();
+  await page.goto('http://127.0.0.1:5191/auth');
+  const title=page.getByText(locales.zh.app_status.unavailable,{exact:true});
+  const retry=page.getByRole('button',{name:locales.zh.app_status.retry,exact:true});
+  await expect(title).toHaveCSS('font-weight','500');
+  await expect(retry).toHaveCSS('height','36px');
+  await capture(page,info,'web-gateway-unavailable',title,records);
+ }finally{
+  writeFileSync(info.outputPath('evidence.json'),JSON.stringify({records,status:'candidate-not-approved'},null,2));
+  await context.close();
+ }
+});

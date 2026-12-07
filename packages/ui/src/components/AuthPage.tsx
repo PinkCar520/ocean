@@ -8,6 +8,7 @@ import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { api } from '../lib/api-client';
+import { OceanMark } from './ui/ocean-mark';
 
 interface AuthPageProps {
   onLoginSuccess: (token: string, user: any) => void;
@@ -126,10 +127,7 @@ export function AuthPage({ onLoginSuccess, authenticate }: AuthPageProps) {
 
           <div className="relative z-10 flex h-full flex-col">
             <div className="flex items-center gap-3">
-              <svg className="h-10 w-10 shrink-0" viewBox="0 0 62 33" fill="currentColor" aria-hidden="true" focusable="false">
-                <path d="M0 20C6 7 16 0 27 0C36 0 43 4 48 12H29C22 12 17 15 14 20H0Z" />
-                <path d="M62 13C56 26 46 33 35 33C26 33 19 29 14 21H33C40 21 45 18 48 13H62Z" />
-              </svg>
+              <OceanMark className="h-10 w-10 shrink-0" />
               <span className="text-2xl font-semibold tracking-[-0.05em]">Ocean<span className="text-[#e9561b]">.</span></span>
             </div>
 

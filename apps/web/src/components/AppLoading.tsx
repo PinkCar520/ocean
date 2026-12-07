@@ -1,7 +1,10 @@
+'use client';
+
+import '@ocean/ui/lib/i18n';
+import { AppStatus } from '@ocean/ui/components/ui/app-status';
+import { useTranslation } from 'react-i18next';
+
 export function AppLoading() {
-  return (
-    <main className="flex h-screen w-full items-center justify-center bg-muted" aria-busy="true">
-      <div className="animate-pulse font-bold text-muted-foreground">Loading Ocean…</div>
-    </main>
-  );
+  const { t } = useTranslation();
+  return <AppStatus kind="loading" title={t('app_status.loading')} />;
 }

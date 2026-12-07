@@ -1,4 +1,10 @@
 {
+  "app_status": {
+    "unavailable": "Unable to connect to Ocean",
+    "unavailable_description": "Check the network or Gateway service and try again.",
+    "retry": "Try again",
+    "loading": "Loading Ocean…"
+  },
   "workflows": {
     "loading": "Loading workspace…",
     "load_error": "Could not load the workspace.",
