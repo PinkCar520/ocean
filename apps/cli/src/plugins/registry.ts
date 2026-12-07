@@ -25,7 +25,7 @@ const manifestSchema = z.object({
   skills: z.string().min(1).max(512).optional(),
   commands: z.union([z.string().min(1).max(512),z.array(z.string().min(1).max(512)).max(32)]).optional(),
   agents: z.string().min(1).max(512).optional(),
-  hooks: z.string().min(1).max(512).optional(),
+  hooks: z.union([z.string().min(1).max(512),z.array(z.string().min(1).max(512)).max(32)]).optional(),
   userConfig: z.record(z.string().regex(/^[A-Za-z_]\w*$/),pluginOptionSchema).optional(),
 }).strict();
 const entrySchema = z.object({
@@ -108,7 +108,9 @@ export function pluginContributionEntries(kind: 'skills' | 'commands' | 'agents'
       // configured paths. Other contribution kinds retain Ocean's contract.
       const candidates=kind==='commands'
         ? ['commands',...(Array.isArray(configured)?configured:configured?[configured]:[])]
-        : configured?[configured as string]:[];
+        : kind==='hooks'
+          ? ['hooks/hooks.json',...(Array.isArray(configured)?configured:configured?[configured]:[])]
+          : configured?[configured as string]:[];
       const seen=new Set<string>();
       for(const candidate of candidates){
         try{
@@ -116,12 +118,22 @@ export function pluginContributionEntries(kind: 'skills' | 'commands' | 'agents'
           const lexical=resolve(entry.source,candidate);
           const scope=relative(entry.source,lexical);
           if(scope==='..'||scope.startsWith('..'+sep)||isAbsolute(scope))throw Error('Plugin contribution path is outside the package.');
-          const contribution=realpathSync(lexical);
+          let contribution=realpathSync(lexical);
           if(contribution!==lexical)throw Error('Symlinked plugin contribution path.');
-          if(!lstatSync(contribution).isDirectory())throw Error('Plugin contribution must be a directory.');
+          if(kind==='hooks'){
+            // Conventional hooks/hooks.json and explicit relative JSON files.
+            // Preserve compatibility with a previously declared hooks directory.
+            if(lstatSync(contribution).isDirectory()){
+              const file=join(contribution,'hooks.json');
+              contribution=realpathSync(file);
+              if(contribution!==file)throw Error('Symlinked plugin hooks file.');
+            }
+            const info=lstatSync(contribution);
+            if(!info.isFile()||info.size>128*1024||(info.mode&0o022))throw Error('Unsafe plugin hooks file.');
+          }else if(!lstatSync(contribution).isDirectory())throw Error('Plugin contribution must be a directory.');
           if(!seen.has(contribution)){seen.add(contribution);directories.push({id:entry.id,directory:contribution,root:entry.source});}
         }catch(error){
-          if(kind==='commands'&&candidate==='commands'&&(error as NodeJS.ErrnoException).code==='ENOENT')continue;
+          if(((kind==='commands'&&candidate==='commands')||(kind==='hooks'&&candidate==='hooks/hooks.json'))&&(error as NodeJS.ErrnoException).code==='ENOENT')continue;
           console.warn('[Plugin '+entry.id+'] '+(error as Error).message);
         }
       }
