@@ -31,11 +31,11 @@ export function EmptyState({
   ];
 
   return (
-    <div className="flex flex-col w-full min-w-0 pb-4">
+    <div data-chat-welcome className="flex flex-col w-full min-w-0 gap-6">
       {/* Center Title */}
-      <div className="flex flex-col items-center justify-center mb-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      <div className="flex flex-col items-center justify-center text-center animate-in fade-in slide-in-from-bottom-4 duration-500">
         {spaceTabs && spaceTabs.length > 0 && (
-          <SegmentedControl variant="pill" className="relative -top-4 mb-8" aria-label={t('chat.space_switcher', 'Switch workspace')}
+          <SegmentedControl variant="pill" className="mb-6" aria-label={t('chat.space_switcher', 'Switch workspace')}
             value={activeSpaceId ?? ''}
             options={spaceTabs.map(tab => ({ value: tab.id, label: tab.label }))}
             onValueChange={id => onSpaceTabChange?.(id)} />

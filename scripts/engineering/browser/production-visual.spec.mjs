@@ -70,6 +70,22 @@ async function shell(page,host,lang,theme,info,records){
  const editor=composer.locator('.tiptap[contenteditable="true"]');
  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
  const compactHeight=await composerSurface.evaluate(el=>el.getBoundingClientRect().height);
+ const welcome=page.locator('[data-chat-welcome]');
+ const switcher=page.locator('[data-chat-space-switcher]');
+ const pane=page.locator('[data-chat-pane]');
+ await expect(welcome).toBeVisible();
+ await expect(switcher).toBeVisible();
+ const getSwitcherTop=()=>switcher.evaluate(el=>el.getBoundingClientRect().top);
+ const switcherTop=await getSwitcherTop();
+ const welcomeGap=await page.evaluate(()=>{
+  const welcome=document.querySelector('[data-chat-welcome]').getBoundingClientRect();
+  const composer=document.querySelector('[data-chat-composer]').getBoundingClientRect();
+  return composer.top-welcome.bottom;
+ });
+ expect(welcomeGap).toBeGreaterThanOrEqual(-1);
+ expect(welcomeGap).toBeLessThanOrEqual(2);
+ const headerOffset=await pane.evaluate(el=>document.querySelector('[data-chat-space-switcher]').getBoundingClientRect().top-el.getBoundingClientRect().top);
+ expect(Math.abs(headerOffset)).toBeLessThanOrEqual(1);
  await editor.fill(lang==='zh'?'请继续':'Continue');
  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
  // Long input exceeds the available compact editor width in either language.
@@ -78,10 +94,12 @@ async function shell(page,host,lang,theme,info,records){
  await expect(composerSurface).toHaveAttribute('data-composer-layout','expanded');
  await expect.poll(()=>composerSurface.evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThan(compactHeight);
  await expect(editor).toContainText(longText.trim());
+ await expect.poll(getSwitcherTop).toBe(switcherTop);
  await capture(page,info,prefix+'-composer-expanded',editor,records);
  await editor.fill('');
  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
  await expect(editor).toBeFocused();
+ await expect.poll(getSwitcherTop).toBe(switcherTop);
  // Use a synthetic audio stream only for deterministic UI evidence. The real
  // browser recorder is exercised; the transcription endpoint is intercepted.
  if(host==='web'){
