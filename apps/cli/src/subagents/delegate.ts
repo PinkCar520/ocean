@@ -3,6 +3,7 @@ import { traceSubagentExecution, skillScopesAllowTool, skillRequiresToolApproval
 import type { LoadedSkill } from '../types.js';
 import { normalizeMcpConfig, type McpServerEntry } from '../mcp/client.js';
 import { skillRevision } from '../skills/skill-revision.js';
+import { pluginShellPlan, type ForkShellRequest } from '../skills/pluginPromptShell.js';
 import type { SessionSkillActivation } from '../skills/core-session-skills.js';
 import { pluginContributions } from '../plugins/registry.js';
 import type { SessionStore, StoredSession } from '../utils/session-store.js';
@@ -167,6 +168,8 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
   run: (messages: ModelMessage[], options: Parameters<typeof runChatLoop>[1] & {
     serializeSessionWrite?: <T>(write: () => Promise<T>) => Promise<T>;
     inheritedSkills?: readonly SessionSkillActivation[];
+    forkShell?: ForkShellRequest;
+    forkShellTools?: Record<string, any>;
   }) => Promise<{ text: string }>;
   /** Derived only from the authoritative parent's Core journal. */
   inheritSkills?: () => Promise<readonly SessionSkillActivation[]>;
@@ -184,12 +187,12 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
   return {
     description: `Delegate an independent restricted task. Available agents: ${definitions.map((agent) => `${agent.name}: ${agent.description}`).join('; ')}`,
     inputSchema: z.object({ agent: z.string().min(1), task: z.string().min(1).max(16000) }),
-    async execute(input: { agent: string; task: string }, execution: { toolCallId?: string; abortSignal?: AbortSignal; forkAgent?: SubagentDefinition; forkBinding?: SessionSkillActivation } = {}): Promise<any> {
+    async execute(input: { agent: string; task: string }, execution: { toolCallId?: string; abortSignal?: AbortSignal; forkAgent?: SubagentDefinition; forkBinding?: SessionSkillActivation; forkShell?: ForkShellRequest } = {}): Promise<any> {
       const signal = parent.signal && execution.abortSignal ? AbortSignal.any([parent.signal, execution.abortSignal]) : parent.signal ?? execution.abortSignal;
       signal?.throwIfAborted();
       if (!execution.toolCallId) throw new Error('Delegation requires a stable tool call id');
       const id = execution.toolCallId;
-      const fingerprint = JSON.stringify(execution.forkBinding ? [input, execution.forkAgent, execution.forkBinding] : input);
+      const fingerprint = JSON.stringify(execution.forkBinding ? [input, execution.forkAgent, execution.forkBinding, execution.forkShell ? [execution.forkShell.revision, execution.forkShell.args ?? null, execution.forkShell.sessionId] : null] : input);
       const existing = pending.get(id);
       if (existing) {
         if (existing.fingerprint !== fingerprint) throw new Error('Delegation id reused with different input');
@@ -276,6 +279,20 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
             skillScopesAllowTool(name, scopes) &&
             (definition.tools.includes('*') || definition.tools.includes(name)) &&
             !definition.disallowedTools?.includes('*') && !definition.disallowedTools?.includes(name)));
+          const forkShellTools: Record<string, any> = {};
+          if (execution.forkShell) {
+            const request = execution.forkShell;
+            if (!execution.forkBinding || request.activationId !== id || request.revision !== execution.forkBinding.revision ||
+                skillRevision(request.skill, request.body) !== request.revision || request.skill.content !== request.body)
+              throw new Error('Fork Skill shell binding changed');
+            const plan = pluginShellPlan(request.skill, request.body, request.args, request.sessionId, id, id);
+            for (const call of plan.calls) {
+              if (!parent.tools[call.name] || !skillScopesAllowTool(call.name, scopes) ||
+                  definition.disallowedTools?.includes('*') || definition.disallowedTools?.includes(call.name))
+                throw new Error('Fork Skill shell tool is unavailable or denied: ' + call.name);
+              forkShellTools[call.name] = parent.tools[call.name];
+            }
+          }
           // Opt-in memory follows the discovered definition and the parent's
           // live file-read policy. A child remains read-only; memory never
           // adds a file-write, shell, or nested delegation tool.
@@ -291,6 +308,7 @@ export function createDelegationTool(definitions: SubagentDefinition[], parent: 
           const childSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
           const result = await traceSubagentExecution(childId, childSignal, () => parent.run(childMessages, {
             model: parent.model, tools, inheritedSkills,
+            ...(execution.forkShell && { forkShell: execution.forkShell, forkShellTools }),
             systemPrompt: `${parent.systemPrompt}\nYou are ${servers.length ? 'a restricted subagent; MCP actions require separate authorization' : 'a read-only subagent'}. Complete only the delegated task.\n${definition.prompt}`,
             maxSteps: definition.maxSteps,
             ...(persistence && childId ? { journal: { store: persistence.store, sessionId: childId, workspace: persistence.workspace }, serializeSessionWrite } : {}),

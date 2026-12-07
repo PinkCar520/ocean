@@ -4,6 +4,8 @@ import type { LoadedSkill } from '../types.js';
 import { renderSkillInstructions } from './pluginCommandContent.js';
 
 type Call={id:string;name:'bash'|'powershell';input:{command:string}};
+/** Trusted Host-only metadata, never accepted from a model tool schema. */
+export interface ForkShellRequest { skill: LoadedSkill; body: string; args?: string; revision: string; sessionId: string; activationId: string }
 type Span={start:number;end:number;command:string};
 /** Reference promptShellExecution.ts syntaxes. Parse the template, never
  * rescan invocation arguments or shell output as executable directives. */
@@ -101,5 +103,27 @@ export function projectPluginShellPrompt(messages:readonly ModelMessage[],activa
     })};
   });
   if(found!==1)throw Error('Plugin activation evidence is absent from model context.');
+  return projected;
+}
+
+/** The sidechain retains original task and durable receipts. Its provider sees
+ * only rendered instructions, never the hidden preprocessing tool proposals. */
+export function projectForkShellPrompt(messages: readonly ModelMessage[], original: string, instructions: string, calls: readonly Call[]): readonly ModelMessage[] {
+  const ids = new Set(calls.map(call => call.id));
+  let matched = 0;
+  const projected: ModelMessage[] = [];
+  for (const message of messages) {
+    if (message.role === 'user' && message.content === original) {
+      matched++;
+      projected.push({ ...message, content: instructions });
+    } else if (message.role === 'assistant' && Array.isArray(message.content)) {
+      const content = message.content.filter(part => part.type !== 'tool-call' || !ids.has(part.toolCallId));
+      if (content.length) projected.push({ ...message, content });
+    } else if (message.role === 'tool') {
+      const content = message.content.filter(part => part.type !== 'tool-result' || !ids.has(part.toolCallId));
+      if (content.length) projected.push({ ...message, content });
+    } else projected.push(message);
+  }
+  if (matched !== 1) throw Error('Missing or ambiguous Fork Skill prompt evidence.');
   return projected;
 }

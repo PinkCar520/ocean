@@ -354,7 +354,9 @@
         "apps/gateway/src/run/registry-skill-activation.ts",
         "apps/gateway/src/run/selected-run-skills.ts",
         "apps/gateway/src/worker/tool-executor.ts",
-        "apps/gateway/src/worker/run-runner.ts"
+        "apps/gateway/src/worker/run-runner.ts",
+        "apps/cli/src/types.ts",
+        "apps/cli/src/skills/pluginPromptShell.ts"
       ],
       "contractTests": [
         "apps/cli/src/subagents/delegate.spec.ts",
@@ -373,7 +375,8 @@
         "2026-12-06: CLI fork Skill execution and named MCP child composition bc1ad64 / 1ff31fc passed Quality Gate 47644589865 and CLI Reliability 47644589828 at 63b0b6a; fork compiled CLI integration explicitly passed. Inline lifecycle f68f873 implementation awaits new exact-head CI and complete child transport/approval acceptance. Gateway fork dispatch and fork plugin shell directives remain open.",
         "2026-12-06: Gateway registry model-invoked fork implemented using transactional Core claim and durable child Run; source revision/visibility/policy checked on child dispatch. Exact-head CI and independent acceptance pending. Explicit preselected fork, mixed batches and fork shell/model overrides not delivered; Gateway agent-specific MCP remains open.",
         "2026-12-06: ce4c14f Fork E2E failed because unquoted multiword positional argument yielded only first token and default simulated response echoed guidance; fixture now uses quoted literal and retains leak assertions. Independent SIGKILL test timed out before model step; cause not established, remains open.",
-        "2026-12-06: ce4c14f PostgreSQL failure has a confirmed fixture argument mismatch (named placeholder tokenizes unquoted two files); concurrent 5a31000 quotes argument. Added failed Fork Run cancellation in test teardown, preserving isolation oracle; separate SIGKILL startup failure remains unclassified pending rerun."
+        "2026-12-06: ce4c14f PostgreSQL failure has a confirmed fixture argument mismatch (named placeholder tokenizes unquoted two files); concurrent 5a31000 quotes argument. Added failed Fork Run cancellation in test teardown, preserving isolation oracle; separate SIGKILL startup failure remains unclassified pending rerun.",
+        "2026-12-07: CLI plugin Fork Skill shell directives now run as hidden deterministic Core child preprocessing tools with durable receipts, inherited restrictions, parent live authorization without command grants, and projected child-only instructions. Plain named shell scopes only; qualified command-rule parity and non-plugin skill shell support remain open. CI and compiled runtime acceptance pending."
       ]
     },
     {

@@ -40,7 +40,7 @@ export interface ToolContext {
   /** Host-only invocation channel, never part of a tool input schema. */
   skillInvocation?: 'user';
   /** Host-only child execution channel; never a model input. */
-  skillFork?: (skill: LoadedSkill, instructions: string) => Promise<{ taskId: string; agent: string; result: string }>;
+  skillFork?: (skill: LoadedSkill, instructions: string, args?: string, body?: string) => Promise<{ taskId: string; agent: string; result: string }>;
   signal?: AbortSignal;
 }
 

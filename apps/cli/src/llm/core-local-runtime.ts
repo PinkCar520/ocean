@@ -25,7 +25,7 @@ import { createSessionSkillPort, type SessionSkillActivation } from '../skills/c
 import { buildCatalogXml } from '../skills/loader.js';
 import { conditionalSkillNames } from '../skills/conditionalSkills.js';
 import { manualSkillInput } from '../skills/manualInvocation.js';
-import { pluginShellPlan, settledPluginShellOutputs, projectPluginShellPrompt } from '../skills/pluginPromptShell.js';
+import { pluginShellPlan, settledPluginShellOutputs, projectPluginShellPrompt, projectForkShellPrompt, parsePluginShellSpans, type ForkShellRequest } from '../skills/pluginPromptShell.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import { explicitShellCommand } from '../ui/shellCompletion.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
@@ -243,6 +243,8 @@ async function executeCoreLocal(
   options: Omit<CoreLocalOptions, 'sessionStore'> & {
     sessionStore?: SessionStore; initialMessages?: readonly ModelMessage[];
     inheritedSkills?: readonly SessionSkillActivation[];
+    forkShell?: ForkShellRequest;
+    forkShellTools?: Record<string, any>;
     serializeSessionWrite?: <T>(write: () => Promise<T>) => Promise<T>;
   },
   events: RuntimeEventStore,
@@ -330,6 +332,10 @@ async function executeCoreLocal(
           sessionStore, sessionId, runId: randomUUID(), workspace: options.workspace,
           initialMessages, serializeSessionWrite: child.serializeSessionWrite, inheritedSkills: child.inheritedSkills,
           model: child.model, systemPrompt: child.systemPrompt, tools: child.tools,
+          forkShell: child.forkShell, forkShellTools: child.forkShellTools,
+          ...(child.forkShell && {
+            beforeToolUse: options.beforeToolUse, afterToolUse: options.afterToolUse, onToolFailure: options.onToolFailure,
+          }),
           // A parent's session or command grant must never authorize a new child
           // MCP side effect. Preserve explicit denial and require fresh approval.
           authorization: { ...options.authorization,
@@ -340,9 +346,9 @@ async function executeCoreLocal(
               if (!tool?.permissionServer || await tool.beforeApproval?.(context.input)) return 'deny';
               return 'ask';
             },
-            canReuseCommandGrant: async context => !context.toolName.startsWith('mcp__') &&
+            canReuseCommandGrant: async context => !context.toolName.startsWith('mcp__') && !Object.hasOwn(child.forkShellTools ?? {}, context.toolName) &&
               !!await options.authorization.canReuseCommandGrant?.(context),
-            matchesSkillCommand: async (context, scopes) => !context.toolName.startsWith('mcp__') &&
+            matchesSkillCommand: async (context, scopes) => !context.toolName.startsWith('mcp__') && !Object.hasOwn(child.forkShellTools ?? {}, context.toolName) &&
               !!await options.authorization.matchesSkillCommand?.(context, scopes),
           }, streaming: true,
           maxSteps: child.maxSteps, signal: child.signal,
@@ -358,33 +364,41 @@ async function executeCoreLocal(
   const promptMessage = reserved && saved?.coreTurn?.promptIndex !== undefined
     ? saved.messages[saved.coreTurn.promptIndex]
     : !sessions ? options.initialMessages?.[0] : undefined;
-  const manual = promptMessage?.role === 'user' ? manualSkillInput(promptMessage.content, options.skills ?? []) : undefined;
-  const directShell=promptMessage?.role==='user'?explicitShellCommand(promptMessage.content):undefined;
+  const manual = !options.forkShell && promptMessage?.role === 'user' ? manualSkillInput(promptMessage.content, options.skills ?? []) : undefined;
+  const directShell=!options.forkShell&&promptMessage?.role==='user'?explicitShellCommand(promptMessage.content):undefined;
   const directShellId='manual-shell-'+options.runId;
   const manualId = 'manual-skill-' + options.runId;
   let manualIssued = false;
   let manualDispatched = false;
   let manualSucceeded = false;
-  const { host: rawHost, resolveTool: resolveRawTool } = createCliToolHost(tools, invocation => {
+  const { host: rawHost, resolveTool: resolveRawTool } = createCliToolHost({ ...tools, ...options.forkShellTools }, invocation => {
     if (!manual || !manualIssued || manualDispatched || invocation.id !== manualId ||
         invocation.toolName !== 'activate_skill' || !invocation.input || typeof invocation.input !== 'object' ||
         !('skill_name' in invocation.input) || invocation.input.skill_name !== manual.skill_name ||
         !('args' in invocation.input) || invocation.input.args !== manual.args) return false;
     manualDispatched = true;
     return true;
-  }, async (invocation, skill, instructions) => {
+  }, async (invocation, skill, instructions, args, activatedBody) => {
     if (!delegationTool || !hasForkSkills || !instructions.trim() || instructions.length > 16000)
       throw new Error('Fork Skill child execution is unavailable or exceeds the task budget.');
     const selected = skill.manifest.agent;
     const agent = (selected && definitions.find(definition => definition.name === selected)) ||
       (!selected || selected === 'general-purpose' ? { name: 'general-purpose', description: 'Fork Skill', prompt: '', tools: ['file_read', 'grep', 'glob'], maxSteps: 8 } : undefined);
     if (!agent) throw new Error('Unknown Fork Skill agent: ' + selected);
+    const body = activatedBody ?? skill.content;
+    const revision = skillRevision(skill, body);
+    if (skill.content !== body) throw new Error('Fork Skill changed during activation');
+    const forkShell = skill.pluginCommand && parsePluginShellSpans(body).length ? { skill, body, args, revision,
+      sessionId: options.sessionId, activationId: invocation.id } : undefined;
     return delegationTool.execute({ agent: agent.name, task: instructions }, {
-      toolCallId: invocation.id, abortSignal: options.signal, forkAgent: agent,
-      forkBinding: { id: skill.manifest.name, source: skill.source ?? 'project', revision: skillRevision(skill, skill.content),
+      toolCallId: invocation.id, abortSignal: options.signal, forkAgent: agent, forkShell,
+      forkBinding: { id: skill.manifest.name, source: skill.source ?? 'project', revision,
         allowedTools: skill.manifest['allowed-tools'], requiresApproval: skill.manifest['requires-approval'] },
     });
   }, options.signal);
+  const forkPlan = options.forkShell && pluginShellPlan(options.forkShell.skill, options.forkShell.body,
+    options.forkShell.args, options.forkShell.sessionId, options.runId, options.forkShell.activationId);
+  const forkTask = options.forkShell ? options.initialMessages?.at(-1) : undefined;
   const conditionalSkills = (options.skills ?? []).filter(skill => skill.manifest.paths?.length);
   let conditionalNames = new Set<string>();
   let requestSystemPrompt = systemPrompt;
@@ -473,6 +487,24 @@ async function executeCoreLocal(
         }
         if (manual && !manualSucceeded) throw new Error('User Skill activation failed.');
         let modelMessages=messages;
+        if (options.forkShell && forkPlan) {
+          signal?.throwIfAborted();
+          const request = options.forkShell;
+          if (request.skill.content !== request.body || skillRevision(request.skill, request.body) !== request.revision)
+            throw new Error('Fork Skill changed before shell preprocessing.');
+          const persisted = await transcript.load(options.sessionId);
+          const outputs = settledPluginShellOutputs(persisted, forkPlan.calls);
+          const call = forkPlan.calls[outputs.length];
+          if (call) {
+            if (!Object.hasOwn(options.forkShellTools ?? {}, call.name) || !resolveTool(call.name))
+              throw new Error('Fork Skill shell tool is unavailable: ' + call.name);
+            return { kind: 'tools' as const, calls: [call] };
+          }
+          if (forkTask?.role !== 'user' || typeof forkTask.content !== 'string') throw new Error('Missing Fork Skill task');
+          modelMessages = projectForkShellPrompt(modelMessages, forkTask.content, forkPlan.render(outputs), forkPlan.calls);
+          if (contextTokens([{ role: 'system', content: requestSystemPrompt }, ...modelMessages]) >= contextBudget({}))
+            throw new ContextCompactionError('Fork Skill shell context exceeds the request budget.');
+        }
         // Process only activation calls actually prepared and settled in
         // this Run. Prior sessions, model text and inherited Skill bindings
         // do not constitute fresh permission to execute template commands.
@@ -512,6 +544,8 @@ async function executeCoreLocal(
           ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onText: options.onText, onStreamEvent: options.onStreamEvent })
           : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools });
         const decision=await traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next(modelMessages, signal, policy));
+        if (options.forkShell && decision.kind === 'tools' && decision.calls.some(call => Object.hasOwn(options.forkShellTools ?? {}, call.name)))
+          throw Error('Provider cannot invoke Fork Skill preprocessing tools.');
         if(decision.kind==='tools'&&decision.calls.some(call=>call.id.startsWith('plugin-shell-')||call.id.startsWith('manual-skill-')||call.id.startsWith('manual-shell-')))
           throw Error('Provider tool call uses a reserved host invocation identity.');
         return decision;

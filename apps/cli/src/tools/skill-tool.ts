@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { renderSkillInstructions, ensurePluginDataDirectory } from '../skills/pluginCommandContent.js';
 import type { LoadedSkill, ToolContext } from '../types.js';
-import { parsePluginShellSpans } from '../skills/pluginPromptShell.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import { activateBundledSkill, type BundledSkillSession } from '../skills/bundledSkills.js';
 
@@ -25,8 +24,8 @@ export function createSkillActivationTool(skills: LoadedSkill[], session?: () =>
       const instructions = renderSkillInstructions(skill,body,input.args,identity?.sessionId);
       if (skill.manifest.context === 'fork') {
         if (!context?.skillFork) return { error: 'Fork Skill requires the Core child execution host.' };
-        if (skill.pluginCommand && parsePluginShellSpans(body).length) return { error: 'Fork Skill shell directives are not supported by this host.' };
-        const child = await context.skillFork(skill, instructions);
+        await ensurePluginDataDirectory(skill);
+        const child = await context.skillFork(skill, instructions, input.args, body);
         return { status: 'forked' as const, skill: skill.manifest.name, sourcePath: skill.sourcePath,
           ...(input.args !== undefined && { args: input.args }), ...(manual && { invocation: 'user' as const }),
           skillRevision: skillRevision(skill, body), taskId: child.taskId, agent: child.agent, result: child.result };
