@@ -2,7 +2,7 @@ import { Injectable, Inject, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import type { PrismaClient } from '@prisma/client';
-import type { SkillContext } from '@ocean/core';
+import { validatePersistedEmbedding, type SkillContext } from '@ocean/core';
 
 export interface SkillResolveResult {
   injectedPrompt?: string;
@@ -163,6 +163,7 @@ export class SkillResolver {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: message }),
+          signal: AbortSignal.timeout(10_000),
         },
       );
       if (!res.ok) {
@@ -170,7 +171,7 @@ export class SkillResolver {
         return;
       }
       const data = (await res.json()) as { embedding?: number[] };
-      embedding = Array.isArray(data.embedding) ? data.embedding : null;
+      embedding = validatePersistedEmbedding(data.embedding);
     } catch (err) {
       this.logger.warn(`Embedding Job unreachable: ${err}`);
       return;

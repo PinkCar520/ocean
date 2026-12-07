@@ -848,13 +848,40 @@
         "apps/gateway/src/ai/model.factory.spec.ts",
         "apps/gateway/src/ai/ai-sdk-model-gateway.spec.ts"
       ],
-      "testResult": "2026-12-07 CD01 C01/D01 first slice from merged Phase B main 0aac113. Reference parseUserSpecifiedModel inspected; reuse existing SDK adapters. Gateway previously passed whole comma-separated default as model ID and silently substituted configured default for unknown explicit model. Shared provider-neutral catalog parses list, selects exact ID or first provider default; Gateway permits configured provider aliases only, rejects unconfigured explicit selection and Worker classifies selection error as nonretryable. CLI retains deliberate local custom ID and first configured fallback. Authored host-specific regression cases; no local repository test execution. Source review https://ai-sdk.dev/docs/reference/ai-sdk-core/stream-text; no SDK upgrade or dependency change. Exact f59b217 QG 47747988517 job 146394085271 fails Gateway test TypeScript TS2532 (three latest mock result dereferences); candidate changes to optional access while preserving toHaveBeenCalledWith assertions (missing call still fails). No product code change or gate waiver. Real-model Eval skipped at that head; no real-model evidence. 2026-12-07 exact 9470b04 QG 47748472935: Types/unit/HTTP/recovery job 146395761865 PASS Core32/32 CLI822/822 Gateway488 pass/8 skip (model-router 6/6; model.factory PASS); PG and native pass. Overall gate failed visual job 146395814175 two compact vs expanded layout assertions (13/15); real-model Eval skipped. Candidate C01 actual Gateway stream failure fix: SDK callback failure remains terminal, aborted signals checked before dispatch/during/after stream, no promotion of non-DeepSeek reasoning after stream or delta callback failure, no swallowed tool-call projection failure after text. Four authored regressions; actual existing DeepSeek continuation/usage retained. Read https://ai-sdk.dev/docs/ai-sdk-core/error-handling and https://ai-sdk.dev/docs/reference/ai-sdk-core/stream-text. Exact CI and live Qwen compatibility pending; no visual-gate waiver or module closure.",
+      "testResult": "2026-12-07 CD01 C01/D01 first slice from merged Phase B main 0aac113. Reference parseUserSpecifiedModel inspected; reuse existing SDK adapters. Gateway previously passed whole comma-separated default as model ID and silently substituted configured default for unknown explicit model. Shared provider-neutral catalog parses list, selects exact ID or first provider default; Gateway permits configured provider aliases only, rejects unconfigured explicit selection and Worker classifies selection error as nonretryable. CLI retains deliberate local custom ID and first configured fallback. Authored host-specific regression cases; no local repository test execution. Source review https://ai-sdk.dev/docs/reference/ai-sdk-core/stream-text; no SDK upgrade or dependency change. Exact f59b217 QG 47747988517 job 146394085271 fails Gateway test TypeScript TS2532 (three latest mock result dereferences); candidate changes to optional access while preserving toHaveBeenCalledWith assertions (missing call still fails). No product code change or gate waiver. Real-model Eval skipped at that head; no real-model evidence. 2026-12-07 exact 9470b04 QG 47748472935: Types/unit/HTTP/recovery job 146395761865 PASS Core32/32 CLI822/822 Gateway488 pass/8 skip (model-router 6/6; model.factory PASS); PG and native pass. Overall gate failed visual job 146395814175 two compact vs expanded layout assertions (13/15); real-model Eval skipped. Candidate C01 actual Gateway stream failure fix: SDK callback failure remains terminal, aborted signals checked before dispatch/during/after stream, no promotion of non-DeepSeek reasoning after stream or delta callback failure, no swallowed tool-call projection failure after text. Four authored regressions; actual existing DeepSeek continuation/usage retained. Read https://ai-sdk.dev/docs/ai-sdk-core/error-handling and https://ai-sdk.dev/docs/reference/ai-sdk-core/stream-text. Exact CI and live Qwen compatibility pending; no visual-gate waiver or module closure. Exact 01d235f QG 47757132604 SUCCESS; job 146422947476 Core32/32 CLI822/822 Gateway492 pass/8 skip incl ai-sdk-model-gateway.spec and model.factory.spec PASS; focused129/129; PostgreSQL/native/visual PASS. Real-model Eval skipped, no live claim.",
       "gaps": [
         "Exact candidate CI, actual HTTP/SDK wire routing and unknown model rejection need validation.",
         "Cross-provider response/usage/stream/error/cancellation semantics and replay binding remain to audit; no full provider parity claim.",
         "C02 speech and C03 embedding consumers and D01 minimal actual capability contracts remain open."
       ],
       "notes": "CD01 is a real consumer-driven slice of shared selection metadata, not a universal provider registry or completion of D01. Gateway configuration is server-owned; CLI custom selection remains intentionally local."
+    },
+    {
+      "id": "CAP-EMBEDDING-BOUNDARY",
+      "title": "Persisted embedding validation at real RAG and Skill consumers",
+      "priority": "P1",
+      "status": "partial",
+      "aEvidence": [],
+      "bEvidence": [
+        "packages/shared/core/src/embeddingContract.ts",
+        "apps/gateway/src/rag/rag.service.ts",
+        "apps/gateway/src/runtime/skill.resolver.ts",
+        "services/inference/routers/embedding.py",
+        "services/inference/embedding.py",
+        "apps/gateway/prisma/schema.prisma"
+      ],
+      "contractTests": [
+        "apps/gateway/src/runtime/skill.resolver.spec.ts",
+        "services/inference/tests/test_inference_contract.py",
+        "apps/gateway/src/rag/rag.service.spec.ts"
+      ],
+      "testResult": "2026-12-07 C03/D01: actual Skills HTTP inference consumer and RAG SDK consumer both target pgvector(1536). Shared persisted vector validation checks dimension, numeric finite and float32 representability, batch cardinality before any chunk insertion. Skills fallback retains explicit/keyword results and bounds inference request by 10s. Python endpoint validates response, rejects invalid output and hides upstream details. Host-specific credential/model selection and vector spaces retained; no provider interchangeability claim. Authored actual consumer regression tests and Python endpoint cases; not executed locally.",
+      "gaps": [
+        "Exact candidate CI, actual provider vector request and pgvector end-to-end acceptance remain unverified.",
+        "RAG dimensions request/model configuration and model-version/index compatibility require review; equal vector dimensions do not prove semantic compatibility.",
+        "Speech and broader D01 capability assembly remain open."
+      ],
+      "notes": "No new embedding service, index migration, or RAG permission changes. Fixed persisted dimension follows existing schema."
     }
   ]
 }

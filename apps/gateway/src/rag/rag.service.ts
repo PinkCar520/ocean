@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { embed, embedMany, generateText } from 'ai';
 import { createOpenAI } from '@ai-sdk/openai';
 import { PIIService } from './pii.service';
+import { validatePersistedEmbedding, validatePersistedEmbeddingBatch } from '@ocean/core';
 import * as fs from 'fs';
 import { randomUUID } from 'crypto';
 
@@ -139,14 +140,14 @@ export class RAGService {
     }
 
     const embeddingBatchSize = 10;
-    const allEmbeddings: any[] = [];
+    const allEmbeddings: number[][] = [];
     for (let i = 0; i < contextualChunks.length; i += embeddingBatchSize) {
       const batch = contextualChunks.slice(i, i + embeddingBatchSize);
       const { embeddings } = await embedMany({
         model: this.getEmbeddingModel(),
         values: batch,
       });
-      allEmbeddings.push(...embeddings);
+      allEmbeddings.push(...validatePersistedEmbeddingBatch(embeddings, batch.length));
     }
 
     // Because 'embedding' is Unsupported("vector(1536)") in Prisma, it cannot be written using createMany.
@@ -190,7 +191,7 @@ export class RAGService {
       model: this.getEmbeddingModel(),
       value: query,
     });
-    const vectorStr = `[${embedding.join(',')}]`;
+    const vectorStr = `[${validatePersistedEmbedding(embedding).join(',')}]`;
 
     const results: any[] = await this.prisma.$queryRawUnsafe(
       `

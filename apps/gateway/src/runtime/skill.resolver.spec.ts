@@ -91,7 +91,7 @@ describe('SkillResolver (第 4 条本地化)', () => {
   it('embedding 兜底：调用 Python Job + pgvector 匹配（score > 0.4 命中）', async () => {
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ embedding: [0.1, 0.2, 0.3] }),
+      json: async () => ({ embedding: Array(1536).fill(0.1) }),
     });
     const queryRaw = jest.fn().mockResolvedValue([
       { id: 'emb-1', name: '法务', content: '你是法务专家', score: 0.81 },
@@ -111,6 +111,7 @@ describe('SkillResolver (第 4 条本地化)', () => {
     // embedding 请求体正确
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(body).toEqual({ text: '合同合规审查' });
+    expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
     // pgvector 查询骨架正确（参数插值由 Prisma 引擎负责，真实冒烟覆盖）
     const sql = queryRaw.mock.calls[0][0].join('');
     expect(sql).toContain('SELECT id, name, content');
@@ -128,6 +129,20 @@ describe('SkillResolver (第 4 条本地化)', () => {
       userMessage: '合同合规审查',
     });
     expect(result.matchedSkills).toEqual([]);
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [Array(1024).fill(0.1)],
+    [Array(1536).fill('0.1')],
+    [Array(1536).fill(NaN)],
+    [Array(1536).fill(1e100)],
+  ])('rejects invalid embedding while retaining keyword matches (%#)', async (embedding) => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ embedding }) });
+    const queryRaw = jest.fn();
+    const resolver = create({ fetchMock, queryRaw });
+    const result = await resolver.resolve({ userId: 'u1', source: 'web', userMessage: '对公转账' });
+    expect(result.matchedSkills).toEqual([{ id: 'kw-1', name: '银行业务', match_type: 'keyword' }]);
     expect(queryRaw).not.toHaveBeenCalled();
   });
 
