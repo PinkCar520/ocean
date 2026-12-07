@@ -111,7 +111,11 @@ async function shell(page,host,lang,theme,info,records){
  await expect(editor).toContainText(longText.trim());
  await expect.poll(getSwitcherTop).toBe(switcherTop);
  await capture(page,info,prefix+'-composer-expanded',editor,records);
- await editor.fill('');
+ // Exercise real editor selection/deletion and verify the draft is actually empty.
+ // Trace 47795086955 showed fill('') returned while the old draft remained.
+ await editor.press('ControlOrMeta+a');
+ await editor.press('Backspace');
+ await expect(editor).toHaveText('');
  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
  await expect(editor).toBeFocused();
  await expect.poll(getSwitcherTop).toBe(switcherTop);
@@ -156,7 +160,9 @@ async function shell(page,host,lang,theme,info,records){
   await composer.getByRole('button',{name:tr.chat.voice_finish,exact:true}).click();
   await expect(composerSurface).toHaveAttribute('data-composer-voice','idle');
   await expect(editor).toHaveText(draft+' '+transcript);
-  await editor.fill('');
+  await editor.press('ControlOrMeta+a');
+  await editor.press('Backspace');
+  await expect(editor).toHaveText('');
   await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
   await page.unroute('**/api/chat/audio/transcribe');
   await page.unroute('**/api/chat/audio/realtime-session');
