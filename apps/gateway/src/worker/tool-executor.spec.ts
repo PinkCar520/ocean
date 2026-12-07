@@ -203,7 +203,8 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     });
 
     await expect(executor.execute(toolJob({ name: 'approval.tool' }))).resolves.toMatchObject({ status: 'succeeded' });
-    expect(runs.cancelInTransaction).toHaveBeenCalledWith(tx, 'run_1', 'user_1');
+    expect(runs.cancelInTransaction).toHaveBeenCalledTimes(1);
+    expect(runs.cancelInTransaction).toHaveBeenCalledWith(tx, 'run_1', 'user_1', []);
     expect(toolExecute).not.toHaveBeenCalled();
     expect(tx.runApproval.create).not.toHaveBeenCalled();
   });
