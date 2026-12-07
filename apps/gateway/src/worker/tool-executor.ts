@@ -111,7 +111,7 @@ export class ToolExecutor {
     }
     return this.ownership.run({ job, token, leaseMs }, async () => {
       try {
-        return await traceWorkerDelivery('tool', { runId: job.payload.runId, jobId: job.id }, () => this.executeOwned(job));
+        return await traceWorkerDelivery('tool', { runId: job.payload.runId, jobId: job.id }, () => this.executeOwned(job), job.traceparent);
       } finally {
         await this.prisma.$executeRaw(Prisma.sql`UPDATE agent_runs SET "executionToken" = NULL, "executionJobId" = NULL WHERE id = ${job.payload.runId} AND "executionToken" = ${token}`).catch(() => undefined);
       }

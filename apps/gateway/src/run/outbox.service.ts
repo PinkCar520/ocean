@@ -9,12 +9,28 @@ import {
   type ToolRequestedMessage,
 } from '@ocean/contracts';
 
+import { trace, isSpanContextValid } from '@opentelemetry/api';
+
 type TransactionClient = Prisma.TransactionClient;
+
+// Persist only the fixed W3C v00 header, never baggage or tracestate.
+function currentTraceparent(): string | undefined {
+  try {
+    const span = trace.getActiveSpan()?.spanContext();
+    if (!span || !isSpanContextValid(span)) return undefined;
+    return `00-${span.traceId}-${span.spanId}-${(span.traceFlags & 1).toString(16).padStart(2, '0')}`;
+  } catch { return undefined; }
+}
+
+function validTraceparent(value: unknown): value is string {
+  return typeof value === 'string' && /^00-(?!0{32}-)[a-f0-9]{32}-(?!0{16}-)[a-f0-9]{16}-0[01]$/.test(value);
+}
 
 interface ClaimedOutboxRow {
   id: string;
   topic: string;
   payload: Prisma.JsonValue;
+  traceparent?: string | null;
   attempts: number;
   lockedAt: Date;
   priorityRank: number;
@@ -37,6 +53,7 @@ export class OutboxService {
         aggregateType: 'AgentRun',
         aggregateId: payload.runId,
         payload,
+        traceparent: currentTraceparent(),
         priorityRank,
       },
     });
@@ -54,6 +71,7 @@ export class OutboxService {
         aggregateType: 'AgentRun',
         aggregateId: payload.runId,
         payload: payload as Prisma.InputJsonValue,
+        traceparent: currentTraceparent(),
         priorityRank,
       },
     });
@@ -91,7 +109,7 @@ export class OutboxService {
         SET "lockedAt" = NOW(), "lockedBy" = ${workerId}, "attempts" = "attempts" + 1
         FROM candidates
         WHERE event."id" = candidates."id"
-        RETURNING event."id", event."topic", event."payload", event."attempts", event."lockedAt", event."priorityRank", event."createdAt"
+        RETURNING event."id", event."topic", event."payload", event."traceparent", event."attempts", event."lockedAt", event."priorityRank", event."createdAt"
       )
       SELECT * FROM claimed
       ORDER BY "priorityRank", "createdAt"
@@ -102,6 +120,7 @@ export class OutboxService {
         id: row.id,
         topic: row.topic,
         payload: row.payload,
+        ...(validTraceparent(row.traceparent) ? { traceparent: row.traceparent } : {}),
         attempts: row.attempts,
         lockedAt: row.lockedAt.toISOString(),
       }),

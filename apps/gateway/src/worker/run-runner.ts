@@ -129,7 +129,7 @@ export class RunRunner {
     if (disposition === 'obsolete') return { jobId: job.id, runId: job.payload.runId, status: 'succeeded' };
     if (disposition === 'unavailable') return { jobId: job.id, runId: job.payload.runId, status: 'failed', retryable: true, error: 'Run ownership unavailable' };
     return this.ownership.run({ job, token, leaseMs }, async () => {
-      try { return await traceWorkerDelivery('model', { runId: job.payload.runId, jobId: job.id }, () => this.executeOwned(job)); }
+      try { return await traceWorkerDelivery('model', { runId: job.payload.runId, jobId: job.id }, () => this.executeOwned(job), job.traceparent); }
       finally {
         await this.prisma.$executeRaw(Prisma.sql`UPDATE agent_runs SET "executionToken" = NULL, "executionJobId" = NULL WHERE id = ${job.payload.runId} AND "executionToken" = ${token}`);
       }

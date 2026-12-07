@@ -7,7 +7,7 @@ import { traceCliRun, recordSkillActivation, traceMcpOperation, traceSubagentExe
 describe('content-free Worker OpenTelemetry', () => {
   const runId = '11111111-1111-4111-8111-111111111111';
   const stepId = '22222222-2222-4222-8222-222222222222';
-  const spans: Array<{ name: string; traceId: string; spanId: string; parentId?: string; attrs: Record<string, unknown>; status: number; events: Array<{ name: string; attributes?: Record<string, unknown> }> }> = [];
+  const spans: Array<{ name: string; traceId: string; spanId: string; parentId?: string; links: Array<{ traceId: string; spanId: string }>; attrs: Record<string, unknown>; status: number; events: Array<{ name: string; attributes?: Record<string, unknown> }> }> = [];
   let sdk: NodeSDK;
 
   beforeAll(() => {
@@ -18,7 +18,7 @@ describe('content-free Worker OpenTelemetry', () => {
         export(batch, callback) {
           for (const s of batch) spans.push({
             name: s.name, traceId: s.spanContext().traceId, spanId: s.spanContext().spanId,
-            parentId: s.parentSpanContext?.spanId, attrs: { ...s.attributes }, status: s.status.code, events: s.events.map(e => ({ name: e.name, attributes: e.attributes })),
+            parentId: s.parentSpanContext?.spanId, links: s.links.map(link => ({ traceId: link.context.traceId, spanId: link.context.spanId })), attrs: { ...s.attributes }, status: s.status.code, events: s.events.map(e => ({ name: e.name, attributes: e.attributes })),
           });
           callback({ code: 0 });
         },
@@ -105,7 +105,14 @@ describe('content-free Worker OpenTelemetry', () => {
     await traceCliRun({ runId, sessionId: delegatedId }, undefined, async () => ({}));
     await traceSubagentExecution('private arbitrary session', undefined, async () => ({}));
     await traceCliRun({ runId, sessionId: 'private arbitrary session' }, undefined, async () => ({}), true);
+    const producer = '00-11111111111111111111111111111111-2222222222222222-01';
+    await traceWorkerDelivery('model', { runId, jobId: stepId }, async () => ({ status: 'succeeded' as const }), producer);
+    await traceWorkerDelivery('tool', { runId, jobId: stepId }, async () => ({ status: 'succeeded' as const }), 'private invalid traceparent');
     await sdk.shutdown();
+    const linked = spans.find(s => s.name === 'ocean.worker.model_delivery' && s.attrs['ocean.job.id'] === stepId)!;
+    expect(linked.links).toEqual([{ traceId: '11111111111111111111111111111111', spanId: '2222222222222222' }]);
+    expect(linked.traceId).not.toBe(linked.links[0].traceId);
+    expect(spans.find(s => s.name === 'ocean.worker.tool_delivery' && s.attrs['ocean.job.id'] === stepId)?.links).toEqual([]);
     const delegated = spans.find(s => s.name === 'ocean.subagent.execute' && s.attrs['ocean.child.session.id'] === delegatedId)!;
     expect(delegated).toBeDefined();
     const delegatedRun = spans.find(s => s.name === 'ocean.agent.run' && s.parentId === delegated.spanId)!;

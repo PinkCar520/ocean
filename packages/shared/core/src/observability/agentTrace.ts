@@ -1,4 +1,4 @@
-import { context, trace, SpanStatusCode, type Span, type Attributes } from '@opentelemetry/api';
+import { context, trace, SpanStatusCode, type Span, type Attributes, type Link } from '@opentelemetry/api';
 
 // Ocean's explicitly selected, content-free GenAI attribute subset. Do not
 // treat a Worker delivery as the whole Agent run or a port call as a provider
@@ -37,11 +37,11 @@ function outcome(span: Span, value: 'succeeded' | 'failed' | 'cancelled'): void 
 
 async function withSpan<T>(
   name: string, attributes: Attributes, work: (span?: Span) => Promise<T>,
-  completed: (span: Span, value: T) => void, signal?: AbortSignal,
+  completed: (span: Span, value: T) => void, signal?: AbortSignal, links?: Link[],
 ): Promise<T> {
   let span: Span;
   try {
-    span = trace.getTracer(scope, version).startSpan(name, { attributes });
+    span = trace.getTracer(scope, version).startSpan(name, { attributes, ...(links?.length ? { links } : {}) });
   } catch {
     return work();
   }
@@ -66,10 +66,14 @@ async function withSpan<T>(
 }
 
 export function traceWorkerDelivery<T extends { status: 'succeeded' | 'failed' }>(
-  kind: 'model' | 'tool', ids: Identity, work: () => Promise<T>,
+  kind: 'model' | 'tool', ids: Identity, work: () => Promise<T>, traceparent?: string,
 ): Promise<T> {
+  // A queued delivery is an independent execution, linked to its producer.
+  // Never restore baggage, sampling authority or an ended producer span.
+  const match = typeof traceparent === 'string' && /^00-(?!0{32}-)([a-f0-9]{32})-(?!0{16}-)([a-f0-9]{16})-(0[01])$/.exec(traceparent);
+  const links: Link[] = match ? [{ context: { traceId: match[1], spanId: match[2], traceFlags: Number(match[3]), isRemote: true } }] : [];
   return withSpan('ocean.worker.' + kind + '_delivery', { ...identityAttrs(ids), 'ocean.host': 'worker' }, work,
-    (span, value) => outcome(span, value.status));
+    (span, value) => outcome(span, value.status), undefined, links);
 }
 
 export function traceWorkerModel<T extends { usage?: Usage }>(

@@ -306,6 +306,7 @@ model OutboxEvent {
   aggregateType String
   aggregateId   String
   payload       Json
+  traceparent   String?   @db.VarChar(55)
   status        String    @default("pending")
   priorityRank  Int       @default(1) // 0=critical, 1=interactive, 2=background（Phase 4 第 6 项）
   availableAt   DateTime  @default(now())

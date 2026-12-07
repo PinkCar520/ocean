@@ -200,6 +200,7 @@ export const leasedRunJobSchema = z.discriminatedUnion('topic', [
       id: z.string().min(1),
       topic: z.literal('run.requested'),
       payload: runRequestedMessageSchema,
+      traceparent: z.string().regex(/^00-(?!0{32}-)[a-f0-9]{32}-(?!0{16}-)[a-f0-9]{16}-0[01]$/).optional(),
       attempts: z.number().int().positive(),
       lockedAt: z.string().datetime({ offset: true }),
     })
@@ -209,6 +210,7 @@ export const leasedRunJobSchema = z.discriminatedUnion('topic', [
       id: z.string().min(1),
       topic: z.literal('tool.requested'),
       payload: toolRequestedMessageSchema,
+      traceparent: z.string().regex(/^00-(?!0{32}-)[a-f0-9]{32}-(?!0{16}-)[a-f0-9]{16}-0[01]$/).optional(),
       attempts: z.number().int().positive(),
       lockedAt: z.string().datetime({ offset: true }),
     })
