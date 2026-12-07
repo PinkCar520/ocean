@@ -3,7 +3,7 @@ import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalP
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, findRegistrySkill, registrySkillInput, validateRegistryActivation, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
 import { runUntilCancellation } from './run-cancellation';
 import { bindInlineMcpOwner, renewInlineMcpOwner } from './inline-mcp-owner';
-import { RunService } from '../run/run.service';
+import { RunService, type CancelledSubagentEvidence } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
 import { SubagentRunsService, type SubagentCreationEvidence } from '../run/subagent-runs.service';
 import { DELEGATE_TASK_TOOL, delegateTaskSchema, policyForRun, permitsSubagentTool, permitsSubagentMcpServer, resolveInlineMcp } from '../run/subagent-policy';
@@ -339,7 +339,9 @@ export class ToolExecutor {
           if (verdict.interrupt) {
             const runs = this.runs;
             if (!runs) throw new TerminalToolError(verdict.reason);
-            const cancelledCount = await this.fencedTransaction(tx => runs.cancelInTransaction(tx, runId, userId));
+            const childEvidence: CancelledSubagentEvidence[] = [];
+            const cancelledCount = await this.fencedTransaction(tx => runs.cancelInTransaction(tx, runId, userId, childEvidence));
+            for (const item of childEvidence) recordSubagentLifecycle('worker', item.parentRunId, item.childRunId, item.stepId, 'cancelled');
             recordApprovalCancellation('worker', { runId, jobId: job.id }, cancelledCount);
             return { jobId: job.id, runId, status: 'succeeded' };
           }

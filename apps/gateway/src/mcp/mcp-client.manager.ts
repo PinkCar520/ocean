@@ -410,13 +410,13 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
   async listServerPrompts(serverId: string, cursor?: string) {
     const client = this.clients.get(serverId)?.client;
     if (!client?.getServerCapabilities()?.prompts) throw new Error('MCP server does not expose prompts.');
-    return client.listPrompts(cursor === undefined ? {} : { cursor }, { timeout: 10_000 });
+    return traceMcpOperation('gateway', 'list_prompts', () => client.listPrompts(cursor === undefined ? {} : { cursor }, { timeout: 10_000 }));
   }
 
   async getServerPrompt(serverId: string, name: string, args: Record<string, string>) {
     const client = this.clients.get(serverId)?.client;
     if (!client?.getServerCapabilities()?.prompts) throw new Error('MCP server does not expose prompts.');
-    return client.getPrompt({ name, arguments: args }, { timeout: 10_000 });
+    return traceMcpOperation('gateway', 'get_prompt', () => client.getPrompt({ name, arguments: args }, { timeout: 10_000 }));
   }
 
   async listServerResources(serverId: string, cursor?: string) {
@@ -615,7 +615,7 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
         if (this.clients.get(resolvedConfig.id)?.client === client) this.invalidateToolCatalog();
       });
       const connectingClient = client;
-      await traceMcpOperation('gateway', 'connect', () => connectingClient.connect(connectingTransport, { timeout: 10_000, signal }));
+      await traceMcpOperation('gateway', 'connect', () => connectingClient.connect(connectingTransport, { timeout: 10_000, signal }), signal);
       signal?.throwIfAborted();
       this.clients.set(resolvedConfig.id, {
         client,
@@ -627,7 +627,7 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
       });
 
       this.invalidateToolCatalog();
-      const tools = connectingClient.getServerCapabilities()?.tools ? (await traceMcpOperation('gateway', 'list_tools', () => connectingClient.listTools({}, { timeout: 10_000, signal }))).tools : [];
+      const tools = connectingClient.getServerCapabilities()?.tools ? (await traceMcpOperation('gateway', 'list_tools', () => connectingClient.listTools({}, { timeout: 10_000, signal }), signal)).tools : [];
       signal?.throwIfAborted();
       this.logger.log(
         `[${resolvedConfig.id}] Connected via ${transportType}. Tools: [${tools.map((t) => t.name).join(', ')}]`,

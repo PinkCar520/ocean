@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
-import { recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
+import { recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import {
   agentRunSchema,
@@ -449,15 +449,15 @@ export class RunService {
     return record;
   }
 
-  private async cancelDescendants(tx: Prisma.TransactionClient, rootId: string, userId: string): Promise<number> {
-    const rows = await tx.$queryRaw<Array<{ id: string; status: string; metadata: Prisma.JsonValue }>>(Prisma.sql`
+  private async cancelDescendants(tx: Prisma.TransactionClient, rootId: string, userId: string, childEvidence?: CancelledSubagentEvidence[]): Promise<number> {
+    const rows = await tx.$queryRaw<Array<{ id: string; status: string; metadata: Prisma.JsonValue; parentRunId: string | null }>>(Prisma.sql`
       WITH RECURSIVE tree AS (
         SELECT id FROM agent_runs WHERE id = ${rootId} AND "userId" = ${userId}
         UNION ALL
         SELECT child.id FROM agent_runs child JOIN tree ON child."parentRunId" = tree.id
           WHERE child."userId" = ${userId}
       )
-      SELECT run.id, run.status, run.metadata FROM agent_runs run JOIN tree ON run.id = tree.id
+      SELECT run.id, run.status, run.metadata, run."parentRunId" FROM agent_runs run JOIN tree ON run.id = tree.id
       ORDER BY run.id FOR UPDATE OF run
     `);
     const affected = rows.filter(row => row.id === rootId || !['succeeded', 'failed', 'cancelled'].includes(row.status));
@@ -479,6 +479,11 @@ export class RunService {
       const completed = await tx.runStep.update({ where: { id: step.id }, data: {
         status, completedAt: new Date(), error: status === 'unknown' ? 'Run cancelled; external outcome requires reconciliation' : 'Run cancelled',
       } });
+      if (step.kind === 'subagent') {
+        const checkpoint = step.checkpoint as Prisma.JsonObject | null;
+        const child = affected.find(row => row.id === checkpoint?.childRunId && row.parentRunId === step.runId);
+        if (child) childEvidence?.push({ parentRunId: step.runId, childRunId: child.id, stepId: step.id });
+      }
       if (status === 'unknown' && step.kind === 'tool_call') {
         // RunStep includes execution-only fields beyond the wire ToolCall.
         const input = step.input as { id?: unknown } | null;
@@ -533,18 +538,20 @@ export class RunService {
     const snapshot = await this.get(id, userId);
     if (!CANCELLABLE_STATUSES.has(snapshot.run.status)) return snapshot;
 
-    const count = await this.prisma.$transaction(transaction => this.cancelInTransaction(transaction, id, userId));
+    const childEvidence: CancelledSubagentEvidence[] = [];
+    const count = await this.prisma.$transaction(transaction => this.cancelInTransaction(transaction, id, userId, childEvidence));
+    for (const item of childEvidence) recordSubagentLifecycle('gateway', item.parentRunId, item.childRunId, item.stepId, 'cancelled');
     recordApprovalCancellation('gateway', { runId: id }, count);
     return this.get(id, userId);
   }
 
-  async cancelInTransaction(transaction: Prisma.TransactionClient, id: string, userId: string): Promise<number> {
+  async cancelInTransaction(transaction: Prisma.TransactionClient, id: string, userId: string, childEvidence?: CancelledSubagentEvidence[]): Promise<number> {
     const updated = await transaction.agentRun.updateMany({
       where: { id, userId, status: { in: [...CANCELLABLE_STATUSES] } },
       data: { status: 'cancelled' },
     });
     if (!updated.count) return 0;
-    const descendants = await this.cancelDescendants(transaction, id, userId);
+    const descendants = await this.cancelDescendants(transaction, id, userId, childEvidence);
     const rootApprovals = await transaction.runApproval.updateMany({
       where: { runId: id, userId, status: 'pending' },
       data: { status: 'rejected', decidedBy: userId, decidedAt: new Date() },
@@ -783,6 +790,7 @@ export class RunService {
     if (expired) {
       recordApprovalLifecycle('gateway', { runId }, 'expired', approvalId, expired.startedAt, expired.decidedAt);
       recordApprovalCancellation('gateway', { runId }, expired.cancelledCount);
+      for (const item of expired.childEvidence) recordSubagentLifecycle('gateway', item.parentRunId, item.childRunId, item.stepId, 'cancelled');
     }
     return !!expired;
   }
@@ -799,7 +807,7 @@ export class RunService {
 
   private async expireLockedRunApproval(
     tx: Prisma.TransactionClient, runId: string, approvalId: string, userId: string, now: Date,
-  ): Promise<false | { startedAt?: Date; decidedAt: Date; cancelledCount: number }> {
+  ): Promise<false | { startedAt?: Date; decidedAt: Date; cancelledCount: number; childEvidence: CancelledSubagentEvidence[] }> {
     const expiry = await tx.runApproval.updateMany({
       where: { id: approvalId, runId, userId, source: 'run', status: 'pending', expiresAt: { lte: now } },
       data: { status: 'expired', decidedAt: now },
@@ -830,8 +838,9 @@ export class RunService {
         ]);
       }
     }
-    const cancelledCount = await this.cancelInTransaction(tx, runId, userId);
-    return { cancelledCount, startedAt: step?.runId === runId && step.kind === 'approval' ? step.startedAt : undefined, decidedAt: now };
+    const childEvidence: CancelledSubagentEvidence[] = [];
+    const cancelledCount = await this.cancelInTransaction(tx, runId, userId, childEvidence);
+    return { cancelledCount, childEvidence, startedAt: step?.runId === runId && step.kind === 'approval' ? step.startedAt : undefined, decidedAt: now };
   }
 
   /**
@@ -890,7 +899,7 @@ export class RunService {
     }
     if (run.status !== 'waiting_for_approval') return this.get(runId, userId);
     const resumeTool = decision === 'approved' || continueOnDeny;
-    let committed: { state: 'approved' | 'rejected' | 'expired'; start: Date; end: Date; cancelledCount?: number } | undefined;
+    let committed: { state: 'approved' | 'rejected' | 'expired'; start: Date; end: Date; cancelledCount?: number; childEvidence?: CancelledSubagentEvidence[] } | undefined;
     await this.prisma.$transaction(async (transaction) => {
       if (!await this.lockWaitingApprovalRun(transaction, runId, userId)) return;
       const current = await transaction.runApproval.findUnique({ where: { id: approvalId } });
@@ -898,7 +907,7 @@ export class RunService {
       const now = new Date();
       if (current.expiresAt && current.expiresAt <= now) {
         const expired = await this.expireLockedRunApproval(transaction, runId, approvalId, userId, now);
-        if (expired) committed = { state: 'expired', start: current.createdAt, end: now, cancelledCount: expired.cancelledCount };
+        if (expired) committed = { state: 'expired', start: current.createdAt, end: now, cancelledCount: expired.cancelledCount, childEvidence: expired.childEvidence };
         return;
       }
       if (activation) {
@@ -976,6 +985,7 @@ export class RunService {
     if (committed) {
       recordApprovalLifecycle('gateway', { runId }, committed.state, approvalId, committed.start, committed.end);
       recordApprovalCancellation('gateway', { runId }, committed.cancelledCount ?? 0);
+      for (const item of committed.childEvidence ?? []) recordSubagentLifecycle('gateway', item.parentRunId, item.childRunId, item.stepId, 'cancelled');
     }
 
     return this.get(runId, userId);
@@ -1145,3 +1155,5 @@ function priorityRankOf(priority: string): number {
   if (priority === 'background') return 2;
   return 1;
 }
+
+export type CancelledSubagentEvidence = { parentRunId: string; childRunId: string; stepId: string };
