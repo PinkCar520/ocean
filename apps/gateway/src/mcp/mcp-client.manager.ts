@@ -600,7 +600,8 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
     let transport: Transport | undefined;
     let client: Client | undefined;
     try {
-      transport = await createTransport(resolvedConfig);
+      const connectingTransport: Transport = await createTransport(resolvedConfig);
+      transport = connectingTransport;
       signal?.throwIfAborted();
 
       client = new Client(
@@ -614,12 +615,11 @@ export class MCPClientManager implements OnModuleInit, OnModuleDestroy {
         if (this.clients.get(resolvedConfig.id)?.client === client) this.invalidateToolCatalog();
       });
       const connectingClient = client;
-      const connectingTransport = transport;
       await traceMcpOperation('gateway', 'connect', () => connectingClient.connect(connectingTransport, { timeout: 10_000, signal }));
       signal?.throwIfAborted();
       this.clients.set(resolvedConfig.id, {
         client,
-        transport,
+        transport: connectingTransport,
         config: resolvedConfig,
         transportType,
         resourceCache: new Map(),

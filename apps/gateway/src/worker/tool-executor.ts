@@ -210,7 +210,14 @@ export class ToolExecutor {
       if (!permitsSubagentMcpServer(childMcpPolicy, toolCall.name, server))
         throw new TerminalToolError('Subagent MCP server scope denied the requested server.');
       const childMcpCall = !!childMcpPolicy && server !== undefined && toolCall.name.startsWith('mcp_');
-      const inlineMcpServer = childMcpCall ? resolveInlineMcp(childMcpPolicy, server) : undefined;
+      // A revoked or changed operator binding is a terminal policy failure,
+      // not a transient connection error. Reject before approval or dispatch.
+      let inlineMcpServer: ReturnType<typeof resolveInlineMcp>;
+      try {
+        inlineMcpServer = childMcpCall ? resolveInlineMcp(childMcpPolicy, server) : undefined;
+      } catch (error) {
+        throw new TerminalToolError(error instanceof Error ? error.message : 'Invalid inline MCP binding');
+      }
       if (!permitsSubagentTool(childMcpPolicy, permissionName)) {
         throw new TerminalToolError('Subagent permission scope denied the requested tool.');
       }
