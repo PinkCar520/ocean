@@ -60,3 +60,67 @@ class InferenceContract(unittest.TestCase):
         response = http.post("/api/internal/audio/transcriptions/chunk", files=files)
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response.json(), {"detail": "Speech provider failed"})
+
+class EmbeddingAdapterContract(unittest.TestCase):
+    def setUp(self):
+        from embedding import EmbeddingService
+        self.service = EmbeddingService
+        self.previous = EmbeddingService._instance
+        EmbeddingService._instance = None
+        self.addCleanup(setattr, EmbeddingService, "_instance", self.previous)
+
+    @patch("embedding.OpenAI")
+    def test_does_not_mix_chat_provider_endpoint_and_other_credentials(self, client):
+        with patch.dict(os.environ, {
+            "DEFAULT_AI_PROVIDER": "deepseek",
+            "DEEPSEEK_BASE_URL": "https://chat.invalid/v1",
+            "OPENAI_API_KEY": "unrelated",
+            "EMBEDDING_MODEL_NAME": "text-embedding-3-small",
+        }, clear=True):
+            response = TestClient(app).post("/api/internal/embedding", json={"text": "test"})
+            self.assertEqual(response.status_code, 502)
+            client.assert_not_called()
+            self.assertIsNone(self.service._instance)
+
+    @patch("embedding.OpenAI")
+    def test_rejects_incomplete_pair_then_recovers_without_poisoned_singleton(self, client):
+        with patch.dict(os.environ, {
+            "EMBEDDING_MODEL_NAME": "text-embedding-3-small",
+            "EMBEDDING_BASE_URL": "https://embedding.invalid/v1",
+            "OPENAI_API_KEY": "unrelated",
+        }, clear=True):
+            with self.assertRaises(RuntimeError):
+                self.service.get_instance()
+            client.assert_not_called()
+            self.assertIsNone(self.service._instance)
+            os.environ["EMBEDDING_API_KEY"] = "dedicated"
+            instance = self.service.get_instance()
+            self.assertIs(instance, self.service.get_instance())
+            client.assert_called_once_with(api_key="dedicated",
+                base_url="https://embedding.invalid/v1", timeout=8.0, max_retries=0)
+
+    def test_actual_openai_sdk_wire_and_response_cardinality(self):
+        import json
+        import httpx
+        from openai import OpenAI
+        from embedding import EmbeddingService
+        requests = []
+        def respond(request):
+            requests.append(request)
+            data = [{"object": "embedding", "index": 0, "embedding": [0.1] * 1536}]
+            if len(requests) > 1:
+                data.append(data[0])
+            return httpx.Response(200, json={"object": "list", "data": data,
+                "model": "fixture-model", "usage": {"prompt_tokens": 1, "total_tokens": 1}})
+        with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+            with OpenAI(api_key="fixture", base_url="https://embedding.invalid/v1",
+                        http_client=http, max_retries=0) as client:
+                service = EmbeddingService(client, "fixture-model")
+                self.assertEqual(len(service.get_embedding("hello\nworld")), 1536)
+                self.assertEqual(requests[0].url.path, "/v1/embeddings")
+                self.assertEqual(requests[0].headers["authorization"], "Bearer fixture")
+                self.assertEqual(json.loads(requests[0].content)["input"], ["hello world"])
+                self.assertEqual(json.loads(requests[0].content)["model"], "fixture-model")
+                self.assertEqual(json.loads(requests[0].content)["dimensions"], 1536)
+                with self.assertRaises(ValueError):
+                    service.get_embedding("second")

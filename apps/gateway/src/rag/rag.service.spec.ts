@@ -3,13 +3,13 @@ jest.mock('@ai-sdk/openai', () => ({ createOpenAI: jest.fn(() => ({ embedding: j
 import { embed, embedMany, generateText } from 'ai';
 import { RAGService } from './rag.service';
 
-function fixture(model = 'text-embedding-v4') {
+function fixture(model = 'text-embedding-v4', overrides: Record<string, string> = {}) {
   const prisma = {
     document: { create: jest.fn().mockResolvedValue({ id: 'doc' }), findUnique: jest.fn().mockResolvedValue({ title: 'fixture' }), update: jest.fn().mockResolvedValue({}) },
     $executeRawUnsafe: jest.fn().mockResolvedValue(1),
     $queryRawUnsafe: jest.fn().mockResolvedValue([]),
   };
-  const config = { get: jest.fn((key: string) => key === 'RAG_EMBEDDING_API_KEY' ? 'test-key' : key === 'RAG_EMBEDDING_MODEL' ? model : undefined) };
+  const config = { get: jest.fn((key: string) => Object.hasOwn(overrides, key) ? overrides[key] : key === 'RAG_EMBEDDING_API_KEY' ? 'test-key' : key === 'RAG_EMBEDDING_MODEL' ? model : undefined) };
   const service = new RAGService(prisma as never, config as never, { mask: (value: string) => value } as never);
   (generateText as jest.Mock).mockResolvedValue({ text: 'context' });
   return { service, prisma };
@@ -68,4 +68,16 @@ it('fails before any embedding request or vector SQL for missing or incompatible
   }
   expect(embed).not.toHaveBeenCalled();
   expect(embedMany).not.toHaveBeenCalled();
+});
+
+it('does not send a chat-provider key to a custom embedding endpoint', async () => {
+  (embed as jest.Mock).mockClear();
+  const { service, prisma } = fixture('fixture-model', {
+    RAG_EMBEDDING_API_BASE: 'https://embedding.invalid/v1',
+    RAG_EMBEDDING_API_KEY: '',
+    DASHSCOPE_API_KEY: 'unrelated-chat-key',
+  });
+  await expect(service.searchSimilarity('test')).rejects.toThrow('credentials are missing');
+  expect(embed).not.toHaveBeenCalled();
+  expect(prisma.$queryRawUnsafe).not.toHaveBeenCalled();
 });

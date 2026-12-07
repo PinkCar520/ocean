@@ -17,18 +17,21 @@ export class RAGService {
   ) {}
 
   private getEmbeddingPort(): BatchEmbeddingProviderPort {
-    const baseURL =
-      this.configService.get<string>('RAG_EMBEDDING_API_BASE') ||
-      'https://dashscope.aliyuncs.com/compatible-mode/v1';
-    const apiKey =
-      this.configService.get<string>('RAG_EMBEDDING_API_KEY') ||
-      this.configService.get<string>('DASHSCOPE_API_KEY');
+    const defaultBase = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+    const baseURL = (this.configService.get<string>('RAG_EMBEDDING_API_BASE')?.trim() || defaultBase).replace(/\/+$/, '');
+    // Only the canonical DashScope endpoint may reuse its own provider key.
+    // A different endpoint must have a separately configured embedding key.
+    const apiKey = this.configService.get<string>('RAG_EMBEDDING_API_KEY')?.trim() ||
+      (baseURL === defaultBase ? this.configService.get<string>('DASHSCOPE_API_KEY')?.trim() : undefined);
     // Do not silently change vector spaces for existing indexed data.
     const model = this.configService.get<string>('RAG_EMBEDDING_MODEL')?.trim();
     if (!model) throw new Error('RAG_EMBEDDING_MODEL must explicitly identify the index embedding model.');
     if (model === 'text-embedding-v3') throw new Error('text-embedding-v3 does not support the persisted 1536-dimensional index. Configure a compatible model and reindex before switching.');
     if (!apiKey) throw new Error('RAG embedding credentials are missing.');
-    const sdkModel = createOpenAI({ baseURL, apiKey }).embedding(model);
+    const sdkModel = createOpenAI({
+      baseURL, apiKey,
+      fetch: (input, init) => globalThis.fetch(input, { ...init, redirect: 'error' }),
+    }).embedding(model);
     const options = {
       model: sdkModel,
       providerOptions: { openai: { dimensions: PERSISTED_EMBEDDING_DIMENSIONS } },
