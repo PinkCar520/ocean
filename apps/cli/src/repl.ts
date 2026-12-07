@@ -691,6 +691,7 @@ async function runSingleQuery(
             : undefined,
         },
         prepareContext: async (request, _signal, reservation) => compactContext([...request], {
+          hooks,
           boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
           model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal,
           reservedMessages: reservation?.historicalData, scope: executionId,
@@ -912,6 +913,7 @@ async function runReadlineRepl(options: ReplOptions) {
               : undefined,
           },
           prepareContext: async (request, _signal, reservation) => compactContext([...request], {
+            hooks,
             boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
             model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, scope: activeSession.session.id,
             reservedMessages: reservation?.historicalData,

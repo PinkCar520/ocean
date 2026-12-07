@@ -1,3 +1,4 @@
+import type { LifecycleHooks } from '../utils/lifecycle-hooks.js';
 import { countTextTokens, validateCompaction, traceContextCompaction, traceContextSummary, type TokenEncoding } from '@ocean/core';
 import { generateText, type ModelMessage } from 'ai';
 import { createHash } from 'node:crypto';
@@ -123,6 +124,7 @@ export async function compactContext(messages: ModelMessage[], options: {
   /** `user` preserves user-turn boundaries; `any` allows a closed tool-step boundary. */
   boundary?: 'user' | 'any';
   persist: (snapshot: Compaction) => Promise<void>;
+  hooks?: Pick<LifecycleHooks, 'run'>;
 }): Promise<ModelMessage[]> {
   return traceContextCompaction('cli', 'inline', options.signal, async report => {
   const previous = options.previous;
@@ -217,6 +219,10 @@ export async function compactContext(messages: ModelMessage[], options: {
     }
     throw new ContextCompactionError('Context compaction failure limit reached; original context exceeds the configured budget.');
   }
+  // Dispatch once for an actual summary operation, not for cached or microcompacted views.
+  const pre = await options.hooks?.run('PreCompact', { trigger: 'auto', custom_instructions: null }, options.signal);
+  options.signal?.throwIfAborted();
+  if (pre?.blocked) throw new ContextCompactionError(pre.reason || 'PreCompact hook blocked compaction.');
   try {
   // A verbose summary may be larger than the history it replaces. Retry once
   // with a smaller output budget; never persist an ineffective snapshot.
@@ -281,6 +287,14 @@ export async function compactContext(messages: ModelMessage[], options: {
     await options.persist(snapshot);
     failures.delete(scope);
     emitMetrics({ strategy: 'summary', beforeTokens: currentTokens + systemTokens, afterTokens: contextTokens(compacted) + systemTokens, budget });
+    // PostCompact observes an already committed snapshot; never fall back or retry because it failed.
+    try {
+      const post = await options.hooks?.run('PostCompact', { trigger: 'auto', compact_summary: snapshot.summary }, options.signal);
+      if (post?.blocked) console.error('PostCompact hook reported a failure after compaction was saved.');
+    } catch {
+      if (!options.signal?.aborted) console.error('PostCompact hook failed after compaction was saved.');
+    }
+    options.signal?.throwIfAborted();
     return compacted;
   }
   throw lastError ?? new Error('Context compaction failed');

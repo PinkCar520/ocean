@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pluginContributions } from '../plugins/registry.js';
 import { generateText, type LanguageModel } from 'ai';
-export type HookEvent = 'UserPromptSubmit' | 'PreToolUse' | 'PostToolUse' | 'Stop' | 'ToolUseFailure' | 'PermissionRequest';
+export type HookEvent = 'UserPromptSubmit' | 'PreToolUse' | 'PostToolUse' | 'Stop' | 'ToolUseFailure' | 'PermissionRequest' | 'PreCompact' | 'PostCompact';
 type HookConfig = Partial<Record<HookEvent, Array<{ matcher?: string; hooks: Array<{ type: 'command' | 'prompt'; command?: string; prompt?: string; timeout?: number }> }>>>;
 
 export class LifecycleHooks {
@@ -53,8 +53,9 @@ export class LifecycleHooks {
   async run(event: HookEvent, input: Record<string, unknown>, signal?: AbortSignal): Promise<PermissionHookOutcome> {
     signal?.throwIfAborted();
     this.options.verifyWorkspaceTrust?.();
+    const match = event === 'PreCompact' || event === 'PostCompact' ? input.trigger : input.tool_name;
     for (const group of this.config[event] ?? []) {
-      if (group.matcher && group.matcher !== '*' && !new RegExp(group.matcher).test(String(input.tool_name ?? ''))) continue;
+      if (group.matcher && group.matcher !== '*' && !new RegExp(group.matcher).test(String(match ?? ''))) continue;
       for (const hook of group.hooks) {
         this.options.verifyWorkspaceTrust?.();
         if (!['command', 'prompt'].includes(hook.type)) throw new Error('Unsupported hook');
