@@ -176,7 +176,7 @@ export function InkApp(props: InkAppProps) {
 
   const referenceGitCache=useMemo(()=>new ReferenceGitIndexCache(),[props.workspace,userId]);
   const listReferenceFiles = useCallback(async (onProgress?: (files: string[]) => void, signal?: AbortSignal) => {
-    const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
+    const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust, () => props.modelRouter.getModel());
     const version = permissionPolicy.getPolicyVersion();
     const data = await allowedReferenceTool('glob', { path: '.', pattern: '**/*' }, props.tools, permissionPolicy, hooks, signal);
     const files = Array.isArray(data.files) ? data.files.filter((file: unknown): file is string => typeof file === 'string') : [];
@@ -195,7 +195,7 @@ export function InkApp(props: InkAppProps) {
   const listReferenceExtras = useCallback(async (onProgress?: (items: ReferenceExtra[]) => void, signal?: AbortSignal) => {
     props.toolContext.verifyWorkspaceTrust?.();
     const version = permissionPolicy.getPolicyVersion();
-    const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
+    const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust, () => props.modelRouter.getModel());
     const agents = agentReferenceSuggestions(loadSubagents(props.workspace));
     if (!signal?.aborted && permissionPolicy.getPolicyVersion() === version) onProgress?.(agents);
     const resources = await mcpReferenceSuggestions((props.mcpManager.listResourceServers?.() ?? []), async (name, args) => {
@@ -231,7 +231,7 @@ export function InkApp(props: InkAppProps) {
     const servers=props.mcpManager.listPromptServers?.() ?? [];
     if (!servers.length) return [];
     props.toolContext.verifyWorkspaceTrust?.();
-    const hooks=LifecycleHooks.load(props.workspace,undefined,props.toolContext.verifyWorkspaceTrust);
+    const hooks=LifecycleHooks.load(props.workspace,undefined,props.toolContext.verifyWorkspaceTrust, () => props.modelRouter.getModel());
     return discoverMcpPromptCommands(servers,createMcpPromptReader(props.mcpManager,permissionPolicy,hooks,signal));
   },[props.workspace,props.mcpManager,props.toolContext.verifyWorkspaceTrust,permissionPolicy]);
 
@@ -275,7 +275,7 @@ export function InkApp(props: InkAppProps) {
       Object.assign(props.tools, refreshed);
       const model = props.modelRouter.getModel();
       const systemPrompt = props.skillAvailability ? buildSystemPrompt(userId, props.skills, props.workspace) : props.systemPrompt;
-      const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust);
+      const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust, () => props.modelRouter.getModel());
       // Check the submitted prompt before resolving references or dispatching Core.
       const submitted = await hooks.run('UserPromptSubmit', { prompt: trimmed }, abortController.signal);
       abortController.signal.throwIfAborted();

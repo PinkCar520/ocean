@@ -588,7 +588,7 @@ async function runSingleQuery(
 
   try {
     const model = modelRouter.getModel(options.modelId);
-    const hooks = LifecycleHooks.load(options.workspace);
+    const hooks = LifecycleHooks.load(options.workspace, undefined, undefined, () => model);
     const submitted = await hooks.run('UserPromptSubmit', { prompt: query }, signal);
     signal?.throwIfAborted();
     if (submitted.blocked) throw new Error(submitted.reason || 'UserPromptSubmit hook blocked submission.');
@@ -865,7 +865,7 @@ async function runReadlineRepl(options: ReplOptions) {
         const systemPrompt = buildSystemPrompt(options.userId, skills, options.workspace);
         const model = modelRouter.getModel();
         let streamedText = '';
-        const hooks = LifecycleHooks.load(options.workspace);
+        const hooks = LifecycleHooks.load(options.workspace, undefined, undefined, () => model);
         const submitted = await hooks.run('UserPromptSubmit', { prompt: trimmed });
         if (submitted.blocked) throw new Error(submitted.reason || 'UserPromptSubmit hook blocked submission.');
         const handler = approvalHandler ? normalizeApprovalHandler(approvalHandler) : undefined;

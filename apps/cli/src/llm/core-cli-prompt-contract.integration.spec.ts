@@ -201,3 +201,58 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     await rm(root, { recursive: true, force: true });
   }
 }, 90000);
+
+it('executes a configured prompt hook through the compiled CLI provider before the Core turn', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-hook-contract-'));
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  const requests: any[] = [];
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return res.writeHead(404).end();
+      let raw = '';
+      for await (const part of req) raw += part;
+      const body = JSON.parse(raw);
+      requests.push(body);
+      const hook = body.messages.some((m: any) => m.role === 'system' && m.content.includes('evaluating a lifecycle hook'));
+      if (hook) {
+        const payload = body.messages.find((m: any) => m.role === 'user')?.content ?? '';
+        const verdict = payload.includes('BLOCK_FIXTURE') ? { ok: false, reason: 'fixture rejected' } : payload.includes('INVALID_FIXTURE') ? { ok: true, permission: 'allow' } : { ok: true };
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ id: 'hook', object: 'chat.completion', created: 1, model: body.model, choices: [{ index: 0, message: { role: 'assistant', content: JSON.stringify(verdict) }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }));
+      }
+      const chunk = (delta: object, finish_reason: string | null) => 'data: ' + JSON.stringify({ id: 'core', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] }) + '\n\n';
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(chunk({ role: 'assistant', content: 'HOOK_ALLOWED' }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n');
+    } catch { res.destroy(); }
+  });
+  server.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Expected loopback fixture');
+    await mkdir(join(home, '.ocean'), { recursive: true });
+    await mkdir(workspace, { recursive: true });
+    await writeFile(join(home, '.ocean', 'hooks.json'), JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'prompt', prompt: 'Evaluate $ARGUMENTS' }] }] } }), { mode: 0o600 });
+    const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_API_KEY: 'local-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1', DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'local-fixture', LOCAL_BASE_URL: `http://127.0.0.1:${addr.port}/v1`, LOCAL_MODEL: 'hook-fixture' };
+    const launch = (prompt: string) => {
+      const proc = promisify(execFile)(process.execPath, [...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace, '--user', 'hook-fixture', '--model', 'hook-fixture', '--no-session-persistence', '--tools', '', prompt], { cwd: workspace, env, timeout: 15000 });
+      proc.child.stdin?.end();
+      return proc;
+    };
+    expect(JSON.parse((await launch('ALLOW_FIXTURE')).stdout)).toMatchObject({ status: 'succeeded', text: 'HOOK_ALLOWED' });
+    expect(requests).toHaveLength(2);
+    expect(requests[0].stream).not.toBe(true);
+    expect(requests[0].tools ?? []).toHaveLength(0);
+    expect(requests[0].messages.find((m: any) => m.role === 'user').content).toContain('"hook_event_name":"UserPromptSubmit"');
+    expect(requests[1].messages.some((m: any) => m.role === 'user' && m.content === 'ALLOW_FIXTURE')).toBe(true);
+    await expect(launch('BLOCK_FIXTURE')).rejects.toBeDefined();
+    expect(requests).toHaveLength(3);
+    await expect(launch('INVALID_FIXTURE')).rejects.toBeDefined();
+    expect(requests).toHaveLength(4);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60000);
