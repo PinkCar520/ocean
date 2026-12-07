@@ -141,6 +141,11 @@ export const ChatInput = React.memo(({
   const activeDisplayName = beautifyModelName(activeModel.name);
 
   const [isFocused, setIsFocused] = useState(false);
+  const composerLayoutRef = useRef<HTMLDivElement>(null);
+  const composerLeftRef = useRef<HTMLDivElement>(null);
+  const composerRightRef = useRef<HTMLDivElement>(null);
+  const composerTextMeasureRef = useRef<HTMLSpanElement>(null);
+  const [fitsCompact, setFitsCompact] = useState(true);
   const [isProjectCreateModalOpen, setIsProjectCreateModalOpen] = useState(false);
   const [isWorkspacePickerOpen, setIsWorkspacePickerOpen] = useState(false);
   const workspacePickerRef = useRef<HTMLDivElement>(null);
@@ -193,6 +198,33 @@ export const ChatInput = React.memo(({
     onError: () => globalToast(t('chat.voice_transcription_failed', 'Voice input could not be transcribed.')),
   });
 
+
+  // Keep one editor and one set of controls mounted when the layout changes.
+  // Measure intrinsic text and control widths, not the expanded editor width:
+  // the latter would oscillate as text wraps in compact mode.
+  const requiresExpanded = attachments.length > 0 || !!selectedSkill ||
+    isSearchMode || isKnowledgeMode || isRecording || isTranscribing ||
+    /[\r\n]/.test(localInput);
+  const compactComposer = !requiresExpanded && fitsCompact;
+
+  React.useLayoutEffect(() => {
+    if (isRecording || isTranscribing) return;
+    const layout = composerLayoutRef.current;
+    const left = composerLeftRef.current;
+    const right = composerRightRef.current;
+    const measure = composerTextMeasureRef.current;
+    if (!layout || !left || !right || !measure) return;
+    const update = () => {
+      // Two 8px grid gaps and 16px editor padding.
+      const available = layout.clientWidth - left.offsetWidth - right.offsetWidth - 32;
+      const needed = Math.max(140, Math.ceil(measure.getBoundingClientRect().width) + 2);
+      setFitsCompact(available >= needed);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    [layout, left, right, measure].forEach(element => observer.observe(element));
+    return () => observer.disconnect();
+  }, [localInput, ghostText, isRecording, isTranscribing]);
 
   const { projects, fetchProjects } = useProjects(undefined, client);
   const { installedSkills } = useInstalledSkills(client);
@@ -516,8 +548,9 @@ export const ChatInput = React.memo(({
           )
         )}
 
-        <div className={cn(
-          "bg-card/70 backdrop-blur-md rounded-2xl p-2 flex flex-col shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] ring-1 transition-all duration-300",
+        <div data-composer-layout={compactComposer ? 'compact' : 'expanded'} className={cn(
+          "bg-card/70 backdrop-blur-md p-2 flex flex-col shadow-[0_10px_40px_-10px_rgba(0,0,0,0.15)] ring-1 transition-[border-radius,box-shadow] duration-200",
+          compactComposer ? "rounded-full" : "rounded-2xl",
           isFocused ? "ring-primary/30 shadow-ocean-focus" : "ring-foreground/5"
         )}>
           <AnimatePresence>
@@ -567,9 +600,19 @@ export const ChatInput = React.memo(({
             )}
           </AnimatePresence>
 
-          <div className={cn(
-            "relative flex items-baseline w-full px-4",
-            attachments.length > 0 ? "pt-1 pb-3" : "py-3"
+          <div ref={composerLayoutRef} className={cn(
+            "relative min-w-0",
+            compactComposer ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2" : "flex flex-col"
+          )}>
+            <div aria-hidden="true" className="pointer-events-none invisible absolute inset-0 overflow-hidden">
+              <span ref={composerTextMeasureRef} className="inline-block w-max whitespace-pre text-[15px] leading-relaxed font-sans">
+                {localInput}{ghostText}
+              </span>
+            </div>
+          <div data-composer-editor className={cn(
+            "relative flex min-w-0 items-baseline",
+            compactComposer ? "col-start-2 row-start-1 px-2 py-1" : "w-full px-4",
+            !compactComposer && (attachments.length > 0 ? "pt-1 pb-3" : "py-3")
           )}>
             {selectedSkill && (
               
@@ -620,7 +663,9 @@ export const ChatInput = React.memo(({
               <EditorContent editor={editor} />
             </div>
           </div>
-<div className="flex items-center justify-between px-2 sm:px-4 pb-2 h-[52px]">
+          <div className={cn(
+            compactComposer ? "contents" : "flex min-h-[52px] flex-wrap items-center justify-between gap-y-1 px-2 pb-2 sm:px-4"
+          )}>
             {isRecording ? (
               <motion.div 
                 initial={{ opacity: 0, scale: 0.95 }}
@@ -667,7 +712,7 @@ export const ChatInput = React.memo(({
               </div>
             ) : (
               <>
-            <div className="flex items-center gap-0.5 sm:gap-1.5">
+            <div ref={composerLeftRef} data-composer-left className={cn("flex shrink-0 items-center gap-0.5 sm:gap-1.5", compactComposer && "col-start-1 row-start-1")}>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button type="button" aria-label={t('chat.add_context', 'Add context')} className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-full text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0">
@@ -818,11 +863,11 @@ export const ChatInput = React.memo(({
 
             </div>
 
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <div ref={composerRightRef} data-composer-right className={cn("flex shrink-0 items-center gap-1 sm:gap-1.5", compactComposer && "col-start-3 row-start-1")}>
               <DropdownMenu open={isModelDropdownOpen} onOpenChange={setIsModelDropdownOpen}>
               <DropdownMenuTrigger asChild>
                 <button className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-2 sm:py-2.5 rounded-lg text-muted-foreground hover:bg-muted transition-all border border-transparent hover:border-border/40 shrink-0">
-                  <span className="text-[10px] sm:text-[11px] font-bold tracking-tight max-w-[60px] sm:max-w-none truncate">{activeDisplayName}</span>
+                  <span className="text-[10px] sm:text-[11px] font-bold tracking-tight max-w-[60px] sm:max-w-[120px] truncate">{activeDisplayName}</span>
                   <ChevronDown className={cn("w-3 h-3 transition-transform shrink-0", isModelDropdownOpen ? "rotate-180" : "")} />
                 </button>
               </DropdownMenuTrigger>
@@ -952,6 +997,7 @@ export const ChatInput = React.memo(({
             </div>
               </>
             )}
+          </div>
           </div>
         </div>
         {tokenUsage !== undefined && <TokenUsageIndicators usage={tokenUsage} t={t} />}

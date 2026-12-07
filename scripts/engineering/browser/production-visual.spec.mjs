@@ -66,6 +66,23 @@ async function shell(page,host,lang,theme,info,records){
  await expect.poll(()=>page.evaluate(()=>document.documentElement.classList.contains('dark'))).toBe(theme==='dark');
  const composer=page.locator('[data-chat-composer]');
  await capture(page,info,prefix+'-chat',composer,records);
+ const composerSurface=composer.locator('[data-composer-layout]');
+ const editor=composer.locator('.tiptap[contenteditable="true"]');
+ await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
+ const compactHeight=await composerSurface.evaluate(el=>el.getBoundingClientRect().height);
+ await editor.fill(lang==='zh'?'请继续':'Continue');
+ await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
+ // Long input exceeds the available compact editor width in either language.
+ const longText=lang==='zh'?'请检查当前项目的代码质量并给出可执行的改进建议。'.repeat(12):'Review the current project and explain the remaining quality issues. '.repeat(12);
+ await editor.fill(longText);
+ await expect(composerSurface).toHaveAttribute('data-composer-layout','expanded');
+ await expect.poll(()=>composerSurface.evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThan(compactHeight);
+ await expect(editor).toContainText(longText.trim());
+ await capture(page,info,prefix+'-composer-expanded',editor,records);
+ await editor.fill('');
+ await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
+ await expect(editor).toBeFocused();
+
  await composer.getByTitle(tr.chat.approval_center,{exact:true}).click();
  const picker=page.getByRole('heading',{name:tr.approval_center.mode_title,exact:true});
  await capture(page,info,prefix+'-permission-picker',picker,records);
