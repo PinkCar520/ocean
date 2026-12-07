@@ -61,6 +61,16 @@ async function verifyOpaqueTextContrast(locator){
 }
 async function shell(page,host,lang,theme,info,records){
  const tr=locales[lang],prefix=host+'-'+lang+'-'+theme;
+ // Autocomplete is a stateless model request, not a visual fixture mutation.
+ // Install the exact endpoint handler before the first editor interaction and
+ // keep it for the page lifetime (including delayed/debounced requests).
+ await page.route(url=>url.pathname==='/api/chat/autocomplete',async route=>{
+  if(route.request().method()!=='POST')return route.fallback();
+  let body;
+  try{body=route.request().postDataJSON();}catch{}
+  if(typeof body?.prefix!=='string')return route.fulfill({status:400,json:{message:'Invalid autocomplete request'}});
+  return route.fulfill({status:200,json:{completion:''}});
+ });
  const sidebar=page.getByRole('button',{name:tr.sidebar.new_chat,exact:true});
  await expect(sidebar).toBeVisible({timeout:30000});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.classList.contains('dark'))).toBe(theme==='dark');
@@ -86,7 +96,12 @@ async function shell(page,host,lang,theme,info,records){
  expect(welcomeGap).toBeLessThanOrEqual(2);
  const headerOffset=await pane.evaluate(el=>document.querySelector('[data-chat-space-switcher]').getBoundingClientRect().top-el.getBoundingClientRect().top);
  expect(Math.abs(headerOffset)).toBeLessThanOrEqual(1);
- await editor.fill(lang==='zh'?'请继续':'Continue');
+ const shortText=lang==='zh'?'请继续':'Continue';
+ const completionResponse=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/chat/autocomplete'&&response.request().method()==='POST'&&response.request().postDataJSON()?.prefix===shortText);
+ await editor.fill(shortText);
+ const completion=await completionResponse;
+ expect(completion.status()).toBe(200);
+ expect(await completion.json()).toEqual({completion:''});
  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
  // Long input exceeds the available compact editor width in either language.
  const longText=lang==='zh'?'请检查当前项目的代码质量并给出可执行的改进建议。'.repeat(12):'Review the current project and explain the remaining quality issues. '.repeat(12);
@@ -128,7 +143,6 @@ async function shell(page,host,lang,theme,info,records){
   // Completing dictation must populate the existing editor, not send a message.
   const draft=lang==='zh'?'草稿':'Draft';
   const transcript=lang==='zh'?'继续':'continue';
-  await page.route('**/api/chat/autocomplete',route=>route.fulfill({json:{completion:''}}));
   await page.route('**/api/chat/audio/transcribe',route=>route.fulfill({json:{success:true,text:transcript}}));
   await editor.fill(draft);
   await microphone.click();
@@ -143,7 +157,6 @@ async function shell(page,host,lang,theme,info,records){
   await editor.fill('');
   await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
   await page.unroute('**/api/chat/audio/transcribe');
-  await page.unroute('**/api/chat/autocomplete');
  }
 
 
