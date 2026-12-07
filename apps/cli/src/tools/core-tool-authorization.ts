@@ -1,5 +1,6 @@
 import type { ToolAuthorization, SkillActivationApproval, SkillBinding } from '@ocean/core';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
+import type { DenialEvent } from '../utils/permissions/recentDenials.js';
 
 export interface CliToolGate {
   requiresApproval?: boolean | ((input: unknown) => boolean);
@@ -26,20 +27,26 @@ export function createCliToolAuthorization(
   policy: PermissionPolicy,
   approve?: ToolAuthorization['approve'],
   tools: Readonly<Record<string, CliToolGate>> = {},
+  onDenied?: (event: DenialEvent) => void,
 ): ToolAuthorization {
   return {
     evaluate: async context => {
       const input = context.input as Record<string, unknown>;
       const tool = tools[context.toolName];
       const policyDecision = policy.evaluate(context.toolName, input, tool?.permissionServer);
-      if (policyDecision === 'deny') return 'deny';
-      if (tool?.beforeApproval && await tool.beforeApproval(input)) return 'deny';
+      const denied = (reason: string) => {
+        try { onDenied?.({ invocationId: context.invocationId, toolName: context.toolName, input, reason }); } catch { /* telemetry cannot change authorization */ }
+        return 'deny' as const;
+      };
+      if (policyDecision === 'deny') return denied('Denied by active permission policy');
+      const blocked = await tool?.beforeApproval?.(input);
+      if (blocked) return denied(blocked);
       const additional = await tool?.additionalPermission?.(input);
-      if (additional === 'deny') return 'deny';
+      if (additional === 'deny') return denied('Denied by tool-specific permission checks');
       if (additional === 'ask') return 'ask';
       if (tool?.internalResourcePermission) {
         const decision = policy.evaluateDecision(context.toolName, input, tool.permissionServer);
-        if (decision.action === 'deny') return 'deny';
+        if (decision.action === 'deny') return denied(decision.reason);
         if (!decision.managedRulesOnly && (decision.action === 'allow' || decision.source === 'default') &&
             await tool.internalResourcePermission(input)) return 'allow';
       }

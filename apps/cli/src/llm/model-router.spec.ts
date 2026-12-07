@@ -1,13 +1,15 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
-const { createOpenAIMock, createAnthropicMock, createGoogleMock, wrapLanguageModelMock } = vi.hoisted(() => ({
+const { createOpenAIMock, createDeepSeekMock, createAnthropicMock, createGoogleMock, wrapLanguageModelMock } = vi.hoisted(() => ({
   createOpenAIMock: vi.fn(),
+  createDeepSeekMock: vi.fn(),
   createAnthropicMock: vi.fn(),
   createGoogleMock: vi.fn(),
   wrapLanguageModelMock: vi.fn(({ model }: any) => model),
 }));
 
 vi.mock('@ai-sdk/openai', () => ({ createOpenAI: createOpenAIMock }));
+vi.mock('@ai-sdk/deepseek', () => ({ createDeepSeek: createDeepSeekMock }));
 vi.mock('@ai-sdk/anthropic', () => ({ createAnthropic: createAnthropicMock }));
 vi.mock('@ai-sdk/google', () => ({ createGoogleGenerativeAI: createGoogleMock }));
 vi.mock('ai', async (importOriginal) => ({
@@ -26,11 +28,12 @@ describe('DeepSeek reasoning effort configuration', () => {
 
   function captureFetch(modelId: string, config: Parameters<typeof createModelRouter>[0]) {
     const chatMock = vi.fn();
-    createOpenAIMock.mockReturnValue({ chat: chatMock });
+    createDeepSeekMock.mockReturnValue(chatMock);
     createModelRouter(config).getModel(modelId);
     expect(wrapLanguageModelMock).toHaveBeenCalledWith(expect.objectContaining({ middleware: chatImageMiddleware }));
-    const openaiConfig = createOpenAIMock.mock.calls[0][0];
-    return openaiConfig.fetch;
+    expect(createOpenAIMock).not.toHaveBeenCalled();
+    expect(chatMock).toHaveBeenCalledWith(modelId);
+    return createDeepSeekMock.mock.calls[0][0].fetch;
   }
 
   it('defaults reasoning_effort to medium and enables thinking', async () => {
@@ -39,7 +42,7 @@ describe('DeepSeek reasoning effort configuration', () => {
     });
     const init: any = { method: 'POST', body: JSON.stringify({ model: 'deepseek-chat' }) };
     await fetch('https://api.deepseek.com/v1/chat/completions', init);
-    const body = JSON.parse(init.body);
+    const body = JSON.parse((globalThis.fetch as any).mock.calls[0][1].body);
     expect(body.thinking).toEqual({ type: 'enabled' });
     expect(body.reasoning_effort).toBe('medium');
   });
@@ -51,7 +54,7 @@ describe('DeepSeek reasoning effort configuration', () => {
     });
     const init: any = { method: 'POST', body: JSON.stringify({ model: 'deepseek-chat' }) };
     await fetch('https://api.deepseek.com/v1/chat/completions', init);
-    const body = JSON.parse(init.body);
+    const body = JSON.parse((globalThis.fetch as any).mock.calls[0][1].body);
     expect(body.reasoning_effort).toBe('high');
   });
 
@@ -62,8 +65,8 @@ describe('DeepSeek reasoning effort configuration', () => {
     });
     const init: any = { method: 'POST', body: JSON.stringify({ model: 'deepseek-chat' }) };
     await fetch('https://api.deepseek.com/v1/chat/completions', init);
-    const body = JSON.parse(init.body);
-    expect(body.thinking).toBeUndefined();
+    const body = JSON.parse((globalThis.fetch as any).mock.calls[0][1].body);
+    expect(body.thinking).toEqual({ type: 'disabled' });
     expect(body.reasoning_effort).toBeUndefined();
   });
 
@@ -74,7 +77,7 @@ describe('DeepSeek reasoning effort configuration', () => {
     });
     const init: any = { method: 'POST', body: JSON.stringify({ model: 'deepseek-chat' }) };
     await fetch('https://api.deepseek.com/v1/chat/completions', init);
-    const body = JSON.parse(init.body);
+    const body = JSON.parse((globalThis.fetch as any).mock.calls[0][1].body);
     expect(body.reasoning_effort).toBe('low');
   });
 });

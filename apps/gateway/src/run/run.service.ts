@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
-import { canonicalPermissionInput, replayRuntime } from '@ocean/core';
+import { recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import {
   agentRunSchema,
@@ -449,24 +449,24 @@ export class RunService {
     return record;
   }
 
-  private async cancelDescendants(tx: Prisma.TransactionClient, rootId: string, userId: string): Promise<void> {
-    const rows = await tx.$queryRaw<Array<{ id: string; status: string; metadata: Prisma.JsonValue }>>(Prisma.sql`
+  private async cancelDescendants(tx: Prisma.TransactionClient, rootId: string, userId: string, childEvidence?: CancelledSubagentEvidence[]): Promise<number> {
+    const rows = await tx.$queryRaw<Array<{ id: string; status: string; metadata: Prisma.JsonValue; parentRunId: string | null }>>(Prisma.sql`
       WITH RECURSIVE tree AS (
         SELECT id FROM agent_runs WHERE id = ${rootId} AND "userId" = ${userId}
         UNION ALL
         SELECT child.id FROM agent_runs child JOIN tree ON child."parentRunId" = tree.id
           WHERE child."userId" = ${userId}
       )
-      SELECT run.id, run.status, run.metadata FROM agent_runs run JOIN tree ON run.id = tree.id
+      SELECT run.id, run.status, run.metadata, run."parentRunId" FROM agent_runs run JOIN tree ON run.id = tree.id
       ORDER BY run.id FOR UPDATE OF run
     `);
     const affected = rows.filter(row => row.id === rootId || !['succeeded', 'failed', 'cancelled'].includes(row.status));
-    if (!affected.length) return;
+    if (!affected.length) return 0;
     const ids = affected.map(row => row.id);
     await tx.agentRun.updateMany({ where: { id: { in: ids }, userId }, data: {
       status: 'cancelled', executionToken: null, executionJobId: null, executionAttempt: null,
     } });
-    await tx.runApproval.updateMany({ where: { runId: { in: ids }, userId, status: 'pending' },
+    const cancelledApprovals = await tx.runApproval.updateMany({ where: { runId: { in: ids }, userId, status: 'pending' },
       data: { status: 'rejected', decidedBy: userId, decidedAt: new Date() } });
     await tx.outboxEvent.updateMany({ where: { aggregateId: { in: ids }, topic: { in: ['run.requested', 'tool.requested'] }, status: 'pending' },
       data: { status: 'processed', processedAt: new Date(), lockedAt: null, lockedBy: null, lastError: 'Run tree cancelled' } });
@@ -479,6 +479,11 @@ export class RunService {
       const completed = await tx.runStep.update({ where: { id: step.id }, data: {
         status, completedAt: new Date(), error: status === 'unknown' ? 'Run cancelled; external outcome requires reconciliation' : 'Run cancelled',
       } });
+      if (step.kind === 'subagent') {
+        const checkpoint = step.checkpoint as Prisma.JsonObject | null;
+        const child = affected.find(row => row.id === checkpoint?.childRunId && row.parentRunId === step.runId);
+        if (child) childEvidence?.push({ parentRunId: step.runId, childRunId: child.id, stepId: step.id });
+      }
       if (status === 'unknown' && step.kind === 'tool_call') {
         // RunStep includes execution-only fields beyond the wire ToolCall.
         const input = step.input as { id?: unknown } | null;
@@ -526,24 +531,28 @@ export class RunService {
         sequence: await this.nextRunSequence(tx, row.id), occurredAt: new Date().toISOString(), type: 'run.status_changed', status: 'cancelled' });
       await tx.runEvent.create({ data: { id: event.id, runId: row.id, sequence: event.sequence, type: event.type, payload: event as any } });
     }
+    return cancelledApprovals.count;
   }
 
   async cancel(id: string, userId: string): Promise<RunSnapshot> {
     const snapshot = await this.get(id, userId);
     if (!CANCELLABLE_STATUSES.has(snapshot.run.status)) return snapshot;
 
-    await this.prisma.$transaction(transaction => this.cancelInTransaction(transaction, id, userId));
+    const childEvidence: CancelledSubagentEvidence[] = [];
+    const count = await this.prisma.$transaction(transaction => this.cancelInTransaction(transaction, id, userId, childEvidence));
+    for (const item of childEvidence) recordSubagentLifecycle('gateway', item.parentRunId, item.childRunId, item.stepId, 'cancelled');
+    recordApprovalCancellation('gateway', { runId: id }, count);
     return this.get(id, userId);
   }
 
-  async cancelInTransaction(transaction: Prisma.TransactionClient, id: string, userId: string): Promise<void> {
+  async cancelInTransaction(transaction: Prisma.TransactionClient, id: string, userId: string, childEvidence?: CancelledSubagentEvidence[]): Promise<number> {
     const updated = await transaction.agentRun.updateMany({
       where: { id, userId, status: { in: [...CANCELLABLE_STATUSES] } },
       data: { status: 'cancelled' },
     });
-    if (!updated.count) return;
-    await this.cancelDescendants(transaction, id, userId);
-    await transaction.runApproval.updateMany({
+    if (!updated.count) return 0;
+    const descendants = await this.cancelDescendants(transaction, id, userId, childEvidence);
+    const rootApprovals = await transaction.runApproval.updateMany({
       where: { runId: id, userId, status: 'pending' },
       data: { status: 'rejected', decidedBy: userId, decidedAt: new Date() },
     });
@@ -570,6 +579,7 @@ export class RunService {
         occurredAt: new Date(event.occurredAt),
       },
     });
+    return descendants + rootApprovals.count;
   }
 
   /**
@@ -773,10 +783,16 @@ export class RunService {
   }
 
   async expirePendingRunApproval(runId: string, approvalId: string, userId: string): Promise<boolean> {
-    return this.prisma.$transaction(async tx => {
+    const expired = await this.prisma.$transaction(async tx => {
       if (!await this.lockWaitingApprovalRun(tx, runId, userId)) return false;
       return this.expireLockedRunApproval(tx, runId, approvalId, userId, new Date());
     });
+    if (expired) {
+      recordApprovalLifecycle('gateway', { runId }, 'expired', approvalId, expired.startedAt, expired.decidedAt);
+      recordApprovalCancellation('gateway', { runId }, expired.cancelledCount);
+      for (const item of expired.childEvidence) recordSubagentLifecycle('gateway', item.parentRunId, item.childRunId, item.stepId, 'cancelled');
+    }
+    return !!expired;
   }
 
   private async lockWaitingApprovalRun(tx: Prisma.TransactionClient, runId: string, userId: string): Promise<boolean> {
@@ -791,7 +807,7 @@ export class RunService {
 
   private async expireLockedRunApproval(
     tx: Prisma.TransactionClient, runId: string, approvalId: string, userId: string, now: Date,
-  ): Promise<boolean> {
+  ): Promise<false | { startedAt?: Date; decidedAt: Date; cancelledCount: number; childEvidence: CancelledSubagentEvidence[] }> {
     const expiry = await tx.runApproval.updateMany({
       where: { id: approvalId, runId, userId, source: 'run', status: 'pending', expiresAt: { lte: now } },
       data: { status: 'expired', decidedAt: now },
@@ -822,8 +838,9 @@ export class RunService {
         ]);
       }
     }
-    await this.cancelInTransaction(tx, runId, userId);
-    return true;
+    const childEvidence: CancelledSubagentEvidence[] = [];
+    const cancelledCount = await this.cancelInTransaction(tx, runId, userId, childEvidence);
+    return { cancelledCount, childEvidence, startedAt: step?.runId === runId && step.kind === 'approval' ? step.startedAt : undefined, decidedAt: now };
   }
 
   /**
@@ -882,13 +899,15 @@ export class RunService {
     }
     if (run.status !== 'waiting_for_approval') return this.get(runId, userId);
     const resumeTool = decision === 'approved' || continueOnDeny;
+    let committed: { state: 'approved' | 'rejected' | 'expired'; start: Date; end: Date; cancelledCount?: number; childEvidence?: CancelledSubagentEvidence[] } | undefined;
     await this.prisma.$transaction(async (transaction) => {
       if (!await this.lockWaitingApprovalRun(transaction, runId, userId)) return;
       const current = await transaction.runApproval.findUnique({ where: { id: approvalId } });
       if (!current || current.runId !== runId || current.status !== 'pending') return;
       const now = new Date();
       if (current.expiresAt && current.expiresAt <= now) {
-        await this.expireLockedRunApproval(transaction, runId, approvalId, userId, now);
+        const expired = await this.expireLockedRunApproval(transaction, runId, approvalId, userId, now);
+        if (expired) committed = { state: 'expired', start: current.createdAt, end: now, cancelledCount: expired.cancelledCount, childEvidence: expired.childEvidence };
         return;
       }
       if (activation) {
@@ -961,7 +980,13 @@ export class RunService {
       } else {
         await this.appendApprovalEvent(transaction, runId, now, { type: 'run.status_changed', status: 'cancelled' });
       }
+      committed = { state: decision, start: current.createdAt, end: now };
     });
+    if (committed) {
+      recordApprovalLifecycle('gateway', { runId }, committed.state, approvalId, committed.start, committed.end);
+      recordApprovalCancellation('gateway', { runId }, committed.cancelledCount ?? 0);
+      for (const item of committed.childEvidence ?? []) recordSubagentLifecycle('gateway', item.parentRunId, item.childRunId, item.stepId, 'cancelled');
+    }
 
     return this.get(runId, userId);
   }
@@ -1007,7 +1032,7 @@ export class RunService {
       throw new BadRequestException('Invalid external approval binding');
     }
     const argsHash = createHash('sha256').update(canonicalPermissionInput(input.args)).digest('hex');
-    return this.prisma.runApproval.create({
+    const created = await this.prisma.runApproval.create({
       data: {
         userId,
         toolName: input.toolName,
@@ -1020,6 +1045,8 @@ export class RunService {
         expiresAt: new Date(Date.now() + EXTERNAL_APPROVAL_TTL_MS),
       },
     });
+    recordApprovalLifecycle('gateway', undefined, 'requested', created.id);
+    return created;
   }
 
   /** Exact-argument session grant lookup used by the CLI before creating an approval. */
@@ -1097,21 +1124,25 @@ export class RunService {
     }
     if (approval.status !== 'pending') return approval;
     if (approval.expiresAt && approval.expiresAt.getTime() < Date.now()) {
-      await this.prisma.runApproval.updateMany({
+      const now = new Date();
+      const expired = await this.prisma.runApproval.updateMany({
         where: { id: approvalId, userId, runId: null, status: 'pending' },
-        data: { status: 'expired', decidedAt: new Date() },
+        data: { status: 'expired', decidedAt: now },
       });
+      if (expired.count) recordApprovalLifecycle('gateway', undefined, 'expired', approvalId, approval.createdAt, now);
       return this.getExternalApproval(approvalId, userId);
     }
-    await this.prisma.runApproval.updateMany({
+    const now = new Date();
+    const changed = await this.prisma.runApproval.updateMany({
       where: { id: approvalId, userId, runId: null, status: 'pending' },
       data: {
         status: decision === 'approved' ? 'approved' : 'rejected',
         scope,
         decidedBy: userId,
-        decidedAt: new Date(),
+        decidedAt: now,
       },
     });
+    if (changed.count) recordApprovalLifecycle('gateway', undefined, decision === 'approved' ? 'approved' : 'rejected', approvalId, approval.createdAt, now);
     return this.getExternalApproval(approvalId, userId);
   }
 }
@@ -1124,3 +1155,5 @@ function priorityRankOf(priority: string): number {
   if (priority === 'background') return 2;
   return 1;
 }
+
+export type CancelledSubagentEvidence = { parentRunId: string; childRunId: string; stepId: string };

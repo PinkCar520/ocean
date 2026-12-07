@@ -1,16 +1,15 @@
+import { cliTestArgs } from './cliTestArgs.js';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
+import { SessionStore } from '../utils/session-store.js';
 
-const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
-const tsx = createRequire(import.meta.url).resolve('tsx');
+
 const run = promisify(execFile);
 const summary = { goal: 'Retain the closed first step', constraints: [], fileChanges: [],
   failedTests: [], completedTools: ['read-0'], pendingWork: [] };
@@ -21,9 +20,18 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
   const workspace = join(root, 'workspace');
   const calls: Array<{ role: string; content: string; tool_call_id?: string }[]> = [];
   const summaries: string[] = [];
+  const telemetry: any[] = [];
   let modelSteps = 0;
   const server = createServer(async (req, res) => {
     try {
+      if (req.method === 'POST' && req.url === '/v1/traces') {
+        let raw = '';
+        for await (const part of req) raw += part;
+        const decoded = JSON.parse(raw);
+        telemetry.push(...decoded.resourceSpans.flatMap((r: any) => r.scopeSpans.flatMap((s: any) => s.spans)));
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+        return;
+      }
       if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
         res.writeHead(404).end();
         return;
@@ -37,6 +45,7 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
           ...base, object: 'chat.completion',
           choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(summary) } }],
+          usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
         }));
         return;
       }
@@ -65,9 +74,12 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
     await mkdir(workspace);
     await mkdir(home);
     await writeFile(join(workspace, 'fixture.txt'), 'fixture');
-    const args = ['--import', tsx, cli, '-p', '--output-format', 'json', '--workspace', workspace,
+    const args = [...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
       '--user', 'compaction-test', '--model', 'compaction-fixture', '--tools', 'file_read', '--setting-sources', ''];
     const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
+      OCEAN_ENABLE_TELEMETRY: 'true', OTEL_SDK_DISABLED: 'false', OTEL_TRACES_EXPORTER: 'otlp',
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `http://127.0.0.1:${address.port}/v1/traces`,
+      OTEL_EXPORTER_OTLP_COMPRESSION: 'none', OTEL_EXPORTER_OTLP_TRACES_COMPRESSION: 'none',
       OCEAN_API_KEY: 'fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture',
       LOCAL_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LOCAL_MODEL: 'compaction-fixture' };
@@ -79,7 +91,8 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
     const first = await execute('read the fixture in three stages');
     expect(first).toMatchObject({ status: 'succeeded', sessionId: expect.any(String) });
     const sessionPath = join(home, '.ocean', 'sessions', `${first.sessionId}.json`);
-    const saved = JSON.parse(await readFile(sessionPath, 'utf8'));
+    const sessions = new SessionStore(join(home, '.ocean', 'sessions'));
+    const saved = await sessions.loadPersisted(first.sessionId, workspace);
     expect(saved.compaction).toMatchObject({ covered: 3, summary: JSON.stringify(summary) });
     expect(saved.messages.map((m: { role: string }) => m.role))
       .toEqual(['user', 'assistant', 'tool', 'assistant', 'tool', 'assistant', 'tool', 'assistant']);
@@ -90,7 +103,7 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
     // Simulate persisted, bounded metadata written by the existing task plan
     // and worktree helpers. The CLI must load it in the new process.
     await writeFile(sessionPath, JSON.stringify({
-      ...saved,
+      ...JSON.parse(await readFile(sessionPath, 'utf8')),
       plan: { revision: 1, mode: 'plan', tasks: [{ id: '1', subject: 'Persisted plan fixture', status: 'todo' }] },
       worktree: { path: workspace, branch: 'persisted-branch-fixture' },
       subagent: { parentSessionId: 'fixture-parent', toolCallId: 'fixture-child', agent: 'reader', inputDigest: 'fixture', status: 'unknown' },
@@ -107,10 +120,31 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
     expect(state).toContain('fixture-child');
     expect(state).toContain('unknown');
     expect(calls[4].filter(m => m.role === 'system').map(m => JSON.stringify(m.content)).join(' ')).not.toContain('Persisted plan fixture');
-    const savedAgain = JSON.parse(await readFile(sessionPath, 'utf8'));
+    const savedAgain = await sessions.loadPersisted(first.sessionId, workspace);
     expect(savedAgain.compaction).toEqual(saved.compaction);
     expect(JSON.stringify(savedAgain.messages)).not.toContain('Persisted plan fixture');
-    expect(savedAgain.subagent.status).toBe('unknown');
+    expect(savedAgain.subagent?.status).toBe('unknown');
+
+    const attr = (span: any, key: string) => {
+      const v = span.attributes?.find((a: any) => a.key === key)?.value;
+      return v?.stringValue ?? (v?.intValue === undefined ? v?.boolValue : Number(v.intValue));
+    };
+    const compactSpans = telemetry.filter(s => s.name === 'ocean.context.compact');
+    const summarized = compactSpans.find(s => attr(s, 'ocean.context.strategy') === 'summary');
+    expect(summarized).toBeDefined();
+    expect(attr(summarized, 'ocean.context.before_tokens_estimate')).toBeGreaterThan(attr(summarized, 'ocean.context.after_tokens_estimate'));
+    expect(attr(summarized, 'ocean.context.after_tokens_estimate')).toBeLessThan(attr(summarized, 'ocean.context.budget_tokens'));
+    const summaryCalls = telemetry.filter(s => s.name === 'ocean.context.summarize');
+    expect(summaryCalls).toHaveLength(1);
+    expect(summaryCalls[0].parentSpanId).toBe(summarized.spanId);
+    expect(summaryCalls[0].traceId).toBe(summarized.traceId);
+    expect(attr(summaryCalls[0], 'gen_ai.usage.input_tokens')).toBe(100);
+    expect(attr(summaryCalls[0], 'gen_ai.usage.output_tokens')).toBe(20);
+    expect(compactSpans.some(s => attr(s, 'ocean.context.strategy') === 'cached' && attr(s, 'ocean.context.cached') === true)).toBe(true);
+    const wire = JSON.stringify(telemetry);
+    for (const privateText of ['Retain the closed first step', 'Persisted plan fixture', 'read-0', 'fixture.txt', 'compaction-fixture', workspace, 'transcript step']) {
+      expect(wire).not.toContain(privateText);
+    }
 
   } finally {
     server.close();

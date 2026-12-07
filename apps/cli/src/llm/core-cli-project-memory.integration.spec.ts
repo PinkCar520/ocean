@@ -1,11 +1,10 @@
+import { cliTestArgs } from './cliTestArgs.js';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 
@@ -53,14 +52,14 @@ it('remembers and forgets an explicit project note without a permission grant, s
       OCEAN_API_KEY: 'fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture',
       LOCAL_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LOCAL_MODEL: 'project-memory-fixture' };
-    const tsx = createRequire(import.meta.url).resolve('tsx');
-    const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
-    async function run(cwd: string, prompt: string) {
+
+
+    async function run(cwd: string, prompt: string, ...extra: string[]) {
       const start = calls.length;
       const proc = promisify(execFile)(process.execPath, [
-        '--import', tsx, cli, '-p', '--output-format', 'json', '--workspace', cwd,
+        ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', cwd,
         '--user', 'memory-fixture', '--model', 'project-memory-fixture',
-        '--tools', 'project_memory', '--setting-sources', 'user', prompt,
+        '--tools', 'project_memory', '--setting-sources', 'user', ...extra, prompt,
       ], { cwd, env, timeout: 10000 });
       proc.child.stdin?.end();
       const result = JSON.parse((await proc).stdout);
@@ -79,6 +78,10 @@ it('remembers and forgets an explicit project note without a permission grant, s
     expect(recall.id).not.toBe(first.id);
     expect(system(recall.requests[0])).toContain(note);
     expect(system(recall.requests[0])).toContain('current user instructions take precedence');
+    const invocationDenied = await run(project, 'check memory denied by invocation settings', '--settings', JSON.stringify({ deny: ['project_memory'] }));
+    expect(system(invocationDenied.requests[0])).not.toContain(note);
+    const invocationAsked = await run(project, 'check memory requiring invocation approval', '--settings', JSON.stringify({ ask: ['project_memory'] }));
+    expect(system(invocationAsked.requests[0])).not.toContain(note);
     const unrelated = await run(other, 'check isolated project context');
     expect(system(unrelated.requests[0])).not.toContain(note);
 

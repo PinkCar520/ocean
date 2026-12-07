@@ -38,7 +38,9 @@ export async function saveCredentials(creds: { apiKey: string; userId?: string }
     existing = JSON.parse(await fs.readFile(CRED_PATH, 'utf-8'));
   } catch { /* ignore */ }
 
+  // A manually supplied replacement key must not inherit the previous OAuth identity.
   const updated = { ...existing, ...creds, updatedAt: new Date().toISOString() };
+  if (!creds.userId) delete updated.userId;
   await fs.writeFile(CRED_PATH, JSON.stringify(updated, null, 2), 'utf-8');
 
   // Set restrictive permissions (owner read/write only)
@@ -61,11 +63,17 @@ export async function removeCredentials(): Promise<boolean> {
 }
 
 /**
- * Get current user identity (Priority: env > git config > system user)
+ * Get current user identity (Priority: explicit env > matching saved OAuth credentials > git config > system user)
  */
 export async function getAutoUserId(): Promise<string> {
   if (process.env.OCEAN_USER_ID) return process.env.OCEAN_USER_ID;
   if (process.env.OCEAN_WORK_ID) return process.env.OCEAN_WORK_ID;
+  try {
+    const saved = JSON.parse(await fs.readFile(CRED_PATH, 'utf-8'));
+    if (typeof saved.userId === 'string' && saved.userId.trim() &&
+        typeof saved.apiKey === 'string' && saved.apiKey &&
+        (!process.env.OCEAN_API_KEY || process.env.OCEAN_API_KEY === saved.apiKey)) return saved.userId;
+  } catch { /* Fall back to local identity when credentials are unavailable. */ }
   try {
     const { stdout } = await execAsync('git config user.name');
     return stdout.trim() || process.env.USER || 'unknown_dev';

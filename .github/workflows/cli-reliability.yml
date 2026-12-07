@@ -1,0 +1,36 @@
+name: Ocean CLI Reliability
+on:
+  pull_request:
+    paths:
+      - 'apps/cli/scripts/reliabilityCli.mjs'
+      - '.github/workflows/cli-reliability.yml'
+  schedule:
+    - cron: '30 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ocean-cli-reliability-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  soak:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+        with:
+          run_install: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter '@ocean/cli...' build
+      - name: Bounded concurrent multi-turn soak
+        run: node apps/cli/scripts/reliabilityCli.mjs soak

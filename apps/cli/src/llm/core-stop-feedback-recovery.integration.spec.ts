@@ -89,7 +89,11 @@ it.each([
       const file = join(sessionDirectory, `${session.id}.json`);
       const saved = JSON.parse(await readFile(file, 'utf8'));
       if (boundary === 'corrupt receipt') saved.coreTurn.stopFeedback.transcriptDigest = '0'.repeat(64);
-      else if (boundary === 'corrupt after charge') saved.messages.at(-1).content = 'Altered feedback';
+      else if (boundary === 'corrupt after charge') {
+        saved.messages = persisted.messages;
+        delete saved.transcript; delete saved.messageChain;
+        saved.messages.at(-1).content = 'Altered feedback';
+      }
       else delete saved.coreTurn.stopFeedback;
       await writeFile(file, JSON.stringify(saved));
       const resume = runOceanCoreLocal({ ...options, sessionStore: reopened, prompt: '' });

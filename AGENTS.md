@@ -3,6 +3,9 @@
 ## Execution
 Use the actual repository, not completion claims in reports. Read the current commit and the relevant manifest before changes. Keep scope within the authorized task. Reuse existing tooling and avoid duplicate infrastructure. Use module-sized coherent changes, automated tests and reviewed PRs; do not bypass failing checks.
 
+## GitHub documentation
+If you encounter GitHub-related configurations or development features, you must consult the latest official GitHub documentation first (https://docs.github.com/), before designing, implementing, modifying, reviewing, or troubleshooting them. This includes GitHub Actions, reusable workflows, secrets and variables, environments, permissions, rulesets, pull requests, releases, and APIs. Verify the relevant current behavior and constraints against official documentation; cite the relevant source in engineering decisions and acceptance evidence. Do not rely solely on prior knowledge or assumptions.
+
 ## Engineering Harness
 The single development ledger is `docs/engineering-harness/manifest.json`. Status is evidence-based; do not self-assign VERIFIED. Keep unresolved risks and test limitations explicit. Engineering Harness is maintained on demand; `PARTIAL` coverage does not authorize restarting deferred expansion. Use existing GitHub issues for active work and address infrastructure gaps only when a concrete task or regression requires it. Independent reviewers must identify the exact commit and actual execution evidence. A new commit requires revalidation. A clean report is not proof of behavior or complete reference coverage.
 

@@ -1,11 +1,10 @@
+import { cliTestArgs } from './cliTestArgs.js';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 import { SessionStore } from '../utils/session-store.js';
@@ -50,15 +49,15 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     await writeFile(join(skill, 'SKILL.md'), [
       '---', 'name: prompt-fixture', 'description: Research & review fixtures', '---', 'UNACTIVATED_BODY_FIXTURE',
     ].join('\n'));
-    const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
-    const tsx = createRequire(import.meta.url).resolve('tsx');
+
+
     const env = { ...process.env, HOME: home, USERPROFILE: home,
       OCEAN_API_KEY: 'local-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'local-fixture',
       LOCAL_BASE_URL: `http://127.0.0.1:${addr.port}/v1`, LOCAL_MODEL: 'prompt-fixture' };
     const launch = (mode: '' | 'legacy', args: string[]) => {
       const proc = promisify(execFile)(process.execPath, [
-        '--import', tsx, cli, '-p', '--output-format', 'json', '--workspace', workspace,
+        ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
         '--user', 'prompt-fixture', '--model', 'prompt-fixture', '--tools', '', '--setting-sources', '',
         ...args,
       ], { cwd: workspace, env: { ...env, OCEAN_AGENT_CORE: mode }, timeout: 12000 });
@@ -110,7 +109,7 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     expect(prompt.slice(context, addendum)).toContain('HOME_CONTEXT_FIXTURE');
     expect(prompt.slice(context, addendum)).toContain('WORKSPACE_CONTEXT_FIXTURE');
     expect(prompt.slice(addendum)).toBe('TRUSTED_ADDENDUM_FIXTURE');
-    const session = JSON.parse(await readFile(join(ocean, 'sessions', `${saved.sessionId}.json`), 'utf8'));
+    const session = await historicalStore.loadPersisted(saved.sessionId, workspace);
     expect(session.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant']);
     expect(session.coreTurn).toMatchObject({ runId: expect.any(String), promptIndex: 0 });
     expect((await contents('runtime')).some(name => /^runtime-.*\.json$/.test(name))).toBe(true);
@@ -123,13 +122,13 @@ it('uses Core for ephemeral and durable print while preserving historical transc
       { role: 'assistant', content: 'PROMPT_OK' },
       { role: 'user', content: 'First Core prompt' },
     ]);
-    const migratedSession = JSON.parse(await readFile(sessionFile, 'utf8'));
+    const migratedSession = await historicalStore.loadPersisted(legacy.id, workspace);
     expect(migratedSession.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
     expect(migratedSession.coreTurn).toMatchObject({ runId: expect.any(String), promptIndex: 2 });
 
     const launchNonPrint = (...args: string[]) => {
       const proc = promisify(execFile)(process.execPath, [
-        '--import', tsx, cli, '--workspace', workspace, '--user', 'prompt-fixture', ...args,
+        ...cliTestArgs(), '--workspace', workspace, '--user', 'prompt-fixture', ...args,
       ], { cwd: workspace, env: { ...env, OCEAN_AGENT_CORE: '' }, timeout: 12000 });
       proc.child.stdin?.end();
       return proc;
@@ -146,7 +145,7 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     expect(promptRequests).toHaveLength(4);
     expect(promptRequests[3].filter(message => message.role !== 'system').map(message => message.content))
       .toEqual(expect.arrayContaining(['Legacy transcript prompt', 'First Core prompt', 'Positional resume prompt']));
-    const positionalSession = JSON.parse(await readFile(sessionFile, 'utf8'));
+    const positionalSession = await historicalStore.loadPersisted(legacy.id, workspace);
     expect(positionalSession.messages.map((m: { role: string }) => m.role))
       .toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
 
@@ -169,14 +168,14 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     const interactiveId = '11aa0000-0000-4000-8000-000000000003';
     const interactive = await launchNonPrint('--resume', explicitId, '--fork-session', '--session-id', interactiveId);
     expect(interactive.stdout).toContain(`[Session] ${interactiveId}`);
-    expect(JSON.parse(await readFile(join(ocean, 'sessions', `${interactiveId}.json`), 'utf8')).messages)
-      .toEqual(JSON.parse(originalBytes).messages);
+    expect((await historicalStore.loadPersisted(interactiveId, workspace)).messages)
+      .toEqual((await historicalStore.loadPersisted(explicitId, workspace)).messages);
     expect(await readFile(explicitFile, 'utf8')).toBe(originalBytes);
     expect(promptRequests).toHaveLength(beforeInvalid);
     const forked = await execute('', '--resume', explicitId, '--fork-session', '--session-id', forkId, 'Fork prompt');
     expect(forked.sessionId).toBe(forkId);
     expect(await readFile(explicitFile, 'utf8')).toBe(originalBytes);
-    const forkSession = JSON.parse(await readFile(join(ocean, 'sessions', `${forkId}.json`), 'utf8'));
+    const forkSession = await historicalStore.loadPersisted(forkId, workspace);
     expect(forkSession.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
     expect(promptRequests.at(-1)?.filter(m => m.role === 'user').map(m => m.content))
       .toEqual(['Explicit session prompt', 'Fork prompt']);
@@ -202,3 +201,82 @@ it('uses Core for ephemeral and durable print while preserving historical transc
     await rm(root, { recursive: true, force: true });
   }
 }, 90000);
+
+it('executes a configured prompt hook through the compiled CLI provider before the Core turn', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-hook-contract-'));
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  const requests: any[] = [];
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return res.writeHead(404).end();
+      let raw = '';
+      for await (const part of req) raw += part;
+      const body = JSON.parse(raw);
+      requests.push(body);
+      const hook = body.messages.some((m: any) => m.role === 'system' && m.content.includes('evaluating a lifecycle hook'));
+      if (hook) {
+        const payload = body.messages.find((m: any) => m.role === 'user')?.content ?? '';
+        const verdict = payload.includes('BLOCK_FIXTURE') ? { ok: false, reason: 'fixture rejected' } : payload.includes('INVALID_FIXTURE') ? { ok: true, permission: 'allow' } : { ok: true };
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ id: 'hook', object: 'chat.completion', created: 1, model: body.model, choices: [{ index: 0, message: { role: 'assistant', content: JSON.stringify(verdict) }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }));
+      }
+      const chunk = (delta: object, finish_reason: string | null) => 'data: ' + JSON.stringify({ id: 'core', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] }) + '\n\n';
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(chunk({ role: 'assistant', content: 'HOOK_ALLOWED' }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n');
+    } catch { res.destroy(); }
+  });
+  server.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Expected loopback fixture');
+    await mkdir(join(home, '.ocean'), { recursive: true });
+    await mkdir(workspace, { recursive: true });
+    await writeFile(join(home, '.ocean', 'hooks.json'), JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'prompt', prompt: 'Evaluate $ARGUMENTS' }] }] } }), { mode: 0o600 });
+    const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_API_KEY: 'local-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1', DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'local-fixture', LOCAL_BASE_URL: `http://127.0.0.1:${addr.port}/v1`, LOCAL_MODEL: 'hook-fixture' };
+    const launch = (prompt: string) => {
+      const proc = promisify(execFile)(process.execPath, [...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace, '--user', 'hook-fixture', '--model', 'hook-fixture', '--no-session-persistence', '--tools', '', prompt], { cwd: workspace, env, timeout: 15000 });
+      proc.child.stdin?.end();
+      return proc;
+    };
+    expect(JSON.parse((await launch('ALLOW_FIXTURE')).stdout)).toMatchObject({ status: 'succeeded', text: 'HOOK_ALLOWED' });
+    expect(requests).toHaveLength(2);
+    expect(requests[0].stream).not.toBe(true);
+    expect(requests[0].tools ?? []).toHaveLength(0);
+    expect(requests[0].messages.find((m: any) => m.role === 'user').content).toContain('"hook_event_name":"UserPromptSubmit"');
+    expect(requests[1].messages.some((m: any) => m.role === 'user' && m.content === 'ALLOW_FIXTURE')).toBe(true);
+    await expect(launch('BLOCK_FIXTURE')).rejects.toBeDefined();
+    expect(requests).toHaveLength(3);
+    await expect(launch('INVALID_FIXTURE')).rejects.toBeDefined();
+    expect(requests).toHaveLength(4);
+    // The same durable stream session owns both turns, with only one start/end pair.
+    const hookLog = join(workspace, 'session-hooks.jsonl');
+    await writeFile(join(workspace, 'session-hook.cjs'), "const fs = require('node:fs'); const input = JSON.parse(fs.readFileSync(0, 'utf8')); fs.appendFileSync('session-hooks.jsonl', JSON.stringify(input) + '\\n');");
+    const command = '"' + process.execPath + '" session-hook.cjs';
+    await writeFile(join(home, '.ocean', 'hooks.json'), JSON.stringify({ hooks: {
+      SessionStart: [{ hooks: [{ type: 'command', command }] }],
+      SessionEnd: [{ hooks: [{ type: 'command', command }] }],
+      UserPromptSubmit: [{ hooks: [{ type: 'command', command }] }],
+    } }), { mode: 0o600 });
+    const single = await launch('LIFECYCLE_SINGLE');
+    expect(JSON.parse(single.stdout)).toMatchObject({ status: 'succeeded' });
+    const singleEvents = (await readFile(hookLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    expect(singleEvents.map(event => event.hook_event_name)).toEqual(['SessionStart', 'UserPromptSubmit', 'SessionEnd']);
+    expect(singleEvents[0].session_id).toBe(singleEvents[2].session_id);
+    await writeFile(hookLog, '');
+    const stream = promisify(execFile)(process.execPath, [...cliTestArgs(), '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--workspace', workspace, '--user', 'hook-fixture', '--model', 'hook-fixture', '--tools', ''], { cwd: workspace, env, timeout: 20000 });
+    stream.child.stdin?.end(JSON.stringify({ type: 'user', text: 'LIFECYCLE_FIRST' }) + '\n' + JSON.stringify({ type: 'user', text: 'LIFECYCLE_SECOND' }) + '\n');
+    const streamResults = (await stream).stdout.trim().split('\n').map(line => JSON.parse(line)).filter(event => event.type === 'result');
+    expect(streamResults.map(event => event.status)).toEqual(['succeeded', 'succeeded']);
+    expect(streamResults[0].sessionId).toBe(streamResults[1].sessionId);
+    const streamEvents = (await readFile(hookLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    expect(streamEvents.map(event => event.hook_event_name)).toEqual(['SessionStart', 'UserPromptSubmit', 'UserPromptSubmit', 'SessionEnd']);
+    expect(streamEvents[0].session_id).toBe(streamResults[0].sessionId);
+    expect(streamEvents[3].session_id).toBe(streamResults[0].sessionId);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60000);

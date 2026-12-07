@@ -143,6 +143,8 @@ it('routes paginated resource templates through an authenticated Gateway tool an
   const tools = createMcpResourceTools(pool);
   const list = tools.find(tool => tool.name === 'mcp_list_resource_templates')!;
   const read = tools.find(tool => tool.name === 'mcp_read_resource')!;
+  const prompts = tools.find(tool => tool.name === 'mcp_list_prompts')!;
+  const getPrompt = tools.find(tool => tool.name === 'mcp_get_prompt')!;
   const ctx = { ...owner, runId: 'fixture-run' };
   try {
     expect(list.permissionServer?.({ server: 'docs' })).toBe('docs');
@@ -157,7 +159,43 @@ it('routes paginated resource templates through an authenticated Gateway tool an
       contents: [{ uri: 'fixture://docs/42', text: 'Fixture document' }],
     });
     await expect(list.execute({ server: 'docs' }, { ...ctx, userId: 'another-user' })).rejects.toThrow('does not expose resources');
+    await expect(prompts.execute({ server: 'docs' }, ctx)).resolves.toMatchObject({ nextCursor: 'next', prompts: [{ name: 'review' }] });
+    await expect(prompts.execute({ server: 'docs', cursor: 'next' }, ctx)).resolves.toMatchObject({ prompts: [{ name: 'archive' }] });
+    await expect(getPrompt.execute({ server: 'docs', name: 'review', arguments: { target: 'file' } }, ctx)).resolves.toMatchObject({ messages: [{ role: 'user', content: { type: 'text', text: 'Review file' } }] });
+    await expect(getPrompt.execute({ server: 'docs', name: 'review' }, { ...ctx, userId: 'another-user' })).rejects.toThrow('does not expose prompts');
   } finally {
     await pool.onModuleDestroy();
   }
 });
+
+it('owns a fresh inline transport per approved delivery and never replaces the shared tenant connection', async () => {
+ const owner = { userId: 'inline-owner' };
+ const config = { id: 'docs', name: 'Docs', command: process.execPath, args: [resolve('../cli/src/mcp/fixtures/echo.mjs')], enabled: true };
+ const pool = new MCPClientPool({ loadConfig: () => ({ mcpServers: [config] }) } as any, { get: () => undefined } as any, {} as any, {} as any);
+ const inline = { ...owner, inlineServer: config };
+ try {
+  await expect(pool.callServerTool(owner, 'docs', 'echo', { text: 'parent' })).resolves.toMatchObject({ content: [{ text: 'parent' }] });
+  await expect(pool.callServerTool(inline, 'docs', 'echo', { text: 'child' })).resolves.toMatchObject({ content: [{ text: 'child' }] });
+  await expect(pool.callServerTool(inline, 'other', 'echo', { text: 'no' })).rejects.toThrow('target mismatch');
+  const abort = new AbortController(); abort.abort();
+  await expect(pool.listServerTools({ ...inline, signal: abort.signal }, 'docs')).rejects.toThrow();
+  await expect(pool.callServerTool(owner, 'docs', 'echo', { text: 'parent survives' })).resolves.toMatchObject({ content: [{ text: 'parent survives' }] });
+ } finally { await pool.onModuleDestroy(); }
+}, 30000);
+
+it('reuses the same child-owned stdio session across approved deliveries and never silently reconnects a lost session', async () => {
+ const config = { id: 'docs', name: 'Docs', command: process.execPath, args: [resolve('../cli/src/mcp/fixtures/echo.mjs'), '--stateful-counter'], enabled: true };
+ const pool = new MCPClientPool({ loadConfig: () => ({ mcpServers: [] }) } as any, { get: () => undefined } as any, {} as any, {} as any);
+ const renew = jest.fn(async () => true);
+ const session = { runId: 'child-a', workerId: 'worker-a', firstUse: true, renew };
+ const scope = { userId: 'owner', inlineServer: config, inlineSession: session };
+ try {
+  await expect(pool.callServerTool(scope, 'docs', 'echo', { text: 'first' })).resolves.toMatchObject({ content: [{ text: '1:first' }] });
+  const continuation = { ...scope, inlineSession: { ...session, firstUse: false } };
+  await expect(pool.callServerTool(continuation, 'docs', 'echo', { text: 'second' })).resolves.toMatchObject({ content: [{ text: '2:second' }] });
+  await expect(pool.callServerTool({ ...continuation, userId: 'another' }, 'docs', 'echo', { text: 'bad' })).rejects.toThrow('session lost');
+  await expect(pool.callServerTool({ ...continuation, inlineSession: { ...session, firstUse: false, workerId: 'another-worker' } }, 'docs', 'echo', { text: 'bad' })).rejects.toThrow('session lost');
+  await pool.invalidateAll();
+  await expect(pool.callServerTool(continuation, 'docs', 'echo', { text: 'not replayed' })).rejects.toThrow('session lost');
+ } finally { await pool.onModuleDestroy(); }
+}, 30000);

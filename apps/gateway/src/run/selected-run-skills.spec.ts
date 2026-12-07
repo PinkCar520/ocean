@@ -67,6 +67,15 @@ describe('selectedRunSkillMetadata', () => {
     await expect(selectedRunSkillMetadata(tx as never, 'owner', input)).rejects.toThrow('budget');
   });
 
+  it('honors explicit user invocation policy without treating manual-only skills as model calls', async () => {
+    const tx = { skill: { findMany: jest.fn().mockResolvedValue([{ ...row, manifest: { 'user-invocable': false } }]) } };
+    await expect(selectedRunSkillMetadata(tx as never, 'owner', { selectedSkillRefs: ['skill-id'] })).rejects.toThrow('not user-invocable');
+    tx.skill.findMany.mockResolvedValue([{ ...row, manifest: { 'disable-model-invocation': true } }]);
+    await expect(selectedRunSkillMetadata(tx as never, 'owner', { selectedSkillRefs: ['skill-id'] })).resolves.toMatchObject({
+      selectedSkillBindings: [{ id: 'skill-id' }],
+    });
+  });
+
   it('validates the frozen version and policy without consulting the mutable registry', async () => {
     const tx = { skill: { findMany: jest.fn().mockResolvedValue([row]) } };
     const original = await selectedRunSkillMetadata(tx as never, 'owner', { selectedSkillRefs: ['skill-id'] });

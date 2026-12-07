@@ -37,6 +37,10 @@ export interface ToolContext {
   getSessionId?: () => string;
   runId?: string;
   toolCallId?: string;
+  /** Host-only invocation channel, never part of a tool input schema. */
+  skillInvocation?: 'user';
+  /** Host-only child execution channel; never a model input. */
+  skillFork?: (skill: LoadedSkill, instructions: string, args?: string, body?: string) => Promise<{ taskId: string; agent: string; result: string }>;
   signal?: AbortSignal;
 }
 
@@ -57,7 +61,16 @@ export interface SkillManifest {
   description: string;
   'allowed-tools'?: string[];
   'requires-approval'?: string[];
+  'disable-model-invocation'?: boolean;
+  'user-invocable'?: boolean;
+  'argument-hint'?: string;
+  arguments?: string[];
+  paths?: string[];
   compatibility?: string;
+  context?: 'inline' | 'fork';
+  agent?: string;
+  /** Plugin command author selects a supported shell; host policy still applies. */
+  shell?: 'bash'|'powershell';
   locales?: Record<string, {
     displayName: string;
     description: string;
@@ -70,6 +83,8 @@ export interface LoadedSkill {
   manifest: SkillManifest;
   content: string;
   sourcePath: string;
+  /** Host-derived metadata for installed plugin commands, not frontmatter. */
+  pluginCommand?: { dataDirectory?: string };
 }
 
 // ─── LLM System ──────────────────────────────────────────────

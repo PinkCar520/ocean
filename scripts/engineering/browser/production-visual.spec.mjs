@@ -61,11 +61,105 @@ async function verifyOpaqueTextContrast(locator){
 }
 async function shell(page,host,lang,theme,info,records){
  const tr=locales[lang],prefix=host+'-'+lang+'-'+theme;
+ // Autocomplete is a stateless model request, not a visual fixture mutation.
+ // Install the exact endpoint handler before the first editor interaction and
+ // keep it for the page lifetime (including delayed/debounced requests).
+ await page.route(url=>url.pathname==='/api/chat/autocomplete',async route=>{
+  if(route.request().method()!=='POST')return route.fallback();
+  let body;
+  try{body=route.request().postDataJSON();}catch{}
+  if(typeof body?.prefix!=='string')return route.fulfill({status:400,json:{message:'Invalid autocomplete request'}});
+  return route.fulfill({status:200,json:{completion:''}});
+ });
  const sidebar=page.getByRole('button',{name:tr.sidebar.new_chat,exact:true});
  await expect(sidebar).toBeVisible({timeout:30000});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.classList.contains('dark'))).toBe(theme==='dark');
  const composer=page.locator('[data-chat-composer]');
  await capture(page,info,prefix+'-chat',composer,records);
+ const composerSurface=composer.locator('[data-composer-layout]');
+ const editor=composer.locator('.tiptap[contenteditable="true"]');
+ await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
+ const compactHeight=await composerSurface.evaluate(el=>el.getBoundingClientRect().height);
+ const welcome=page.locator('[data-chat-welcome]');
+ const switcher=page.locator('[data-chat-space-switcher]');
+ const pane=page.locator('[data-chat-pane]');
+ await expect(welcome).toBeVisible();
+ await expect(switcher).toBeVisible();
+ const getSwitcherTop=()=>switcher.evaluate(el=>el.getBoundingClientRect().top);
+ const switcherTop=await getSwitcherTop();
+ const welcomeGap=await page.evaluate(()=>{
+  const welcome=document.querySelector('[data-chat-welcome]').getBoundingClientRect();
+  const composer=document.querySelector('[data-chat-composer]').getBoundingClientRect();
+  return composer.top-welcome.bottom;
+ });
+ expect(welcomeGap).toBeGreaterThanOrEqual(-1);
+ expect(welcomeGap).toBeLessThanOrEqual(2);
+ const headerOffset=await pane.evaluate(el=>document.querySelector('[data-chat-space-switcher]').getBoundingClientRect().top-el.getBoundingClientRect().top);
+ expect(Math.abs(headerOffset)).toBeLessThanOrEqual(1);
+ const shortText=lang==='zh'?'请继续':'Continue';
+ const completionResponse=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/chat/autocomplete'&&response.request().method()==='POST'&&response.request().postDataJSON()?.prefix===shortText);
+ await editor.fill(shortText);
+ const completion=await completionResponse;
+ expect(completion.status()).toBe(200);
+ expect(await completion.json()).toEqual({completion:''});
+ await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
+ // Long input exceeds the available compact editor width in either language.
+ const longText=lang==='zh'?'请检查当前项目的代码质量并给出可执行的改进建议。'.repeat(12):'Review the current project and explain the remaining quality issues. '.repeat(12);
+ await editor.fill(longText);
+ await expect(composerSurface).toHaveAttribute('data-composer-layout','expanded');
+ await expect.poll(()=>composerSurface.evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThan(compactHeight);
+ await expect(editor).toContainText(longText.trim());
+ await expect.poll(getSwitcherTop).toBe(switcherTop);
+ await capture(page,info,prefix+'-composer-expanded',editor,records);
+ await editor.fill('');
+ await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
+ await expect(editor).toBeFocused();
+ await expect.poll(getSwitcherTop).toBe(switcherTop);
+ // Use a synthetic audio stream only for deterministic UI evidence. The real
+ // browser recorder is exercised; the transcription endpoint is intercepted.
+ if(host==='web'){
+  await page.evaluate(()=>{
+   Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{
+    const audio=new AudioContext();
+    await audio.resume();
+    const source=audio.createOscillator(),dest=audio.createMediaStreamDestination();
+    source.connect(dest);source.start();
+    const track=dest.stream.getAudioTracks()[0],stop=track.stop.bind(track);
+    track.stop=()=>{stop();source.stop();void audio.close();};
+    return dest.stream;
+   }});
+  });
+  const microphone=composer.getByRole('button',{name:tr.chat.voice_dictation,exact:true});
+  await microphone.click();
+  await expect(composerSurface).toHaveAttribute('data-composer-voice','recording');
+  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
+  await expect(editor).toBeHidden();
+  await expect.poll(()=>composerSurface.evaluate((el,baseline)=>Math.abs(el.getBoundingClientRect().height-baseline),compactHeight)).toBeLessThanOrEqual(1);
+  await capture(page,info,prefix+'-composer-dictation',composer.locator('[data-voice-waveform]'),records);
+  await composer.getByRole('button',{name:tr.chat.voice_cancel,exact:true}).click();
+  await expect(composerSurface).toHaveAttribute('data-composer-voice','idle');
+  await expect(editor).toBeVisible();
+
+  // Completing dictation must populate the existing editor, not send a message.
+  const draft=lang==='zh'?'草稿':'Draft';
+  const transcript=lang==='zh'?'继续':'continue';
+  await page.route('**/api/chat/audio/transcribe',route=>route.fulfill({json:{success:true,text:transcript}}));
+  await editor.fill(draft);
+  await microphone.click();
+  await expect(composerSurface).toHaveAttribute('data-composer-voice','recording');
+  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
+  await expect(editor).toBeHidden();
+  // A visual capture also gives the real MediaRecorder time to collect samples.
+  await capture(page,info,prefix+'-composer-dictation-draft',composer.locator('[data-voice-waveform]'),records);
+  await composer.getByRole('button',{name:tr.chat.voice_finish,exact:true}).click();
+  await expect(composerSurface).toHaveAttribute('data-composer-voice','idle');
+  await expect(editor).toHaveText(draft+' '+transcript);
+  await editor.fill('');
+  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
+  await page.unroute('**/api/chat/audio/transcribe');
+ }
+
+
  await composer.getByTitle(tr.chat.approval_center,{exact:true}).click();
  const picker=page.getByRole('heading',{name:tr.approval_center.mode_title,exact:true});
  await capture(page,info,prefix+'-permission-picker',picker,records);
@@ -161,8 +255,10 @@ for(const [lang,theme] of profiles){
 async function captureLogin(page,info,prefix,records){
  const language=page.locator('#auth-language');
  await expect(language).toBeVisible();
+ await expect(language).toBeEnabled();
  for(const [lang,tr] of Object.entries(locales)){
   await language.selectOption(lang);
+  await expect(language).toHaveValue(lang);
   const title=page.getByRole('heading',{name:tr.auth.login_title,exact:true});
   await expect(page.locator('input[type=password]')).toBeVisible();
   await capture(page,info,prefix+'-'+lang,title,records);
@@ -183,4 +279,22 @@ test('signed-out production entrypoints',async({page},info)=>{
   await desktop.goto('http://127.0.0.1:5192/');
   await captureLogin(desktop,info,'desktop-login',records);
  }finally{writeFileSync(info.outputPath('evidence.json'),JSON.stringify({records,status:'candidate-not-approved'},null,2));await electron.close();}
+});
+
+test('Gateway unavailable production entrypoint',async({browser},info)=>{
+ const context=await browser.newContext({viewport:{width:1280,height:800},locale:'zh-CN',reducedMotion:'reduce'});
+ const records=[];
+ try{
+  await context.addCookies([{name:'ocean_session',value:'visual-unavailable',url:'http://127.0.0.1:5191',httpOnly:true}]);
+  const page=await context.newPage();
+  await page.goto('http://127.0.0.1:5191/auth');
+  const title=page.getByText(locales.zh.app_status.unavailable,{exact:true});
+  const retry=page.getByRole('button',{name:locales.zh.app_status.retry,exact:true});
+  await expect(title).toHaveCSS('font-weight','500');
+  await expect(retry).toHaveCSS('height','36px');
+  await capture(page,info,'web-gateway-unavailable',title,records);
+ }finally{
+  writeFileSync(info.outputPath('evidence.json'),JSON.stringify({records,status:'candidate-not-approved'},null,2));
+  await context.close();
+ }
 });

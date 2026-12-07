@@ -23,7 +23,7 @@
     "unverified"
   ],
   "nextCapabilityId": "CAP-GATEWAY-E2E",
-  "updatedAt": "2026-12-05",
+  "updatedAt": "2026-12-07",
   "capabilities": [
     {
       "id": "CAP-PERMISSION-DECISION",
@@ -333,7 +333,9 @@
       "status": "partial",
       "aEvidence": [
         "restored-src/src/tools/AgentTool/resumeAgent.ts:63",
-        "restored-src/src/tools/AgentTool/resumeAgent.ts:84"
+        "restored-src/src/tools/AgentTool/resumeAgent.ts:84",
+        "restored-src/src/tools/AgentTool/runAgent.ts",
+        "restored-src/src/tools/SkillTool/SkillTool.ts"
       ],
       "bEvidence": [
         "apps/cli/src/subagents/delegate.ts",
@@ -345,19 +347,39 @@
         "apps/gateway/src/worker/worker.service.ts",
         "apps/gateway/prisma/migrations/20261117000001_subagent_runs/migration.sql",
         "apps/gateway/test/worker.postgres.e2e-spec.ts",
-        "migration/capabilities/subagents-checkpoints-tokenizer.md"
+        "migration/capabilities/subagents-checkpoints-tokenizer.md",
+        "apps/cli/src/llm/core-local-runtime.ts",
+        "apps/cli/src/tools/skill-tool.ts",
+        "apps/cli/src/skills/core-session-skills.ts",
+        "apps/gateway/src/run/registry-skill-activation.ts",
+        "apps/gateway/src/run/selected-run-skills.ts",
+        "apps/gateway/src/worker/tool-executor.ts",
+        "apps/gateway/src/worker/run-runner.ts",
+        "apps/cli/src/types.ts",
+        "apps/cli/src/skills/pluginPromptShell.ts"
       ],
       "contractTests": [
         "apps/cli/src/subagents/delegate.spec.ts",
         "apps/cli/src/utils/session-store.spec.ts",
         "apps/gateway/src/run/subagent-runs.service.spec.ts",
-        "apps/gateway/test/worker.postgres.e2e-spec.ts"
+        "apps/gateway/test/worker.postgres.e2e-spec.ts",
+        "apps/cli/src/skills/core-session-skills.spec.ts",
+        "apps/cli/src/llm/core-cli-skill-scope.integration.spec.ts",
+        "apps/gateway/src/run/subagent-skill-preload.spec.ts",
+        "apps/cli/src/llm/core-local-runtime.spec.ts",
+        "apps/cli/src/skills/pluginPromptShell.spec.ts"
       ],
       "testResult": "2026-11-17: all 22 migrations applied to isolated pgvector PG16; Gateway 49 suites / 303 tests, E2E 2 suites / 24 tests, CLI 28 files / 176 tests passed, zero skipped; CLI/Gateway tsc, Prisma validate, diff check passed. Separate real Worker SIGKILL/resume now runs a persisted child Run, reuses the original child model step, completes the parent subagent step and requeues/completes the parent. Duplicate child creation returns the same Run; changed input and premature parent resume reject.",
       "gaps": [
         "CLI delegate_task remains locally persisted; automatic CLI-to-Gateway delegation routing is not wired.",
         "Gateway agent names label work but do not yet select per-agent tool/policy templates.",
-        "Failure/cancellation reconciliation branches are implemented but have not received separate real-process fault injection."
+        "Failure/cancellation reconciliation branches are implemented but have not received separate real-process fault injection.",
+        "2026-12-06: CLI fork Skill execution and named MCP child composition bc1ad64 / 1ff31fc passed Quality Gate 47644589865 and CLI Reliability 47644589828 at 63b0b6a; fork compiled CLI integration explicitly passed. Inline lifecycle f68f873 implementation awaits new exact-head CI and complete child transport/approval acceptance. Gateway fork dispatch and fork plugin shell directives remain open.",
+        "2026-12-06: Gateway registry model-invoked fork implemented using transactional Core claim and durable child Run; source revision/visibility/policy checked on child dispatch. Exact-head CI and independent acceptance pending. Explicit preselected fork, mixed batches and fork shell/model overrides not delivered; Gateway agent-specific MCP remains open.",
+        "2026-12-06: ce4c14f Fork E2E failed because unquoted multiword positional argument yielded only first token and default simulated response echoed guidance; fixture now uses quoted literal and retains leak assertions. Independent SIGKILL test timed out before model step; cause not established, remains open.",
+        "2026-12-06: ce4c14f PostgreSQL failure has a confirmed fixture argument mismatch (named placeholder tokenizes unquoted two files); concurrent 5a31000 quotes argument. Added failed Fork Run cancellation in test teardown, preserving isolation oracle; separate SIGKILL startup failure remains unclassified pending rerun.",
+        "2026-12-07: CLI plugin Fork Skill shell directives now run as hidden deterministic Core child preprocessing tools with durable receipts, inherited restrictions, parent live authorization without command grants, and projected child-only instructions. Plain named shell scopes only; qualified command-rule parity and non-plugin skill shell support remain open. CI and compiled runtime acceptance pending.",
+        "2026-12-07: added durable Core child journal, parent/provider isolation and excluded shell denial tests; retain legacy no-shell fork input fingerprint. New tests pending execution."
       ]
     },
     {
@@ -386,7 +408,7 @@
         "apps/gateway/test/worker.postgres.e2e-spec.ts",
         "apps/cli/src/utils/process-lock.spec.ts"
       ],
-      "testResult": "2026-11-17: all 22 migrations applied to isolated pgvector PG16; Gateway 49 suites / 303 tests, E2E 2 suites / 24 tests, CLI 28 files / 176 tests passed, zero skipped; CLI/Gateway tsc, Prisma validate, diff check passed. Gateway checkpoint.write/rollback tools require normal approval and administrator-mapped Space roots; real Worker E2E verifies no write before approval, persisted checkpoint ID, conflict refusal after an external edit and successful rollback after expected content is restored. CLI and Gateway now share the Node-only core checkpoint implementation. 2026-12-05 (UTC+8): #167 lock consolidation commit ccf933e9ac0034eefcc91e6a0e5b1c3ba2b42d93 passed Quality #1164 (47445963080) and Native #64 (47445963040). Local process-lock regressions cover active owner refusal, exited owner reclamation, both lock APIs using the same protocol, legacy/foreign/damaged lock refusal, and preservation of Session/Runtime CAS and query-only journal reconciliation. This is not filesystem-wide or physical power-loss acceptance.",
+      "testResult": "2026-11-17: all 22 migrations applied to isolated pgvector PG16; Gateway 49 suites / 303 tests, E2E 2 suites / 24 tests, CLI 28 files / 176 tests passed, zero skipped; CLI/Gateway tsc, Prisma validate, diff check passed. Gateway checkpoint.write/rollback tools require normal approval and administrator-mapped Space roots; real Worker E2E verifies no write before approval, persisted checkpoint ID, conflict refusal after an external edit and successful rollback after expected content is restored. CLI and Gateway now share the Node-only core checkpoint implementation. 2026-12-05 (UTC+8): #167 lock consolidation commit ccf933e9ac0034eefcc91e6a0e5b1c3ba2b42d93 passed Quality #1164 (47445963080) and Native #64 (47445963040). Local process-lock regressions cover active owner refusal, exited owner reclamation, both lock APIs using the same protocol, legacy/foreign/damaged lock refusal, and preservation of Session/Runtime CAS and query-only journal reconciliation. This is not filesystem-wide or physical power-loss acceptance. 2026-12-07 B10 scope review: existing shared checkpoint journal, controlled CLI writes, approval-bound Gateway write, cross-process crash/concurrency/conflict tests reviewed; reference fileHistory.ts tracks message-level snapshots, intentionally not replaced by a second history engine. Confirmed UTF-8 TextDecoder default strips BOM (local Node primitive probe), and incoming NUL/invalid UTF-16 could produce unsupported checkpoint text. Candidate preserves BOM and rejects non-roundtrippable/NUL content before journal or any file mutation. Added byte-exact rollback and multi-file preflight tests; repository tests not executed locally. Retain PARTIAL and documented non-cooperating writer/lock/power-loss limitations; full Gateway rollback via Worker and abort propagation remain acceptance checks. 2026-12-07 B09–B13 joint closeout baseline f3cd33c83a19d4033aff9e111d1c053e2a384165: Quality Gate 47737221644; CLI 820/820 (107 files), Gateway 487 pass/8 skip, focused CLI 129/129 (job 146360101403), isolated Worker 100 pass/2 skip (146360101581), visual 15/15 (146360166671), Reliability PASS 47737221642. Real-model Eval 146360101777 both bug-fix/feature HARBOR_TRIAL_FAILED with two UPSTREAM_TIMEOUT diagnostics each; overall gate FAIL. No status promotion. Checkpoints 10/10 passed. Closeout adds actual HTTP approval/Worker rollback through a separate owned Run after existing external-write conflict check, keeping no-write-before-approval assertion and durable receipt. New candidate test pending. 2026-12-07 owner-approved scoped B09–B13 joint delivery closeout at be044e7766dd11295d3e64c432f9ec716debd14f: Quality Gate 47740505416 and CLI Reliability 47740505313 completed SUCCESS; 15 applicable jobs passed (OLO iOS skipped). Raw job 146370363585: Core 32/32, CLI 820/820 (107 files), Gateway 487 pass/8 skip, focused CLI 129/129, Harbor Offline 4/4. PG job 146370364063: Worker 100 pass/2 skip; live Eval 146370364587: bug-fix and feature PASS; visual 146370413731: 15/15. Module delivery closure is owner acceptance, not full reference equivalence. PR #175 explicitly remains open/unmerged; no CI waiver or capability status promotion. Checkpoints 10/10 and expanded actual HTTP/approval/Worker rollback fixture passed. Cancellation propagation and documented filesystem race/power-loss limits remain distinct from scoped delivery.",
       "gaps": [
         "Existing-file replacement still has a final comparison-to-rename race against non-cooperating writers; atomic no-clobber creation is protected.",
         "Same-host reclamation uses confirmed process exit, identity matching and a per-owner fence, not lock age. Legacy, foreign or interrupted-reaping locks require manual verification. PID reuse may prevent automatic reclamation; mixed binaries, shared filesystems and abrupt power-loss durability remain unverified."
@@ -467,7 +489,8 @@
       "aEvidence": [
         "restored-src/src/services/mcp/client.ts",
         "restored-src/src/services/mcp/config.ts",
-        "restored-src/src/services/mcp/normalization.ts"
+        "restored-src/src/services/mcp/normalization.ts",
+        "restored-src/src/tools/AgentTool/runAgent.ts"
       ],
       "bEvidence": [
         "apps/gateway/src/mcp/mcp-client.pool.ts",
@@ -485,7 +508,21 @@
         "apps/gateway/src/mcp/mcp-oauth.controller.ts",
         "apps/gateway/src/mcp/mcp-oauth.service.spec.ts",
         "apps/gateway/src/mcp/mcp-transport.factory.ts",
-        "migration/capabilities/mcp-oauth.md"
+        "migration/capabilities/mcp-oauth.md",
+        "apps/cli/src/subagents/delegate.ts",
+        "apps/cli/src/llm/core-local-runtime.ts",
+        "apps/cli/src/mcp/client.ts",
+        "apps/cli/src/tools/index.ts",
+        "apps/cli/src/tools/core-tool-adapter.ts",
+        "apps/cli/src/repl.ts",
+        "apps/cli/src/ui/app.tsx",
+        "apps/gateway/src/run/subagent-policy.ts",
+        "apps/gateway/src/worker/run-runner.ts",
+        "apps/gateway/src/worker/tool-executor.ts",
+        "apps/gateway/src/tool/mcp-resource.tools.ts",
+        "apps/gateway/src/worker/inline-mcp-owner.ts",
+        "apps/gateway/src/run/outbox.service.ts",
+        "apps/gateway/src/worker/worker.service.ts"
       ],
       "contractTests": [
         "apps/gateway/src/mcp/mcp-client.pool.spec.ts",
@@ -494,14 +531,25 @@
         "apps/gateway/src/runtime/tool.runtime.spec.ts",
         "apps/gateway/src/mcp/mcp-credentials.service.spec.ts",
         "apps/gateway/test/worker.postgres.e2e-spec.ts",
-        "apps/gateway/src/mcp/mcp-oauth.service.spec.ts"
+        "apps/gateway/src/mcp/mcp-oauth.service.spec.ts",
+        "apps/cli/src/subagents/delegate.spec.ts",
+        "apps/cli/src/mcp/client.spec.ts",
+        "apps/gateway/src/run/subagent-policy.spec.ts"
       ],
       "testResult": "2026-11-16: pre-registered MCP OAuth implemented: authenticated authorization and disconnect; public callback bound to encrypted one-time state, PKCE S256, ten-minute TTL, provider configuration and persistent revocation epoch. AES-256-GCM per-principal/server records with AAD, private permissions, atomic writes/fsync. Cross-instance rotating refresh serialized with exclusive directory locks. HTTP/SSE transports resolve principal tokens on each request and reject cross-origin/resource mismatch/redirects without replaying tool requests. Real local OAuth/token server covers PKCE, callback replay, expired/config-changed state, tenant isolation, wrong key, restart, refresh deduplication/rotation and disconnect invalidating pending callbacks. Authenticated HTTP E2E covers public callback and identity spoof rejection. Full isolated acceptance passed: all 21 migrations; Gateway 46 suites / 297 tests, E2E 21, CLI 170; zero skipped; CLI/Gateway tsc, Prisma validate and diff check passed.",
       "gaps": [
         "OAuth providers require administrator-preconfigured endpoints and registered client IDs; RFC metadata discovery/dynamic client registration are not implemented.",
         "Provider-side token revocation is not implemented; disconnect deletes local tokens and revokes pending local callbacks.",
         "A process killed during a refresh leaves a fail-closed lock requiring operator verification/removal; refresh outcome reconciliation is not implemented.",
-        "No external live-provider OAuth acceptance; real network contracts use an isolated local OAuth endpoint."
+        "No external live-provider OAuth acceptance; real network contracts use an isolated local OAuth endpoint.",
+        "2026-12-06: named CLI child MCP composition tests passed at 63b0b6a. Inline scoped manager, startup approval, same-name isolation and cleanup added in f68f873; added real stdio manager lifecycle regression. New CI and compiled CLI approval/cancellation/transport end-to-end proof pending; Gateway agent-specific MCP assembly remains open.",
+        "2026-12-06: Gateway named MCP operator policy, nested server intersection, model schema projection, execution/approval target fences and paginated prompts added; exact-head CI and full Worker child MCP dynamic acceptance pending. Gateway inline transient MCP connections remain open; do not run arbitrary project stdio commands in the server process.",
+        "2026-12-06: added PostgreSQL Worker test for named agent MCP schema projection, once-only approval, real stdio call and out-of-scope server denial. Await exact-head execution; no new PASS claimed.",
+        "2026-12-06: ce4c14f PostgreSQL named MCP real stdio Worker approval/isolation test PASS. Gateway inline operator config accepts named/inline definitions, persists only config identity, checks live revision, opens fresh delivery-owned connection and disposes on completion/failure/cancellation. Stateful child-wide connection continuity across durable Worker deliveries remains open; tests and exact-head CI pending.",
+        "2026-12-06: ce4c14f PG job 146076255859 named MCP E2E PASS. 5a31000 operator-only inline per-delivery transport binds config digest without persisting secrets, closes in finally; added Worker inline stdio/approval/same-name non-fallback and config-drift rejection E2E. Not yet run; per-delivery reconnect differs from child-long connection lifetime and does not establish stateful MCP session parity.",
+        "2026-12-07: e65327e Quality Gate 47653713795 failed Gateway Transport TS2345/TS2322 and inline MCP configuration drift E2E (Run queued rather than failed). Corrected typed transport local and terminal classification before tool preparation. Fork and SIGKILL E2E no longer failed in job 146095376308. Reverify exact head; upstream Eval timeout retained; stateful child lifetime remains open.",
+        "2026-12-07: implement child-run-owned inline MCP session cache with durable Worker affinity, lease renewal, bounded idle cleanup and fail-closed lost-session semantics; real stdio counter regression added, exact-head CI and cross-process ownership/recovery E2E pending. External server state cannot be restored after Worker death; no transparent reconnect or replay claimed.",
+        "2026-12-07: expanded PostgreSQL Worker inline MCP scenario to two separately approved tool turns with persistent stdio counter, concurrent claimant exclusion and unchanged config-drift rejection. Added cancellation checks after asynchronous owner renewal. Test evidence pending execution; actual process loss/recovery and live HTTP/SSE stateful acceptance not yet certified."
       ],
       "notes": "Each logical user/workspace owns a separate MCPClientManager, per-user config home, env overlay, tool cache and lifecycle. Config priority is built-in < user < project < workspace-local; tool names align with the permission namespace. Environment refresh is lazy at the next tool-discovery request; no idle filesystem watcher is claimed. OAuth API and encryption-key/provider configuration are documented in migration/capabilities/mcp-oauth.md. New provisioning and OAuth flows do not return token/secret values through public APIs."
     },
@@ -532,7 +580,13 @@
         "apps/cli/src/utils/session-store.ts",
         "apps/cli/src/utils/agent-transcript-port.ts",
         "packages/shared/core/src/agent-execution-engine.ts",
-        "docs/architecture/v2/AGENT_PLATFORM_DESIGN.md#1128-a01-非最终-stop-反馈的轮次边界"
+        "docs/architecture/v2/AGENT_PLATFORM_DESIGN.md#1128-a01-非最终-stop-反馈的轮次边界",
+        "apps/cli/src/repl.core-integration.spec.ts",
+        "apps/cli/src/utils/lifecycle-hooks.ts",
+        "apps/cli/src/llm/core-cli-prompt-contract.integration.spec.ts",
+        "apps/cli/src/llm/compaction.ts",
+        "apps/cli/src/llm/compaction.spec.ts",
+        "apps/cli/src/utils/lifecycle-hooks.spec.ts"
       ],
       "contractTests": [
         "apps/gateway/src/worker/gateway-hooks.spec.ts",
@@ -541,9 +595,12 @@
         "apps/gateway/test/worker.postgres.e2e-spec.ts",
         "apps/cli/src/repl.core-integration.spec.ts",
         "apps/cli/src/llm/core-local-runtime.integration.spec.ts",
-        "apps/cli/src/llm/core-stop-feedback-recovery.integration.spec.ts"
+        "apps/cli/src/llm/core-stop-feedback-recovery.integration.spec.ts",
+        "apps/cli/src/llm/core-cli-prompt-contract.integration.spec.ts",
+        "apps/cli/src/llm/compaction.spec.ts",
+        "apps/cli/src/utils/lifecycle-hooks.spec.ts"
       ],
-      "testResult": "2026-11-16: isolated pgvector PG16 acceptance: 21 migrations deployed; Gateway 44 suites / 292 tests; E2E 2 suites / 19 tests; CLI 28 files / 170 tests, zero skipped. CLI/Gateway tsc, Prisma validate and diff check passed. HTTP hooks POST actual lifecycle JSON to a real local server; redirects and non-success statuses fail closed. Prompt hooks use Worker ModelGateway without tools, require strict ok/reason verdicts, enforce deadlines and propagate abortSignal to AI SDK. Real PostgreSQL/Worker test proves PostToolUse feedback persists alongside the known succeeded tool result and reaches the next model turn without replay. HTTP policy follow-up: anchored literal/wildcard allowedHttpHookUrls enforced before any request (empty list denies all); httpHookAllowedEnvVars controls $VAR/${VAR} header interpolation; unknown variables are blanked and CR/LF/NUL stripped. Real HTTP red/green contract passed. Full acceptance rerun: Gateway 44 suites / 293 tests, E2E 19, CLI 170, zero skipped; 21 migrations, typechecks, Prisma validate, diff check passed. Live-model prerequisite acceptance was executed against configured default and DeepSeek providers on 2026-11-16; both selected the same DeepSeek provider and returned Insufficient Balance. Prompt-hook live acceptance remains blocked, not passed. 2026-11-21: isolated HTTP/Worker acceptance verifies PermissionRequest input replacement reaches tool execution and deny/interrupt cancels the Run without dispatching the tool. 2026-11-22 Core v2 PR #18 workflow 44943557057 passed TypeScript, CLI/Gateway unit, HTTP E2E, permission/fault regressions, real PostgreSQL Worker/provider acceptance, including shared Core events asserted in actual Worker. Overall remains partial: CLI Ink and complex Gateway parity, crash recovery reconciliation, skills/context still not fully verified. 2026-12-05 (UTC+8): #167 commit cbeaa440ec747c8eddcc7ec242479a9eaa32a078 passed Quality #1162 (47444163118) and Native #62 (47444163105). CLI fault regressions cover exactly-once debit of verified same-Run saved Stop feedback, no repeat hook invocation, original budget cap, repeated recovery write failure, changed receipt rejection, and fail-closed ambiguous legacy feedback. Isolated PostgreSQL Worker verifies normal one/two-turn continuation. Earlier independent review of e2202df1 accepted the receipt design only; the later hardening and hook capability as a whole are not declared independently equivalent.",
+      "testResult": "2026-11-16: isolated pgvector PG16 acceptance: 21 migrations deployed; Gateway 44 suites / 292 tests; E2E 2 suites / 19 tests; CLI 28 files / 170 tests, zero skipped. CLI/Gateway tsc, Prisma validate and diff check passed. HTTP hooks POST actual lifecycle JSON to a real local server; redirects and non-success statuses fail closed. Prompt hooks use Worker ModelGateway without tools, require strict ok/reason verdicts, enforce deadlines and propagate abortSignal to AI SDK. Real PostgreSQL/Worker test proves PostToolUse feedback persists alongside the known succeeded tool result and reaches the next model turn without replay. HTTP policy follow-up: anchored literal/wildcard allowedHttpHookUrls enforced before any request (empty list denies all); httpHookAllowedEnvVars controls $VAR/${VAR} header interpolation; unknown variables are blanked and CR/LF/NUL stripped. Real HTTP red/green contract passed. Full acceptance rerun: Gateway 44 suites / 293 tests, E2E 19, CLI 170, zero skipped; 21 migrations, typechecks, Prisma validate, diff check passed. Live-model prerequisite acceptance was executed against configured default and DeepSeek providers on 2026-11-16; both selected the same DeepSeek provider and returned Insufficient Balance. Prompt-hook live acceptance remains blocked, not passed. 2026-11-21: isolated HTTP/Worker acceptance verifies PermissionRequest input replacement reaches tool execution and deny/interrupt cancels the Run without dispatching the tool. 2026-11-22 Core v2 PR #18 workflow 44943557057 passed TypeScript, CLI/Gateway unit, HTTP E2E, permission/fault regressions, real PostgreSQL Worker/provider acceptance, including shared Core events asserted in actual Worker. Overall remains partial: CLI Ink and complex Gateway parity, crash recovery reconciliation, skills/context still not fully verified. 2026-12-05 (UTC+8): #167 commit cbeaa440ec747c8eddcc7ec242479a9eaa32a078 passed Quality #1162 (47444163118) and Native #62 (47444163105). CLI fault regressions cover exactly-once debit of verified same-Run saved Stop feedback, no repeat hook invocation, original budget cap, repeated recovery write failure, changed receipt rejection, and fail-closed ambiguous legacy feedback. Isolated PostgreSQL Worker verifies normal one/two-turn continuation. Earlier independent review of e2202df1 accepted the receipt design only; the later hardening and hook capability as a whole are not declared independently equivalent. 2026-12-06 B09: reference executeUserPromptSubmitHooks and existing legacy Chat Loop inspected; default single-query/print, readline and native Ink hosts dispatch UserPromptSubmit before Core, native before reference resolution. Added mocked REPL block/no-dispatch regression. New candidate not executed; no status promotion or full native/Gateway parity claim. 2026-12-07 B09: reference execPromptHook.ts/hookHelpers.ts reviewed; CLI production load binds lazy selected-model tool-free JSON evaluator, existing timeout/abort/trust boundary, bounded input/output and no permission grants; compiled CLI HTTP fixture covers allow/block/invalid verdict and no Core dispatch after rejection. Deliberate Ocean differences: selected model, no history or tools, malformed/provider failure fail closed. Authored only, execution pending. Previous e65327e CI native/Reliability pass but Gateway TS failure, PG inline MCP test failure and paid upstream timeout retained; concurrent 0e02524 addresses Gateway blockers, not yet certified. 2026-12-07 B09 CLI auto summary PreCompact/PostCompact lifecycle wiring: reference hooks.ts 3961–4095 inspected; dispatch before summarize and after accepted persistence, auto matcher, no cached/microcompact event, post failure cannot discard committed snapshot; ordering/block/failure regressions authored, not executed. Deliberate differences: pre-block is fail closed, post is observational, no reference custom-instructions output injection or manual/other host events yet. Actual compiled CLI event fixture remains pending. 2026-12-07 B09: reference hooks.ts SessionStart/SessionEnd and 1500ms shutdown cap reviewed. Native Ink host dispatches initial startup/resume and explicit clear/new/resume transitions, final exit/login cleanup with bounded observational lifecycle helper, source/reason matching and fresh trust check. Unit tests authored; actual native event sequence and single-query/readline/SDK stream/Gateway/compact session events pending. No context injection or full reference equivalence claimed. 2026-12-07 B09: local single-query and print own a session lifecycle; structured stream retains one owner across sequential turns and closes after queue drain; readline start/clear/new/resume/EOF/exit use same owner and drain active input before bounded shutdown. Compiled HTTP fixture extended for single and multi-turn stream event sequences; REPL mock regression updated. Authored only, CI pending; no Gateway/session-compact/context-injection parity claim. 2026-12-07 B09–B13 joint closeout baseline f3cd33c83a19d4033aff9e111d1c053e2a384165: Quality Gate 47737221644; CLI 820/820 (107 files), Gateway 487 pass/8 skip, focused CLI 129/129 (job 146360101403), isolated Worker 100 pass/2 skip (146360101581), visual 15/15 (146360166671), Reliability PASS 47737221642. Real-model Eval 146360101777 both bug-fix/feature HARBOR_TRIAL_FAILED with two UPSTREAM_TIMEOUT diagnostics each; overall gate FAIL. No status promotion. Actual CLI prompt contract 2/2, lifecycle-hooks 12/12 and durable Worker prompt hook SDK wire fixture passed; native/readline/compaction-specific event parity and real provider hook verdict remain unverified. 2026-12-07 owner-approved scoped B09–B13 joint delivery closeout at be044e7766dd11295d3e64c432f9ec716debd14f: Quality Gate 47740505416 and CLI Reliability 47740505313 completed SUCCESS; 15 applicable jobs passed (OLO iOS skipped). Raw job 146370363585: Core 32/32, CLI 820/820 (107 files), Gateway 487 pass/8 skip, focused CLI 129/129, Harbor Offline 4/4. PG job 146370364063: Worker 100 pass/2 skip; live Eval 146370364587: bug-fix and feature PASS; visual 146370413731: 15/15. Module delivery closure is owner acceptance, not full reference equivalence. PR #175 explicitly remains open/unmerged; no CI waiver or capability status promotion. CLI prompt contract 2/2 and lifecycle-hooks 12/12 passed; actual SDK wire Worker prompt-hook fixture passed. Retain real-provider prompt-hook, native/readline/compaction event-specific and cross-host parity limitations.",
       "gaps": [
         "Prompt verdict and cancellation are contract-tested with an injected model; direct ModelGateway live-provider acceptance now passes, but prompt-hook verdict acceptance is not yet exercised against it.",
         "Standalone tool jobs without a model continuation still fail closed on PostToolUse block.",
@@ -598,9 +655,177 @@
       "gaps": [
         "The streaming tool and approval scenario uses the production AiSdkModelGateway against a local HTTP chat-completions fixture. External provider acceptance through the HTTP/Worker lifecycle has not been run.",
         "Active cancellation is verified against an isolated HTTP provider fixture, including closing the provider stream and continuing the same CLI session. The production external-provider path remains pending.",
-        "Shared Core v2 now has same-event lifecycle parity and real two-tool Gateway Worker acceptance, but cross-host cancellation, permissions, recovery and live-provider parity are not yet comprehensive."
+        "Shared Core v2 now has same-event lifecycle parity and real two-tool Gateway Worker acceptance, but cross-host cancellation, permissions, recovery and live-provider parity are not yet comprehensive.",
+        "2026-12-07 unified B01–B08 closeout: exact d97dfa5 CI 47727822614 / 47727822588 blocked before test execution by CLI TS2367 (terminal login callback state) and UI stale color budget (AuthPage #e9561b count 1 vs baseline 2). Focused compilation repair and tightened existing color baseline; no gate relaxation. New exact-head CI, independent full-scope source/caller review and dynamic acceptance still required. No standalone migration tasks or status promotion."
       ],
       "notes": " 2026-11-22 PR #18: CLI print, readline, Ink and default one-shot dispatch portable AgentExecutionEngine. Gateway queued Worker uses shared AgentRuntime lifecycle in fenced Prisma transactions. Full model/tool proposal batches, restored restrictive Skill scopes and journal-backed CLI recovery added. Gateway queue side effects remain Host Adapter responsibilities; AgentExecutionEngine owns model planning and the durable lifecycle. No equivalent promotion without final verified CI and mainline parity. CV2-001 / CV2-019: Gate the provider on durable tool readiness and build the CLI for PostgreSQL cross-entry replay. See docs/audit/core-v2/07-LEDGER-RECONCILIATION.md."
+    },
+    {
+      "id": "CAP-CLI-TYPEAHEAD",
+      "title": "CLI typeahead, command discovery and user-selected context references",
+      "priority": "P1",
+      "status": "partial",
+      "aEvidence": [
+        "restored-src/src/hooks/useTypeahead.tsx",
+        "restored-src/src/hooks/fileSuggestions.ts",
+        "restored-src/src/hooks/unifiedSuggestions.ts",
+        "restored-src/src/native-ts/file-index/index.ts",
+        "restored-src/src/utils/suggestions/commandSuggestions.ts",
+        "restored-src/src/utils/suggestions/skillUsageTracking.ts",
+        "restored-src/src/utils/plugins/loadPluginCommands.ts",
+        "restored-src/src/services/mcp/client.ts",
+        "restored-src/src/utils/attachments.ts",
+        "restored-src/src/utils/promptShellExecution.ts",
+        "restored-src/src/utils/frontmatterParser.ts",
+        "restored-src/src/utils/bash/shellCompletion.ts",
+        "restored-src/src/utils/suggestions/shellHistoryCompletion.ts"
+      ],
+      "bEvidence": [
+        "apps/cli/src/ui/typeaheadTokens.ts",
+        "apps/cli/src/ui/fileSuggestionIndex.ts",
+        "apps/cli/src/utils/fileIndex/index.ts",
+        "apps/cli/src/ui/contextReferenceIndex.ts",
+        "apps/cli/src/ui/referenceExtras.ts",
+        "apps/cli/src/ui/contextReferences.ts",
+        "apps/cli/src/ui/slashCommands.ts",
+        "apps/cli/src/ui/mcpPromptCommands.ts",
+        "apps/cli/src/ui/message-input.tsx",
+        "apps/cli/src/ui/PromptInputFooterSuggestions.tsx",
+        "apps/cli/src/skills/loader.ts",
+        "apps/cli/src/plugins/registry.ts",
+        "apps/cli/src/mcp/client.ts",
+        "apps/cli/src/utils/permissions/directoryCompletion.ts",
+        "apps/cli/src/skills/pluginCommandContent.ts",
+        "apps/cli/src/skills/pluginPromptShell.ts",
+        "apps/cli/src/llm/core-local-runtime.ts",
+        "apps/cli/src/ui/shellCompletion.ts"
+      ],
+      "contractTests": [
+        "apps/cli/src/ui/typeaheadTokens.spec.ts",
+        "apps/cli/src/ui/fileSuggestionIndex.spec.ts",
+        "apps/cli/src/ui/referenceExtras.spec.ts",
+        "apps/cli/src/ui/contextReferences.spec.ts",
+        "apps/cli/src/ui/slashCommands.spec.ts",
+        "apps/cli/src/ui/mcpPromptCommands.spec.ts",
+        "apps/cli/src/skills/loader.spec.ts",
+        "apps/cli/src/mcp/client.spec.ts",
+        "apps/cli/src/ui/design/terminal-render.spec.tsx",
+        "apps/cli/src/ui/contextReferenceIndex.spec.ts",
+        "apps/cli/src/utils/permissions/directoryCompletion.spec.ts",
+        "apps/cli/src/plugins/plugin-skill-lifecycle.integration.spec.ts",
+        "apps/cli/src/skills/core-session-skills.spec.ts",
+        "apps/cli/src/skills/pluginPromptShell.spec.ts",
+        "apps/cli/src/llm/core-local-runtime.spec.ts",
+        "apps/cli/src/ui/shellCompletion.spec.ts"
+      ],
+      "testResult": "2026-12-06: PR #175 source migration, exact source blob verified for the TypeScript Nucleo-style index (11e4dbda57d22a00178f7c7c4a8725e9c280516a). Fuse and unified ranking committed at 3e23cafe8cbba1596fc34eae754b56982e60363d; common-prefix/session-title/directory completion at e860cf749f74e0456038b812757a69d1181b4215. Latest CLI Reliability run 47636855303 pending at inspection; no final pass or independent real-model acceptance claimed. 2026-12-06: explicit directory picker connected (12adc960c437395f49a71f3c9d8d4c6377422030); Git metadata refresh/cache (065d8eaea206c21673dd00d3346a6d380c1854dd); MCP resource text/binary projection and image bounds added. Fresh CI and independent real-model acceptance pending. 2026-12-06: commit d9a7e5a CI 47637586305 confirms CLI 104 suites / 789 tests passed, native macOS/Ubuntu and real-model Eval jobs succeeded; Gateway 33 suites failed to compile traced approval verdict. Explicit generic fix 39652abb pending verification. Plugin default/custom command directories and verified root/skill-directory substitution committed at 2d51533d, acceptance pending. 2026-12-06: Plugin session and data variables implemented at e86bc0d; previous CLI Reliability 47638876954 succeeded, Quality Gate 47638876934 cancelled. Content-safe declared user config substitution and persistent data fixtures added; fresh CI pending. 2026-12-06: reference ignore matcher wired to fresh authorized reads for tracked, untracked and cached candidates; acceptance pending. 2026-12-06: 72528ce CLI Reliability 47639534568 passed; Quality Gate 47639534579 cancelled. Ripgrep ignore rules committed at 52f5e97. Explicit user plugin shell directives, shell frontmatter and durable result projection committed at ae4da75; pending CLI Reliability 47640152560 and Quality Gate 47640152577 at inspection. Added exact receipt, failure, and Core execution contract tests; no pass claimed for newest changes. 2026-12-06: current-Run activation event binding, per-activation shell IDs, reserved provider ID protection, literal replacement handling and user/model activation regression fixtures added. Fresh CI pending. 2026-12-06: ee41b08 adds explicit ! shell execution through Core and command/file/variable/history completion with cursor-safe replacement. Current-Run plugin shell CI 47640467915/47640467951 was still running at inspection; preceding runs 47640241739/47640241745 cancelled. New shell tests committed, not yet accepted.",
+      "gaps": [
+        "Reference attachment lifecycle and all content variants not fully migrated; MCP interactive ask approval is not implemented in the reference resolver.",
+        "Explicit /add-dir now uses the host directory picker for external/empty directories; ordinary @ discovery still excludes empty directories and does not traverse external paths.",
+        "Git metadata cache and root/CWD .ignore/.rgignore filtering connected. Explicit ! shell mode and command/PATH, permitted workspace file, variable-name and history completion connected. Native shell compgen/zsh-specific completion, external and empty directory discovery, advanced shell quoting and nested ignore behavior remain partial.",
+        "Usage ranking uses bounded Ocean prompt history rather than reference persistent per-skill counters.",
+        "Plugin variables, content-safe options and current-Run user/model activation shell preprocessing connected through normal Core authorization and receipts. Historical prompt projection after compaction, option configuration UI/secure storage, Model/Effort metadata and full real-shell acceptance remain pending."
+      ],
+      "notes": "Preserve Ocean's command menu ordering, workspace trust, permission gates, versioned Skill activation and native command dispatch. File and remote suggestions do not grant tool authority. Explicit /resume selection resolves to a stable ID; /add-dir Enter submits the typed path rather than implicitly selecting another directory. Status remains partial until contract and real-product acceptance are verified. Explicit shell preprocessing uses deterministic invocation IDs, exact paired receipts, bounded outputs, and a model-request-only projection; transcript evidence remains unchanged. PowerShell requires an available authorized host tool rather than silently falling back to Bash. Explicit ! uses normal Core Bash authorization and durable receipts rather than asking the provider to generate a shell call; completion is metadata-only and does not execute candidates. Shell path suggestions are limited to the existing authorized workspace index."
+    },
+    {
+      "id": "CAP-PLUGIN-LIFECYCLE",
+      "title": "Local plugin installation, contributions and lifecycle",
+      "priority": "P1",
+      "status": "partial",
+      "aEvidence": [
+        "restored-src/src/utils/plugins/pluginLoader.ts:1617–1758",
+        "restored-src/src/utils/plugins/loadPluginHooks.ts",
+        "restored-src/src/utils/plugins/loadPluginAgents.ts",
+        "restored-src/src/utils/plugins/loadPluginCommands.ts",
+        "restored-src/src/utils/plugins/installedPluginsManager.ts"
+      ],
+      "bEvidence": [
+        "apps/cli/src/plugins/registry.ts",
+        "apps/cli/src/commands/plugins.ts",
+        "apps/cli/src/skills/loader.ts",
+        "apps/cli/src/subagents/delegate.ts",
+        "apps/cli/src/utils/lifecycle-hooks.ts"
+      ],
+      "contractTests": [
+        "apps/cli/src/plugins/plugin-skill-lifecycle.integration.spec.ts",
+        "apps/cli/src/skills/loader.spec.ts",
+        "apps/cli/src/utils/lifecycle-hooks.spec.ts"
+      ],
+      "testResult": "2026-12-07 B11: existing local install/list/update/enable/disable/uninstall and Skills/Commands/Agents contribution code inspected. Confirmed Hooks registry required directory while LifecycleHooks required regular JSON file. Candidate discovers conventional hooks/hooks.json and explicit relative files or compatible directories, deduplicates, rejects escaped/symlink paths and unsafe files; extended actual CLI command lifecycle fixture covers default/explicit hook execution, disabled/removed contribution, version mismatch and update, path isolation. Authored tests not executed locally; exact integrated CI pending. 2026-12-07 B09–B13 joint closeout baseline f3cd33c83a19d4033aff9e111d1c053e2a384165: Quality Gate 47737221644; CLI 820/820 (107 files), Gateway 487 pass/8 skip, focused CLI 129/129 (job 146360101403), isolated Worker 100 pass/2 skip (146360101581), visual 15/15 (146360166671), Reliability PASS 47737221642. Real-model Eval 146360101777 both bug-fix/feature HARBOR_TRIAL_FAILED with two UPSTREAM_TIMEOUT diagnostics each; overall gate FAIL. No status promotion. Existing real CLI plugin lifecycle passed. Closeout replaces abandoned mkdir lock with shared process-owner lock at same plugins.lock path; actual child-process exit before registry publication fixture preserves installed entry, then normal CLI disable reclaims dead owner. Legacy ownerless lock still requires operator review. New candidate tests pending. 2026-12-07 owner-approved scoped B09–B13 joint delivery closeout at be044e7766dd11295d3e64c432f9ec716debd14f: Quality Gate 47740505416 and CLI Reliability 47740505313 completed SUCCESS; 15 applicable jobs passed (OLO iOS skipped). Raw job 146370363585: Core 32/32, CLI 820/820 (107 files), Gateway 487 pass/8 skip, focused CLI 129/129, Harbor Offline 4/4. PG job 146370364063: Worker 100 pass/2 skip; live Eval 146370364587: bug-fix and feature PASS; visual 146370413731: 15/15. Module delivery closure is owner acceptance, not full reference equivalence. PR #175 explicitly remains open/unmerged; no CI waiver or capability status promotion. Real CLI plugin lifecycle including interrupted registry writer recovery passed; ownerless legacy locks require verification and broader agent/revocation/marketplace parity remains unverified.",
+      "gaps": [
+        "Full actual plugin agent invocation and installed contribution refresh/revocation acceptance remain pending.",
+        "Shared process-owner lock and interrupted registry writer regression passed at be044e7. Legacy ownerless locks require operator verification; source files remain live local directories.",
+        "Reference marketplace/distribution/dependency resolution, managed plugin policies, MCP/LSP/output-style extensions and secure option storage not claimed; assess required scope before expanding."
+      ],
+      "notes": "B11 scope is local extension lifecycle and isolation per OCEAN_AGENT_PLATFORM.md, not an unapproved marketplace. Existing plugin variables and shell receipts tracked in CAP-CLI-TYPEAHEAD. No equivalence or release acceptance claim."
+    },
+    {
+      "id": "CAP-PROMPT-SYSTEM",
+      "title": "Prompt composition and lower-trust context projection",
+      "priority": "P1",
+      "status": "partial",
+      "aEvidence": [
+        "restored-src/src/constants/systemPromptSections.ts"
+      ],
+      "bEvidence": [
+        "apps/cli/src/llm/system-prompt.ts",
+        "apps/cli/src/llm/chat.ts",
+        "apps/cli/src/repl.ts",
+        "apps/cli/src/ui/app.tsx",
+        "apps/cli/src/llm/core-cli-project-memory.integration.spec.ts",
+        "apps/cli/src/llm/core-local-runtime.ts",
+        "apps/cli/src/llm/core-cli-prompt-contract.integration.spec.ts",
+        "apps/gateway/src/worker/run-runner.ts",
+        "apps/gateway/src/runtime/prompt.composer.ts",
+        "apps/gateway/src/ai/ai-sdk-model-gateway.ts"
+      ],
+      "contractTests": [
+        "apps/cli/src/llm/system-prompt.spec.ts",
+        "apps/cli/src/llm/core-cli-project-memory.integration.spec.ts",
+        "apps/cli/src/llm/core-cli-prompt-contract.integration.spec.ts"
+      ],
+      "testResult": "2026-12-07 B12: existing CLI layered identity, catalog, trusted replacement/addendum and project memory context reviewed, reference systemPromptSections.ts inspected. Actual Gateway Worker projects selected/activated guidance at user authority and forwards validated explicit system/addendum; compatibility PromptComposer is not evidence of default Worker use. Confirmed CLI automatic memory recall created a separate default policy, losing invocation-specific settings/rule sources. Candidate passes active Host policy to composer, builds production turn prompt after submit hook (Ink after reference resolution), preserves explicit full override and raw append. Extended actual compiled CLI provider fixture for invocation deny/ask omission; authored only, not locally executed. 2026-12-07 B09–B13 joint closeout baseline f3cd33c83a19d4033aff9e111d1c053e2a384165: Quality Gate 47737221644; CLI 820/820 (107 files), Gateway 487 pass/8 skip, focused CLI 129/129 (job 146360101403), isolated Worker 100 pass/2 skip (146360101581), visual 15/15 (146360166671), Reliability PASS 47737221642. Real-model Eval 146360101777 both bug-fix/feature HARBOR_TRIAL_FAILED with two UPSTREAM_TIMEOUT diagnostics each; overall gate FAIL. No status promotion. Compiled CLI prompt contract and invocation-specific memory omission fixtures passed. Gateway default prompt/preference and cross-host projection remain review items. 2026-12-07 owner-approved scoped B09–B13 joint delivery closeout at be044e7766dd11295d3e64c432f9ec716debd14f: Quality Gate 47740505416 and CLI Reliability 47740505313 completed SUCCESS; 15 applicable jobs passed (OLO iOS skipped). Raw job 146370363585: Core 32/32, CLI 820/820 (107 files), Gateway 487 pass/8 skip, focused CLI 129/129, Harbor Offline 4/4. PG job 146370364063: Worker 100 pass/2 skip; live Eval 146370364587: bug-fix and feature PASS; visual 146370413731: 15/15. Module delivery closure is owner acceptance, not full reference equivalence. PR #175 explicitly remains open/unmerged; no CI waiver or capability status promotion. Compiled CLI prompt contract and project memory invocation deny/ask fixture passed. Gateway default/preference projection and cross-host/cache parity remain unverified.",
+      "gaps": [
+        "Compiled CLI regression passed at be044e7; complete cross-host default prompt acceptance remains unverified.",
+        "Gateway default system prompt and user preferences projection require acceptance review; do not assume compatibility composer executes on default path.",
+        "Full reference caching and prompt section parity not claimed; existing tool-level authorization remains authoritative."
+      ],
+      "notes": "Scope is layered effective prompt, actual host projection and trust boundaries. Avoid a second prompt engine or unapproved reference-wide expansion."
+    },
+    {
+      "id": "CAP-HARNESS-GUARDRAILS",
+      "title": "Harness runtime limits and synchronous submission ownership",
+      "priority": "P1",
+      "status": "partial",
+      "aEvidence": [
+        "restored-src/src/utils/QueryGuard.ts",
+        "restored-src/src/query.ts"
+      ],
+      "bEvidence": [
+        "packages/shared/core/src/agent-execution-engine.ts",
+        "packages/shared/core/src/tool-runtime.ts",
+        "packages/shared/core/src/permission-policy.ts",
+        "apps/cli/src/repl.ts",
+        "apps/cli/src/index.ts",
+        "apps/cli/src/ui/app.tsx",
+        "apps/cli/src/ui/submissionGuard.ts",
+        "apps/gateway/src/worker/run-runner.ts",
+        "apps/gateway/src/skill/workspace-policy.ts",
+        "apps/gateway/src/sandbox/egress-policy.ts"
+      ],
+      "contractTests": [
+        "apps/cli/src/ui/submissionGuard.spec.ts",
+        "packages/shared/core/src/agent-execution-protocol.spec.ts",
+        "apps/gateway/test/worker.postgres.e2e-spec.ts"
+      ],
+      "testResult": "2026-12-07 B13: reviewed real Core model decision validation, persisted resume turn budget, Gateway administrator/request/child minimum turn limit, SDK input and pending queue limits, tool output bounds and workspace policy. Reference QueryGuard.ts confirms synchronous ownership independent of React batching. Native Ink submission depended on captured isThinking state; async slash commands did not set that state. Candidate adds a synchronous owner around complete submit handler including command paths, releases only in finally after actual settlement, blocks permission-mode shortcut during submission, retains cancellation and no forced early release; authored same-tick, stale-release and error cleanup tests, not executed locally. Previous 9ff6a56 Quality Gate 47734755602 raw job 146352079329: Core 32/32, CLI 817/817, focused 129/129, including new B09–B12 regressions. PostgreSQL and live Eval jobs succeeded; browser zh light/dark visual failed. No gate weakening. 2026-12-07 B09–B13 joint closeout baseline f3cd33c83a19d4033aff9e111d1c053e2a384165: Quality Gate 47737221644; CLI 820/820 (107 files), Gateway 487 pass/8 skip, focused CLI 129/129 (job 146360101403), isolated Worker 100 pass/2 skip (146360101581), visual 15/15 (146360166671), Reliability PASS 47737221642. Real-model Eval 146360101777 both bug-fix/feature HARBOR_TRIAL_FAILED with two UPSTREAM_TIMEOUT diagnostics each; overall gate FAIL. No status promotion. Three synchronous submission ownership tests passed; real native burst/command overlap still needs direct evidence. 2026-12-07 owner-approved scoped B09–B13 joint delivery closeout at be044e7766dd11295d3e64c432f9ec716debd14f: Quality Gate 47740505416 and CLI Reliability 47740505313 completed SUCCESS; 15 applicable jobs passed (OLO iOS skipped). Raw job 146370363585: Core 32/32, CLI 820/820 (107 files), Gateway 487 pass/8 skip, focused CLI 129/129, Harbor Offline 4/4. PG job 146370364063: Worker 100 pass/2 skip; live Eval 146370364587: bug-fix and feature PASS; visual 146370413731: 15/15. Module delivery closure is owner acceptance, not full reference equivalence. PR #175 explicitly remains open/unmerged; no CI waiver or capability status promotion. SubmissionGuard 3/3 passed; direct native burst/async command scenario and broader limits matrix remain unverified; OS sandbox remains C04.",
+      "gaps": [
+        "Actual native terminal burst submit/async slash command overlap regression remains to be verified at exact integrated SHA.",
+        "Complete cross-host guardrail matrix, product configuration limits, cancellation propagation and streaming output/resource bounds require product acceptance review; existing code is not a universal resource quota.",
+        "OS sandbox runtime enforcement belongs to C04; permission policy remains B05, not duplicated."
+      ],
+      "notes": "B13 scoped review and focused defect fix, not full reference equivalence. Keep existing runtime and permission engines, no new policy layer or broader unrelated capability expansion."
     }
   ]
 }

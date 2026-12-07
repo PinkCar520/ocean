@@ -386,3 +386,46 @@ it('rejects structurally invalid recovery summaries and retries safely', async (
   expect(generate).toHaveBeenCalledTimes(2);
   expect(persist).toHaveBeenCalledTimes(1);
 });
+
+
+it('dispatches automatic compaction hooks once around the committed summary, not cached reuse', async () => {
+  generate.mockClear();
+  const events: string[] = [];
+  generate.mockImplementation(async () => { events.push('summary'); return { text: JSON.stringify(summary) }; });
+  let snapshot: Compaction | undefined;
+  const hooks = { run: vi.fn(async (event: string, input: Record<string, unknown>) => {
+    events.push(event);
+    expect(input.trigger).toBe('auto');
+    if (event === 'PostCompact') {
+      expect(snapshot?.summary).toBe(input.compact_summary);
+      throw new Error('post hook fixture failure');
+    }
+    return { blocked: false, reason: '' };
+  }) };
+  const persist = async (value: Compaction) => { snapshot = value; events.push('persist'); };
+  const warning = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const messages = history();
+    const context = await compactContext(messages, { model: {}, systemPrompt: '', budget: 5000, scope: 'hook-order', hooks, persist });
+    expect(events).toEqual(['PreCompact', 'summary', 'persist', 'PostCompact']);
+    expect(snapshot).toBeDefined();
+    expect(warning).toHaveBeenCalledOnce();
+    expect(await compactContext(messages, { model: {}, systemPrompt: '', budget: 5000, scope: 'hook-order', previous: snapshot, hooks, persist })).toEqual(context);
+    expect(events).toHaveLength(4);
+  } finally { warning.mockRestore(); }
+});
+
+it('does not summarize or persist after a blocked PreCompact and does not report PostCompact after failed persistence', async () => {
+  generate.mockClear();
+  const persist = vi.fn();
+  const run = vi.fn(async () => ({ blocked: true, reason: 'pre blocked' }));
+  await expect(compactContext(history(), { model: {}, systemPrompt: '', budget: 5000, scope: 'pre-block', hooks: { run }, persist })).rejects.toThrow('pre blocked');
+  expect(run).toHaveBeenCalledOnce();
+  expect(generate).not.toHaveBeenCalled();
+  expect(persist).not.toHaveBeenCalled();
+  run.mockClear();
+  run.mockResolvedValue({ blocked: false, reason: '' });
+  generate.mockResolvedValue({ text: JSON.stringify(summary) });
+  await expect(compactContext(history(), { model: {}, systemPrompt: '', budget: 5000, scope: 'hook-persist-failure', hooks: { run }, persist: async () => { throw new Error('disk unavailable'); } })).rejects.toThrow('Context compaction failed');
+  expect(run).toHaveBeenCalledOnce();
+});

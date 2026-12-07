@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import { createCheckpointTool } from './checkpoint.js';
 import { jsonSchema } from 'ai';
 import { z } from 'zod';
-import type { McpClientManager } from '../mcp/client.js';
+import { McpClientManager, type McpServerEntry } from '../mcp/client.js';
 import { createBashTool, createFileReadTool, createFileWriteTool, createFileEditTool, createFilePatchTool, createGrepTool, createGlobTool } from './core-tools.js';
 import type { LoadedSkill, ToolContext } from '../types.js';
 import { createSkillActivationTool } from './skill-tool.js';
@@ -67,6 +67,38 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
   return tools;
 }
 
+/** Host-only factory reuses ordinary MCP schemas and live permission adapters. */
+export type AgentMcpHost = (servers: readonly McpServerEntry[], authorize: (server: McpServerEntry) => Promise<boolean>, signal: AbortSignal) => Promise<{ tools: Record<string, any>; close: () => Promise<void> }>;
+export function createAgentMcpHost(context: ToolContext, planStorage?: PlanStorage, allowedNames?: ReadonlySet<string>): AgentMcpHost {
+  return async (servers, authorize, signal) => {
+    const policy = new PermissionPolicy(context.cwd, undefined, { mode: context.getPermissionMode ?? context.permissionMode,
+      verifyWorkspaceTrust: context.verifyWorkspaceTrust, settings: context.commandPermissionSettings, sources: context.permissionSources,
+      additionalDirectories: context.commandAdditionalDirectories, sessionId: context.getSessionId ?? (() => context.sessionId) });
+    const taskPlan = getTools(context, [], planStorage).task_plan;
+    const version = policy.getPolicyVersion();
+    const manager = new McpClientManager({ workspacePath: context.cwd }, context.verifyWorkspaceTrust);
+    const check = async (server: McpServerEntry) => {
+      context.verifyWorkspaceTrust?.(); signal.throwIfAborted();
+      return !['plan', 'dontAsk'].includes(policy.getMode()) && !await taskPlan.isPlanMode() &&
+        policy.getPolicyVersion() === version && policy.evaluate('mcp__' + server.id + '__connect', {}, server.id) !== 'deny' &&
+        (!allowedNames || [...allowedNames].some(name => name.startsWith('mcp__' + server.id + '__')));
+    };
+    try {
+      await manager.connectScopedServers(servers, async server => {
+        if (!await check(server) || !await authorize(server)) return false;
+        return check(server);
+      }, signal);
+      for (const server of servers) if (!await check(server)) throw new Error('MCP policy changed during child connection setup');
+      const all = await toAgentToolSet(context, manager, [], planStorage);
+      signal.throwIfAborted();
+      const tools = Object.fromEntries(Object.entries(all).filter(([name, tool]) =>
+        tool.permissionServer && servers.some(server => server.id === tool.permissionServer) &&
+        name.startsWith('mcp__' + tool.permissionServer + '__') && (!allowedNames || allowedNames.has(name))));
+      return { tools, close: () => manager.disconnectAll() };
+    } catch (error) { await manager.disconnectAll(); throw error; }
+  };
+}
+
 /** All local and remote SDK tools expose the same optional authorization gates. */
 interface AgentTool extends CliToolGate {
   description: string;
@@ -74,7 +106,7 @@ interface AgentTool extends CliToolGate {
   toModelOutput?: any;
   requiresApproval: (input: any) => boolean;
   beforeApproval: (input: any) => Promise<string | undefined>;
-  execute: (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string }) => Promise<any>;
+  execute: (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string; skillInvocation?: 'user'; skillFork?: ToolContext['skillFork'] }) => Promise<any>;
 }
 
 /** Adapt local tools to the current AI SDK contract and pass cancellation to executors. */
@@ -377,7 +409,7 @@ export async function toAgentToolSet(
             ? `Permission policy denied ${name}. Check the active Ocean settings.`
             : undefined;
         },
-        execute: async (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string }) => {
+        execute: async (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string; skillInvocation?: 'user'; skillFork?: ToolContext['skillFork'] }) => {
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return { error: `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.` };
           }
@@ -448,7 +480,7 @@ export async function toAgentToolSet(
             if (permissionPolicy.getPolicyVersion() !== policyVersion) throw new Error('Permission policy changed during file operation.');
           };
           const evaluateCheckpointPath = (tool: 'file_read' | 'file_write', target: string) => permissionPolicy.evaluate(tool, { path: target });
-          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, getSandboxPolicy: cwd => permissionPolicy.getSandboxPolicy(cwd), signal: options?.abortSignal, toolCallId: options?.toolCallId });
+          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, getSandboxPolicy: cwd => permissionPolicy.getSandboxPolicy(cwd), signal: options?.abortSignal, toolCallId: options?.toolCallId, skillInvocation: name === 'activate_skill' ? options?.skillInvocation : undefined, skillFork: name === 'activate_skill' ? options?.skillFork : undefined });
         },
       }];
     }),
@@ -513,7 +545,17 @@ export async function toAgentToolSet(
   for (const definition of mcpDefinitions) {
     tools[definition.name] = {
       description: definition.description || `Call ${definition.name} on MCP server ${definition.server}.`,
-      inputSchema: jsonSchema(definition.inputSchema as any),
+      inputSchema: jsonSchema<Record<string, unknown>>(definition.inputSchema as any, {
+        validate: async (value: unknown) => {
+          if (!value || typeof value !== 'object' || Array.isArray(value))
+            return { success: false as const, error: new Error('MCP tool arguments must be an object.') };
+          // Use the same compiled MCP schema that the transport validates.
+          const result = definition.validateInput(value);
+          return result.valid
+            ? { success: true as const, value: value as Record<string, unknown> }
+            : { success: false as const, error: new Error('Invalid MCP tool arguments.') };
+        },
+      }),
       // MCP server tools can have arbitrary side effects; require approval by default.
       requiresApproval: (input: any) => permissionPolicy.evaluate(definition.name, input, definition.server) === 'ask',
       permissionServer: definition.server,
@@ -527,7 +569,7 @@ export async function toAgentToolSet(
           ? `Permission policy denied MCP server ${definition.server}. Check the active Ocean settings.`
           : undefined;
       },
-      execute: async (input: Record<string, any>, options: { abortSignal?: AbortSignal; toolCallId?: string }) => {
+      execute: async (input: Record<string, any>, options: { abortSignal?: AbortSignal; toolCallId?: string; skillInvocation?: 'user' }) => {
         if (await taskPlan.isPlanMode()) {
           return { error: `Plan mode is active. MCP tool ${definition.name} is blocked until task_plan(action="exit") ends planning.` };
         }

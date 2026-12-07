@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Box, Text, measureElement, render, type DOMElement } from 'ink';
+import { Box, Text, measureElement, useApp, type DOMElement } from 'ink';
+import { renderTerminal } from '../src/ui/input/renderTerminal.js';
 import { StatusBar } from '../src/ui/status-bar.js';
 import { MessageInput } from '../src/ui/message-input.js';
 
 if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error('Native terminal required');
 function Fixture() {
+  const { exit } = useApp();
   const root = useRef<DOMElement>(null);
   const [height, setHeight] = useState(0);
   const [accepted, setAccepted] = useState('');
@@ -17,7 +19,7 @@ function Fixture() {
   return <Box ref={root} flexDirection="column">
     <StatusBar userId="tester" workspace="/workspace" model="deepseek" skills={[]} />
     {accepted && <Text>Accepted: {accepted}</Text>}
-    <MessageInput isWaiting isThinking={false} frameHeight={height} onSubmit={setAccepted} />
+    <MessageInput isWaiting isThinking={false} frameHeight={height} onSubmit={setAccepted} onEmptyCtrlD={exit} />
   </Box>;
 }
-await render(<Fixture />, { patchConsole: false }).waitUntilExit();
+await (await renderTerminal(<Fixture />, { patchConsole: false })).waitUntilExit();

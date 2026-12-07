@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
+import { isDeepStrictEqual } from 'node:util';
 import { SkillLoader } from '../skill/skill.loader';
 import { SkillService } from './skill.service';
 
@@ -14,7 +15,7 @@ export class SkillSyncService implements OnModuleInit {
   async onModuleInit() {
     this.logger.log('Starting auto-sync of local skills to registry...');
     try {
-      const localSkills = await this.skillLoader.getAllSkills();
+      const localSkills = await this.skillLoader.discover();
       let createdCount = 0;
       let updatedCount = 0;
 
@@ -26,11 +27,26 @@ export class SkillSyncService implements OnModuleInit {
 
         const existing = await this.skillService.getSkillBySlug(slug);
 
-        const manifestData = {
-          allowedTools: skill.allowedTools,
-          requiresApproval: skill.requiresApproval,
-          compatibility: skill.compatibility,
-        };
+        // Disk synchronization must never replace a tenant-owned or imported
+        // registry item merely because the names collide.
+        if (existing && (existing.userId || existing.source !== 'internal')) {
+          this.logger.warn(`Skipping registry collision for local Skill: ${slug}`);
+          continue;
+        }
+        const previous = existing?.manifest;
+        const manifestData: Record<string, unknown> = previous && typeof previous === 'object' && !Array.isArray(previous)
+          ? { ...previous } : {};
+        // Migrate the old sync-only camelCase keys, preserving unrelated metadata.
+        for (const key of ['allowedTools', 'requiresApproval', 'allowed-tools', 'requires-approval', 'compatibility', 'metadata', 'locales', 'inquiries', 'disable-model-invocation', 'user-invocable'])
+          delete manifestData[key];
+        if (skill.allowedTools !== undefined) manifestData['allowed-tools'] = skill.allowedTools;
+        if (skill.requiresApproval !== undefined) manifestData['requires-approval'] = skill.requiresApproval;
+        if (skill.disableModelInvocation !== undefined) manifestData['disable-model-invocation'] = skill.disableModelInvocation;
+        if (skill.userInvocable !== undefined) manifestData['user-invocable'] = skill.userInvocable;
+        if (skill.compatibility !== undefined) manifestData.compatibility = skill.compatibility;
+        if (skill.metadata !== undefined) manifestData.metadata = skill.metadata;
+        if (skill.locales !== undefined) manifestData.locales = skill.locales;
+        if (skill.inquiries !== undefined) manifestData.inquiries = skill.inquiries;
 
         const category = this.inferCategory(
           skill.name,
@@ -61,8 +77,9 @@ export class SkillSyncService implements OnModuleInit {
             skill.content,
           );
         } else {
-          // 内容未变化则跳过（避免每次启动重复写库与重算向量）
-          if (existing.content === skill.content) {
+          const bodyChanged = existing.content !== skill.content;
+          if (!bodyChanged && existing.name === skill.name && existing.description === skill.description &&
+              (existing.compatibility ?? null) === (skill.compatibility ?? null) && isDeepStrictEqual(existing.manifest, manifestData)) {
             continue;
           }
           await this.skillService.updateSkill(existing.id, {
@@ -72,10 +89,12 @@ export class SkillSyncService implements OnModuleInit {
             category,
             icon,
             tags,
+            manifest: manifestData,
+            compatibility: skill.compatibility ?? null,
           });
           updatedCount++;
           this.logger.log(`  ↻ Updated existing skill: ${skill.name}`);
-          await this.skillService.refreshSkillEmbedding(
+          if (bodyChanged) await this.skillService.refreshSkillEmbedding(
             existing.id,
             skill.content,
           );

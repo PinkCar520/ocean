@@ -50,7 +50,7 @@ export class AgentRuntime {
   }
 
   async activateSkill(
-    runId: string, skillId: string, source: 'plugin' | 'user' | 'project',
+    runId: string, skillId: string, source: 'plugin' | 'user' | 'project' | 'registry',
     allowedTools?: readonly string[], skillRevision?: string, requiresApproval?: readonly string[], commandPolicyVersion?: string, commandAuthorizationSource?: 'interactive',
   ): Promise<RuntimeSnapshot> {
     const current = await this.snapshot(runId);

@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { readFileSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 test('all image publishing jobs require the same reusable quality gate', () => {
  const deploy = read('.github/workflows/deploy.yml');
@@ -99,14 +102,16 @@ test('credential-only workflow jobs retain production environment without creati
   'deploy.yml': ['build-and-push-gateway', 'build-and-push-web', 'build-and-push-inference', 'mirror-upstream', 'verify-publication', 'promote-production'],
   'production-cd-acceptance.yml': ['acceptance'],
   'tcr-benchmark.yml': ['benchmark'],
+  'cli-agent-eval.yml': ['real-model'],
  };
  for (const file of readdirSync(new URL('../.github/workflows/', import.meta.url)).filter(name => /\.ya?ml$/.test(name))) {
   const source = read('.github/workflows/' + file);
   // Enforce the canonical mapping on every job-level environment reference.
   // Production deployment records must come from actual host reporting, not Actions jobs.
   const blocks = [...source.matchAll(/^    environment:[^\n]*(?:\n {6,}[^\n]*)*/gm)].map(match => match[0]);
+  const environment = file === 'cli-agent-eval.yml' ? 'ocean-cli-eval' : 'production';
   for (const block of blocks) {
-   assert.equal(block, '    environment:\n      name: production\n      deployment: false', file + ': noncanonical environment reference');
+   assert.equal(block, '    environment:\n      name: ' + environment + '\n      deployment: false', file + ': noncanonical environment reference');
   }
   const jobs = expected[file] ?? [];
   assert.equal(blocks.length, jobs.length, file + ': unexpected environment job count');
@@ -114,7 +119,7 @@ test('credential-only workflow jobs retain production environment without creati
    const start = source.indexOf('\n  ' + name + ':\n');
    assert.ok(start >= 0, file + ': missing ' + name);
    const job = source.slice(start + name.length + 4).split(/\n  [\w-]+:/)[0];
-   assert.match(job, /\n    environment:\n      name: production\n      deployment: false\n/);
+   assert.ok(job.includes('\n    environment:\n      name: ' + environment + '\n      deployment: false\n'));
    assert.ok(job.includes("github.ref == 'refs/heads/main'"), file + ': missing main-only guard for ' + name);
   }
  }
@@ -144,5 +149,76 @@ test('PostgreSQL CI owns all explicitly database-gated suites while standalone k
   assert.match(file,/^apps\/gateway\/(?:src\/.*\.postgres\.integration\.spec\.ts|test\/.*\.postgres\.e2e-spec\.ts)$/,file);
   const flags = [...read(file).matchAll(/OCEAN_[A-Z0-9_]+_PG_TEST/g)].map(match=>match[0]);
   for (const flag of new Set(flags)) assert.ok(script.includes(flag+'=1'),flag+' must be enabled in isolated PG acceptance');
+ }
+});
+
+
+test('real-model evaluation is isolated from production credentials and untrusted PRs', () => {
+ const wf = read('.github/workflows/cli-agent-eval.yml');
+ assert.match(wf, /on:\n  workflow_dispatch:\n  workflow_call:\n    secrets:\n      OCEAN_EVAL_API_KEY:\n        required: true\npermissions:\n  contents: read\n  actions: read/);
+ assert.equal(wf.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-harness-b06')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}");
+ const ci = read('.github/workflows/ci.yml');
+ const caller = ci.split("\n  real-model-eval:\n")[1].split(/\n  [\w-]+:/)[0];
+ // Early Eval is independent of the mandatory deterministic quality aggregate.
+ assert.doesNotMatch(caller, /^    needs:/m);
+ assert.equal(caller.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}");
+ assert.match(caller, /uses: \.\/\.github\/workflows\/cli-agent-eval\.yml/);
+ assert.doesNotMatch(caller, /continue-on-error|secrets: inherit/);
+ const secretMap = caller.match(/^    secrets:\n((?: {6}[^\n]+\n)+)/m)?.[1];
+ assert.equal(secretMap, "      OCEAN_EVAL_API_KEY: ${{ secrets.OCEAN_EVAL_API_KEY }}\n");
+ assert.doesNotMatch(caller, /secrets\.(?!OCEAN_EVAL_API_KEY\b)/);
+ assert.match(wf, /ref: \$\{\{ github\.sha \}\}/);
+ assert.match(wf, /environment:\n      name: ocean-cli-eval\n      deployment: false/);
+ assert.doesNotMatch(wf, /^  pull_request(?:_target)?:|schedule:|contents: write|secrets\.(?!OCEAN_EVAL_API_KEY\b)/m);
+ assert.match(wf, /OCEAN_EVAL_API_KEY: \$\{\{ secrets.OCEAN_EVAL_API_KEY \}\}/);
+});
+
+test('real-model Eval fails closed and writes redacted evidence for invalid configuration', () => {
+ const dir = mkdtempSync(join(tmpdir(), 'ocean-eval-config-'));
+ const script = fileURLToPath(new URL('../apps/cli/scripts/harborOfflineSuite.py', import.meta.url));
+ try {
+  for (const [index, env, expected] of [
+   [0, {}, ['MISSING_OCEAN_EVAL_API_KEY', 'MISSING_OCEAN_EVAL_MODEL', 'MISSING_OCEAN_EVAL_BASE_URL']],
+   [1, { OCEAN_EVAL_API_KEY: 'sentinel-secret', OCEAN_EVAL_MODEL: 'test-model', OCEAN_EVAL_BASE_URL: 'https://user:sentinel-password@example.invalid/v1' }, ['INVALID_OCEAN_EVAL_BASE_URL']],
+   [2, { OCEAN_EVAL_API_KEY: 'sentinel-secret', OCEAN_EVAL_MODEL: 'test-model', OCEAN_EVAL_BASE_URL: 'not-a-url' }, ['INVALID_OCEAN_EVAL_BASE_URL']],
+   [3, { OCEAN_EVAL_API_KEY: 'sentinel-secret', OCEAN_EVAL_MODEL: 'test-model' }, ['MISSING_OCEAN_EVAL_BASE_URL']],
+   [4, { OCEAN_EVAL_API_KEY: 'sentinel-secret', OCEAN_EVAL_MODEL: 'test-model', OCEAN_EVAL_BASE_URL: 'http://example.invalid/v1' }, ['INVALID_OCEAN_EVAL_BASE_URL']],
+   [5, { OCEAN_EVAL_API_KEY: 'sentinel-secret', OCEAN_EVAL_MODEL: 'test-model invalid', OCEAN_EVAL_BASE_URL: 'https://example.invalid/v1' }, ['INVALID_OCEAN_EVAL_MODEL']],
+  ]) {
+   const output = join(dir, index + '.json');
+   const result = spawnSync('python3', [script, join(dir, 'unprepared-runtime'), '--real', output], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...env }, encoding: 'utf8', timeout: 5000 });
+   assert.ifError(result.error);
+   assert.equal(result.status, 1);
+   const raw = readFileSync(output, 'utf8');
+   const report = JSON.parse(raw);
+   assert.equal(report.status, 'failed');
+   assert.equal(report.stage, 'configuration');
+   assert.deepEqual(report.issues, expected);
+   assert.equal(report.passed, 0);
+   assert.ok(report.total > 0);
+   assert.deepEqual(report.results, []);
+   assert.doesNotMatch(raw + result.stdout + result.stderr, /sentinel-secret|sentinel-password|test-model/);
+  }
+ } finally { rmSync(dir, { recursive: true, force: true }); }
+ const wf = read('.github/workflows/cli-agent-eval.yml');
+ assert.match(wf, /OCEAN_EVAL_BASE_URL: \$\{\{ vars\.OCEAN_EVAL_BASE_URL \}\}/);
+ assert.doesNotMatch(wf, /api\.openai\.com/);
+});
+
+
+test('both Harbor jobs explicitly provision the locked Python interpreter before installation', () => {
+ for (const [file, nextStep] of [
+  ['.github/workflows/ci.yml', 'Harbor offline positive and negative evidence'],
+  ['.github/workflows/cli-agent-eval.yml', 'Prepare isolated Harbor runtime (no provider credential)'],
+ ]) {
+  const wf = read(file);
+  const setupStart = wf.indexOf('      - name: Set up Harbor Python\n');
+  const installStart = wf.indexOf('      - name: ' + nextStep + '\n');
+  assert.ok(setupStart >= 0 && installStart > setupStart, file);
+  const setup = wf.slice(setupStart, installStart);
+  assert.match(setup, /uses: actions\/setup-python@v7\n        with:\n          python-version: '3\.12'\n          architecture: x64\n/);
+  if (file.endsWith('cli-agent-eval.yml')) assert.match(setup, /if: steps\.prior\.outputs\.skip != 'true'/);
+  assert.match(wf.slice(installStart), /python apps\/cli\/scripts\/harborInstall\.py /);
+  assert.doesNotMatch(wf, /python3\.12 apps\/cli\/scripts\/harborInstall\.py/);
  }
 });

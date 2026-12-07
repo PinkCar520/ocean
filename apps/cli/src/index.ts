@@ -9,18 +9,18 @@
  */
 
 import { Command, Option } from 'commander';
-import { renderOAuthCallback } from './ui/oauth-callback-page.js';
 import { parsePermissionSettings } from '@ocean/core/permission-policy';
 import type { ToolContext } from './types.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as dotenv from 'dotenv';
 import chalk from 'chalk';
-import ora, { type Ora } from 'ora';
 import * as os from 'node:os';
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
+import { startCliTracing, stopCliTracing } from './observability/cliTracing.js';
 
 // ESM __dirname replacement
 const __filename = fileURLToPath(import.meta.url);
@@ -32,9 +32,15 @@ const __dirname = path.dirname(__filename);
 const envRoot = path.resolve(__dirname, '../../..');
 // Explicit process environment wins over project .env, which wins over root .env.
 const explicitEnv = { ...process.env };
+// Configure exporter before loading any workspace dotenv.
+await startCliTracing(explicitEnv);
 // Only the launcher may select the managed settings file.
 const managedSettingsPath = process.env.OCEAN_MANAGED_SETTINGS_PATH;
-const envResult1 = dotenv.config({ path: path.join(envRoot, '.env'), override: true, quiet: true });
+// The repository fallback is only valid for a workspace checkout, not a relocated CLI.
+const inWorkspace = path.basename(path.dirname(__dirname)) === 'cli' &&
+  path.basename(path.dirname(path.dirname(__dirname))) === 'apps' &&
+  existsSync(path.join(envRoot, 'pnpm-workspace.yaml'));
+const envResult1 = inWorkspace ? dotenv.config({ path: path.join(envRoot, '.env'), override: true, quiet: true }) : { parsed: undefined };
 const envResult2 = dotenv.config({ path: path.resolve(process.cwd(), '.env'), override: true, quiet: true });
 Object.assign(process.env, explicitEnv);
 
@@ -63,6 +69,7 @@ import { registerVoiceCommands } from './commands/voice.js';
 import { registerRemoteCommands } from './commands/remote.js';
 import { registerSessionCommands } from './commands/sessions.js';
 import { resolveApiKey, saveCredentials, removeCredentials, getAutoUserId } from './utils/auth.js';
+import { ensureAuth } from './utils/interactiveAuth.js';
 
 const program = new Command();
 
@@ -70,59 +77,6 @@ program
   .name('ocean')
   .description('Ocean AI Workstream Terminal Node')
   .version('1.0.0');
-
-/**
- * Ensure user is authenticated before entering CLI session.
- * Returns true if already authenticated or login succeeds.
- */
-async function ensureAuth(gatewayUrl: string): Promise<boolean> {
-  const existing = await resolveApiKey();
-  if (existing) return true;
-
-  // Not authenticated, prompt user to login (Codex-style UI)
-  console.log(chalk.bold('\nWelcome to Ocean Code') + chalk.gray(", Ocean Code's command-line AI assistant"));
-  console.log(chalk.gray('Sign in via browser or provide an API key to get started\n'));
-
-  const { action } = await renderAuthMenu();
-
-  if (action === 'browser') await browserOAuthFlow(gatewayUrl);
-  if (action === 'headless') await headlessOAuthFlow(gatewayUrl);
-  if (action === 'apiKey') {
-    console.log('');
-    const { key } = await promptInput('Enter API Key:', '*');
-    await saveCredentials({ apiKey: key });
-    console.log(chalk.green('✓ API Key saved.'));
-  }
-
-  return true;
-}
-
-import { runAuthMenu } from './ui/auth.js';
-
-/**
- * Render an interactive menu using the new Ink-based component.
- */
-async function renderAuthMenu(): Promise<{ action: string }> {
-  return await runAuthMenu();
-}
-
-/**
- * Simple prompt input
- */
-async function promptInput(message: string, mask?: string): Promise<{ key: string }> {
-  const readline = await import('readline');
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-
-  return new Promise((resolve) => {
-    const prompt = (prefix = '') => {
-      rl.question(chalk.gray(`  ${message} `), (answer) => {
-        rl.close();
-        resolve({ key: answer });
-      });
-    };
-    prompt();
-  });
-}
 
 // ─── Default: REPL Mode ──────────────────────────────────────
 program
@@ -416,151 +370,12 @@ program
  * Enter CLI session after successful authentication
  */
 async function enterCliSession() {
-  const userId = process.env.OCEAN_WORK_ID || process.env.OCEAN_USER_ID || (await getAutoUserId());
+  const userId = await getAutoUserId();
   if (!process.stdin.isTTY) {
     console.log(chalk.bold('\nOcean Code'));
     console.log(chalk.gray(`User: ${userId} | Workspace: ${process.cwd()}\n`));
   }
   await runRepl({ userId, workspace: process.cwd() });
-}
-
-/**
- * Browser OAuth flow - opens browser automatically
- */
-async function browserOAuthFlow(gatewayUrl: string) {
-  const spinner = ora('Starting browser login...').start();
-  
-  const { createServer } = await import('node:http');
-  const { randomBytes } = await import('node:crypto');
-
-  try {
-    spinner.text = 'Finding an available port...';
-    const port = await findPort();
-    const state = randomBytes(16).toString('hex');
-    const callbackPath = '/callback';
-    const redirectUri = `http://127.0.0.1:${port}${callbackPath}`;
-    spinner.info(`Callback server will run on port ${port}`).start();
-
-    const authUrl = `${gatewayUrl}/api/auth/oauth/authorize?response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}&port=${port}`;
-
-    spinner.text = 'Opening browser for authorization...';
-    const open = await import('open');
-    await open.default(authUrl);
-    
-    spinner.text = 'Waiting for authorization in browser...';
-    await waitForOAuthCode({ port, callbackPath, gatewayUrl, spinner });
-
-  } catch (err: any) {
-    spinner.fail(`Browser login failed: ${err.message}`);
-    process.exit(1);
-  }
-}
-
-/**
- * Headless OAuth flow - prints URL for manual browser visit
- */
-async function headlessOAuthFlow(gatewayUrl: string) {
-  const spinner = ora('Starting headless login...').start();
-
-  const { createServer } = await import('node:http');
-  const { randomBytes } = await import('node:crypto');
-
-  try {
-    spinner.text = 'Finding an available port...';
-    const port = await findPort();
-    const state = randomBytes(16).toString('hex');
-    const callbackPath = '/callback';
-    const redirectUri = `http://127.0.0.1:${port}${callbackPath}`;
-    spinner.info(`Callback server will run on port ${port}`).start();
-
-    const authUrl = `${gatewayUrl}/api/auth/oauth/authorize?response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}&port=${port}`;
-
-    spinner.warn('Could not open browser automatically.');
-    console.log(chalk.yellow(`\nPlease visit this URL to authorize:\n  ${chalk.cyan(authUrl)}\n`));
-    
-    spinner.text = 'Waiting for authorization...';
-    await waitForOAuthCode({ port, callbackPath, gatewayUrl, spinner });
-
-  } catch (err: any) {
-    spinner.fail(`Headless login failed: ${err.message}`);
-    process.exit(1);
-  }
-}
-
-const findPort = async (): Promise<number> => {
-  const { createServer } = await import('node:http');
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.listen(0, '127.0.0.1', () => {
-      const port = (server.address() as any).port;
-      server.close(() => resolve(port));
-    });
-    server.on('error', reject);
-  });
-};
-
-
-/**
- * Wait for OAuth authorization code from local callback server
- */
-async function waitForOAuthCode({
-  port,
-  callbackPath,
-  gatewayUrl,
-  spinner,
-}: {
-  port: number;
-  callbackPath: string;
-  gatewayUrl: string;
-  spinner: Ora;
-}) {
-  const { createServer } = await import('node:http');
-
-  const codePromise = new Promise<string>((resolve, reject) => {
-    const server = createServer((req, res) => {
-      const url = new URL(req.url!, `http://127.0.0.1:${port}`);
-
-      if (url.pathname === callbackPath) {
-        const code = url.searchParams.get('code');
-        if (code) {
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(renderOAuthCallback(true, req.headers['accept-language']));
-          resolve(code);
-        } else {
-          res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(renderOAuthCallback(false, req.headers['accept-language']));
-          reject(new Error('Authorization failed: missing code'));
-        }
-        setTimeout(() => server.close(), 500);
-      } else {
-        res.writeHead(404).end();
-      }
-    });
-
-    server.listen(port, '127.0.0.1');
-    server.on('error', reject);
-    setTimeout(() => {
-      server.close();
-      reject(new Error('Login timed out after 5 minutes.'));
-    }, 5 * 60 * 1000);
-  });
-
-  const code = await codePromise;
-  spinner.text = 'Authorization code received. Exchanging for API Key...';
-
-  const res = await fetch(`${gatewayUrl}/api/auth/oauth/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code, name: `CLI Login @ ${os.hostname()}` }),
-  });
-  const data = await res.json();
-
-  if (!res.ok || !data.key) {
-    throw new Error(`Failed to obtain API Key: ${data.message || 'Unknown error'}`);
-  }
-
-  await saveCredentials({ apiKey: data.key, userId: data.workId });
-  spinner.succeed(`Authentication successful. Logged in as ${data.workId}.`);
 }
 
 // ─── Legacy: Start Command ───────────────────────────────────
@@ -596,4 +411,4 @@ registerSessionCommands(program);
 await program.parseAsync(process.argv).catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
-});
+}).finally(stopCliTracing);

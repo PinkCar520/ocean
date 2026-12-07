@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Mail, Lock, User, 
   ArrowRight, Globe, CheckCircle2, 
@@ -8,6 +8,7 @@ import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { api } from '../lib/api-client';
+import { OceanMark } from './ui/ocean-mark';
 
 interface AuthPageProps {
   onLoginSuccess: (token: string, user: any) => void;
@@ -23,7 +24,11 @@ export function AuthPage({ onLoginSuccess, authenticate }: AuthPageProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { t, i18n } = useTranslation();
+  const { t, i18n, ready } = useTranslation();
+  // A visible server-rendered or newly mounted control is not yet interactive.
+  // Enable language changes after the translation hook's subscriptions commit.
+  const [languageMounted, setLanguageMounted] = useState(false);
+  useEffect(() => { setLanguageMounted(true); }, []);
   const currentLanguage = i18n.resolvedLanguage?.startsWith('zh') ? 'zh' : 'en';
 
   // Form states
@@ -122,7 +127,7 @@ export function AuthPage({ onLoginSuccess, authenticate }: AuthPageProps) {
 
           <div className="relative z-10 flex h-full flex-col">
             <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#e9561b] text-lg font-bold tracking-[-0.08em]" aria-hidden="true">O.</span>
+              <OceanMark className="h-10 w-10 shrink-0" />
               <span className="text-2xl font-semibold tracking-[-0.05em]">Ocean<span className="text-[#e9561b]">.</span></span>
             </div>
 
@@ -281,6 +286,7 @@ export function AuthPage({ onLoginSuccess, authenticate }: AuthPageProps) {
                 id="auth-language"
                 aria-label={t('auth.language_label')}
                 value={currentLanguage}
+                disabled={!languageMounted || !ready}
                 onChange={(event) => { void i18n.changeLanguage(event.target.value); }}
                 className="cursor-pointer rounded-md border border-transparent bg-transparent px-1 py-1 text-xs text-[#55504c] outline-none focus-visible:border-[#e9784b]"
               >

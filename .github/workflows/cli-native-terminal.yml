@@ -1,11 +1,6 @@
 name: CLI Native Terminal Acceptance
 on:
-  pull_request:
-    paths:
-      - 'apps/cli/**'
-      - 'packages/**'
-      - 'pnpm-lock.yaml'
-      - '.github/workflows/cli-native-terminal.yml'
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +11,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 25
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
@@ -29,8 +24,43 @@ jobs:
           node-version: '24'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Build CLI executable and dependencies
+        id: build-cli
+        run: pnpm --filter '@ocean/cli...' build
       - name: Verify real native PTY and capture ANSI evidence
         run: python3 apps/cli/scripts/native-terminal-acceptance.py "$RUNNER_TEMP/cli-native-terminal"
+      - name: Verify compiled CLI login and interactive workflow
+        run: python3 apps/cli/scripts/interactive-product-acceptance.py "$RUNNER_TEMP/cli-native-terminal"
+      - name: Verify compiled CLI slash commands and session state
+        if: ${{ !cancelled() && steps.build-cli.outcome == 'success' }}
+        run: python3 apps/cli/scripts/interactive-product-acceptance.py "$RUNNER_TEMP/cli-native-terminal" --slash-only
+      - name: Verify real compiled CLI MCP invocation independently of panel
+        if: ${{ !cancelled() && steps.build-cli.outcome == 'success' }}
+        run: python3 apps/cli/scripts/interactive-product-acceptance.py "$RUNNER_TEMP/cli-native-terminal" --mcp-only
+      - name: Verify compiled CLI model, task, skill and MCP state changes
+        if: ${{ !cancelled() && steps.build-cli.outcome == 'success' }}
+        run: python3 apps/cli/scripts/interactive-product-acceptance.py "$RUNNER_TEMP/cli-native-terminal" --state-only
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build and verify portable CLI release candidate
+        run: |
+          mkdir -p "$RUNNER_TEMP/cli-release"
+          node apps/cli/scripts/packageCli.mjs "$RUNNER_TEMP/cli-release/ocean-cli.tar.gz"
+          node apps/cli/scripts/verifyPortableCli.mjs "$RUNNER_TEMP/cli-release/ocean-cli.tar.gz"
+          python3 apps/cli/scripts/verifyCliLifecycle.py "$RUNNER_TEMP/cli-release/ocean-cli.tar.gz"
+      - name: Prepare candidate checksum and installer
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        run: |
+          cp apps/cli/scripts/installCli.py "$RUNNER_TEMP/cli-release/"
+          cd "$RUNNER_TEMP/cli-release"
+          shasum -a 256 ocean-cli.tar.gz installCli.py > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          name: ocean-cli-candidate-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/cli-release
+          if-no-files-found: error
       - uses: actions/upload-artifact@v6
         if: always()
         with:

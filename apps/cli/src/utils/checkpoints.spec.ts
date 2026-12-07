@@ -126,3 +126,35 @@ it('rejects a competing process while a workspace mutation holds the lock', asyn
     await cp.change([{ path: 'a', content: 'safe', expectedBefore: 'user' }]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+it('preserves a UTF-8 BOM in the original and replacement through rollback', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-cp-bom-'));
+  try {
+    const cp = new Checkpoints({ cwd: root, userId: 'u', sessionId: 's' });
+    const before = '\uFEFForiginal';
+    const after = '\uFEFFreplacement';
+    const file = join(root, 'a');
+    await writeFile(file, before);
+    const id = await cp.change([{ path: 'a', content: after, expectedBefore: before }]);
+    expect(await readFile(file)).toEqual(Buffer.from(after));
+    expect((await cp.diff(id))[0]).toMatchObject({ before, current: after });
+    await cp.rollback(id);
+    expect(await readFile(file)).toEqual(Buffer.from(before));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('rejects unsupported text before preparing or mutating any file in a batch', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-cp-invalid-text-'));
+  try {
+    const cp = new Checkpoints({ cwd: root, userId: 'u', sessionId: 's' });
+    await writeFile(join(root, 'a'), 'old-a');
+    await writeFile(join(root, 'b'), 'old-b');
+    for (const content of ['bad\0text', '\uD800']) {
+      await expect(cp.change([{ path: 'a', content: 'new-a' }, { path: 'b', content }])).rejects.toThrow('valid UTF-8 text');
+      expect(await readFile(join(root, 'a'), 'utf8')).toBe('old-a');
+      expect(await readFile(join(root, 'b'), 'utf8')).toBe('old-b');
+      expect(await cp.list()).toEqual([]);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

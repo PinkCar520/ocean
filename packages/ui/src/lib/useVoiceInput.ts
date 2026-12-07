@@ -152,5 +152,5 @@ export function useVoiceInput({ onResult, onError }: UseVoiceInputProps) {
     else if (phase === 'idle') void start();
   }, [phase, start, stop]);
 
-  return { isRecording: phase === 'recording', isTranscribing: phase === 'transcribing', isSupported, audioVolumes, start, stop, cancel, toggle };
+  return { isStarting: phase === 'starting', isRecording: phase === 'recording', isTranscribing: phase === 'transcribing', isSupported, audioVolumes, start, stop, cancel, toggle };
 }

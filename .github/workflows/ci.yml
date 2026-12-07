@@ -2,6 +2,7 @@ name: Ocean Quality Gate
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main, develop, 'feat/core-v2-final-integration']
   workflow_dispatch:
@@ -16,6 +17,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Start the approved paid diagnostic independently of deterministic CI.
+  # The required quality gate remains mandatory and unchanged.
+  real-model-eval:
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/cli-agent-eval.yml
+    secrets:
+      OCEAN_EVAL_API_KEY: ${{ secrets.OCEAN_EVAL_API_KEY }}
+
   quality:
     name: Types, unit, HTTP and recovery checks
     runs-on: ubuntu-latest
@@ -39,8 +51,33 @@ jobs:
         run: pnpm --filter gateway exec prisma generate
       - name: TypeScript checks
         run: pnpm run ci:typecheck
+      - name: Build CLI executable and workspace dependencies
+        run: pnpm --filter '@ocean/cli...' build
       - name: Core, CLI and Gateway unit tests
+        env:
+          OCEAN_CLI_TEST_TARGET: dist
         run: pnpm run ci:unit
+      - name: Set up Harbor Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Harbor offline positive and negative evidence
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/ocean-harbor.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          docker pull node:24-bookworm-slim
+          python apps/cli/scripts/harborInstall.py "$work/venv"
+          export PYTHONPATH="$PWD/apps/cli/scripts"
+          "$work/venv/bin/python" -m unittest discover -s apps/cli/scripts -p 'harbor*Test.py'
+          node apps/cli/scripts/harborPrepare.mjs "$work/poc"
+          "$work/venv/bin/python" apps/cli/scripts/harborOfflineSuite.py "$work/poc"
+          cp "$work/poc/harbor-offline-report.json" "$RUNNER_TEMP/harbor-offline-report.json"
+          node apps/cli/scripts/agentEvalEvidence.mjs "$RUNNER_TEMP/harbor-offline-report.json" "$RUNNER_TEMP/harbor-evidence.json"
+      - name: CLI performance and concurrent session smoke
+        run: node apps/cli/scripts/reliabilityCli.mjs smoke
       - name: Gateway HTTP E2E
         run: pnpm run ci:e2e
       - name: Permission and fault recovery regressions
@@ -145,6 +182,9 @@ jobs:
       - name: Build and verify Inference service contract
         run: bash scripts/verify-inference-image.sh
 
+  cli-native:
+    uses: ./.github/workflows/cli-native-terminal.yml
+
   engineering-analysis:
     uses: ./.github/workflows/engineering-analysis.yml
   engineering-codemod:
@@ -190,7 +230,7 @@ jobs:
   required-quality:
     name: Required types, unit, HTTP and recovery checks
     if: ${{ always() }}
-    needs: [quality, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios]
+    needs: [quality, postgres, engineering-governance, infrastructure, engineering-analysis, engineering-codemod, workspace-verification, engineering-browser, product-scope, website, olo-ios, cli-native]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -199,6 +239,7 @@ jobs:
         shell: bash
         env:
           QUALITY: ${{ needs.quality.result }}
+          CLI_NATIVE: ${{ needs.cli-native.result }}
           POSTGRES: ${{ needs.postgres.result }}
           GOVERNANCE: ${{ needs.engineering-governance.result }}
           INFRASTRUCTURE: ${{ needs.infrastructure.result }}
@@ -215,7 +256,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for check in QUALITY POSTGRES GOVERNANCE INFRASTRUCTURE ANALYSIS CODEMOD WORKSPACE SCOPE; do
+          for check in QUALITY POSTGRES GOVERNANCE INFRASTRUCTURE ANALYSIS CODEMOD WORKSPACE SCOPE CLI_NATIVE; do
             result="${!check:-missing}"
             printf '%s: %s\n' "$check" "$result"
             if [[ "$result" != success ]]; then

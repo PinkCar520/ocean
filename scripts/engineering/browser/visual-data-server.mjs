@@ -37,6 +37,8 @@ const server=createServer((req,res)=>{
  // Match the real gateway's public, bare-array catalog response.
  if(req.method==='GET' && path==='/api/skills/catalog')return send(200,[]);
  const identity=(req.headers.authorization||'').replace(/^Bearer /i,'')||(/(?:^|;\s*)ocean_session=([^;]+)/.exec(req.headers.cookie||'')?.[1]||'');
+ // A dedicated fixture identity simulates a transport failure, without affecting other visual profiles.
+ if(identity==='visual-unavailable' && req.method==='GET' && path==='/api/user/profile')return req.socket.destroy();
  const match=/^visual-(en|zh)-(light|dark)$/.exec(identity);
  if(!match)return send(401,{error:'Visual fixture identity required'});
  if(req.method!=='GET')return send(405,{error:'Visual data is read-only'});

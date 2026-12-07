@@ -1,19 +1,18 @@
+import { cliTestArgs } from './cliTestArgs.js';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 
 const callId = 'policy-write';
-const tsx = createRequire(import.meta.url).resolve('tsx');
-const cli = fileURLToPath(new URL('../index.ts', import.meta.url));
+
+
 
 it.each([
   { name: 'rejects stale approval after a live policy edit', interrupt: false, status: 'failed', exit: 1 },
@@ -72,7 +71,7 @@ it.each([
 
     async function awaitApproval() {
       const child = spawn(process.execPath, [
-        '--import', tsx, cli, '-p', '--workspace', workspace, '--user', 'cli-crash-test',
+        ...cliTestArgs(), '-p', '--workspace', workspace, '--user', 'cli-crash-test',
         '--permission-mode', 'default', '--setting-sources', 'user', '--model', 'policy-fixture',
         '--tools', 'file_write', '--permission-prompt-tool', 'stdio',
         '--input-format', 'stream-json', '--output-format', 'stream-json',
@@ -128,7 +127,7 @@ it.each([
     expect(requests).toHaveLength(1);
     if (interrupt) {
       const { stdout } = await promisify(execFile)(process.execPath, [
-        '--import', tsx, cli, '-p', '--workspace', workspace, '--user', 'cli-crash-test',
+        ...cliTestArgs(), '-p', '--workspace', workspace, '--user', 'cli-crash-test',
         '--model', 'policy-fixture', '--tools', '', '--output-format', 'json', '--resume', sessionId,
         'continue after interruption',
       ], { cwd: workspace, env, timeout: 8000 });

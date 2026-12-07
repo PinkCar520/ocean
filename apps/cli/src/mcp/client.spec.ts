@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { McpClientManager, normalizeMcpConfig } from './client.js';
+import { toAgentToolSet } from '../tools/index.js';
+import { createCliToolHost } from '../tools/core-tool-adapter.js';
 
 describe('CLI MCP manager', () => {
   it('accepts both MCP config layouts and defaults servers to untrusted', () => {
@@ -85,6 +87,11 @@ it('connects to a real stdio MCP server, discovers and calls its tool', async ()
     expect((await manager.getAllTools()).map((tool) => tool.name)).toEqual(['mcp__echo__echo']);
     await expect(manager.callTool('mcp__echo__echo', { text: 42 })).rejects.toThrow('Invalid MCP tool arguments');
     expect(await manager.callTool('mcp__echo__echo', { text: 'hello' })).toMatchObject({ content: [{ text: 'hello' }] });
+    const host = createCliToolHost(await toAgentToolSet({ cwd: root, userId: 'tester', sessionId: 'mcp-core-test' }, manager));
+    const descriptor = host.resolveTool('mcp__echo__echo')!;
+    await expect(descriptor.validate({ text: 42 })).rejects.toThrow('Invalid input');
+    const input = await descriptor.validate({ text: 'core-validation' });
+    await expect(host.host.execute({ id: 'mcp-core', runId: 'run', toolName: 'mcp__echo__echo', input, inputDigest: 'test', host: 'local' })).resolves.toMatchObject({ content: [{ text: 'core-validation' }] });
     await expect(manager.callTool('mcp__unknown__echo', {})).rejects.toThrow('Unknown MCP tool');
     expect(manager.getServerStatuses()).toMatchObject([{ name: 'echo', status: 'connected' }]);
     await manager.configureServer('echo', false);
@@ -94,6 +101,9 @@ it('connects to a real stdio MCP server, discovers and calls its tool', async ()
     await manager.configureServer('echo');
     expect((await manager.getAllTools()).map(tool => tool.name)).toEqual(['mcp__echo__echo']);
     expect(await manager.callTool('mcp__echo__echo', { text: 'reconnected' })).toMatchObject({ content: [{ text: 'reconnected' }] });
+    const reopened = createCliToolHost(await toAgentToolSet({ cwd: root, userId: 'tester', sessionId: 'mcp-core-test' }, manager));
+    const valid = await reopened.resolveTool('mcp__echo__echo')!.validate({ text: 'core-reconnected' });
+    await expect(reopened.host.execute({ id: 'mcp-reconnected', runId: 'run', toolName: 'mcp__echo__echo', input: valid, inputDigest: 'test', host: 'local' })).resolves.toMatchObject({ content: [{ text: 'core-reconnected' }] });
   } finally { await manager.disconnectAll(); await rm(root, { recursive: true, force: true }); }
 });
 
@@ -229,3 +239,86 @@ it('blocks MCP dispatch and reconnect after native workspace trust is revoked', 
   await expect(manager.getAllTools()).rejects.toThrow('revoked');
   expect(callTool).not.toHaveBeenCalled();
 });
+
+
+it('never publishes a partially valid MCP server catalog', async () => {
+  const manager = new McpClientManager({});
+  const callTool = vi.fn();
+  (manager as any).clients.set('mixed', {
+    getServerCapabilities: () => ({ tools: {} }),
+    listTools: async () => ({ tools: [
+      { name: 'good', inputSchema: { type: 'object' } },
+      { name: 'invalid/name', inputSchema: { type: 'object' } },
+    ] }), callTool,
+  });
+  expect(await manager.getAllTools()).toEqual([]);
+  await expect(manager.callTool('mcp__mixed__good', {})).rejects.toThrow('Unknown MCP tool');
+  expect(callTool).not.toHaveBeenCalled();
+});
+
+it('does not republish routes for a client disconnected during discovery', async () => {
+  const manager = new McpClientManager({});
+  let finish!: (result: any) => void;
+  const listTools = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+  const client = { getServerCapabilities: () => ({ tools: {} }), listTools, close: vi.fn(async () => {}) };
+  (manager as any).clients.set('old', client);
+  const discovery = manager.getAllTools();
+  await vi.waitFor(() => expect(listTools).toHaveBeenCalledOnce());
+  await manager.disconnectAll();
+  finish({ tools: [{ name: 'late', inputSchema: { type: 'object' } }] });
+  expect(await discovery).toEqual([]);
+  await expect(manager.callTool('mcp__old__late', {})).rejects.toThrow('Unknown MCP tool');
+  expect(client.close).toHaveBeenCalledOnce();
+});
+
+it('quarantines both servers when namespaced tool names collide', async () => {
+  const manager = new McpClientManager({});
+  for (const [server, name] of [['a', 'b__c'], ['a__b', 'c']]) {
+    (manager as any).clients.set(server, { getServerCapabilities: () => ({ tools: {} }),
+      listTools: async () => ({ tools: [{ name, inputSchema: { type: 'object' } }] }) });
+  }
+  expect(await manager.getAllTools()).toEqual([]);
+  expect(manager.getDiagnostics()).toEqual([
+    { serverId: 'a', state: 'discovery_failed' }, { serverId: 'a__b', state: 'discovery_failed' },
+  ]);
+});
+
+it('discovers prompt-only servers and fetches a paginated prompt over real stdio',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ocean-mcp-prompts-'));
+  const manager=new McpClientManager({workspacePath:process.cwd()} as any);
+  try {
+    const config=join(root,'mcp.json');
+    await writeFile(config,JSON.stringify({mcpServers:{docs:{command:process.execPath,args:[resolve('src/mcp/fixtures/prompts.mjs')],enabled:true}}}));
+    await manager.loadConfig(config);
+    await manager.connectAll();
+    expect(await manager.getAllTools()).toEqual([]);
+    expect(manager.listPromptServers()).toEqual(['docs']);
+    const first=await manager.listPrompts('docs');
+    expect(first).toMatchObject({nextCursor:'next',prompts:[{name:'review'}]});
+    expect(await manager.listPrompts('docs',first.nextCursor)).toMatchObject({prompts:[{name:'second'}]});
+    expect(await manager.getPrompt('docs','review',{target:'README.md'})).toMatchObject({messages:[{role:'user',content:{type:'text',text:'Review README.md'}}]});
+  } finally {await manager.disconnectAll();await rm(root,{recursive:true,force:true});}
+});
+
+it('uses separate real stdio connections for inline child MCP and closes only the child', async () => {
+  const spec = normalizeMcpConfig({ mcpServers: { echo: { command: process.execPath, args: [resolve('src/mcp/fixtures/echo.mjs')] } } }).mcpServers;
+  const parent = new McpClientManager({ workspacePath: process.cwd() });
+  const child = new McpClientManager({ workspacePath: process.cwd() });
+  const denied = new McpClientManager({ workspacePath: process.cwd() });
+  try {
+    await expect(denied.connectScopedServers(spec, async () => false)).rejects.toThrow('not authorized');
+    expect(denied.getServerStatuses()).toEqual([]);
+    await parent.connectScopedServers(spec, async () => true);
+    const authorize = vi.fn(async () => true);
+    await child.connectScopedServers(spec, authorize);
+    expect(authorize).toHaveBeenCalledOnce();
+    const childTools = await child.getAllTools();
+    const parentTools = await parent.getAllTools();
+    expect(childTools.map(tool => tool.name)).toEqual(parentTools.map(tool => tool.name));
+    expect(childTools.length).toBeGreaterThan(0);
+    await child.disconnectAll();
+    expect(await child.getAllTools()).toEqual([]);
+    expect(parent.getServerStatuses()[0].status).toBe('connected');
+    expect((await parent.getAllTools()).length).toBe(parentTools.length);
+  } finally { await Promise.all([parent.disconnectAll(), child.disconnectAll(), denied.disconnectAll()]); }
+}, 30000);

@@ -1,14 +1,17 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import type { AgentMcpHost } from '../tools/index.js';
 import type { ModelMessage } from 'ai';
 import {
   AgentExecutionEngine,
+  traceCliRun, traceCliModel, traceCliTool,
   AgentRuntime,
   MemoryRuntimeEventStore,
   type RuntimeEventStore,
   normalizeToolOutput,
   replayRuntime,
+  skillRevisionDigest,
   type AgentCompletionPort,
   type AgentExecutionResult,
   type ToolAuthorization,
@@ -16,9 +19,15 @@ import {
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
 import { SessionTranscriptPort } from '../utils/agent-transcript-port.js';
 import { createCliRuntimeRecovery } from '../utils/core-runtime-recovery.js';
-import { readCoreFinalText, readCoreStopFeedback, type SessionStore } from '../utils/session-store.js';
+import { coreReplyText, readCoreFinalText, readCoreStopFeedback, type SessionStore } from '../utils/session-store.js';
 import type { LoadedSkill } from '../types.js';
-import { createSessionSkillPort } from '../skills/core-session-skills.js';
+import { createSessionSkillPort, type SessionSkillActivation } from '../skills/core-session-skills.js';
+import { buildCatalogXml } from '../skills/loader.js';
+import { conditionalSkillNames } from '../skills/conditionalSkills.js';
+import { manualSkillInput } from '../skills/manualInvocation.js';
+import { pluginShellPlan, settledPluginShellOutputs, projectPluginShellPrompt, projectForkShellPrompt, parsePluginShellSpans, type ForkShellRequest } from '../skills/pluginPromptShell.js';
+import { skillRevision } from '../skills/skill-revision.js';
+import { explicitShellCommand } from '../ui/shellCompletion.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
 import type { AnyApprovalHandler } from './chat.js';
@@ -26,12 +35,19 @@ import { recoveryStatePrompt } from './recovery-state.js';
 import { contextBudget, contextTokens, ContextCompactionError } from './compaction.js';
 import { createAiSdkModelPort } from './core-model-adapter.js';
 import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js';
+import { assistantMessageFromDecision, messagesFromDecision } from './messages.js';
+import type { ContentStreamEvent } from './contentStream.js';
+import { flushCliTracing } from '../observability/cliTracing.js';
 
 /**
  * Programmatic local execution entrypoint for Ocean Core v2.
  * The CLI print, readline and Ink main turn paths use this shared entrypoint.
  * Ephemeral turns can use the same engine with in-memory storage.
  */
+type UserPrompt = Extract<ModelMessage, { role: 'user' }>['content'];
+const hasPrompt = (prompt: UserPrompt): boolean => typeof prompt === 'string' ? !!prompt.trim() : prompt.length > 0;
+const samePrompt = (a: UserPrompt, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
 type CoreContextReservation = {
   systemPrompt: string;
   historicalData: readonly ModelMessage[];
@@ -46,6 +62,7 @@ type CoreLocalOptions = {
   systemPrompt: string;
   tools: Record<string, any>;
   delegation?: { approvalHandler?: AnyApprovalHandler };
+  agentMcpHost?: AgentMcpHost;
   /** The discovery catalog is the authority for Skill allowed-tools. */
   skills?: readonly LoadedSkill[];
   authorization: ToolAuthorization;
@@ -61,8 +78,11 @@ type CoreLocalOptions = {
   maxSteps?: number;
   streaming?: boolean;
   onText?: (delta: string) => void;
-  onToolCall?: (name: string, input: unknown) => void;
-  onToolResult?: (name: string, result: unknown) => void;
+  onStreamEvent?: (event: ContentStreamEvent) => void;
+  onAssistantMessage?: (message: ModelMessage) => void;
+  onTranscript?: (messages: readonly ModelMessage[]) => void;
+  onToolCall?: (name: string, input: unknown, toolCallId: string) => void;
+  onToolResult?: (name: string, result: unknown, toolCallId: string) => void;
   beforeToolUse?: (name: string, input: unknown, callId: string) => Promise<string | undefined>;
   afterToolUse?: (name: string, input: unknown, callId: string, output: unknown) => Promise<unknown>;
   onToolFailure?: (name: string, input: unknown, callId: string, error: unknown) => Promise<void>;
@@ -71,7 +91,7 @@ type CoreLocalOptions = {
 };
 
 export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' | 'resume'> & (
-  { runId: string; resume?: boolean } | { prompt: string }
+  { runId: string; resume?: boolean } | { prompt: UserPrompt }
 )) {
   const events = new FileRuntimeEventStore(options.runtimeDirectory ?? join(homedir(), '.ocean', 'runtime'));
   if ('runId' in options) return executeCoreLocal(options, events);
@@ -97,7 +117,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         throw new Error('Unresolved tool effects require manual reconciliation');
       // A restart without a new prompt can also recover a final reply whose
       // terminal event made it to disk before the caller received the result.
-      if (snapshot.state === 'completed' && !prompt.trim() && session.coreTurn?.runId === id &&
+      if (snapshot.state === 'completed' && !hasPrompt(prompt) && session.coreTurn?.runId === id &&
           session.coreTurn.finalText !== undefined) unfinished.push({ id, revision: snapshot.revision });
       continue;
     }
@@ -110,10 +130,10 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
     const previous = promptIndex === undefined
       ? [...session.messages].reverse().find(message => message.role === 'user')
       : session.messages[promptIndex];
-    if (prompt && prompt !== previous?.content) {
+    if (hasPrompt(prompt) && !samePrompt(prompt, previous?.content)) {
       throw new Error('An unfinished turn is pending. Run ocean -p --resume <session-id> without a prompt, or retry the saved prompt.');
     }
-  } else if (!prompt.trim()) {
+  } else if (!hasPrompt(prompt)) {
     throw new Error('No unfinished turn is available. Provide a new prompt.');
   }
   const runId = pending?.id ?? randomUUID();
@@ -154,6 +174,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         const completed = snapshot.state === 'completed' ? snapshot
           : await runtime.transition(runId, 'completed', final.receipt.runtimeRevision + 1);
         if (final.text) options.onText?.(final.text);
+        try { options.onTranscript?.(structuredClone(persisted.messages)); } catch { /* display only */ }
         return { text: final.text, snapshot: completed };
       }
 
@@ -193,11 +214,10 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
       // It may be from a previous committed round or the failed write window.
       // Refuse ambiguity rather than granting an extra model request.
       const feedbackIndex = persisted.messages.length - 2;
-      if (last?.role === 'user' && previous?.role === 'assistant' &&
-          typeof previous.content === 'string' && feedbackIndex > (persisted.coreTurn?.promptIndex ?? -1) &&
+      if (last?.role === 'user' && coreReplyText(previous) !== undefined && feedbackIndex > (persisted.coreTurn?.promptIndex ?? -1) &&
           stop?.messageIndex !== feedbackIndex)
         throw new Error('Previous Stop feedback has no matching Run receipt; manual recovery is required.');
-      if (snapshot.completionVerified || (last?.role === 'assistant' && typeof last.content === 'string' &&
+      if (snapshot.completionVerified || (coreReplyText(last) !== undefined &&
           persisted.messages.length - 1 > (persisted.coreTurn?.promptIndex ?? -1)))
         throw new Error('Previous final reply has no matching Run receipt; manual recovery is required.');
       await runtime.markInterrupted(runId);
@@ -222,6 +242,9 @@ export async function runOceanCoreEphemeral(
 async function executeCoreLocal(
   options: Omit<CoreLocalOptions, 'sessionStore'> & {
     sessionStore?: SessionStore; initialMessages?: readonly ModelMessage[];
+    inheritedSkills?: readonly SessionSkillActivation[];
+    forkShell?: ForkShellRequest;
+    forkShellTools?: Record<string, any>;
     serializeSessionWrite?: <T>(write: () => Promise<T>) => Promise<T>;
   },
   events: RuntimeEventStore,
@@ -242,20 +265,60 @@ async function executeCoreLocal(
     ? '\n\nA previous tool operation in this session has an unknown outcome. ' +
       'Do not assume it succeeded or retry its side effects automatically. Verify the outcome before proposing a retry.'
     : '');
-  const definitions = options.delegation && !Object.hasOwn(options.tools, 'delegate_task')
-    ? loadSubagents(options.workspace)
-    : [];
+  const hasForkSkills = !!options.tools.activate_skill && !!options.skills?.some(skill => skill.manifest.context === 'fork');
+  const definitions = (options.delegation && !Object.hasOwn(options.tools, 'delegate_task')) || hasForkSkills
+    ? loadSubagents(options.workspace) : [];
   // Reference: restored-src/src/tools/AgentTool/runAgent.ts calls the same
   // query() as QueryEngine. Ocean children likewise use the same execution
   // entrypoint, with independent context and the parent's live authorization.
-  const tools = definitions.length ? {
-    ...options.tools,
-    delegate_task: createDelegationTool(definitions, {
+  const delegationTool = (definitions.length || hasForkSkills) ? createDelegationTool(definitions, {
       model: options.model,
       tools: options.tools,
       systemPrompt,
       signal: options.signal,
       approvalHandler: options.delegation?.approvalHandler,
+      skills: options.skills,
+      ...(options.agentMcpHost && { openInlineMcp: (servers: Parameters<AgentMcpHost>[0], invocationId: string, signal: AbortSignal) =>
+        options.agentMcpHost!(servers, async server => {
+          signal.throwIfAborted();
+          // Separate startup consent, immutable target; no env/header values.
+          const configDigest = createHash('sha256').update(JSON.stringify(server)).digest('hex');
+          const url = server.url ? new URL(server.url) : undefined;
+          const input = { server: server.id, transport: server.type ?? 'stdio', command: server.command, args: server.args,
+            ...(url && { endpoint: url.origin + url.pathname }), envKeys: Object.keys(server.env ?? {}), headerKeys: Object.keys(server.headers ?? {}), configDigest };
+          const policy = { runId: options.runId, invocationId: 'agent-mcp-' + createHash('sha256').update(JSON.stringify([invocationId, configDigest])).digest('hex'),
+            toolName: 'mcp__' + server.id + '__connect', input };
+          const version = await options.authorization.policyVersion?.();
+          if (!version || await options.authorization.evaluate(policy) === 'deny' || !options.authorization.approve) return false;
+          const approved = await options.authorization.approve(policy);
+          signal.throwIfAborted();
+          return approved === true && version === await options.authorization.policyVersion?.() && await options.authorization.evaluate(policy) !== 'deny';
+        }, signal) }),
+      authorizeSkillPreload: async name => {
+        const version = await options.authorization.policyVersion?.();
+        const decision = await options.authorization.evaluate({ runId: options.runId, invocationId: 'subagent-preload:' + name,
+          toolName: 'activate_skill', input: { skill_name: name } });
+        return decision === 'allow' && version === await options.authorization.policyVersion?.();
+      },
+      inheritSkills: async () => {
+        const history = await events.read(options.runId);
+        const snapshot = replayRuntime(options.runId, history);
+        const bindings = new Map<string, SessionSkillActivation>();
+        for (const event of history) {
+          if (event.type !== 'skill.activated') continue;
+          if (event.source === 'registry') throw new Error('Invalid local Skill source');
+          // An authorized parent command is not a child grant. Carry only
+          // effective restrictions and mandatory approval requirements.
+          const allowedTools = snapshot.skillCommandPolicyVersions?.[event.skillId] === undefined
+            ? snapshot.skillToolConstraints[event.skillId] ?? undefined : undefined;
+          const requiresApproval = snapshot.skillApprovalTools?.[event.skillId];
+          if (allowedTools === undefined && requiresApproval === undefined) continue;
+          bindings.set(event.skillId, { id: event.skillId, source: event.source,
+            revision: skillRevisionDigest(['inherited-skill-v1', options.runId, event.skillRevision ?? null,
+              allowedTools ?? null, requiresApproval ?? null]), allowedTools, requiresApproval });
+        }
+        return [...bindings.values()];
+      },
       run: async (initialMessages, child) => {
         const sessionId = child.journal?.sessionId ?? randomUUID();
         const sessionStore = child.journal?.store;
@@ -267,17 +330,91 @@ async function executeCoreLocal(
         }
         return executeCoreLocal({
           sessionStore, sessionId, runId: randomUUID(), workspace: options.workspace,
-          initialMessages, serializeSessionWrite: child.serializeSessionWrite,
+          initialMessages, serializeSessionWrite: child.serializeSessionWrite, inheritedSkills: child.inheritedSkills,
           model: child.model, systemPrompt: child.systemPrompt, tools: child.tools,
-          authorization: options.authorization, streaming: true,
+          forkShell: child.forkShell, forkShellTools: child.forkShellTools,
+          ...(child.forkShell && {
+            beforeToolUse: options.beforeToolUse, afterToolUse: options.afterToolUse, onToolFailure: options.onToolFailure,
+          }),
+          // A parent's session or command grant must never authorize a new child
+          // MCP side effect. Preserve explicit denial and require fresh approval.
+          authorization: { ...options.authorization,
+            evaluate: async context => {
+              const decision = await options.authorization.evaluate(context);
+              if (!context.toolName.startsWith('mcp__') || decision === 'deny') return decision;
+              const tool = child.tools[context.toolName];
+              if (!tool?.permissionServer || await tool.beforeApproval?.(context.input)) return 'deny';
+              return 'ask';
+            },
+            canReuseCommandGrant: async context => !context.toolName.startsWith('mcp__') && !Object.hasOwn(child.forkShellTools ?? {}, context.toolName) &&
+              !!await options.authorization.canReuseCommandGrant?.(context),
+            matchesSkillCommand: async (context, scopes) => !context.toolName.startsWith('mcp__') && !Object.hasOwn(child.forkShellTools ?? {}, context.toolName) &&
+              !!await options.authorization.matchesSkillCommand?.(context, scopes),
+          }, streaming: true,
           maxSteps: child.maxSteps, signal: child.signal,
           completion: { verify: async (_, text) => text.trim() ? ['Child reply verified'] : [] },
         }, sessionStore ? events : new MemoryRuntimeEventStore());
       },
       ...(sessions && { persistence: { store: sessions, sessionId: options.sessionId, workspace: options.workspace } }),
-    }),
-  } : options.tools;
-  const { host: rawHost, resolveTool } = createCliToolHost(tools);
+    }) : undefined;
+  const tools = options.delegation && definitions.length && delegationTool && !Object.hasOwn(options.tools, 'delegate_task')
+    ? { ...options.tools, delegate_task: delegationTool } : options.tools;
+  // The reserved user prompt (or the explicit ephemeral user message) is
+  // the only manual command authority. A model cannot supply this channel.
+  const promptMessage = reserved && saved?.coreTurn?.promptIndex !== undefined
+    ? saved.messages[saved.coreTurn.promptIndex]
+    : !sessions ? options.initialMessages?.[0] : undefined;
+  const manual = !options.forkShell && promptMessage?.role === 'user' ? manualSkillInput(promptMessage.content, options.skills ?? []) : undefined;
+  const directShell=!options.forkShell&&promptMessage?.role==='user'?explicitShellCommand(promptMessage.content):undefined;
+  const directShellId='manual-shell-'+options.runId;
+  const manualId = 'manual-skill-' + options.runId;
+  let manualIssued = false;
+  let manualDispatched = false;
+  let manualSucceeded = false;
+  const { host: rawHost, resolveTool: resolveRawTool } = createCliToolHost({ ...tools, ...options.forkShellTools }, invocation => {
+    if (!manual || !manualIssued || manualDispatched || invocation.id !== manualId ||
+        invocation.toolName !== 'activate_skill' || !invocation.input || typeof invocation.input !== 'object' ||
+        !('skill_name' in invocation.input) || invocation.input.skill_name !== manual.skill_name ||
+        !('args' in invocation.input) || invocation.input.args !== manual.args) return false;
+    manualDispatched = true;
+    return true;
+  }, async (invocation, skill, instructions, args, activatedBody) => {
+    if (!delegationTool || !hasForkSkills || !instructions.trim() || instructions.length > 16000)
+      throw new Error('Fork Skill child execution is unavailable or exceeds the task budget.');
+    const selected = skill.manifest.agent;
+    const agent = (selected && definitions.find(definition => definition.name === selected)) ||
+      (!selected || selected === 'general-purpose' ? { name: 'general-purpose', description: 'Fork Skill', prompt: '', tools: ['file_read', 'grep', 'glob'], maxSteps: 8 } : undefined);
+    if (!agent) throw new Error('Unknown Fork Skill agent: ' + selected);
+    const body = activatedBody ?? skill.content;
+    const revision = skillRevision(skill, body);
+    if (skill.content !== body) throw new Error('Fork Skill changed during activation');
+    const forkShell = skill.pluginCommand && parsePluginShellSpans(body).length ? { skill, body, args, revision,
+      sessionId: options.sessionId, activationId: invocation.id } : undefined;
+    return delegationTool.execute({ agent: agent.name, task: instructions }, {
+      toolCallId: invocation.id, abortSignal: options.signal, forkAgent: agent, forkShell,
+      forkBinding: { id: skill.manifest.name, source: skill.source ?? 'project', revision,
+        allowedTools: skill.manifest['allowed-tools'], requiresApproval: skill.manifest['requires-approval'] },
+    });
+  }, options.signal);
+  const forkPlan = options.forkShell && pluginShellPlan(options.forkShell.skill, options.forkShell.body,
+    options.forkShell.args, options.forkShell.sessionId, options.runId, options.forkShell.activationId);
+  const forkTask = options.forkShell ? options.initialMessages?.at(-1) : undefined;
+  const conditionalSkills = (options.skills ?? []).filter(skill => skill.manifest.paths?.length);
+  let conditionalNames = new Set<string>();
+  let requestSystemPrompt = systemPrompt;
+  const baseCatalog = buildCatalogXml(options.skills ?? []).trimEnd();
+  const conditionalBlocked = (name: string, input: unknown) => name === 'activate_skill' &&
+    !!input && typeof input === 'object' && 'skill_name' in input &&
+    conditionalSkills.some(skill => skill.manifest.name === input.skill_name && !conditionalNames.has(skill.manifest.name));
+  const resolveTool = (name: string) => {
+    const descriptor = resolveRawTool(name);
+    if (!descriptor || name !== 'activate_skill') return descriptor;
+    return { ...descriptor, validate: async (input: unknown) => {
+      const parsed = await descriptor.validate(input);
+      if (conditionalBlocked(name, parsed)) throw new Error('Conditional Skill is not available for the files used in this session.');
+      return parsed;
+    } };
+  };
   // The Core write-ahead event precedes this host call. The existing CLI
   // journal provides a second durable side-effect fence before dispatch.
   // Stable call IDs are never replayed, even if the model/provider retries.
@@ -285,9 +422,10 @@ async function executeCoreLocal(
     execute: async invocation => {
       const invoke = async () => {
         try {
+          if (conditionalBlocked(invocation.toolName, invocation.input)) return { error: 'Conditional Skill is not available for the files used in this session.' };
           const blocked = await options.beforeToolUse?.(invocation.toolName, invocation.input, invocation.id);
           if (blocked) return { error: blocked };
-          const output = await rawHost.execute(invocation);
+          const output = await traceCliTool({ runId: options.runId, sessionId: options.sessionId, invocationId: invocation.id }, () => rawHost.execute(invocation));
           return options.afterToolUse
             ? await options.afterToolUse(invocation.toolName, invocation.input, invocation.id, output)
             : output;
@@ -303,7 +441,7 @@ async function executeCoreLocal(
     },
   };
   const recovery = sessions && createCliRuntimeRecovery(sessions, options.workspace, events);
-  const skillPort = createSessionSkillPort(options.skills ?? []);
+  const skillPort = createSessionSkillPort(options.skills ?? [],options.sessionId);
   const durableTranscript = sessions && new SessionTranscriptPort(sessions, options.workspace);
   let ephemeralMessages = structuredClone([...(options.initialMessages ?? [])]);
   const transcript = durableTranscript ?? {
@@ -320,18 +458,99 @@ async function executeCoreLocal(
   const engine = new AgentExecutionEngine<ModelMessage>({
     events,
     host,
-    model: options.streaming
-      ? createAiSdkStreamingModelPort({
-          model: options.model,
-          systemPrompt,
-          tools,
-          onText: options.onText,
-        })
-      : createAiSdkModelPort({
-          model: options.model,
-          systemPrompt,
-          tools,
-        }),
+    model: {
+      next: async (messages, signal, policy) => {
+        if(directShell){
+          const call={id:directShellId,name:'bash' as const,input:{command:directShell}};
+          const persisted=await transcript.load(options.sessionId);
+          const outputs=settledPluginShellOutputs(persisted,[call]);
+          if(!outputs.length){
+            if(!resolveTool('bash'))throw Error('Bash tool is unavailable.');
+            return {kind:'tools' as const,calls:[call]};
+          }
+          return {kind:'complete' as const,text:outputs[0]||'(Command completed with no output)'};
+        }
+        if (manual && !manualIssued) {
+          const persisted = await transcript.load(options.sessionId);
+          const hasCall = persisted.some(message => message.role === 'assistant' && Array.isArray(message.content) &&
+            message.content.some(part => part.type === 'tool-call' && part.toolCallId === manualId && part.toolName === 'activate_skill'));
+          manualIssued = true;
+          if (hasCall) {
+            manualSucceeded = skillPort.restoreSkills(persisted, manualId, true).some(skill => skill.id === manual.skill_name);
+            manualDispatched = true;
+          } else {
+            if (!tools.activate_skill) throw new Error('Skill activation tool is unavailable.');
+            const skill = options.skills?.find(item => item.manifest.name === manual.skill_name);
+            if (skill?.manifest['user-invocable'] === false) throw new Error('Skill is not user-invocable.');
+            return { kind: 'tools' as const, calls: [{ id: manualId, name: 'activate_skill', input: manual }] };
+          }
+        }
+        if (manual && !manualSucceeded) throw new Error('User Skill activation failed.');
+        let modelMessages=messages;
+        if (options.forkShell && forkPlan) {
+          signal?.throwIfAborted();
+          const request = options.forkShell;
+          if (request.skill.content !== request.body || skillRevision(request.skill, request.body) !== request.revision)
+            throw new Error('Fork Skill changed before shell preprocessing.');
+          const persisted = await transcript.load(options.sessionId);
+          const outputs = settledPluginShellOutputs(persisted, forkPlan.calls);
+          const call = forkPlan.calls[outputs.length];
+          if (call) {
+            if (!Object.hasOwn(options.forkShellTools ?? {}, call.name) || !resolveTool(call.name))
+              throw new Error('Fork Skill shell tool is unavailable: ' + call.name);
+            return { kind: 'tools' as const, calls: [call] };
+          }
+          if (forkTask?.role !== 'user' || typeof forkTask.content !== 'string') throw new Error('Missing Fork Skill task');
+          modelMessages = projectForkShellPrompt(modelMessages, forkTask.content, forkPlan.render(outputs), forkPlan.calls);
+          if (contextTokens([{ role: 'system', content: requestSystemPrompt }, ...modelMessages]) >= contextBudget({}))
+            throw new ContextCompactionError('Fork Skill shell context exceeds the request budget.');
+        }
+        // Process only activation calls actually prepared and settled in
+        // this Run. Prior sessions, model text and inherited Skill bindings
+        // do not constitute fresh permission to execute template commands.
+        const runEvents=await events.read(options.runId);
+        const successful=new Set(runEvents.flatMap(event=>event.type==='tool.settled'&&event.outcome==='succeeded'?[event.invocationId]:[]));
+        const activations=runEvents.flatMap(event=>event.type==='tool.prepared'&&event.invocation.toolName==='activate_skill'&&successful.has(event.invocation.id)?[event.invocation]:[]);
+        for(const activation of activations){
+          const input=activation.input;
+          if(!input||typeof input!=='object'||!('skill_name' in input)||typeof input.skill_name!=='string')continue;
+          const selected=options.skills?.find(skill=>skill.manifest.name===input.skill_name);
+          if(!selected?.pluginCommand || selected.manifest.context === 'fork')continue;
+          const args='args' in input&&typeof input.args==='string'?input.args:undefined;
+          const body=selected.content;
+          const plan=pluginShellPlan(selected,body,args,options.sessionId,options.runId,activation.id);
+          if(plan.calls.length){
+            signal?.throwIfAborted();
+            const persisted=await transcript.load(options.sessionId);
+            const binding=skillPort.restoreSkills(persisted,activation.id).find(skill=>skill.id===selected.manifest.name);
+            // An activation can legitimately return a denial/error receipt.
+            // Only a successfully restored, versioned binding starts shell work.
+            if(!binding)continue;
+            if(binding.revision!==skillRevision(selected,body))throw Error('Plugin activation changed before shell execution.');
+            const outputs=settledPluginShellOutputs(persisted,plan.calls);
+            const call=plan.calls[outputs.length];
+            if(call){
+              if(!resolveTool(call.name))throw Error('Plugin shell tool is unavailable: '+call.name);
+              // Route through AgentExecutionEngine's normal tool decision,
+              // authorization, hooks, cancellation and durable tool journal.
+              return {kind:'tools' as const,calls:[call]};
+            }
+            modelMessages=projectPluginShellPrompt(modelMessages,activation.id,plan.render(outputs));
+            if(!options.prepareContext&&contextTokens([{role:'system',content:requestSystemPrompt},...modelMessages])>=contextBudget({}))
+              throw new ContextCompactionError('Plugin shell context exceeds the request budget.');
+          }
+        }
+        const modelPort = options.streaming
+          ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onText: options.onText, onStreamEvent: options.onStreamEvent })
+          : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools });
+        const decision=await traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next(modelMessages, signal, policy));
+        if (options.forkShell && decision.kind === 'tools' && decision.calls.some(call => Object.hasOwn(options.forkShellTools ?? {}, call.name)))
+          throw Error('Provider cannot invoke Fork Skill preprocessing tools.');
+        if(decision.kind==='tools'&&decision.calls.some(call=>call.id.startsWith('plugin-shell-')||call.id.startsWith('manual-skill-')||call.id.startsWith('manual-shell-')))
+          throw Error('Provider tool call uses a reserved host invocation identity.');
+        return decision;
+      },
+    },
     transcript: {
       load: id => transcript.load(id),
       append: (id, length, messages) => serializeSessionWrite(() => transcript.append(id, length, messages)),
@@ -350,40 +569,47 @@ async function executeCoreLocal(
       (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history)),
     }),
     prepareContext: async (messages, signal) => {
+      if(directShell)return messages;
+      if (conditionalSkills.length) {
+        conditionalNames = conditionalSkillNames(conditionalSkills, messages, options.workspace);
+        requestSystemPrompt = systemPrompt.replace(baseCatalog, buildCatalogXml(options.skills ?? [], conditionalNames).trimEnd());
+      }
       const transcript = options.prepareContext
-        ? await options.prepareContext(messages, signal, { systemPrompt, historicalData })
+        ? await options.prepareContext(messages, signal, { systemPrompt: requestSystemPrompt, historicalData })
         : messages;
-      if (!historicalData.length) return transcript;
+      if (!historicalData.length && !conditionalSkills.length) return transcript;
       // Keep metadata outside transcript, compaction fingerprints and summaries.
       const request = [...historicalData, ...transcript];
-      if (!options.prepareContext && contextTokens([{ role: 'system', content: systemPrompt }, ...request]) >= contextBudget({}))
+      if (!options.prepareContext && contextTokens([{ role: 'system', content: requestSystemPrompt }, ...request]) >= contextBudget({}))
         throw new ContextCompactionError('Recovered execution context exceeds the default request budget.');
       return request;
     },
     authorization: options.authorization,
     restoreSkills: async sessionId => {
-      return skillPort.restoreSkills(await transcript.load(sessionId));
+      return [...(options.inheritedSkills ?? []), ...skillPort.restoreSkills(await transcript.load(sessionId))];
     },
-    activatedSkill: (name, result) =>
-      skillPort.activatedSkill(name, result) ?? options.activatedSkill?.(name, result),
+    activatedSkill: (name, result) => {
+      const isManual = !!manual && manualDispatched && !manualSucceeded && name === 'activate_skill';
+      const binding = skillPort.activatedSkill(name, result, false, isManual);
+      if (isManual && (binding?.id === manual.skill_name || skillPort.completedFork(name, result, false, true) === manual.skill_name)) manualSucceeded = true;
+      return binding ?? options.activatedSkill?.(name, result);
+    },
     resolveTool,
     onToolCall: options.onToolCall,
     onToolResult: options.onToolResult,
-    toMessage: decision => ({ role: 'assistant', content: decision.kind === 'complete' ? decision.text : '' }),
-    toMessages: (decision, result) => {
-      if (decision.kind === 'complete') return [{ role: 'assistant', content: decision.text }];
-      const call = decision.calls[0];
-      return [
-        { role: 'assistant', content: [
-          ...(decision.text ? [{ type: 'text', text: decision.text }] : []),
-          { type: 'tool-call', toolCallId: call.id, toolName: call.name, input: call.input },
-        ] },
-        { role: 'tool', content: [{ type: 'tool-result', toolCallId: call.id, toolName: call.name, output: { type: 'json', value: result ?? null } }] },
-      ] as ModelMessage[];
-    },
+    onModelDecision: options.onAssistantMessage ? decision => options.onAssistantMessage?.(assistantMessageFromDecision(decision)) : undefined,
+    onTranscript: options.onTranscript,
+    toMessage: assistantMessageFromDecision,
+    toMessages: messagesFromDecision,
     completion: options.completion,
   });
-  return options.resume
-    ? engine.resume(options.sessionId, options.runId, options.maxSteps, options.signal)
-    : engine.run(options.sessionId, options.runId, options.maxSteps, options.signal);
+  try {
+    return await traceCliRun({ runId: options.runId, sessionId: options.sessionId }, options.signal, () => options.resume
+      ? engine.resume(options.sessionId, options.runId, options.maxSteps, options.signal)
+      : engine.run(options.sessionId, options.runId, options.maxSteps, options.signal));
+  } finally {
+    // Some native REPL exit paths exit immediately. Flush completed turn
+    // evidence here; do not depend on process exit handlers.
+    await flushCliTracing();
+  }
 }

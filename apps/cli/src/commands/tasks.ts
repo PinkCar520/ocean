@@ -51,12 +51,15 @@ export function registerTaskCommands(program: Command): void {
     .option('--request-id <id>', 'Idempotency key for retrying task submission')
     .action(async (prompt: string, options: { space: string; model?: string; requestId?: string }) => {
       if (!prompt.trim()) throw new Error('A non-empty task prompt is required.');
+      // Commander may consume --model at the root before parsing this subcommand.
+      // Keep the selected model when submitting a durable Gateway Run.
+      const model = options.model ?? program.opts<{ model?: string }>().model;
       writeRun(runSnapshotSchema.parse(await requestTask('', 'POST', {
         space: { id: options.space, type: 'work' },
         input: prompt,
         priority: 'background',
         idempotencyKey: options.requestId,
-        metadata: { nonInteractive: true, ...(options.model && { modelId: options.model }) },
+        metadata: { nonInteractive: true, ...(model && { modelId: model }) },
       })));
     });
 

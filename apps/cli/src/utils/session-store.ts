@@ -5,6 +5,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ModelMessage } from 'ai';
+import { advanceMessageChain, assertMessageChain, type MessageChain } from './messageChain.js';
+import { hydrateSessionTranscript, recordTranscript, type TranscriptPointer } from './sessionTranscript.js';
+import type { CompactBoundary } from './compactBoundary.js';
+import { journalOrigin, recoverOrphanedParallelToolResults, type TerminalJournal } from './recoveryProjection.js';
 import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
 import { maybePersistLargeToolResult, toolResultResourceForPath } from './permissions/toolResultStorage.js';
@@ -30,6 +34,21 @@ type CoreStopFeedbackWrite = Omit<CoreFinalWrite, 'checks'>;
 const transcriptDigest = (messages: readonly ModelMessage[]) =>
   createHash('sha256').update(JSON.stringify(messages)).digest('hex');
 
+/** Final/Stop assistant messages contain visible text and optionally opaque
+ * provider reasoning. Tool calls, results and other content are not final
+ * replies. Keep the exact full message under the existing transcript digest. */
+export function coreReplyText(message: ModelMessage | undefined): string | undefined {
+  if (message?.role !== 'assistant') return undefined;
+  if (typeof message.content === 'string') return message.content;
+  if (!Array.isArray(message.content)) return undefined;
+  let text = '', hasText = false;
+  for (const part of message.content) {
+    if (!part || (part.type !== 'text' && part.type !== 'reasoning') || typeof part.text !== 'string') return undefined;
+    if (part.type === 'text') { hasText = true; text += part.text; }
+  }
+  return hasText ? text : undefined;
+}
+
 export function readCoreFinalText(session: StoredSession, runId: string):
   { text: string; receipt: CoreFinalTextReceipt } | undefined {
   const receipt = session.coreTurn?.finalText;
@@ -44,8 +63,9 @@ export function readCoreFinalText(session: StoredSession, runId: string):
       receipt.checks.some(check => typeof check !== 'string' || !check.trim()))
     throw invalid();
   const item = session.messages[receipt.messageIndex];
-  if (item?.role !== 'assistant' || typeof item.content !== 'string') throw invalid();
-  return { text: item.content, receipt };
+  const text = coreReplyText(item);
+  if (text === undefined) throw invalid();
+  return { text, receipt };
 }
 
 export function readCoreStopFeedback(session: StoredSession, runId: string, requireTail: boolean):
@@ -58,8 +78,7 @@ export function readCoreStopFeedback(session: StoredSession, runId: string, requ
       !Number.isSafeInteger(receipt.messageIndex) || receipt.messageIndex <= (session.coreTurn.promptIndex ?? -1) ||
       receipt.messageIndex > session.messages.length - 2 ||
       (requireTail && receipt.messageIndex !== session.messages.length - 2) ||
-      session.messages[receipt.messageIndex]?.role !== 'assistant' ||
-      typeof session.messages[receipt.messageIndex].content !== 'string' ||
+      coreReplyText(session.messages[receipt.messageIndex]) === undefined ||
       session.messages[receipt.messageIndex + 1]?.role !== 'user' ||
       receipt.transcriptDigest !== transcriptDigest(session.messages.slice(0, receipt.messageIndex + 2)))
     throw invalid();
@@ -75,10 +94,16 @@ export interface StoredSession {
   createdAt: string;
   updatedAt: string;
   messages: ModelMessage[];
+  /** Stable identity for durable messages, outside the provider message schema. */
+  messageChain?: MessageChain;
+  /** Committed JSONL boundary; messages are hydrated on load. */
+  transcript?: TranscriptPointer;
   coreTurn?: { runId: string; ownerPid?: number; promptIndex?: number; finalText?: CoreFinalTextReceipt; stopFeedback?: CoreStopFeedbackReceipt };
   subagent?: { ownerPid?: number; updatedAt?: string; parentSessionId: string; toolCallId: string; agent: string; inputDigest: string; status: 'prepared' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'; result?: unknown; error?: string };
   plan?: TaskPlanSnapshot;
   compaction?: Compaction;
+  /** Hydrated JSONL boundary, separate from provider message history. */
+  compactBoundary?: CompactBoundary;
   /** Provider-reported context size for the saved transcript. */
   usage?: TokenUsageSnapshot;
   worktree?: { path: string; branch: string; runId?: string };
@@ -111,7 +136,7 @@ export class SessionStore {
   }
 
   async executeToolCall(id: string, workspace: string, toolCallId: string, toolName: string, input: unknown, execute: () => Promise<any>, normalizeResult?: (result: unknown) => unknown): Promise<any> {
-    await this.load(id, workspace);
+    const durable = await this.loadPersisted(id, workspace);
     if (!toolCallId) throw new Error('Persistent tool execution requires a toolCallId');
     const inputDigest = createHash('sha256').update(JSON.stringify(input)).digest('hex');
     const key = createHash('sha256').update(JSON.stringify([id, toolCallId])).digest('hex');
@@ -124,6 +149,7 @@ export class SessionStore {
       toolName,
       inputDigest,
       input: safeJournalInput(input),
+      origin: journalOrigin(durable),
       createdAt: new Date().toISOString(),
       state: 'prepared',
     };
@@ -195,7 +221,7 @@ export class SessionStore {
   private async recoverCompletedToolCalls(session: StoredSession): Promise<void> {
     await this.ensureDirectory();
     const entries = await fs.readdir(this.rootDir, { withFileTypes: true });
-    const journals: any[] = [];
+    const journals: Array<TerminalJournal & { createdAt?: string }> = [];
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.startsWith('journal-') || !entry.name.endsWith('.json')) continue;
       try {
@@ -203,7 +229,7 @@ export class SessionStore {
         const info = await fs.lstat(file);
         if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_SESSION_BYTES) continue;
         const value = JSON.parse(await fs.readFile(file, 'utf8'));
-        if (value?.sessionId === session.id && value?.workspace === session.workspace
+        if (value?.version === 1 && value?.sessionId === session.id && value?.workspace === session.workspace
           && (value?.state === 'succeeded' || value?.state === 'failed') && typeof value.toolCallId === 'string'
           && typeof value.toolName === 'string' && value.input !== undefined
           && typeof value.inputDigest === 'string' && Object.hasOwn(value, 'output')
@@ -214,29 +240,7 @@ export class SessionStore {
       }
     }
     journals.sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
-    for (const journal of journals) {
-      let hasCall = false;
-      let hasResult = false;
-      for (const message of session.messages) {
-        if (!Array.isArray(message.content)) continue;
-        for (const part of message.content) {
-          if (part.type === 'tool-call' && part.toolCallId === journal.toolCallId) hasCall = true;
-          if (part.type === 'tool-result' && part.toolCallId === journal.toolCallId) hasResult = true;
-        }
-      }
-      if (!hasCall) {
-        session.messages.push({
-          role: 'assistant',
-          content: [{ type: 'tool-call', toolCallId: journal.toolCallId, toolName: journal.toolName, input: journal.input }],
-        } as ModelMessage);
-      }
-      if (!hasResult) {
-        session.messages.push({
-          role: 'tool',
-          content: [{ type: 'tool-result', toolCallId: journal.toolCallId, toolName: journal.toolName, output: journal.output }],
-        } as ModelMessage);
-      }
-    }
+    session.messages = recoverOrphanedParallelToolResults(session, journals);
   }
 
   /** Remove terminal journal entries after the retention window; unknown entries stay. */
@@ -365,7 +369,7 @@ export class SessionStore {
   }
 
   /** Commit a turn reservation and its input against the same session revision. */
-  async claimCoreTurn(session: StoredSession, runId: string, prompt?: string): Promise<void> {
+  async claimCoreTurn(session: StoredSession, runId: string, prompt?: Extract<ModelMessage, { role: 'user' }>['content']): Promise<void> {
     const ownerPid = session.coreTurn?.ownerPid;
     if (ownerPid !== undefined) {
       try {
@@ -484,7 +488,11 @@ export class SessionStore {
       if (Number.isFinite(heartbeat) && Date.now() - heartbeat > 30_000) stale = true;
       if (stale) session.subagent.status = 'unknown';
     }
+    const durableLength = session.messages.length;
     await this.recoverCompletedToolCalls(session);
+    // A legacy journal projection is not a committed transcript. Never
+    // manufacture durable UUIDs for its synthesized tail on a read.
+    if (session.messages.length !== durableLength) { delete session.messageChain; delete session.transcript; delete session.compactBoundary; }
     return session;
   }
 
@@ -522,20 +530,21 @@ export class SessionStore {
           transcriptDigest(session.messages) !== transcriptDigest(final.previous) ||
           !Number.isSafeInteger(final.runtimeRevision) || final.runtimeRevision < 1 ||
           !final.checks.length || final.checks.some(check => typeof check !== 'string' || !check.trim()) ||
-          messages.length !== 1 || messages[0].role !== 'assistant' || typeof messages[0].content !== 'string'))
+          messages.length !== 1 || coreReplyText(messages[0]) === undefined))
         throw new Error('Agent final reply commit conflict');
       if (stop && (final || session.coreTurn?.runId !== stop.runId || session.coreTurn.ownerPid !== process.pid ||
           session.coreTurn.finalText !== undefined || expectedLength <= (session.coreTurn.promptIndex ?? -1) ||
           transcriptDigest(session.messages) !== transcriptDigest(stop.previous) ||
           !Number.isSafeInteger(stop.runtimeRevision) || stop.runtimeRevision < 1 ||
           (session.coreTurn.stopFeedback && session.coreTurn.stopFeedback.runtimeRevision >= stop.runtimeRevision) ||
-          messages.length !== 2 || messages[0].role !== 'assistant' || messages[1].role !== 'user'))
+          messages.length !== 2 || coreReplyText(messages[0]) === undefined || messages[1].role !== 'user'))
         throw new Error('Agent Stop feedback commit conflict');
       const nextMessages = [...session.messages, ...structuredClone(messages)];
       validateTranscript(nextMessages);
       const next: StoredSession = {
         ...session,
         messages: nextMessages,
+        messageChain: advanceMessageChain(id, session.messageChain, nextMessages),
         updatedAt: new Date().toISOString(),
         title: session.title === 'New session' ? firstUserText(nextMessages) || session.title : session.title,
         revision: (session.revision ?? 0) + 1,
@@ -554,7 +563,7 @@ export class SessionStore {
       }
       const serialized = JSON.stringify(next);
       if (Buffer.byteLength(serialized, 'utf8') > MAX_SESSION_BYTES) throw new Error('Session exceeds local storage limit.');
-      await atomicWriteFile(filePath, serialized, { defaultMode: 0o600 });
+      await this.commitTranscript(filePath, session, next);
       this.drafts.delete(id);
       return next;
     } finally {
@@ -647,7 +656,7 @@ export class SessionStore {
     if (!stats.isFile() || stats.isSymbolicLink() || stats.size > MAX_SESSION_BYTES) {
       throw new Error('Session file is unsafe or too large.');
     }
-    const session = JSON.parse(await fs.readFile(filePath, 'utf-8')) as StoredSession;
+    const session = hydrateSessionTranscript(filePath, JSON.parse(await fs.readFile(filePath, 'utf-8')) as StoredSession);
     if (session.version !== SESSION_VERSION || typeof session.id !== 'string'
       || typeof session.workspace !== 'string' || !Array.isArray(session.messages)
       || session.id !== path.basename(filePath, '.json')) {
@@ -662,6 +671,7 @@ export class SessionStore {
       throw new Error('Invalid session Core turn identity.');
     }
     validateTranscript(session.messages);
+    if (session.messageChain !== undefined) assertMessageChain(session.id, session.messages, session.messageChain);
     if (session.plan !== undefined && !isTaskPlanSnapshot(session.plan)) {
       throw new Error('Invalid session task plan.');
     }
@@ -669,6 +679,14 @@ export class SessionStore {
       throw new Error('Invalid session usage snapshot.');
     }
     return session;
+  }
+
+  /** Single commit authority. Sync the log before advancing the manifest,
+   * which never duplicates the conversation body. */
+  private async commitTranscript(file: string, current: StoredSession | undefined, next: StoredSession): Promise<void> {
+    next.transcript = await recordTranscript(file, current, next);
+    const { messages: _messages, messageChain: _chain, compactBoundary: _boundary, ...manifest } = next;
+    await atomicWriteFile(file, JSON.stringify(manifest), { defaultMode: 0o600 });
   }
 
   private async write(session: StoredSession, createOnly = false): Promise<void> {
@@ -685,11 +703,19 @@ export class SessionStore {
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       if (current && (createOnly || this.drafts.has(session.id))) throw new Error('Session ID is already in use.');
       if (current && (current.revision ?? 0) !== (session.revision ?? 0)) throw new Error('Session conflict: snapshot revision changed; reload before saving.');
-      const next = { ...session, revision: (current?.revision ?? 0) + 1 };
+      // Derive identities from the last committed snapshot, not from mutable
+      // caller state, and commit the chain with the transcript under one lock.
+      const next: StoredSession = { ...session, revision: (current?.revision ?? 0) + 1,
+        messageChain: advanceMessageChain(session.id, current?.messageChain, session.messages),
+      };
       const serialized = JSON.stringify(next);
       if (Buffer.byteLength(serialized, 'utf-8') > MAX_SESSION_BYTES) throw new Error('Session exceeds local storage limit.');
-      await atomicWriteFile(filePath, serialized, { defaultMode: 0o600 });
+      await this.commitTranscript(filePath, current, next);
       session.revision = next.revision;
+      session.transcript = next.transcript;
+      session.messageChain = next.messageChain;
+      session.compactBoundary = next.compactBoundary;
+      session.compaction = next.compaction;
       await fs.chmod(filePath, 0o600);
       this.drafts.delete(session.id);
     } finally { await release(); }

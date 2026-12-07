@@ -1,3 +1,4 @@
+import { recordPermissionDecision, traceApprovalWait, recordToolAuthorization } from './observability/agentTrace.js';
 import { AgentRuntime } from './agent-runtime.js';
 import type { RuntimeEventStore, RuntimeHost, ToolInvocation } from './runtime-contract.js';
 
@@ -91,12 +92,15 @@ export class ToolRuntime {
     const inputFingerprint = JSON.stringify(input);
     let policyVersion = await this.authorization.policyVersion?.();
     const decision = await this.authorization.evaluate(context);
+    recordPermissionDecision('core', { runId, invocationId }, decision);
     if (decision === 'deny') {
       await this.rejected(runId, invocationId, descriptor.name, 'policy');
       throw new Error('Tool invocation denied by policy');
     }
     if (decision === 'ask') {
-      const verdict = await this.authorization.approve?.(context);
+      const approve = this.authorization.approve;
+      const verdict = approve ? await traceApprovalWait<Awaited<ReturnType<NonNullable<ToolAuthorization['approve']>>>>(
+        { runId, invocationId }, () => approve.call(this.authorization, context)) : undefined;
       if (verdict && typeof verdict === 'object' && verdict.kind === 'explicit_denial') {
         throw new ExplicitToolDenial();
       }
@@ -122,6 +126,7 @@ export class ToolRuntime {
     }
     if (JSON.stringify(input) !== inputFingerprint) throw new Error('Tool input changed before execution');
     if (policyVersion !== await this.authorization.policyVersion?.()) throw new Error('Tool policy changed before execution');
+    recordToolAuthorization('core', { runId, invocationId }, decision === 'ask' ? 'approval' : 'policy');
     return this.agent.executeTool(runId, invocationId, descriptor.name, input, descriptor.host);
   }
 }

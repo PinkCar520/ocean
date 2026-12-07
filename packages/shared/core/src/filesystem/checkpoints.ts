@@ -71,7 +71,7 @@ export class Checkpoints {
       const info = await fs.lstat(file);
       if (!info.isFile() || info.isSymbolicLink() || info.size > 2 * 1024 * 1024) throw new Error('Checkpoint requires a regular text file up to 2 MB');
       const bytes = await fs.readFile(file);
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
       if (text.includes('\0')) throw new Error('Binary checkpoints are unsupported');
       return { text, mode: info.mode & 0o777 };
     } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { text: null }; throw error; }
@@ -111,7 +111,11 @@ export class Checkpoints {
       const files: Entry[] = [];
       const seen = new Set<string>();
       for (const change of changes) {
-        if (change.content !== null && Buffer.byteLength(change.content) > 2 * 1024 * 1024) throw new Error('Checkpoint file too large');
+        if (change.content !== null) {
+          if (Buffer.byteLength(change.content) > 2 * 1024 * 1024) throw new Error('Checkpoint file too large');
+          if (change.content.includes('\0') || Buffer.from(change.content, 'utf8').toString('utf8') !== change.content)
+            throw new Error('Checkpoint requires valid UTF-8 text without NUL bytes');
+        }
         const file = await this.target(change.path);
         if (seen.has(file)) throw new Error('Duplicate checkpoint file');
         seen.add(file);

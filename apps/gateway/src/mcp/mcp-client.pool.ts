@@ -8,12 +8,36 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import { MCPClientManager } from './mcp-client.manager';
 import { MCPConfigLoader } from './mcp-config.loader';
+import type { MCPServerConfig } from './mcp.types';
 import { RpcGateway } from '../chat/rpc.gateway';
 
 /** Logical tenant boundary for an MCP connection set. */
 export interface MCPToolScope {
   userId: string;
   workspacePath?: string;
+  /** Operator-bound inline connection, never model-supplied. */
+  inlineServer?: MCPServerConfig;
+  inlineSession?: InlineMcpSession;
+  signal?: AbortSignal;
+}
+
+/** A durable owner marker is reserved by the fenced Worker before opening a
+ * transport. Once opened, losing that process-local session is terminal:
+ * do not silently recreate an external server's unknown state. */
+export interface InlineMcpSession {
+  runId: string;
+  workerId: string;
+  firstUse: boolean;
+  renew: () => Promise<boolean>;
+}
+interface InlineSessionEntry {
+  manager: MCPClientManager;
+  controller: AbortController;
+  ready: Promise<void>;
+  timer?: NodeJS.Timeout;
+  busy: boolean;
+  lastUsed: number;
+  closing?: Promise<void>;
 }
 
 /** Stable, path-safe cache key; different users or workspaces never share a manager. */
@@ -81,6 +105,7 @@ export function mcpUserHome(scope: MCPToolScope, root?: string): string {
 @Injectable()
 export class MCPClientPool implements OnModuleDestroy {
   private readonly logger = new Logger(MCPClientPool.name);
+  private readonly inlineSessions = new Map<string, InlineSessionEntry>();
   private readonly scopes = new Map<string, { manager: MCPClientManager; ready: Promise<void>; lastUsed: number; envVersion: string }>();
 
   constructor(
@@ -95,29 +120,130 @@ export class MCPClientPool implements OnModuleDestroy {
     return new MCPClientManager(this.configService, this.moduleRef, this.rpcGateway);
   }
 
+  private closeInline(key: string, entry: InlineSessionEntry): Promise<void> {
+    if (entry.closing) return entry.closing;
+    if (this.inlineSessions.get(key) === entry) this.inlineSessions.delete(key);
+    if (entry.timer) clearInterval(entry.timer);
+    entry.controller.abort(new Error('Inline MCP session closed'));
+    entry.closing = (async () => {
+      try { await entry.ready; } catch { /* original initialization failure */ }
+      await entry.manager.dispose();
+    })();
+    return entry.closing;
+  }
+
+  private async withInlineSession<T>(scope: MCPToolScope, server: string, operation: (manager: MCPClientManager) => Promise<T>): Promise<T> {
+    const session = scope.inlineSession!;
+    const key = JSON.stringify([scope.userId, session.runId, session.workerId, server]);
+    let entry = this.inlineSessions.get(key);
+    if (session.firstUse) {
+      if (entry || this.inlineSessions.size >= 64) throw new Error('Inline MCP session capacity or identity conflict');
+      if (!await session.renew()) throw new Error('Inline MCP ownership lost');
+      scope.signal?.throwIfAborted();
+      const manager = this.createManager();
+      const controller = new AbortController();
+      const created: InlineSessionEntry = { manager, controller, ready: Promise.resolve(), busy: false, lastUsed: Date.now() };
+      const config = structuredClone(scope.inlineServer!);
+      created.ready = Promise.resolve().then(() => manager.connectServer(config, controller.signal));
+      this.inlineSessions.set(key, created);
+      entry = created;
+      let checking = false;
+      created.timer = setInterval(async () => {
+        if (checking || created.closing) return;
+        checking = true;
+        try {
+          if ((!created.busy && Date.now() - created.lastUsed > 15 * 60_000) || !await session.renew())
+            await this.closeInline(key, created);
+        } catch { await this.closeInline(key, created).catch(() => undefined); }
+        finally { checking = false; }
+      }, 5_000);
+      created.timer.unref();
+    }
+    if (!entry || entry.closing || entry.busy) throw new Error('Inline MCP session lost or busy; start a new child Run');
+    const active = entry;
+    active.busy = true;
+    const abort = () => { void this.closeInline(key, active).catch(() => undefined); };
+    scope.signal?.addEventListener('abort', abort, { once: true });
+    try {
+      scope.signal?.throwIfAborted();
+      await active.ready;
+      if (!await session.renew()) throw new Error('Inline MCP ownership lost');
+      scope.signal?.throwIfAborted();
+      active.controller.signal.throwIfAborted();
+      const result = await operation(active.manager);
+      scope.signal?.throwIfAborted();
+      active.controller.signal.throwIfAborted();
+      if (!await session.renew()) throw new Error('Inline MCP ownership lost');
+      scope.signal?.throwIfAborted();
+      active.controller.signal.throwIfAborted();
+      return result;
+    } catch (error) {
+      await this.closeInline(key, active);
+      throw error;
+    } finally {
+      scope.signal?.removeEventListener('abort', abort);
+      active.lastUsed = Date.now(); active.busy = false;
+    }
+  }
+
+  /** Never put an inline connection in a shared tenant cache. A new Worker
+   * delivery can reestablish its approved config, but cannot replay a tool
+   * invocation whose durable claim has an unknown outcome. */
+  private async withServer<T>(scope: MCPToolScope, server: string, operation: (manager: MCPClientManager) => Promise<T>): Promise<T> {
+    if (!scope.inlineServer) return operation(await this.managerFor(scope));
+    mcpScopeKey(scope);
+    if (scope.inlineServer.id !== server) throw new Error('Inline MCP target mismatch');
+    scope.signal?.throwIfAborted();
+    if (scope.inlineSession) return this.withInlineSession(scope, server, operation);
+    const manager = this.createManager();
+    const config = structuredClone(scope.inlineServer);
+    const abort = () => { void manager.dispose().catch(() => undefined); };
+    scope.signal?.addEventListener('abort', abort, { once: true });
+    try {
+      // The operator supplied the config and Worker already checked exact
+      // approval/revision. Do not reuse a tenant connection or its OAuth token.
+      await manager.connectServer(config, scope.signal);
+      scope.signal?.throwIfAborted();
+      const result = await operation(manager);
+      scope.signal?.throwIfAborted();
+      return result;
+    } finally {
+      scope.signal?.removeEventListener('abort', abort);
+      await manager.dispose();
+    }
+  }
+
   /** Lazily initialize the tenant's config and return only its tools. */
   async getAITools(scope: MCPToolScope): Promise<Record<string, any>> {
     return (await this.managerFor(scope)).getAITools();
   }
 
   async listServerTools(scope: MCPToolScope, server: string, cursor?: string) {
-    return (await this.managerFor(scope)).listServerTools(server, cursor);
+    return this.withServer(scope, server, manager => manager.listServerTools(server, cursor));
   }
 
   async callServerTool(scope: MCPToolScope, server: string, name: string, args: Record<string, unknown>) {
-    return (await this.managerFor(scope)).callServerTool(server, name, args);
+    return this.withServer(scope, server, manager => manager.callServerTool(server, name, args));
+  }
+
+  async listServerPrompts(scope: MCPToolScope, server: string, cursor?: string) {
+    return this.withServer(scope, server, manager => manager.listServerPrompts(server, cursor));
+  }
+
+  async getServerPrompt(scope: MCPToolScope, server: string, name: string, args: Record<string, string>) {
+    return this.withServer(scope, server, manager => manager.getServerPrompt(server, name, args));
   }
 
   async listServerResources(scope: MCPToolScope, server: string, cursor?: string) {
-    return (await this.managerFor(scope)).listServerResources(server, cursor);
+    return this.withServer(scope, server, manager => manager.listServerResources(server, cursor));
   }
 
   async listServerResourceTemplates(scope: MCPToolScope, server: string, cursor?: string) {
-    return (await this.managerFor(scope)).listServerResourceTemplates(server, cursor);
+    return this.withServer(scope, server, manager => manager.listServerResourceTemplates(server, cursor));
   }
 
   async readServerResource(scope: MCPToolScope, server: string, uri: string) {
-    return (await this.managerFor(scope)).readServerResource(server, uri);
+    return this.withServer(scope, server, manager => manager.readServerResource(server, uri));
   }
 
   private async managerFor(scope: MCPToolScope): Promise<MCPClientManager> {
@@ -185,6 +311,7 @@ export class MCPClientPool implements OnModuleDestroy {
 
   /** Drop all tenant managers; the next request reloads config fresh. */
   async invalidateAll(): Promise<void> {
+    await Promise.allSettled([...this.inlineSessions.entries()].map(([key, entry]) => this.closeInline(key, entry)));
     const entries = [...this.scopes.values()];
     this.scopes.clear();
     await Promise.allSettled(entries.map(async (entry) => {

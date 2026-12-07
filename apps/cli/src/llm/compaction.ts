@@ -1,7 +1,10 @@
-import { countTextTokens, validateCompaction, type TokenEncoding } from '@ocean/core';
+import type { LifecycleHooks } from '../utils/lifecycle-hooks.js';
+import { countTextTokens, validateCompaction, traceContextCompaction, traceContextSummary, type TokenEncoding } from '@ocean/core';
 import { generateText, type ModelMessage } from 'ai';
 import { createHash } from 'node:crypto';
 import { microcompactMessages } from './microcompact.js';
+import { hasClosedToolPairs, isValidCompaction, restoreCompactedContext } from '../utils/compactBoundary.js';
+import { splitsMessageGroup } from './messageNormalization.js';
 
 export interface CompactionMetrics {
   strategy: 'none' | 'microcompact' | 'summary' | 'fallback';
@@ -80,22 +83,6 @@ function effectiveTokensWithUsage(
   return Math.max(0, usage.totalTokens - removed + summary + appended);
 }
 
-function hasClosedToolPairs(messages: ModelMessage[]): boolean {
-  const calls = new Set<string>();
-  const results = new Set<string>();
-  for (const message of messages) {
-    if (!Array.isArray(message.content)) continue;
-    for (const part of message.content) {
-      if (part.type === 'tool-call') calls.add(part.toolCallId);
-      if (part.type === 'tool-result') {
-        if (!calls.has(part.toolCallId)) return false;
-        results.add(part.toolCallId);
-      }
-    }
-  }
-  return calls.size === results.size;
-}
-
 /**
  * Bound the summary prompt itself without breaking tool-call/result pairs.
  * Historical groups are removed only at fully closed boundaries.
@@ -112,7 +99,7 @@ export function trimSummarySource(source: ModelMessage[], budget: number): Model
   for (let start = 1; start < source.length; start++) {
     const prefix = source.slice(0, start);
     const suffix = source.slice(start);
-    if (!hasClosedToolPairs(prefix)) continue;
+    if (splitsMessageGroup(source, prefix.length) || !hasClosedToolPairs(prefix)) continue;
     if (!hasClosedToolPairs(suffix)) continue;
     if (requestTokens(suffix) < budget) return suffix;
   }
@@ -137,15 +124,26 @@ export async function compactContext(messages: ModelMessage[], options: {
   /** `user` preserves user-turn boundaries; `any` allows a closed tool-step boundary. */
   boundary?: 'user' | 'any';
   persist: (snapshot: Compaction) => Promise<void>;
+  hooks?: Pick<LifecycleHooks, 'run'>;
 }): Promise<ModelMessage[]> {
-  // Telemetry is observational: a consumer callback must never change
-  // compaction, persistence, or agent-loop behavior.
+  return traceContextCompaction('cli', 'inline', options.signal, async report => {
+  const previous = options.previous;
+  const valid = isValidCompaction(messages, previous);
+  const usage = options.usage;
+  const accounting = usage && Number.isSafeInteger(usage.totalTokens) && usage.totalTokens >= 0
+    && Number.isSafeInteger(usage.messageCount) && usage.messageCount >= (valid ? previous.covered : 0)
+    && usage.messageCount <= messages.length ? 'provider_prefix_plus_estimate' as const : 'local_estimate' as const;
+  const observeMetrics = (metrics: CompactionMetrics): void => report({
+    strategy: metrics.strategy === 'none' && valid ? 'cached' : metrics.strategy,
+    beforeTokens: metrics.beforeTokens, afterTokens: metrics.afterTokens, budgetTokens: metrics.budget,
+    accounting, cachedContext: valid,
+  });
+  // Preserve the original consumer callback contract and isolation.
   const emitMetrics = (metrics: CompactionMetrics): void => {
+    observeMetrics(metrics);
     try { options.onMetrics?.(metrics); } catch { /* non-critical observer */ }
   };
-  const previous = options.previous;
-  const valid = previous && Number.isSafeInteger(previous.covered) && previous.covered > 0 && typeof previous.summary === 'string' && previous.covered <= messages.length && previous.digest === historyDigest(messages.slice(0, previous.covered));
-  const effective = valid ? [summaryMessage(previous.summary), ...messages.slice(previous.covered)] : messages;
+  const effective = restoreCompactedContext(messages, previous);
   const budget = contextBudget(options);
   const systemTokens = contextTokens([{ role: 'system', content: options.systemPrompt }, ...(options.reservedMessages ?? [])]);
   // A persisted snapshot means the effective context no longer maps to the
@@ -172,7 +170,8 @@ export async function compactContext(messages: ModelMessage[], options: {
   // If microcompaction alone cannot fit, summarize the reduced historical
   // view rather than paying again for stale tool outputs.
   const summaryView = microcompacted !== effective ? microcompacted : effective;
-  const originalFits = contextTokens(effective) + systemTokens < budget;
+  const originalEstimate = contextTokens(effective) + systemTokens;
+  const originalFits = originalEstimate < budget;
   const cannotCompactSafely = (): ModelMessage[] => {
     if (originalFits) {
       emitMetrics({ strategy: 'fallback', beforeTokens: currentTokens + systemTokens, afterTokens: contextTokens(effective) + systemTokens, budget });
@@ -189,11 +188,11 @@ export async function compactContext(messages: ModelMessage[], options: {
   } else {
     // Mid-turn compaction runs between completed steps, so a boundary only has
     // to keep every tool call paired with its result on the same side.
-    while (covered > floor && !hasClosedToolPairs(messages.slice(0, covered))) covered--;
+    while (covered > floor && (splitsMessageGroup(messages, covered) || !hasClosedToolPairs(messages.slice(0, covered)))) covered--;
     if (covered <= floor) return cannotCompactSafely();
   }
   // A restored transcript can contain an unfinished call spanning user turns.
-  if (!hasClosedToolPairs(messages.slice(0, covered))) return cannotCompactSafely();
+  if (splitsMessageGroup(messages, covered) || !hasClosedToolPairs(messages.slice(0, covered))) return cannotCompactSafely();
   const source = valid
     ? [summaryMessage(previous.summary), ...summaryView.slice(1, 1 + covered - previous.covered)]
     : summaryView.slice(0, covered);
@@ -214,9 +213,16 @@ export async function compactContext(messages: ModelMessage[], options: {
   // may still fit. Only fall back when the full context is safely within budget.
   // Do not silently send an oversized request after a failed compaction.
   if ((failures.get(scope) ?? 0) >= 2) {
-    if (originalFits) return effective;
+    if (originalFits) {
+      observeMetrics({ strategy: 'fallback', beforeTokens: currentTokens + systemTokens, afterTokens: originalEstimate, budget });
+      return effective;
+    }
     throw new ContextCompactionError('Context compaction failure limit reached; original context exceeds the configured budget.');
   }
+  // Dispatch once for an actual summary operation, not for cached or microcompacted views.
+  const pre = await options.hooks?.run('PreCompact', { trigger: 'auto', custom_instructions: null }, options.signal);
+  options.signal?.throwIfAborted();
+  if (pre?.blocked) throw new ContextCompactionError(pre.reason || 'PreCompact hook blocked compaction.');
   try {
   // A verbose summary may be larger than the history it replaces. Retry once
   // with a smaller output budget; never persist an ineffective snapshot.
@@ -224,7 +230,7 @@ export async function compactContext(messages: ModelMessage[], options: {
   let lastError: Error | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     options.signal?.throwIfAborted();
-    const result = await generateText({
+    const result = await traceContextSummary('cli', options.signal, () => generateText({
       model: options.model,
       abortSignal: options.signal,
       maxOutputTokens: Math.min(attempt === 0 ? 2000 : 700, options.outputReserve ?? 4096),
@@ -233,7 +239,7 @@ export async function compactContext(messages: ModelMessage[], options: {
         (sourceWasTrimmed ? ' Earlier history was omitted due to input limits. Do not claim knowledge of omitted messages or completed work.' : '') +
         (attempt ? ' Be extremely concise. Omit redundant descriptions, keep only essential identifiers and unfinished work.' : ''),
       messages: [{ role: 'user', content: JSON.stringify(boundedSource) }],
-    });
+    }), value => value.totalUsage);
     options.signal?.throwIfAborted();
     let parsed: unknown;
     try {
@@ -281,6 +287,14 @@ export async function compactContext(messages: ModelMessage[], options: {
     await options.persist(snapshot);
     failures.delete(scope);
     emitMetrics({ strategy: 'summary', beforeTokens: currentTokens + systemTokens, afterTokens: contextTokens(compacted) + systemTokens, budget });
+    // PostCompact observes an already committed snapshot; never fall back or retry because it failed.
+    try {
+      const post = await options.hooks?.run('PostCompact', { trigger: 'auto', compact_summary: snapshot.summary }, options.signal);
+      if (post?.blocked) console.error('PostCompact hook reported a failure after compaction was saved.');
+    } catch {
+      if (!options.signal?.aborted) console.error('PostCompact hook failed after compaction was saved.');
+    }
+    options.signal?.throwIfAborted();
     return compacted;
   }
   throw lastError ?? new Error('Context compaction failed');
@@ -292,10 +306,14 @@ export async function compactContext(messages: ModelMessage[], options: {
     if (options.signal?.aborted) throw error;
     // Preserve the unmodified effective transcript when it still fits. This
     // can happen when provider usage triggers compaction ahead of our estimate.
-    if (originalFits) return effective;
+    if (originalFits) {
+      observeMetrics({ strategy: 'fallback', beforeTokens: currentTokens + systemTokens, afterTokens: originalEstimate, budget });
+      return effective;
+    }
     throw new ContextCompactionError(
       'Context compaction failed and original context exceeds the configured budget. Start a fresh session or reduce context before retrying.',
       { cause: error },
     );
   }
+  });
 }

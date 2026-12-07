@@ -284,6 +284,9 @@ importers:
       '@ai-sdk/anthropic':
         specifier: ^4.0.106
         version: 4.0.106(zod@4.6.7)
+      '@ai-sdk/deepseek':
+        specifier: ^3.0.88
+        version: 3.0.88(zod@4.6.7)
       '@ai-sdk/google':
         specifier: ^4.0.122
         version: 4.0.122(zod@4.6.7)
@@ -302,6 +305,21 @@ importers:
       '@ocean/tools-zentao':
         specifier: workspace:*
         version: link:../../packages/tools/zentao
+      '@opentelemetry/api':
+        specifier: ^1.9.1
+        version: 1.9.1
+      '@opentelemetry/exporter-trace-otlp-http':
+        specifier: ^0.215.0
+        version: 0.215.0(@opentelemetry/api@1.9.1)
+      '@opentelemetry/resources':
+        specifier: 2.7.0
+        version: 2.7.0(@opentelemetry/api@1.9.1)
+      '@opentelemetry/sdk-trace-base':
+        specifier: 2.7.0
+        version: 2.7.0(@opentelemetry/api@1.9.1)
+      '@opentelemetry/sdk-trace-node':
+        specifier: 2.7.0
+        version: 2.7.0(@opentelemetry/api@1.9.1)
       ai:
         specifier: ^7.0.176
         version: 7.0.176(zod@4.6.7)
@@ -317,11 +335,17 @@ importers:
       dotenv:
         specifier: ^17.3.1
         version: 17.4.2
+      fuse.js:
+        specifier: 7.1.0
+        version: 7.1.0
       glob:
         specifier: ^10.3.10
         version: 10.5.0
+      ignore:
+        specifier: 7.0.5
+        version: 7.0.5
       ink:
-        specifier: ^6.0.0
+        specifier: 6.8.0
         version: 6.8.0(@types/react@19.2.17)(react@19.2.7)
       ink-text-input:
         specifier: ^6.0.0
@@ -847,6 +871,9 @@ importers:
       '@ocean/contracts':
         specifier: workspace:*
         version: link:../../contracts
+      '@opentelemetry/api':
+        specifier: ^1.9.1
+        version: 1.9.1
       ai:
         specifier: ^7.0.176
         version: 7.0.176(zod@4.6.7)
@@ -6495,6 +6522,10 @@ packages:
 
   functions-have-names@1.2.3:
     resolution: {integrity: sha512-xckBUXyTIqT97tq2x2AMb+g163b5JFysYk0x4qxNFwbfQkmNZoiRHb6sPzI9/QV33WeuvVYBUIiD4NzNIyqaRQ==}
+
+  fuse.js@7.1.0:
+    resolution: {integrity: sha512-trLf4SzuuUxfusZADLINj+dE8clK1frKdmqiJNb1Es75fmI5oY6X2mxLVUciLLjxqw/xr72Dhy+lER6dGd02FQ==}
+    engines: {node: '>=10'}
 
   generate-function@2.3.1:
     resolution: {integrity: sha512-eeB5GfMNeevm/GRYq20ShmsaGcmI81kIX2K9XQx5miC8KdHaC6Jm0qQ8ZNeGOi7wYB8OsdxKs+Y2oVuTFuVwKQ==}
@@ -15805,6 +15836,8 @@ snapshots:
       is-callable: 1.2.7
 
   functions-have-names@1.2.3: {}
+
+  fuse.js@7.1.0: {}
 
   generate-function@2.3.1:
     dependencies:

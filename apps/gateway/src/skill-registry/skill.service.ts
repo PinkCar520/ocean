@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { skillVersionSnapshot, restoreSkillVersionSnapshot } from './skill-version';
 import { SpaceService } from '../space/space.service';
 import { AuditService } from '../audit/audit.service';
 
@@ -29,6 +30,8 @@ export interface CreateSkillDto {
 }
 
 export interface UpdateSkillDto {
+  manifest?: any;
+  compatibility?: string | null;
   name?: string;
   description?: string;
   category?: string;
@@ -104,7 +107,8 @@ export class SkillService {
   }
 
   async createSkill(data: CreateSkillDto, userId?: string) {
-    const { scope, ...prismaData } = data as any;
+    const { scope, user, userId: _owner, installations, versions, ...prismaData } = data as any;
+    skillVersionSnapshot(prismaData);
     const skill = await this.prisma.skill.create({
       data: {
         ...prismaData,
@@ -126,6 +130,8 @@ export class SkillService {
         userId: userId || null,
         name: skill.name,
         content: skill.content,
+        version: skill.version,
+        snapshot: skillVersionSnapshot(skill),
       },
     });
 
@@ -136,7 +142,7 @@ export class SkillService {
     const skill = await this.prisma.skill.findUnique({ where: { id } });
     if (!skill) throw new NotFoundException('Skill not found');
 
-    if (skill.userId && skill.userId !== userId) {
+    if (skill.userId !== (userId ?? null)) {
       throw new ForbiddenException(
         'You do not have permission to update this skill',
       );
@@ -148,10 +154,14 @@ export class SkillService {
       id: _id,
       createdAt,
       updatedAt,
+      userId: _owner,
+      installations: _installations,
+      versions: _versions,
       ...prismaData
     } = data as any;
+    skillVersionSnapshot({ ...skill, ...prismaData });
     const updatedSkill = await this.prisma.skill.update({
-      where: { id },
+      where: { id, userId: userId ?? null },
       data: prismaData,
       include: {
         user: { select: { id: true, name: true, avatar: true } },
@@ -164,6 +174,8 @@ export class SkillService {
         userId: userId || null,
         name: updatedSkill.name,
         content: updatedSkill.content,
+        version: updatedSkill.version,
+        snapshot: skillVersionSnapshot(updatedSkill),
       },
     });
 
@@ -174,13 +186,13 @@ export class SkillService {
     const skill = await this.prisma.skill.findUnique({ where: { id } });
     if (!skill) throw new NotFoundException('Skill not found');
 
-    if (skill.userId && skill.userId !== userId) {
+    if (skill.userId !== (userId ?? null)) {
       throw new ForbiddenException(
         'You do not have permission to delete this skill',
       );
     }
 
-    return this.prisma.skill.delete({ where: { id } });
+    return this.prisma.skill.delete({ where: { id, userId: userId ?? null } });
   }
 
   async getSkillHistory(skillId: string) {
@@ -305,9 +317,11 @@ export class SkillService {
   ) {
     const skill = await this.prisma.skill.findUnique({
       where: { id: skillId },
-      select: { id: true, name: true, version: true, content: true },
+      select: { id: true, name: true, version: true, content: true, userId: true, manifest: true, description: true, compatibility: true },
     });
     if (!skill) throw new NotFoundException(`Skill ${skillId} not found`);
+
+    if (!userId || skill.userId !== userId) throw new ForbiddenException('You do not have permission to upgrade this skill');
 
     const nextVersion = input.version ?? skill.version ?? '1.0.0';
     const nextContent = input.content ?? skill.content;
@@ -322,11 +336,12 @@ export class SkillService {
           version: skill.version ?? null,
           changelog: input.changelog ?? null,
           content: skill.content ?? null,
+          snapshot: skillVersionSnapshot(skill),
         },
       });
       // 2) 更新技能本体
       await tx.skill.update({
-        where: { id: skillId },
+        where: { id: skillId, userId },
         data: { version: nextVersion, content: nextContent },
       });
       // 3) 更新安装版本快照
@@ -360,8 +375,11 @@ export class SkillService {
     }
     const skill = await this.prisma.skill.findUnique({
       where: { id: skillId },
-      select: { version: true, content: true },
+      select: { name: true, version: true, content: true, userId: true, manifest: true, description: true, compatibility: true },
     });
+    if (!skill) throw new NotFoundException('Skill not found');
+    if (!userId || skill.userId !== userId) throw new ForbiddenException('You do not have permission to roll back this skill');
+    const restored = restoreSkillVersionSnapshot(target.snapshot);
 
     await this.prisma.$transaction(async (tx) => {
       // 回滚前先快照当前状态（可再回滚回升级态）
@@ -369,15 +387,16 @@ export class SkillService {
         data: {
           skillId,
           userId,
-          name: target.name,
-          version: skill?.version ?? null,
+          name: skill.name,
+          version: skill.version ?? null,
           changelog: `rollback to ${target.version ?? versionId}`,
-          content: skill?.content ?? null,
+          content: skill.content ?? null,
+          snapshot: skillVersionSnapshot(skill),
         },
       });
       await tx.skill.update({
-        where: { id: skillId },
-        data: { version: target.version ?? null, content: target.content ?? null },
+        where: { id: skillId, userId },
+        data: { name: target.name, version: target.version ?? null, content: target.content ?? null, ...restored },
       });
       await tx.skillInstallation.updateMany({
         where: { skillId, spaceId: SpaceService.DEFAULT_WORK_SPACE_ID },

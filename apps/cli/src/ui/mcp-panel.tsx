@@ -1,50 +1,83 @@
 import { cliSymbols, selectionMarker, terminalRule, cliHints } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
 import type { McpClientManager } from '../mcp/client.js';
 
-export function McpPanel({ manager, onClose }: { manager: McpClientManager; onClose: () => void }) {
-  const [servers, setServers] = useState(() => manager.getManagedServers());
-  const [index, setIndex] = useState(0);
-  const [detail, setDetail] = useState(false);
-  const [showTools, setShowTools] = useState(false);
-  const [action, setAction] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+export type McpPanelInput = Parameters<typeof useInput>[0];
+
+export function McpPanel({ manager, onClose, inputRouter }: {
+  manager: McpClientManager; onClose: () => void;
+  /** The app keeps a single raw input owner across panel transitions. */
+  inputRouter?: React.MutableRefObject<McpPanelInput | null>;
+}) {
+  type PanelState = { servers: ReturnType<McpClientManager['getManagedServers']>; busy: boolean; index: number; detail: boolean; showTools: boolean; action: number; error: string };
+  const [screen, setScreen] = useState<PanelState>(() => ({ servers: manager.getManagedServers(), busy: false, index: 0, detail: false, showTools: false, action: 0, error: '' }));
+  // A single state owner for input, async connection work and rendering.
+  // Ink can write the screen before a layout effect runs. Update the input
+  // state synchronously, before asking React to publish the same snapshot.
+  const live = useRef(screen);
+  const publish = useCallback((update: Partial<PanelState>) => {
+    live.current = { ...live.current, ...update };
+    setScreen(live.current);
+  }, []);
+  const { servers, busy, index, detail, showTools, action, error } = screen;
   const { stdout } = useStdout();
-  useEffect(() => { const timer = setInterval(() => setServers(manager.getManagedServers()), 500); return () => clearInterval(timer); }, [manager]);
-  const rows = [...servers].sort((a,b) => a.scope.localeCompare(b.scope) || a.name.localeCompare(b.name));
+  const rowsFor = (state: PanelState) => [...state.servers].sort((a,b) => a.scope.localeCompare(b.scope) || a.name.localeCompare(b.name));
+  const actionsFor = (selected: PanelState['servers'][number] | undefined) => selected ? ['View tools', ...(selected.trusted ? [selected.status === 'disabled' ? 'Enable server' : 'Disable server', ...(selected.status === 'disabled' ? [] : ['Reconnect'])] : [])] : [];
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (live.current.busy) return;
+      const servers = manager.getManagedServers();
+      // Do not repaint an identical terminal frame every polling interval.
+      if (JSON.stringify(servers) !== JSON.stringify(live.current.servers)) publish({ servers });
+    }, 500);
+    return () => clearInterval(timer);
+  }, [manager, publish]);
+  const rows = rowsFor(screen);
   const selected = rows[index];
-  const actions = selected ? ['View tools', ...(selected.trusted ? [selected.status === 'disabled' ? 'Enable server' : 'Disable server', ...(selected.status === 'disabled' ? [] : ['Reconnect'])] : [])] : [];
-  useInput((input, key) => {
-    if (busy) return;
+  const actions = actionsFor(selected);
+  const closeRef = useRef(onClose);
+  useLayoutEffect(() => { closeRef.current = onClose; }, [onClose]);
+  const handleInput = useCallback<McpPanelInput>((_input, key) => {
+    const state = live.current;
+    if (state.busy) return;
+    const currentRows = rowsFor(state);
+    const currentServer = currentRows[state.index];
+    const currentActions = actionsFor(currentServer);
     if (key.escape) {
-      if (showTools) setShowTools(false);
-      else if (detail) { setDetail(false); setError(''); }
-      else onClose();
+      if (state.showTools) publish({ showTools: false });
+      else if (state.detail) publish({ detail: false, error: '' });
+      else closeRef.current();
       return;
     }
-    if (showTools) return;
+    if (state.showTools) return;
     if (key.upArrow || key.downArrow) {
       const delta = key.upArrow ? -1 : 1;
-      if (detail) setAction(i => (i + delta + actions.length) % actions.length);
-      else if (rows.length) setIndex(i => (i + delta + rows.length) % rows.length);
-    } else if (key.return && selected) {
-      if (!detail) { setDetail(true); setAction(0); return; }
-      if (actions[action] === 'View tools') { setShowTools(true); return; }
-      const choice = actions[action];
+      if (state.detail && currentActions.length) publish({ action: (state.action + delta + currentActions.length) % currentActions.length });
+      else if (!state.detail && currentRows.length) publish({ index: (state.index + delta + currentRows.length) % currentRows.length });
+    } else if (key.return && currentServer) {
+      if (!state.detail) { publish({ detail: true, action: 0 }); return; }
+      const choice = currentActions[state.action];
+      if (choice === 'View tools') { publish({ showTools: true }); return; }
       if (!choice) return;
-      setBusy(true); setError('');
+      publish({ busy: true, error: '' });
       void (async () => {
+        let error = '';
         try {
-          await manager.configureServer(selected.name, choice === 'Reconnect' ? undefined : choice === 'Enable server');
+          await manager.configureServer(currentServer.name, choice === 'Reconnect' ? undefined : choice === 'Enable server');
           await manager.getAllTools();
-        } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-        finally { setServers(manager.getManagedServers()); setAction(0); setBusy(false); }
+        } catch (e) { error = e instanceof Error ? e.message : String(e); }
+        finally { publish({ servers: manager.getManagedServers(), action: 0, busy: false, error }); }
       })();
     }
-  });
+  }, [manager, publish]);
+  useLayoutEffect(() => {
+    if (!inputRouter) return;
+    inputRouter.current = handleInput;
+    return () => { if (inputRouter.current === handleInput) inputRouter.current = null; };
+  }, [inputRouter, handleInput]);
+  useInput(handleInput, { isActive: !inputRouter });
   const width = Math.max(8, Math.min(36, ...rows.map(s => s.name.length + 2), (stdout.columns || 80)-25));
   const visible = Math.max(1, Math.floor(((stdout.rows || 24)-8)/2));
   const start = Math.max(0, index-visible+1);

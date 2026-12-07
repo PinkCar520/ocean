@@ -22,6 +22,7 @@ import { browserChatHost, type ChatHost } from '../lib/chat-host';
 import { ActiveContextPanel, type WorkspaceHostHealth } from './chat/ActiveContext';
 import { ArtifactViewer } from './ArtifactViewer';
 import { EmptyState } from './chat/EmptyState';
+import { SegmentedControl } from './ui/segmented-control';
 import { CopyCodeButton, CodeBlock } from './chat/MarkdownConfig';
 import { SkillPreviewPanel } from './chat/SkillPreviewPanel';
 
@@ -78,7 +79,7 @@ export interface ChatSessionProps {
     path: string | undefined,
   ) => Promise<WorkspaceSnapshot | undefined> | WorkspaceSnapshot | undefined;
   canSelectWorkspaceFolder?: boolean;
-  /** 空间 Tab（工作|生活）——空状态渲染于 logo 上方 */
+  /** 空间 Tab（工作|生活）——空状态独立顶部切换区 */
   spaceTabs?: Array<{ id: string; label: string }>;
   onSpaceTabChange?: (id: string) => void;
   t: (key: string, options?: any) => string;
@@ -351,6 +352,7 @@ export function ChatSession({
 
   const rightSidebarPreview = useSidebarPreview(!isRightSidebarOpen && !previewAttachment && !activeCapsule);
   const showHeader = Boolean(sessionId || messages.length > 0 || status === 'submitted');
+  const isEmptyConversation = messages.length === 0 && !isLoadingHistory;
   const lastVisibleMessageId = messages.at(-1)?.id;
   const visibleMessages = useMemo(() => {
     const unique = new Map(messages.map((message, index) => [message.id || (message as { createdAt?: string | Date }).createdAt || index, message]));
@@ -407,10 +409,7 @@ export function ChatSession({
           </Tooltip>
         </div>
       )}
-      <div className={cn(
-        "flex-1 flex flex-col relative overflow-hidden bg-card/40 transition-all duration-300",
-        messages.length === 0 && !isLoadingHistory && "justify-center"
-      )}>
+      <div data-chat-pane className="flex min-h-0 min-w-0 flex-1 flex-col relative overflow-hidden bg-card/40 transition-all duration-300">
         <AnimatePresence>
           {isDragging && (
             <motion.div
@@ -425,6 +424,23 @@ export function ChatSession({
           )}
         </AnimatePresence>
 
+        {isEmptyConversation && spaceTabs && spaceTabs.length > 0 && (
+          <div data-chat-space-switcher className="flex min-h-14 shrink-0 items-center justify-center px-14 py-2">
+            <SegmentedControl
+              variant="pill"
+              aria-label={t('chat.space_switcher', 'Switch workspace')}
+              value={(spaceId ?? '').startsWith('life-') ? 'life' : 'work'}
+              options={spaceTabs.map(tab => ({ value: tab.id, label: tab.label }))}
+              onValueChange={id => onSpaceTabChange?.(id)}
+            />
+          </div>
+        )}
+        {/* Auto margins center the welcome/composer pair when it fits, and
+            collapse to zero in short windows so the whole region can scroll. */}
+        <div data-chat-body className={cn(
+          "relative flex min-h-0 min-w-0 flex-1 flex-col",
+          isEmptyConversation && "overflow-y-auto pt-6 pb-6"
+        )}>
         <ConversationFind
           key={`find:${sessionId ?? 'new'}`}
           scrollRef={scrollRef}
@@ -437,8 +453,8 @@ export function ChatSession({
           ref={scrollRef}
           onScroll={handleScroll}
           className={cn(
-            "overflow-y-auto px-4 md:px-8 scroll-smooth relative w-full",
-            messages.length === 0 && !isLoadingHistory ? "flex-none py-2" : "flex-1 py-4"
+            "px-4 md:px-8 scroll-smooth relative w-full",
+            isEmptyConversation ? "mt-auto shrink-0" : "min-h-0 flex-1 overflow-y-auto py-4"
           )}
         >
           {/* 右侧栏关闭按钮 */}
@@ -473,9 +489,6 @@ export function ChatSession({
                   setLocalInput={setLocalInput}
                   onFormSubmit={onFormSubmit}
                   showSuggestions={false}
-                  spaceTabs={spaceTabs}
-                  activeSpaceId={(spaceId ?? '').startsWith('life-') ? 'life' : 'work'}
-                  onSpaceTabChange={onSpaceTabChange}
                 />
               ) : (
                 <ChatMessageList
@@ -585,7 +598,7 @@ export function ChatSession({
         <ChatInput
           client={host.transport.api}
           tokenUsage={tokenUsage}
-          isEmpty={messages.length === 0 && !isLoadingHistory}
+          isEmpty={isEmptyConversation}
           localInput={localInput}
           setLocalInput={setLocalInput}
           selectedSkill={selectedSkill}
@@ -623,6 +636,7 @@ export function ChatSession({
           showWorkspaceFolder={canSelectWorkspaceFolder && spaceId === 'work'}
           workspaceFolderEditable={!sessionId && canSelectWorkspaceFolder && spaceId === 'work'}
         />
+        </div>
       </div>
 
       {/* Sidebar Right (Capsule Panel + Preview + Meta) */}

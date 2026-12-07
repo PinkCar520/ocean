@@ -48,3 +48,27 @@ describe('AI SDK portable Agent Core adapter', () => {
   expect(execute).not.toHaveBeenCalled();
  });
 });
+
+
+it('keeps native Anthropic signed and redacted blocks in generateText content', async () => {
+  generate.mockResolvedValueOnce({ finishReason: 'stop', text: 'answer', toolCalls: [], content: [
+    { type: 'reasoning', text: 'opaque', providerMetadata: { anthropic: { signature: 'sig' } } },
+    { type: 'reasoning', text: '', providerMetadata: { anthropic: { redactedData: 'cipher' } } },
+    { type: 'text', text: 'answer' },
+  ] });
+  const port = createAiSdkModelPort({ model: { provider: 'anthropic.messages' } as any, systemPrompt: '', tools: {} });
+  expect(await port.next([])).toEqual({ kind: 'complete', text: 'answer', anthropicContent: [
+    { type: 'thinking', text: 'opaque', signature: 'sig' }, { type: 'redacted_thinking', data: 'cipher' }, { type: 'text', text: 'answer' },
+  ] });
+});
+
+
+it('retries a transient initial HTTP request once with unchanged messages and retains the response identity', async () => {
+  generate.mockReset();
+  generate.mockRejectedValueOnce({ statusCode: 429, responseHeaders: { 'retry-after': '0' } });
+  generate.mockResolvedValueOnce({ finishReason: 'stop', text: 'done', toolCalls: [], response: { id: 'msg_native' } });
+  const port = createAiSdkModelPort({ model: {} as any, systemPrompt: '', tools: {} });
+  expect(await port.next([{ role: 'user', content: 'hello' }])).toEqual({ kind: 'complete', text: 'done', providerMessageId: 'msg_native' });
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(generate.mock.calls[0][0]).toEqual(generate.mock.calls[1][0]);
+});

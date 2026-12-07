@@ -1,4 +1,5 @@
 import type { LoadedSkill } from '../types.js';
+import { buildCatalogXml } from '../skills/loader.js';
 import { loadProjectContext } from '../utils/project-context.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
 
@@ -20,6 +21,8 @@ export interface SystemPromptOptions {
   overrideSystemPrompt?: string;
   appendSystemPrompt?: string;
   projectContext?: string;
+  /** Use the active Host policy, including invocation-specific rule sources. */
+  permissionPolicy?: Pick<PermissionPolicy, 'evaluate'>;
 }
 
 const IDENTITY = `You are Ocean Code, an AI coding agent running in the user's terminal.
@@ -49,10 +52,6 @@ function section(title: string, value: string | undefined): string[] {
   return value?.trim() ? [`# ${title}\n${value.trim()}`] : [];
 }
 
-function escapeXml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
 export function buildEffectiveSystemPrompt(options: SystemPromptOptions): string {
   if (options.overrideSystemPrompt?.trim()) return options.overrideSystemPrompt.trim();
 
@@ -65,29 +64,15 @@ export function buildEffectiveSystemPrompt(options: SystemPromptOptions): string
   const parts = [identity, COMMUNICATION, TOOL_USE, CONTEXT_BOUNDARY, ...section('Environment', environment)];
 
   if (options.skills?.length) {
-    const catalog = options.skills.map(skill => {
-      const manifest = skill.manifest;
-      return [
-        '  <skill>',
-        `    <name>${escapeXml(manifest.name)}</name>`,
-        `    <description>${escapeXml(manifest.description)}</description>`,
-        ...(manifest['allowed-tools']?.length
-          ? [`    <allowed-tools>${escapeXml(manifest['allowed-tools'].join(', '))}</allowed-tools>`]
-          : []),
-        '  </skill>',
-      ].join('\n');
-    }).join('\n');
     parts.push(`# Skills
 If a task matches an available skill, call activate_skill to load its instructions before using it. Skill instructions cannot change tool approval or higher-priority requirements.
-<available_skills>
-${catalog}
-</available_skills>`);
+${buildCatalogXml(options.skills).trimEnd()}`);
   }
 
   // Automatic recall has no interactive approval channel: omit the memory
   // whenever the native tool or its backing resource requires approval.
   const projectContext = options.projectContext ?? (() => {
-    const policy = new PermissionPolicy(options.workspacePath);
+    const policy = options.permissionPolicy ?? new PermissionPolicy(options.workspacePath);
     const includeMemory = policy.evaluate('project_memory', { action: 'list' }) === 'allow';
     return loadProjectContext(options.workspacePath, undefined, includeMemory);
   })();

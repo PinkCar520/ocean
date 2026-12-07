@@ -31,6 +31,24 @@ function throwIfAborted(context: ToolContext): void {
   }
 }
 
+/** Keep the actual exit status and bounded diagnostics rather than repeating
+ * Node's entire command string. A signal alone is not proof of a timeout. */
+export function describeShellFailure(error: unknown, cancelled: boolean, timeoutMs: number, elapsedMs: number): string {
+  const failure = error as { message?: string; code?: string | number; signal?: string; killed?: boolean; stdout?: string; stderr?: string };
+  const code = failure?.code;
+  let reason: string;
+  if (cancelled || code === 'ABORT_ERR') reason = 'Command cancelled';
+  else if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') reason = 'Command output exceeded the 5 MiB buffer limit';
+  else if (typeof code === 'number') reason = 'Command exited with code ' + code;
+  else if (failure?.signal) reason = failure.killed && elapsedMs >= timeoutMs
+    ? 'Command terminated after reaching the ' + timeoutMs + ' ms deadline (' + failure.signal + ')'
+    : 'Command terminated by ' + failure.signal;
+  else reason = failure?.message || 'Command failed';
+  const preview = (value: unknown) => typeof value === 'string' ? value.slice(0, 2000) + (value.length > 2000 ? '…' : '') : '';
+  return [preview(reason), failure?.stderr ? 'stderr: ' + preview(failure.stderr) : '',
+    failure?.stdout ? 'stdout: ' + preview(failure.stdout) : ''].filter(Boolean).join('\n');
+}
+
 // ─── Bash Tool ────────────────────────────────────────────────
 
 export function createBashTool() {
@@ -54,6 +72,7 @@ export function createBashTool() {
       const verdict = security.auditCommand(input.command);
       if (!verdict.allowed) return { data: null, error: verdict.reason ?? 'Command blocked by security policy' };
 
+      const started = Date.now();
       try {
         ctx.verifyCheckpointPolicy?.();
         if (await new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots).resolveWorkspacePath(input.cwd || '.') !== workDir) throw new Error('Shell working directory changed.');
@@ -87,14 +106,15 @@ export function createBashTool() {
           },
         };
       } catch (err: any) {
+        const error = describeShellFailure(err, ctx.signal?.aborted === true, input.timeout_ms ?? 120000, Date.now() - started);
         return {
           data: null,
-          error: err.message,
+          error,
           ui: {
             uiType: 'code_block',
             props: {
               command: input.command,
-              output: err.message,
+              output: error,
               status: 'error' as const,
               language: 'bash',
             },

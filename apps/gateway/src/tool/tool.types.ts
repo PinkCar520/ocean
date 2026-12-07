@@ -8,12 +8,18 @@
  * - 未来 PlanLoop / MCP 适配器可动态注册更多工具，界面不变。
  */
 import type { z } from 'zod';
+import type { MCPServerConfig } from '../mcp/mcp.types';
+import type { InlineMcpSession } from '../mcp/mcp-client.pool';
 
 export interface ToolContext {
   runId: string;
   userId: string;
   spaceId?: string;
   toolCallId?: string;
+  /** Trusted Worker-only connection descriptor, not a tool input. */
+  inlineMcpServer?: MCPServerConfig;
+  inlineMcpSession?: InlineMcpSession;
+  signal?: AbortSignal;
 }
 
 export interface Tool {

@@ -1,11 +1,13 @@
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
-import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalPolicyVersion, skillCommandAllows } from '@ocean/core';
+import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalPolicyVersion, skillCommandAllows, skillScopesAllowTool, skillActivationAuthorizesCommand } from '@ocean/core';
+import { REGISTRY_SKILL_TOOL, activeRegistrySkills, findRegistrySkill, registrySkillInput, validateRegistryActivation, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
 import { runUntilCancellation } from './run-cancellation';
-import { RunService } from '../run/run.service';
+import { bindInlineMcpOwner, renewInlineMcpOwner } from './inline-mcp-owner';
+import { RunService, type CancelledSubagentEvidence } from '../run/run.service';
 import { GatewayCoreLifecycle } from './core-lifecycle';
-import { SubagentRunsService } from '../run/subagent-runs.service';
-import { DELEGATE_TASK_TOOL, delegateTaskSchema, policyForRun, permitsSubagentTool } from '../run/subagent-policy';
-import { canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
+import { SubagentRunsService, type SubagentCreationEvidence } from '../run/subagent-runs.service';
+import { DELEGATE_TASK_TOOL, delegateTaskSchema, policyForRun, permitsSubagentTool, permitsSubagentMcpServer, resolveInlineMcp } from '../run/subagent-policy';
+import { recordSkillActivation, recordSubagentLifecycle, recordPermissionDecision, recordApprovalGate, recordApprovalLifecycle, recordToolAuthorization, recordApprovalCancellation, canonicalPermissionInput, isReadOnlyTool, normalizeToolOutput, type PermissionDecision } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
@@ -25,6 +27,7 @@ import {
 import { RetryableError, type RunExecutionResult } from './run-runner';
 import { OutboxService } from '../run/outbox.service';
 import { MetricsService } from '../obs/metrics.service';
+import { traceWorkerDelivery, traceWorkerTool } from '../tracing/worker-trace';
 import { AuditService } from '../audit/audit.service';
 import { ToolRegistry } from '../tool/tool.registry';
 import { TerminalToolError } from '../tool/tool.types';
@@ -108,7 +111,7 @@ export class ToolExecutor {
     }
     return this.ownership.run({ job, token, leaseMs }, async () => {
       try {
-        return await this.executeOwned(job);
+        return await traceWorkerDelivery('tool', { runId: job.payload.runId, jobId: job.id }, () => this.executeOwned(job));
       } finally {
         await this.prisma.$executeRaw(Prisma.sql`UPDATE agent_runs SET "executionToken" = NULL, "executionJobId" = NULL WHERE id = ${job.payload.runId} AND "executionToken" = ${token}`).catch(() => undefined);
       }
@@ -184,6 +187,8 @@ export class ToolExecutor {
       let activationVerified: boolean;
       try {
         assertSelectedSkillBindings(runCheck.metadata);
+        await assertSubagentSkillPreloads(this.prisma, userId, runCheck.parentRunId, runCheck.metadata,
+          slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug }));
         activationVerified = await assertSelectedSkillActivationApproved(this.prisma, runCheck.metadata, runId, userId);
       } catch (error) { throw new TerminalToolError((error as Error).message); }
       if (!permitsSubagentTool(policyForRun(runCheck.parentRunId, runCheck.metadata), toolCall.name)) throw new TerminalToolError('Subagent policy denied tool');
@@ -202,19 +207,57 @@ export class ToolExecutor {
       // 本执行器从检查点（已 approved 的审批记录）续跑执行。
       const server = tool.permissionServer?.(toolCall.input);
       const permissionName = tool.permissionName?.(toolCall.input) ?? toolCall.name;
-      if (!permitsSubagentTool(policyForRun(runCheck.parentRunId, runCheck.metadata), permissionName)) {
+      const childMcpPolicy = policyForRun(runCheck.parentRunId, runCheck.metadata);
+      if (!permitsSubagentMcpServer(childMcpPolicy, toolCall.name, server))
+        throw new TerminalToolError('Subagent MCP server scope denied the requested server.');
+      const childMcpCall = !!childMcpPolicy && server !== undefined && toolCall.name.startsWith('mcp_');
+      // A revoked or changed operator binding is a terminal policy failure,
+      // not a transient connection error. Reject before approval or dispatch.
+      let inlineMcpServer: ReturnType<typeof resolveInlineMcp>;
+      try {
+        inlineMcpServer = childMcpCall ? resolveInlineMcp(childMcpPolicy, server) : undefined;
+      } catch (error) {
+        throw new TerminalToolError(error instanceof Error ? error.message : 'Invalid inline MCP binding');
+      }
+      if (!permitsSubagentTool(childMcpPolicy, permissionName)) {
         throw new TerminalToolError('Subagent permission scope denied the requested tool.');
       }
       const decision = server === undefined
         ? this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input)
         : this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input, server);
+      recordPermissionDecision('worker', { runId, jobId: job.id, invocationId: toolCall.id }, decision.action);
       const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown; selectedSkillApprovalTools?: unknown; selectedSkillBindings?: unknown; selectedSkillGuidance?: unknown } | null;
       const nonInteractive = metadata?.nonInteractive === true;
+      const authorizeSkill = (slug: string) => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug });
+      const dynamicSkills = this.core
+        ? await activeRegistrySkills(this.prisma, runId, userId, authorizeSkill).catch(error => { throw new TerminalToolError((error as Error).message); }) : [];
+      let dynamicReceipt: ReturnType<typeof validateRegistryActivation> | undefined;
       let permissionDenial: string | undefined;
       if (Array.isArray(metadata?.toolNames) && !metadata.toolNames.includes(toolCall.name)) {
         permissionDenial = `Tool ${toolCall.name} is disabled for this Run.`;
       } else if (decision.action === 'deny') {
         permissionDenial = `Permission Denied: ${toolCall.name} (${decision.reason}${decision.ruleId ? `; ${decision.ruleId}` : ''}; policy ${decision.policyVersion})`;
+      }
+      if (!permissionDenial && !skillScopesAllowTool(toolCall.name, dynamicSkills.map(skill => skill.allowedTools)))
+        permissionDenial = 'Tool is denied by the active registry Skill scope.';
+      if (!permissionDenial && toolCall.name === REGISTRY_SKILL_TOOL) {
+        if (!this.core || runCheck.parentRunId) permissionDenial = 'Registry Skill activation is unavailable in this Run.';
+        else {
+          const parsed = registrySkillInput.parse(toolCall.input);
+          const modelStep = await this.prisma.runStep.findFirst({ where: { runId, kind: 'model_call', status: 'succeeded' }, orderBy: { seq: 'desc' }, select: { output: true } });
+          const calls = (modelStep?.output as Prisma.JsonObject | null | undefined)?.toolCalls;
+          const proposed = Array.isArray(calls) && calls.some(call => call && typeof call === 'object' && !Array.isArray(call) &&
+            call.id === toolCall.id && call.name === REGISTRY_SKILL_TOOL && canonicalPermissionInput(call.input) === canonicalPermissionInput(toolCall.input));
+          const item = proposed ? await findRegistrySkill(this.prisma, userId, parsed) : undefined;
+          if (!item) permissionDenial = 'Skill is unavailable, changed or not model-invocable.';
+          else {
+            try {
+              if (item.forkAgent && (!Array.isArray(calls) || calls.length !== 1)) throw new Error('Fork Skill requires a separate model turn');
+              dynamicReceipt = validateRegistryActivation(dynamicSkills, item, parsed);
+            }
+            catch (error) { permissionDenial = (error as Error).message; }
+          }
+        }
       }
       if (permissionDenial && !nonInteractive) throw new TerminalToolError(permissionDenial);
 
@@ -236,21 +279,28 @@ export class ToolExecutor {
       const priorSDKApproval = sdkApproval && !permissionDenial
         ? await this.prisma.runApproval.findFirst({ where: { runId, toolCallId: toolCall.id }, select: { id: true } })
         : null;
-      const skillRequiresApproval = Array.isArray(metadata?.selectedSkillApprovalTools) &&
-        skillRequiresToolApproval([toolCall.name, permissionName], [metadata.selectedSkillApprovalTools]);
+      const skillRequiresApproval = skillRequiresToolApproval([toolCall.name, permissionName], [
+        Array.isArray(metadata?.selectedSkillApprovalTools) ? metadata.selectedSkillApprovalTools : undefined,
+        ...dynamicSkills.map(skill => skill.requiresApproval),
+        policyForRun(runCheck.parentRunId, runCheck.metadata)?.skillApprovalTools,
+      ]);
+      const activationRequiresApproval = !!dynamicReceipt?.allowedTools?.length && !skillActivationAuthorizesCommand(decision);
       const commandScopes = () => selectedSkillCommandScopes(runCheck.metadata,
         slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }), activationVerified);
       let commandAllowed = false;
       try {
-        commandAllowed = skillCommandAllows([toolCall.name], commandScopes(), decision,
-          Boolean(tool.requiresApproval || skillRequiresApproval || priorSDKApproval), toolCall.input, undefined, server);
+        const command = skillCommandAllows([toolCall.name], commandScopes(), decision,
+          Boolean(tool.requiresApproval || childMcpCall || skillRequiresApproval || activationRequiresApproval || priorSDKApproval), toolCall.input, undefined, server);
+        commandAllowed = toolCall.name !== REGISTRY_SKILL_TOOL && command;
       } catch (error) { throw new TerminalToolError((error as Error).message); }
-      const requiresApproval = tool.requiresApproval || skillRequiresApproval ||
+      const requiresApproval = tool.requiresApproval || childMcpCall || skillRequiresApproval || activationRequiresApproval ||
         (decision.action === 'ask' && !commandAllowed) || Boolean(priorSDKApproval);
       // Bind approval artifacts to the frozen, server-validated Skill selection.
       // Keep the live host policy version separate for hook and replacement checks.
-      const hasSkillSelection = metadata?.selectedSkillBindings !== undefined ||
-        metadata?.selectedSkillGuidance !== undefined || metadata?.selectedSkillApprovalTools !== undefined;
+      const inherited = policyForRun(runCheck.parentRunId, runCheck.metadata);
+      const hasSkillSelection = childMcpCall || inherited?.skillApprovalTools !== undefined || inherited?.skillToolScopes !== undefined || metadata?.selectedSkillBindings !== undefined ||
+        metadata?.selectedSkillGuidance !== undefined || metadata?.selectedSkillApprovalTools !== undefined ||
+        dynamicSkills.length > 0 || toolCall.name === REGISTRY_SKILL_TOOL;
       // Registry binding has already been validated against frozen guidance.
       const bindings = Array.isArray(metadata?.selectedSkillBindings)
         ? metadata.selectedSkillBindings.map(binding => [
@@ -263,6 +313,10 @@ export class ToolExecutor {
           metadata?.toolNames ?? null, (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillCommandPolicyVersion ?? null,
           (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillActivationPolicyVersion ?? null,
           (runCheck.metadata as Prisma.JsonObject | null)?.selectedSkillActivationApprovalId ?? null,
+          ...(childMcpCall ? [['agent-mcp-v2', inherited?.mcpServers ?? [], inherited?.toolScopes ?? [], inherited?.inlineMcpBindings ?? null]] : []),
+          ...(inherited?.skillToolScopes || inherited?.skillApprovalTools ? [[inherited.skillToolScopes ?? null, inherited.skillApprovalTools ?? null]] : []),
+          ...(dynamicSkills.length || dynamicReceipt ? [dynamicSkills.map(skill => [skill.id, skill.revision, skill.policyVersion, skill.allowedTools ?? null, skill.requiresApproval ?? null]),
+            dynamicReceipt ? [dynamicReceipt.id, dynamicReceipt.skillRevision] : null] : []),
         ]), 'worker'),
       } : decision;
       // Like CLI scoped approval, Skill approvals are once-only until a dedicated
@@ -285,7 +339,10 @@ export class ToolExecutor {
           if (verdict.interrupt) {
             const runs = this.runs;
             if (!runs) throw new TerminalToolError(verdict.reason);
-            await this.fencedTransaction(tx => runs.cancelInTransaction(tx, runId, userId));
+            const childEvidence: CancelledSubagentEvidence[] = [];
+            const cancelledCount = await this.fencedTransaction(tx => runs.cancelInTransaction(tx, runId, userId, childEvidence));
+            for (const item of childEvidence) recordSubagentLifecycle('worker', item.parentRunId, item.childRunId, item.stepId, 'cancelled');
+            recordApprovalCancellation('worker', { runId, jobId: job.id }, cancelledCount);
             return { jobId: job.id, runId, status: 'succeeded' };
           }
           hookGranted = verdict.permission === 'allow';
@@ -301,6 +358,7 @@ export class ToolExecutor {
           if (!hookGranted && !permissionDenial) {
             if (sdkApproval && !verdict.blocked && !verdict.permission) {
               const gate = await this.ensureApproval(runId, userId, toolCall, approvalDecision, argsHash, sessionId);
+              recordApprovalGate({ runId, jobId: job.id, invocationId: toolCall.id }, gate);
               if (gate.approvalId && (gate.executable || gate.rejected)) {
                 const step = await this.prisma.runStep.findUnique({
                   where: { id: gate.approvalId }, select: { runId: true, kind: true, checkpoint: true },
@@ -323,10 +381,13 @@ export class ToolExecutor {
           }
         } else if (!sessionGranted) {
           const gate = await this.ensureApproval(runId, userId, toolCall, approvalDecision, argsHash, sessionId);
+              recordApprovalGate({ runId, jobId: job.id, invocationId: toolCall.id }, gate);
           if (!gate.executable) return { jobId: job.id, runId, status: 'succeeded' };
         }
       }
 
+      if (!permissionDenial && updatedInput !== undefined && !isDeepStrictEqual(updatedInput, toolCall.input) && (toolCall.name === REGISTRY_SKILL_TOOL || childMcpCall))
+        permissionDenial = 'Skill activation or child MCP approval cannot replace the bound input.';
       if (!permissionDenial && updatedInput !== undefined && !isDeepStrictEqual(updatedInput, toolCall.input)) {
         const parsed = await tool.inputSchema?.safeParseAsync(updatedInput);
         if (!parsed?.success || !parsed.data || typeof parsed.data !== 'object' || Array.isArray(parsed.data)) {
@@ -337,6 +398,7 @@ export class ToolExecutor {
           const replacementServer = tool.permissionServer?.(replacement);
           const replacementDecision = this.permissions.evaluateToolDecision(name, undefined, replacement, replacementServer);
           if (!permitsSubagentTool(policyForRun(runCheck.parentRunId, runCheck.metadata), name)
+            || !permitsSubagentMcpServer(childMcpPolicy, toolCall.name, replacementServer)
             || replacementDecision.action === 'deny' || replacementDecision.policyVersion !== decision.policyVersion) {
             permissionDenial = 'Permission policy denied the replacement tool input.';
           } else {
@@ -370,10 +432,27 @@ export class ToolExecutor {
         if (!modelStep) throw new TerminalToolError(permissionDenial);
       }
 
+      if (dynamicReceipt?.forkAgent && !permissionDenial) {
+        if (!this.subagents || !this.core) throw new TerminalToolError('Durable Fork Skill execution is unavailable.');
+        const subagents = this.subagents; const core = this.core; const receipt = dynamicReceipt;
+        const input = registrySkillInput.parse(executionInput);
+        const evidence: SubagentCreationEvidence[] = [];
+        await this.fencedTransaction(async tx => {
+          // Both durable claim and child/outbox creation commit together.
+          await core.prepareToolExecution(tx, runId, { id: toolCall.id, name: toolCall.name, input });
+          await subagents.createInTransaction(tx, runId, userId, {
+            toolCallId: toolCall.id, agent: receipt.forkAgent!, prompt: 'Fork Skill: ' + input.skill_name,
+          }, true, evidence, { input, skillId: receipt.id, policyVersion: decision.policyVersion });
+        });
+        for (const item of evidence) recordSubagentLifecycle('worker', runId, item.childRunId, item.stepId, 'queued');
+        return { jobId: job.id, runId, status: 'succeeded' };
+      }
+
       if (toolCall.name === DELEGATE_TASK_TOOL && !permissionDenial) {
         if (!this.subagents) throw new TerminalToolError('Subagent execution is unavailable.');
         const args = delegateTaskSchema.parse(executionInput);
         const subagents = this.subagents;
+        const evidence: SubagentCreationEvidence[] = [];
         await this.fencedTransaction(async (tx) => {
           const modelStep = await tx.runStep.findFirst({
             where: { runId, kind: 'model_call', status: 'succeeded' },
@@ -389,8 +468,9 @@ export class ToolExecutor {
           }
           await subagents.createInTransaction(tx, runId, userId, {
             toolCallId: toolCall.id, agent: args.agent, prompt: args.task,
-          }, true);
+          }, true, evidence);
         });
+        for (const item of evidence) recordSubagentLifecycle('worker', runId, item.childRunId, item.stepId, 'queued');
         return { jobId: job.id, runId, status: 'succeeded' };
       }
 
@@ -444,6 +524,7 @@ export class ToolExecutor {
           authorization: commandAllowed ? `command:${approvalDecision.policyVersion}` : sessionGranted ? `session:${approvalDecision.policyVersion}` : hookGranted ? 'hook:PermissionRequest' : requiresApproval ? 'approval' : `policy:${decision.source}:${decision.policyVersion}`,
         });
         if (hasSkillSelection) {
+          if (dynamicSkills.length) await activeRegistrySkills(this.prisma, runId, userId, authorizeSkill);
           if (activationVerified) await assertSelectedSkillActivationApproved(this.prisma, runCheck.metadata, runId, userId);
           if (commandAllowed && !skillCommandAllows([toolCall.name], commandScopes(), decision, false, executionInput, undefined, tool.permissionServer?.(executionInput)))
             throw new TerminalToolError('Skill command authorization changed before execution.');
@@ -454,11 +535,36 @@ export class ToolExecutor {
           if (live.action === 'deny' || live.policyVersion !== decision.policyVersion)
             throw new TerminalToolError('Permission settings changed before Skill tool execution.');
         }
+        const inlineMcpSession = inlineMcpServer && server ? await this.fencedTransaction(async tx => {
+          const owner = this.ownership.getStore()!;
+          const binding = await bindInlineMcpOwner(tx, runId, userId, owner.job.id, server);
+          return { ...binding, runId, renew: async () => {
+            try { if (!resolveInlineMcp(childMcpPolicy, server)) return false; } catch { return false; }
+            return renewInlineMcpOwner(this.prisma, runId, userId, binding.workerId);
+          } };
+        }) : undefined;
         invocationStarted = true;
         try {
-          output = normalizeToolOutput(
-            await tool.execute(executionInput, { runId, userId, spaceId: runCheck.spaceId, toolCallId: toolCall.id }),
-          ) as Prisma.InputJsonValue;
+          output = await traceWorkerTool({ runId, stepId: step.id, invocationId: toolCall.id }, async () => {
+            recordToolAuthorization('worker', { runId, stepId: step.id, invocationId: toolCall.id }, commandAllowed ? 'command' : sessionGranted ? 'session' : hookGranted ? 'hook' : requiresApproval ? 'approval' : 'policy');
+            const context = { runId, userId, spaceId: runCheck.spaceId, toolCallId: toolCall.id };
+            if (inlineMcpServer) {
+              // Re-read the operator config at the actual execution boundary.
+              const current = resolveInlineMcp(childMcpPolicy, server);
+              if (!current) throw new TerminalToolError('Missing bound inline MCP configuration');
+              const result = await runUntilCancellation(
+                async () => (await this.prisma.agentRun.findUnique({ where: { id: runId }, select: { status: true } }))?.status,
+                async signal => ({ output: await tool.execute(executionInput, { ...context, inlineMcpServer: current, inlineMcpSession, signal }) }),
+              );
+              if (!result) throw new TerminalToolError('Inline MCP Run cancelled');
+              return normalizeToolOutput(result.output) as Prisma.InputJsonValue;
+            }
+            return normalizeToolOutput(await tool.execute(executionInput, context)) as Prisma.InputJsonValue;
+          });
+          if (dynamicReceipt) {
+            if (!isDeepStrictEqual(output, dynamicReceipt)) throw new TerminalToolError('Registry Skill changed before activation.');
+            output = { ...dynamicReceipt, activationPolicyVersion: decision.policyVersion };
+          }
         } catch (error) {
           await this.hooks.run('ToolUseFailure', { ...hookInput, tool_input: executionInput, error: error instanceof Error ? error.message : String(error) }, { spaceId: runCheck.spaceId });
           throw error;
@@ -475,6 +581,7 @@ export class ToolExecutor {
       // 6) 完成：step succeeded + step_completed + tool.completed；
       //    Agent Loop 驱动的 Run（存在 model_call 步骤）→ Run queued + 重投
       //    run.requested 回喂模型续跑；纯工具 Run → Run succeeded（现状）。
+      let skillActivated = false;
       await this.fencedTransaction(async (tx) => {
         const active = await tx.agentRun.updateMany({ where: { id: runId, userId, status: 'running' }, data: { status: 'running' } });
         if (!active.count) return;
@@ -522,6 +629,13 @@ export class ToolExecutor {
           userId,
           runCheck.priority,
         );
+        if (this.core && dynamicReceipt && !permissionDenial) {
+          await this.core.activateRegistrySkill(tx, runId, {
+            id: dynamicReceipt.id, source: 'registry', revision: dynamicReceipt.skillRevision,
+            allowedTools: dynamicReceipt.allowedTools, requiresApproval: dynamicReceipt.requiresApproval,
+          });
+          skillActivated = true;
+        }
         if (this.core) await this.core.settleQueuedTool(
           tx, runId, toolCall.id,
           permissionDenial || (output && typeof output === 'object' && !Array.isArray(output) && 'error' in output)
@@ -556,6 +670,7 @@ export class ToolExecutor {
           });
         }
       });
+      if (skillActivated) recordSkillActivation('worker', { runId, stepId: step.id, invocationId: toolCall.id }, 'invoked');
 
       return { jobId: job.id, runId, status: 'succeeded' };
     } catch (error) {
@@ -673,7 +788,8 @@ export class ToolExecutor {
       return { executable: existing.status === 'approved', approvalId: existing.id };
     }
 
-    return this.fencedTransaction(async (tx) => {
+    let createdId: string | undefined;
+    const result = await this.fencedTransaction(async (tx) => {
       const active = await tx.agentRun.updateMany({ where: { id: runId, userId, status: { in: ['queued', 'running'] } }, data: { status: 'waiting_for_approval' } });
       if (!active.count) return { executable: false };
       const fresh = await tx.runApproval.findFirst({ where: { runId, toolCallId: toolCall.id }, orderBy: { createdAt: 'desc' } });
@@ -692,7 +808,7 @@ export class ToolExecutor {
         }
         return { executable: false };
       }
-      await this.createApprovalArtifacts(tx, runId, userId, toolCall, decision, argsHash, sessionId);
+      createdId = await this.createApprovalArtifacts(tx, runId, userId, toolCall, decision, argsHash, sessionId);
       await tx.agentRun.update({
         where: { id: runId },
         data: { status: 'waiting_for_approval' },
@@ -707,6 +823,8 @@ export class ToolExecutor {
       });
       return { executable: false };
     });
+    if (createdId) recordApprovalLifecycle('worker', { runId, invocationId: toolCall.id }, 'requested', createdId);
+    return result;
   }
 
   /** Policy changed after an approval was issued: invalidate it and request a fresh one. */
@@ -719,7 +837,8 @@ export class ToolExecutor {
     argsHash: string,
     sessionId?: string,
   ): Promise<{ executable: boolean }> {
-    return this.fencedTransaction(async (tx) => {
+    let createdId: string | undefined;
+    const result = await this.fencedTransaction(async (tx) => {
       const superseded = await tx.runApproval.updateMany({
         where: { id: existing.id, status: { in: ['pending', 'approved'] } },
         data: { status: 'superseded', decidedAt: new Date() },
@@ -729,9 +848,14 @@ export class ToolExecutor {
         where: { id: runId, userId, status: { in: ['queued', 'running', 'waiting_for_approval'] } },
         data: { status: 'waiting_for_approval' },
       });
-      await this.createApprovalArtifacts(tx, runId, userId, toolCall, decision, argsHash, sessionId);
+      createdId = await this.createApprovalArtifacts(tx, runId, userId, toolCall, decision, argsHash, sessionId);
       return { executable: false };
     });
+    if (createdId) {
+      recordApprovalLifecycle('worker', { runId, invocationId: toolCall.id }, 'superseded', existing.id);
+      recordApprovalLifecycle('worker', { runId, invocationId: toolCall.id }, 'requested', createdId);
+    }
+    return result;
   }
 
   private async createApprovalArtifacts(

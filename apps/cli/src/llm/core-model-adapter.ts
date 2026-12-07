@@ -1,5 +1,7 @@
 import { generateText, type ModelMessage } from 'ai';
-import { assertModelResponseComplete, skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
+import { isNativeDeepSeek, providerMessages, anthropicContinuation, providerMessageIdentity } from './provider-continuation.js';
+import { canRetryInitialRequest, withProviderRetry } from './providerRetry.js';
+import { recordAgentUsage, assertModelResponseComplete, skillScopesAllowTool, type AgentModelPort, type AgentModelDecision } from '@ocean/core';
 
 /** AI SDK adapter for the portable Agent Core. The model never executes tools.
  * Tool effects are exclusively dispatched by the host ToolRuntime.
@@ -17,10 +19,11 @@ export function createAiSdkModelPort(options: {
   );
   return {
     async next(messages, signal, policy): Promise<AgentModelDecision> {
-      const result = await generateText({
+      const requestMessages = providerMessages(options.model, messages);
+      const result = await withProviderRetry(() => generateText({
         model: options.model,
         system: options.systemPrompt,
-        messages: [...messages],
+        messages: requestMessages,
         tools: definitions,
         // Keep definitions for historical tool results and response validation;
         // activeTools narrows only the current provider request. [] means none.
@@ -29,11 +32,16 @@ export function createAiSdkModelPort(options: {
           : undefined,
         maxRetries: 0,
         abortSignal: signal,
-      });
+      }), canRetryInitialRequest(messages), signal);
+      signal?.throwIfAborted();
       assertModelResponseComplete(result.finishReason, result.toolCalls.length);
+      try { recordAgentUsage(result.totalUsage); } catch { /* usage observation only */ }
+      const continuation = { ...providerMessageIdentity(result.response?.id), ...anthropicContinuation(options.model, result.content),
+        ...(isNativeDeepSeek(options.model) && result.reasoningText ? { deepseekReasoning: result.reasoningText } : {}) };
       if (result.toolCalls.length) {
         return {
           kind: 'tools',
+          ...continuation,
           text: result.text,
           calls: result.toolCalls.map(call => ({
             id: call.toolCallId,
@@ -42,7 +50,7 @@ export function createAiSdkModelPort(options: {
           })),
         };
       }
-      return { kind: 'complete', text: result.text };
+      return { kind: 'complete', text: result.text, ...continuation };
     },
   };
 }

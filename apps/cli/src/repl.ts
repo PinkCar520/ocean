@@ -1,7 +1,8 @@
+import { builtinCommandName } from './ui/slashCommands.js';
 import { StdioSdkMcpHost } from './mcp/stdio-sdk-transport.js';
 import { StdioApproval } from './approval/stdio-approval.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
-import { LifecycleHooks } from './utils/lifecycle-hooks.js';
+import { LifecycleHooks, createSessionLifecycle } from './utils/lifecycle-hooks.js';
 /**
  * Ocean REPL - Entry point for interactive mode
  * Uses Ink UI for rich terminal experience
@@ -9,6 +10,7 @@ import { LifecycleHooks } from './utils/lifecycle-hooks.js';
 import type { ModelMessage } from 'ai';
 import type { CliConfig, LoadedSkill, ToolContext } from './types.js';
 import { createModelRouter } from './llm/model-router.js';
+import { preferencePath } from './llm/modelSelection.js';
 import { runOceanCoreLocal, runOceanCoreEphemeral } from './llm/core-local-runtime.js';
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
 import { compactContext, type Compaction } from './llm/compaction.js';
@@ -22,7 +24,7 @@ import {
 } from './llm/chat.js';
 import { resolveApiKey } from './utils/auth.js';
 import { gatewayPrintSession } from './llm/gateway-session.js';
-import { toAgentToolSet } from './tools/index.js';
+import { toAgentToolSet, createAgentMcpHost } from './tools/index.js';
 import { createGatewayApprovalHandler } from './approval/gateway-approval.js';
 import { discoverSkills } from './skills/loader.js';
 import { SkillAvailability } from './skills/availability.js';
@@ -64,6 +66,7 @@ interface ReplOptions {
   /** 通过 Gateway Run API 执行（第 3 条：CLI 接入统一 Run API） */
   gateway?: boolean;
   remoteWorkspaceId?: string;
+  sessionLifecycle?: ReturnType<typeof createSessionLifecycle>;
 }
 
 /**
@@ -98,6 +101,7 @@ export async function runRepl(options: ReplOptions) {
     // Use Ink UI for interactive terminal
     await runInkApp({
       userId: options.userId,
+      modelId: options.modelId,
       workspace: options.workspace,
       continueSession: options.continueSession,
       resume: options.resume,
@@ -209,6 +213,7 @@ export async function runPrintStream(options: ReplOptions, replay: boolean) {
       ? { subtype: 'error', request_id: id, error }
       : { subtype: 'success', request_id: id, response },
   });
+  const sessionLifecycle = createSessionLifecycle();
   let sessionId = options.resume;
   let newSessionId = options.newSessionId;
   let continueSession = options.continueSession;
@@ -234,6 +239,7 @@ export async function runPrintStream(options: ReplOptions, replay: boolean) {
         if (mcpManager) await initializeMcp().catch(error => console.warn('[MCP] MCP setup failed:', error.message));
         await printSingleQuery({
           ...turnOptions,
+          sessionLifecycle,
           approvalHost,
           mcpManager,
           singleQuery: text,
@@ -415,7 +421,8 @@ export async function runPrintStream(options: ReplOptions, replay: boolean) {
     throw error;
   } finally {
     input.close();
-    await mcpManager?.disconnectAll();
+    try { await sessionLifecycle.close(); }
+    finally { await mcpManager?.disconnectAll(); }
   }
 }
 
@@ -512,7 +519,7 @@ async function runSingleQuery(
   const modelRouter = createModelRouter(cliConfig);
 
   // Load skills
-  const skills: LoadedSkill[] = new SkillAvailability(discoverSkills(options.workspace), options.workspace).enabled;
+  const skills: LoadedSkill[] = new SkillAvailability(discoverSkills(options.workspace, undefined, options.commandAdditionalDirectories), options.workspace).enabled;
 
   // Persistence selects a storage port, not a different Agent Loop.
   const sessionStore = options.persistSession !== false ? new SessionStore() : undefined;
@@ -558,9 +565,6 @@ async function runSingleQuery(
     ? Object.fromEntries(Object.entries(availableTools).filter(([name]) => options.toolNames!.has(name)))
     : availableTools;
 
-  const basePrompt = options.systemPrompt ?? buildSystemPrompt(options.userId, skills, options.workspace);
-  const systemPrompt = options.appendSystemPrompt ? `${basePrompt}\n\n${options.appendSystemPrompt}` : basePrompt;
-
   // 审批门：CLI 负责执行，审批弹在对话窗口（Web 审批面板）——有 API Key 时启用
   const apiKey = options.print ? null : await resolveApiKey();
   const gatewayApproval = apiKey
@@ -583,9 +587,19 @@ async function runSingleQuery(
     sessionId: toolContext.sessionId,
   });
 
+  const sessionLifecycle = options.sessionLifecycle ?? createSessionLifecycle();
   try {
     const model = modelRouter.getModel(options.modelId);
-    const hooks = LifecycleHooks.load(options.workspace);
+    const loadHooks = () => LifecycleHooks.load(options.workspace, undefined, undefined, () => model);
+    await sessionLifecycle.open(toolContext.sessionId,
+      options.resume || options.forkSession || (options.continueSession && session?.messages.length) ? 'resume' : 'startup', loadHooks);
+    signal?.throwIfAborted();
+    const hooks = loadHooks();
+    const submitted = await hooks.run('UserPromptSubmit', { prompt: query }, signal);
+    signal?.throwIfAborted();
+    if (submitted.blocked) throw new Error(submitted.reason || 'UserPromptSubmit hook blocked submission.');
+    const basePrompt = options.systemPrompt ?? buildSystemPrompt(options.userId, skills, options.workspace, undefined, approvalPolicy);
+    const systemPrompt = options.appendSystemPrompt ? `${basePrompt}\n\n${options.appendSystemPrompt}` : basePrompt;
     const approvalHandler: Parameters<typeof runChatLoop>[1]['approvalHandler'] = options.print
       ? async (toolName, input, context) => {
         try {
@@ -667,6 +681,7 @@ async function runSingleQuery(
       await execute({
         sessionId: executionId, prompt: query, workspace: options.workspace,
         model, tools, skills, systemPrompt, authorization, streaming: true, signal,
+        agentMcpHost: createAgentMcpHost(toolContext, sessionStore, options.toolNames),
         ...(!options.toolNames || options.toolNames.has('delegate_task') ? { delegation: { approvalHandler } } : {}),
         maxSteps: options.maxTurns,
         completion: {
@@ -684,6 +699,7 @@ async function runSingleQuery(
             : undefined,
         },
         prepareContext: async (request, _signal, reservation) => compactContext([...request], {
+          hooks,
           boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
           model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal,
           reservedMessages: reservation?.historicalData, scope: executionId,
@@ -729,7 +745,8 @@ async function runSingleQuery(
     if (process.env.DEBUG) console.error(err.stack);
   } finally {
     spinner?.stop();
-    if (!options.mcpManager) await mcpManager.disconnectAll();
+    try { if (!options.sessionLifecycle) await sessionLifecycle.close(); }
+    finally { if (!options.mcpManager) await mcpManager.disconnectAll(); }
   }
 }
 
@@ -762,12 +779,13 @@ async function runReadlineRepl(options: ReplOptions) {
 
   console.log(chalk.gray(`[Config] Default Provider: ${cliConfig.defaultAiProvider || '(none)'}`));
 
-  const modelRouter = createModelRouter(cliConfig);
+  const modelRouter = createModelRouter(cliConfig, { preferenceFile: preferencePath(options.userId), initialModel: options.modelId });
   const models = modelRouter.listModels();
   console.log(chalk.gray(`[LLM] Available models: ${models.map((m: any) => m.id).join(', ')}`));
 
   // Load skills
-  const skills: LoadedSkill[] = new SkillAvailability(discoverSkills(options.workspace), options.workspace).enabled;
+  const skillAvailability = new SkillAvailability(discoverSkills(options.workspace, undefined, options.commandAdditionalDirectories), options.workspace);
+  const skills = skillAvailability.enabled;
 
   // MCP
   const mcpManager = new McpClientManager(cliConfig);
@@ -796,7 +814,6 @@ async function runReadlineRepl(options: ReplOptions) {
   };
   const tools: Record<string, any> = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
 
-  const systemPrompt = buildSystemPrompt(options.userId, skills, options.workspace);
   const messages: ModelMessage[] = [...activeSession.session.messages];
 
   // 审批门：CLI 负责执行，审批弹在对话窗口（Web 审批面板）——有 API Key 时启用
@@ -814,28 +831,42 @@ async function runReadlineRepl(options: ReplOptions) {
     sessionId: () => activeSession.session.id,
   });
 
+  const lifecycle = createSessionLifecycle();
+  const loadHooks = () => LifecycleHooks.load(options.workspace, undefined, undefined, () => modelRouter.getModel());
+  await lifecycle.open(activeSession.session.id,
+    options.resume || options.forkSession || (options.continueSession && activeSession.session.messages.length > 0) ? 'resume' : 'startup', loadHooks);
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
   console.log(chalk.gray('\nType your query or use /help for commands\n'));
 
   let isClosing = false;
 
-  rl.on('close', () => {
+  let activeInput: Promise<void> | undefined;
+  const closed = new Promise<void>(resolve => rl.once('close', () => {
     isClosing = true;
-    process.exit(0);
-  });
+    resolve();
+  }));
 
   function prompt() {
     if (isClosing) return;
-    rl.question(chalk.bold.green('\nocean> '), async (input) => {
+    rl.question(chalk.bold.green('\nocean> '), (input) => {
       if (isClosing) return;
+      activeInput = (async () => {
       const trimmed = input.trim();
       if (!trimmed) { prompt(); return; }
+      try {
+        skillAvailability.refresh(options.workspace, [...approvalPolicy.getAdditionalWorkingDirectories().keys()]);
+      } catch (error) {
+        console.error(chalk.red(String(error)));
+        prompt(); return;
+      }
 
-      if (trimmed.startsWith('/') && !skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0])) {
+      if (trimmed.startsWith('/') && (builtinCommandName(trimmed) || !skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0]))) {
         await handleCommand(trimmed, rl, modelRouter, mcpTools, skills, messages, {
           store: sessionStore,
           activeSession,
+          lifecycle,
+          loadHooks,
           workspace: options.workspace,
           commandAdditionalDirectories: options.commandAdditionalDirectories,
         });
@@ -846,9 +877,15 @@ async function runReadlineRepl(options: ReplOptions) {
       const spinner = ora(chalk.cyan('Thinking...')).start();
 
       try {
+        const refreshed = await toAgentToolSet(toolContext, mcpManager, skills, sessionStore);
+        for (const name of Object.keys(tools)) delete tools[name];
+        Object.assign(tools, refreshed);
         const model = modelRouter.getModel();
         let streamedText = '';
-        const hooks = LifecycleHooks.load(options.workspace);
+        const hooks = LifecycleHooks.load(options.workspace, undefined, undefined, () => model);
+        const submitted = await hooks.run('UserPromptSubmit', { prompt: trimmed });
+        if (submitted.blocked) throw new Error(submitted.reason || 'UserPromptSubmit hook blocked submission.');
+        const systemPrompt = buildSystemPrompt(options.userId, skills, options.workspace, undefined, approvalPolicy);
         const handler = approvalHandler ? normalizeApprovalHandler(approvalHandler) : undefined;
         const authorization = createCliToolAuthorization(
           approvalPolicy,
@@ -877,7 +914,7 @@ async function runReadlineRepl(options: ReplOptions) {
           prompt: trimmed,
           workspace: options.workspace,
           model, tools, skills, systemPrompt, authorization, streaming: true,
-          delegation: { approvalHandler },
+          delegation: { approvalHandler }, agentMcpHost: createAgentMcpHost(toolContext, sessionStore),
           completion: {
             verify: async (_, text) => {
               if (!text.trim()) return [];
@@ -893,6 +930,7 @@ async function runReadlineRepl(options: ReplOptions) {
               : undefined,
           },
           prepareContext: async (request, _signal, reservation) => compactContext([...request], {
+            hooks,
             boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
             model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, scope: activeSession.session.id,
             reservedMessages: reservation?.historicalData,
@@ -934,10 +972,18 @@ async function runReadlineRepl(options: ReplOptions) {
       }
 
       prompt();
+      })().catch(error => { console.error(chalk.red(String(error))); prompt(); });
     });
   }
 
-  prompt();
+  try {
+    prompt();
+    await closed;
+    await activeInput;
+  } finally {
+    try { await lifecycle.close(); }
+    finally { await mcpManager.disconnectAll(); }
+  }
 }
 
 async function handleCommand(
@@ -950,12 +996,14 @@ async function handleCommand(
   sessions: {
     store: SessionStore;
     activeSession: { session: StoredSession };
+    lifecycle: ReturnType<typeof createSessionLifecycle>;
+    loadHooks: () => LifecycleHooks;
     workspace: string;
     commandAdditionalDirectories?: readonly string[];
   },
 ): Promise<void> {
   const parts = cmd.slice(1).split(' ');
-  const command = parts[0].toLowerCase();
+  const command = (builtinCommandName('/' + parts[0]) ?? '/' + parts[0].toLowerCase()).slice(1);
   const args = parts.slice(1).join(' ');
 
   switch (command) {
@@ -976,16 +1024,19 @@ async function handleCommand(
       console.log(chalk.cyan('  /exit, /quit       ') + chalk.white('- Exit REPL'));
       break;
     case 'clear':
-      messages.length = 0;
+      await sessions.lifecycle.close('clear');
       sessions.activeSession.session = await sessions.store.save(
         sessions.activeSession.session.id,
         sessions.workspace,
-        messages,
+        [],
       );
+      messages.length = 0;
+      await sessions.lifecycle.open(sessions.activeSession.session.id, 'clear', sessions.loadHooks);
       console.log(chalk.gray('Conversation cleared'));
       break;
     case 'new':
       sessions.activeSession.session = sessions.store.createDraft(sessions.workspace);
+      await sessions.lifecycle.open(sessions.activeSession.session.id, 'startup', sessions.loadHooks);
       messages.length = 0;
       console.log(chalk.gray(`[Session] Started ${sessions.activeSession.session.id}`));
       break;
@@ -1006,13 +1057,19 @@ async function handleCommand(
         break;
       }
       sessions.activeSession.session = await sessions.store.load(args, sessions.workspace);
+      await sessions.lifecycle.open(sessions.activeSession.session.id, 'resume', sessions.loadHooks);
       messages.splice(0, messages.length, ...sessions.activeSession.session.messages);
       console.log(chalk.gray(`[Session] Resumed ${sessions.activeSession.session.id} · ${sessions.activeSession.session.title}`));
       break;
     }
     case 'model': {
       const models = modelRouter.listModels();
-      if (args) console.log(chalk.gray(`Selected model: ${args}`));
+      if (args) {
+        try {
+          modelRouter.selectModel(args === 'default' ? null : args);
+          console.log(chalk.gray('Selected model: ' + modelRouter.resolveModel(modelRouter.getSelection().model ?? undefined).id));
+        } catch (error) { console.log(chalk.red(error instanceof Error ? error.message : String(error))); }
+      }
       else {
         console.log(chalk.bold('\n▸ Available Models:'));
         for (const m of models) console.log(`  ${m.id} (${m.provider})`);
@@ -1062,6 +1119,20 @@ async function handleCommand(
       } else if (args === 'reset' || args === 'clear') {
         policy.clearSessionUpdates();
         console.log(chalk.green(`Cleared ${policy.clearSessionGrants()} session grant(s) and permission updates.`));
+      } else if (!args && command === 'permissions') {
+        const snapshot = policy.getPermissionPanelSnapshot();
+        console.log(chalk.bold('\nPermissions:'));
+        for (const action of ['allow', 'ask', 'deny']) {
+          console.log(chalk.bold(action[0].toUpperCase() + action.slice(1)));
+          const rules = snapshot.rules.filter(rule => rule.action === action);
+          for (const rule of rules) console.log('  ' + JSON.stringify(rule.pattern) + '  ' + JSON.stringify(rule.source));
+          if (!rules.length) console.log(chalk.gray('  No configured rules'));
+        }
+        console.log(chalk.bold('Workspace'));
+        console.log('  ' + JSON.stringify(sessions.workspace) + ' (Original working directory)');
+        for (const directory of snapshot.directories) console.log('  ' + JSON.stringify(directory.path));
+        console.log(chalk.gray('Permission mode: ' + snapshot.mode));
+        console.log(chalk.gray('Open the interactive terminal UI to edit permission rules.'));
       } else if (!args) {
         console.log(chalk.bold('\n▤ Permission mode: ') + chalk.cyan(policy.getMode()));
         console.log(chalk.gray(`Available: ${modes.join(', ')}`));
@@ -1099,7 +1170,6 @@ async function handleCommand(
     case 'quit':
       console.log(chalk.gray('\nGoodbye!'));
       rl.close();
-      process.exit(0);
       break;
     default:
       console.log(chalk.yellow(`Unknown command: /${command}. Type /help for available commands.`));

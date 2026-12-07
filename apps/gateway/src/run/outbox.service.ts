@@ -74,6 +74,14 @@ export class OutboxService {
           AND "status" = 'pending'
           AND "availableAt" <= NOW()
           AND ("lockedAt" IS NULL OR "lockedAt" < NOW() - (${safeLeaseMs} * INTERVAL '1 millisecond'))
+          AND NOT EXISTS (
+            SELECT 1 FROM agent_runs r WHERE r.id = outbox_events."aggregateId" AND r."parentRunId" IS NOT NULL
+              AND r.status NOT IN ('succeeded', 'failed', 'cancelled')
+              AND r.metadata->'inlineMcpOwner'->>'workerId' <> ${workerId}
+              AND CASE WHEN jsonb_typeof(r.metadata->'inlineMcpOwner'->'leaseUntil') = 'number'
+                THEN (r.metadata->'inlineMcpOwner'->>'leaseUntil')::numeric > extract(epoch from clock_timestamp()) * 1000
+                ELSE false END
+          )
         ORDER BY "priorityRank", "createdAt"
         FOR UPDATE SKIP LOCKED
         LIMIT ${safeLimit}
