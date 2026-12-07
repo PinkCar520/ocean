@@ -35,7 +35,7 @@ export function EmptyState({
       {/* Center Title */}
       <div className="flex flex-col items-center justify-center mb-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
         {spaceTabs && spaceTabs.length > 0 && (
-          <SegmentedControl variant="pill" className="mb-8" aria-label={t('chat.space_switcher', 'Switch workspace')}
+          <SegmentedControl variant="pill" className="relative -top-4 mb-8" aria-label={t('chat.space_switcher', 'Switch workspace')}
             value={activeSpaceId ?? ''}
             options={spaceTabs.map(tab => ({ value: tab.id, label: tab.label }))}
             onValueChange={id => onSpaceTabChange?.(id)} />
