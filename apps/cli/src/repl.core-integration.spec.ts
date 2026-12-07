@@ -35,7 +35,8 @@ vi.mock('./utils/permission-policy.js', () => ({
   },
   defaultSessionPermissionGrants: {},
 }));
-vi.mock('./utils/lifecycle-hooks.js', () => ({
+vi.mock('./utils/lifecycle-hooks.js', async original => ({
+  ...await original<typeof import('./utils/lifecycle-hooks.js')>(),
   LifecycleHooks: { load: () => ({ run: mocks.hook }) },
 }));
 vi.mock('./utils/session-store.js', () => ({
@@ -74,11 +75,12 @@ describe('real CLI print entrypoint routes through shared Agent Core', () => {
   mocks.shared.mockClear();
   mocks.legacy.mockClear();
   mocks.hook.mockClear();
+  mocks.hook.mockResolvedValueOnce({ blocked: false, reason: '' });
   mocks.hook.mockResolvedValueOnce({ blocked: true, reason: 'submission blocked by hook' });
   await expect(runRepl({ userId: 'test-user', workspace: process.cwd(), singleQuery: 'blocked', print: 'json' }))
     .rejects.toThrow('submission blocked by hook');
-  expect(mocks.hook).toHaveBeenCalledOnce();
-  expect(mocks.hook.mock.calls[0].slice(0, 2)).toEqual(['UserPromptSubmit', { prompt: 'blocked' }]);
+  expect(mocks.hook.mock.calls.map(call => call[0])).toEqual(['SessionStart', 'UserPromptSubmit', 'SessionEnd']);
+  expect(mocks.hook.mock.calls[1].slice(0, 2)).toEqual(['UserPromptSubmit', { prompt: 'blocked' }]);
   expect(mocks.shared).not.toHaveBeenCalled();
   expect(mocks.legacy).not.toHaveBeenCalled();
  });

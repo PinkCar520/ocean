@@ -2,7 +2,7 @@ import { builtinCommandName } from './ui/slashCommands.js';
 import { StdioSdkMcpHost } from './mcp/stdio-sdk-transport.js';
 import { StdioApproval } from './approval/stdio-approval.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
-import { LifecycleHooks } from './utils/lifecycle-hooks.js';
+import { LifecycleHooks, createSessionLifecycle } from './utils/lifecycle-hooks.js';
 /**
  * Ocean REPL - Entry point for interactive mode
  * Uses Ink UI for rich terminal experience
@@ -66,6 +66,7 @@ interface ReplOptions {
   /** 通过 Gateway Run API 执行（第 3 条：CLI 接入统一 Run API） */
   gateway?: boolean;
   remoteWorkspaceId?: string;
+  sessionLifecycle?: ReturnType<typeof createSessionLifecycle>;
 }
 
 /**
@@ -212,6 +213,7 @@ export async function runPrintStream(options: ReplOptions, replay: boolean) {
       ? { subtype: 'error', request_id: id, error }
       : { subtype: 'success', request_id: id, response },
   });
+  const sessionLifecycle = createSessionLifecycle();
   let sessionId = options.resume;
   let newSessionId = options.newSessionId;
   let continueSession = options.continueSession;
@@ -237,6 +239,7 @@ export async function runPrintStream(options: ReplOptions, replay: boolean) {
         if (mcpManager) await initializeMcp().catch(error => console.warn('[MCP] MCP setup failed:', error.message));
         await printSingleQuery({
           ...turnOptions,
+          sessionLifecycle,
           approvalHost,
           mcpManager,
           singleQuery: text,
@@ -418,7 +421,8 @@ export async function runPrintStream(options: ReplOptions, replay: boolean) {
     throw error;
   } finally {
     input.close();
-    await mcpManager?.disconnectAll();
+    try { await sessionLifecycle.close(); }
+    finally { await mcpManager?.disconnectAll(); }
   }
 }
 
@@ -586,9 +590,14 @@ async function runSingleQuery(
     sessionId: toolContext.sessionId,
   });
 
+  const sessionLifecycle = options.sessionLifecycle ?? createSessionLifecycle();
   try {
     const model = modelRouter.getModel(options.modelId);
-    const hooks = LifecycleHooks.load(options.workspace, undefined, undefined, () => model);
+    const loadHooks = () => LifecycleHooks.load(options.workspace, undefined, undefined, () => model);
+    await sessionLifecycle.open(toolContext.sessionId,
+      options.resume || options.forkSession || (options.continueSession && session?.messages.length) ? 'resume' : 'startup', loadHooks);
+    signal?.throwIfAborted();
+    const hooks = loadHooks();
     const submitted = await hooks.run('UserPromptSubmit', { prompt: query }, signal);
     signal?.throwIfAborted();
     if (submitted.blocked) throw new Error(submitted.reason || 'UserPromptSubmit hook blocked submission.');
@@ -737,7 +746,8 @@ async function runSingleQuery(
     if (process.env.DEBUG) console.error(err.stack);
   } finally {
     spinner?.stop();
-    if (!options.mcpManager) await mcpManager.disconnectAll();
+    try { if (!options.sessionLifecycle) await sessionLifecycle.close(); }
+    finally { if (!options.mcpManager) await mcpManager.disconnectAll(); }
   }
 }
 
@@ -822,21 +832,27 @@ async function runReadlineRepl(options: ReplOptions) {
     sessionId: () => activeSession.session.id,
   });
 
+  const lifecycle = createSessionLifecycle();
+  const loadHooks = () => LifecycleHooks.load(options.workspace, undefined, undefined, () => modelRouter.getModel());
+  await lifecycle.open(activeSession.session.id,
+    options.resume || options.forkSession || (options.continueSession && activeSession.session.messages.length > 0) ? 'resume' : 'startup', loadHooks);
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
   console.log(chalk.gray('\nType your query or use /help for commands\n'));
 
   let isClosing = false;
 
-  rl.on('close', () => {
+  let activeInput: Promise<void> | undefined;
+  const closed = new Promise<void>(resolve => rl.once('close', () => {
     isClosing = true;
-    process.exit(0);
-  });
+    resolve();
+  }));
 
   function prompt() {
     if (isClosing) return;
-    rl.question(chalk.bold.green('\nocean> '), async (input) => {
+    rl.question(chalk.bold.green('\nocean> '), (input) => {
       if (isClosing) return;
+      activeInput = (async () => {
       const trimmed = input.trim();
       if (!trimmed) { prompt(); return; }
       try {
@@ -850,6 +866,8 @@ async function runReadlineRepl(options: ReplOptions) {
         await handleCommand(trimmed, rl, modelRouter, mcpTools, skills, messages, {
           store: sessionStore,
           activeSession,
+          lifecycle,
+          loadHooks,
           workspace: options.workspace,
           commandAdditionalDirectories: options.commandAdditionalDirectories,
         });
@@ -955,10 +973,18 @@ async function runReadlineRepl(options: ReplOptions) {
       }
 
       prompt();
+      })().catch(error => { console.error(chalk.red(String(error))); prompt(); });
     });
   }
 
-  prompt();
+  try {
+    prompt();
+    await closed;
+    await activeInput;
+  } finally {
+    try { await lifecycle.close(); }
+    finally { await mcpManager.disconnectAll(); }
+  }
 }
 
 async function handleCommand(
@@ -971,6 +997,8 @@ async function handleCommand(
   sessions: {
     store: SessionStore;
     activeSession: { session: StoredSession };
+    lifecycle: ReturnType<typeof createSessionLifecycle>;
+    loadHooks: () => LifecycleHooks;
     workspace: string;
     commandAdditionalDirectories?: readonly string[];
   },
@@ -997,16 +1025,19 @@ async function handleCommand(
       console.log(chalk.cyan('  /exit, /quit       ') + chalk.white('- Exit REPL'));
       break;
     case 'clear':
-      messages.length = 0;
+      await sessions.lifecycle.close('clear');
       sessions.activeSession.session = await sessions.store.save(
         sessions.activeSession.session.id,
         sessions.workspace,
-        messages,
+        [],
       );
+      messages.length = 0;
+      await sessions.lifecycle.open(sessions.activeSession.session.id, 'clear', sessions.loadHooks);
       console.log(chalk.gray('Conversation cleared'));
       break;
     case 'new':
       sessions.activeSession.session = sessions.store.createDraft(sessions.workspace);
+      await sessions.lifecycle.open(sessions.activeSession.session.id, 'startup', sessions.loadHooks);
       messages.length = 0;
       console.log(chalk.gray(`[Session] Started ${sessions.activeSession.session.id}`));
       break;
@@ -1027,6 +1058,7 @@ async function handleCommand(
         break;
       }
       sessions.activeSession.session = await sessions.store.load(args, sessions.workspace);
+      await sessions.lifecycle.open(sessions.activeSession.session.id, 'resume', sessions.loadHooks);
       messages.splice(0, messages.length, ...sessions.activeSession.session.messages);
       console.log(chalk.gray(`[Session] Resumed ${sessions.activeSession.session.id} · ${sessions.activeSession.session.title}`));
       break;
@@ -1139,7 +1171,6 @@ async function handleCommand(
     case 'quit':
       console.log(chalk.gray('\nGoodbye!'));
       rl.close();
-      process.exit(0);
       break;
     default:
       console.log(chalk.yellow(`Unknown command: /${command}. Type /help for available commands.`));

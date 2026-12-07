@@ -250,6 +250,30 @@ it('executes a configured prompt hook through the compiled CLI provider before t
     expect(requests).toHaveLength(3);
     await expect(launch('INVALID_FIXTURE')).rejects.toBeDefined();
     expect(requests).toHaveLength(4);
+    // The same durable stream session owns both turns, with only one start/end pair.
+    const hookLog = join(workspace, 'session-hooks.jsonl');
+    await writeFile(join(workspace, 'session-hook.cjs'), "const fs = require('node:fs'); const input = JSON.parse(fs.readFileSync(0, 'utf8')); fs.appendFileSync('session-hooks.jsonl', JSON.stringify(input) + '\\n');");
+    const command = '"' + process.execPath + '" session-hook.cjs';
+    await writeFile(join(home, '.ocean', 'hooks.json'), JSON.stringify({ hooks: {
+      SessionStart: [{ hooks: [{ type: 'command', command }] }],
+      SessionEnd: [{ hooks: [{ type: 'command', command }] }],
+      UserPromptSubmit: [{ hooks: [{ type: 'command', command }] }],
+    } }), { mode: 0o600 });
+    const single = await launch('LIFECYCLE_SINGLE');
+    expect(JSON.parse(single.stdout)).toMatchObject({ status: 'succeeded' });
+    const singleEvents = (await readFile(hookLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    expect(singleEvents.map(event => event.hook_event_name)).toEqual(['SessionStart', 'UserPromptSubmit', 'SessionEnd']);
+    expect(singleEvents[0].session_id).toBe(singleEvents[2].session_id);
+    await writeFile(hookLog, '');
+    const stream = promisify(execFile)(process.execPath, [...cliTestArgs(), '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--workspace', workspace, '--user', 'hook-fixture', '--model', 'hook-fixture', '--tools', ''], { cwd: workspace, env, timeout: 20000 });
+    stream.child.stdin?.end(JSON.stringify({ type: 'user', text: 'LIFECYCLE_FIRST' }) + '\n' + JSON.stringify({ type: 'user', text: 'LIFECYCLE_SECOND' }) + '\n');
+    const streamResults = (await stream).stdout.trim().split('\n').map(line => JSON.parse(line)).filter(event => event.type === 'result');
+    expect(streamResults.map(event => event.status)).toEqual(['succeeded', 'succeeded']);
+    expect(streamResults[0].sessionId).toBe(streamResults[1].sessionId);
+    const streamEvents = (await readFile(hookLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    expect(streamEvents.map(event => event.hook_event_name)).toEqual(['SessionStart', 'UserPromptSubmit', 'UserPromptSubmit', 'SessionEnd']);
+    expect(streamEvents[0].session_id).toBe(streamResults[0].sessionId);
+    expect(streamEvents[3].session_id).toBe(streamResults[0].sessionId);
   } finally {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));

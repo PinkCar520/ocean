@@ -167,3 +167,22 @@ export async function runSessionLifecycle(
     process.stderr.write(event + ' hook failed.\n');
   }
 }
+
+/** One lifecycle owner per local host, rather than per model turn. */
+export function createSessionLifecycle() {
+  let active: { id: string; load: () => Pick<LifecycleHooks, 'run'> } | undefined;
+  const close = async (reason: SessionEndReason = 'prompt_input_exit') => {
+    const previous = active;
+    active = undefined;
+    if (previous) await runSessionLifecycle(previous.load, 'SessionEnd', { session_id: previous.id, reason });
+  };
+  return {
+    async open(id: string, source: SessionStartSource, load: () => Pick<LifecycleHooks, 'run'>) {
+      if (active?.id === id) { active.load = load; return; }
+      await close('other');
+      active = { id, load };
+      await runSessionLifecycle(load, 'SessionStart', { session_id: id, source });
+    },
+    close,
+  };
+}
