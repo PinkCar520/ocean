@@ -268,6 +268,14 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    { provide: APP_GUARD, useClass: SsoAuthGuard },
   ] }).compile();
   app = module.createNestApplication();
+  app.use((req: { headers: Record<string, unknown> }, res: { once: (event: string, callback: () => void) => void }, next: () => void) => {
+   if (req.headers['x-ocean-test-trace'] !== '1') { next(); return; }
+   trace.getTracer('ocean.e2e.http').startActiveSpan('ocean.test.http.server', span => {
+    res.once('finish', () => span.end());
+    res.once('close', () => span.end());
+    next();
+   });
+  });
   await app.listen(0, '127.0.0.1');
  }, 15000);
  afterAll(async () => {
@@ -555,7 +563,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const capture = startProductTraceCapture();
   try {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
-   .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 echo' }).expect(201);
+   .set('x-ocean-test-trace', '1').send({ space: { id: spaceId, type: 'work' }, input: '调用工具 echo' }).expect(201);
   const runId = response.body.run?.id ?? response.body.id;
   expect(typeof runId).toBe('string');
   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested', status: 'pending' } })).toBe(1);
@@ -583,12 +591,17 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(spans).toHaveLength(3);
   for (const row of deliveries.filter(row => row.traceparent !== null)) {
    const consumer = spans.find(s => s.attrs['ocean.job.id'] === row.id)!;
-   const producer = spans.find(s => row.traceparent === `00-${s.traceId}-${s.spanId}-01`)!;
+   const producer = capture.spans.find(s => row.traceparent === `00-${s.traceId}-${s.spanId}-01`)!;
    expect(producer).toBeDefined();
    expect(consumer.links).toEqual([{ traceId: producer.traceId, spanId: producer.spanId }]);
    expect(consumer.traceId).not.toBe(producer.traceId);
   }
-  expect(deliveries.filter(row => row.traceparent !== null)).toHaveLength(2);
+  expect(deliveries.filter(row => row.traceparent !== null)).toHaveLength(3);
+  const http = capture.spans.find(s => s.name === 'ocean.test.http.server')!;
+  expect(http).toBeDefined();
+  const first = spans.find(s => s.links.some(link => link.traceId === http.traceId && link.spanId === http.spanId))!;
+  expect(first).toBeDefined();
+  expect(first.name).toBe('ocean.worker.model_delivery');
   expect(JSON.stringify(spans)).not.toContain('调用工具 echo');
   } finally { worker.stop(); await capture.close(); }
  }, 15000);
@@ -1548,6 +1561,39 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(await db.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ executionToken: null });
   expect(await db.outboxEvent.count({ where: { aggregateId: runId, status: 'processed' } })).toBe(1);
   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(1);
+ }, 15000);
+
+ it('links a synthesized recovery delivery to the persisted producer without replaying completed queue rows', async () => {
+  const capture = startProductTraceCapture();
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .set('x-ocean-test-trace', '1').send({ space: { id: spaceId, type: 'work' }, input: 'recovery trace private fixture' }).expect(201);
+   const runId = response.body.run.id;
+   const previous = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, topic: 'run.requested' } });
+   expect(previous.traceparent).toMatch(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
+   await db.outboxEvent.update({ where: { id: previous.id }, data: { status: 'processed', processedAt: new Date() } });
+   await db.agentRun.update({ where: { id: runId }, data: { status: 'running', executionToken: 'dead-worker',
+    executionJobId: previous.id, executionAttempt: 1, updatedAt: new Date(Date.now() - 600000) } });
+   await worker.onModuleInit();
+   await waitFor(runId, 'succeeded');
+   const deadline = Date.now() + 5000;
+   while (await db.outboxEvent.count({ where: { aggregateId: runId, status: 'processed' } }) !== 2) {
+    if (Date.now() > deadline) throw new Error('Recovery delivery acknowledgement missing');
+    await new Promise(resolve => setTimeout(resolve, 50));
+   }
+   worker.stop();
+   const replacement = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, id: { not: previous.id } } });
+   expect(replacement.traceparent).toBe(previous.traceparent);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId } })).toBe(2);
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(1);
+   await capture.finish();
+   const producer = capture.spans.find(s => s.name === 'ocean.test.http.server')!;
+   const consumers = capture.spans.filter(s => s.name === 'ocean.worker.model_delivery' && s.attrs['ocean.run.id'] === runId);
+   expect(consumers).toHaveLength(1);
+   expect(consumers[0].attrs['ocean.job.id']).toBe(replacement.id);
+   expect(consumers[0].links).toEqual([{ traceId: producer.traceId, spanId: producer.spanId }]);
+   expect(JSON.stringify(consumers)).not.toContain('recovery trace private fixture');
+  } finally { worker.stop(); await capture.close(); }
  }, 15000);
 
  it('recovers an orphan after startup through the real PostgreSQL worker and projects one event identity', async () => {
