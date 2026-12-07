@@ -18,6 +18,7 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { Readable } from 'node:stream';
+import { REALTIME_PCM_MIN_BYTES, REALTIME_PCM_MAX_BYTES, transcribeRealtimeSpeech } from '../ai/elevenlabsRealtimeSpeech';
 import { pipeline } from 'node:stream/promises';
 import { MAX_SPEECH_AUDIO_BYTES, MAX_SPEECH_TEXT_LENGTH, SpeechProviderUnavailableError, transcribeSpeech, synthesizeSpeech } from '../ai/elevenlabsSpeech';
 import {
@@ -493,6 +494,32 @@ export class ChatController {
       response?.off('close', disconnect);
     }
   }
+  /** Bounded PCM replay through the realtime STT protocol (not live microphone capture). */
+  @Post('audio/transcribe-live')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: REALTIME_PCM_MAX_BYTES } }))
+  async transcribeLiveAudio(@UploadedFile() file: Express.Multer.File, @Res({ passthrough: true }) response?: Response) {
+    const length = file?.buffer?.length ?? 0;
+    if (!file || !/\.pcm$/i.test(file.originalname) || length < REALTIME_PCM_MIN_BYTES ||
+        length > REALTIME_PCM_MAX_BYTES || length % 2) {
+      throw new BadRequestException('Expected 0.1–30 seconds of raw 16 kHz mono PCM16 LE audio (.pcm).');
+    }
+    const owner = new AbortController();
+    const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(50_000)]);
+    const disconnect = () => { if (!response?.writableFinished) owner.abort(); };
+    response?.once('close', disconnect);
+    if (response?.destroyed) owner.abort();
+    try {
+      const text = await transcribeRealtimeSpeech(new Uint8Array(file.buffer), signal);
+      return { success: true, text };
+    } catch (error) {
+      if (error instanceof SpeechProviderUnavailableError) throw new ServiceUnavailableException(error.message);
+      throw new BadGatewayException('Realtime speech provider failed.');
+    } finally {
+      owner.abort();
+      response?.off('close', disconnect);
+    }
+  }
+
   /** Authenticated settled-text speech stream; voice and model are server-owned. */
   @Post('audio/synthesize')
   async synthesizeAudio(@Body() body: unknown, @Res() response: Response) {

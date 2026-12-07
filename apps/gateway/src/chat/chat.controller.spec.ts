@@ -329,3 +329,19 @@ describe('Eleven v4 HTTP dialogue audio', () => {
     expect(bytes).toEqual([]);
   });
 });
+
+
+describe('realtime STT HTTP boundary', () => {
+  const controller = new ChatController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+  const originalEnv = process.env;
+  beforeEach(() => { process.env = { ...originalEnv }; delete process.env.ELEVENLABS_API_KEY; });
+  afterEach(() => { process.env = originalEnv; jest.restoreAllMocks(); });
+  it('requires auth and rejects unsupported input before any provider request', async () => {
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, ChatController.prototype.transcribeLiveAudio)).not.toBe(true);
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    await expect(controller.transcribeLiveAudio({ originalname: 'audio.wav', buffer: Buffer.alloc(3200) } as never)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.transcribeLiveAudio({ originalname: 'audio.pcm', buffer: Buffer.alloc(3201) } as never)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.transcribeLiveAudio({ originalname: 'audio.pcm', buffer: Buffer.alloc(3200) } as never)).rejects.toThrow('Speech provider is not configured');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

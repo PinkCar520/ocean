@@ -53,6 +53,49 @@ export function registerVoiceCommands(program: Command, output: Writable = proce
       if (result.success !== true || typeof result.text !== 'string') throw new Error('Invalid transcription response.');
       process.stdout.write(result.text.endsWith('\n') ? result.text : `${result.text}\n`);
     });
+  voice.command('transcribe-live').description('Validate Scribe v3 Live with a 0.1–30 second raw PCM16 LE mono 16 kHz file')
+    .argument('<file>').action(async (file: string) => {
+      if (extname(file).toLowerCase() !== '.pcm') throw new Error('Expected a raw PCM16 LE .pcm file.');
+      const handle = await open(file, 'r');
+      let data: Uint8Array<ArrayBuffer>;
+      try {
+        const info = await handle.stat();
+        if (!info.isFile() || info.size < 3200 || info.size > 960000 || info.size % 2) {
+          throw new Error('Expected 0.1–30 seconds of 16 kHz mono PCM16 LE.');
+        }
+        const buffer = new Uint8Array(info.size + 1);
+        let offset = 0;
+        while (offset < buffer.length) {
+          const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+          if (!bytesRead) break;
+          offset += bytesRead;
+        }
+        if (offset !== info.size) throw new Error('Audio file changed while reading it.');
+        data = buffer.subarray(0, offset);
+      } finally { await handle.close(); }
+      const apiKey = await resolveApiKey();
+      if (!apiKey) throw new Error('Audio transcription requires authentication. Run ocean login first.');
+      const owner = new AbortController();
+      const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(60_000)]);
+      const interrupt = () => owner.abort();
+      process.once('SIGINT', interrupt);
+      try {
+        const gateway = (process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000').replace(/\/$/, '');
+        const form = new FormData();
+        form.append('file', new Blob([data], { type: 'application/octet-stream' }), 'audio.pcm');
+        const response = await fetch(`${gateway}/api/chat/audio/transcribe-live`, {
+          method: 'POST', headers: { Authorization: `Bearer ${apiKey}` }, body: form, signal,
+        });
+        if (!response.ok) throw new Error(`Realtime audio transcription failed: HTTP ${response.status}`);
+        const result = await response.json();
+        signal.throwIfAborted();
+        if (result?.success !== true || typeof result.text !== 'string') throw new Error('Invalid transcription response.');
+        output.write(result.text.endsWith('\n') ? result.text : result.text + '\n');
+      } finally {
+        owner.abort();
+        process.removeListener('SIGINT', interrupt);
+      }
+    });
   voice.command('synthesize').description('Stream MP3 to stdout (redirect to a file or audio player)')
     .argument('<text>').action(async (text: string) => {
       if (!text.trim() || text.length > 2000) throw new Error('Speech text must be non-empty and at most 2000 characters.');
