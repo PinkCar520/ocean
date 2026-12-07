@@ -41,3 +41,15 @@ describe('ModelRegistry (Agent Runtime 拆分)', () => {
     expect(model).toBeDefined();
   });
 });
+
+it('advertises the same individual selectable ids as the shared provider resolver', () => {
+  const registry = new ModelRegistry({ get: (key: string) => ({
+    DEEPSEEK_MODEL: ' deepseek-chat, deepseek-reasoner, deepseek-chat , ',
+    DASHSCOPE_MODEL: 'qwen4-max, deepseek-chat, openai',
+    OPENAI_MODEL: 'gpt-model',
+  } as Record<string, string>)[key] } as never);
+  expect(registry.getAvailableModels().map(({ id, provider }) => [id, provider])).toEqual([
+    ['deepseek-chat', 'deepseek'], ['deepseek-reasoner', 'deepseek'],
+    ['qwen4-max', 'dashscope'], ['gpt-model', 'openai'],
+  ]);
+});

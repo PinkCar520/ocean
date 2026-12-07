@@ -3,13 +3,13 @@ jest.mock('@ai-sdk/openai', () => ({ createOpenAI: jest.fn(() => ({ embedding: j
 import { embed, embedMany, generateText } from 'ai';
 import { RAGService } from './rag.service';
 
-function fixture() {
+function fixture(model = 'text-embedding-v4') {
   const prisma = {
     document: { create: jest.fn().mockResolvedValue({ id: 'doc' }), findUnique: jest.fn().mockResolvedValue({ title: 'fixture' }), update: jest.fn().mockResolvedValue({}) },
     $executeRawUnsafe: jest.fn().mockResolvedValue(1),
     $queryRawUnsafe: jest.fn().mockResolvedValue([]),
   };
-  const config = { get: jest.fn((key: string) => key === 'RAG_EMBEDDING_API_KEY' ? 'test-key' : undefined) };
+  const config = { get: jest.fn((key: string) => key === 'RAG_EMBEDDING_API_KEY' ? 'test-key' : key === 'RAG_EMBEDDING_MODEL' ? model : undefined) };
   const service = new RAGService(prisma as never, config as never, { mask: (value: string) => value } as never);
   (generateText as jest.Mock).mockResolvedValue({ text: 'context' });
   return { service, prisma };
@@ -37,6 +37,7 @@ it('writes valid embeddings and marks indexing complete', async () => {
   (embedMany as jest.Mock).mockResolvedValueOnce({ embeddings: [vector()] });
   await expect(service.indexDocument('fixture', 'content')).resolves.toBe('doc');
   expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
+  expect(embedMany).toHaveBeenCalledWith(expect.objectContaining({ providerOptions: { openai: { dimensions: 1536 } }, abortSignal: expect.any(AbortSignal), maxRetries: 0 }));
   expect(prisma.document.update).toHaveBeenCalledWith({ where: { id: 'doc' }, data: { status: 'indexed' } });
 });
 
@@ -52,4 +53,19 @@ it('passes a valid query vector to the existing parameterized search', async () 
   (embed as jest.Mock).mockResolvedValueOnce({ embedding: vector() });
   await expect(service.searchSimilarity('test')).resolves.toEqual([]);
   expect(prisma.$queryRawUnsafe).toHaveBeenCalledWith(expect.any(String), JSON.stringify(vector()), 'test', 5);
+  expect(embed).toHaveBeenCalledWith(expect.objectContaining({ providerOptions: { openai: { dimensions: 1536 } }, abortSignal: expect.any(AbortSignal), maxRetries: 0 }));
+});
+
+it('fails before any embedding request or vector SQL for missing or incompatible model', async () => {
+  (embed as jest.Mock).mockClear();
+  (embedMany as jest.Mock).mockClear();
+  for (const model of ['', 'text-embedding-v3']) {
+    const { service, prisma } = fixture(model);
+    await expect(service.searchSimilarity('test')).rejects.toThrow(/explicitly identify|does not support/);
+    await expect(service.indexDocument('fixture', 'test')).rejects.toThrow(/explicitly identify|does not support/);
+    expect(prisma.$queryRawUnsafe).not.toHaveBeenCalled();
+    expect(prisma.$executeRawUnsafe).not.toHaveBeenCalled();
+  }
+  expect(embed).not.toHaveBeenCalled();
+  expect(embedMany).not.toHaveBeenCalled();
 });

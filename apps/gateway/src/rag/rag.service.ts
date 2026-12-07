@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { embed, embedMany, generateText } from 'ai';
 import { createOpenAI } from '@ai-sdk/openai';
 import { PIIService } from './pii.service';
-import { validatePersistedEmbedding, validatePersistedEmbeddingBatch } from '@ocean/core';
+import { PERSISTED_EMBEDDING_DIMENSIONS, validatePersistedEmbedding, validatePersistedEmbeddingBatch } from '@ocean/core';
 import * as fs from 'fs';
 import { randomUUID } from 'crypto';
 
@@ -23,10 +23,11 @@ export class RAGService {
     const apiKey =
       this.configService.get<string>('RAG_EMBEDDING_API_KEY') ||
       this.configService.get<string>('DASHSCOPE_API_KEY');
-    const model =
-      this.configService.get<string>('RAG_EMBEDDING_MODEL') ||
-      'text-embedding-v3';
-
+    // Do not silently change vector spaces for existing indexed data.
+    const model = this.configService.get<string>('RAG_EMBEDDING_MODEL')?.trim();
+    if (!model) throw new Error('RAG_EMBEDDING_MODEL must explicitly identify the index embedding model.');
+    if (model === 'text-embedding-v3') throw new Error('text-embedding-v3 does not support the persisted 1536-dimensional index. Configure a compatible model and reindex before switching.');
+    if (!apiKey) throw new Error('RAG embedding credentials are missing.');
     return createOpenAI({
       baseURL,
       apiKey,
@@ -106,10 +107,7 @@ export class RAGService {
     if (!doc) throw new Error('Document record not found');
 
     const title = doc.title;
-    const embeddingKey =
-      this.configService.get<string>('RAG_EMBEDDING_API_KEY') ||
-      this.configService.get<string>('DASHSCOPE_API_KEY');
-    if (!embeddingKey) throw new Error('API Key is missing.');
+    const embeddingModel = this.getEmbeddingModel();
 
     const content = this.piiService.mask(rawContent);
     const chunkSize = 800;
@@ -144,8 +142,11 @@ export class RAGService {
     for (let i = 0; i < contextualChunks.length; i += embeddingBatchSize) {
       const batch = contextualChunks.slice(i, i + embeddingBatchSize);
       const { embeddings } = await embedMany({
-        model: this.getEmbeddingModel(),
+        model: embeddingModel,
         values: batch,
+        providerOptions: { openai: { dimensions: PERSISTED_EMBEDDING_DIMENSIONS } },
+        abortSignal: AbortSignal.timeout(30_000),
+        maxRetries: 0,
       });
       allEmbeddings.push(...validatePersistedEmbeddingBatch(embeddings, batch.length));
     }
@@ -190,6 +191,9 @@ export class RAGService {
     const { embedding } = await embed({
       model: this.getEmbeddingModel(),
       value: query,
+      providerOptions: { openai: { dimensions: PERSISTED_EMBEDDING_DIMENSIONS } },
+      abortSignal: AbortSignal.timeout(30_000),
+      maxRetries: 0,
     });
     const vectorStr = `[${validatePersistedEmbedding(embedding).join(',')}]`;
 

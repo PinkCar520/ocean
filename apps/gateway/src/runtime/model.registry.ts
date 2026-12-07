@@ -1,4 +1,5 @@
 import type { ReasoningEffort } from '@ocean/contracts';
+import { buildModelCatalog, resolveConfiguredModel, type ModelProviderId } from '@ocean/core';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -34,7 +35,7 @@ export class ModelRegistry {
 
   /** 获取当前网关配置的模型列表（provider 元数据 + 显示信息）。 */
   getAvailableModels(): AvailableModel[] {
-    const providers = [
+    const providers: { env: string; provider: ModelProviderId; icon: string; color: string }[] = [
       {
         env: 'DEEPSEEK_MODEL',
         provider: 'deepseek',
@@ -73,15 +74,19 @@ export class ModelRegistry {
       },
     ];
 
-    return providers
-      .map(({ env, ...meta }) => ({ id: this.configService.get(env), ...meta }))
-      .filter((m): m is AvailableModel & { id: string } => Boolean(m.id))
-      .map((m) => ({
-        id: m.id,
-        name: m.id,
-        provider: m.provider,
-        icon: m.icon,
-        color: m.color,
-      }));
+    const catalog = buildModelCatalog(Object.fromEntries(providers.map(({ env, provider }) =>
+      [provider, { model: this.configService.get<string>(env) }])));
+    const seen = new Set<string>();
+    return catalog.flatMap(entry => {
+      // Do not advertise IDs that dispatch to a different provider or model.
+      if (seen.has(entry.id)) return [];
+      let selected;
+      try { selected = resolveConfiguredModel(catalog, 'deepseek', entry.id, { providerAliases: true }); }
+      catch { return []; }
+      if (selected.provider !== entry.provider || selected.id !== entry.id) return [];
+      const meta = providers.find(provider => provider.provider === entry.provider)!;
+      seen.add(entry.id);
+      return [{ id: entry.id, name: entry.id, provider: entry.provider, icon: meta.icon, color: meta.color }];
+    });
   }
 }
