@@ -426,3 +426,41 @@ describe('Eleven v4 Turbo Gateway mode', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('owned Run realtime narration HTTP boundary', () => {
+  const env = process.env, previous = globalThis.WebSocket;
+  beforeEach(() => { process.env = { ...env, ELEVENLABS_REALTIME_RUN_ENABLED: 'true', ELEVENLABS_API_KEY: 'fixture-key', ELEVENLABS_VOICE_ID: 'fixed-voice', ELEVENLABS_BASE_URL: 'https://api.elevenlabs.io/v1' }; });
+  afterEach(() => { process.env = env; globalThis.WebSocket = previous; jest.restoreAllMocks(); });
+  it('checks identity and owner before socket creation; disabled mode cannot spend', async () => {
+    const chat = { openRunSpeechText: jest.fn().mockRejectedValue(new Error('forbidden')) };
+    const controller = new ChatController({} as never, {} as never, {} as never, {} as never, chat as never, {} as never, {} as never);
+    const ws = jest.fn(); globalThis.WebSocket = ws as unknown as typeof WebSocket;
+    const response = new PassThrough() as never;
+    await expect(controller.readRunAudio({runId:'r1'}, {}, response)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, ChatController.prototype.readRunAudio)).not.toBe(true);
+    await expect(controller.readRunAudio({runId:'r1'}, {user:{dbId:'u2'}}, response)).rejects.toThrow('forbidden');
+    expect(chat.openRunSpeechText).toHaveBeenCalledWith('r1','u2');
+    process.env.ELEVENLABS_REALTIME_RUN_ENABLED = 'false';
+    await expect(controller.readRunAudio({runId:'r1'}, {user:{dbId:'u2'}}, response)).rejects.toThrow('disabled');
+    expect(ws).not.toHaveBeenCalled();
+  });
+  it('connects real Run source to Turbo and returns binary speech', async () => {
+    const chat = { openRunSpeechText: jest.fn().mockResolvedValue(async function* () { yield 'First.'; yield ' Second.'; }) };
+    const controller = new ChatController({} as never, {} as never, {} as never, {} as never, chat as never, {} as never, {} as never);
+    const sent: any[] = [];
+    const socket = Object.assign(new EventTarget(), {
+      readyState: 1, bufferedAmount: 0, close: jest.fn(),
+      send: (raw: string) => {
+        const frame = JSON.parse(raw); sent.push(frame);
+        if (frame.close_socket) queueMicrotask(() => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ audio: 'AQID', is_final: true }) })));
+      },
+    });
+    globalThis.WebSocket = function () { queueMicrotask(() => socket.dispatchEvent(new Event('open'))); return socket; } as unknown as typeof WebSocket;
+    const response = Object.assign(new PassThrough(), { status: jest.fn(), setHeader: jest.fn() });
+    const bytes: Buffer[] = []; response.on('data', chunk => bytes.push(Buffer.from(chunk)));
+    await controller.readRunAudio({ runId: 'r1', text: 'ignore client supplied text' }, {user:{dbId:'u1'}}, response as never);
+    expect(chat.openRunSpeechText).toHaveBeenCalledWith('r1','u1');
+    expect(sent.slice(1,-1).flatMap(frame => frame.inputs).map(input=>input.text).join('')).toBe('First. Second.');
+    expect(Buffer.concat(bytes)).toEqual(Buffer.from([1,2,3]));
+  });
+});

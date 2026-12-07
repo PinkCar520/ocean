@@ -79,3 +79,19 @@ it('selects the Turbo mode on the existing authenticated audio consumer', async 
     expect(Buffer.concat(chunks)).toEqual(Buffer.from([7,8]));
   } finally { vi.unstubAllGlobals(); }
 });
+
+it('streams an explicitly selected owned Run using the shared binary output path', async () => {
+  const output = new PassThrough();
+  const chunks: Buffer[] = []; output.on('data', chunk => chunks.push(Buffer.from(chunk)));
+  const fetchMock = vi.fn(async () => new Response(new Uint8Array([4,5]), { headers: { 'Content-Type': 'audio/mpeg' } }));
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    const program = new Command(); registerVoiceCommands(program, output);
+    await program.parseAsync(['voice','read-run','run_1'], { from: 'user' });
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/chat/audio/read-run'), expect.objectContaining({
+      headers: { Authorization: 'Bearer ocean_sk_fixture', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runId: 'run_1' }), redirect: 'error', signal: expect.any(AbortSignal),
+    }));
+    expect(Buffer.concat(chunks)).toEqual(Buffer.from([4,5]));
+  } finally { vi.unstubAllGlobals(); }
+});

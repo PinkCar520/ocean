@@ -4,6 +4,8 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { UIMessageChunk } from 'ai';
 import { RunService } from '../run/run.service';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { SpeechTextSource } from '../ai/elevenlabsDialogue';
 
 const RUN_POLL_MS = 150;
 const RUN_TIMEOUT_MS = 5 * 60 * 1000;
@@ -63,6 +65,34 @@ export class ChatService {
 
   getSessionTokenUsage(sessionId: string, userId: string, modelId: string | undefined, branchUserIds: string[]) {
     return this.runService.getSessionTokenUsage(sessionId, userId, modelId, branchUserIds);
+  }
+
+  /** Read only the same public answer events used by runChatStream. Validate
+   * ownership before opening any paid socket. Stopping speech never cancels Run. */
+  async openRunSpeechText(runId: string, userId: string): Promise<SpeechTextSource> {
+    await this.runService.getStatus(runId, userId);
+    const runs = this.runService;
+    return async function* (signal) {
+      let after = -1;
+      while (!signal.aborted) {
+        const status = await runs.getStatus(runId, userId);
+        signal.throwIfAborted();
+        const events = await runs.listEvents(runId, userId, after);
+        signal.throwIfAborted();
+        for (const event of events) {
+          signal.throwIfAborted();
+          if (event.sequence <= after) continue;
+          after = event.sequence;
+          if (event.type === 'run.output_delta') yield event.delta;
+          else if (event.type === 'run.failed' || (event.type === 'run.status_changed' &&
+              (event.status === 'failed' || event.status === 'cancelled'))) throw new Error('Run speech source failed.');
+        }
+        if (status === 'succeeded') return;
+        if (status === 'failed' || status === 'cancelled') throw new Error('Run speech source failed.');
+        await delay(RUN_POLL_MS, undefined, { signal });
+      }
+      signal.throwIfAborted();
+    };
   }
 
   /** Compatibility query for older callers; the HTTP Chat ingress always uses Run. */

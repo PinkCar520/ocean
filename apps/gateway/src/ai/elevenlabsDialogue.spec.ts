@@ -75,3 +75,46 @@ describe('Eleven v4 Turbo dialogue lifecycle', () => {
     expect(factory).not.toHaveBeenCalled();
   });
 });
+
+describe('Turbo incremental source', () => {
+  const env = process.env;
+  beforeEach(() => { process.env = { ...env, ELEVENLABS_API_KEY: 'fixture-key', ELEVENLABS_VOICE_ID: 'fixed-voice', ELEVENLABS_BASE_URL: 'https://api.elevenlabs.io/v1' }; });
+  afterEach(() => { process.env = env; });
+  it('sends phrases and receives audio before the Agent finishes, then commits once', async () => {
+    const socket = new FakeSocket();
+    let next!: () => void;
+    const barrier = new Promise<void>(resolve => { next = resolve; });
+    const reader = synthesizeRealtimeSpeech(async function* () {
+      yield 'First sentence.';
+      await barrier;
+      yield ' A high surrogate \ud83d';
+      yield '\ude00 done.';
+    }, new AbortController().signal, () => socket as unknown as WebSocket).getReader();
+    socket.open();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(socket.sent[1]).toEqual({ inputs: [{ text: 'First sentence.', voice_id: 'fixed-voice' }] });
+    expect(socket.sent.some(frame => frame.close_socket)).toBe(false);
+    socket.message({ audio: 'AQ==' });
+    expect(Buffer.from((await reader.read()).value!)).toEqual(Buffer.from([1]));
+    next(); await new Promise(resolve => setImmediate(resolve));
+    expect(socket.sent.slice(1,-1).flatMap(frame => frame.inputs).map(input => input.text).join('')).toBe('First sentence. A high surrogate 😀 done.');
+    expect(socket.sent.filter(frame => frame.close_socket)).toHaveLength(1);
+    socket.message({ audio: 'Ag==', is_final: true });
+    expect(Buffer.from((await reader.read()).value!)).toEqual(Buffer.from([2]));
+    expect((await reader.read()).done).toBe(true);
+  });
+  it('cancels upstream on premature provider final', async () => {
+    const socket = new FakeSocket();
+    let sourceSignal!: AbortSignal;
+    const reader = synthesizeRealtimeSpeech(async function* (signal) {
+      sourceSignal = signal;
+      yield 'Already spoken.';
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+    }, new AbortController().signal, () => socket as unknown as WebSocket).getReader();
+    socket.open(); await new Promise(resolve => setImmediate(resolve));
+    socket.message({ audio: 'AQ==', is_final: true });
+    await expect(reader.read()).rejects.toThrow('provider failed');
+    expect(sourceSignal.aborted).toBe(true);
+    expect(socket.sent.some(frame => frame.close_socket)).toBe(false);
+  });
+});

@@ -99,49 +99,57 @@ export function registerVoiceCommands(program: Command, output: Writable = proce
   voice.command('synthesize').description('Stream MP3 to stdout (redirect to a file or audio player)')
     .argument('<text>').option('--realtime', 'Use Eleven v4 Turbo WebSocket output').action(async (text: string, options: { realtime?: boolean }) => {
       if (!text.trim() || text.length > 2000) throw new Error('Speech text must be non-empty and at most 2000 characters.');
-      if (output === process.stdout && process.stdout.isTTY) throw new Error('Redirect MP3 output to a file or audio player.');
-      const apiKey = await resolveApiKey();
-      if (!apiKey) throw new Error('Speech synthesis requires authentication. Run ocean login first.');
-      const gateway = (process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000').replace(/\/$/, '');
-      const controller = new AbortController();
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(130_000)]);
-      const interrupt = () => controller.abort();
-      process.once('SIGINT', interrupt);
-      try {
-        const response = await fetch(`${gateway}/api/chat/audio/synthesize`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify(options.realtime ? { text, mode: 'realtime' } : { text }), signal,
-        });
-        if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('audio/mpeg')) {
-          await response.body?.cancel().catch(() => undefined);
-          throw new Error(`Speech synthesis failed: HTTP ${response.status}`);
-        }
-        const reader = response.body.getReader();
-        async function* chunks() {
-          let bytes = 0;
-          try {
-            while (true) {
-              signal.throwIfAborted();
-              const next = await reader.read();
-              if (next.done) {
-                if (!bytes) throw new Error('Empty speech output.');
-                return;
-              }
-              bytes += next.value.byteLength;
-              if (bytes > MAX_AUDIO_BYTES) throw new Error('Speech output too large.');
-              yield next.value;
-            }
-          } finally {
-            await reader.cancel().catch(() => undefined);
-            reader.releaseLock();
-          }
-        }
-        await pipeline(Readable.from(chunks()), output, { end: false, signal });
-      } finally {
-        controller.abort();
-        process.removeListener('SIGINT', interrupt);
-      }
+      await streamSpeechOutput('/api/chat/audio/synthesize', options.realtime ? { text, mode: 'realtime' } : { text }, output);
     });
+  voice.command('read-run').description('Stream an owned Run answer through Eleven v4 Turbo to stdout')
+    .argument('<runId>').action(async (runId: string) => {
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(runId)) throw new Error('Invalid Run id.');
+      await streamSpeechOutput('/api/chat/audio/read-run', { runId }, output);
+    });
+}
 
+async function streamSpeechOutput(path: string, payload: Record<string, unknown>, output: Writable) {
+  if (output === process.stdout && process.stdout.isTTY) throw new Error('Redirect MP3 output to a file or audio player.');
+  const apiKey = await resolveApiKey();
+  if (!apiKey) throw new Error('Speech synthesis requires authentication. Run ocean login first.');
+  const gateway = (process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000').replace(/\/$/, '');
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(130_000)]);
+  const interrupt = () => controller.abort();
+  process.once('SIGINT', interrupt);
+  try {
+    const response = await fetch(`${gateway}${path}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), signal, redirect: 'error',
+    });
+    if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('audio/mpeg')) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(`Speech synthesis failed: HTTP ${response.status}`);
+    }
+    const reader = response.body.getReader();
+    async function* chunks() {
+      let bytes = 0;
+      try {
+        while (true) {
+          signal.throwIfAborted();
+          const next = await reader.read();
+          if (next.done) {
+            if (!bytes) throw new Error('Empty speech output.');
+            return;
+          }
+          bytes += next.value.byteLength;
+          if (bytes > MAX_AUDIO_BYTES) throw new Error('Speech output too large.');
+          yield next.value;
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+    }
+    await pipeline(Readable.from(chunks()), output, { end: false, signal });
+  } finally {
+    controller.abort();
+    process.removeListener('SIGINT', interrupt);
+  }
 }

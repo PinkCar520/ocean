@@ -104,6 +104,7 @@ function messagePath(
 export class ChatController {
   private imHandler = new UpChatHandler();
   private readonly speechTokenBudget = new RealtimeSpeechTokenBudget();
+  private readonly runSpeechBudget = new RealtimeSpeechTokenBudget();
 
   constructor(
     private readonly skillOrchestrator: SkillOrchestrator,
@@ -570,13 +571,29 @@ export class ChatController {
     }
     const mode = body && typeof body === 'object' && 'mode' in body ? body.mode : 'narration';
     if (mode !== 'narration' && mode !== 'realtime') throw new BadRequestException('Unsupported speech mode.');
+    await this.streamSpeechAudio(response, signal => mode === 'realtime' ? synthesizeRealtimeSpeech(text, signal) : synthesizeSpeech(text, signal));
+  }
+
+  /** Explicit read-out of an owned Run; no new Run or automatic narration. */
+  @Post('audio/read-run')
+  async readRunAudio(@Body() body: unknown, @Req() req: ChatRequestContext, @Res() response: Response) {
+    if (!req.user?.dbId) throw new UnauthorizedException();
+    const runId = body && typeof body === 'object' && 'runId' in body ? body.runId : undefined;
+    if (typeof runId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(runId)) throw new BadRequestException('Invalid Run id.');
+    if (process.env.ELEVENLABS_REALTIME_RUN_ENABLED !== 'true') throw new ServiceUnavailableException('Run speech is disabled.');
+    const source = await this.chatService.openRunSpeechText(runId, req.user.dbId);
+    if (!this.runSpeechBudget.take(req.user.dbId)) throw new HttpException('Run speech session limit reached.', HttpStatus.TOO_MANY_REQUESTS);
+    await this.streamSpeechAudio(response, signal => synthesizeRealtimeSpeech(source, signal));
+  }
+
+  private async streamSpeechAudio(response: Response, createAudio: (signal: AbortSignal) => ReadableStream<Uint8Array> | Promise<ReadableStream<Uint8Array>>) {
     const owner = new AbortController();
     const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(120_000)]);
     const disconnect = () => { if (!response.writableFinished) owner.abort(); };
     response.once('close', disconnect);
     if (response.destroyed) owner.abort();
     try {
-      const audio = mode === 'realtime' ? synthesizeRealtimeSpeech(text, signal) : await synthesizeSpeech(text, signal);
+      const audio = await createAudio(signal);
       const reader = audio.getReader();
       let first: ReadableStreamReadResult<Uint8Array>;
       try {
