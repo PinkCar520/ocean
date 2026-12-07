@@ -792,6 +792,40 @@
         "Full reference caching and prompt section parity not claimed; existing tool-level authorization remains authoritative."
       ],
       "notes": "Scope is layered effective prompt, actual host projection and trust boundaries. Avoid a second prompt engine or unapproved reference-wide expansion."
+    },
+    {
+      "id": "CAP-HARNESS-GUARDRAILS",
+      "title": "Harness runtime limits and synchronous submission ownership",
+      "priority": "P1",
+      "status": "partial",
+      "aEvidence": [
+        "restored-src/src/utils/QueryGuard.ts",
+        "restored-src/src/query.ts"
+      ],
+      "bEvidence": [
+        "packages/shared/core/src/agent-execution-engine.ts",
+        "packages/shared/core/src/tool-runtime.ts",
+        "packages/shared/core/src/permission-policy.ts",
+        "apps/cli/src/repl.ts",
+        "apps/cli/src/index.ts",
+        "apps/cli/src/ui/app.tsx",
+        "apps/cli/src/ui/submissionGuard.ts",
+        "apps/gateway/src/worker/run-runner.ts",
+        "apps/gateway/src/skill/workspace-policy.ts",
+        "apps/gateway/src/sandbox/egress-policy.ts"
+      ],
+      "contractTests": [
+        "apps/cli/src/ui/submissionGuard.spec.ts",
+        "packages/shared/core/src/agent-execution-protocol.spec.ts",
+        "apps/gateway/test/worker.postgres.e2e-spec.ts"
+      ],
+      "testResult": "2026-12-07 B13: reviewed real Core model decision validation, persisted resume turn budget, Gateway administrator/request/child minimum turn limit, SDK input and pending queue limits, tool output bounds and workspace policy. Reference QueryGuard.ts confirms synchronous ownership independent of React batching. Native Ink submission depended on captured isThinking state; async slash commands did not set that state. Candidate adds a synchronous owner around complete submit handler including command paths, releases only in finally after actual settlement, blocks permission-mode shortcut during submission, retains cancellation and no forced early release; authored same-tick, stale-release and error cleanup tests, not executed locally. Previous 9ff6a56 Quality Gate 47734755602 raw job 146352079329: Core 32/32, CLI 817/817, focused 129/129, including new B09–B12 regressions. PostgreSQL and live Eval jobs succeeded; browser zh light/dark visual failed. No gate weakening.",
+      "gaps": [
+        "Actual native terminal burst submit/async slash command overlap regression remains to be verified at exact integrated SHA.",
+        "Complete cross-host guardrail matrix, product configuration limits, cancellation propagation and streaming output/resource bounds require product acceptance review; existing code is not a universal resource quota.",
+        "OS sandbox runtime enforcement belongs to C04; permission policy remains B05, not duplicated."
+      ],
+      "notes": "B13 scoped review and focused defect fix, not full reference equivalence. Keep existing runtime and permission engines, no new policy layer or broader unrelated capability expansion."
     }
   ]
 }

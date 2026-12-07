@@ -1,4 +1,5 @@
 import { manualSkillInput, userSkillCommands } from '../skills/manualInvocation.js';
+import { SubmissionGuard } from './submissionGuard.js';
 import { cliColors } from './design/tokens.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
 import { LifecycleHooks, runSessionLifecycle, type SessionStartSource, type SessionEndReason } from '../utils/lifecycle-hooks.js';
@@ -130,6 +131,7 @@ export function InkApp(props: InkAppProps) {
   const exitHintArmed = useRef(false);
   const exitHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeAbortController = useRef<AbortController | null>(null);
+  const submissionGuard = useRef(new SubmissionGuard()).current;
   const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([]);
 
   // Subscribe to the approval coordinator so the UI re-renders when a tool
@@ -242,6 +244,9 @@ export function InkApp(props: InkAppProps) {
   const handleSubmit = useCallback(async (input: string) => {
     const trimmed = input.trim();
     if (!trimmed || isThinking) return;
+    const releaseSubmission = submissionGuard.tryAcquire();
+    if (!releaseSubmission) return;
+    try {
     try {
       props.toolContext.verifyWorkspaceTrust?.();
       props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
@@ -391,7 +396,10 @@ export function InkApp(props: InkAppProps) {
       setIsThinking(false);
       setIsWaitingInput(true);
     }
-  }, [isThinking, messages, selectedModel, props, userId, promptHistory, recentDenials]);
+    } finally {
+      releaseSubmission();
+    }
+  }, [isThinking, messages, selectedModel, props, userId, promptHistory, recentDenials, submissionGuard]);
 
   const handleCommand = useCallback(async (cmd: string) => {
     const parts = cmd.slice(1).trim().split(/\s+/);
@@ -602,7 +610,7 @@ export function InkApp(props: InkAppProps) {
     if (permissionsInput.current) { permissionsInput.current(input, key); return; }
     if (mcpOpen || skillsOpen || modelOpen || permissionsOpen) return;
     if (key.ctrl && input === 'o') { setExpandToolResults(value => !value); return; }
-    if (key.shift && key.tab && !isThinking && props.setSessionMode) {
+    if (key.shift && key.tab && !isThinking && !submissionGuard.isActive && props.setSessionMode) {
       const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
       props.setSessionMode(cycle[(cycle.indexOf(permissionMode) + 1) % cycle.length]);
       setCommandOutput(`Permission mode: ${permissionPolicy.getMode()}`);
