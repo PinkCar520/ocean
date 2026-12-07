@@ -13,7 +13,7 @@ import { useHistorySearch } from '../hooks/useHistorySearch.js';
 import { HistorySearchDialog } from './HistorySearchDialog.js';
 import { resolveApiKey } from '../utils/auth.js';
 import { startMicrophoneCapture, transcribeCapturedPcm, insertVoiceTranscript } from '../voice/microphoneCapture.js';
-import { HoldReleaseTimer, isVoiceSpace, SpaceHoldDetector } from '../voice/pushToTalk.js';
+import { finishVoiceOwner, HoldReleaseTimer, isVoiceSpace, SpaceHoldDetector, type VoiceOwner } from '../voice/pushToTalk.js';
 import { requestCliVoiceSession, streamMicrophoneTranscript } from '../voice/realtimeMicrophone.js';
 
 import { unifiedReferenceSuggestions, type ReferenceExtra } from './referenceExtras.js';
@@ -190,7 +190,6 @@ export function MessageInput({
     setSelection(next);
   };
 
-  type VoiceOwner = { controller: AbortController; stop?: () => void; hold?: HoldReleaseTimer; finishRequested: boolean };
   const voiceOwner = useRef<VoiceOwner | null>(null);
   const holdDetector = useRef(new SpaceHoldDetector());
   const [voiceNotice, setVoiceNotice] = useState('');
@@ -236,11 +235,8 @@ export function MessageInput({
         if (key.escape || (key.ctrl && input === 'c')) cancelVoice();
         else if (activeVoice.hold && !activeVoice.finishRequested && isVoiceSpace(input, key)) activeVoice.hold.pulse();
         else if (key.return && !activeVoice.finishRequested) {
-          activeVoice.finishRequested = true;
-          activeVoice.hold?.cancel();
-          activeVoice.stop?.();
-          activeVoice.stop = undefined;
-          setVoiceNotice('Transcribing… Esc to cancel');
+          const result = finishVoiceOwner(activeVoice);
+          if (result !== 'ignored') setVoiceNotice(result === 'early' ? 'Microphone was not ready. Start recording again.' : 'Transcribing… Esc to cancel');
         }
         // Lock the anchored draft while recording/finalizing; Enter never submits.
         return true;
@@ -279,12 +275,9 @@ export function MessageInput({
         const owner: VoiceOwner = { controller: new AbortController(), finishRequested: false };
         voiceOwner.current = owner;
         const finish = () => {
-          if (voiceOwner.current !== owner || owner.finishRequested) return;
-          owner.finishRequested = true;
-          owner.hold?.cancel();
-          owner.stop?.();
-          owner.stop = undefined;
-          setVoiceNotice('Transcribing… Esc to cancel');
+          if (voiceOwner.current !== owner) return;
+          const result = finishVoiceOwner(owner);
+          if (result !== 'ignored') setVoiceNotice(result === 'early' ? 'Microphone was not ready. Start recording again.' : 'Transcribing… Esc to cancel');
         };
         if (held) {
           owner.hold = new HoldReleaseTimer(finish);

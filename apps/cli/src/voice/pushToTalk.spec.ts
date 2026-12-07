@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { HoldReleaseTimer, isVoiceSpace, RELEASE_GAP_MS, SpaceHoldDetector } from './pushToTalk.js';
+import { finishVoiceOwner, HoldReleaseTimer, isVoiceSpace, RELEASE_GAP_MS, SpaceHoldDetector, type VoiceOwner } from './pushToTalk.js';
 
 describe('terminal space hold', () => {
   it('preserves a single space, ordinary typing, and a single batched paste', () => {
@@ -55,5 +55,22 @@ describe('hold release', () => {
     timer.pulse(); timer.cancel();
     vi.advanceTimersByTime(1000);
     expect(release).not.toHaveBeenCalled();
+  });
+});
+
+describe('voice release ownership', () => {
+  it('aborts pending token/connection on early release', () => {
+    const owner: VoiceOwner = { controller: new AbortController(), finishRequested: false };
+    expect(finishVoiceOwner(owner)).toBe('early');
+    expect(owner.controller.signal.aborted).toBe(true);
+    expect(finishVoiceOwner(owner)).toBe('ignored');
+  });
+  it('stops a ready recorder once without aborting its final commit', () => {
+    const stop = vi.fn();
+    const owner: VoiceOwner = { controller: new AbortController(), stop, finishRequested: false };
+    expect(finishVoiceOwner(owner)).toBe('finalizing');
+    expect(owner.controller.signal.aborted).toBe(false);
+    expect(finishVoiceOwner(owner)).toBe('ignored');
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 });

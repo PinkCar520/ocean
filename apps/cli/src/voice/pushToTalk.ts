@@ -56,3 +56,21 @@ export class HoldReleaseTimer {
   }
   cancel() { clearTimeout(this.timer); this.timer = undefined; }
 }
+
+export type VoiceOwner = { controller: AbortController; stop?: () => void; hold?: HoldReleaseTimer; finishRequested: boolean };
+
+/** A release/Enter before the recorder is ready cancels outstanding auth and
+ * provider connection. A release after readiness flushes the owned recorder. */
+export function finishVoiceOwner(owner: VoiceOwner): 'ignored' | 'early' | 'finalizing' {
+  if (owner.finishRequested || owner.controller.signal.aborted) return 'ignored';
+  owner.finishRequested = true;
+  owner.hold?.cancel();
+  const stop = owner.stop;
+  owner.stop = undefined;
+  if (!stop) {
+    owner.controller.abort();
+    return 'early';
+  }
+  stop();
+  return 'finalizing';
+}
