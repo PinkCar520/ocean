@@ -55,3 +55,32 @@ it('discovers other projects only as metadata, keeps load and tag workspace-scop
     expect(() => crossProjectResumeCommand('/tmp/test\nbad', b.id)).toThrow();
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+it('discovers actual Git worktrees and filters saved branch and worktree metadata independently', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdir } = await import('node:fs/promises');
+  const { relatedWorktrees, currentGitBranch, filterResumeCatalog } = await import('./resumeSessions.js');
+  const root = await mkdtemp(join(tmpdir(), 'ocean-resume-worktree-'));
+  const workspace = join(root, 'repo'), second = join(root, 'linked');
+  try {
+    await mkdir(workspace);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: workspace, stdio: 'pipe' });
+    git('init', '-b', 'main');
+    git('-c', 'user.name=Ocean Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'fixture');
+    git('worktree', 'add', '-b', 'feature', second);
+    const store = new SessionStore(join(root, 'sessions'));
+    const a = await store.create(workspace, 'Main');
+    const b = await store.create(second, 'Feature');
+    await store.save(a.id, workspace, [{ role: 'user', content: 'main' }]);
+    await store.save(b.id, second, [{ role: 'user', content: 'feature' }]);
+    expect(await currentGitBranch(workspace)).toBe('main');
+    const paths = await relatedWorktrees(workspace);
+    // macOS may canonicalize /var to /private/var in Git's listing.
+    const { realpath } = await import('node:fs/promises');
+    expect(paths).toContain(await realpath(second));
+    const catalog = await store.listResumeCatalog(workspace, [...paths, second], false);
+    expect(filterResumeCatalog(catalog, '', 'feature').map(x => x.id)).toEqual([b.id]);
+    expect(filterResumeCatalog(catalog, '', undefined, workspace).map(x => x.id)).toEqual([a.id]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

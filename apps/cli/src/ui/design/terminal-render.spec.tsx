@@ -805,3 +805,27 @@ it('opens resume search, previews and selects a durable session without model in
     });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+it('toggles all-project discovery and guides foreign resume without switching the current host', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-resume-projects-'));
+  try {
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(join(root, 'other'), 'Foreign fixture');
+    await store.save(session.id, session.workspace, [{ role: 'user', content: 'FOREIGN_PRIVATE_BODY' }]);
+    const selected = vi.fn(async (_id: string) => {});
+    await withTerminal(<ResumePicker store={store} workspace={root} currentId="current" onSelect={selected} onCancel={() => {}} />, 120, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('No conversations found to resume'));
+      t.reset();
+      await t.key('\x01');
+      await vi.waitFor(() => expect(t.read()).toContain('Foreign fixture'));
+      expect(t.read()).toContain('All projects');
+      expect(t.read()).not.toContain('FOREIGN_PRIVATE_BODY');
+      t.reset();
+      await t.key('\r');
+      await vi.waitFor(() => expect(t.read()).toContain('This conversation is from a different directory'));
+      expect(t.read()).toContain('ocean --resume');
+      expect(selected).not.toHaveBeenCalled();
+    });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
