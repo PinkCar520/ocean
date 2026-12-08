@@ -37,6 +37,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   private ready = false;
   private timer: NodeJS.Timeout | null = null;
   private nextStaleRecoveryAt = 0;
+  private polling = false;
 
   constructor(
     private readonly runner: RunRunner,
@@ -60,7 +61,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
     if (this.running) return;
     this.running = true;
     this.logger.log(`Worker started: ${this.workerId}`);
-    void this.poll();
+    if (!this.polling) void this.poll();
   }
 
   isReady(): boolean {
@@ -78,7 +79,9 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async poll(): Promise<void> {
-    if (!this.running) return;
+    if (!this.running || this.polling) return;
+    this.polling = true;
+    this.timer = null;
 
     const claimLimit = this.intEnv('WORKER_CLAIM_LIMIT', 5);
     const leaseMs = this.intEnv('WORKER_LEASE_MS', 30_000);
@@ -89,6 +92,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
       if (Date.now() >= this.nextStaleRecoveryAt) await this.recoverStaleRuns();
       await this.subagents?.reconcilePending();
       await this.reconcileUnknownTools();
+      if (!this.running) return;
       const jobs = await this.outbox.claimRunRequests(
         this.workerId,
         claimLimit,
@@ -96,12 +100,18 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
       );
       this.ready = this.running;
       for (const job of jobs) {
+        // Sequential dispatch: a waiting delivery may have lost its lease.
+        // Never start another job after stop; unstarted claims expire normally.
+        if (!this.running) break;
+        if (job !== jobs[0] && !await this.outbox.renewLease(job.id, this.workerId, leaseMs, job.attempts)) continue;
+        if (!this.running) break;
         await this.executeAndSettle(job, leaseMs);
       }
     } catch (error) {
       this.ready = false;
       this.logger.error(`Poll iteration failed: ${this.describe(error)}`);
     } finally {
+      this.polling = false;
       if (this.running) {
         this.timer = setTimeout(
           () => void this.poll(),
