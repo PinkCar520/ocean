@@ -212,9 +212,10 @@ export async function compactContext(messages: ModelMessage[], options: {
   const safe = (cut: number) => cut > floor &&
     (boundary !== 'user' || messages[cut]?.role === 'user') &&
     !splitsMessageGroup(messages, cut) && hasClosedToolPairs(messages.slice(0, cut));
+  let latestUser = messages.length - 1;
+  while (latestUser >= 0 && messages[latestUser]?.role !== 'user') latestUser--;
   const maxCut = options.manual ? messages.length
-    : boundary === 'user' ? messages.findLastIndex(message => message.role === 'user')
-    : messages.length - 1;
+    : boundary === 'user' ? latestUser : messages.length - 1;
   // Adapt reference sessionMemoryCompact's token-driven retained segment.
   // Preserve the latest user turn (or latest closed tool round), preferring
   // the existing recent-history boundary when that suffix actually fits.

@@ -14,7 +14,8 @@ import { createModelRouter } from '../llm/model-router.js';
 import { buildSystemPrompt } from '../llm/chat.js';
 import { runOceanCoreLocal } from '../llm/core-local-runtime.js';
 import { createCliToolAuthorization } from '../tools/core-tool-authorization.js';
-import { compactContext } from '../llm/compaction.js';
+import { compactContext, type CompactionMetrics } from '../llm/compaction.js';
+import { ContextWarning } from './ContextWarning.js';
 import { manualCompactSession } from '../llm/manualCompact.js';
 import { toAgentToolSet, createAgentMcpHost } from '../tools/index.js';
 import { discoverSkills } from '../skills/loader.js';
@@ -102,6 +103,7 @@ export function InkApp(props: InkAppProps) {
   const setMessages = (next: ModelMessage[] | ((previous: ModelMessage[]) => ModelMessage[])) =>
     setMessageView(previous => ({ ...previous, messages: typeof next === 'function' ? next(previous.messages) : next }));
   const [isThinking, setIsThinking] = useState(false);
+  const [contextMetrics, setContextMetrics] = useState<{ sessionId: string; modelId: string; metrics: CompactionMetrics }>();
   const [isWaitingInput, setIsWaitingInput] = useState(true);
   const [selectedModel, setSelectedModel] = useState('');
   const [expandToolResults, setExpandToolResults] = useState(false);
@@ -180,6 +182,7 @@ export function InkApp(props: InkAppProps) {
   const commitModel = (model: string | null, effort?: ModelEffort) => {
     try {
       props.modelRouter.selectModel(model, effort);
+      setContextMetrics(undefined);
       const resolved = props.modelRouter.resolveModel(model ?? undefined);
       setSelectedModel(resolved.id);
       setCommandOutput('✓ Selected model: ' + resolved.id + (effort ? ' · ' + effort + ' effort' : ''));
@@ -365,6 +368,7 @@ export function InkApp(props: InkAppProps) {
           model, ...props.modelRouter.getCompactionOptions(), systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal: abortController.signal,
           reservedMessages: reservation?.historicalData, scope: sessionId, previous: props.activeSession.session.compaction,
           usage: props.activeSession.session.usage,
+          onMetrics: metrics => setContextMetrics({ sessionId, modelId: props.modelRouter.resolveModel(props.modelRouter.getSelection().model ?? undefined).id, metrics }),
           persist: async snapshot => {
             props.activeSession.session = await props.sessionStore.saveCompaction(sessionId, props.workspace, snapshot);
           },
@@ -492,6 +496,7 @@ export function InkApp(props: InkAppProps) {
         break;
 
       case 'clear': {
+        setContextMetrics(undefined);
         const id = props.activeSession.session.id;
         await props.sessionLifecycle?.end(id, 'clear');
         props.activeSession.session = await props.sessionStore.save(id, props.workspace, []);
@@ -503,6 +508,7 @@ export function InkApp(props: InkAppProps) {
       }
 
       case 'new': {
+        setContextMetrics(undefined);
         const next = props.sessionStore.createDraft(props.workspace);
         await props.sessionLifecycle?.end(props.activeSession.session.id, 'other');
         props.activeSession.session = next;
@@ -526,6 +532,7 @@ export function InkApp(props: InkAppProps) {
             hooks: LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust, () => props.modelRouter.getModel()),
             verifyTrust: props.toolContext.verifyWorkspaceTrust, instructions: args, signal: controller.signal });
           props.activeSession.session = result.session;
+          setContextMetrics(undefined);
           setCommandOutput('Compacted conversation (' + result.before + ' → ' + result.after + ' tokens estimated). Original history retained.');
           setCommandType('help');
         } finally {
@@ -752,6 +759,7 @@ export function InkApp(props: InkAppProps) {
           finally { release(); }
         }} />}
       <Box display={pendingApproval || skillsOpen || mcpOpen || modelOpen || permissionsOpen || resumeOpen ? 'none' : 'flex'} flexDirection="column">
+      {!isThinking && contextMetrics?.sessionId === props.activeSession.session.id && contextMetrics.modelId === selectedModel && <ContextWarning metrics={contextMetrics.metrics} />}
       <MessageInput
         key={userId + ':' + props.activeSession.session.id}
         loadHistory={() => promptHistory.forSession(props.activeSession.session.id, userId === props.userId

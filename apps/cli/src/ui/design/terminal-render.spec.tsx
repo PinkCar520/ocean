@@ -12,6 +12,7 @@ import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { SkillsPanel } from '../skills-panel.js';
 import { ModelPicker } from '../ModelPicker.js';
 import { ResumePicker } from '../ResumePicker.js';
+import { ContextWarning, calculateTokenWarningState } from '../ContextWarning.js';
 import { SessionStore } from '../../utils/session-store.js';
 import { PermissionRuleList } from '../permissions/PermissionRuleList.js';
 import type { PermissionPolicy } from '../../utils/permission-policy.js';
@@ -831,4 +832,17 @@ it('toggles all-project discovery and guides foreign resume without switching th
       expect(selected).not.toHaveBeenCalled();
     });
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('warns near the actual compact threshold and suppresses stale warnings after compaction', async () => {
+  expect(calculateTokenWarningState(940000, 962904)).toMatchObject({ isAboveWarningThreshold: false });
+  expect(calculateTokenWarningState(950000, 962904)).toMatchObject({ isAboveWarningThreshold: true, percentLeft: 1 });
+  expect(calculateTokenWarningState(2000, 24000).isAboveWarningThreshold).toBe(false);
+  const metrics = { strategy: 'none' as const, beforeTokens: 950000, afterTokens: 950000, budget: 962904 };
+  await withTerminal(<ContextWarning metrics={metrics} />, 80, async t => {
+    await vi.waitFor(() => expect(t.read()).toContain('1% estimated context left until auto-compact'));
+  });
+  await withTerminal(<ContextWarning metrics={{ ...metrics, strategy: 'summary' }} />, 80, async t => {
+    expect(t.read()).not.toContain('context left');
+  });
 });
