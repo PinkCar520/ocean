@@ -1,6 +1,8 @@
 import { runEventSchema, type RunEvent } from '@ocean/contracts';
 import { setTimeout } from 'node:timers/promises';
 
+const MAX_EVENT_FRAME_CHARS = 8 * 1024 * 1024;
+
 export interface OceanRunEventsOptions {
   gatewayUrl: string;
   apiKey: string;
@@ -42,10 +44,10 @@ export async function* streamOceanRunEvents(options: OceanRunEventsOptions): Asy
       return undefined;
     });
     if (response && (!response.ok || !response.body)) {
+      await response.body?.cancel().catch(() => undefined);
       if (response.status < 500 && response.status !== 429) {
         throw new Error(`Gateway event stream failed: HTTP ${response.status}`);
       }
-      await response.body?.cancel();
     } else if (response?.body) {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -62,6 +64,7 @@ export async function* streamOceanRunEvents(options: OceanRunEventsOptions): Asy
           for (;;) {
             const boundary = /\r?\n\r?\n/.exec(buffer);
             if (!boundary) break;
+            if (boundary.index > MAX_EVENT_FRAME_CHARS) throw new Error('Gateway event exceeded the stream limit.');
             const { event, data } = parseFrame(buffer.slice(0, boundary.index));
             buffer = buffer.slice(boundary.index + boundary[0].length);
             if (event === 'done') return;
@@ -74,7 +77,7 @@ export async function* streamOceanRunEvents(options: OceanRunEventsOptions): Asy
             reconnects = 0;
             yield runEvent;
           }
-          if (buffer.length > 8 * 1024 * 1024) throw new Error('Gateway event exceeded the stream limit.');
+          if (buffer.length > MAX_EVENT_FRAME_CHARS) throw new Error('Gateway event exceeded the stream limit.');
         }
       } finally {
         await reader.cancel().catch(() => undefined);
