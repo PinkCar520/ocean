@@ -50,3 +50,26 @@ describe('microcompact', () => {
     expect(() => microcompactMessages([], { minChars: 0 })).toThrow('Invalid');
   });
 });
+
+
+it('compacts real Core JSON output and retains persisted receipts, errors and recent steps', () => {
+  const pointer = { filepath: '/fixture/output.json', digest: 'abc', originalSize: 74142, isJson: true };
+  const values = [
+    { data: { stdout: 'large diff '.repeat(500), stderr: '' } },
+    { data: { message: 'preview '.repeat(500) }, persistedOutput: pointer },
+    { error: 'failed '.repeat(500), data: { stdout: 'failed' } },
+    { data: { stdout: 'recent '.repeat(500) } },
+  ];
+  const messages = values.flatMap((value, i) => [
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'json-'+i, toolName: 'bash', input: {} }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'json-'+i, toolName: 'bash', output: { type: 'json', value } }] },
+  ]) as ModelMessage[];
+  const before = JSON.stringify(messages);
+  const result = microcompactMessages(messages, { keepRecent: 1 });
+  expect(JSON.stringify(result[1])).toContain(MICROCOMPACT_MARKER);
+  expect(JSON.stringify(result[3])).toContain(pointer.filepath);
+  expect(result[5]).toEqual(messages[5]);
+  expect(result[7]).toEqual(messages[7]);
+  expect(JSON.stringify(messages)).toBe(before);
+  expect(microcompactMessages(result, { keepRecent: 1 })).toBe(result);
+});

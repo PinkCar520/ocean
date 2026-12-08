@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { hasSuspiciousWindowsPathPattern } from '../permissions/filesystem.js';
+import { parseShellCommand } from '../shell-ast.js';
 
 export type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'DANGEROUS';
 
@@ -117,21 +118,32 @@ export class SecurityEngine {
     }
   }
 
+  /** Explicit pathspec-only git diff; no revisions, options, globbing, or
+   * shell operators. The execution boundary checks resolved credential paths. */
+  public environmentTemplateDiffPaths(command: string): string[] {
+    const parsed = parseShellCommand(command);
+    if (parsed.type !== 'command') return [];
+    const [git, diff, separator, ...paths] = parsed.words;
+    if (git !== 'git' || diff !== 'diff' || separator !== '--' || !paths.length) return [];
+    if (paths.some(arg => !/^[a-zA-Z0-9_./-]+$/.test(arg) || arg.startsWith('/') ||
+        arg.split('/').includes('..') || arg.startsWith('-'))) return [];
+    const templates = paths.filter(arg => /^(?:[a-zA-Z0-9_.-]+\/)*\.env\.(?:example|sample|template)$/i.test(arg) &&
+      !arg.split('/').slice(0,-1).some(part => /\.env/i.test(part)));
+    if (paths.some(arg => /\.env/i.test(arg) && !templates.includes(arg))) return [];
+    return templates;
+  }
+
   /**
    * Audits a shell command for dangerous patterns.
    */
   public auditCommand(command: string): SecurityAuditResult {
     const cmd = command.trim().toLowerCase();
 
-    // Exempt only literal template pathspecs in a plain git diff. Do not
-    // remove credential matches from compound, dynamic or mutating commands.
-    // Existing shell approval, path and sandbox rules remain authoritative.
-    const literalDiff = /^git[ \t]+diff[ \t]+--(?:[ \t]+[a-z0-9_./-]+)+$/i.test(cmd);
-    const credentialScan = literalDiff
-      ? cmd.split(/[ \t]+/).map((arg, index) => index > 2 &&
-          !arg.split('/').includes('..') && !arg.startsWith('/') &&
-          /^(?:[a-z0-9_.-]+\/)*\.env\.(?:example|sample|template)$/.test(arg)
-          ? arg.replace(/\.env\./g, 'env-template.') : arg).join(' ')
+    // Reference Bash path validation: inspect literal argv, not substring
+    // exceptions in arbitrary command text. Keep complex scripts fail-closed.
+    const templates = this.environmentTemplateDiffPaths(command);
+    const credentialScan = templates.length
+      ? cmd.replace(/\.env\.(?:example|sample|template)(?=$|[\s"'])/g, 'env-template')
       : cmd;
 
     // 1. Dangerous Commands (Strict Block)

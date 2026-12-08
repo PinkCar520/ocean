@@ -71,6 +71,12 @@ export function createBashTool() {
       }
       const verdict = security.auditCommand(input.command);
       if (!verdict.allowed) return { data: null, error: verdict.reason ?? 'Command blocked by security policy' };
+      const verifyTemplatePaths = async () => {
+        const local = new SecurityEngine(workDir);
+        for (const file of security.environmentTemplateDiffPaths(input.command)) await local.resolveReadablePath(file);
+      };
+      try { await verifyTemplatePaths(); }
+      catch (error) { return { data: null, error: (error as Error).message }; }
 
       const started = Date.now();
       try {
@@ -82,6 +88,7 @@ export function createBashTool() {
           sessionId: ctx.getSessionId ?? ctx.sessionId, mode: ctx.getPermissionMode ?? ctx.permissionMode,
         }).getSandboxPolicy(workDir);
         const sandbox = getSandbox();
+        await verifyTemplatePaths();
         const verifySandbox = () => {
           ctx.verifyCheckpointPolicy?.();
           if (JSON.stringify(getSandbox()) !== JSON.stringify(sandbox)) throw new Error('Sandbox policy changed before dispatch');

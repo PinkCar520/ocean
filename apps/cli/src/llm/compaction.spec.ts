@@ -91,8 +91,9 @@ it('stops repeated failed compaction requests for the same session scope', async
  const options = { model: {}, systemPrompt: '', budget: 5000, scope: 'failure-test', persist: vi.fn() };
  await expect(compactContext(history(), options)).rejects.toThrow('Context compaction failed');
  await expect(compactContext(history(), options)).rejects.toThrow('Context compaction failed');
+ await expect(compactContext(history(), options)).rejects.toThrow('Context compaction failed');
  await expect(compactContext(history(), options)).rejects.toThrow('failure limit');
- expect(generate).toHaveBeenCalledTimes(2);
+ expect(generate).toHaveBeenCalledTimes(3);
  expect(options.persist).not.toHaveBeenCalled();
 });
 
@@ -439,4 +440,20 @@ it('uses a dedicated summary request model and accepts a complete JSON fence', a
   await compactContext(history(), { model, summaryModel, systemPrompt: '', budget: 5000, scope: 'dedicated-summary-model', persist });
   expect(generate.mock.calls[0][0].model).toBe(summaryModel);
   expect(persist).toHaveBeenCalledOnce();
+});
+
+
+it('recovers summary prompt overflow at closed historical boundaries and records omitted history', async () => {
+  generate.mockReset();
+  generate.mockRejectedValueOnce(new Error('context_length_exceeded'));
+  generate.mockResolvedValueOnce({ text: JSON.stringify(summary) });
+  let snapshot: Compaction | undefined;
+  const messages = history();
+  const original = JSON.stringify(messages);
+  const result = await compactContext(messages, { model: {}, systemPrompt: '', budget: 5000, scope: 'summary-ptl-retry', persist: async value => { snapshot = value; } });
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(generate.mock.calls[1][0].messages[0].content.length).toBeLessThan(generate.mock.calls[0][0].messages[0].content.length);
+  expect(JSON.parse(snapshot!.summary).historyOmitted).toBe(true);
+  expect(JSON.stringify(messages)).toBe(original);
+  expect(contextTokens(result)).toBeLessThan(5000);
 });

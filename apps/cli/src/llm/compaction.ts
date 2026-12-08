@@ -58,6 +58,24 @@ export function contextBudget(options: ContextBudgetOptions): number {
   return budget;
 }
 const failures = new Map<string, number>();
+const MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3;
+const MAX_PTL_RETRIES = 3;
+
+/** Reference compact.ts truncateHeadForPTLRetry, adapted to strict Core
+ * native message groups and closed durable tool receipts. */
+export function truncateHeadForPTLRetry(source: ModelMessage[]): ModelMessage[] | undefined {
+  const target = Math.max(1, Math.floor(contextTokens(source) * 0.2));
+  for (let cut = 1; cut < source.length; cut++) {
+    if (splitsMessageGroup(source, cut) || !hasClosedToolPairs(source.slice(0, cut)) || !hasClosedToolPairs(source.slice(cut))) continue;
+    if (contextTokens(source.slice(0, cut)) >= target) return source.slice(cut);
+  }
+  return undefined;
+}
+
+export function isPromptTooLongError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /(?:prompt|context|input|request).{0,48}(?:too long|too large|exceeds?|overflow|maximum (?:context|tokens)|token limit)|(?:context_length_exceeded|maximum context length|prompt_too_long|input_tokens_exceeded)/i.test(message);
+}
 
 /** A failed summary must not corrupt history or silently exceed the context budget. */
 export class ContextCompactionError extends Error {
@@ -207,13 +225,13 @@ export async function compactContext(messages: ModelMessage[], options: {
     - (options.outputReserve ?? 4096)
     - (options.toolReserve ?? 4096)
     - systemTokens;
-  const boundedSource = trimSummarySource(source, summaryInputBudget);
-  const sourceWasTrimmed = boundedSource.length !== source.length;
+  let boundedSource = trimSummarySource(source, summaryInputBudget);
+  let sourceWasTrimmed = boundedSource.length !== source.length;
   const scope = options.scope ?? historyDigest([{ role: 'system', content: options.systemPrompt }]);
   // If an estimate triggered compaction prematurely, the original transcript
   // may still fit. Only fall back when the full context is safely within budget.
   // Do not silently send an oversized request after a failed compaction.
-  if ((failures.get(scope) ?? 0) >= 2) {
+  if ((failures.get(scope) ?? 0) >= MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES) {
     if (originalFits) {
       observeMetrics({ strategy: 'fallback', beforeTokens: currentTokens + systemTokens, afterTokens: originalEstimate, budget });
       return effective;
@@ -229,9 +247,11 @@ export async function compactContext(messages: ModelMessage[], options: {
   // with a smaller output budget; never persist an ineffective snapshot.
   const originalTokens = contextTokens(effective);
   let lastError: Error | undefined;
+  let ptlRetries = 0;
   for (let attempt = 0; attempt < 2; attempt++) {
     options.signal?.throwIfAborted();
-    const result = await traceContextSummary('cli', options.signal, () => generateText({
+    let result: { text: string };
+    try { result = await traceContextSummary('cli', options.signal, () => generateText({
       model: options.summaryModel ?? options.model,
       abortSignal: options.signal,
       maxOutputTokens: Math.min(attempt === 0 ? 2000 : 700, options.outputReserve ?? 4096),
@@ -240,7 +260,18 @@ export async function compactContext(messages: ModelMessage[], options: {
         (sourceWasTrimmed ? ' Earlier history was omitted due to input limits. Do not claim knowledge of omitted messages or completed work.' : '') +
         (attempt ? ' Be extremely concise. Omit redundant descriptions, keep only essential identifiers and unfinished work.' : ''),
       messages: [{ role: 'user', content: JSON.stringify(boundedSource) }],
-    }), value => value.totalUsage);
+    }), value => value.totalUsage); }
+    catch (error) {
+      options.signal?.throwIfAborted();
+      if (!isPromptTooLongError(error) || ptlRetries >= MAX_PTL_RETRIES) throw error;
+      const smaller = truncateHeadForPTLRetry(boundedSource);
+      if (!smaller) throw error;
+      boundedSource = smaller;
+      sourceWasTrimmed = true;
+      ptlRetries++;
+      attempt--; // PTL recovery is separate from summary quality retry.
+      continue;
+    }
     options.signal?.throwIfAborted();
     let parsed: unknown;
     try {
@@ -270,6 +301,7 @@ export async function compactContext(messages: ModelMessage[], options: {
       continue;
     }
     const snapshot: Compaction = { covered, digest: historyDigest(messages.slice(0, covered)), summary: JSON.stringify(parsed) };
+    if (sourceWasTrimmed) snapshot.summary = JSON.stringify({ ...fields, historyOmitted: true });
     const compacted = [summaryMessage(snapshot.summary), ...messages.slice(covered)];
     if (contextTokens(compacted) >= originalTokens) {
       lastError = new Error('Context summary did not reduce token estimate');
@@ -316,7 +348,7 @@ export async function compactContext(messages: ModelMessage[], options: {
       return effective;
     }
     throw new ContextCompactionError(
-      'Context compaction failed and original context exceeds the configured budget. Start a fresh session or reduce context before retrying.',
+      'Context compaction failed and original context exceeds the configured budget. History is retained; retry after the model is available or reduce the request.',
       { cause: error },
     );
   }

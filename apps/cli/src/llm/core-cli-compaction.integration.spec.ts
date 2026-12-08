@@ -108,6 +108,12 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
       worktree: { path: workspace, branch: 'persisted-branch-fixture' },
       subagent: { parentSessionId: 'fixture-parent', toolCallId: 'fixture-child', agent: 'reader', inputDigest: 'fixture', status: 'unknown' },
     }), { mode: 0o600 });
+    // Child transcripts are not root sessions. Exercise the rejection first,
+    // then restore the valid root fixture for the compaction recovery.
+    await expect(execute('--resume', first.sessionId, 'continue from saved context')).rejects.toThrow('Cannot resume a child agent as a root session');
+    const rootRecord = JSON.parse(await readFile(sessionPath, 'utf8'));
+    delete rootRecord.subagent;
+    await writeFile(sessionPath, JSON.stringify(rootRecord), { mode: 0o600 });
     const resumed = await execute('--resume', first.sessionId, 'continue from saved context');
     expect(resumed).toMatchObject({ status: 'succeeded', sessionId: first.sessionId, text: 'DONE' });
     expect(calls).toHaveLength(5);
@@ -117,13 +123,12 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
     const state = calls[4].filter(m => m.role !== 'system').map(m => JSON.stringify(m.content)).join(' ');
     expect(state).toContain('Persisted plan fixture');
     expect(state).toContain('persisted-branch-fixture');
-    expect(state).toContain('fixture-child');
-    expect(state).toContain('unknown');
+    expect(state).not.toContain('fixture-child');
     expect(calls[4].filter(m => m.role === 'system').map(m => JSON.stringify(m.content)).join(' ')).not.toContain('Persisted plan fixture');
     const savedAgain = await sessions.loadPersisted(first.sessionId, workspace);
     expect(savedAgain.compaction).toEqual(saved.compaction);
     expect(JSON.stringify(savedAgain.messages)).not.toContain('Persisted plan fixture');
-    expect(savedAgain.subagent?.status).toBe('unknown');
+    expect(savedAgain.subagent).toBeUndefined();
 
     const attr = (span: any, key: string) => {
       const v = span.attributes?.find((a: any) => a.key === key)?.value;

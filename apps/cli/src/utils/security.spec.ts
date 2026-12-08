@@ -163,3 +163,20 @@ it('permits literal git diff template pathspecs without weakening credential che
     'cat .env',
   ]) expect(security.auditCommand(command).allowed, command).toBe(false);
 });
+
+
+it('checks the actual Bash template path, including symlink targets and compound commands', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-template-diff-'));
+  try {
+    const security = new SecurityEngine(root);
+    expect(security.environmentTemplateDiffPaths("git diff -- '.env.example'")).toEqual(['.env.example']);
+    expect(security.auditCommand('git diff -- .env/.env.example').allowed).toBe(false);
+    expect(security.auditCommand('git diff -- .env.example && echo safe').allowed).toBe(false);
+    await writeFile(path.join(root, '.env'), 'secret');
+    await symlink(path.join(root, '.env'), path.join(root, '.env.example'));
+    await expect(security.resolveReadablePath('.env.example')).rejects.toThrow('credential-like');
+    const { createBashTool } = await import('../tools/core-tools.js');
+    const result = await createBashTool().execute({ command: 'git diff -- .env.example' }, { cwd: root, userId: 'u', sessionId: 's' });
+    expect(result.error).toContain('credential-like');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
