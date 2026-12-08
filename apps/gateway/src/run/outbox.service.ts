@@ -127,9 +127,9 @@ export class OutboxService {
     );
   }
 
-  async markProcessed(id: string, workerId: string): Promise<boolean> {
+  async markProcessed(id: string, workerId: string, attempt: number): Promise<boolean> {
     const result = await this.prisma.outboxEvent.updateMany({
-      where: { id, status: 'pending', lockedBy: workerId },
+      where: { id, status: 'pending', lockedBy: workerId, attempts: attempt },
       data: {
         status: 'processed',
         processedAt: new Date(),
@@ -157,9 +157,10 @@ export class OutboxService {
     workerId: string,
     error: string,
     retryDelayMs: number,
+    attempt: number,
   ): Promise<boolean> {
     const result = await this.prisma.outboxEvent.updateMany({
-      where: { id, status: 'pending', lockedBy: workerId },
+      where: { id, status: 'pending', lockedBy: workerId, attempts: attempt },
       data: {
         lastError: error.slice(0, 10_000),
         availableAt: new Date(Date.now() + Math.max(1_000, retryDelayMs)),

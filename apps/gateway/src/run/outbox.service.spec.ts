@@ -45,12 +45,12 @@ describe('OutboxService', () => {
   it('only acknowledges a message held by the worker', async () => {
     prisma.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
 
-    await expect(service.markProcessed('outbox_1', 'worker_1')).resolves.toBe(
+    await expect(service.markProcessed('outbox_1', 'worker_1', 2)).resolves.toBe(
       true,
     );
     expect(prisma.outboxEvent.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'outbox_1', status: 'pending', lockedBy: 'worker_1' },
+        where: { id: 'outbox_1', status: 'pending', lockedBy: 'worker_1', attempts: 2 },
       }),
     );
   });
@@ -59,10 +59,11 @@ describe('OutboxService', () => {
     prisma.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
 
     await expect(
-      service.markFailed('outbox_1', 'worker_1', 'temporary failure', 5_000),
+      service.markFailed('outbox_1', 'worker_1', 'temporary failure', 5_000, 2),
     ).resolves.toBe(true);
     expect(prisma.outboxEvent.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
+        where: { id: 'outbox_1', status: 'pending', lockedBy: 'worker_1', attempts: 2 },
         data: expect.objectContaining({
           lastError: 'temporary failure',
           lockedAt: null,

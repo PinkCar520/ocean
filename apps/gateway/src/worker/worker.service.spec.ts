@@ -168,6 +168,7 @@ describe('WorkerService', () => {
     expect(outbox.markProcessed).toHaveBeenCalledWith(
       'outbox_1',
       expect.stringContaining('worker-'),
+      job.attempts,
     );
     expect(outbox.markFailed).not.toHaveBeenCalled();
   });
@@ -193,6 +194,7 @@ describe('WorkerService', () => {
       expect.stringContaining('worker-'),
       'db timeout',
       expect.any(Number),
+      job.attempts,
     );
     expect(outbox.markProcessed).not.toHaveBeenCalled();
   });
@@ -216,6 +218,7 @@ describe('WorkerService', () => {
     expect(outbox.markProcessed).toHaveBeenCalledWith(
       'outbox_1',
       expect.stringContaining('worker-'),
+      job.attempts,
     );
     expect(outbox.markFailed).not.toHaveBeenCalled();
   });
@@ -235,6 +238,7 @@ describe('WorkerService', () => {
       expect.stringContaining('worker-'),
       'connection reset',
       expect.any(Number),
+      job.attempts,
     );
   });
 

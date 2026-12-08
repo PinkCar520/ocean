@@ -631,7 +631,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    if (!firstJob) throw new Error('Fixture run delivery not claimed');
    const started = await runRunner.execute(firstJob);
    if (started.status !== 'succeeded') throw new Error('First model turn failed: ' + JSON.stringify(started));
-   expect(await outbox.markProcessed(first.id, lease)).toBe(true);
+   expect(await outbox.markProcessed(first.id, lease, firstJob.attempts)).toBe(true);
    const tool = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, topic: 'tool.requested' } });
    await db.outboxEvent.update({ where: { id: tool.id }, data: { availableAt: new Date('2099-01-01T00:00:00Z') } });
    const duplicate = await db.outboxEvent.create({ data: {
@@ -1698,12 +1698,15 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(age.ms).toBeLessThan(3000);
    await db.$executeRaw`UPDATE outbox_events SET "lockedAt" = NOW() - INTERVAL '31 seconds' WHERE id = ${first.id}`;
    expect(await outbox.renewLease(first.id, 'heartbeat-original', duration, first.attempts)).toBe(false);
-   const second = (await outbox.claimRunRequests('heartbeat-contender', 100, duration))
+   const second = (await outbox.claimRunRequests('heartbeat-original', 100, duration))
     .find(job => job.id === first.id);
    expect(second?.attempts).toBe(first.attempts + 1);
    expect(await outbox.renewLease(first.id, 'heartbeat-contender', duration, first.attempts)).toBe(false);
-   expect(await outbox.renewLease(first.id, 'heartbeat-contender', duration, first.attempts + 1)).toBe(true);
+   expect(await outbox.renewLease(first.id, 'heartbeat-original', duration, first.attempts + 1)).toBe(true);
    expect(await outbox.renewLease(first.id, 'heartbeat-original', duration, first.attempts)).toBe(false);
+   expect(await outbox.markProcessed(first.id, 'heartbeat-original', first.attempts)).toBe(false);
+   expect(await outbox.markFailed(first.id, 'heartbeat-original', 'stale attempt', 1000, first.attempts)).toBe(false);
+   expect(await outbox.markProcessed(first.id, 'heartbeat-original', first.attempts + 1)).toBe(true);
   } finally {
    await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
    await db.agentRun.delete({ where: { id: runId } });
@@ -3481,7 +3484,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     const claimed = await competing.claimRunRequests('competing-inline-worker', 100);
     try { expect(claimed.some(job => job.payload.runId === allowed)).toBe(false); }
     finally {
-     for (const job of claimed) await competing.markFailed(job.id, 'competing-inline-worker', 'Affinity fixture release', 1000);
+     for (const job of claimed) await competing.markFailed(job.id, 'competing-inline-worker', 'Affinity fixture release', 1000, job.attempts);
     }
     worker.start();
    }

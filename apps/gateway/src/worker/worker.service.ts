@@ -148,7 +148,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
         job.topic === 'run.requested'
           ? await this.runner.execute(job)
           : await this.toolExecutor.execute(job);
-      await this.settle(job.id, result);
+      await this.settle(job.id, result, job.attempts);
     } catch (error) {
       this.logger.error(
         `Runner crashed for job ${job.id}: ${this.describe(error)}`,
@@ -160,6 +160,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
           this.workerId,
           this.describe(error),
           this.retryDelayMs(),
+          job.attempts,
         )
         .catch((err) =>
           this.logger.error(
@@ -174,26 +175,28 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   private async settle(
     jobId: string,
     result: RunExecutionResult,
+    attempt: number,
   ): Promise<void> {
     if (result.status === 'succeeded') {
-      await this.outbox.markProcessed(jobId, this.workerId);
+      if (!await this.outbox.markProcessed(jobId, this.workerId, attempt)) return;
       this.logger.debug(`Job ${jobId} processed (run ${result.runId})`);
       return;
     }
 
     if (result.retryable) {
-      await this.outbox.markFailed(
+      if (!await this.outbox.markFailed(
         jobId,
         this.workerId,
         result.error ?? 'retryable failure',
         this.retryDelayMs(),
-      );
+        attempt,
+      )) return;
       this.logger.warn(
         `Job ${jobId} marked for retry (run ${result.runId}): ${result.error ?? ''}`,
       );
     } else {
       // 业务失败：Run 已置 failed，消息确认不再重试
-      await this.outbox.markProcessed(jobId, this.workerId);
+      if (!await this.outbox.markProcessed(jobId, this.workerId, attempt)) return;
       this.logger.warn(
         `Job ${jobId} settled as terminal failure (run ${result.runId}): ${result.error ?? ''}`,
       );
