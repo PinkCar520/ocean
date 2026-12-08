@@ -299,3 +299,19 @@ export function recordSkillBindings(ids: Identity, mode: 'selected' | 'preloaded
     trace.getActiveSpan()?.addEvent('ocean.skill.bindings_verified', { ...identityAttrs(ids), 'ocean.host': 'worker', 'ocean.skill.mode': mode, 'ocean.skill.count': count });
   });
 }
+
+/** A host-owned retry attempt, distinct from the logical model call. No raw errors or payloads. */
+export function traceProviderAttempt<T>(host: 'cli' | 'worker', attempt: number, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
+  return withSpan('ocean.provider.attempt', { 'ocean.host': host, 'ocean.provider.attempt': attempt }, work,
+    span => outcome(span, signal?.aborted ? 'cancelled' : 'succeeded'), signal);
+}
+
+/** A scheduled retry is not evidence that the next attempt actually started. */
+export function recordProviderRetryScheduled(host: 'cli' | 'worker', attempt: number, delayMs: number): void {
+  observe(() => {
+    if (!Number.isSafeInteger(attempt) || attempt < 1 || !Number.isFinite(delayMs) || delayMs < 0 || delayMs > 32000) return;
+    trace.getActiveSpan()?.addEvent('ocean.provider.retry_scheduled', {
+      'ocean.host': host, 'ocean.provider.attempt': attempt, 'ocean.provider.retry_delay_ms': delayMs,
+    });
+  });
+}

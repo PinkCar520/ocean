@@ -232,3 +232,5 @@ export type { ModelProviderId, ConfiguredModel } from './modelCatalog.js';
 export { PERSISTED_EMBEDDING_DIMENSIONS, validatePersistedEmbedding, validatePersistedEmbeddingBatch, bindPersistedEmbedding, bindPersistedEmbeddingBatch } from './embeddingContract.js';
 export type { EmbeddingProviderPort, BatchEmbeddingProviderPort } from './embeddingContract.js';
 export type { SpeechAudioInput, SpeechTextSource, SpeechProviderPort } from './speechContract.js';
+
+export { traceProviderAttempt, recordProviderRetryScheduled } from './observability/agentTrace.js';

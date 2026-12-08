@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ModelMessage } from 'ai';
+import { traceProviderAttempt, recordProviderRetryScheduled } from '@ocean/core';
 
 /** Adapt reference withRetry.ts: explicit, bounded HTTP retries, with the SDK
  * retry loop disabled. Never retry a stream after its first content block.
@@ -58,11 +59,12 @@ export async function withProviderRetry<T>(request: (markContentStarted: () => v
     signal?.throwIfAborted();
     let contentStarted = false;
     try {
-      return await request(() => { contentStarted = true; });
+      return await traceProviderAttempt('cli', attempt + 1, signal, () => request(() => { contentStarted = true; }));
     } catch (error) {
       signal?.throwIfAborted();
       const delay = error instanceof ProviderStreamFailure ? error.retryDelayMs : providerRetryDelay(error, attempt + 1);
       if (!eligible || contentStarted || attempt >= MAX_RETRIES || delay === undefined) throw error;
+      recordProviderRetryScheduled('cli', attempt + 1, delay);
       if (delay > 0) await sleep(delay, undefined, { signal });
     }
   }
