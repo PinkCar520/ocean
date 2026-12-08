@@ -62,6 +62,26 @@ describe('MCPClientPool tenant isolation', () => {
     expect(pool.managers.every((manager) => manager.dispose.mock.calls.length === 1)).toBe(true);
   });
 
+  it('disposes a failed initialization and retries with a fresh manager', async () => {
+    const loader = { loadConfig: jest.fn().mockImplementationOnce(() => { throw new Error('invalid config'); }).mockReturnValue({ mcpServers: [] }) };
+    const pool = new TestPool(loader);
+    try {
+      await expect(pool.getAITools({ userId: 'failed-init' })).rejects.toThrow('invalid config');
+      await Promise.resolve();
+      expect(pool.managers[0].dispose).toHaveBeenCalledTimes(1);
+      await expect(pool.getAITools({ userId: 'failed-init' })).resolves.toEqual({ tool: '1' });
+    } finally { await pool.onModuleDestroy(); }
+  });
+
+  it('does not recreate a tenant manager after module destruction', async () => {
+    const pool = new TestPool({ loadConfig: () => ({ mcpServers: [] }) });
+    await pool.getAITools({ userId: 'shutdown' });
+    await pool.onModuleDestroy();
+    await expect(pool.getAITools({ userId: 'shutdown' })).rejects.toThrow('shutting down');
+    expect(pool.managers).toHaveLength(1);
+    expect(pool.managers[0].dispose).toHaveBeenCalledTimes(1);
+  });
+
   it('evicts the least-recently-used scope when the configured cap is reached', async () => {
     const previous = process.env.MCP_SCOPE_LIMIT;
     process.env.MCP_SCOPE_LIMIT = '1';
