@@ -45,7 +45,7 @@ test('existing Ruleset check aggregates every quality dependency and fails close
  assert.match(gate,/permissions: \{\}/);
  assert.doesNotMatch(gate,/continue-on-error|actions\/checkout/);
  const pairs={QUALITY:'quality',POSTGRES:'postgres',GOVERNANCE:'engineering-governance',INFRASTRUCTURE:'infrastructure',ANALYSIS:'engineering-analysis',CODEMOD:'engineering-codemod',WORKSPACE:'workspace-verification',BROWSER:'engineering-browser',SCOPE:'product-scope',WEBSITE:'website',IOS:'olo-ios',CLI_NATIVE:'cli-native'};
- const actualJobs=[...ci.matchAll(/^  ([\w-]+):\n(?=    (?:name|uses|needs):)/gm)].map(match=>match[1]).filter(job=>job!=='required-quality' && job!=='real-model-eval' && job!=='real-speech-eval');
+ const actualJobs=[...ci.matchAll(/^  ([\w-]+):\n(?=    (?:name|uses|needs):)/gm)].map(match=>match[1]).filter(job=>job!=='required-quality' && job!=='real-model-eval' && job!=='real-speech-eval' && job!=='real-embedding-eval');
  assert.deepEqual(actualJobs.sort(),Object.values(pairs).sort());
  for(const [key,job] of Object.entries(pairs)){
   assert.ok(gate.includes(key+': $'+'{{ needs.'+job+'.result }}'));
@@ -235,11 +235,23 @@ test('paid speech acceptance uses only the trusted current PR and isolated crede
  const ci=read('.github/workflows/ci.yml');
  const block=id=>ci.split('\n  '+id+':\n')[1].split(/\n  [\w-]+:/)[0];
  const speech=block('real-speech-eval');
- assert.equal(speech.match(/^    if: (.+)$/m)?.[1],block('real-model-eval').match(/^    if: (.+)$/m)?.[1]);
+ assert.equal(speech.match(/^    if: (.+)$/m)?.[1],block('real-model-eval').match(/^    if: (.+)$/m)?.[1].replace(" }}"," && vars.OCEAN_SPEECH_EVAL_ENABLED == 'true' }}"));
  assert.doesNotMatch(speech,/^    needs:|continue-on-error|secrets: inherit/m);
  assert.match(speech,/persist-credentials: false/);
  assert.ok(speech.includes('test/speech.live.e2e-spec.ts'));
  assert.ok(speech.indexOf('pnpm install --frozen-lockfile')<speech.indexOf('secrets.ELEVENLABS_API_KEY'));
  assert.deepEqual([...speech.matchAll(/secrets\.([A-Z_]+)/g)].map(m=>m[1]),['ELEVENLABS_API_KEY']);
  assert.doesNotMatch(ci.split('\n  required-quality:\n')[1],/needs\.real-speech-eval/);
+});
+
+test('live embedding is explicitly enabled, fixed trusted PR, isolated credential and separate gate',()=>{
+ const ci=read('.github/workflows/ci.yml');
+ const block=id=>ci.split('\n  '+id+':\n')[1].split(/\n  [\w-]+:/)[0];
+ const embedding=block('real-embedding-eval');
+ assert.equal(embedding.match(/^    if: (.+)$/m)?.[1],block('real-model-eval').match(/^    if: (.+)$/m)?.[1].replace(" }}"," && vars.OCEAN_EMBEDDING_EVAL_ENABLED == 'true' }}"));
+ assert.match(embedding,/persist-credentials: false/);
+ assert.deepEqual([...embedding.matchAll(/secrets\.([A-Z_]+)/g)].map(m=>m[1]),['OCEAN_EMBEDDING_EVAL_API_KEY']);
+ assert.ok(embedding.indexOf('docker build -t ocean-inference-ci')<embedding.indexOf('secrets.OCEAN_EMBEDDING_EVAL_API_KEY'));
+ assert.match(embedding,/verify-postgres.sh --embedding-live/);
+ assert.doesNotMatch(ci.split('\n  required-quality:\n')[1],/needs\.real-embedding-eval/);
 });

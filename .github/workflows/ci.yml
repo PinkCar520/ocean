@@ -30,7 +30,8 @@ jobs:
 
   real-speech-eval:
     name: Real ElevenLabs speech provider acceptance
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}
+    # External authorization remains blocked; explicitly enable before another paid run.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false && vars.OCEAN_SPEECH_EVAL_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     permissions:
@@ -68,6 +69,39 @@ jobs:
           ELEVENLABS_STT_MODEL: scribe_v3
           OCEAN_LIVE_SPEECH_EVAL: '1'
         run: pnpm --filter gateway test:e2e --runTestsByPath test/speech.live.e2e-spec.ts
+
+  real-embedding-eval:
+    name: Real DashScope embedding and PostgreSQL acceptance
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false && vars.OCEAN_EMBEDDING_EVAL_ENABLED == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+        with:
+          run_install: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build actual Inference service and generate Prisma client
+        run: |
+          docker build -t ocean-inference-ci services/inference
+          pnpm --filter gateway exec prisma generate
+      - name: Exercise real embedding adapters in a fresh disposable database
+        env:
+          OCEAN_EMBEDDING_EVAL_API_KEY: ${{ secrets.OCEAN_EMBEDDING_EVAL_API_KEY }}
+        run: bash apps/gateway/scripts/verify-postgres.sh --embedding-live
 
   quality:
     name: Types, unit, HTTP and recovery checks

@@ -3,12 +3,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 case "${1:-}" in
-  ""|--browser|--ci) ;;
-  *) echo "Usage: $0 [--browser|--ci]" >&2; exit 2 ;;
+  ""|--browser|--ci|--embedding-live) ;;
+  *) echo "Usage: $0 [--browser|--ci|--embedding-live]" >&2; exit 2 ;;
 esac
-if (( $# > 1 )); then echo "Usage: $0 [--browser|--ci]" >&2; exit 2; fi
+if (( $# > 1 )); then echo "Usage: $0 [--browser|--ci|--embedding-live]" >&2; exit 2; fi
 container="ocean-verify-$$-$(date +%s)"
-cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
+inference="${container}-inference"
+cleanup() {
+  docker rm -f "$container" "$inference" >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -27,6 +30,26 @@ pnpm --filter @ocean/contracts build
 # Each CI job has its own checkout; do not rely on artifacts from quality/typecheck.
 pnpm --filter gateway run prebuild
 pnpm --filter gateway exec prisma migrate deploy
+if [ "${1:-}" = '--embedding-live' ]; then
+  : "${OCEAN_EMBEDDING_EVAL_API_KEY:?Missing dedicated embedding evaluation credential}"
+  export EMBEDDING_API_KEY="$OCEAN_EMBEDDING_EVAL_API_KEY"
+  export EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+  export EMBEDDING_MODEL_NAME=text-embedding-v4
+  docker run --name "$inference" --rm -d -p 127.0.0.1::8000 \
+    -e EMBEDDING_API_KEY -e EMBEDDING_BASE_URL -e EMBEDDING_MODEL_NAME ocean-inference-ci >/dev/null
+  unset EMBEDDING_API_KEY
+  inference_port=$(docker port "$inference" 8000/tcp | sed -n 's/^127\.0\.0\.1://p')
+  export OCEAN_INFERENCE_URL="http://127.0.0.1:$inference_port"
+  for attempt in {1..30}; do
+    if curl -fsS "$OCEAN_INFERENCE_URL/" >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
+  curl -fsS "$OCEAN_INFERENCE_URL/" >/dev/null
+  export OCEAN_LIVE_EMBEDDING_EVAL=1
+  pnpm --filter gateway exec jest --config ./test/jest-e2e.json --runInBand --runTestsByPath test/embedding.postgres.e2e-spec.ts
+  git diff --check
+  exit 0
+fi
 if [ "${1:-}" = '--browser' ]; then
   export OCEAN_BROWSER_GATEWAY_TEST=1
   pnpm --filter @ocean/cli build
