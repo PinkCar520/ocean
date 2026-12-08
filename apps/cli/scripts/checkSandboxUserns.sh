@@ -5,6 +5,7 @@
 # https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 # https://documentation.ubuntu.com/release-notes/24.04/
 # https://github.com/anthropics/sandbox-runtime/issues/74
+# https://packages.ubuntu.com/noble-updates/all/apparmor-profiles/filelist
 set -euo pipefail
 if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_OS:-}" != Linux || "$(id -u)" == 0 ]]; then
   echo "Expected a non-root GitHub-hosted Linux runner." >&2
@@ -26,15 +27,23 @@ fi
 # Ubuntu ships a bwrap-specific profile granting setup capabilities and
 # restricting the child. Load that vendor-owned profile if it is present.
 # Do not synthesize a broader unconfined profile or relax other applications.
-profile=/etc/apparmor.d/bwrap-userns-restrict
-if [[ "$(cat "$restriction" 2>/dev/null || echo unavailable)" == 1 && -f "$profile" && ! -L "$profile" ]] &&
-   [[ "$(stat -c %u "$profile")" == 0 ]] && dpkg-query -S "$profile"; then
-  sudo apparmor_parser -r "$profile"
-  [[ "$(cat "$restriction")" == 1 ]]
-  if probe; then
-    echo "PASS: distributor Bubblewrap profile and non-root namespace probe"
-    exit 0
-  fi
+if [[ "$(cat "$restriction" 2>/dev/null || echo unavailable)" == 1 ]]; then
+  # Noble packages this optional profile under /usr/share, unlike newer
+  # releases. Prefer an existing administrator-installed vendor profile.
+  for candidate in /etc/apparmor.d/bwrap-userns-restrict /usr/share/apparmor/extra-profiles/bwrap-userns-restrict; do
+    [[ -f "$candidate" && ! -L "$candidate" ]] || continue
+    [[ "$(stat -c %u "$candidate")" == 0 ]] || continue
+    dpkg-query -S "$candidate" || continue
+    echo "Loading distributor profile: $candidate"
+    sudo apparmor_parser -r "$candidate"
+    [[ "$(cat "$restriction")" == 1 ]]
+    if probe; then
+      echo "PASS: distributor Bubblewrap profile and non-root namespace probe"
+      exit 0
+    fi
+    # Do not replace a loaded profile with an alternative on failure.
+    break
+  done
 fi
 echo "::error::Bubblewrap user/network namespace setup failed. Real SRT containment cannot be accepted on this runner."
 sudo aa-status 2>/dev/null | grep -E 'apparmor module|bwrap|unprivileged_userns' || true

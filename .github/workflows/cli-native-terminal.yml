@@ -31,7 +31,7 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             sudo apt-get update
-            sudo apt-get install -y bubblewrap socat ripgrep
+            sudo apt-get install -y bubblewrap socat ripgrep apparmor-profiles
           elif ! command -v rg >/dev/null; then
             brew install ripgrep
           fi
