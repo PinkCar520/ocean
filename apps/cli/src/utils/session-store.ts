@@ -356,6 +356,19 @@ export class SessionStore {
     return fork;
   }
 
+  /** Rename through the same revision-checked durable writer, never by
+   * persisting a synthetic recovery projection or an active turn snapshot. */
+  async renameForResume(id: string, workspace: string, title: string): Promise<StoredSession> {
+    const value = title.trim();
+    if (!value || value.length > 200 || /[\x00-\x1f\x7f-\x9f]/.test(value)) throw new Error('Invalid session title.');
+    const session = await this.loadPersisted(id, workspace);
+    if (session.subagent || !session.messages.length || session.coreTurn?.ownerPid !== undefined)
+      throw new Error('Cannot rename an empty, child, or active session.');
+    session.title = value;
+    await this.write(session);
+    return session;
+  }
+
   /** Read the durable transcript without legacy in-memory journal reconstruction.
    * Core Runtime owns ordered recovery and never treats a synthesized result
    * as a committed transcript revision.

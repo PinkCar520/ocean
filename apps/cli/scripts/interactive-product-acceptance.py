@@ -590,7 +590,9 @@ def run():
                 query('/skills')
                 wait(lambda s: 'No skills loaded' in s and 'Esc to close' in s, 'removed directory Skill no longer discoverable')
                 close_panel('removed directory Skills panel closed')
-                check('/resume', 'Usage: /resume <session-id>')
+                query('/resume')
+                wait(lambda s: 'No conversations found to resume' in s, 'empty resume picker')
+                close_panel('empty resume picker cancelled')
                 check('/unregistered-fixture-command', 'Unknown command: /unregistered-fixture-command')
                 query('/skills')
                 wait(lambda s: 'Search skills' in s and 'Esc to close' in s, 'skills panel opened')
@@ -616,7 +618,6 @@ def run():
                 saved = [(file, read_session(file)) for file in session_files if not file.name.startswith('journal-')]
                 original_file, original = next((file, session) for file, session in saved if 'SLASH_SESSION_CASE' in json.dumps(session.get('messages', [])))
                 original_id = original['id']
-                check('/sessions', original_id)
                 query('/new')
                 match = wait(lambda s: re.search(r'Started session ([0-9a-f-]{36})', s), 'new session id')
                 assert match.group(1) != original_id
@@ -633,8 +634,16 @@ def run():
                 records = [json.loads(line) for line in history_files[0].read_text().splitlines()]
                 assert any(r['display'] == 'SLASH_SESSION_CASE' and r['sessionId'] == original_id for r in records)
                 assert any(r['display'] == '/mcp' for r in records)
-                check('/resume ' + original_id, 'Resumed ')
-                wait(lambda s: 'SLASH_SESSION_REPLY' in s, 'restored session content')
+                query('/resume')
+                wait(lambda s: 'Search conversations' in s and 'SLASH_SESSION_CASE' in s, 'resume picker')
+                send(b'SLASH_SESSION_CASE')
+                wait(lambda s: 'SLASH_SESSION_CASE' in s and 'Ctrl+V preview' in s, 'resume search')
+                send(b'\x16')
+                wait(lambda s: 'Session preview:' in s and 'SLASH_SESSION_REPLY' in s, 'resume preview')
+                send(b'\r')
+                wait(lambda s: 'Resumed ' in s and 'SLASH_SESSION_REPLY' in s and 'Type your query' in s, 'restored session content')
+                assert len(requests) == 1, 'resume picker unexpectedly called model'
+                check('/continue ' + original_id, 'Resumed ')
                 check('/clear', 'Conversation cleared')
                 assert read_session(original_file)['messages'] == [], 'clear did not persist'
                 check('/logout', 'Successfully logged out. Credentials removed.')

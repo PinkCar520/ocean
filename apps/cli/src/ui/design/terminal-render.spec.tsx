@@ -11,6 +11,8 @@ import { ApprovalPrompt, permissionOptions, type ApprovalPromptInput } from '../
 import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { SkillsPanel } from '../skills-panel.js';
 import { ModelPicker } from '../ModelPicker.js';
+import { ResumePicker } from '../ResumePicker.js';
+import { SessionStore } from '../../utils/session-store.js';
 import { PermissionRuleList } from '../permissions/PermissionRuleList.js';
 import type { PermissionPolicy } from '../../utils/permission-policy.js';
 import { describeRule, shadowingRule } from '../../utils/permissions/permissionRuleDetails.js';
@@ -782,4 +784,24 @@ it('completes an explicit shell path without executing it or opening @ suggestio
     await t.key('\r');
     await vi.waitFor(()=>expect(submit).toHaveBeenCalledWith("!cat 'src/space file.ts' "));
   });
+});
+
+
+it('opens resume search, previews and selects a durable session without model input', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-resume-terminal-'));
+  try {
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(root, 'Fix checkout');
+    await store.save(session.id, root, [{ role: 'user', content: 'Preview fixture' }]);
+    const selected = vi.fn(async (_id: string) => {});
+    await withTerminal(<ResumePicker store={store} workspace={root} currentId="current" onSelect={selected} onCancel={() => {}} />, 80, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('Fix checkout'));
+      await t.key('checkout');
+      await vi.waitFor(() => expect(t.read()).toContain('checkout'));
+      await t.key('\x16');
+      await vi.waitFor(() => expect(t.read()).toContain('Preview fixture'));
+      await t.key('\r');
+      await vi.waitFor(() => expect(selected).toHaveBeenCalledWith(session.id));
+    });
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

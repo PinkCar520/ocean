@@ -363,7 +363,7 @@ export function MessageInput({
         return;
       }
       const argument=commandArgumentTarget(val,offset);
-      if(argument?.command==='/resume'&&selected?.completionValue){
+      if(argument?.command==='/resume'&&selected?.completionValue&&(matches.length===1||selectionRef.current.key)){
         historyNav.reset();searchRecall.current=false;onSubmit(selected.completionValue);return;
       }
       if(argument){

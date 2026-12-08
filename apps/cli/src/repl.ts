@@ -1,4 +1,5 @@
 import { builtinCommandName } from './ui/slashCommands.js';
+import { resolveResumeSession, resumableSessions, safeSessionText } from './utils/resumeSessions.js';
 import { StdioSdkMcpHost } from './mcp/stdio-sdk-transport.js';
 import { StdioApproval } from './approval/stdio-approval.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
@@ -1012,8 +1013,7 @@ async function handleCommand(
       console.log(chalk.cyan('  /help              ') + chalk.white('- Show this help'));
       console.log(chalk.cyan('  /clear             ') + chalk.white('- Clear conversation history'));
       console.log(chalk.cyan('  /new               ') + chalk.white('- Start a new persistent session'));
-      console.log(chalk.cyan('  /sessions          ') + chalk.white('- List saved sessions'));
-      console.log(chalk.cyan('  /resume <id>       ') + chalk.white('- Resume a saved session'));
+      console.log(chalk.cyan('  /resume [id|title] ') + chalk.white('- List or resume a saved session (/continue)'));
       console.log(chalk.cyan('  /tasks             ') + chalk.white('- Show the current plan and task status'));
       console.log(chalk.cyan('  /permissions [mode|allow <tool> [json]|reset]') + chalk.white('- Show/set mode or manage session grants'));
       console.log(chalk.cyan('  /add-dir <path> /remove-dir <path>') + chalk.white(' - Manage additional session working directories'));
@@ -1040,26 +1040,22 @@ async function handleCommand(
       messages.length = 0;
       console.log(chalk.gray(`[Session] Started ${sessions.activeSession.session.id}`));
       break;
-    case 'sessions': {
-      const saved = await sessions.store.list(sessions.workspace);
-      if (saved.length === 0) console.log(chalk.gray('No saved sessions'));
-      else {
-        console.log(chalk.bold('\n▤ Saved sessions:'));
-        for (const session of saved.slice(0, 20)) {
-          console.log(`  ${chalk.green(session.id)}  ${session.title}`);
-        }
-      }
-      break;
-    }
     case 'resume': {
       if (!args) {
-        console.log(chalk.yellow('Usage: /resume <session-id>'));
+        const saved = resumableSessions(await sessions.store.list(sessions.workspace), sessions.activeSession.session.id);
+        if (!saved.length) console.log(chalk.gray('No conversations found to resume'));
+        else {
+          console.log(chalk.bold('Saved conversations:'));
+          for (const session of saved) console.log('  ' + session.id + '  ' + safeSessionText(session.title));
+          console.log('Use /resume <id or title> to resume.');
+        }
         break;
       }
-      sessions.activeSession.session = await sessions.store.load(args, sessions.workspace);
-      await sessions.lifecycle.open(sessions.activeSession.session.id, 'resume', sessions.loadHooks);
-      messages.splice(0, messages.length, ...sessions.activeSession.session.messages);
-      console.log(chalk.gray(`[Session] Resumed ${sessions.activeSession.session.id} · ${sessions.activeSession.session.title}`));
+      const next = await resolveResumeSession(sessions.store, sessions.workspace, args);
+      await sessions.lifecycle.open(next.id, 'resume', sessions.loadHooks);
+      sessions.activeSession.session = next;
+      messages.splice(0, messages.length, ...next.messages);
+      console.log(chalk.gray('[Session] Resumed ' + next.id + ' · ' + safeSessionText(next.title)));
       break;
     }
     case 'model': {

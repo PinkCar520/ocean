@@ -21,6 +21,8 @@ import { SkillAvailability } from '../skills/availability.js';
 import { McpPanel, type McpPanelInput } from './mcp-panel.js';
 import { SkillsPanel } from './skills-panel.js';
 import { ModelPicker } from './ModelPicker.js';
+import { ResumePicker } from './ResumePicker.js';
+import { resolveResumeSession, resumableSessions, safeSessionText } from '../utils/resumeSessions.js';
 import { PermissionRuleList } from './permissions/PermissionRuleList.js';
 import { RecentDenials } from '../utils/permissions/recentDenials.js';
 import { getDirectoryCompletions } from '../utils/permissions/directoryCompletion.js';
@@ -119,6 +121,8 @@ export function InkApp(props: InkAppProps) {
   const mcpInput = useRef<McpPanelInput | null>(null);
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
+  const [resumeOpen, setResumeOpen] = useState(false);
+  const resumeInput = useRef<OceanInputHandler | null>(null);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const recentDenials = useMemo(() => new RecentDenials(), [userId, props.workspace, props.activeSession.session.id]);
   const permissionsInput = useRef<OceanInputHandler | null>(null);
@@ -222,7 +226,7 @@ export function InkApp(props: InkAppProps) {
       const sessions=await props.sessionStore.list(props.workspace);
       signal?.throwIfAborted();
       if(permissionPolicy.getPolicyVersion()!==version)return [];
-      return sessions.slice(0,100).map(session=>({value:session.id,label:safe(session.title)+' ('+session.id+')',description:'Resume session'}));
+      return resumableSessions(sessions, props.activeSession.session.id).map(session=>({value:session.id,label:safe(session.title)+' ('+session.id+')',description:'Resume session'}));
     }
     if(command==='/remove-dir')return [...permissionPolicy.getAdditionalWorkingDirectories().keys()]
       .filter(directory=>safe(directory)===directory).map(directory=>({value:directory,label:directory,description:'Session directory'}));
@@ -404,6 +408,24 @@ export function InkApp(props: InkAppProps) {
     }
   }, [isThinking, messages, selectedModel, props, userId, promptHistory, recentDenials, submissionGuard]);
 
+  const resumeSession = async (argument: string) => {
+    props.toolContext.verifyWorkspaceTrust?.();
+    const next = await resolveResumeSession(props.sessionStore, props.workspace, argument);
+    props.toolContext.verifyWorkspaceTrust?.();
+    if (next.id !== props.activeSession.session.id) {
+      await props.sessionLifecycle?.end(props.activeSession.session.id, 'resume');
+      props.activeSession.session = next;
+      await props.sessionLifecycle?.start(next.id, 'resume');
+    } else {
+      props.activeSession.session = next;
+    }
+    props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+    refreshSkills(n => n + 1);
+    setMessageView(createMessageView(next.messages));
+    setCommandOutput('Resumed ' + safeSessionText(next.title));
+    setCommandType('help');
+  };
+
   const handleCommand = useCallback(async (cmd: string) => {
     const parts = cmd.slice(1).trim().split(/\s+/);
     const command = (builtinCommandName('/' + parts[0]) ?? '/' + parts[0].toLowerCase()).slice(1);
@@ -483,34 +505,9 @@ export function InkApp(props: InkAppProps) {
         break;
       }
 
-      case 'sessions': {
-        const saved = await props.sessionStore.list(props.workspace);
-        setCommandOutput(saved.length
-          ? saved.slice(0, 20).map((session) => `${session.id}  ${session.title}`).join('\n')
-          : 'No saved sessions');
-        setCommandType('help');
-        break;
-      }
-
       case 'resume': {
-        if (!args) {
-          setCommandOutput('Usage: /resume <session-id>');
-          setCommandType('error');
-          break;
-        }
-        const next = await props.sessionStore.load(args, props.workspace);
-        if (next.id !== props.activeSession.session.id) {
-          await props.sessionLifecycle?.end(props.activeSession.session.id, 'other');
-          props.activeSession.session = next;
-          await props.sessionLifecycle?.start(next.id, 'resume');
-        } else {
-          props.activeSession.session = next;
-        }
-        props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
-        refreshSkills(n => n + 1);
-        setMessages(props.activeSession.session.messages);
-        setCommandOutput(`Resumed ${props.activeSession.session.title}`);
-        setCommandType('help');
+        if (!args) setResumeOpen(true);
+        else await resumeSession(args);
         break;
       }
 
@@ -620,7 +617,8 @@ export function InkApp(props: InkAppProps) {
     if (skillsInput.current) { skillsInput.current(input, key); return; }
     if (modelInput.current) { modelInput.current(input, key); return; }
     if (permissionsInput.current) { permissionsInput.current(input, key); return; }
-    if (mcpOpen || skillsOpen || modelOpen || permissionsOpen) return;
+    if (resumeInput.current) { resumeInput.current(input, key); return; }
+    if (mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen) return;
     if (key.ctrl && input === 'o') { setExpandToolResults(value => !value); return; }
     if (key.shift && key.tab && !isThinking && !submissionGuard.isActive && props.setSessionMode) {
       const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
@@ -663,7 +661,7 @@ export function InkApp(props: InkAppProps) {
         skills={props.skills}
       />
 
-      {!mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && <MessageList
+      {!mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <MessageList
         messages={messages}
         streamingText={streamingText}
         pendingAssistant={pendingAssistant}
@@ -703,7 +701,16 @@ export function InkApp(props: InkAppProps) {
         inputRouter={permissionsInput} onClose={changes => { setPermissionsOpen(false); setCommandOutput(changes?.length ? changes.join('\n') : 'Permissions dialog dismissed'); setCommandType('help'); }} denials={recentDenials.list()}
         onRetry={entries => { setPermissionsOpen(false); void handleSubmit('Please reconsider these previously denied tool operations only if still necessary. Re-evaluate all current permissions and ask for approval where required. Do not bypass any restriction. Operations: ' + JSON.stringify(entries.map(entry => ({ tool: entry.toolName, command: entry.retryCommand })))); }}
         onChange={() => { props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]); refreshSkills(n => n + 1); }} />}
-      <Box display={pendingApproval || skillsOpen || mcpOpen || modelOpen || permissionsOpen ? 'none' : 'flex'} flexDirection="column">
+      {resumeOpen && <ResumePicker store={props.sessionStore} workspace={props.workspace}
+        currentId={props.activeSession.session.id} verifyTrust={props.toolContext.verifyWorkspaceTrust}
+        inputRouter={resumeInput} onCancel={() => { setResumeOpen(false); setCommandOutput('Resume cancelled'); setCommandType('help'); }}
+        onSelect={async id => {
+          const release = submissionGuard.tryAcquire();
+          if (!release) throw new Error('Another submission is active.');
+          try { await resumeSession(id); setResumeOpen(false); }
+          finally { release(); }
+        }} />}
+      <Box display={pendingApproval || skillsOpen || mcpOpen || modelOpen || permissionsOpen || resumeOpen ? 'none' : 'flex'} flexDirection="column">
       <MessageInput
         key={userId + ':' + props.activeSession.session.id}
         loadHistory={() => promptHistory.forSession(props.activeSession.session.id, userId === props.userId
@@ -726,7 +733,7 @@ export function InkApp(props: InkAppProps) {
         listCommandArguments={listCommandArguments}
         frameHeight={frameHeight}
         rowsBelowInput={showExitHint ? 1 : 0}
-        isActive={!pendingApproval && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen}
+        isActive={!pendingApproval && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
         inputRouter={composerInput}
         voiceCancelRef={composerVoiceCancel}
         voiceEnabled={voiceEnabled}

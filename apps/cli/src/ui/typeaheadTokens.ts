@@ -74,8 +74,9 @@ export function extendReferencePrefix(input:string,cursorOffset:number,paths:rea
 export type CommandArgumentTarget={command:'/resume'|'/add-dir'|'/remove-dir';query:string};
 export function commandArgumentTarget(input:string,cursorOffset=input.length):CommandArgumentTarget|undefined{
   if(cursorOffset!==input.length)return;
-  const match=/^(\/resume|\/add-dir|\/remove-dir) ([^\r\n]*)$/i.exec(input);
+  const match=/^(\/resume|\/continue|\/add-dir|\/remove-dir) ([^\r\n]*)$/i.exec(input);
   if(!match)return;
-  if(match[1].toLowerCase()!=='/resume'&&match[2].endsWith(' '))return;
-  return {command:match[1].toLowerCase() as CommandArgumentTarget['command'],query:match[2]};
+  const command=match[1].toLowerCase()==='/continue'?'/resume':match[1].toLowerCase() as CommandArgumentTarget['command'];
+  if(command!=='/resume'&&match[2].endsWith(' '))return;
+  return {command,query:match[2]};
 }
