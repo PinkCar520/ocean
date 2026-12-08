@@ -1,6 +1,7 @@
 import type { LifecycleHooks } from '../utils/lifecycle-hooks.js';
 import type { SessionStore, StoredSession } from '../utils/session-store.js';
 import { compactContext, contextTokens, type ContextBudgetOptions } from './compaction.js';
+import { restoreCompactedContext } from '../utils/compactBoundary.js';
 
 export async function manualCompactSession(options: ContextBudgetOptions & {
   store: SessionStore; workspace: string; id: string; model: any; summaryModel?: any;
@@ -14,7 +15,7 @@ export async function manualCompactSession(options: ContextBudgetOptions & {
   if (session.subagent || session.coreTurn?.ownerPid !== undefined || await options.store.hasUnresolvedToolOutcome(session.id, options.workspace))
     throw new Error('Session is active or has unresolved work; recover before compacting.');
   const revision = session.revision ?? 0;
-  const before = contextTokens(session.messages);
+  const before = contextTokens(restoreCompactedContext(session.messages, session.compaction));
   const instructions = options.instructions?.trim();
   if (instructions && instructions.length > 8000) throw new Error('Compaction instructions exceed the limit.');
   const context = await compactContext(session.messages, {

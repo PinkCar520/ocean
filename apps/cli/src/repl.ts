@@ -872,6 +872,7 @@ async function runReadlineRepl(options: ReplOptions) {
           lifecycle,
           loadHooks,
           workspace: options.workspace,
+          userId: options.userId,
           commandAdditionalDirectories: options.commandAdditionalDirectories,
         });
         prompt();
@@ -1003,6 +1004,7 @@ async function handleCommand(
     lifecycle: ReturnType<typeof createSessionLifecycle>;
     loadHooks: () => LifecycleHooks;
     workspace: string;
+    userId: string;
     commandAdditionalDirectories?: readonly string[];
   },
 ): Promise<void> {
@@ -1050,7 +1052,7 @@ async function handleCommand(
           additionalDirectories: sessions.commandAdditionalDirectories });
         const result = await manualCompactSession({ store: sessions.store, workspace: sessions.workspace,
           id: sessions.activeSession.session.id, model: modelRouter.getModel(), ...modelRouter.getCompactionOptions(),
-          systemPrompt: buildSystemPrompt('local', skills, sessions.workspace, undefined, policy), hooks: sessions.loadHooks(), instructions: args });
+          systemPrompt: buildSystemPrompt(sessions.userId, skills, sessions.workspace, undefined, policy), hooks: sessions.loadHooks(), instructions: args });
         sessions.activeSession.session = result.session;
         console.log(chalk.gray('Compacted conversation (' + result.before + ' → ' + result.after + ' tokens estimated). Original history retained.'));
       } catch (error) { console.log(chalk.red(error instanceof Error ? error.message : String(error))); }

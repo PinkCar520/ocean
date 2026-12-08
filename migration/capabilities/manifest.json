@@ -23,7 +23,7 @@
     "unverified"
   ],
   "nextCapabilityId": "CAP-GATEWAY-E2E",
-  "updatedAt": "2026-12-07",
+  "updatedAt": "2026-12-08",
   "capabilities": [
     {
       "id": "CAP-PERMISSION-DECISION",
@@ -418,11 +418,16 @@
       "id": "CAP-COMPACTION-MIDTURN",
       "title": "Automatic context compaction before every model request in a turn",
       "priority": "P1",
-      "status": "equivalent",
+      "status": "partial",
       "aEvidence": [
         "restored-src/src/query.ts:453",
         "restored-src/src/services/compact/autoCompact.ts:160",
-        "restored-src/src/services/compact/autoCompact.ts:241"
+        "restored-src/src/services/compact/autoCompact.ts:241",
+        "restored-src/src/services/compact/compact.ts",
+        "restored-src/src/services/compact/microCompact.ts",
+        "restored-src/src/services/compact/grouping.ts",
+        "restored-src/src/services/compact/sessionMemoryCompact.ts",
+        "restored-src/src/commands/compact/compact.ts"
       ],
       "bEvidence": [
         "apps/cli/src/llm/chat.ts",
@@ -430,16 +435,27 @@
         "apps/cli/src/llm/compaction.spec.ts",
         "apps/cli/src/llm/chat.loop.spec.ts",
         "apps/cli/src/llm/runtime.e2e.spec.ts",
-        "apps/gateway/test/worker.postgres.e2e-spec.ts"
+        "apps/gateway/test/worker.postgres.e2e-spec.ts",
+        "apps/cli/src/llm/core-local-runtime.ts",
+        "apps/cli/src/llm/microcompact.ts",
+        "apps/cli/src/llm/manualCompact.ts",
+        "apps/cli/src/utils/compactBoundary.ts"
       ],
       "contractTests": [
         "apps/cli/src/llm/compaction.spec.ts",
         "apps/cli/src/llm/chat.loop.spec.ts",
         "apps/cli/src/llm/runtime.e2e.spec.ts",
-        "apps/gateway/test/worker.postgres.e2e-spec.ts"
+        "apps/gateway/test/worker.postgres.e2e-spec.ts",
+        "apps/cli/src/llm/core-local-runtime.spec.ts",
+        "apps/cli/src/llm/microcompact.spec.ts",
+        "apps/cli/src/llm/core-cli-compaction.integration.spec.ts"
       ],
-      "testResult": "2026-11-16: apps/cli vitest 28 files / 160 tests passed; tsc --noEmit passed. Mid-turn trigger, balanced tool-step boundary, durable snapshot, usage accounting and failure/cancellation paths are covered. 2026-12-04: Core v2 PR #149 quality run 47294935306 (head ddf94f8; isolated PostgreSQL Worker/provider gate passed). In a real Gateway Worker with isolated PostgreSQL and a loopback provider, three large same-turn tool results trigger compaction at a completed tool-round boundary. The terminal model request stays within the configured 8192-token estimate, keeps the current user input and latest tool result, and reuses one persisted summary after a transport drop. Raw tool receipts and the outbox deliveries remain intact.",
-      "gaps": [],
+      "testResult": "2026-11-16: apps/cli vitest 28 files / 160 tests passed; tsc --noEmit passed. Mid-turn trigger, balanced tool-step boundary, durable snapshot, usage accounting and failure/cancellation paths are covered. 2026-12-04: Core v2 PR #149 quality run 47294935306 (head ddf94f8; isolated PostgreSQL Worker/provider gate passed). In a real Gateway Worker with isolated PostgreSQL and a loopback provider, three large same-turn tool results trigger compaction at a completed tool-round boundary. The terminal model request stays within the configured 8192-token estimate, keeps the current user input and latest tool result, and reuses one persisted summary after a transport drop. Raw tool receipts and the outbox deliveries remain intact. 2026-12-08: user-reported macOS CLI long-tool-turn compaction failure on #178. cdc533d Quality 48060335233 failed compaction/resume integration fixture (child-as-root), Ubuntu sandbox and paid feature eval. e017dcd Quality 48072265642 failed readonly JSON typing. 850f477 fixes type narrowing and adds manual/automatic reactive paths, reference-guided budget and hooks; exact-head run 48072900018 was in progress at the recorded check. This entry is returned to partial pending full acceptance.",
+      "gaps": [
+        "Latest exact-head type, unit, native terminal, and long real-model compaction/resume acceptance pending.",
+        "Reference gated cache edits, proactive session-memory generation and context-collapse internals are not equivalent; Ocean's durable summary projection remains the authority.",
+        "Provider-specific context accounting and hidden tool/schema token estimates remain imperfect."
+      ],
       "scope": "Before each model step after the first, Ocean re-checks the context budget and compacts at a closed tool-call/tool-result boundary. The durable snapshot is computed over the reconstructed full transcript, so the next turn reuses it. Token estimation precision is tracked separately under CAP-CONTEXT-TOKEN-ACCOUNTING; no compaction boundary UI event is emitted."
     },
     {
@@ -464,7 +480,9 @@
         "apps/gateway/test/live-provider.live-spec.ts",
         "migration/capabilities/subagents-checkpoints-tokenizer.md",
         "packages/shared/core/src/context-engine.ts",
-        "apps/cli/src/utils/runtime-contract.spec.ts"
+        "apps/cli/src/utils/runtime-contract.spec.ts",
+        "apps/cli/src/llm/model-router.ts",
+        "apps/cli/src/llm/model-router.spec.ts"
       ],
       "contractTests": [
         "apps/cli/src/llm/compaction.spec.ts",
@@ -479,7 +497,7 @@
         "Selected BPE encoding counts serialized input exactly but may differ from proprietary provider tokenizers and hidden chat templates.",
         "Real provider acceptance verifies input/output/total; cache hit/write behavior has not been induced in a live request."
       ],
-      "notes": "Provider usage is now preferred when it maps to the transcript; session snapshots persist it across turns and REPL/UI pass it back into compaction. 2026-11-22 PR #18: CLI print, readline, Ink and default one-shot dispatch portable AgentExecutionEngine. Gateway queued Worker uses shared AgentRuntime lifecycle in fenced Prisma transactions. Full model/tool proposal batches, restored restrictive Skill scopes and journal-backed CLI recovery added. Gateway queue side effects remain Host Adapter responsibilities; AgentExecutionEngine owns model planning and the durable lifecycle. No equivalent promotion without final verified CI and mainline parity."
+      "notes": "Provider usage is now preferred when it maps to the transcript; session snapshots persist it across turns and REPL/UI pass it back into compaction. 2026-11-22 PR #18: CLI print, readline, Ink and default one-shot dispatch portable AgentExecutionEngine. Gateway queued Worker uses shared AgentRuntime lifecycle in fenced Prisma transactions. Full model/tool proposal batches, restored restrictive Skill scopes and journal-backed CLI recovery added. Gateway queue side effects remain Host Adapter responsibilities; AgentExecutionEngine owns model planning and the durable lifecycle. No equivalent promotion without final verified CI and mainline parity. 2026-12-08 #178: known native DeepSeek IDs use the documented 1M context window with summary, proactive and tool reservations; optional OCEAN_AUTO_COMPACT_WINDOW caps the application threshold. Unknown/custom endpoints retain the existing conservative fallback. No live long-context evidence or equivalent promotion."
     },
     {
       "id": "CAP-MCP-TENANT-ISOLATION",

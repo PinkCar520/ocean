@@ -481,3 +481,21 @@ it('manual compaction persists only the idle session revision and invokes manual
     await expect(store.saveManualCompaction(session.id, root, result.session.compaction!, 0)).rejects.toThrow('Session changed');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+it('reactively compacts a short transcript at a safe boundary and retains the latest request', async () => {
+  generate.mockReset();
+  generate.mockResolvedValue({ text: JSON.stringify(summary) });
+  const messages: ModelMessage[] = [
+    { role: 'user', content: 'prior task ' + 'history '.repeat(3000) },
+    { role: 'assistant', content: 'old answer' },
+    { role: 'user', content: 'Continue the exact current task' },
+  ];
+  const persist = vi.fn();
+  const result = await compactContext(messages, { model: {}, systemPrompt: '', budget: 24000,
+    reactive: true, boundary: 'user', usage: { totalTokens: 10, messageCount: messages.length },
+    scope: 'short-reactive', persist });
+  expect(result.at(-1)).toEqual(messages.at(-1));
+  expect(persist).toHaveBeenCalledWith(expect.objectContaining({ covered: 2 }));
+  expect(contextTokens(result)).toBeLessThan(contextTokens(messages));
+});
