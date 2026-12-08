@@ -1,0 +1,20 @@
+{
+  "repository": "https://github.com/elevenlabs/skills",
+  "commit": "2a0bc1b03965fc70e6ae1990ccb877da4e2187fe",
+  "blobs": {
+    "LICENSE": "61c1c47ce5964af14a44759b75bd61e5925a898c",
+    "onboarding/SKILL.md": "d1d5c426c18ee90dad2860db92ff1e2d37c5195b",
+    "setup-api-key/SKILL.md": "cc1343e5b16a3ad1b757942e7b57835bb8bb61ee",
+    "speech-to-text/SKILL.md": "a7c307138e699b6fc599f3c9e92949aa60b011ee",
+    "speech-to-text/references/installation.md": "6be9f8d1a0d2a646fad11e695f7598c31cb35586",
+    "speech-to-text/references/realtime-client-side.md": "31e9b69748cc0e1e22fac507282bcb24dcf004b7",
+    "speech-to-text/references/realtime-commit-strategies.md": "7082ef8c49d3edf9249f0ad86c32836fce58c462",
+    "speech-to-text/references/realtime-events.md": "4b8bd4faef6f930b6893c62c43d0a719e4336a7a",
+    "speech-to-text/references/realtime-server-side.md": "b461284b0fc151447c3f24aea053975183093a95",
+    "speech-to-text/references/transcription-options.md": "4f2899555c479c76ca66cd72d79a04ab6a379d0a",
+    "text-to-speech/SKILL.md": "b3df511fda95efdda3241c517cde682db509cde2",
+    "text-to-speech/references/installation.md": "cd5cce97f3b91f31ccbf71163d391027a9272851",
+    "text-to-speech/references/streaming.md": "79150e0cf4d0d37d561708493bfa4d6410125e80",
+    "text-to-speech/references/voice-settings.md": "82db41e8bcb8160834cf6adf7fa196bb3fd8c4f2"
+  }
+}

@@ -91,7 +91,11 @@
         "apps/cli/src/llm/core-cli-engineering.integration.spec.ts",
         "apps/cli/src/llm/compaction.ts",
         "apps/cli/src/llm/core-cli-compaction.integration.spec.ts",
-        "apps/gateway/src/worker/run-runner.ts"
+        "apps/gateway/src/worker/run-runner.ts",
+        "scripts/engineering/elevenlabs.mjs",
+        "scripts/engineering/elevenlabs.test.mjs",
+        "docs/engineering-harness/elevenlabs/README.md",
+        ".agents/skills/elevenlabs-development/SKILL.md"
       ],
       "remaining": [
         "Run shared primitive browser tests and verify screenshot evidence; establish reviewed pixel baselines",
