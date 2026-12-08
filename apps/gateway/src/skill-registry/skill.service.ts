@@ -270,7 +270,7 @@ export class SkillService {
    * 供技能导入/同步后调用，写入 pgvector(1536) 供 SkillResolver 语义检索。
    */
   async refreshSkillEmbedding(skillId: string, content?: string | null) {
-    if (!content) return;
+    if (process.env.OCEAN_SKILL_EMBEDDING_ENABLED !== 'true' || !content) return;
     try {
       const baseUrl = (process.env.OCEAN_INFERENCE_URL || 'http://localhost:8000').replace(/\/+$/, '');
       const port = bindPersistedEmbedding(async (text, signal) => {

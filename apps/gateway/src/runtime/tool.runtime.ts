@@ -167,6 +167,7 @@ export class ToolRuntime {
               const results = await this.ragService.searchSimilarity(
                 query,
                 limit,
+                currentUserId,
               );
               span.setAttribute('results_count', results.length);
               return {
@@ -174,7 +175,7 @@ export class ToolRuntime {
                 results: results.map((r) => ({
                   title: r.title,
                   content: r.content,
-                  score: r.distance,
+                  score: r.rrf_score ?? r.distance,
                 })),
               };
             },

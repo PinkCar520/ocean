@@ -112,8 +112,9 @@ export class SkillResolver {
         }
       }
 
-      // 策略 C：Embedding 语义匹配（仅当关键词未命中或需要补全时）
-      if (pending.length > 0 && matched.length < 3) {
+      // 策略 C：可选 Embedding 语义增强，默认不发起推理请求。
+      if (this.configService.get<string>('OCEAN_SKILL_EMBEDDING_ENABLED') === 'true' &&
+          userMsg.trim() && pending.length > 0 && matched.length < 3) {
         await this.matchByEmbedding(ctx.userMessage || '', pending, matched);
       }
 

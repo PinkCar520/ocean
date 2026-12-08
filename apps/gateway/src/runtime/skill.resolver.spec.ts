@@ -6,6 +6,7 @@ describe('SkillResolver (第 4 条本地化)', () => {
     queryRaw?: jest.Mock;
     createLog?: jest.Mock;
     fetchMock?: jest.Mock;
+    embeddingEnabled?: boolean;
   }) {
     const prisma = {
       skill: {
@@ -43,7 +44,7 @@ describe('SkillResolver (第 4 条本地化)', () => {
         create: overrides.createLog ?? jest.fn().mockResolvedValue({}),
       },
     };
-    const configService = { get: jest.fn(() => 'http://inference:8000') };
+    const configService = { get: jest.fn((key: string) => key === 'OCEAN_SKILL_EMBEDDING_ENABLED' ? (overrides.embeddingEnabled ? 'true' : undefined) : 'http://inference:8000') };
     (globalThis as any).fetch = overrides.fetchMock ?? jest.fn();
     return new SkillResolver(prisma as never, configService as never);
   }
@@ -97,7 +98,7 @@ describe('SkillResolver (第 4 条本地化)', () => {
       { id: 'emb-1', name: '法务', content: '你是法务专家', score: 0.81 },
       { id: 'kw-1', name: '银行业务', content: '你是银行专家', score: 0.2 },
     ]);
-    const resolver = create({ fetchMock, queryRaw });
+    const resolver = create({ fetchMock, queryRaw, embeddingEnabled: true });
     const result = await resolver.resolve({
       userId: 'u1',
       source: 'web',
@@ -123,7 +124,7 @@ describe('SkillResolver (第 4 条本地化)', () => {
   it('embedding Job 不可用（fetch 失败）时静默跳过语义匹配', async () => {
     const fetchMock = jest.fn().mockRejectedValue(new Error('ECONNREFUSED'));
     const queryRaw = jest.fn();
-    const resolver = create({ fetchMock, queryRaw });
+    const resolver = create({ fetchMock, queryRaw, embeddingEnabled: true });
     const result = await resolver.resolve({
       userId: 'u1',
       source: 'web',
@@ -141,9 +142,22 @@ describe('SkillResolver (第 4 条本地化)', () => {
   ])('rejects invalid embedding while retaining keyword matches (%#)', async (embedding) => {
     const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ embedding }) });
     const queryRaw = jest.fn();
-    const resolver = create({ fetchMock, queryRaw });
+    const resolver = create({ fetchMock, queryRaw, embeddingEnabled: true });
     const result = await resolver.resolve({ userId: 'u1', source: 'web', userMessage: '对公转账' });
     expect(result.matchedSkills).toEqual([{ id: 'kw-1', name: '银行业务', match_type: 'keyword' }]);
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('default never calls inference or vector SQL; retains explicit and keyword matches', async () => {
+    const fetchMock = jest.fn();
+    const queryRaw = jest.fn();
+    const resolver = create({ fetchMock, queryRaw });
+    const result = await resolver.resolve({ userId: 'u1', source: 'web', userMessage: '对公转账', skillIds: ['pm'] });
+    expect(result.matchedSkills).toEqual([
+      { id: 'kw-1', name: '银行业务', match_type: 'keyword' },
+      { id: 'exp-1', name: 'PM', match_type: 'explicit' },
+    ]);
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(queryRaw).not.toHaveBeenCalled();
   });
 

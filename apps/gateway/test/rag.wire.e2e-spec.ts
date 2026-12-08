@@ -23,12 +23,12 @@ describe('RAG actual AI SDK embedding wire', () => {
     } as Record<string, string>)[key] };
     const prisma = { $queryRawUnsafe: jest.fn().mockResolvedValue([]) };
     const service = new RAGService(prisma as never, config as never, {} as never);
-    await expect(service.searchSimilarity('query')).resolves.toEqual([]);
+    await expect(service.searchSimilarity('query', 5, 'owner')).resolves.toEqual([]);
     expect(requests).toHaveLength(1);
     expect(requests[0].url).toBe('https://embedding.invalid/v1/embeddings');
     expect(requests[0].headers.get('authorization')).toBe('Bearer dedicated-key');
     expect(requests[0].redirect).toBe('error');
     expect(await requests[0].json()).toMatchObject({ model: 'fixture-model', input: ['query'], dimensions: 1536 });
-    expect(prisma.$queryRawUnsafe).toHaveBeenCalledWith(expect.any(String), JSON.stringify(Array(1536).fill(0.1)), 'query', 5);
+    expect(prisma.$queryRawUnsafe).toHaveBeenCalledWith(expect.any(String), JSON.stringify(Array(1536).fill(0.1)), 'query', 5, 'owner');
   });
 });
