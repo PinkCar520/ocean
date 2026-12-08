@@ -439,7 +439,9 @@
         "apps/cli/src/llm/core-local-runtime.ts",
         "apps/cli/src/llm/microcompact.ts",
         "apps/cli/src/llm/manualCompact.ts",
-        "apps/cli/src/utils/compactBoundary.ts"
+        "apps/cli/src/utils/compactBoundary.ts",
+        "apps/cli/src/llm/sessionMemoryExtraction.ts",
+        "apps/cli/src/ui/ContextWarning.tsx"
       ],
       "contractTests": [
         "apps/cli/src/llm/compaction.spec.ts",
@@ -448,12 +450,14 @@
         "apps/gateway/test/worker.postgres.e2e-spec.ts",
         "apps/cli/src/llm/core-local-runtime.spec.ts",
         "apps/cli/src/llm/microcompact.spec.ts",
-        "apps/cli/src/llm/core-cli-compaction.integration.spec.ts"
+        "apps/cli/src/llm/core-cli-compaction.integration.spec.ts",
+        "apps/cli/scripts/realDeepSeekCompaction.mjs"
       ],
-      "testResult": "2026-11-16: apps/cli vitest 28 files / 160 tests passed; tsc --noEmit passed. Mid-turn trigger, balanced tool-step boundary, durable snapshot, usage accounting and failure/cancellation paths are covered. 2026-12-04: Core v2 PR #149 quality run 47294935306 (head ddf94f8; isolated PostgreSQL Worker/provider gate passed). In a real Gateway Worker with isolated PostgreSQL and a loopback provider, three large same-turn tool results trigger compaction at a completed tool-round boundary. The terminal model request stays within the configured 8192-token estimate, keeps the current user input and latest tool result, and reuses one persisted summary after a transport drop. Raw tool receipts and the outbox deliveries remain intact. 2026-12-08: user-reported macOS CLI long-tool-turn compaction failure on #178. cdc533d Quality 48060335233 failed compaction/resume integration fixture (child-as-root), Ubuntu sandbox and paid feature eval. e017dcd Quality 48072265642 failed readonly JSON typing. 850f477 fixes type narrowing and adds manual/automatic reactive paths, reference-guided budget and hooks; exact-head run 48072900018 was in progress at the recorded check. This entry is returned to partial pending full acceptance.",
+      "testResult": "2026-11-16: apps/cli vitest 28 files / 160 tests passed; tsc --noEmit passed. Mid-turn trigger, balanced tool-step boundary, durable snapshot, usage accounting and failure/cancellation paths are covered. 2026-12-04: Core v2 PR #149 quality run 47294935306 (head ddf94f8; isolated PostgreSQL Worker/provider gate passed). In a real Gateway Worker with isolated PostgreSQL and a loopback provider, three large same-turn tool results trigger compaction at a completed tool-round boundary. The terminal model request stays within the configured 8192-token estimate, keeps the current user input and latest tool result, and reuses one persisted summary after a transport drop. Raw tool receipts and the outbox deliveries remain intact. 2026-12-08: user-reported macOS CLI long-tool-turn compaction failure on #178. cdc533d Quality 48060335233 failed compaction/resume integration fixture (child-as-root), Ubuntu sandbox and paid feature eval. e017dcd Quality 48072265642 failed readonly JSON typing. 850f477 fixes type narrowing and adds manual/automatic reactive paths, reference-guided budget and hooks; exact-head run 48072900018 was in progress at the recorded check. This entry is returned to partial pending full acceptance. 2026-12-08: #178 head 38d0485, Quality 48075432132 completed. Types/unit/HTTP/recovery passed (CLI 113 files/863 tests; compaction 33, resume 3, runtime 7, terminal 43, journal 8, microcompact 4, boundary 3, cross-process compaction integration 1). macOS native passed; qwen4-max Harbor actual provider job passed. Ubuntu native failed at positive SRT initialization, bwrap RTM_NEWADDR EPERM; final gate failed. No live DeepSeek long-context evidence claimed. Added distributor-profile-only Runner preflight and explicit opt-in native DeepSeek packaged CLI acceptance; both require new execution evidence.",
       "gaps": [
-        "Latest exact-head type, unit, native terminal, and long real-model compaction/resume acceptance pending.",
-        "Reference gated cache edits, proactive session-memory generation and context-collapse internals are not equivalent; Ocean's durable summary projection remains the authority.",
+        "Latest exact-head revalidation after final fixes pending; prior Ubuntu SRT positive control failed.",
+        "Actual native DeepSeek compaction and resume acceptance pending separate credential and execution; qwen4-max Harbor suite does not certify this scenario.",
+        "Reference gated cache edits and missing context-collapse internals are not equivalent; proactive memory is opt-in and extracted after settled turns, not a background forked agent.",
         "Provider-specific context accounting and hidden tool/schema token estimates remain imperfect."
       ],
       "scope": "Before each model step after the first, Ocean re-checks the context budget and compacts at a closed tool-call/tool-result boundary. The durable snapshot is computed over the reconstructed full transcript, so the next turn reuses it. Token estimation precision is tracked separately under CAP-CONTEXT-TOKEN-ACCOUNTING; no compaction boundary UI event is emitted."

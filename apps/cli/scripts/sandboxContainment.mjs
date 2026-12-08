@@ -22,9 +22,15 @@ try {
   // Positive control: an unavailable runtime cannot masquerade as containment.
   await run('printf allowed > allowed.txt');
   assert.equal(await readFile(join(workspace, 'allowed.txt'), 'utf8'), 'allowed');
-  await assert.rejects(run('printf changed > ' + shellQuote(protectedFile)));
+  // Both denials must be observed inside a started sandbox payload;
+  // an initialization failure is not evidence of denied file access.
+  const writeDenied = await run('if printf changed > ' + shellQuote(protectedFile) +
+    '; then printf UNEXPECTED_WRITE; else printf WRITE_DENIED; fi');
+  assert.equal(writeDenied.stdout.trim(), 'WRITE_DENIED');
   assert.equal(await readFile(protectedFile, 'utf8'), 'original');
-  await assert.rejects(run('cat ' + shellQuote(deniedRead)));
+  const readDenied = await run('if cat ' + shellQuote(deniedRead) +
+    '; then printf UNEXPECTED_READ; else printf READ_DENIED; fi');
+  assert.equal(readDenied.stdout.trim(), 'READ_DENIED');
   console.log('PASS: real SRT allowed workspace write, denied protected write and denied private read');
 } finally {
   await rm(root, { recursive: true, force: true });
