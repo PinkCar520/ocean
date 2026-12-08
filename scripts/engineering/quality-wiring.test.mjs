@@ -45,7 +45,7 @@ test('existing Ruleset check aggregates every quality dependency and fails close
  assert.match(gate,/permissions: \{\}/);
  assert.doesNotMatch(gate,/continue-on-error|actions\/checkout/);
  const pairs={QUALITY:'quality',POSTGRES:'postgres',GOVERNANCE:'engineering-governance',INFRASTRUCTURE:'infrastructure',ANALYSIS:'engineering-analysis',CODEMOD:'engineering-codemod',WORKSPACE:'workspace-verification',BROWSER:'engineering-browser',SCOPE:'product-scope',WEBSITE:'website',IOS:'olo-ios',CLI_NATIVE:'cli-native'};
- const actualJobs=[...ci.matchAll(/^  ([\w-]+):\n(?=    (?:name|uses|needs):)/gm)].map(match=>match[1]).filter(job=>job!=='required-quality' && job!=='real-model-eval');
+ const actualJobs=[...ci.matchAll(/^  ([\w-]+):\n(?=    (?:name|uses|needs):)/gm)].map(match=>match[1]).filter(job=>job!=='required-quality' && job!=='real-model-eval' && job!=='real-speech-eval');
  assert.deepEqual(actualJobs.sort(),Object.values(pairs).sort());
  for(const [key,job] of Object.entries(pairs)){
   assert.ok(gate.includes(key+': $'+'{{ needs.'+job+'.result }}'));
@@ -220,7 +220,7 @@ test('paid Eval starts independently of deterministic quality only for the appro
  const block=ci.split('\n  real-model-eval:\n')[1].split(/\n  [\w-]+:/)[0];
  assert.match(ci,/types: \[opened, synchronize, reopened, ready_for_review\]/);
  assert.doesNotMatch(block,/^    needs:/m);
- assert.equal(block.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}");
+ assert.equal(block.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}");
  assert.match(block,/uses: \.\/\.github\/workflows\/cli-agent-eval\.yml/);
  assert.equal(block.match(/^    secrets:\n((?: {6}[^\n]+\n)+)/m)?.[1], "      OCEAN_EVAL_API_KEY: ${{ secrets.OCEAN_EVAL_API_KEY }}\n");
  assert.doesNotMatch(block,/secrets: inherit|secrets\.(?!OCEAN_EVAL_API_KEY\b)/);
@@ -229,4 +229,17 @@ test('paid Eval starts independently of deterministic quality only for the appro
  assert.match(wf,/cancel-in-progress: false/);
  assert.ok(wf.includes('agent-eval-$REVISION-$status'));
  assert.ok(wf.includes('steps.prior.outputs.skip'));
+});
+
+test('paid speech acceptance uses only the trusted current PR and isolated credential step',()=>{
+ const ci=read('.github/workflows/ci.yml');
+ const block=id=>ci.split('\n  '+id+':\n')[1].split(/\n  [\w-]+:/)[0];
+ const speech=block('real-speech-eval');
+ assert.equal(speech.match(/^    if: (.+)$/m)?.[1],block('real-model-eval').match(/^    if: (.+)$/m)?.[1]);
+ assert.doesNotMatch(speech,/^    needs:|continue-on-error|secrets: inherit/m);
+ assert.match(speech,/persist-credentials: false/);
+ assert.ok(speech.includes('test/speech.live.e2e-spec.ts'));
+ assert.ok(speech.indexOf('pnpm install --frozen-lockfile')<speech.indexOf('secrets.ELEVENLABS_API_KEY'));
+ assert.deepEqual([...speech.matchAll(/secrets\.([A-Z_]+)/g)].map(m=>m[1]),['ELEVENLABS_API_KEY']);
+ assert.doesNotMatch(ci.split('\n  required-quality:\n')[1],/needs\.real-speech-eval/);
 });

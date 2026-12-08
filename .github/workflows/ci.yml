@@ -20,13 +20,54 @@ jobs:
   # Start the approved paid diagnostic independently of deterministic CI.
   # The required quality gate remains mandatory and unchanged.
   real-model-eval:
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/cli-agent-eval.yml
     secrets:
       OCEAN_EVAL_API_KEY: ${{ secrets.OCEAN_EVAL_API_KEY }}
+
+  real-speech-eval:
+    name: Real ElevenLabs speech provider acceptance
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+        with:
+          run_install: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Prepare independent synthetic speech fixture without credentials
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y espeak-ng ffmpeg
+          espeak-ng -v en-us -s 135 -w "$RUNNER_TEMP/ocean-speech-source.wav" "The ocean is blue. The sky is clear."
+          ffmpeg -nostdin -v error -i "$RUNNER_TEMP/ocean-speech-source.wav" -ac 1 -ar 16000 -c:a pcm_s16le "$RUNNER_TEMP/ocean-speech.wav"
+          ffmpeg -nostdin -v error -i "$RUNNER_TEMP/ocean-speech.wav" -f s16le "$RUNNER_TEMP/ocean-speech.pcm"
+      - name: Exercise actual speech provider adapters (four bounded paid operations)
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
+          ELEVENLABS_BASE_URL: https://api.elevenlabs.io/v1
+          ELEVENLABS_STT_MODEL: scribe_v3
+          OCEAN_LIVE_SPEECH_EVAL: '1'
+        run: pnpm --filter gateway test:e2e --runTestsByPath test/speech.live.e2e-spec.ts
 
   quality:
     name: Types, unit, HTTP and recovery checks
