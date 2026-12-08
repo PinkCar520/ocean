@@ -154,3 +154,24 @@ it('fails closed before executing shell when a fork Skill excludes the shell too
  expect(execute).not.toHaveBeenCalled();
  expect(childNext).not.toHaveBeenCalled();
 });
+
+
+it('retries provider context overflow once through the same Core prepareContext, without a new turn', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-core-reactive-')); roots.push(root);
+  const store = new SessionStore(join(root, 'sessions'));
+  const session = await store.create(root);
+  const first = 'historical '.repeat(1000);
+  await store.save(session.id, root, [{ role: 'user', content: first }, { role: 'assistant', content: 'old reply' }]);
+  modelNext.mockRejectedValueOnce(new Error('context_length_exceeded'));
+  const prepareContext = vi.fn(async (messages: readonly import('ai').ModelMessage[], _signal?: AbortSignal,
+    reservation?: { reactive?: boolean }) => reservation?.reactive
+      ? [{ role: 'user' as const, content: 'Historical summary' }, messages.at(-1)!] : messages);
+  const result = await runOceanCoreLocal({ sessionStore: store, sessionId: session.id, prompt: 'continue', workspace: root,
+    model: {} as any, systemPrompt: 'test', tools: {}, authorization: { evaluate: async () => 'deny' },
+    completion: { verify: async () => ['verified'] }, runtimeDirectory: join(root, 'runtime'), prepareContext });
+  expect(result.snapshot.state).toBe('completed');
+  expect(modelNext).toHaveBeenCalledTimes(2);
+  expect(prepareContext.mock.calls.some(args => args[2]?.reactive)).toBe(true);
+  expect(JSON.stringify(modelNext.mock.calls[1][0])).toContain('Historical summary');
+  expect((await store.loadPersisted(session.id, root)).messages[0].content).toBe(first);
+});

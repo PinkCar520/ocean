@@ -8,7 +8,7 @@ import type { ModelMessage } from 'ai';
 import { resolveResumeSession, resumableSessions, currentGitBranch } from './resumeSessions.js';
 import { advanceMessageChain, assertMessageChain, type MessageChain } from './messageChain.js';
 import { hydrateSessionTranscript, recordTranscript, type TranscriptPointer } from './sessionTranscript.js';
-import type { CompactBoundary } from './compactBoundary.js';
+import { isValidCompaction, type CompactBoundary } from './compactBoundary.js';
 import { journalOrigin, recoverOrphanedParallelToolResults, type TerminalJournal } from './recoveryProjection.js';
 import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
@@ -660,6 +660,19 @@ export class SessionStore {
     }
     session.usage = usage;
     await this.write(session);
+    return session;
+  }
+
+  /** Manual compaction must commit exactly the idle revision summarized by
+   * the user command. A concurrent turn or writer invalidates the snapshot. */
+  async saveManualCompaction(id: string, workspace: string, compaction: Compaction, revision: number): Promise<StoredSession> {
+    const session = await this.loadPersisted(id, workspace);
+    if ((session.revision ?? 0) !== revision || session.coreTurn?.ownerPid !== undefined || session.subagent ||
+        !isValidCompaction(session.messages, compaction) || await this.hasUnresolvedToolOutcome(id, workspace))
+      throw new Error('Session changed or has unresolved work; recover before compacting.');
+    session.compaction = compaction;
+    await this.write(session);
+    await persistSessionMemory(this.rootDir, id, workspace);
     return session;
   }
 

@@ -148,14 +148,17 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
   function getCompactionOptions(modelId?: string) {
     const resolved = resolveModel(modelId ?? selection.model ?? undefined);
     if (resolved.provider !== 'deepseek') return {};
-    // Only apply the documented native endpoint capacity to recognized IDs.
-    // A smaller application ceiling avoids unbounded cost; custom compatible
-    // endpoints keep the conservative existing budget until explicitly known.
+    // Reference autoCompact.ts: derive the threshold from the model window,
+    // reserve summary output and an independent proactive compaction buffer.
+    // Native DeepSeek capacity: https://api-docs.deepseek.com/quick_start/pricing/
+    // Unknown/custom compatible endpoints keep the conservative fallback.
     const native = /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/.test(resolved.baseURL);
     const known = /^(?:deepseek-flash|deepseek-v4-flash|deepseek-v4-pro)$/.test(resolved.id);
+    const configured = Number(process.env.OCEAN_AUTO_COMPACT_WINDOW);
+    const window = Number.isSafeInteger(configured) && configured >= 40000 ? Math.min(1000000, configured) : 1000000;
     return {
       summaryModel: getModel(resolved.id, 'summary'),
-      ...(native && known ? { contextWindow: 128000, budget: 108000, outputReserve: 16000, toolReserve: 4000 } : {}),
+      ...(native && known ? { contextWindow: window, budget: window - 20000 - 13000 - 4096, outputReserve: 20000, toolReserve: 4096 } : {}),
     };
   }
 

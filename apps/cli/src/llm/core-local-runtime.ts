@@ -32,7 +32,7 @@ import { createCliToolHost } from '../tools/core-tool-adapter.js';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
 import type { AnyApprovalHandler } from './chat.js';
 import { recoveryStatePrompt } from './recovery-state.js';
-import { contextBudget, contextTokens, ContextCompactionError } from './compaction.js';
+import { contextBudget, contextTokens, ContextCompactionError, isPromptTooLongError } from './compaction.js';
 import { createAiSdkModelPort } from './core-model-adapter.js';
 import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js';
 import { assistantMessageFromDecision, messagesFromDecision } from './messages.js';
@@ -51,6 +51,7 @@ const samePrompt = (a: UserPrompt, b: unknown): boolean => JSON.stringify(a) ===
 type CoreContextReservation = {
   systemPrompt: string;
   historicalData: readonly ModelMessage[];
+  reactive?: boolean;
 };
 
 type CoreLocalOptions = {
@@ -542,10 +543,28 @@ async function executeCoreLocal(
               throw new ContextCompactionError('Plugin shell context exceeds the request budget.');
           }
         }
+        // Reference query.ts reactive compaction: retry a prompt-overflow
+        // only before visible/content-block output or tool dispatch. Work
+        // from the full durable transcript, not a previously compacted view.
+        let contentStarted = false;
         const modelPort = options.streaming
-          ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onText: options.onText, onStreamEvent: options.onStreamEvent })
+          ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools,
+              onText: delta => { if (delta) contentStarted = true; options.onText?.(delta); },
+              onStreamEvent: event => { if (event.type.startsWith('block-')) contentStarted = true; options.onStreamEvent?.(event); } })
           : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools });
-        const decision=await traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next(modelMessages, signal, policy));
+        const invoke = (request: readonly ModelMessage[]) => traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next([...request], signal, policy));
+        let decision;
+        try { decision = await invoke(modelMessages); }
+        catch (error) {
+          signal?.throwIfAborted();
+          if (contentStarted || modelMessages !== messages || !options.prepareContext || !isPromptTooLongError(error)) throw error;
+          const full = await transcript.load(options.sessionId);
+          const projected = await options.prepareContext(full, signal, { systemPrompt: requestSystemPrompt, historicalData, reactive: true });
+          const reduced = [...historicalData, ...projected];
+          if (contextTokens(reduced) >= contextTokens([...modelMessages])) throw error;
+          signal?.throwIfAborted();
+          decision = await invoke(reduced);
+        }
         if (options.forkShell && decision.kind === 'tools' && decision.calls.some(call => Object.hasOwn(options.forkShellTools ?? {}, call.name)))
           throw Error('Provider cannot invoke Fork Skill preprocessing tools.');
         if(decision.kind==='tools'&&decision.calls.some(call=>call.id.startsWith('plugin-shell-')||call.id.startsWith('manual-skill-')||call.id.startsWith('manual-shell-')))

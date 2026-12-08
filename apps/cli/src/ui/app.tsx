@@ -15,6 +15,7 @@ import { buildSystemPrompt } from '../llm/chat.js';
 import { runOceanCoreLocal } from '../llm/core-local-runtime.js';
 import { createCliToolAuthorization } from '../tools/core-tool-authorization.js';
 import { compactContext } from '../llm/compaction.js';
+import { manualCompactSession } from '../llm/manualCompact.js';
 import { toAgentToolSet, createAgentMcpHost } from '../tools/index.js';
 import { discoverSkills } from '../skills/loader.js';
 import { SkillAvailability } from '../skills/availability.js';
@@ -359,7 +360,7 @@ export function InkApp(props: InkAppProps) {
             : undefined,
         },
         prepareContext: async (request, _signal, reservation) => compactContext([...request], {
-          hooks,
+          hooks, sessionId, reactive: reservation?.reactive,
           boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
           model, ...props.modelRouter.getCompactionOptions(), systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal: abortController.signal,
           reservedMessages: reservation?.historicalData, scope: sessionId, previous: props.activeSession.session.compaction,
@@ -514,6 +515,25 @@ export function InkApp(props: InkAppProps) {
         break;
       }
 
+      case 'compact': {
+        const controller = new AbortController();
+        activeAbortController.current = controller;
+        setIsThinking(true); setIsWaitingInput(false);
+        try {
+          const result = await manualCompactSession({ store: props.sessionStore, workspace: props.workspace,
+            id: props.activeSession.session.id, model: props.modelRouter.getModel(), ...props.modelRouter.getCompactionOptions(),
+            systemPrompt: buildSystemPrompt(userId, props.skills, props.workspace, undefined, permissionPolicy),
+            hooks: LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust, () => props.modelRouter.getModel()),
+            verifyTrust: props.toolContext.verifyWorkspaceTrust, instructions: args, signal: controller.signal });
+          props.activeSession.session = result.session;
+          setCommandOutput('Compacted conversation (' + result.before + ' → ' + result.after + ' tokens estimated). Original history retained.');
+          setCommandType('help');
+        } finally {
+          if (activeAbortController.current === controller) activeAbortController.current = null;
+          setIsThinking(false); setIsWaitingInput(true);
+        }
+        break;
+      }
       case 'resume': {
         if (!args) setResumeOpen(true);
         else await resumeSession(args);

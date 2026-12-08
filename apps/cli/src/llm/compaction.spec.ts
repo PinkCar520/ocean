@@ -457,3 +457,27 @@ it('recovers summary prompt overflow at closed historical boundaries and records
   expect(JSON.stringify(messages)).toBe(original);
   expect(contextTokens(result)).toBeLessThan(5000);
 });
+
+
+it('manual compaction persists only the idle session revision and invokes manual hooks', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-manual-compact-'));
+  try {
+    const { manualCompactSession } = await import('./manualCompact.js');
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(root);
+    const messages = history();
+    await store.save(session.id, root, messages);
+    generate.mockReset();
+    generate.mockResolvedValue({ text: JSON.stringify(summary) });
+    const run = vi.fn(async (_event: string, _input: Record<string, unknown>, _signal?: AbortSignal) => ({ blocked: false, reason: '' }));
+    const result = await manualCompactSession({ store, workspace: root, id: session.id, model: {}, systemPrompt: '',
+      instructions: 'Keep failed tests', hooks: { run }, budget: 50000, contextWindow: 64000 });
+    expect(result.after).toBeLessThan(result.before);
+    expect(result.session.compaction?.covered).toBe(messages.length);
+    expect((await store.loadPersisted(session.id, root)).messages).toEqual(messages);
+    expect(run.mock.calls.map(call => call[0])).toEqual(['PreCompact', 'PostCompact', 'SessionStart']);
+    expect(run).toHaveBeenCalledWith('PreCompact', { trigger: 'manual', custom_instructions: 'Keep failed tests' }, undefined);
+    expect(generate.mock.calls[0][0].messages[0].content).toContain('Keep failed tests');
+    await expect(store.saveManualCompaction(session.id, root, result.session.compaction!, 0)).rejects.toThrow('Session changed');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

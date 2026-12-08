@@ -13,6 +13,10 @@ const ELIGIBLE_TOOLS = new Set([
   'grep', 'glob', 'search', 'web_search', 'web_fetch', 'powershell',
 ]);
 
+function isJsonRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
 /** Replace only completed, successful, large text results from known tools. */
 export function microcompactMessages(
   messages: ModelMessage[],
@@ -44,11 +48,10 @@ export function microcompactMessages(
           // Only compact proven successful text-producing tool results; never
           // discard error details, image payloads, or unknown structured data.
           const value = part.output.value;
-          if (!value || typeof value !== 'object' || Array.isArray(value) || value.error || !value.data ||
-              typeof value.data !== 'object' || Array.isArray(value.data)) continue;
+          if (!isJsonRecord(value) || value.error || !isJsonRecord(value.data)) continue;
           const data = value.data;
           if (data.mediaType || data.mimeType || data.image || data.checkpointId) continue;
-          if (value.persistedOutput && typeof value.persistedOutput === 'object' && !Array.isArray(value.persistedOutput) &&
+          if (isJsonRecord(value.persistedOutput) &&
               typeof value.persistedOutput.filepath === 'string' && typeof value.persistedOutput.digest === 'string' &&
               typeof value.persistedOutput.originalSize === 'number') {
             replacement += '\nPersisted output: ' + JSON.stringify(value.persistedOutput);

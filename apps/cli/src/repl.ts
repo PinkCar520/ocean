@@ -15,6 +15,7 @@ import { preferencePath } from './llm/modelSelection.js';
 import { runOceanCoreLocal, runOceanCoreEphemeral } from './llm/core-local-runtime.js';
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
 import { compactContext, type Compaction } from './llm/compaction.js';
+import { manualCompactSession } from './llm/manualCompact.js';
 import {
   buildSystemPrompt,
   TurnInterruptedError,
@@ -702,7 +703,7 @@ async function runSingleQuery(
             : undefined,
         },
         prepareContext: async (request, _signal, reservation) => compactContext([...request], {
-          hooks,
+          hooks, sessionId, reactive: reservation?.reactive,
           boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
           model, ...modelRouter.getCompactionOptions(options.modelId), systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal,
           reservedMessages: reservation?.historicalData, scope: executionId,
@@ -933,7 +934,7 @@ async function runReadlineRepl(options: ReplOptions) {
               : undefined,
           },
           prepareContext: async (request, _signal, reservation) => compactContext([...request], {
-            hooks,
+            hooks, sessionId: activeSession.session.id, reactive: reservation?.reactive,
             boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
             model, ...modelRouter.getCompactionOptions(), systemPrompt: reservation?.systemPrompt ?? systemPrompt, scope: activeSession.session.id,
             reservedMessages: reservation?.historicalData,
@@ -1015,6 +1016,7 @@ async function handleCommand(
       console.log(chalk.cyan('  /help              ') + chalk.white('- Show this help'));
       console.log(chalk.cyan('  /clear             ') + chalk.white('- Clear conversation history'));
       console.log(chalk.cyan('  /new               ') + chalk.white('- Start a new persistent session'));
+      console.log(chalk.cyan('  /compact [focus]   ') + chalk.white('- Compact conversation context'));
       console.log(chalk.cyan('  /resume [id|title] ') + chalk.white('- List or resume a saved session (/continue)'));
       console.log(chalk.cyan('  /tasks             ') + chalk.white('- Show the current plan and task status'));
       console.log(chalk.cyan('  /permissions [mode|allow <tool> [json]|reset]') + chalk.white('- Show/set mode or manage session grants'));
@@ -1042,6 +1044,18 @@ async function handleCommand(
       messages.length = 0;
       console.log(chalk.gray(`[Session] Started ${sessions.activeSession.session.id}`));
       break;
+    case 'compact': {
+      try {
+        const policy = new PermissionPolicy(sessions.workspace, undefined, { sessionId: sessions.activeSession.session.id,
+          additionalDirectories: sessions.commandAdditionalDirectories });
+        const result = await manualCompactSession({ store: sessions.store, workspace: sessions.workspace,
+          id: sessions.activeSession.session.id, model: modelRouter.getModel(), ...modelRouter.getCompactionOptions(),
+          systemPrompt: buildSystemPrompt('local', skills, sessions.workspace, undefined, policy), hooks: sessions.loadHooks(), instructions: args });
+        sessions.activeSession.session = result.session;
+        console.log(chalk.gray('Compacted conversation (' + result.before + ' → ' + result.after + ' tokens estimated). Original history retained.'));
+      } catch (error) { console.log(chalk.red(error instanceof Error ? error.message : String(error))); }
+      break;
+    }
     case 'resume': {
       if (!args) {
         const saved = resumableSessions(await sessions.store.list(sessions.workspace), sessions.activeSession.session.id);

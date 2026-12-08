@@ -104,7 +104,7 @@ it('uses non-thinking summaries and a bounded budget for native DeepSeek Flash o
   globalThis.fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 200 })) as any;
   const router = createModelRouter({ deepseekModel: 'deepseek-flash', deepseekApiKey: 'fixture' });
   router.getModel();
-  expect(router.getCompactionOptions()).toMatchObject({ contextWindow: 128000, budget: 108000, outputReserve: 16000, toolReserve: 4000 });
+  expect(router.getCompactionOptions()).toMatchObject({ contextWindow: 1000000, budget: 962904, outputReserve: 20000, toolReserve: 4096 });
   const agentFetch = createDeepSeekMock.mock.calls[0][0].fetch;
   const summaryFetch = createDeepSeekMock.mock.calls[1][0].fetch;
   const init = { method: 'POST', body: JSON.stringify({ model: 'deepseek-flash' }) };

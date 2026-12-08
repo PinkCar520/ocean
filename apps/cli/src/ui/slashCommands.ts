@@ -21,6 +21,7 @@ export const COMMANDS = [
   { name: '/whoami', desc: 'Show current identity' },
   { name: '/clear', desc: 'Clear conversation history' },
   { name: '/new', desc: 'Start a new persistent session' },
+  { name: '/compact', desc: 'Compact conversation context', argumentHint: '[optional summary focus]' },
   { name: '/resume', desc: 'Resume a previous conversation', aliases: ['/continue'], argumentHint: '[session id or title]' },
   { name: '/tasks', desc: 'Show the current plan and task status' },
   { name: '/permissions', desc: 'Manage allow, ask and deny tool permission rules', aliases: ['/allowed-tools'] },
