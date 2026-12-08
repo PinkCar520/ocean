@@ -97,11 +97,19 @@ async function shell(page,host,lang,theme,info,records){
  const headerOffset=await pane.evaluate(el=>document.querySelector('[data-chat-space-switcher]').getBoundingClientRect().top-el.getBoundingClientRect().top);
  expect(Math.abs(headerOffset)).toBeLessThanOrEqual(1);
  const shortText=lang==='zh'?'请继续':'Continue';
- const completionResponse=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/chat/autocomplete'&&response.request().method()==='POST'&&response.request().postDataJSON()?.prefix===shortText);
- await editor.fill(shortText);
- const completion=await completionResponse;
+ // A successful fill alone did not prove the document survived (trace
+ // 48012428001, zh light). Assert actual content and keep the original DOM
+ // identity across asynchronous autocomplete/Skill catalog updates.
+ await editor.evaluate(el=>{window.__oceanVisualEditor=el;});
+ const sameEditor=()=>editor.evaluate(el=>el===window.__oceanVisualEditor);
+ const [completion]=await Promise.all([
+  page.waitForResponse(response=>new URL(response.url()).pathname==='/api/chat/autocomplete'&&response.request().method()==='POST'&&response.request().postDataJSON()?.prefix===shortText,{timeout:20000}),
+  (async()=>{await editor.fill(shortText);await expect(editor).toHaveText(shortText);})(),
+ ]);
  expect(completion.status()).toBe(200);
  expect(await completion.json()).toEqual({completion:''});
+ await expect(editor).toHaveText(shortText);
+ expect(await sameEditor()).toBe(true);
  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
  // Long input exceeds the available compact editor width in either language.
  const longText=lang==='zh'?'请检查当前项目的代码质量并给出可执行的改进建议。'.repeat(12):'Review the current project and explain the remaining quality issues. '.repeat(12);
@@ -109,6 +117,7 @@ async function shell(page,host,lang,theme,info,records){
  await expect(composerSurface).toHaveAttribute('data-composer-layout','expanded');
  await expect.poll(()=>composerSurface.evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThan(compactHeight);
  await expect(editor).toContainText(longText.trim());
+ expect(await sameEditor()).toBe(true);
  await expect.poll(getSwitcherTop).toBe(switcherTop);
  await capture(page,info,prefix+'-composer-expanded',editor,records);
  // Exercise real editor selection/deletion and verify the draft is actually empty.
@@ -118,6 +127,7 @@ async function shell(page,host,lang,theme,info,records){
  await expect(editor).toHaveText('');
  await expect(composerSurface).toHaveAttribute('data-composer-layout','compact');
  await expect(editor).toBeFocused();
+ expect(await sameEditor()).toBe(true);
  await expect.poll(getSwitcherTop).toBe(switcherTop);
  // Use a synthetic audio stream only for deterministic UI evidence. The real
  // browser recorder is exercised; the transcription endpoint is intercepted.

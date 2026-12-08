@@ -306,22 +306,27 @@ export const ChatInput = React.memo(({
     return [...baseOptions, ...skillOptions];
   }, [installedSkills]);
 
-  // TipTap keeps the key handler between editor recreations.
-  const submitRef = React.useRef(onFormSubmit);
+  // Keep the ProseMirror document/selection alive across asynchronous Skill
+  // catalog, locale and autocomplete updates. Extension callbacks need the
+  // current render's values without recreating the editor during input/IME.
+  const placeholder = ghostText ? '' : isEmpty
+    ? t('chat.placeholder_new', 'Ask Ocean to perform a task...')
+    : t('chat.placeholder_reply', 'Write a message...');
+  const liveOptions = {
+    placeholder, ghostText, selectedSkill, lastUserMessage, slashOptions: SLASH_OPTIONS,
+    setSelectedSkill, setGhostText, setLocalInput, setIsSearchMode, setIsKnowledgeMode, onFormSubmit,
+  };
+  const live = React.useRef(liveOptions);
   React.useLayoutEffect(() => {
-    submitRef.current = onFormSubmit;
-  }, [onFormSubmit]);
+    live.current = liveOptions;
+  });
 
   const editor = useEditor({
+    immediatelyRender: false,
     extensions: [
       StarterKit,
       Placeholder.configure({
-        placeholder: () => {
-          if (ghostText) return '';
-          return isEmpty 
-            ? t('chat.placeholder_new', 'Ask Ocean to perform a task...') 
-            : t('chat.placeholder_reply', 'Write a message...');
-        }
+        placeholder: () => live.current.placeholder,
       }),
       Mention.configure({
         HTMLAttributes: {
@@ -333,13 +338,13 @@ export const ChatInput = React.memo(({
       }),
       SlashCommand.configure({
         suggestion: getSlashSuggestion((query) => {
-          return SLASH_OPTIONS.filter(o => o.label.toLowerCase().includes('/' + query.toLowerCase()) || o.label.toLowerCase().includes(query.toLowerCase()));
+          return live.current.slashOptions.filter(o => o.label.toLowerCase().includes('/' + query.toLowerCase()) || o.label.toLowerCase().includes(query.toLowerCase()));
         }, (props, ed, range) => {
           ed.chain().focus().deleteRange(range).run();
           const item = props;
           if (item) {
             const skillName = item.action === 'tool' ? item.label.replace('/', '') : item.action;
-            if (setSelectedSkill) setSelectedSkill({ name: skillName, provider: 'ocean', desc: item.desc, icon: item.icon });
+            live.current.setSelectedSkill?.({ name: skillName, provider: 'ocean', desc: item.desc, icon: item.icon });
           }
         }),
       }),
@@ -347,9 +352,10 @@ export const ChatInput = React.memo(({
         text: ghostText,
       }),
     ],
-    content: localInput,
+    content: { type: 'doc', content: [{ type: 'paragraph', content: localInput ? [{ type: 'text', text: localInput }] : [] }] },
     onUpdate: ({ editor }) => {
-      setLocalInput(editor.getText());
+      const current = live.current;
+      current.setLocalInput(editor.getText());
       
       let hasSearch = false;
       let hasKnowledge = false;
@@ -359,20 +365,15 @@ export const ChatInput = React.memo(({
           if (node.attrs.id === 'lexis' || node.attrs.id === 'internal') hasKnowledge = true;
         }
       });
-      setIsSearchMode(hasSearch);
-      setIsKnowledgeMode(hasKnowledge);
-      
-      if (editor.isEmpty && selectedSkill) {
-         // Intentionally left empty to prevent auto-clearing skill when backspacing content
-      }
+      current.setIsSearchMode(hasSearch);
+      current.setIsKnowledgeMode(hasKnowledge);
+      // Clearing the text does not implicitly clear a selected Skill.
     },
     onSelectionUpdate: ({ editor }) => {
       // Clear ghost text if the user moves the cursor away from the end
-      if (ghostText && setGhostText) {
+      if (live.current.ghostText) {
         const isAtEnd = editor.state.selection.to >= editor.state.doc.content.size - 2;
-        if (!isAtEnd) {
-          setGhostText('');
-        }
+        if (!isAtEnd) live.current.setGhostText('');
       }
     },
     autofocus: 'end',
@@ -384,45 +385,55 @@ export const ChatInput = React.memo(({
       },
       handleKeyDown: (view, event) => {
         if (event.isComposing || view.composing || event.keyCode === 229) return false;
+        const current = live.current;
 
         if (event.key === 'Enter' && !event.shiftKey) {
           if (document.querySelector('.tippy-box[data-state="visible"]')) return false;
           event.preventDefault();
           if (event.repeat) return true;
-          setGhostText?.('');
-          submitRef.current();
+          current.setGhostText('');
+          current.onFormSubmit();
           return true;
         }
 
-        if (event.key === 'Tab' && ghostText) {
+        if (event.key === 'Tab' && current.ghostText) {
           event.preventDefault();
-          view.dispatch(view.state.tr.insertText(ghostText, view.state.selection.to));
-          if (setGhostText) setGhostText('');
+          view.dispatch(view.state.tr.insertText(current.ghostText, view.state.selection.to));
+          current.setGhostText('');
           return true;
         }
-        if (event.key === 'Backspace' && view.state.doc.textContent === '' && selectedSkill) {
+        if (event.key === 'Backspace' && view.state.doc.textContent === '' && current.selectedSkill) {
           event.preventDefault();
-          if (setSelectedSkill) setSelectedSkill(null);
+          current.setSelectedSkill?.(null);
           return true;
         }
-        if (event.key === 'ArrowUp' && view.state.doc.textContent.trim() === '' && lastUserMessage) {
+        if (event.key === 'ArrowUp' && view.state.doc.textContent.trim() === '' && current.lastUserMessage) {
           event.preventDefault();
-          view.dispatch(view.state.tr.insertText(lastUserMessage));
+          view.dispatch(view.state.tr.insertText(current.lastUserMessage));
           return true;
         }
         return false;
       }
     }
-  }, [isEmpty, t, ghostText, selectedSkill, lastUserMessage, installedSkills]);
+  }, []);
 
   React.useLayoutEffect(() => {
     voiceEditorRef.current = editor;
     return () => { voiceEditorRef.current = null; };
   }, [editor]);
 
-  React.useEffect(() => {
-    if (editor && localInput === '' && !editor.isDestroyed && editor.getText() !== '') {
-       editor.commands.clearContent();
+  React.useLayoutEffect(() => {
+    if (!editor || editor.isDestroyed || editor.getText() === localInput) return;
+    // Session draft restoration, externally supplied prompts and submit reset
+    // still work with a stable instance. Use literal text rather than HTML;
+    // ordinary typing is already equal and keeps mentions/selection intact.
+    if (!localInput) {
+      editor.commands.clearContent();
+    } else {
+      editor.commands.setContent({
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: localInput }] }],
+      }, { emitUpdate: false });
     }
   }, [localInput, editor]);
 
@@ -434,7 +445,7 @@ export const ChatInput = React.memo(({
         editor.view.dispatch(editor.state.tr);
       }
     }
-  }, [ghostText, editor]);
+  }, [ghostText, placeholder, editor]);
 
 
 
