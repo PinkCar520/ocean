@@ -49,6 +49,17 @@ describe('Eleven v4 Turbo dialogue lifecycle', () => {
     expect(socket.close).toHaveBeenCalledTimes(1);
     expect(factory).toHaveBeenCalledTimes(1);
   });
+  it('classifies safe vendor code and handshake failure without exposing private detail', async () => {
+    const a = fixture();
+    a.socket.open(); a.socket.message({ error: 'private payload', code: 'voice_access_denied' });
+    await expect(a.reader.read()).rejects.toMatchObject({ message: 'Realtime speech provider failed.', diagnostic: 'ws_provider_error:voice_access_denied' });
+    const b = fixture();
+    b.socket.dispatchEvent(new Event('error'));
+    await expect(b.reader.read()).rejects.toMatchObject({ diagnostic: 'ws_handshake_error' });
+    const c = fixture();
+    c.socket.open(); c.socket.message({ error: 'secret-value' });
+    await expect(c.reader.read()).rejects.toMatchObject({ diagnostic: 'ws_provider_error:unknown' });
+  });
   it('cancels before ready and ignores stale events', async () => {
     const { socket, owner, reader } = fixture();
     owner.abort(); socket.open();

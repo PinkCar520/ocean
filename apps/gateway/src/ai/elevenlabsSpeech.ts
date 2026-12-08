@@ -1,6 +1,7 @@
 /** Server-owned ElevenLabs transcription adapter. No chat-provider fallback. */
 export const MAX_SPEECH_AUDIO_BYTES = 24 * 1024 * 1024;
 import type { SpeechAudioInput } from '@ocean/core';
+import { SpeechProviderFailure, speechHttpFailure } from './elevenlabsDiagnostics';
 export type SpeechAudio = SpeechAudioInput;
 export class SpeechProviderUnavailableError extends Error {
   constructor() { super('Speech provider is not configured.'); }
@@ -44,9 +45,10 @@ export async function synthesizeSpeech(text: string, signal: AbortSignal): Promi
     body: JSON.stringify({ model_id: 'eleven_v4', inputs: [{ text, voice_id: voiceId }] }),
     signal,
   });
-  if (!response.ok || !response.body || !response.headers.get('content-type')?.toLowerCase().startsWith('audio/mpeg')) {
+  if (!response.ok) throw await speechHttpFailure(response);
+  if (!response.body || !response.headers.get('content-type')?.toLowerCase().startsWith('audio/mpeg')) {
     await response.body?.cancel().catch(() => undefined);
-    throw new Error('Speech provider failed.');
+    throw new SpeechProviderFailure('Speech provider failed.', 'http_unexpected_audio_content');
   }
   if (signal.aborted) {
     await response.body.cancel().catch(() => undefined);

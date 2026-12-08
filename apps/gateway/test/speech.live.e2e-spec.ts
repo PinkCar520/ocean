@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { speechProvider } from '../src/ai/speech.provider';
+import { SpeechProviderFailure } from '../src/ai/elevenlabsDiagnostics';
 
 const enabled = process.env.OCEAN_LIVE_SPEECH_EVAL === '1';
 const live = enabled ? describe : describe.skip;
@@ -10,7 +11,10 @@ const prompt = 'Hello, I am Ocean. I can help you review your project. 你好，
 // No provider response, key, voice ID, token, or generated audio is logged.
 async function checked<T>(stage: string, action: () => Promise<T>): Promise<T> {
   try { return await action(); }
-  catch { throw new Error(stage + ' failed; inspect provider permissions, model availability and quota.'); }
+  catch (error) {
+    const diagnostic = error instanceof SpeechProviderFailure ? error.diagnostic : 'unclassified_transport_or_adapter_error';
+    throw new Error(stage + ' failed: ' + diagnostic);
+  }
 }
 
 function fixture(name: string) {
@@ -30,7 +34,7 @@ async function decodeAudio(stream: ReadableStream<Uint8Array>) {
   let bytes = 0;
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await checked('Speech audio stream read', () => reader.read());
       if (done) break;
       bytes += value.length;
       if (bytes > 2 * 1024 * 1024) throw new Error('Speech output exceeds test limit');
@@ -40,18 +44,18 @@ async function decodeAudio(stream: ReadableStream<Uint8Array>) {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
-  expect(bytes > 256).toBe(true);
+  if (bytes <= 256) throw new Error('audio_oracle: insufficient MP3 bytes');
   const decoded = spawnSync('ffmpeg', [
     '-nostdin', '-v', 'error', '-xerror', '-f', 'mp3', '-i', 'pipe:0',
     '-ac', '1', '-ar', '16000', '-f', 's16le', 'pipe:1',
   ], { input: Buffer.concat(chunks), timeout: 10_000, maxBuffer: 2 * 1024 * 1024,
     env: { PATH: process.env.PATH || '/usr/bin:/bin' } });
-  expect(decoded.status === 0).toBe(true);
+  if (decoded.status !== 0) throw new Error('audio_oracle: FFmpeg rejected MP3');
   const pcm = decoded.stdout;
-  expect(pcm.length >= 8000 && pcm.length % 2 === 0).toBe(true);
+  if (pcm.length < 8000 || pcm.length % 2 !== 0) throw new Error('audio_oracle: insufficient or malformed decoded PCM');
   let peak = 0;
   for (let i = 0; i < pcm.length; i += 2) peak = Math.max(peak, Math.abs(pcm.readInt16LE(i)));
-  expect(peak > 100).toBe(true);
+  if (peak <= 100) throw new Error('audio_oracle: decoded PCM is silent');
 }
 
 live('real ElevenLabs provider adapter acceptance (explicit paid opt-in)', () => {
@@ -79,11 +83,11 @@ live('real ElevenLabs provider adapter acceptance (explicit paid opt-in)', () =>
     assertTranscript(text);
   }, 35_000);
   it('settled Eleven v4 TTS produces decodable non-silent audio', async () => {
-    await checked('Eleven v4 TTS', async () => decodeAudio(await speechProvider.synthesize(
-      prompt, AbortSignal.timeout(40_000))));
+    const audio = await checked('Eleven v4 HTTP request', () => speechProvider.synthesize(prompt, AbortSignal.timeout(40_000)));
+    await decodeAudio(audio);
   }, 50_000);
   it('Eleven v4 Turbo realtime dialogue produces decodable non-silent audio', async () => {
-    await checked('Eleven v4 Turbo TTS', async () => decodeAudio(speechProvider.synthesizeRealtime(
-      prompt, AbortSignal.timeout(45_000))));
+    const audio = await checked('Eleven v4 Turbo socket creation', async () => speechProvider.synthesizeRealtime(prompt, AbortSignal.timeout(45_000)));
+    await decodeAudio(audio);
   }, 55_000);
 });

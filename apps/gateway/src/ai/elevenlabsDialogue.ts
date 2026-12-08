@@ -1,4 +1,5 @@
 import { MAX_SPEECH_AUDIO_BYTES, MAX_SPEECH_TEXT_LENGTH, SpeechProviderUnavailableError } from './elevenlabsSpeech';
+import { SpeechProviderFailure, speechErrorCode } from './elevenlabsDiagnostics';
 
 const MAX_BUFFER_BYTES = 1024 * 1024;
 const MAX_FRAME_CHARS = 512 * 1024;
@@ -45,12 +46,20 @@ export function synthesizeRealtimeSpeech(text: string | SpeechTextSource, signal
         return true;
       }
       dispose = () => { cleanup(); };
-      function fail() { if (cleanup()) controller.error(new Error('Realtime speech provider failed.')); }
+      function fail(diagnostic = 'ws_invalid_frame_or_input') { if (cleanup()) controller.error(new SpeechProviderFailure('Realtime speech provider failed.', diagnostic)); }
       function abort() { if (cleanup()) controller.error(new Error('Realtime speech cancelled.')); }
-      function interrupted() { fail(); }
+      function interrupted(event: Event) {
+        if (event.type === 'close') {
+          const close = event as CloseEvent;
+          const code = Number.isInteger(close.code) && close.code >= 1000 && close.code <= 4999 ? close.code : 0;
+          fail('ws_close_' + code + ':' + speechErrorCode(close.reason));
+        } else {
+          fail(phase === 'connecting' ? 'ws_handshake_error' : 'ws_transport_error');
+        }
+      }
       function refreshDeadline() {
         clearTimeout(deadline);
-        deadline = setTimeout(fail, AUDIO_TIMEOUT_MS);
+        deadline = setTimeout(() => fail('ws_audio_timeout'), AUDIO_TIMEOUT_MS);
       }
       function opened() {
         if (phase !== 'connecting') return;
@@ -115,7 +124,8 @@ export function synthesizeRealtimeSpeech(text: string | SpeechTextSource, signal
         try {
           if ((phase !== 'sending' && phase !== 'draining') || typeof event.data !== 'string' || event.data.length > MAX_FRAME_CHARS) throw new Error();
           const value = JSON.parse(event.data);
-          if (!value || typeof value !== 'object' || Array.isArray(value) || value.error != null) throw new Error();
+          if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
+          if (value.error != null) { fail('ws_provider_error:' + speechErrorCode(value)); return; }
           if (value.audio != null && value.audio !== '') {
             if (typeof value.audio !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(value.audio) || value.audio.length % 4 !== 0) throw new Error();
             const bytes = Buffer.from(value.audio, 'base64');
@@ -141,7 +151,7 @@ export function synthesizeRealtimeSpeech(text: string | SpeechTextSource, signal
       socket.addEventListener('error', interrupted);
       socket.addEventListener('close', interrupted);
       signal.addEventListener('abort', abort, { once: true });
-      deadline = setTimeout(fail, READY_TIMEOUT_MS);
+      deadline = setTimeout(() => fail('ws_ready_timeout'), READY_TIMEOUT_MS);
       if (signal.aborted) abort();
     },
     cancel() { dispose?.(); },

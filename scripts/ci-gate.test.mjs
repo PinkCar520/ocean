@@ -156,12 +156,12 @@ test('PostgreSQL CI owns all explicitly database-gated suites while standalone k
 test('real-model evaluation is isolated from production credentials and untrusted PRs', () => {
  const wf = read('.github/workflows/cli-agent-eval.yml');
  assert.match(wf, /on:\n  workflow_dispatch:\n  workflow_call:\n    secrets:\n      OCEAN_EVAL_API_KEY:\n        required: true\npermissions:\n  contents: read\n  actions: read/);
- assert.equal(wf.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-harness-b06')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}");
+ assert.equal(wf.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-platform-integration')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}");
  const ci = read('.github/workflows/ci.yml');
  const caller = ci.split("\n  real-model-eval:\n")[1].split(/\n  [\w-]+:/)[0];
  // Early Eval is independent of the mandatory deterministic quality aggregate.
  assert.doesNotMatch(caller, /^    needs:/m);
- assert.equal(caller.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}");
+ assert.equal(caller.match(/^    if: (.+)$/m)?.[1], "${{ !cancelled() && github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false }}");
  assert.match(caller, /uses: \.\/\.github\/workflows\/cli-agent-eval\.yml/);
  assert.doesNotMatch(caller, /continue-on-error|secrets: inherit/);
  const secretMap = caller.match(/^    secrets:\n((?: {6}[^\n]+\n)+)/m)?.[1];
