@@ -96,3 +96,24 @@ describe('DeepSeek reasoning effort configuration', () => {
     expect(router.listModels()).toEqual([{ id: 'configured', provider: 'openai' }]);
   });
 });
+
+
+it('uses non-thinking summaries and a bounded budget for native DeepSeek Flash only', async () => {
+  vi.resetAllMocks();
+  createDeepSeekMock.mockReturnValue(vi.fn(() => ({})));
+  globalThis.fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 200 })) as any;
+  const router = createModelRouter({ deepseekModel: 'deepseek-flash', deepseekApiKey: 'fixture' });
+  router.getModel();
+  expect(router.getCompactionOptions()).toMatchObject({ contextWindow: 128000, budget: 108000, outputReserve: 16000, toolReserve: 4000 });
+  const agentFetch = createDeepSeekMock.mock.calls[0][0].fetch;
+  const summaryFetch = createDeepSeekMock.mock.calls[1][0].fetch;
+  const init = { method: 'POST', body: JSON.stringify({ model: 'deepseek-flash' }) };
+  await agentFetch('https://api.deepseek.com/v1/chat/completions', init);
+  await summaryFetch('https://api.deepseek.com/v1/chat/completions', init);
+  const bodies = (globalThis.fetch as any).mock.calls.map((call: any[]) => JSON.parse(call[1].body));
+  expect(bodies[0].thinking.type).toBe('enabled');
+  expect(bodies[1].thinking.type).toBe('disabled');
+  expect(bodies[1].reasoning_effort).toBeUndefined();
+  const custom = createModelRouter({ deepseekModel: 'deepseek-flash', deepseekBaseUrl: 'https://fixture.invalid/v1' });
+  expect(custom.getCompactionOptions().budget).toBeUndefined();
+});

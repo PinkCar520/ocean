@@ -429,3 +429,14 @@ it('does not summarize or persist after a blocked PreCompact and does not report
   await expect(compactContext(history(), { model: {}, systemPrompt: '', budget: 5000, scope: 'hook-persist-failure', hooks: { run }, persist: async () => { throw new Error('disk unavailable'); } })).rejects.toThrow('Context compaction failed');
   expect(run).toHaveBeenCalledOnce();
 });
+
+
+it('uses a dedicated summary request model and accepts a complete JSON fence', async () => {
+  generate.mockReset();
+  generate.mockResolvedValue({ text: '```json\n' + JSON.stringify(summary) + '\n```' });
+  const model = {}, summaryModel = { fixture: true };
+  const persist = vi.fn();
+  await compactContext(history(), { model, summaryModel, systemPrompt: '', budget: 5000, scope: 'dedicated-summary-model', persist });
+  expect(generate.mock.calls[0][0].model).toBe(summaryModel);
+  expect(persist).toHaveBeenCalledOnce();
+});

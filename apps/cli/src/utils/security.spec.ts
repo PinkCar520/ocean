@@ -147,3 +147,19 @@ describe('CLI workspace security', () => {
     await expect(import('node:fs/promises').then(({ access }) => access(marker))).rejects.toThrow();
   });
 });
+
+
+it('permits literal git diff template pathspecs without weakening credential checks', () => {
+  const security = new SecurityEngine(process.cwd());
+  expect(security.auditCommand('git diff -- .env.example apps/gateway/prisma/schema.prisma').allowed).toBe(true);
+  expect(security.auditCommand('git diff -- config/.env.sample .env.template').allowed).toBe(true);
+  for (const command of [
+    'git diff -- .env.example .env',
+    'git diff -- .env.example.local',
+    'git diff -- .env.example; cat .env',
+    'git diff -- .env.example*',
+    'git diff -- .env.example/secret',
+    'git diff -- ../.env.example',
+    'cat .env',
+  ]) expect(security.auditCommand(command).allowed, command).toBe(false);
+});

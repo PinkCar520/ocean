@@ -108,6 +108,7 @@ export function trimSummarySource(source: ModelMessage[], budget: number): Model
 
 export async function compactContext(messages: ModelMessage[], options: {
   model: any;
+  summaryModel?: any;
   systemPrompt: string;
   signal?: AbortSignal;
   budget?: number;
@@ -231,7 +232,7 @@ export async function compactContext(messages: ModelMessage[], options: {
   for (let attempt = 0; attempt < 2; attempt++) {
     options.signal?.throwIfAborted();
     const result = await traceContextSummary('cli', options.signal, () => generateText({
-      model: options.model,
+      model: options.summaryModel ?? options.model,
       abortSignal: options.signal,
       maxOutputTokens: Math.min(attempt === 0 ? 2000 : 700, options.outputReserve ?? 4096),
       maxRetries: 0,
@@ -243,7 +244,11 @@ export async function compactContext(messages: ModelMessage[], options: {
     options.signal?.throwIfAborted();
     let parsed: unknown;
     try {
-      parsed = JSON.parse(result.text);
+      // Some providers wrap otherwise valid JSON in a single Markdown fence.
+      // Accept only the entire fenced object, not arbitrary surrounding text.
+      const text = result.text.trim();
+      const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(text);
+      parsed = JSON.parse(fenced?.[1] ?? text);
     } catch (error) {
       lastError = error instanceof Error ? error : new Error('Invalid summary JSON');
       continue;

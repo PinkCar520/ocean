@@ -9,7 +9,8 @@ import type { LanguageModel } from 'ai';
 import { type ModelSelection, type ModelEffort, effortLevels, readModelSelection, writeModelSelection } from './modelSelection.js';
 
 interface ModelRouter {
-  getModel(modelId?: string): LanguageModel;
+  getModel(modelId?: string, purpose?: 'agent' | 'summary'): LanguageModel;
+  getCompactionOptions(modelId?: string): { contextWindow?: number; budget?: number; outputReserve?: number; toolReserve?: number; summaryModel?: LanguageModel };
   resolveModel(modelId?: string): ModelConfig;
   listModels(): Array<{ id: string; provider: ModelProvider }>;
   getSelection(): ModelSelection;
@@ -95,7 +96,7 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
     selection = next;
   }
 
-  function getModel(modelId?: string) {
+  function getModel(modelId?: string, purpose: 'agent' | 'summary' = 'agent') {
     const resolved = resolveModel(modelId ?? selection.model ?? undefined);
     
     if (resolved.provider === 'anthropic') {
@@ -109,7 +110,7 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
     // Use the provider-native adapter already used by Gateway. OpenAI Chat
     // drops DeepSeek's reasoning_content on both input and output.
     if (resolved.provider === 'deepseek') {
-      const thinkingEnabled = config.deepseekThinking !== false;
+      const thinkingEnabled = purpose !== 'summary' && config.deepseekThinking !== false;
       const reasoningEffort = selection.effort ?? config.deepseekReasoningEffort ?? 'medium';
       const deepseek = createDeepSeek({
         baseURL: resolved.baseURL, apiKey: resolved.apiKey,
@@ -144,8 +145,23 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
     return wrapLanguageModel({ model, middleware: chatImageMiddleware });
   }
 
+  function getCompactionOptions(modelId?: string) {
+    const resolved = resolveModel(modelId ?? selection.model ?? undefined);
+    if (resolved.provider !== 'deepseek') return {};
+    // Only apply the documented native endpoint capacity to recognized IDs.
+    // A smaller application ceiling avoids unbounded cost; custom compatible
+    // endpoints keep the conservative existing budget until explicitly known.
+    const native = /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/.test(resolved.baseURL);
+    const known = /^(?:deepseek-flash|deepseek-v4-flash|deepseek-v4-pro)$/.test(resolved.id);
+    return {
+      summaryModel: getModel(resolved.id, 'summary'),
+      ...(native && known ? { contextWindow: 128000, budget: 108000, outputReserve: 16000, toolReserve: 4000 } : {}),
+    };
+  }
+
   return {
     getModel,
+    getCompactionOptions,
     resolveModel,
     listModels: () => allModels,
     getSelection: () => ({ ...selection }),

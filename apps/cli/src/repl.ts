@@ -704,7 +704,7 @@ async function runSingleQuery(
         prepareContext: async (request, _signal, reservation) => compactContext([...request], {
           hooks,
           boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
-          model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal,
+          model, ...modelRouter.getCompactionOptions(options.modelId), systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal,
           reservedMessages: reservation?.historicalData, scope: executionId,
           previous: session?.compaction ?? ephemeralCompaction,
           usage: session?.usage,
@@ -935,7 +935,7 @@ async function runReadlineRepl(options: ReplOptions) {
           prepareContext: async (request, _signal, reservation) => compactContext([...request], {
             hooks,
             boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
-            model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, scope: activeSession.session.id,
+            model, ...modelRouter.getCompactionOptions(), systemPrompt: reservation?.systemPrompt ?? systemPrompt, scope: activeSession.session.id,
             reservedMessages: reservation?.historicalData,
             previous: activeSession.session.compaction,
             usage: activeSession.session.usage,

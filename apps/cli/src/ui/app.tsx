@@ -361,7 +361,7 @@ export function InkApp(props: InkAppProps) {
         prepareContext: async (request, _signal, reservation) => compactContext([...request], {
           hooks,
           boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
-          model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal: abortController.signal,
+          model, ...props.modelRouter.getCompactionOptions(), systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal: abortController.signal,
           reservedMessages: reservation?.historicalData, scope: sessionId, previous: props.activeSession.session.compaction,
           usage: props.activeSession.session.usage,
           persist: async snapshot => {

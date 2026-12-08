@@ -123,6 +123,17 @@ export class SecurityEngine {
   public auditCommand(command: string): SecurityAuditResult {
     const cmd = command.trim().toLowerCase();
 
+    // Exempt only literal template pathspecs in a plain git diff. Do not
+    // remove credential matches from compound, dynamic or mutating commands.
+    // Existing shell approval, path and sandbox rules remain authoritative.
+    const literalDiff = /^git[ \t]+diff[ \t]+--(?:[ \t]+[a-z0-9_./-]+)+$/i.test(cmd);
+    const credentialScan = literalDiff
+      ? cmd.split(/[ \t]+/).map((arg, index) => index > 2 &&
+          !arg.split('/').includes('..') && !arg.startsWith('/') &&
+          /^(?:[a-z0-9_.-]+\/)*\.env\.(?:example|sample|template)$/.test(arg)
+          ? arg.replace(/\.env\./g, 'env-template.') : arg).join(' ')
+      : cmd;
+
     // 1. Dangerous Commands (Strict Block)
     const dangerousPatterns = [
       /rm\s+-[rf].*\//,           // rm -rf /
@@ -134,9 +145,11 @@ export class SecurityEngine {
       /visudo/,                   // Sudoers edit
       /passwd/,                   // Password change
       /\.ssh\//,                  // Accessing SSH keys
-      /\.env/                     // Accessing secrets
     ];
 
+    if (/\.env/.test(credentialScan)) {
+      return { allowed: false, riskLevel: 'DANGEROUS', reason: 'Command references a protected environment file.', suggestion: 'Use explicit project template paths; real credential files remain protected.' };
+    }
     for (const pattern of dangerousPatterns) {
       if (pattern.test(cmd)) {
         return {
