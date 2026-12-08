@@ -16,6 +16,7 @@ import { runOceanCoreLocal, runOceanCoreEphemeral } from './llm/core-local-runti
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
 import { compactContext, type Compaction } from './llm/compaction.js';
 import { manualCompactSession } from './llm/manualCompact.js';
+import { maybeExtractSessionMemory, sessionMemoryEnabled } from './llm/sessionMemoryExtraction.js';
 import {
   buildSystemPrompt,
   TurnInterruptedError,
@@ -709,6 +710,7 @@ async function runSingleQuery(
           reservedMessages: reservation?.historicalData, scope: executionId,
           previous: session?.compaction ?? ephemeralCompaction,
           usage: session?.usage,
+          sessionMemory: sessionMemoryEnabled() ? session?.sessionMemory : undefined,
           persist: async snapshot => {
             if (sessionStore && sessionId) session = await sessionStore.saveCompaction(sessionId, options.workspace, snapshot);
             else ephemeralCompaction = snapshot;
@@ -739,6 +741,11 @@ async function runSingleQuery(
           streamedText += text;
         },
       });
+      if (sessionMemoryEnabled() && sessionStore && sessionId) {
+        const persisted = await sessionStore.loadPersisted(sessionId, options.workspace);
+        await maybeExtractSessionMemory({ store: sessionStore, session: persisted, model,
+          ...modelRouter.getCompactionOptions(options.modelId), systemPrompt, signal });
+      }
       if (!options.print && streamedText) process.stdout.write('\\n');
       return sessionId;
     }
@@ -941,6 +948,7 @@ async function runReadlineRepl(options: ReplOptions) {
             reservedMessages: reservation?.historicalData,
             previous: activeSession.session.compaction,
             usage: activeSession.session.usage,
+            sessionMemory: sessionMemoryEnabled() ? activeSession.session.sessionMemory : undefined,
             persist: async snapshot => {
               activeSession.session = await sessionStore.saveCompaction(activeSession.session.id, options.workspace, snapshot);
             },
@@ -970,6 +978,8 @@ async function runReadlineRepl(options: ReplOptions) {
         });
         activeSession.session = await sessionStore.load(activeSession.session.id, options.workspace) ?? activeSession.session;
         messages.splice(0, messages.length, ...activeSession.session.messages);
+        if (sessionMemoryEnabled()) activeSession.session = await maybeExtractSessionMemory({ store: sessionStore,
+          session: activeSession.session, model, ...modelRouter.getCompactionOptions(), systemPrompt });
         if (streamedText) process.stdout.write('\\n');
       } catch (err: any) {
         spinner.stop();

@@ -8,7 +8,7 @@ import type { ModelMessage } from 'ai';
 import { resolveResumeSession, resumableSessions, currentGitBranch } from './resumeSessions.js';
 import { advanceMessageChain, assertMessageChain, type MessageChain } from './messageChain.js';
 import { hydrateSessionTranscript, recordTranscript, type TranscriptPointer } from './sessionTranscript.js';
-import { isValidCompaction, type CompactBoundary } from './compactBoundary.js';
+import { isValidCompaction, isValidSessionMemory, type CompactBoundary } from './compactBoundary.js';
 import { journalOrigin, recoverOrphanedParallelToolResults, type TerminalJournal } from './recoveryProjection.js';
 import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
@@ -103,6 +103,8 @@ export interface StoredSession {
   subagent?: { ownerPid?: number; updatedAt?: string; parentSessionId: string; toolCallId: string; agent: string; inputDigest: string; status: 'prepared' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'; result?: unknown; error?: string };
   plan?: TaskPlanSnapshot;
   compaction?: Compaction;
+  /** Validated proactive summary candidate; not an active transcript boundary. */
+  sessionMemory?: Compaction;
   /** Hydrated JSONL boundary, separate from provider message history. */
   compactBoundary?: CompactBoundary;
   /** Provider-reported context size for the saved transcript. */
@@ -435,6 +437,7 @@ export class SessionStore {
     if (prompt !== undefined) {
       session.messages.push({ role: 'user', content: prompt });
       validateTranscript(session.messages);
+    if (!isValidSessionMemory(session.messages, session.sessionMemory)) delete session.sessionMemory;
       if (session.title === 'New session') session.title = firstUserText(session.messages) || session.title;
     }
     session.updatedAt = new Date().toISOString();
@@ -663,6 +666,20 @@ export class SessionStore {
     return session;
   }
 
+  /** Same manifest, writer lock and revision fence as the active summary.
+   * Extraction never changes the effective provider context or tool journal. */
+  async saveSessionMemory(id: string, workspace: string, memory: Compaction, revision: number): Promise<StoredSession> {
+    const session = await this.loadPersisted(id, workspace);
+    if ((session.revision ?? 0) !== revision || session.coreTurn?.ownerPid !== undefined || session.subagent ||
+        memory.covered !== session.messages.length || !isValidSessionMemory(session.messages, memory) ||
+        await this.hasUnresolvedToolOutcome(id, workspace))
+      throw new Error('Session changed or has unresolved work; memory extraction discarded.');
+    session.sessionMemory = memory;
+    await this.write(session);
+    await persistSessionMemory(this.rootDir, id, workspace);
+    return session;
+  }
+
   /** Manual compaction must commit exactly the idle revision summarized by
    * the user command. A concurrent turn or writer invalidates the snapshot. */
   async saveManualCompaction(id: string, workspace: string, compaction: Compaction, revision: number): Promise<StoredSession> {
@@ -750,6 +767,7 @@ export class SessionStore {
   private async commitTranscript(file: string, current: StoredSession | undefined, next: StoredSession): Promise<void> {
     // Record the historical branch once, not the branch of a later picker invocation.
     if (!current && next.gitBranch === undefined) next.gitBranch = await currentGitBranch(next.workspace);
+    if (!isValidSessionMemory(next.messages, next.sessionMemory)) delete next.sessionMemory;
     next.transcript = await recordTranscript(file, current, next);
     const { messages: _messages, messageChain: _chain, compactBoundary: _boundary, ...manifest } = next;
     await atomicWriteFile(file, JSON.stringify(manifest), { defaultMode: 0o600 });
@@ -783,6 +801,7 @@ export class SessionStore {
       session.messageChain = next.messageChain;
       session.compactBoundary = next.compactBoundary;
       session.compaction = next.compaction;
+      session.sessionMemory = next.sessionMemory;
       await fs.chmod(filePath, 0o600);
       this.drafts.delete(session.id);
     } finally { await release(); }

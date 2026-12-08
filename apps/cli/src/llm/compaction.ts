@@ -3,7 +3,7 @@ import { countTextTokens, validateCompaction, traceContextCompaction, traceConte
 import { generateText, type ModelMessage } from 'ai';
 import { createHash } from 'node:crypto';
 import { microcompactMessages } from './microcompact.js';
-import { hasClosedToolPairs, isValidCompaction, restoreCompactedContext } from '../utils/compactBoundary.js';
+import { hasClosedToolPairs, isValidCompaction, isValidSessionMemory, restoreCompactedContext } from '../utils/compactBoundary.js';
 import { splitsMessageGroup } from './messageNormalization.js';
 
 export interface CompactionMetrics {
@@ -143,6 +143,10 @@ export async function compactContext(messages: ModelMessage[], options: {
   /** Request-only metadata; budget it without changing stored transcript boundaries. */
   reservedMessages?: readonly ModelMessage[];
   previous?: Compaction;
+  /** Existing durable, validated proactive memory candidate. */
+  sessionMemory?: Compaction;
+  /** Extraction only: do not discard history or dispatch compact hooks. */
+  memoryExtraction?: boolean;
   /** Provider usage for a prefix of `messages`, when no compacted snapshot is active. */
   usage?: TokenUsageSnapshot;
   /** `user` preserves user-turn boundaries; `any` allows a closed tool-step boundary. */
@@ -229,6 +233,16 @@ export async function compactContext(messages: ModelMessage[], options: {
       if (safe(cut) && suffixFits(cut)) { covered = cut; break; }
     }
   }
+  // Reference sessionMemoryCompact: use a previously extracted summary
+  // before paying for another summary request. Do not swallow a current
+  // user turn, split a native message group, or honor a stale digest.
+  const candidate = options.sessionMemory;
+  const memory = !options.memoryExtraction && !options.manual?.instructions &&
+    isValidSessionMemory(messages, candidate) && candidate.covered <= maxCut && safe(candidate.covered) &&
+    (!options.manual || candidate.covered === maxCut) &&
+    contextTokens(restoreCompactedContext(messages, candidate)) + systemTokens < Math.min(budget, originalEstimate) &&
+    hasClosedToolPairs(restoreCompactedContext(messages, candidate)) ? candidate : undefined;
+  if (memory) covered = memory.covered;
   if (covered <= floor || !safe(covered)) return cannotCompactSafely();
   const source = valid
     ? [summaryMessage(previous.summary), ...summaryView.slice(1, 1 + covered - previous.covered)]
@@ -243,13 +257,14 @@ export async function compactContext(messages: ModelMessage[], options: {
     - (options.outputReserve ?? 4096)
     - (options.toolReserve ?? 4096)
     - systemTokens - (options.manual?.instructions ? contextTokens([{ role: 'user', content: options.manual.instructions }]) + 64 : 0);
-  let boundedSource = trimSummarySource(source, summaryInputBudget);
+  let boundedSource = memory ? source : trimSummarySource(source, summaryInputBudget);
   let sourceWasTrimmed = boundedSource.length !== source.length;
+  if (options.memoryExtraction && sourceWasTrimmed) throw new ContextCompactionError('Proactive memory extraction requires the entire covered history.');
   const scope = options.scope ?? historyDigest([{ role: 'system', content: options.systemPrompt }]);
   // If an estimate triggered compaction prematurely, the original transcript
   // may still fit. Only fall back when the full context is safely within budget.
   // Do not silently send an oversized request after a failed compaction.
-  if (!options.manual && (failures.get(scope) ?? 0) >= MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES) {
+  if (!memory && !options.manual && (failures.get(scope) ?? 0) >= MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES) {
     if (originalFits) {
       observeMetrics({ strategy: 'fallback', beforeTokens: currentTokens + systemTokens, afterTokens: originalEstimate, budget });
       return effective;
@@ -260,7 +275,38 @@ export async function compactContext(messages: ModelMessage[], options: {
   const pre = await options.hooks?.run('PreCompact', { trigger, custom_instructions: options.manual?.instructions ?? null }, options.signal);
   options.signal?.throwIfAborted();
   if (pre?.blocked) throw new ContextCompactionError(pre.reason || 'PreCompact hook blocked compaction.');
+  const commitSnapshot = async (snapshot: Compaction, compacted: ModelMessage[], originalTokens: number) => {
+    // Shared Core owns compaction acceptance semantics; the CLI only
+    // provides token accounting and persisted transcript boundaries.
+    validateCompaction({
+      beforeTokens: originalTokens + systemTokens,
+      afterTokens: contextTokens(compacted) + systemTokens,
+      budgetTokens: budget,
+      summaryValid: true,
+      toolPairsClosed: hasClosedToolPairs(compacted),
+      preservesRequiredContext: compacted.length > 0 && compacted[0]?.role === 'user',
+    });
+    await options.persist(snapshot);
+    if (!options.memoryExtraction) failures.delete(scope);
+    emitMetrics({ strategy: 'summary', beforeTokens: currentTokens + systemTokens, afterTokens: contextTokens(compacted) + systemTokens, budget });
+    // PostCompact observes an already committed snapshot; never fall back or retry because it failed.
+    try {
+      const post = await options.hooks?.run('PostCompact', { trigger, compact_summary: snapshot.summary }, options.signal);
+      if (post?.blocked) console.error('PostCompact hook reported a failure after compaction was saved.');
+    } catch {
+      if (!options.signal?.aborted) console.error('PostCompact hook failed after compaction was saved.');
+    }
+    if (options.sessionId && options.hooks) {
+      // Reference post-compact SessionStart hook, after the durable boundary.
+      try { await options.hooks.run('SessionStart', { source: 'compact', session_id: options.sessionId }, options.signal); }
+      catch { if (!options.signal?.aborted) console.error('SessionStart compact hook failed after compaction was saved.'); }
+    }
+    options.signal?.throwIfAborted();
+    return compacted;
+
+  };
   try {
+  if (memory) return await commitSnapshot(memory, restoreCompactedContext(messages, memory), contextTokens(effective));
   // A verbose summary may be larger than the history it replaces. Retry once
   // with a smaller output budget; never persist an ineffective snapshot.
   const originalTokens = contextTokens(effective);
@@ -282,7 +328,7 @@ export async function compactContext(messages: ModelMessage[], options: {
     }), value => value.totalUsage); }
     catch (error) {
       options.signal?.throwIfAborted();
-      if (!isPromptTooLongError(error) || ptlRetries >= MAX_PTL_RETRIES) throw error;
+      if (options.memoryExtraction || !isPromptTooLongError(error) || ptlRetries >= MAX_PTL_RETRIES) throw error;
       const smaller = truncateHeadForPTLRetry(boundedSource);
       if (!smaller) throw error;
       boundedSource = smaller;
@@ -321,6 +367,7 @@ export async function compactContext(messages: ModelMessage[], options: {
     }
     const snapshot: Compaction = { covered, digest: historyDigest(messages.slice(0, covered)), summary: JSON.stringify(parsed) };
     if (sourceWasTrimmed) snapshot.summary = JSON.stringify({ ...fields, historyOmitted: true });
+    if (options.memoryExtraction && !isValidSessionMemory(messages, snapshot)) throw new ContextCompactionError('Incomplete proactive memory extraction.');
     const compacted = [summaryMessage(snapshot.summary), ...messages.slice(covered)];
     if (contextTokens(compacted) >= originalTokens) {
       lastError = new Error('Context summary did not reduce token estimate');
@@ -330,33 +377,7 @@ export async function compactContext(messages: ModelMessage[], options: {
       lastError = new Error('Compacted context still exceeds budget');
       continue;
     }
-    // Shared Core owns compaction acceptance semantics; the CLI only
-    // provides token accounting and persisted transcript boundaries.
-    validateCompaction({
-      beforeTokens: originalTokens + systemTokens,
-      afterTokens: contextTokens(compacted) + systemTokens,
-      budgetTokens: budget,
-      summaryValid: true,
-      toolPairsClosed: hasClosedToolPairs(compacted),
-      preservesRequiredContext: compacted.length > 0 && compacted[0]?.role === 'user',
-    });
-    await options.persist(snapshot);
-    failures.delete(scope);
-    emitMetrics({ strategy: 'summary', beforeTokens: currentTokens + systemTokens, afterTokens: contextTokens(compacted) + systemTokens, budget });
-    // PostCompact observes an already committed snapshot; never fall back or retry because it failed.
-    try {
-      const post = await options.hooks?.run('PostCompact', { trigger, compact_summary: snapshot.summary }, options.signal);
-      if (post?.blocked) console.error('PostCompact hook reported a failure after compaction was saved.');
-    } catch {
-      if (!options.signal?.aborted) console.error('PostCompact hook failed after compaction was saved.');
-    }
-    if (options.sessionId && options.hooks) {
-      // Reference post-compact SessionStart hook, after the durable boundary.
-      try { await options.hooks.run('SessionStart', { source: 'compact', session_id: options.sessionId }, options.signal); }
-      catch { if (!options.signal?.aborted) console.error('SessionStart compact hook failed after compaction was saved.'); }
-    }
-    options.signal?.throwIfAborted();
-    return compacted;
+    return await commitSnapshot(snapshot, compacted, originalTokens);
   }
   throw lastError ?? new Error('Context compaction failed');
   } catch (error) {

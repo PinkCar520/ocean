@@ -1,6 +1,7 @@
 import type { LifecycleHooks } from '../utils/lifecycle-hooks.js';
 import type { SessionStore, StoredSession } from '../utils/session-store.js';
 import { compactContext, contextTokens, type ContextBudgetOptions } from './compaction.js';
+import { sessionMemoryEnabled } from './sessionMemoryExtraction.js';
 import { restoreCompactedContext } from '../utils/compactBoundary.js';
 
 export async function manualCompactSession(options: ContextBudgetOptions & {
@@ -21,6 +22,7 @@ export async function manualCompactSession(options: ContextBudgetOptions & {
   const context = await compactContext(session.messages, {
     ...options, scope: session.id, sessionId: session.id, previous: session.compaction, usage: session.usage,
     manual: { instructions }, boundary: 'any',
+    sessionMemory: sessionMemoryEnabled() ? session.sessionMemory : undefined,
     persist: async snapshot => {
       options.verifyTrust?.();
       options.signal?.throwIfAborted();

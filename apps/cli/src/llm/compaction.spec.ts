@@ -499,3 +499,45 @@ it('reactively compacts a short transcript at a safe boundary and retains the la
   expect(persist).toHaveBeenCalledWith(expect.objectContaining({ covered: 2 }));
   expect(contextTokens(result)).toBeLessThan(contextTokens(messages));
 });
+
+
+it('extracts session memory into the existing manifest without activating a compact boundary and promotes it on pressure', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-proactive-memory-'));
+  try {
+    const { maybeExtractSessionMemory, shouldExtractSessionMemory } = await import('./sessionMemoryExtraction.js');
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(root);
+    const original: ModelMessage[] = [
+      { role: 'user', content: 'history '.repeat(12000) },
+      { role: 'assistant', content: 'completed work' },
+    ];
+    const saved = await store.save(session.id, root, original);
+    expect(shouldExtractSessionMemory(saved)).toBe(true);
+    generate.mockReset();
+    generate.mockResolvedValue({ text: JSON.stringify(summary) });
+    const disabled = await maybeExtractSessionMemory({ store, session: saved, model: {}, systemPrompt: '', enabled: false });
+    expect(disabled).toBe(saved);
+    expect(generate).not.toHaveBeenCalled();
+    const extracted = await maybeExtractSessionMemory({ store, session: saved, model: {}, systemPrompt: '', enabled: true });
+    expect(extracted.sessionMemory?.covered).toBe(original.length);
+    expect(extracted.compaction).toBeUndefined();
+    expect(extracted.compactBoundary).toBeUndefined();
+    expect(extracted.messages).toEqual(original);
+    expect(store.sessionMemoryPath(session.id, root)).toBeDefined();
+    const restored = await new SessionStore(join(root, 'sessions')).loadPersisted(session.id, root);
+    expect(restored.sessionMemory).toEqual(extracted.sessionMemory);
+    expect(shouldExtractSessionMemory(restored)).toBe(false);
+    const extended: ModelMessage[] = [...original, { role: 'user', content: 'continue the task' }];
+    const persist = vi.fn();
+    const projected = await compactContext(extended, {
+      model: {}, systemPrompt: '', budget: 5000, sessionMemory: restored.sessionMemory, scope: 'reuse-memory', persist,
+    });
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(persist).toHaveBeenCalledWith(restored.sessionMemory);
+    expect(projected.at(-1)).toEqual(extended.at(-1));
+    await store.save(session.id, root, []);
+    const cleared = await store.loadPersisted(session.id, root);
+    expect(cleared.sessionMemory).toBeUndefined();
+    expect(store.sessionMemoryPath(session.id, root)).toBeUndefined();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

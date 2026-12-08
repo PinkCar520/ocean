@@ -17,6 +17,7 @@ import { createCliToolAuthorization } from '../tools/core-tool-authorization.js'
 import { compactContext, type CompactionMetrics } from '../llm/compaction.js';
 import { ContextWarning } from './ContextWarning.js';
 import { manualCompactSession } from '../llm/manualCompact.js';
+import { maybeExtractSessionMemory, sessionMemoryEnabled } from '../llm/sessionMemoryExtraction.js';
 import { toAgentToolSet, createAgentMcpHost } from '../tools/index.js';
 import { discoverSkills } from '../skills/loader.js';
 import { SkillAvailability } from '../skills/availability.js';
@@ -368,6 +369,7 @@ export function InkApp(props: InkAppProps) {
           model, ...props.modelRouter.getCompactionOptions(), systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal: abortController.signal,
           reservedMessages: reservation?.historicalData, scope: sessionId, previous: props.activeSession.session.compaction,
           usage: props.activeSession.session.usage,
+          sessionMemory: sessionMemoryEnabled() ? props.activeSession.session.sessionMemory : undefined,
           onMetrics: metrics => setContextMetrics({ sessionId, modelId: props.modelRouter.resolveModel(props.modelRouter.getSelection().model ?? undefined).id, metrics }),
           persist: async snapshot => {
             props.activeSession.session = await props.sessionStore.saveCompaction(sessionId, props.workspace, snapshot);
@@ -400,6 +402,10 @@ export function InkApp(props: InkAppProps) {
       if (!persisted) throw new Error('Shared Agent Core completed without a persisted session');
       props.activeSession.session = persisted;
       setMessageView(previous => acceptTranscript(previous, persisted.messages));
+      if (sessionMemoryEnabled()) props.activeSession.session = await maybeExtractSessionMemory({
+        store: props.sessionStore, session: persisted, model, ...props.modelRouter.getCompactionOptions(), systemPrompt,
+        signal: abortController.signal, verifyTrust: props.toolContext.verifyWorkspaceTrust,
+      });
     } catch (err: any) {
       const saved = await props.sessionStore.loadPersisted(props.activeSession.session.id, props.workspace).catch(() => undefined);
       if (saved) props.activeSession.session = saved;
