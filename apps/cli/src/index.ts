@@ -86,7 +86,7 @@ program
   .option('--replay-user-messages', 'Acknowledge each structured user message')
   .addOption(new Option('--output-format <format>', 'Print output format').choices(['text', 'json', 'stream-json']))
   .addOption(new Option('-c, --continue', 'Continue the latest session').conflicts('resume'))
-  .option('-r, --resume <session-id>', 'Resume a session by ID')
+  .option('-r, --resume [session-id-or-title]', 'Resume a conversation or open the session picker')
   .option('--fork-session', 'Continue a conversation in a new session')
   .option('--session-id <uuid>', 'Use a specific UUID for a new local session')
   .addOption(new Option('--system-prompt <text>', 'Replace the Agent system prompt').conflicts('systemPromptFile'))
@@ -112,6 +112,11 @@ program
   .action(async (query, options) => {
     const gatewayUrl = process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000';
     const workspace = path.resolve(options.workspace);
+    const resumePicker = options.resume === true;
+    if (resumePicker && (options.print || query !== undefined || !process.stdin.isTTY || options.gateway || options.forkSession || options.sessionId)) {
+      program.error('error: --resume without an argument requires a local interactive terminal');
+    }
+    if (resumePicker) options.resume = undefined;
 
     if (options.gateway && options.addDir.length) program.error('error: --add-dir is available for local execution only');
     const commandAdditionalDirectories = [...new Set((options.addDir as string[]).map(directory => resolveWorkingDirectory(directory, workspace, os.homedir())))];
@@ -296,6 +301,7 @@ program
         workspace,
         continueSession: options.continue,
         resume: options.resume,
+        resumePicker,
         newSessionId: options.sessionId,
         forkSession: options.forkSession,
         commandAdditionalDirectories,

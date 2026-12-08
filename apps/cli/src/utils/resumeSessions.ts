@@ -1,4 +1,8 @@
-import type { SessionStore, StoredSession } from './session-store.js';
+import type { SessionStore, StoredSession, ResumeCatalogEntry } from './session-store.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import * as path from 'node:path';
+import { realpath } from 'node:fs/promises';
 
 /** Session selection is a user-only projection of the existing durable store.
  * Never broaden the workspace authorization or load a child agent as a root. */
@@ -11,9 +15,9 @@ export function resumableSessions(sessions: readonly StoredSession[], currentId?
     && session.messages.length > 0 && typeof session.title === 'string');
 }
 
-export function searchResumeSessions(sessions: readonly StoredSession[], query: string): StoredSession[] {
+export function searchResumeSessions<T extends Pick<StoredSession, 'title' | 'id' | 'worktree' | 'gitBranch' | 'tag' | 'workspace'>>(sessions: readonly T[], query: string): T[] {
   const needle = query.trim().toLowerCase();
-  return sessions.filter(session => !needle || [session.title, session.id, session.worktree?.branch ?? '']
+  return sessions.filter(session => !needle || [session.title, session.id, session.worktree?.branch ?? session.gitBranch ?? '', session.tag ?? '', session.workspace]
     .some(value => safeSessionText(value).toLowerCase().includes(needle)));
 }
 
@@ -37,4 +41,49 @@ export async function resolveResumeSession(store: SessionStore, workspace: strin
   const session = await store.load(matches[0].id, workspace);
   if (session.subagent) throw new Error('Cannot resume a child agent as a root session.');
   return session;
+}
+
+const git = promisify(execFile);
+async function readGit(workspace: string, args: string[]): Promise<string | undefined> {
+  // No shell, no repository hooks, no network or write operations.
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
+  try {
+    const { stdout } = await git('git', args, { cwd: workspace, timeout: 2500, maxBuffer: 256 * 1024, encoding: 'utf8', env: { ...env, GIT_OPTIONAL_LOCKS: '0' } });
+    return stdout;
+  } catch { return undefined; }
+}
+
+export async function currentGitBranch(workspace: string): Promise<string | undefined> {
+  return (await readGit(workspace, ['symbolic-ref', '--quiet', '--short', 'HEAD']))?.trim() || undefined;
+}
+
+export async function relatedWorktrees(workspace: string): Promise<string[]> {
+  const output = await readGit(workspace, ['worktree', 'list', '--porcelain', '-z']);
+  if (!output) return [];
+  const roots = new Set<string>();
+  for (const field of output.split('\0')) {
+    if (!field.startsWith('worktree ')) continue;
+    const value = field.slice(9);
+    if (!path.isAbsolute(value)) continue;
+    roots.add(path.resolve(value));
+    try { roots.add(await realpath(value)); } catch { /* stale worktree, only discovery */ }
+  }
+  return [...roots];
+}
+
+export function filterResumeCatalog(entries: readonly ResumeCatalogEntry[], query: string, branch?: string, worktree?: string, tag?: string): ResumeCatalogEntry[] {
+  return searchResumeSessions(entries, query).filter(entry =>
+    (!branch || (entry.worktree?.branch ?? entry.gitBranch) === branch) &&
+    (!worktree || path.resolve(entry.worktree?.path ?? entry.workspace) === worktree) &&
+    (!tag || entry.tag === tag));
+}
+
+/** POSIX shell guidance only; never evaluated by Ocean. Refuse control characters
+ * and invalid session IDs instead of displaying an ambiguous shell command. */
+export function crossProjectResumeCommand(workspace: string, id: string): string {
+  if (!path.isAbsolute(workspace) || /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(workspace) ||
+      !/^[a-zA-Z0-9_-]{1,64}$/.test(id)) throw new Error('Invalid resume location.');
+  const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
+  return 'cd ' + quote(workspace) + ' && ocean --resume ' + quote(id);
 }

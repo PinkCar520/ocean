@@ -66,6 +66,7 @@ export interface InkAppProps {
   /** Returns the current policy fingerprint for drift detection. */
   getPolicyVersion: () => string;
   requestLogin?: () => void;
+  initialResumePicker?: boolean;
   sessionLifecycle?: {
     start(id: string, source: SessionStartSource): Promise<void>;
     end(id: string, reason: SessionEndReason): Promise<void>;
@@ -121,7 +122,7 @@ export function InkApp(props: InkAppProps) {
   const mcpInput = useRef<McpPanelInput | null>(null);
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
-  const [resumeOpen, setResumeOpen] = useState(false);
+  const [resumeOpen, setResumeOpen] = useState(!!props.initialResumePicker);
   const resumeInput = useRef<OceanInputHandler | null>(null);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const recentDenials = useMemo(() => new RecentDenials(), [userId, props.workspace, props.activeSession.session.id]);
@@ -772,7 +773,7 @@ async function resolveDisplayName(apiKey: string | null): Promise<string | undef
 /**
  * Initialize and render the Ink app
  */
-type InkAppOptions = { modelId?: string; userId: string; workspace: string; continueSession?: boolean; resume?: string; newSessionId?: string; forkSession?: boolean; commandAdditionalDirectories?: readonly string[] };
+type InkAppOptions = { modelId?: string; userId: string; workspace: string; continueSession?: boolean; resume?: string; resumePicker?: boolean; newSessionId?: string; forkSession?: boolean; commandAdditionalDirectories?: readonly string[] };
 
 export async function runInkApp(options: InkAppOptions) {
   let next = options;
@@ -899,6 +900,7 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
       getPolicyVersion={() => approvalPolicy.getPolicyVersion()}
       requestLogin={() => { terminalExit.action = 'login'; }}
       sessionLifecycle={sessionLifecycle}
+      initialResumePicker={options.resumePicker}
     />,
     { exitOnCtrlC: false },
   );

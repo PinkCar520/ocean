@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ModelMessage } from 'ai';
+import { resolveResumeSession, resumableSessions, currentGitBranch } from './resumeSessions.js';
 import { advanceMessageChain, assertMessageChain, type MessageChain } from './messageChain.js';
 import { hydrateSessionTranscript, recordTranscript, type TranscriptPointer } from './sessionTranscript.js';
 import type { CompactBoundary } from './compactBoundary.js';
@@ -107,7 +108,15 @@ export interface StoredSession {
   /** Provider-reported context size for the saved transcript. */
   usage?: TokenUsageSnapshot;
   worktree?: { path: string; branch: string; runId?: string };
+  gitBranch?: string;
+  tag?: string;
 }
+
+/** Read-only picker projection. Foreign project transcripts are never returned. */
+export type ResumeCatalogEntry = Pick<StoredSession, 'id' | 'workspace' | 'title' | 'updatedAt' | 'worktree' | 'gitBranch' | 'tag'> & {
+  messageCount: number;
+  messages?: ModelMessage[];
+};
 
 export class SessionStore {
   private readonly journalRetentionMs: number;
@@ -264,15 +273,31 @@ export class SessionStore {
   }
 
   async list(workspace: string): Promise<StoredSession[]> {
+    return this.scanSessions(session => session.workspace === path.resolve(workspace));
+  }
+
+  /** Explicit user-facing discovery only; no unscoped load or mutation API. */
+  async listResumeCatalog(workspace: string, related: readonly string[], allProjects: boolean, currentId?: string): Promise<ResumeCatalogEntry[]> {
+    const root = path.resolve(workspace);
+    const roots = new Set([root, ...related.map(value => path.resolve(value))]);
+    const sessions = resumableSessions(await this.scanSessions(session => allProjects || roots.has(session.workspace)), currentId);
+    return sessions.map(session => ({
+      id: session.id, workspace: session.workspace, title: session.title, updatedAt: session.updatedAt,
+      worktree: session.worktree, gitBranch: session.gitBranch, tag: session.tag,
+      messageCount: session.messages.length,
+      ...(session.workspace === root ? { messages: session.messages } : {}),
+    }));
+  }
+
+  private async scanSessions(include: (session: StoredSession) => boolean): Promise<StoredSession[]> {
     await this.ensureDirectory();
-    const resolvedWorkspace = path.resolve(workspace);
     const entries = await fs.readdir(this.rootDir, { withFileTypes: true });
     const sessions: StoredSession[] = [];
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
       try {
         const session = await this.readFile(path.join(this.rootDir, entry.name));
-        if (session.workspace === resolvedWorkspace) sessions.push(session);
+        if (include(session)) sessions.push(session);
       } catch {
         // Ignore corrupt/unreadable session files and keep other sessions available.
       }
@@ -285,18 +310,18 @@ export class SessionStore {
     resume?: string; continueSession?: boolean; forkSession?: boolean; newSessionId?: string;
   }): Promise<StoredSession> {
     if (options.forkSession) {
-      const sourceId = options.resume ?? (options.continueSession ? (await this.list(workspace))[0]?.id : undefined);
+      const sourceId = options.resume ? (await resolveResumeSession(this, workspace, options.resume)).id : (options.continueSession ? resumableSessions(await this.list(workspace))[0]?.id : undefined);
       if (!sourceId) throw new Error('No saved session is available to fork.');
       return this.fork(sourceId, workspace, options.newSessionId);
     }
-    if (options.resume) return this.load(options.resume, workspace);
+    if (options.resume) return resolveResumeSession(this, workspace, options.resume);
     if (options.continueSession) return this.latestOrCreate(workspace);
     return this.createDraft(workspace, 'New session', options.newSessionId);
   }
 
   async latestOrCreate(workspace: string): Promise<StoredSession> {
     await this.pruneJournal().catch(() => undefined);
-    const latest = (await this.list(workspace))[0];
+    const latest = resumableSessions(await this.list(workspace))[0];
     return latest ?? this.createDraft(workspace);
   }
 
@@ -351,6 +376,8 @@ export class SessionStore {
       messages: original.messages,
       compaction: original.compaction,
       usage: original.usage,
+      gitBranch: original.gitBranch,
+      tag: original.tag,
     };
     await this.write(fork, true);
     return fork;
@@ -365,6 +392,17 @@ export class SessionStore {
     if (session.subagent || !session.messages.length || session.coreTurn?.ownerPid !== undefined)
       throw new Error('Cannot rename an empty, child, or active session.');
     session.title = value;
+    await this.write(session);
+    return session;
+  }
+
+  async tagForResume(id: string, workspace: string, tag: string): Promise<StoredSession> {
+    const value = tag.trim();
+    if (value.length > 40 || /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(value)) throw new Error('Invalid session tag.');
+    const session = await this.loadPersisted(id, workspace);
+    if (session.subagent || !session.messages.length || session.coreTurn?.ownerPid !== undefined)
+      throw new Error('Cannot tag an empty, child, or active session.');
+    session.tag = value || undefined;
     await this.write(session);
     return session;
   }
@@ -697,6 +735,8 @@ export class SessionStore {
   /** Single commit authority. Sync the log before advancing the manifest,
    * which never duplicates the conversation body. */
   private async commitTranscript(file: string, current: StoredSession | undefined, next: StoredSession): Promise<void> {
+    // Record the historical branch once, not the branch of a later picker invocation.
+    if (!current && next.gitBranch === undefined) next.gitBranch = await currentGitBranch(next.workspace);
     next.transcript = await recordTranscript(file, current, next);
     const { messages: _messages, messageChain: _chain, compactBoundary: _boundary, ...manifest } = next;
     await atomicWriteFile(file, JSON.stringify(manifest), { defaultMode: 0o600 });
@@ -724,6 +764,7 @@ export class SessionStore {
       const serialized = JSON.stringify(next);
       if (Buffer.byteLength(serialized, 'utf-8') > MAX_SESSION_BYTES) throw new Error('Session exceeds local storage limit.');
       await this.commitTranscript(filePath, current, next);
+      session.gitBranch = next.gitBranch;
       session.revision = next.revision;
       session.transcript = next.transcript;
       session.messageChain = next.messageChain;

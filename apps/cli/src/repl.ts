@@ -47,6 +47,7 @@ interface ReplOptions {
   singleQuery?: string;
   print?: 'text' | 'json' | 'stream-json';
   resume?: string;
+  resumePicker?: boolean;
   newSessionId?: string;
   forkSession?: boolean;
   forkAt?: string;
@@ -106,6 +107,7 @@ export async function runRepl(options: ReplOptions) {
       workspace: options.workspace,
       continueSession: options.continueSession,
       resume: options.resume,
+      resumePicker: options.resumePicker,
       newSessionId: options.newSessionId,
       forkSession: options.forkSession,
       commandAdditionalDirectories: options.commandAdditionalDirectories,
@@ -527,10 +529,10 @@ async function runSingleQuery(
   let session = sessionStore && (
     options.continueSession
       ? options.forkSession
-        ? (await sessionStore.list(options.workspace))[0]
+        ? resumableSessions(await sessionStore.list(options.workspace))[0]
         : await sessionStore.latestOrCreate(options.workspace)
       : options.resume
-        ? await sessionStore.load(options.resume, options.workspace)
+        ? await resolveResumeSession(sessionStore, options.workspace, options.resume)
         : await sessionStore.create(options.workspace, 'New session', options.newSessionId)
   );
   if (options.forkSession && sessionStore) {
