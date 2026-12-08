@@ -796,10 +796,13 @@ it('opens resume search, previews and selects a durable session without model in
     const selected = vi.fn(async (_id: string) => {});
     await withTerminal(<ResumePicker store={store} workspace={root} currentId="current" onSelect={selected} onCancel={() => {}} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Fix checkout'));
+      t.reset();
       await t.key('checkout');
-      await vi.waitFor(() => expect(t.read()).toContain('checkout'));
+      await vi.waitFor(() => expect(t.read()).toMatch(/⌕ checkout/));
+      t.reset();
       await t.key('\x16');
       await vi.waitFor(() => expect(t.read()).toContain('Preview fixture'));
+      t.reset();
       await t.key('\r');
       await vi.waitFor(() => expect(selected).toHaveBeenCalledWith(session.id));
     });

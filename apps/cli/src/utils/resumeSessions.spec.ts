@@ -60,7 +60,7 @@ it('discovers other projects only as metadata, keeps load and tag workspace-scop
 it('discovers actual Git worktrees and filters saved branch and worktree metadata independently', async () => {
   const { execFileSync } = await import('node:child_process');
   const { mkdir } = await import('node:fs/promises');
-  const { relatedWorktrees, currentGitBranch, filterResumeCatalog } = await import('./resumeSessions.js');
+  const { relatedWorktrees, currentGitBranch, filterResumeCatalog, isRelatedResumeWorkspace, relatedResumeTarget } = await import('./resumeSessions.js');
   const root = await mkdtemp(join(tmpdir(), 'ocean-resume-worktree-'));
   const workspace = join(root, 'repo'), second = join(root, 'linked');
   try {
@@ -79,8 +79,13 @@ it('discovers actual Git worktrees and filters saved branch and worktree metadat
     // macOS may canonicalize /var to /private/var in Git's listing.
     const { realpath } = await import('node:fs/promises');
     expect(paths).toContain(await realpath(second));
+    expect(await isRelatedResumeWorkspace(workspace, second)).toBe(true);
+    expect(await isRelatedResumeWorkspace(workspace, root)).toBe(false);
+    await expect(relatedResumeTarget(store, workspace, b.id)).resolves.toMatchObject({ workspace: second, id: b.id, sourceWorkspace: workspace });
     const catalog = await store.listResumeCatalog(workspace, [...paths, second], false);
     expect(filterResumeCatalog(catalog, '', 'feature').map(x => x.id)).toEqual([b.id]);
     expect(filterResumeCatalog(catalog, '', undefined, workspace).map(x => x.id)).toEqual([a.id]);
+    git('worktree', 'remove', second);
+    expect(await isRelatedResumeWorkspace(workspace, second)).toBe(false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

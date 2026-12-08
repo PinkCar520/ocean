@@ -22,7 +22,7 @@ import { McpPanel, type McpPanelInput } from './mcp-panel.js';
 import { SkillsPanel } from './skills-panel.js';
 import { ModelPicker } from './ModelPicker.js';
 import { ResumePicker } from './ResumePicker.js';
-import { resolveResumeSession, resumableSessions, safeSessionText } from '../utils/resumeSessions.js';
+import { isRelatedResumeWorkspace, relatedResumeTarget, resolveResumeSession, resumableSessions, safeSessionText, type WorktreeResumeTarget } from '../utils/resumeSessions.js';
 import { PermissionRuleList } from './permissions/PermissionRuleList.js';
 import { RecentDenials } from '../utils/permissions/recentDenials.js';
 import { getDirectoryCompletions } from '../utils/permissions/directoryCompletion.js';
@@ -67,6 +67,7 @@ export interface InkAppProps {
   getPolicyVersion: () => string;
   requestLogin?: () => void;
   initialResumePicker?: boolean;
+  requestWorktreeResume?: (target: WorktreeResumeTarget) => void;
   sessionLifecycle?: {
     start(id: string, source: SessionStartSource): Promise<void>;
     end(id: string, reason: SessionEndReason): Promise<void>;
@@ -411,6 +412,13 @@ export function InkApp(props: InkAppProps) {
 
   const resumeSession = async (argument: string) => {
     props.toolContext.verifyWorkspaceTrust?.();
+    const target = props.requestWorktreeResume ? await relatedResumeTarget(props.sessionStore, props.workspace, argument) : undefined;
+    if (target) {
+      props.toolContext.verifyWorkspaceTrust?.();
+      props.requestWorktreeResume?.(target);
+      exit();
+      return;
+    }
     const next = await resolveResumeSession(props.sessionStore, props.workspace, argument);
     props.toolContext.verifyWorkspaceTrust?.();
     if (next.id !== props.activeSession.session.id) {
@@ -705,6 +713,18 @@ export function InkApp(props: InkAppProps) {
       {resumeOpen && <ResumePicker store={props.sessionStore} workspace={props.workspace}
         currentId={props.activeSession.session.id} verifyTrust={props.toolContext.verifyWorkspaceTrust}
         inputRouter={resumeInput} onCancel={() => { setResumeOpen(false); setCommandOutput('Resume cancelled'); setCommandType('help'); }}
+        onWorktreeSelect={props.requestWorktreeResume ? async (id, workspace) => {
+          const release = submissionGuard.tryAcquire();
+          if (!release) throw new Error('Another submission is active.');
+          try {
+            props.toolContext.verifyWorkspaceTrust?.();
+            const target = await relatedResumeTarget(props.sessionStore, props.workspace, id);
+            if (!target || target.workspace !== workspace) throw new Error('The selected worktree changed.');
+            props.toolContext.verifyWorkspaceTrust?.();
+            props.requestWorktreeResume?.(target);
+            exit();
+          } finally { release(); }
+        } : undefined}
         onSelect={async id => {
           const release = submissionGuard.tryAcquire();
           if (!release) throw new Error('Another submission is active.');
@@ -773,24 +793,52 @@ async function resolveDisplayName(apiKey: string | null): Promise<string | undef
 /**
  * Initialize and render the Ink app
  */
-type InkAppOptions = { modelId?: string; userId: string; workspace: string; continueSession?: boolean; resume?: string; resumePicker?: boolean; newSessionId?: string; forkSession?: boolean; commandAdditionalDirectories?: readonly string[] };
+type InkAppOptions = { modelId?: string; userId: string; workspace: string; continueSession?: boolean; resume?: string; resumePicker?: boolean; newSessionId?: string; forkSession?: boolean; commandAdditionalDirectories?: readonly string[]; worktreeSource?: string };
+type InkSessionExit = { action: 'login' | 'exit' } | { action: 'worktree'; target: WorktreeResumeTarget; previousId?: string };
 
 export async function runInkApp(options: InkAppOptions) {
   let next = options;
   for (;;) {
-    const action = await runInkSession(next);
-    if (action !== 'login') return;
+    let result: InkSessionExit;
+    try { result = await runInkSession(next); }
+    catch (error) {
+      // A declined or invalid destination never inherits the previous Host.
+      // The existing source conversation remains on disk and can be reopened.
+      if (!next.worktreeSource) throw error;
+      process.stderr.write('Unable to resume worktree: ' + safeSessionText(String(error)) + '\n');
+      return;
+    }
+    if (result.action === 'worktree') {
+      const { target } = result;
+      // The previous Host has already ended its lifecycle and disconnected MCP.
+      // Do not carry its approval coordinator, temporary directory grants or modes.
+      next = { userId: next.userId, workspace: target.workspace, resume: target.id, worktreeSource: target.sourceWorkspace };
+      continue;
+    }
+    if (result.action !== 'login') return;
     // Release the old Ink host before using the same authentication entrypoint
     // as ocean login. A changed identity starts a fresh conversation.
     const authenticated = await ensureAuth(process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000', true);
     if (!authenticated) return;
-    next = { userId: await getAutoUserId(), workspace: options.workspace, commandAdditionalDirectories: options.commandAdditionalDirectories };
+    next = { userId: await getAutoUserId(), workspace: next.workspace, commandAdditionalDirectories: next.commandAdditionalDirectories };
   }
 }
 
-async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> {
+async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
   // Direct native Host entry owns consent before any project initialization.
   const verifyWorkspaceTrust = await ensureWorkspaceTrust(options.workspace, confirmWorkspaceTrust);
+  if (options.worktreeSource && !await isRelatedResumeWorkspace(options.worktreeSource, options.workspace))
+    throw new Error('The destination is no longer a registered worktree of the source repository.');
+  verifyWorkspaceTrust();
+  const sessionStore = new SessionStore();
+  if (options.resume && !options.worktreeSource && !options.forkSession) {
+    const target = await relatedResumeTarget(sessionStore, options.workspace, options.resume);
+    if (target) return { action: 'worktree', target };
+  }
+  // Validate and load the session before discovering project skills or MCP.
+  const activeSession: { session: StoredSession } = {
+    session: await sessionStore.openInteractive(options.workspace, options),
+  };
   const cliConfig: CliConfig = {
     defaultAiProvider: process.env.DEFAULT_AI_PROVIDER,
     deepseekApiKey: process.env.DEEPSEEK_API_KEY,
@@ -825,14 +873,6 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
     await mcpManager.connectAll();
     mcpTools = await mcpManager.getAllTools();
   } catch { /* skip */ }
-
-  const sessionStore = new SessionStore();
-  // Default: every interactive launch starts a fresh conversation; previous
-  // sessions are persisted and can be reopened with -r/--resume or -c/--continue.
-  // A fresh conversation stays in memory and is only written once it has messages.
-  const activeSession: { session: StoredSession } = {
-    session: await sessionStore.openInteractive(options.workspace, options),
-  };
 
   const modes = new Map<string, PermissionMode>();
   const toolContext: ToolContext = {
@@ -869,7 +909,7 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
   const apiKey = await resolveApiKey();
   const displayName = await resolveDisplayName(apiKey);
 
-  const terminalExit: { action: 'login' | 'exit' } = { action: 'exit' };
+  const terminalExit: { result: InkSessionExit } = { result: { action: 'exit' } };
   const loadHooks = () => LifecycleHooks.load(options.workspace, undefined, verifyWorkspaceTrust, () => modelRouter.getModel());
   const sessionLifecycle = {
     start: (id: string, source: SessionStartSource) => runSessionLifecycle(loadHooks, 'SessionStart', { session_id: id, source }),
@@ -898,7 +938,8 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
       approvalCoordinator={approvalCoordinator}
       approvalHandler={approvalHandler}
       getPolicyVersion={() => approvalPolicy.getPolicyVersion()}
-      requestLogin={() => { terminalExit.action = 'login'; }}
+      requestLogin={() => { terminalExit.result = { action: 'login' }; }}
+      requestWorktreeResume={target => { terminalExit.result = { action: 'worktree', target, previousId: activeSession.session.id }; }}
       sessionLifecycle={sessionLifecycle}
       initialResumePicker={options.resumePicker}
     />,
@@ -908,7 +949,7 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
   await waitUntilExit();
   } finally {
     try {
-      await sessionLifecycle.end(activeSession.session.id, terminalExit.action === 'login' ? 'logout' : 'prompt_input_exit');
+      await sessionLifecycle.end(activeSession.session.id, terminalExit.result.action === 'login' ? 'logout' : terminalExit.result.action === 'worktree' ? 'resume' : 'prompt_input_exit');
     } finally {
       await mcpManager.disconnectAll();
     }
@@ -916,7 +957,7 @@ async function runInkSession(options: InkAppOptions): Promise<'login' | 'exit'> 
   if (activeSession.session.messages.length > 0) {
     process.stdout.write(`\nResume this session with:\nocean --resume ${activeSession.session.id}\n`);
   }
-  return terminalExit.action;
+  return terminalExit.result;
 }
 
 function findSkillsDir(startDir: string): string | null {

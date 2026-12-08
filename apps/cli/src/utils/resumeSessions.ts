@@ -87,3 +87,43 @@ export function crossProjectResumeCommand(workspace: string, id: string): string
   const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
   return 'cd ' + quote(workspace) + ' && ocean --resume ' + quote(id);
 }
+
+
+/** Verify the target is still a registered linked worktree of the same Git
+ * repository. Catalog entries are not authority: recheck before Host teardown
+ * and again after destination trust is established. */
+export async function isRelatedResumeWorkspace(source: string, target: string): Promise<boolean> {
+  try {
+    if (!path.isAbsolute(target)) return false;
+    const [from, to] = await Promise.all([realpath(source), realpath(target)]);
+    if (from === to) return false;
+    const roots = await relatedWorktrees(from);
+    if (!roots.includes(to)) return false;
+    const [a, b] = await Promise.all([
+      readGit(from, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+      readGit(to, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+    ]);
+    if (!a?.trim() || !b?.trim()) return false;
+    const [commonA, commonB] = await Promise.all([realpath(a.trim()), realpath(b.trim())]);
+    return commonA === commonB && (await relatedWorktrees(to)).includes(from);
+  } catch { return false; }
+}
+
+export type WorktreeResumeTarget = { workspace: string; id: string; sourceWorkspace: string };
+
+/** Resolve a foreign candidate without loading its transcript. Only an
+ * explicitly selected, currently registered same-repo worktree may restart
+ * the interactive Host. Unrelated projects retain shell handoff. */
+export async function relatedResumeTarget(store: SessionStore, source: string, argument: string): Promise<WorktreeResumeTarget | undefined> {
+  const value = argument.trim();
+  if (!value) return;
+  const related = await relatedWorktrees(source);
+  const catalog = await store.listResumeCatalog(source, related, false);
+  const exact = catalog.filter(entry => entry.id === value);
+  const matches = exact.length ? exact : catalog.filter(entry => entry.title === value);
+  if (matches.length > 1) throw new Error('Multiple sessions match this title. Use /resume to choose a session.');
+  const entry = matches[0];
+  if (!entry || entry.workspace === path.resolve(source)) return;
+  if (!await isRelatedResumeWorkspace(source, entry.workspace)) throw new Error('The selected worktree is no longer registered with this repository.');
+  return { workspace: entry.workspace, id: entry.id, sourceWorkspace: source };
+}

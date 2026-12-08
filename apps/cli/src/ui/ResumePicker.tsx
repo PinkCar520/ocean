@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Box, Text, useStdout } from 'ink';
 import { useOceanInput, type OceanInputHandler } from '../hooks/useOceanInput.js';
 import type { SessionStore, ResumeCatalogEntry } from '../utils/session-store.js';
-import { crossProjectResumeCommand, currentGitBranch, filterResumeCatalog, relatedWorktrees, safeSessionText } from '../utils/resumeSessions.js';
+import { crossProjectResumeCommand, currentGitBranch, filterResumeCatalog, isRelatedResumeWorkspace, relatedWorktrees, safeSessionText } from '../utils/resumeSessions.js';
 import { resolve } from 'node:path';
 import { cliColors } from './design/tokens.js';
 import { cliSymbols, selectionMarker } from './design/symbols.js';
@@ -10,9 +10,10 @@ import { moveFocus } from './CustomSelect.js';
 
 type Mode = 'list' | 'preview' | 'rename' | 'tag' | 'handoff';
 type View = { sessions: ResumeCatalogEntry[]; mode: Mode; index: number; query: string; busy: boolean; error: string; all: boolean; branch?: string; worktree?: string; tag?: string; command?: string };
-export function ResumePicker({ store, workspace, currentId, verifyTrust, onSelect, onCancel, inputRouter }: {
+export function ResumePicker({ store, workspace, currentId, verifyTrust, onSelect, onWorktreeSelect, onCancel, inputRouter }: {
   store: SessionStore; workspace: string; currentId: string; verifyTrust?: () => void;
   onSelect: (id: string) => Promise<void>; onCancel: () => void;
+  onWorktreeSelect?: (id: string, workspace: string) => Promise<void>;
   inputRouter?: React.MutableRefObject<OceanInputHandler | null>;
 }) {
   const { stdout } = useStdout();
@@ -64,15 +65,18 @@ export function ResumePicker({ store, workspace, currentId, verifyTrust, onSelec
   const submit = async () => {
     const session = selected();
     if (!session || live.current.busy || done.current) return;
-    if (!local(session)) {
-      try { publish({ mode: 'handoff', command: crossProjectResumeCommand(session.workspace, session.id), error: '' }); }
-      catch (error) { publish({ error: safeSessionText(String(error)) }); }
-      return;
-    }
     publish({ busy: true, error: '' });
     try {
       verifyTrust?.();
-      await onSelect(session.id);
+      if (!local(session)) {
+        if (onWorktreeSelect && await isRelatedResumeWorkspace(workspace, session.workspace)) {
+          verifyTrust?.();
+          await onWorktreeSelect(session.id, session.workspace);
+        } else {
+          publish({ mode: 'handoff', command: crossProjectResumeCommand(session.workspace, session.id), busy: false });
+          return;
+        }
+      } else await onSelect(session.id);
       done.current = true;
     } catch (error) {
       publish({ busy: false, error: safeSessionText(String(error)) });
@@ -148,7 +152,7 @@ export function ResumePicker({ store, workspace, currentId, verifyTrust, onSelec
   });
   const results = resultsFor(view);
   const focus = results[view.index];
-  const count = Math.max(1, Math.min(10, Math.floor(((stdout.rows || 24) - 11) / 2)));
+  const count = Math.max(1, Math.min(10, Math.floor(((stdout.rows || 24) - 13) / 2)));
   const start = Math.max(0, Math.min(view.index - count + 1, results.length - count));
   const rows = results.slice(start, start + count);
   return <Box flexDirection="column">
