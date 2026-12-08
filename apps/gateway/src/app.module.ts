@@ -5,6 +5,7 @@ import { AuditModule } from './audit/audit.module';
 import { AuditController } from './audit/audit.controller';
 import { PrivacyModule } from './privacy/privacy.module';
 import { ConfigModule } from '@nestjs/config';
+import { gatewayEnvFilePaths } from './config/gateway-env-files';
 import { AuthModule } from './auth/auth.module';
 import { ChatModule } from './chat/chat.module';
 import { PrismaModule } from './prisma/prisma.module';
@@ -33,7 +34,7 @@ import { WorkspaceModule } from './workspace/workspace.module';
  */
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({ isGlobal: true, envFilePath: gatewayEnvFilePaths() }),
     PrismaModule, // ← 全局数据库模块
     SpaceModule, // ← 全局 Space 数据边界（Phase 5）
     MetricsModule, // ← 全局运行指标（Phase 7）

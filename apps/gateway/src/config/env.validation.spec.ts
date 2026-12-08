@@ -6,7 +6,7 @@ describe('env.validation (Phase 7 production config fail-fast)', () => {
     DATABASE_URL:
       'postgresql://app:realpass@pg.internal:5432/ocean?schema=public',
     JWT_SECRET: 'x'.repeat(40),
-    DASHSCOPE_API_KEY: 'sk-real',
+    DEEPSEEK_API_KEY: 'sk-fixture',
   };
 
   it('accepts a fully valid production config', () => {
@@ -64,22 +64,43 @@ describe('env.validation (Phase 7 production config fail-fast)', () => {
   });
 
   it('rejects missing AI provider key for the default provider', () => {
-    const v = validateProductionConfig({ ...base, DASHSCOPE_API_KEY: '' });
+    const v = validateProductionConfig({ ...base, DEEPSEEK_API_KEY: '' });
     expect(
       v.some(
         (x) =>
-          x.key === 'DASHSCOPE_API_KEY' &&
+          x.key === 'DEEPSEEK_API_KEY' &&
           x.reason.includes('required by DEFAULT_AI_PROVIDER'),
       ),
     ).toBe(true);
   });
 
+  it('uses the model factory default when the provider is not set or blank', () => {
+    for (const provider of [undefined, '']) {
+      const v = validateProductionConfig({
+        ...base, DEFAULT_AI_PROVIDER: provider, DEEPSEEK_API_KEY: '', DASHSCOPE_API_KEY: 'unrelated',
+      });
+      expect(v.map(x => x.key)).toEqual(['DEEPSEEK_API_KEY']);
+    }
+  });
+
+  it('validates the configured Gemini key instead of requiring a DashScope key', () => {
+    const gemini = { ...base, DEFAULT_AI_PROVIDER: 'gemini' };
+    expect(validateProductionConfig(gemini).map(x => x.key)).toEqual(['GEMINI_API_KEY']);
+    expect(validateProductionConfig({ ...gemini, GEMINI_API_KEY: 'fixture' })).toEqual([]);
+  });
+
+  it('rejects an unsupported production model provider without logging its value', () => {
+    expect(validateProductionConfig({ ...base, DEFAULT_AI_PROVIDER: 'misconfigured' })).toEqual([
+      { key: 'DEFAULT_AI_PROVIDER', reason: 'unsupported provider' },
+    ]);
+  });
+
   it('does not require a key when provider is local', () => {
     const v = validateProductionConfig({
       ...base,
-      DASHSCOPE_API_KEY: '',
+      DEEPSEEK_API_KEY: '',
       DEFAULT_AI_PROVIDER: 'local',
     });
-    expect(v.some((x) => x.key === 'DASHSCOPE_API_KEY')).toBe(false);
+    expect(v.some((x) => x.key === 'DEEPSEEK_API_KEY')).toBe(false);
   });
 });

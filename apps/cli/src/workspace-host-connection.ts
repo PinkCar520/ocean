@@ -18,27 +18,35 @@ export function startWorkspaceHost({ gateway, hostId, credential }: HostConfig, 
   });
   let workId: string | undefined;
   let identityTimeout: ReturnType<typeof setTimeout> | undefined;
+  let identityRejected = false;
+  const rejectIdentity = () => {
+    if (identityRejected) return;
+    identityRejected = true;
+    clearTimeout(identityTimeout);
+    workId = undefined;
+    socket.disconnect();
+    notify('unauthorized');
+  };
   socket.on('connect', () => {
-    identityTimeout = setTimeout(() => { notify('unauthorized'); socket.disconnect(); }, 10_000);
+    if (!identityRejected) identityTimeout = setTimeout(rejectIdentity, 10_000);
   });
   socket.on('rpc_identity', (identity) => {
-    if (identity?.hostId !== hostId || typeof identity.workId !== 'string') return;
+    if (identityRejected || identity?.hostId !== hostId || typeof identity.workId !== 'string') return;
     clearTimeout(identityTimeout);
     workId = identity.workId;
     notify('online');
   });
-  socket.on('rpc_auth_error', () => {
-    workId = undefined;
-    socket.disconnect();
-    notify('unauthorized');
-  });
+  socket.on('rpc_auth_error', rejectIdentity);
   socket.on('disconnect', (reason) => {
     clearTimeout(identityTimeout);
     workId = undefined;
+    if (identityRejected) return;
     notify('reconnecting');
     if (reason === 'io server disconnect') notify('disconnected');
   });
-  socket.on('connect_error', () => notify('reconnecting'));
+  socket.on('connect_error', () => {
+    if (!identityRejected) notify('reconnecting');
+  });
 
   socket.on('rpc_request', async ({ id, method, params }) => {
     const principal = workId;
