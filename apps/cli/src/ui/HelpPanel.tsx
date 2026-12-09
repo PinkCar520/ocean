@@ -6,9 +6,24 @@ import { builtinCommandName, commandCatalog, commandSuggestions, type CommandDes
 import { commandSuggestionColumns, formatCommandSuggestion, truncateToWidth } from './PromptInputFooterSuggestions.js';
 import { CursorText } from './input/CursorText.js';
 import { selectionMarker } from './design/symbols.js';
-import { cliColors } from './design/tokens.js';
+import { cliColors, resolveCliColors } from './design/tokens.js';
+import { resolveCliTheme } from './design/theme.js';
 
 const sections = ['Overview', 'Commands', 'Extensions'] as const;
+
+// Help navigation has its own contrasting foreground, without changing
+// the shared selection/caret tokens used by other CLI components.
+export function helpTabPresentation(label: string, selected: boolean, env: NodeJS.ProcessEnv = process.env) {
+  const colors = resolveCliColors(env);
+  if (!selected) return { label: ' ' + label + ' ', bold: false, color: undefined, backgroundColor: undefined };
+  if (colors.monochrome) return { label: '[' + label + ']', bold: true, color: undefined, backgroundColor: undefined };
+  return {
+    label: ' ' + label + ' ',
+    bold: true,
+    color: resolveCliTheme(env) === 'light' ? 'white' : 'black',
+    backgroundColor: colors.accent,
+  };
+}
 const shortcuts = [
   ['?', 'Open help from an empty prompt'],
   ['/', 'Find a command'],
@@ -135,9 +150,10 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   return <Box flexDirection="column" width="100%" borderStyle="round" borderColor={cliColors.muted} paddingX={1} marginBottom={1}>
     <Text color={cliColors.brand} bold>Ocean help</Text>
     <Box gap={1} flexWrap="wrap" marginBottom={1}>
-      {sections.map((label, index) => <Text key={label} bold={index === section} color={index === section ? cliColors.accent : cliColors.muted}>
-        {index === section ? '[' + label + ']' : label}
-      </Text>)}
+      {sections.map((label, index) => {
+        const tab = helpTabPresentation(label, index === section);
+        return <Text key={label} bold={tab.bold} color={tab.color} backgroundColor={tab.backgroundColor}>{tab.label}</Text>;
+      })}
     </Box>
     {section === 0 ? <>
       <Text bold>Keyboard shortcuts</Text>
