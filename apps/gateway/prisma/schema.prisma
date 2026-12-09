@@ -818,6 +818,10 @@ model AuthCode {
   expiresAt DateTime // 过期时间（5 分钟）
   createdAt DateTime @default(now())
 
+  requestId     String? @unique
+  redirectUri   String?
+  codeChallenge String?
+
   @@index([code])
   @@index([expiresAt])
   @@map("auth_codes")

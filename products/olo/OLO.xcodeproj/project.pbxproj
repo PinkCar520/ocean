@@ -63,6 +63,10 @@
 		98A6DFCF0AB7602EDE5ECA7F /* MemoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FF302B98D7C62992FB12299 /* MemoryView.swift */; };
 		9C7A02B8EBC894E040458C07 /* OLOWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3408B0CEFBC848A760FC9DA2 /* OLOWatchApp.swift */; };
 		A013DBCA50CFC66F1FE973DC /* WakeRecordStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E23B18D9AF6CFFCB837F5D2 /* WakeRecordStore.swift */; };
+		A20000000000000000000001 /* FirstEncounterSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* FirstEncounterSession.swift */; };
+		A20000000000000000000002 /* FirstEncounterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* FirstEncounterView.swift */; };
+		A20000000000000000000003 /* FirstEncounterMemoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* FirstEncounterMemoryStore.swift */; };
+		A20000000000000000000004 /* FirstEncounterSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* FirstEncounterSessionTests.swift */; };
 		A45D183B077C3A6B66B6BE5B /* PlaceholderPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 055A0CBC6A27AD8D987AF2BE /* PlaceholderPage.swift */; };
 		A4FE8D51342924B9ED2170DB /* FirstEncounterSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FB772622F0576C5900E7D07 /* FirstEncounterSessionTests.swift */; };
 		A77528CFE20A8982332B41CC /* ReminderExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A86A28AC4AC0AB5F9391B9C /* ReminderExecutor.swift */; };
@@ -95,10 +99,6 @@
 		FD94162FF472FAC3749C3B16 /* ReminderIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F20AD07EF2AEA9DBA90517 /* ReminderIntent.swift */; };
 		FE233DA1E8A8335F42AEDCAE /* WatchHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F22B76AE662F1B23C9D02B1D /* WatchHomeView.swift */; };
 		FECA3A0194E2EFFA777AF1AF /* FirstEncounterMemoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 520942DB883021491FC62D25 /* FirstEncounterMemoryStore.swift */; };
-		A20000000000000000000001 /* FirstEncounterSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* FirstEncounterSession.swift */; };
-		A20000000000000000000002 /* FirstEncounterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* FirstEncounterView.swift */; };
-		A20000000000000000000003 /* FirstEncounterMemoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* FirstEncounterMemoryStore.swift */; };
-		A20000000000000000000004 /* FirstEncounterSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* FirstEncounterSessionTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -169,6 +169,10 @@
 		90C40D602E67DCE7B2D203F7 /* ReminderTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReminderTool.swift; sourceTree = "<group>"; };
 		9127CBAA76028952C799E011 /* WakePlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WakePlan.swift; sourceTree = "<group>"; };
 		98921320110E94DF001B9FF3 /* AgentUnderstanding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentUnderstanding.swift; sourceTree = "<group>"; };
+		A10000000000000000000001 /* FirstEncounterSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstEncounterSession.swift; sourceTree = "<group>"; };
+		A10000000000000000000002 /* FirstEncounterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstEncounterView.swift; sourceTree = "<group>"; };
+		A10000000000000000000003 /* FirstEncounterMemoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstEncounterMemoryStore.swift; sourceTree = "<group>"; };
+		A10000000000000000000004 /* FirstEncounterSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstEncounterSessionTests.swift; sourceTree = "<group>"; };
 		A36E966DD92ED68A747F749A /* OLOIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OLOIdentity.swift; sourceTree = "<group>"; };
 		A56C73BA7EEB2A282BB7F803 /* ReminderConfirmationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReminderConfirmationView.swift; sourceTree = "<group>"; };
 		A623FD87A49BF89200117395 /* OLOToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OLOToast.swift; sourceTree = "<group>"; };
@@ -193,10 +197,6 @@
 		F49255DE1E57C534CF728E48 /* ContextProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextProvider.swift; sourceTree = "<group>"; };
 		FCE2C897D93BB83CA6D4B29D /* WakeCompanionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WakeCompanionController.swift; sourceTree = "<group>"; };
 		FF0B743B46BB6FF0C4B7E846 /* WatchVoiceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVoiceService.swift; sourceTree = "<group>"; };
-		A10000000000000000000001 /* FirstEncounterSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstEncounterSession.swift; sourceTree = "<group>"; };
-		A10000000000000000000002 /* FirstEncounterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstEncounterView.swift; sourceTree = "<group>"; };
-		A10000000000000000000003 /* FirstEncounterMemoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstEncounterMemoryStore.swift; sourceTree = "<group>"; };
-		A10000000000000000000004 /* FirstEncounterSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstEncounterSessionTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -391,6 +391,14 @@
 			path = Conversation;
 			sourceTree = "<group>";
 		};
+		A30000000000000000000001 /* FirstEncounter */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000002 /* FirstEncounterView.swift */,
+			);
+			path = FirstEncounter;
+			sourceTree = "<group>";
+		};
 		A44A468228B10FF49482D8A3 /* Memory */ = {
 			isa = PBXGroup;
 			children = (
@@ -527,14 +535,6 @@
 			path = Persistence;
 			sourceTree = "<group>";
 		};
-		A30000000000000000000001 /* FirstEncounter */ = {
-			isa = PBXGroup;
-			children = (
-				A10000000000000000000002 /* FirstEncounterView.swift */,
-			);
-			path = FirstEncounter;
-			sourceTree = "<group>";
-		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -622,7 +622,6 @@
 				LastUpgradeCheck = 2720;
 				TargetAttributes = {
 					0C7B67E36CC7FACC2407560B = {
-						DevelopmentTeam = 336T6QZLR5;
 						ProvisioningStyle = Automatic;
 					};
 					6A98CBF2CC138928CD4D5C65 = {
@@ -867,7 +866,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = app.olo.OLO;
+				PRODUCT_BUNDLE_IDENTIFIER = app.ocean.olo;
 				PRODUCT_NAME = OLO;
 				SDKROOT = iphoneos;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -889,7 +888,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = app.olo.OLO;
+				PRODUCT_BUNDLE_IDENTIFIER = app.ocean.olo;
 				PRODUCT_NAME = OLO;
 				SDKROOT = iphoneos;
 				SWIFT_EMIT_LOC_STRINGS = YES;

@@ -37,6 +37,8 @@ interface MessageInputProps {
   /** When false, the input ignores keystrokes (e.g. while an approval prompt is active). */
   isActive?: boolean;
   inputRouter?: React.MutableRefObject<OceanInputHandler | null>;
+  stageCommandRef?: React.MutableRefObject<((command: string) => void) | null>;
+  onOpenHelp?: (query?: string) => void;
   voiceCancelRef?: React.MutableRefObject<(() => boolean) | null>;
   voiceEnabled?: boolean;
   listReferenceFiles?: (onProgress?: (files: string[]) => void, signal?: AbortSignal) => Promise<string[]>;
@@ -62,6 +64,8 @@ export function MessageInput({
   loadSearchHistory,
   isActive = true,
   inputRouter,
+  stageCommandRef,
+  onOpenHelp,
   voiceCancelRef,
   voiceEnabled = false,
   listReferenceFiles,
@@ -347,6 +351,10 @@ export function MessageInput({
         })();
         return true;
       }
+      if (input === '?' && !key.ctrl && !key.meta && !currentValue && onOpenHelp) {
+        onOpenHelp();
+        return true;
+      }
       if (voiceNotice) setVoiceNotice('');
       if (isWaiting && key.ctrl && input === 'r') { historySearch.open(); return true; }
       if (key.escape && getMatches(currentValue, offset).length) {
@@ -355,7 +363,12 @@ export function MessageInput({
       return false;
     },
     onEnter: (val, offset) => {
-      if (!isWaiting) return true;
+      if (!isWaiting) {
+        const help = /^\/help(?:\s+(.*))?$/i.exec(val.trim());
+        if (!onOpenHelp || !help) return true;
+        onOpenHelp(help[1]);
+        return;
+      }
       const matches = getMatches(val, offset);
       const selected = matches[selectedFor(matches)] ?? matches[0];
       if(val.startsWith('!')){
@@ -457,6 +470,19 @@ export function MessageInput({
       const next = historyNav.down();
       if (next) { setValue(next.value); setCursorOffset(next.offset); }
     }
+  });
+
+  useLayoutEffect(() => {
+    if (!stageCommandRef) return;
+    const stage = (command: string) => {
+      historyNav.reset();
+      searchRecall.current = false;
+      setValue(command);
+      setCursorOffset(command.length);
+      dismissFor(command);
+    };
+    stageCommandRef.current = stage;
+    return () => { if (stageCommandRef.current === stage) stageCommandRef.current = null; };
   });
 
   const shellMode=value.startsWith('!');

@@ -18,6 +18,7 @@ import sys
 import tempfile
 import termios
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 import urllib.error
 import urllib.parse
@@ -244,7 +245,7 @@ def run():
         url = 'http://127.0.0.1:' + str(server.server_port)
         env = {k: v for k, v in os.environ.items() if k in ('PATH', 'USER', 'TMPDIR', 'LANG', 'LC_ALL')}
         env.update(HOME=str(home), USERPROFILE=str(home), TERM='xterm-256color', NO_COLOR='1',
-                   LANG='en_US.UTF-8', OCEAN_GATEWAY_URL=url, OCEAN_USER_ID='pty-test',
+                   LANG='en_US.UTF-8', OCEAN_GATEWAY_URL=url, OCEAN_WEB_URL='', OCEAN_USER_ID='pty-test',
                    DEFAULT_AI_PROVIDER='local', LOCAL_API_KEY='fixture', LOCAL_MODEL='pty-fixture',
                    LOCAL_BASE_URL=url + '/v1')
         if STATE_ONLY or MCP_ONLY:
@@ -307,11 +308,19 @@ def run():
             time.sleep(0.2)
             raw_ready()
         def call(url):
-            try:
-                with urllib.request.urlopen(url, timeout=5) as response:
-                    return response.status
-            except urllib.error.HTTPError as error:
-                return error.code
+            def request_status():
+                try:
+                    with urllib.request.urlopen(url, timeout=5) as response:
+                        return response.status
+                except urllib.error.HTTPError as error:
+                    return error.code
+            # Drain the PTY while OAuth is waiting so the spinner cannot fill
+            # the terminal buffer and block the CLI callback server.
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                pending = executor.submit(request_status)
+                while not pending.done() and pump():
+                    pass
+                return pending.result()
         def command(*args):
             return subprocess.run(['node', str(ENTRY), *args], cwd=workspace, env=env,
                                   capture_output=True, text=True, timeout=15, check=True).stdout
@@ -354,8 +363,21 @@ def run():
                 assert call(params['redirect_uri'][0] + '?' + urllib.parse.urlencode({'code': 'second', 'state': params['state'][0]})) == 200
                 wait(lambda s: 'Type your query' in s, 'interactive host restored after slash login')
                 assert len(exchanges) == 2 and exchanges[1]['code'] == 'second'
+            send(b'?')
+            wait(lambda s: 'Ocean help' in s and 'Keyboard shortcuts' in s, 'empty prompt help shortcut')
+            close_panel('Escape closes help')
             query('/help')
-            wait(lambda s: 'Available Commands:' in s and '/add-dir' in s and '/quit' in s, 'complete slash help')
+            wait(lambda s: 'Ocean help' in s and 'Keyboard shortcuts' in s, 'help overview')
+            send(b'\t')
+            wait(lambda s: '[Commands]' in s and '/permissions' in s, 'help commands')
+            send(b'\x1b[6~')
+            wait(lambda s: '/add-dir' in s and '/quit' in s, 'help command paging')
+            send(b'logout')
+            wait(lambda s: 'Remove local credentials' in s, 'help search')
+            send(b'\r')
+            wait(lambda s: re.search(r'❯\s+/logout', s), 'help inserts without running')
+            send(b'\x15')
+            wait(lambda s: 'Type your query' in s, 'composer after dismissing staged command')
             query('/whoami')
             wait(lambda s: 'Status: Logged In' in s and 'Identity:' in s, 'slash whoami')
             if MCP_ONLY:
@@ -646,11 +668,10 @@ def run():
                 check('/continue ' + original_id, 'Resumed ')
                 check('/clear', 'Conversation cleared')
                 assert read_session(original_file)['messages'] == [], 'clear did not persist'
-                check('/logout', 'Successfully logged out. Credentials removed.')
+                query('/logout')
+                wait(lambda s: 'Successfully logged out from your Ocean account.' in s, 'slash logout')
                 assert not creds.exists(), 'slash logout left credentials'
-                check('/whoami', 'Status: Not Logged In')
                 assert len(requests) == 1, 'command dispatched an extra model request'
-                query('/quit')
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
                     pump()
@@ -659,7 +680,8 @@ def run():
                         reaped = True
                         assert os.waitstatus_to_exitcode(status) == 0
                         break
-                assert reaped, 'slash quit did not exit'
+                assert reaped, 'slash logout did not exit'
+                assert 'Not logged in' in command('whoami')
                 print('PASS compiled CLI slash command and session state acceptance', flush=True)
                 return
 

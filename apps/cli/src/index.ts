@@ -68,7 +68,7 @@ import { registerPluginCommands } from './commands/plugins.js';
 import { registerVoiceCommands } from './commands/voice.js';
 import { registerRemoteCommands } from './commands/remote.js';
 import { registerSessionCommands } from './commands/sessions.js';
-import { resolveApiKey, saveCredentials, removeCredentials, getAutoUserId } from './utils/auth.js';
+import { resolveApiKey, saveCredentials, removeCredentials, getAutoUserId, LOGOUT_SUCCESS_MESSAGE, LOGOUT_ENV_KEY_MESSAGE } from './utils/auth.js';
 import { ensureAuth } from './utils/interactiveAuth.js';
 
 const program = new Command();
@@ -345,9 +345,14 @@ program
   .command('logout')
   .description('Remove local credentials and logout')
   .action(async () => {
+    if (process.env.OCEAN_API_KEY) {
+      console.log(chalk.yellow(LOGOUT_ENV_KEY_MESSAGE));
+      process.exitCode = 1;
+      return;
+    }
     const success = await removeCredentials();
     if (success) {
-      console.log(chalk.green('✓ Successfully logged out. Local credentials removed.'));
+      console.log(chalk.green(LOGOUT_SUCCESS_MESSAGE));
     } else {
       console.log(chalk.yellow('! No local credentials found. You are already logged out.'));
     }

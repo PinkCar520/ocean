@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { COMMANDS, builtinCommandName, commandHelp, commandCatalog, commandSuggestions, commandArgumentHint, commandUsageScores } from './slashCommands.js';
+import { COMMANDS, builtinCommandName, commandCatalog, commandSuggestions, commandArgumentHint, commandUsageScores } from './slashCommands.js';
 import { readFileSync } from 'node:fs';
 
 it('keeps help, completion and the actual native dispatch names in sync', () => {
@@ -9,7 +9,7 @@ it('keeps help, completion and the actual native dispatch names in sync', () => 
   expect(COMMANDS.map(command => command.name).sort()).toEqual(names);
   expect(new Set(names).size).toBe(20);
   for (const command of COMMANDS) {
-    expect(commandHelp()).toContain(command.name);
+    expect(commandCatalog()).toContain(command);
     expect(builtinCommandName(command.name.toUpperCase() + ' argument')).toBe(command.name);
   }
   expect(builtinCommandName('/unknown')).toBeUndefined();
@@ -32,7 +32,6 @@ it('resolves canonical names and aliases, live availability, and dynamic source 
   expect(commandSuggestions('/review',dynamic)[0]?.name).toBe('/review-code');
   expect(commandCatalog(dynamic).filter(cmd=>cmd.name==='/permissions')).toHaveLength(1);
   expect(commandCatalog(dynamic).some(cmd=>cmd.name==='/allowed-tools')).toBe(false);
-  expect(commandHelp(dynamic)).toContain('/review-code');
 });
 
 it('shows static and progressive argument hints without replacing typed arguments',()=>{

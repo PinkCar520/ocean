@@ -15,7 +15,7 @@ export interface CommandDescriptor {
 }
 
 export const COMMANDS = [
-  { name: '/help', desc: 'Show available commands' },
+  { name: '/help', desc: 'Show commands and keyboard shortcuts', argumentHint: '[search]' },
   { name: '/login', desc: 'Sign in to Ocean Gateway' },
   { name: '/logout', desc: 'Remove local credentials' },
   { name: '/whoami', desc: 'Show current identity' },
@@ -24,15 +24,15 @@ export const COMMANDS = [
   { name: '/compact', desc: 'Compact conversation context', argumentHint: '[optional summary focus]' },
   { name: '/resume', desc: 'Resume a previous conversation', aliases: ['/continue'], argumentHint: '[session id or title]' },
   { name: '/tasks', desc: 'Show the current plan and task status' },
-  { name: '/permissions', desc: 'Manage allow, ask and deny tool permission rules', aliases: ['/allowed-tools'] },
-  { name: '/model', desc: 'Select or switch models' },
+  { name: '/permissions', desc: 'Manage allow, ask and deny tool permission rules', argumentHint: '[mode]', aliases: ['/allowed-tools'] },
+  { name: '/model', desc: 'Select or switch models', argumentHint: '[name]' },
   { name: '/skills', desc: 'List active skills' },
   { name: '/tools', desc: 'List built-in tools' },
   { name: '/mcp', desc: 'List MCP servers' },
   { name: '/voice', desc: 'Toggle hold-to-talk voice mode' },
-  { name: '/add-dir', desc: 'Add a session working directory' },
-  { name: '/remove-dir', desc: 'Remove a session working directory' },
-  { name: '/mode', desc: 'Show or set the permission mode' },
+  { name: '/add-dir', desc: 'Add a session working directory', argumentHint: '<path>' },
+  { name: '/remove-dir', desc: 'Remove a session working directory', argumentHint: '<path>' },
+  { name: '/mode', desc: 'Show or set the permission mode', argumentHint: '[mode]' },
   { name: '/exit', desc: 'Quit the application' },
   { name: '/quit', desc: 'Alias for /exit' },
 ] as const satisfies readonly CommandDescriptor[];
@@ -119,12 +119,6 @@ export function commandSuggestions(input: string, dynamic: readonly CommandDescr
       return usageScore(b.command)-usageScore(a.command)||a.index-b.index;
     }).map(item=>item.command);
 }
-
-export function commandHelp(dynamic: readonly CommandDescriptor[] = []): string {
-  return '▤ Available Commands:\n' + commandCatalog(dynamic).filter(command=>!command.hidden)
-    .map(command => '  ' + command.name.padEnd(18) + ' - ' + command.desc).join('\n');
-}
-
 
 /** Reference useTypeahead: static hint for the initial space, then remaining
  * argument names only at token boundaries. Never replace submitted args. */

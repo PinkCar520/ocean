@@ -1337,6 +1337,67 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(1);
   } finally { worker.stop(); registry.register(echo); }
  }, 15000);
+ it('authorizes the current or another CLI account without switching the browser session', async () => {
+  const browserId = randomUUID();
+  const otherId = randomUUID();
+  const browserEmail = browserId + '@example.invalid';
+  const otherEmail = otherId + '@example.invalid';
+  const password = randomBytes(24).toString('hex');
+  const passwordHash = await bcrypt.hash(password, 10);
+  await db.user.createMany({ data: [
+   { id: browserId, workId: browserId, email: browserEmail, password: passwordHash, name: 'Browser account' },
+   { id: otherId, workId: otherId, email: otherEmail, password: passwordHash, name: 'Other account' },
+  ] });
+  const server = app.getHttpServer();
+  const authorize = '/api/auth/oauth/authorize';
+  const redeem = '/api/auth/oauth/token';
+  const redirectUri = 'http://127.0.0.1:4321/callback';
+  try {
+   const login = await request(server).post('/api/auth/login').send({ email: browserEmail, password }).expect(201);
+   const sessionCookie = login.get('Set-Cookie')![0].split(';')[0];
+   for (const [mode, currentCookie, expectedUser] of [
+    ['current', sessionCookie, browserId],
+    ['password', sessionCookie, otherId],
+    ['password', '', otherId],
+   ]) {
+    const state = randomBytes(16).toString('hex');
+    const verifier = randomBytes(32).toString('base64url');
+    const page = await request(server).get(authorize).set('Cookie', currentCookie).query({
+     response_type: 'code', redirect_uri: redirectUri, state,
+     code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+    }).expect(200);
+    expect(page.text.includes('id="continueAccount"')).toBe(Boolean(currentCookie));
+    if (currentCookie) expect(page.text).toContain(browserEmail);
+
+    const config = JSON.parse(page.text.match(/const config = (.*?);const form/)![1]);
+    const oauthCookie = page.get('Set-Cookie')![0].split(';')[0];
+    const cookies = [currentCookie, oauthCookie].filter(Boolean).join('; ');
+    const body = { transaction: config.transaction, mode, ...(mode === 'password' ? { email: otherEmail, password } : {}) };
+    await request(server).post(authorize).set('Cookie', currentCookie).send(body).expect(401);
+    const response = await request(server).post(authorize).set('Cookie', cookies).send(body).expect(201);
+    expect(response.get('Set-Cookie')).not.toEqual(expect.arrayContaining([expect.stringMatching(/^ocean_session=/)]));
+    await request(server).post(authorize).set('Cookie', cookies).send(body).expect(409);
+
+    const callback = new URL(response.body.callbackUrl);
+    expect(callback.origin + callback.pathname).toBe(redirectUri);
+    expect(callback.searchParams.get('state')).toBe(state);
+    const exchange = { code: callback.searchParams.get('code'), redirect_uri: redirectUri, code_verifier: verifier };
+    await request(server).post(redeem).send({ ...exchange, code_verifier: 'x'.repeat(43) }).expect(401);
+    await request(server).post(redeem).send({ ...exchange, redirect_uri: 'http://127.0.0.1:5432/callback' }).expect(401);
+    const result = await request(server).post(redeem).send(exchange).expect(201);
+    expect(result.body.workId).toBe(expectedUser);
+    await request(server).post(redeem).send(exchange).expect(401);
+   }
+   expect(await db.loginSession.count({ where: { userId: otherId } })).toBe(0);
+   expect(await db.loginSession.count({ where: { userId: browserId } })).toBe(1);
+  } finally {
+   const userIds = { in: [browserId, otherId] };
+   await db.authCode.deleteMany({ where: { userId: userIds } });
+   await db.apiKey.deleteMany({ where: { userId: userIds } });
+   await db.loginSession.deleteMany({ where: { userId: userIds } });
+   await db.user.deleteMany({ where: { id: userIds } });
+  }
+ }, 20000);
   (process.env.OCEAN_BROWSER_GATEWAY_TEST === '1' ? it : it.skip)('signs in through real Chromium Gateway OAuth and compiled CLI', async () => {
    const password = randomBytes(24).toString('hex');
    const email = userId + '@example.invalid';
@@ -1357,9 +1418,17 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect(codes[0].consumed).toBe(true);
     await request(app.getHttpServer()).post('/api/auth/oauth/token').send({ code: codes[0].code }).expect(401);
     expect(await db.apiKey.count({ where: { userId } })).toBe(1);
-    const code = await new OAuthService(db).generateAuthCode(userId, userId);
+    const verifier = randomBytes(32).toString('base64url');
+    const redirectUri = 'http://127.0.0.1:4321/callback';
+    const code = await new OAuthService(db).generateAuthCode(userId, userId, {
+     requestId: randomBytes(32).toString('hex'), redirectUri,
+     codeChallenge: createHash('sha256').update(verifier).digest('base64url'),
+    });
+    await request(app.getHttpServer()).post('/api/auth/oauth/token')
+     .send({ code, redirect_uri: redirectUri, code_verifier: randomBytes(32).toString('base64url') }).expect(401);
     const attempts = await Promise.all(Array.from({ length: 8 }, () =>
-     request(app.getHttpServer()).post('/api/auth/oauth/token').send({ code })));
+     request(app.getHttpServer()).post('/api/auth/oauth/token')
+      .send({ code, redirect_uri: redirectUri, code_verifier: verifier })));
     expect(attempts.filter(r => r.status === 201)).toHaveLength(1);
     expect(attempts.filter(r => r.status === 401)).toHaveLength(7);
     expect(await db.apiKey.count({ where: { userId } })).toBe(2);

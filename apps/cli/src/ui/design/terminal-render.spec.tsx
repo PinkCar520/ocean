@@ -4,6 +4,7 @@ import { render, useInput, Text } from 'ink';
 import { describe, expect, it, vi } from 'vitest';
 import stripAnsi from 'strip-ansi';
 import { StatusBar } from '../status-bar.js';
+import { HelpPanel } from '../HelpPanel.js';
 import { MessageInput } from '../message-input.js';
 import { commandSuggestionColumns, commandSuggestionWindow, formatCommandSuggestion } from '../PromptInputFooterSuggestions.js';
 import { AuthUI } from '../auth.js';
@@ -91,6 +92,44 @@ describe('real Ink terminal design regressions', () => {
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
     });
   });
+  it('browses and filters help commands without executing them', async () => {
+    const select = vi.fn();
+    const close = vi.fn();
+    const commands = vi.fn(async () => [{ name: '/mcp__test__report', desc: 'Generate release notes', source: 'mcp' as const }]);
+    const inputRouter = { current: null as OceanInputHandler | null };
+
+    function RoutedHelp() {
+      useInput((input, key) => inputRouter.current?.(input, key));
+      return <HelpPanel inputRouter={inputRouter} onSelect={select} onClose={close}
+        listMcpCommands={commands} skills={[{ name: '/review-code', desc: 'Review a code change', source: 'project' }]} />;
+    }
+
+    await withTerminal(<RoutedHelp />, 40, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('Keyboard shortcuts'));
+      expect(commands).not.toHaveBeenCalled();
+      t.reset(); await t.key('\t');
+      await vi.waitFor(() => expect(t.read()).toContain('[Commands]'));
+      expect(t.read()).toContain('Showing 1–14 of 20');
+      t.reset(); await t.key('\x1b[6~');
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 7–20 of 20'));
+      t.reset(); await t.key('allowed-tools');
+      await vi.waitFor(() => expect(t.read()).toContain('Aliases /allowed-tools'));
+      t.reset(); await t.key('\x15');
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 20'));
+      t.reset(); await t.key('\x1b[C');
+      await vi.waitFor(() => expect(t.read()).toContain('[Extensions]'));
+      await vi.waitFor(() => expect(t.read()).toContain('/review-code'));
+      t.reset(); await t.key('release notes');
+      await vi.waitFor(() => expect(t.read()).toContain('Generate release notes'));
+      await t.key('\r');
+      await vi.waitFor(() => expect(select).toHaveBeenCalledWith('/mcp__test__report'));
+      expect(select).toHaveBeenCalledOnce();
+      await t.key('\x1b');
+      await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+      for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(40);
+    });
+  });
+
   it('uses the selected command when navigating and submitting', async () => {
     const submit = vi.fn();
     await withTerminal(<MessageInput isWaiting isThinking={false} onSubmit={submit} />, 80, async t => {
