@@ -703,7 +703,10 @@ async function runSingleQuery(
             ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
             : undefined,
         },
-        prepareContext: async (request, _signal, reservation) => compactContext([...request], {
+        prepareContext: async (request, _signal, reservation) => {
+          await modelRouter.refreshModelCapabilities(options.modelId);
+          _signal?.throwIfAborted();
+          return compactContext([...request], {
           hooks, sessionId, reactive: reservation?.reactive,
           boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
           model, ...modelRouter.getCompactionOptions(options.modelId), systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal,
@@ -715,7 +718,8 @@ async function runSingleQuery(
             if (sessionStore && sessionId) session = await sessionStore.saveCompaction(sessionId, options.workspace, snapshot);
             else ephemeralCompaction = snapshot;
           },
-        }),
+          });
+        },
         beforeToolUse: async (name, input, callId) => {
           const result = await hooks.run('PreToolUse', {
             tool_name: name, tool_input: input, tool_use_id: callId,
@@ -941,7 +945,10 @@ async function runReadlineRepl(options: ReplOptions) {
               ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
               : undefined,
           },
-          prepareContext: async (request, _signal, reservation) => compactContext([...request], {
+          prepareContext: async (request, _signal, reservation) => {
+            await modelRouter.refreshModelCapabilities();
+            _signal?.throwIfAborted();
+            return compactContext([...request], {
             hooks, sessionId: activeSession.session.id, reactive: reservation?.reactive,
             boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
             model, ...modelRouter.getCompactionOptions(), systemPrompt: reservation?.systemPrompt ?? systemPrompt, scope: activeSession.session.id,
@@ -952,7 +959,8 @@ async function runReadlineRepl(options: ReplOptions) {
             persist: async snapshot => {
               activeSession.session = await sessionStore.saveCompaction(activeSession.session.id, options.workspace, snapshot);
             },
-          }),
+            });
+          },
           beforeToolUse: async (name, input, callId) => {
             const verdict = await hooks.run('PreToolUse', {
               tool_name: name, tool_input: input, tool_use_id: callId,
@@ -1060,6 +1068,7 @@ async function handleCommand(
       try {
         const policy = new PermissionPolicy(sessions.workspace, undefined, { sessionId: sessions.activeSession.session.id,
           additionalDirectories: sessions.commandAdditionalDirectories });
+        await modelRouter.refreshModelCapabilities();
         const result = await manualCompactSession({ store: sessions.store, workspace: sessions.workspace,
           id: sessions.activeSession.session.id, model: modelRouter.getModel(), ...modelRouter.getCompactionOptions(),
           systemPrompt: buildSystemPrompt(sessions.userId, skills, sessions.workspace, undefined, policy), hooks: sessions.loadHooks(), instructions: args });
