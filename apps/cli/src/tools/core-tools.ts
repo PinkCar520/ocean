@@ -527,7 +527,7 @@ async function searchIgnore(root: string, security: SecurityEngine, canRead?: (f
 export function createGrepTool(canRead?: (file: string) => boolean) {
   return {
     name: 'grep',
-    description: 'Search file contents using regex patterns. Use output_mode to choose content, filenames or counts and head_limit/offset to page results.',
+    description: 'Search file contents using regex patterns. Defaults to matching filenames. Use output_mode content for matching lines or count for counts; head_limit/offset page results.',
     inputSchema: z.object({
       pattern: z.string().describe('Regex pattern to search for'),
       path: z.string().optional().describe('Directory or file to search in (defaults to cwd)'),
@@ -543,21 +543,32 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
       const security = new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots, ctx.authorizeExternalRead);
       const limit = Math.min(Math.max(input.head_limit ?? input.limit ?? 250, 1), 500);
       const offset = input.offset ?? 0;
-      // Keep legacy default content mode until callers are migrated.
-      const mode = input.output_mode ?? 'content';
+      // Reference Grep defaults to filenames. The old limit field retains
+      // content mode for existing explicitly bounded calls.
+      const mode = input.output_mode ?? (input.limit !== undefined ? 'content' : 'files_with_matches');
       try {
         const lexicalSearchPath = path.resolve(await fs.realpath(ctx.cwd), input.path ?? '.');
         security.assertReadablePath(lexicalSearchPath);
         const searchPath = await security.resolveReadablePath(input.path ?? '.');
         if (canRead && (!canRead(lexicalSearchPath) || !canRead(searchPath))) throw new Error('Search path denied by active read policy.');
-        assertExternalSearchPattern(input.glob?.replace(/^!/, '') || '**/*', ctx);
-        // A leading ! is an exclusion (ripgrep --glob semantics), not a
-        // positive Node glob pattern. Preserve all existing per-file checks.
-        const excluded = input.glob?.startsWith('!') ? input.glob.slice(1) : undefined;
-        if (excluded === '') throw new Error('Grep exclusion glob must not be empty.');
-        const include = excluded === undefined ? input.glob || '**/*' : '**/*';
-        const ignore = ['**/.git/**', '**/node_modules/**', '**/.ocean/worktrees/**'];
-        if (excluded) ignore.push(excluded.includes('/') ? excluded : '**/' + excluded);
+        // Reference Grep accepts multiple space/comma separated patterns;
+        // a brace expression is one pattern. Validate each external pattern
+        // before giving it to the traversal implementation.
+        const patterns = (input.glob ?? '').split(/\s+/).flatMap(raw =>
+          raw.includes('{') && raw.includes('}') ? [raw] : raw.split(',')).filter(Boolean);
+        const positives: string[] = [];
+        const ignore = ['**/.git/**', '**/node_modules/**', '**/.ocean/worktrees/**',
+          '**/.svn/**', '**/.hg/**', '**/.bzr/**', '**/.jj/**', '**/.sl/**'];
+        for (const raw of patterns) {
+          const excluded = raw.startsWith('!');
+          const pattern = excluded ? raw.slice(1) : raw;
+          if (!pattern) throw new Error('Grep exclusion glob must not be empty.');
+          assertExternalSearchPattern(pattern, ctx);
+          // Like rg --glob, basename patterns match at every directory depth.
+          const scoped = pattern.includes('/') ? pattern : '**/' + pattern;
+          (excluded ? ignore : positives).push(scoped);
+        }
+        const include = positives.length ? positives : ['**/*'];
         const stat = await fs.stat(searchPath);
         const files = stat.isFile()
           ? [searchPath]
@@ -661,10 +672,11 @@ export function createGlobTool(canRead?: (file: string) => boolean) {
         });
         const safeMatches: string[] = [];
         let truncated = false;
-        const ignored = await searchIgnore(lexicalSearchPath, security, canRead);
+        // Reference Glob deliberately ignores repository ignore rules by
+        // default; unlike Grep it is a filename discovery tool. Read policy
+        // and the existing protected-directory exclusions remain mandatory.
         for (const match of matches.sort()) {
           throwIfAborted(ctx);
-          if (ignored(match)) continue;
           try {
             const file = path.join(searchPath, match);
             const lexicalFile = path.join(lexicalSearchPath, match);
