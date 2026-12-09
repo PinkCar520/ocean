@@ -1,3 +1,4 @@
+import { observeApiResponse } from '../observability/logging.js';
 import { generateText, type ModelMessage } from 'ai';
 import { isNativeDeepSeek, providerMessages, anthropicContinuation, providerMessageIdentity } from './provider-continuation.js';
 import { canRetryInitialRequest, withProviderRetry } from './providerRetry.js';
@@ -20,7 +21,8 @@ export function createAiSdkModelPort(options: {
   return {
     async next(messages, signal, policy): Promise<AgentModelDecision> {
       const requestMessages = providerMessages(options.model, messages);
-      const result = await withProviderRetry(() => generateText({
+      const result = await withProviderRetry(async () => {
+        const response = await generateText({
         model: options.model,
         system: options.systemPrompt,
         messages: requestMessages,
@@ -32,9 +34,12 @@ export function createAiSdkModelPort(options: {
           : undefined,
         maxRetries: 0,
         abortSignal: signal,
-      }), canRetryInitialRequest(messages), signal);
-      signal?.throwIfAborted();
-      assertModelResponseComplete(result.finishReason, result.toolCalls.length);
+      });
+        signal?.throwIfAborted();
+        observeApiResponse({ usage: response.totalUsage, finishReason: response.finishReason, textLength: response.text.length, thinkingLength: response.reasoningText?.length, toolCount: response.toolCalls.length });
+        assertModelResponseComplete(response.finishReason, response.toolCalls.length);
+        return response;
+      }, canRetryInitialRequest(messages), signal, { messageCount: requestMessages.length, streaming: false });
       try { recordAgentUsage(result.totalUsage); } catch { /* usage observation only */ }
       const continuation = { ...providerMessageIdentity(result.response?.id), ...anthropicContinuation(options.model, result.content),
         ...(isNativeDeepSeek(options.model) && result.reasoningText ? { deepseekReasoning: result.reasoningText } : {}) };

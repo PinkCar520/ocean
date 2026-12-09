@@ -1,3 +1,4 @@
+import { observeApiResponse, observeFirstToken } from '../observability/logging.js';
 import { streamText, type ModelMessage } from 'ai';
 import { isNativeDeepSeek, isNativeAnthropic, anthropicMetadata, anthropicContinuation, providerMessages, modelStreamError, providerMessageIdentity } from './provider-continuation.js';
 import { canRetryInitialRequest, withProviderRetry } from './providerRetry.js';
@@ -21,7 +22,8 @@ export function createAiSdkStreamingModelPort(options: {
       const requestMessages = providerMessages(options.model, messages);
       return withProviderRetry(async markContentStarted => {
       let responseId: string | undefined;
-      let reportedUsage: { inputTokens?: number; outputTokens?: number } | undefined;
+      let reportedUsage: Parameters<typeof observeApiResponse>[0]['usage'];
+      let finishReason: string | undefined;
       const blocks = new Map<string, { kind: ContentBlockKind; text: string; ended: boolean; metadata?: { signature?: string; redactedData?: string } }>();
       const anthropic = isNativeAnthropic(options.model);
       const rememberMetadata = (id: string, metadata: unknown) => {
@@ -43,6 +45,7 @@ export function createAiSdkStreamingModelPort(options: {
         const block = blocks.get(k);
         if (!block || block.ended) throw new Error('Provider content delta outside an open block');
         // Tool arguments are parsed by the SDK, not independently reconstructed here.
+        if (value.length > 0) observeFirstToken();
         if (kind !== 'tool-input') block.text += value;
         emit({ type: 'block-delta', id: k, kind, ...(kind === 'text' && { text: value }) });
         if (kind === 'text') { try { options.onText?.(value); } catch { /* observer only */ } }
@@ -98,7 +101,8 @@ export function createAiSdkStreamingModelPort(options: {
         signal?.throwIfAborted();
         if (failure !== undefined) throw modelStreamError(failure);
         calls = await result.toolCalls;
-        assertModelResponseComplete(await result.finishReason, calls.length);
+        finishReason = await result.finishReason;
+        assertModelResponseComplete(finishReason, calls.length);
         if ([...blocks.values()].some(block => !block.ended)) throw new Error('Model response incomplete: unfinished content block');
       } catch (error) {
         signal?.throwIfAborted();
@@ -108,6 +112,7 @@ export function createAiSdkStreamingModelPort(options: {
       const text = [...blocks.values()].filter(block => block.kind === 'text').map(block => block.text).join('');
       const reasoning = [...blocks.values()].filter(block => block.kind === 'thinking').map(block => block.text).join('');
       recordAgentUsage(reportedUsage);
+      observeApiResponse({ usage: reportedUsage, finishReason, textLength: text.length, thinkingLength: reasoning.length, toolCount: calls.length });
       emit({ type: 'request-end' });
       const continuation = {
         ...providerMessageIdentity(responseId),
@@ -126,7 +131,7 @@ export function createAiSdkStreamingModelPort(options: {
         };
       }
       return { kind: 'complete', text, ...continuation };
-      }, canRetryInitialRequest(messages), signal);
+      }, canRetryInitialRequest(messages), signal, { messageCount: requestMessages.length, streaming: true });
     },
   };
 }

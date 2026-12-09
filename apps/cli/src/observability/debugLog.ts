@@ -1,3 +1,4 @@
+import { currentApiAttempt, observeApiGateway } from './logging.js';
 import { extractConnectionErrorDetails } from './errorUtils.js';
 import { closeSync, mkdtempSync, openSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,7 +26,7 @@ export function getDebugLogPath(): string | undefined { return sink?.path; }
 
 type Provider = 'anthropic' | 'gemini' | 'deepseek' | 'dashscope' | 'openai' | 'local';
 type Purpose = 'agent' | 'summary';
-type Correlation = { traceId?: string; spanId?: string };
+type Correlation = { traceId?: string; spanId?: string; apiRequestId?: string; apiAttempt?: number };
 type Evidence = Correlation & { requestId: string; provider: Provider; purpose: Purpose } & (
   { event: 'provider.request'; bodyBytes?: number } |
   { event: 'provider.headers'; status: number; elapsedMs: number } |
@@ -140,11 +141,13 @@ function correlation(): Correlation {
 export async function diagnosticProviderFetch(provider: Provider, purpose: Purpose, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const current = sink;
   if (!current || current.full || current.failed) return globalThis.fetch(input, init);
-  const base = { requestId: randomUUID(), provider, purpose, ...correlation() };
+  const attempt = currentApiAttempt();
+  const base = { requestId: randomUUID(), provider, purpose, ...correlation(), ...(attempt && { apiRequestId: attempt.requestId, apiAttempt: attempt.attempt }) };
   const started = performance.now();
   writeEvidence(current, { ...base, event: 'provider.request', ...(typeof init?.body === 'string' ? { bodyBytes: Buffer.byteLength(init.body) } : {}) });
   try {
     const response = await globalThis.fetch(input, init);
+    try { observeApiGateway(response.headers); } catch { /* observer only */ }
     writeEvidence(current, { ...base, event: 'provider.headers', status: response.status, elapsedMs: Math.round(performance.now() - started) });
     return response;
   } catch (error) {

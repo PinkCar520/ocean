@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { logApiAttempt } from '../observability/logging.js';
 import { logOTelEvent } from '../observability/events.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ModelMessage } from 'ai';
@@ -56,32 +57,16 @@ export class ProviderStreamFailure extends Error {
 }
 
 export async function withProviderRetry<T>(request: (markContentStarted: () => void) => Promise<T>,
-  eligible: boolean, signal?: AbortSignal): Promise<T> {
+  eligible: boolean, signal?: AbortSignal, diagnostic?: { messageCount: number; streaming: boolean }): Promise<T> {
   const requestId = randomUUID();
   const started = performance.now();
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
     let contentStarted = false;
     try {
-      return await traceProviderAttempt('cli', attempt + 1, signal, async () => {
-        const attemptStarted = performance.now();
-        let ttft: number | undefined;
-        const metadata = { request_id: requestId, attempt: String(attempt + 1) };
-        void logOTelEvent('api_query', metadata);
-        const timing = () => ({ ...metadata, duration_ms: String(Math.round(performance.now() - attemptStarted)), duration_including_retries_ms: String(Math.round(performance.now() - started)), ...(ttft !== undefined && { ttft_ms: String(ttft) }) });
-        try {
-          const result = await request(() => {
-            if (!contentStarted) ttft = Math.round(performance.now() - attemptStarted);
-            contentStarted = true;
-          });
-          void logOTelEvent('api_request', { ...timing(), outcome: 'success' });
-          return result;
-        } catch (error) {
-          const status = error && typeof error === 'object' && 'statusCode' in error ? error.statusCode : undefined;
-          void logOTelEvent('api_error', { ...timing(), outcome: signal?.aborted ? 'cancelled' : 'failed', ...(typeof status === 'number' && { status_code: String(status) }) });
-          throw error;
-        }
-      });
+      return await traceProviderAttempt('cli', attempt + 1, signal, () =>
+        logApiAttempt(requestId, attempt + 1, started, diagnostic?.messageCount, diagnostic?.streaming, signal,
+          () => request(() => { contentStarted = true; })));
     } catch (error) {
       signal?.throwIfAborted();
       const delay = error instanceof ProviderStreamFailure ? error.retryDelayMs : providerRetryDelay(error, attempt + 1);
