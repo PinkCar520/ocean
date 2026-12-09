@@ -39,6 +39,7 @@ describe('local Ocean Core SDK integration', () => {
   expect(result.snapshot).toMatchObject({ state: 'completed', sessionId: session.id });
   expect((await sessionStore.load(session.id, root)).messages.at(-1)).toEqual({
    role: 'assistant', content: 'verified response',
+   providerOptions: { ocean: { completedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/) } },
   });
  });
 });
