@@ -132,6 +132,19 @@ jobs:
         env:
           OCEAN_CLI_TEST_TARGET: dist
         run: pnpm run ci:unit
+      - name: Set up OLO API Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: OLO API voice Host and remote Agent regressions
+        env:
+          OLO_REPOSITORY: memory
+        run: |
+          python -m venv "$RUNNER_TEMP/olo-api-venv"
+          "$RUNNER_TEMP/olo-api-venv/bin/python" -m pip install './products/olo[dev]'
+          cd products/olo
+          "$RUNNER_TEMP/olo-api-venv/bin/python" -m pytest services/api/tests/test_voice_*.py services/api/tests/test_gateway_agent_host.py
       - name: Set up Harbor Python
         uses: actions/setup-python@v7
         with:
