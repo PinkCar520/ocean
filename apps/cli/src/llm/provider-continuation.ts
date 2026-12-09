@@ -1,7 +1,7 @@
 import type { ModelMessage } from 'ai';
 import type { AgentModelDecision } from '@ocean/core';
 import { normalizeMessagesForAPI, ensureToolResultPairing, projectToolResultsForModel } from './messageNormalization.js';
-import { ProviderStreamFailure, providerRetryDelay } from './providerRetry.js';
+import { ProviderStreamFailure, providerRetryDelay, isProviderContextOverflow } from './providerRetry.js';
 
 /** SDK exposes response.id (may generate a fallback if the provider omits it).
  * Keep it separate from the local durable group UUID. */
@@ -83,5 +83,5 @@ export function modelStreamError(error: unknown): Error {
   const status = typeof detail.statusCode === 'number' ? ' (HTTP ' + detail.statusCode + ')' : '';
   const message = typeof detail.message === 'string' ? detail.message : typeof error === 'string' ? error : 'Unknown provider error';
   const safe = message.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').replace(/\bBearer\s+\S+|\bsk-[A-Za-z0-9_-]{8,}/gi, '[redacted]').slice(0, 500);
-  return new ProviderStreamFailure('Model stream failed' + status + ': ' + safe, providerRetryDelay(error));
+  return new ProviderStreamFailure('Model stream failed' + status + ': ' + safe, providerRetryDelay(error), isProviderContextOverflow(error));
 }
