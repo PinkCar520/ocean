@@ -606,7 +606,7 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
         }
 
         return {
-          data: { matches, count: matches.length, mode, ...(truncated && { truncated: true, nextOffset: offset + matches.length }) },
+          data: { matches, count: matches.length, mode, ...(truncated ? { truncated: true, nextOffset: offset + matches.length } : {}) },
           ui: {
             uiType: 'code_block',
             props: {
