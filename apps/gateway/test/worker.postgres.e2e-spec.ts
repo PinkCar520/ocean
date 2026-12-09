@@ -399,6 +399,65 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   }
  }, 15000);
 
+ // CI provisions the exact Python runtime; standalone Gateway-only runs can
+ // explicitly opt in by providing the same interpreter path.
+ const oloIntegration = process.env.OCEAN_E2E_OLO_PYTHON ? it : it.skip;
+ oloIntegration('executes real OLO HTTP -> Python Host -> Gateway -> PostgreSQL -> Worker and recovers reply after OLO restart', async () => {
+  const python = process.env.OCEAN_E2E_OLO_PYTHON!;
+  const lifeId = 'olo-live-' + randomUUID();
+  const previous = process.env.OCEAN_OLO_AGENT_BINDING;
+  const credential = await app.get(ApiKeyService).createApiKey(userId, { name: 'OLO live fixture' });
+  const turn = { subjectId: 'person_fixture', sourceBodyId: 'iphone_fixture', sessionId: 'session_fixture',
+   turnId: randomUUID(), transcript: 'OLO cross-service fixture' };
+  await db.space.create({ data: { id: lifeId, slug: lifeId, name: 'OLO live fixture', type: 'life' } });
+  await db.membership.create({ data: { userId, spaceId: lifeId } });
+  const script = resolve(__dirname, '../../../products/olo/services/api/tests/fixtures/remote_agent_live.py');
+  const env: NodeJS.ProcessEnv = {
+   PATH: process.env.PATH, LANG: 'C.UTF-8', PYTHONUTF8: '1', OLO_REPOSITORY: 'memory',
+   OLO_REMOTE_AGENT_TOKEN: randomBytes(32).toString('hex'),
+   OLO_REMOTE_AGENT_GATEWAY_URL: await app.getUrl(), OLO_REMOTE_AGENT_API_KEY: credential.key,
+   OLO_VOICE_CAPTURE_SUBJECT_ID: turn.subjectId, OLO_VOICE_CAPTURE_BODY_ID: turn.sourceBodyId,
+   OCEAN_OLO_FIXTURE_TURN: JSON.stringify(turn),
+  };
+  const invoke = async (phase: 'submit' | 'resume') => {
+   const { stdout } = await promisify(execFile)(python, [script, phase], {
+    env, timeout: 20000, maxBuffer: 65536, encoding: 'utf8',
+   });
+   return JSON.parse(stdout) as { runId: string; sessionId: string; turnId: string; status: string; message: string | null };
+  };
+  try {
+   worker.stop();
+   process.env.OCEAN_OLO_AGENT_BINDING = JSON.stringify({ userId, spaceId: lifeId, subjectId: turn.subjectId,
+    bodyId: turn.sourceBodyId, apiKeyHash: createHash('sha256').update(credential.key).digest('hex') });
+   const pending = await invoke('submit');
+   expect(pending).toMatchObject({ status: 'queued', message: null });
+   expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(1);
+   worker.start();
+   try { await waitFor(pending.runId, 'succeeded'); } finally { worker.stop(); }
+   // The first Python process has exited. Read through a new live OLO server,
+   // rather than reusing any in-memory result or mocking the Gateway transport.
+   const completed = await invoke('resume');
+   expect(completed).toEqual({ ...pending, status: 'succeeded', message: '[SIM] ' + turn.transcript });
+   const stored = await db.agentRun.findUniqueOrThrow({ where: { id: pending.runId } });
+   expect(stored).toMatchObject({ userId, spaceId: lifeId, status: 'succeeded',
+    metadata: { productProfile: 'olo', nonInteractive: true, toolNames: [] } });
+   expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(1);
+   const steps = await db.runStep.findMany({ where: { runId: pending.runId } });
+   expect(steps).toHaveLength(1);
+   expect(steps[0]).toMatchObject({ kind: 'model_call', status: 'succeeded',
+    output: { text: completed.message, toolCalls: [] } });
+   expect(replayRuntime(pending.runId, await new PrismaRuntimeEventStore(db).read(pending.runId)).state).toBe('completed');
+  } finally {
+   worker.stop();
+   if (previous === undefined) delete process.env.OCEAN_OLO_AGENT_BINDING;
+   else process.env.OCEAN_OLO_AGENT_BINDING = previous;
+   await db.agentRun.deleteMany({ where: { spaceId: lifeId } });
+   await db.membership.deleteMany({ where: { spaceId: lifeId } });
+   await db.space.delete({ where: { id: lifeId } });
+   await db.apiKey.deleteMany({ where: { id: credential.id } });
+  }
+ }, 60000);
+
  it('forks the latest Gateway message branch into independent records', async () => {
   const original = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Fork fixture' } });
   const root = await db.message.create({ data: { sessionId: original.id, role: 'user', content: 'Root', createdAt: new Date(1000) } });

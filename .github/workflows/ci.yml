@@ -192,8 +192,20 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Generate Prisma client
         run: pnpm --filter gateway exec prisma generate
+      - name: Set up OLO live acceptance Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Install OLO service for real cross-service acceptance
+        run: |
+          python -m venv "$RUNNER_TEMP/olo-live-venv"
+          "$RUNNER_TEMP/olo-live-venv/bin/python" -m pip install './products/olo'
       - name: Isolated PostgreSQL Worker and provider protocol acceptance
-        run: bash apps/gateway/scripts/verify-postgres.sh --ci
+        run: |
+          export OCEAN_E2E_OLO_PYTHON="$RUNNER_TEMP/olo-live-venv/bin/python"
+          test -x "$OCEAN_E2E_OLO_PYTHON"
+          bash apps/gateway/scripts/verify-postgres.sh --ci
 
   engineering-governance:
     name: Engineering governance and source intelligence
