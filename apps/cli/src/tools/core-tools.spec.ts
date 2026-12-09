@@ -273,9 +273,9 @@ describe('CLI file_read tool', () => {
     expect(listed).toMatchObject({ data: { files: ['public.txt'] } });
     await expect(tools.glob.execute({ pattern: '**/*.txt', path: '.' }, {}))
       .resolves.toMatchObject({ data: { files: ['public.txt'] } });
-    const searched = await tools.grep.execute({ pattern: 'needle', glob: '**/*.txt' }, {});
+    const searched = await tools.grep.execute({ pattern: 'needle', glob: '**/*.txt', output_mode: 'content' }, {});
     expect(searched).toMatchObject({ data: { matches: ['public.txt:1:needle public'] } });
-    await expect(tools.grep.execute({ pattern: 'needle', path: '.', glob: '**/*.txt' }, {}))
+    await expect(tools.grep.execute({ pattern: 'needle', path: '.', glob: '**/*.txt', output_mode: 'content' }, {}))
       .resolves.toMatchObject({ data: { matches: ['public.txt:1:needle public'] } });
     await expect(tools.grep.execute({ pattern: 'needle', path: 'private' }, {}))
       .resolves.toMatchObject({ error: 'Search path denied by active read policy.' });
@@ -313,7 +313,7 @@ describe('CLI file_read tool', () => {
       expect(await tools.glob.additionalPermission?.(input)).toBeUndefined();
       expect(await tools.grep.additionalPermission?.({ path: outside, pattern: 'needle' })).toBeUndefined();
       await expect(tools.glob.execute(input, {})).resolves.toMatchObject({ data: { files: ['public.txt'] } });
-      await expect(tools.grep.execute({ path: outside, pattern: 'needle' }, {})).resolves.toMatchObject({
+      await expect(tools.grep.execute({ path: outside, pattern: 'needle', output_mode: 'content' }, {})).resolves.toMatchObject({
         data: { matches: [path.relative(workspace, path.join(outside, 'public.txt')) + ':1:needle public'] },
       });
       await expect(tools.glob.execute({ path: outside, pattern: '../sibling/*.txt' }, {})).resolves.toMatchObject({ error: expect.any(String) });
