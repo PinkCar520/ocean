@@ -182,6 +182,10 @@ describe('real Ink terminal design regressions', () => {
       const footer = helpLines.find(line => /Esc Close\s+Help\s*│/.test(line));
       expect(footer).toBeDefined();
       expect(stringWidth(footer!)).toBe(40);
+      expect(helpLines.find(line => line.includes('Overview'))?.indexOf('Overview')).toBe(3);
+      expect(helpLines.find(line => line.includes('Keyboard shortcuts'))?.indexOf('Keyboard shortcuts')).toBe(3);
+      expect(helpLines.find(line => line.includes('Open help from'))?.indexOf('?')).toBe(3);
+      expect(footer!.indexOf('Tab Switch')).toBe(3);
       expect(helpLines.findIndex(line => line.includes('Keyboard shortcuts'))).toBeLessThan(helpLines.indexOf(footer!));
       expect(helpLines.findIndex(line => line.includes('Overview'))).toBeLessThan(helpLines.indexOf(footer!));
       expect(t.read()).not.toContain('Ocean help');
@@ -189,6 +193,9 @@ describe('real Ink terminal design regressions', () => {
       t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 20'));
       expect(t.read()).toContain(helpTabPresentation('Commands', true).label);
+      expect(t.read()).toMatch(/│ {2}Built-in commands/);
+      expect(t.read()).toMatch(/│❯ \/help\s/);
+      expect(t.read()).toMatch(/│ {2}\/login\s/);
       expect(t.read()).toMatch(/│\s+Built-in commands\s*│\r?\n│\s*│/);
       expect(t.read().split('\n').some(line => /Help\s*│$/.test(line))).toBe(true);
       expect(t.read()).toContain('Showing 1–14 of 20');
@@ -201,6 +208,8 @@ describe('real Ink terminal design regressions', () => {
       t.reset(); await t.key('\x1b[C');
       await vi.waitFor(() => expect(t.read()).toContain('/review-code'));
       expect(t.read()).toContain(helpTabPresentation('Extensions', true).label);
+      expect(t.read()).toMatch(/│ {2}Available extensions/);
+      expect(t.read()).toMatch(/│❯ \/review-code/);
       expect(t.read()).toMatch(/│\s+Available extensions\s*│\r?\n│\s*│/);
       await vi.waitFor(() => expect(t.read()).toContain('/mcp__test__report'));
       expect(t.read()).not.toContain('Type to filter');
