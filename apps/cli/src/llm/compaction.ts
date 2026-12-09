@@ -148,6 +148,8 @@ export async function compactContext(messages: ModelMessage[], options: {
   onMetrics?: (metrics: CompactionMetrics) => void;
   /** Request-only metadata; budget it without changing stored transcript boundaries. */
   reservedMessages?: readonly ModelMessage[];
+  /** Trusted host projection of settled result batches; never changes the durable digest. */
+  projectToolBatches?: (messages: ModelMessage[]) => Promise<ModelMessage[]>;
   previous?: Compaction;
   /** Existing durable, validated proactive memory candidate. */
   sessionMemory?: Compaction;
@@ -163,7 +165,17 @@ export async function compactContext(messages: ModelMessage[], options: {
   return traceContextCompaction('cli', 'inline', options.signal, async report => {
   const previous = options.previous;
   const valid = isValidCompaction(messages, previous);
-  const usage = options.usage;
+  const requestSource = options.projectToolBatches ? await options.projectToolBatches(messages) : messages;
+  options.signal?.throwIfAborted();
+  if (requestSource.length !== messages.length) throw new ContextCompactionError('Invalid tool-batch projection boundary.');
+  // Validate snapshots against original messages, but use projected outputs
+  // for model requests, estimates and summary preparation.
+  const restore = (snapshot: Compaction | undefined): ModelMessage[] => {
+    if (requestSource === messages) return restoreCompactedContext(messages, snapshot);
+    return isValidCompaction(messages, snapshot)
+      ? [summaryMessage(snapshot.summary), ...requestSource.slice(snapshot.covered)] : requestSource;
+  };
+  const usage = requestSource === messages ? options.usage : undefined;
   const accounting = usage && Number.isSafeInteger(usage.totalTokens) && usage.totalTokens >= 0
     && Number.isSafeInteger(usage.messageCount) && usage.messageCount >= (valid ? previous.covered : 0)
     && usage.messageCount <= messages.length ? 'provider_prefix_plus_estimate' as const : 'local_estimate' as const;
@@ -177,7 +189,7 @@ export async function compactContext(messages: ModelMessage[], options: {
     observeMetrics(metrics);
     try { options.onMetrics?.(metrics); } catch { /* non-critical observer */ }
   };
-  const effective = restoreCompactedContext(messages, previous);
+  const effective = restore(previous);
   const normalBudget = contextBudget(options);
   const budget = options.reactive
     ? Math.max(512, Math.floor(Math.min(normalBudget, contextTokens(effective) + contextTokens([{ role: 'system', content: options.systemPrompt }, ...(options.reservedMessages ?? [])])) * 0.7))
@@ -186,10 +198,10 @@ export async function compactContext(messages: ModelMessage[], options: {
   const systemTokens = contextTokens([{ role: 'system', content: options.systemPrompt }, ...(options.reservedMessages ?? [])]);
   // A persisted snapshot means the effective context no longer maps to the
   // provider usage prefix, so only trust usage for an uncompacted transcript.
-  const currentTokens = options.usage
+  const currentTokens = usage
     ? (valid
-      ? effectiveTokensWithUsage(messages, effective, options.usage, previous)
-      : tokenCountWithEstimation(messages, options.usage))
+      ? effectiveTokensWithUsage(messages, effective, usage, previous)
+      : tokenCountWithEstimation(messages, usage))
     : contextTokens(effective);
   if (!options.manual && !options.reactive && currentTokens + systemTokens < budget) {
     emitMetrics({ strategy: 'none', beforeTokens: currentTokens + systemTokens, afterTokens: currentTokens + systemTokens, budget });
@@ -231,7 +243,7 @@ export async function compactContext(messages: ModelMessage[], options: {
   // the existing recent-history boundary when that suffix actually fits.
   let covered = options.manual ? maxCut : Math.min(messages.length - 4, maxCut);
   while (covered > floor && !safe(covered)) covered--;
-  const suffixFits = (cut: number) => contextTokens(messages.slice(cut)) + systemTokens + 256 < budget;
+  const suffixFits = (cut: number) => contextTokens(requestSource.slice(cut)) + systemTokens + 256 < budget;
   if (covered <= floor || !suffixFits(covered)) {
     const start = Math.max(floor + 1, covered + 1);
     covered = -1;
@@ -246,8 +258,8 @@ export async function compactContext(messages: ModelMessage[], options: {
   const memory = !options.memoryExtraction && !options.manual?.instructions &&
     isValidSessionMemory(messages, candidate) && candidate.covered <= maxCut && safe(candidate.covered) &&
     (!options.manual || candidate.covered === maxCut) &&
-    contextTokens(restoreCompactedContext(messages, candidate)) + systemTokens < Math.min(budget, originalEstimate) &&
-    hasClosedToolPairs(restoreCompactedContext(messages, candidate)) ? candidate : undefined;
+    contextTokens(restore(candidate)) + systemTokens < Math.min(budget, originalEstimate) &&
+    hasClosedToolPairs(restore(candidate)) ? candidate : undefined;
   if (memory) covered = memory.covered;
   if (covered <= floor || !safe(covered)) return cannotCompactSafely();
   const source = valid
@@ -315,7 +327,7 @@ export async function compactContext(messages: ModelMessage[], options: {
 
   };
   try {
-  if (memory) return await commitSnapshot(memory, restoreCompactedContext(messages, memory), contextTokens(effective));
+  if (memory) return await commitSnapshot(memory, restore(memory), contextTokens(effective));
   // A verbose summary may be larger than the history it replaces. Retry once
   // with a smaller output budget; never persist an ineffective snapshot.
   const originalTokens = contextTokens(effective);
@@ -374,7 +386,7 @@ export async function compactContext(messages: ModelMessage[], options: {
     const snapshot: Compaction = { covered, digest: historyDigest(messages.slice(0, covered)), summary: JSON.stringify(parsed) };
     if (sourceWasTrimmed) snapshot.summary = JSON.stringify({ ...fields, historyOmitted: true });
     if (options.memoryExtraction && !isValidSessionMemory(messages, snapshot)) throw new ContextCompactionError('Incomplete proactive memory extraction.');
-    const compacted = [summaryMessage(snapshot.summary), ...messages.slice(covered)];
+    const compacted = [summaryMessage(snapshot.summary), ...requestSource.slice(covered)];
     if (contextTokens(compacted) >= originalTokens) {
       lastError = new Error('Context summary did not reduce token estimate');
       continue;
