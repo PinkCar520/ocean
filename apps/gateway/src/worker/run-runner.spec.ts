@@ -1,4 +1,5 @@
 import { countTextTokens } from '@ocean/core';
+import { z } from 'zod';
 import { RetryableError, RunRunner } from './run-runner';
 import type { LeasedRunJob } from '@ocean/contracts';
 import {
@@ -106,7 +107,7 @@ function createRunner(
     metrics as never,
     (opts.hooks ?? { run: jest.fn().mockResolvedValue({ blocked: false, reason: '' }) }) as never,
   );
-  return { runner, prisma, tx, gateway, outbox, metrics };
+  return { runner, prisma, tx, gateway, outbox, metrics, registry };
 }
 
 function eventTypes(tx: { runEvent: { create: jest.Mock } }): string[] {
@@ -132,6 +133,24 @@ describe('RunRunner', () => {
     const { runner, gateway } = createRunner({ id: 'run_1', userId: 'user_1', status: 'queued', input: 'fixture', metadata: { toolNames } });
     await expect(runner.execute(job)).resolves.toMatchObject({ status: 'failed', retryable: false, error: expect.stringContaining('Invalid Run tool scope') });
     expect(gateway.generate).not.toHaveBeenCalled();
+  });
+
+  it('projects only tools within both the persisted Run scope and the current Gateway ceiling', async () => {
+    const previous = process.env.OCEAN_GATEWAY_TOOL_NAMES;
+    process.env.OCEAN_GATEWAY_TOOL_NAMES = '["echo","web.get"]';
+    try {
+      const { runner, gateway, registry } = createRunner({ id: 'run_1', userId: 'user_1', status: 'queued', input: 'fixture',
+        metadata: { toolNames: ['echo', 'notify.send'] } });
+      registry.list.mockReturnValue(['echo', 'notify.send', 'web.get'].map(name => ({
+        name, description: name, inputSchema: z.object({}),
+      })));
+      await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
+      const request = gateway.generate.mock.calls[0][0];
+      expect(request.tools.map((tool: { name: string }) => tool.name)).toEqual(['echo']);
+    } finally {
+      if (previous === undefined) delete process.env.OCEAN_GATEWAY_TOOL_NAMES;
+      else process.env.OCEAN_GATEWAY_TOOL_NAMES = previous;
+    }
   });
 
   it('settles a terminal model delivery under the current Run transaction', async () => {

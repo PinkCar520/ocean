@@ -307,6 +307,23 @@ describe('RunService', () => {
     expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
   });
 
+  it('freezes the operator product ceiling into newly created Runs without widening requests', async () => {
+    const previous = process.env.OCEAN_GATEWAY_TOOL_NAMES;
+    process.env.OCEAN_GATEWAY_TOOL_NAMES = '["echo"]';
+    try {
+      const request = { space: { id: 'space_1', type: 'work' as const }, input: 'profile fixture' };
+      const first = await service.create('user_1', { ...request, metadata: { toolNames: ['echo', 'notify.send'] } });
+      expect(first.run.metadata).toMatchObject({ toolNames: ['echo'] });
+      const second = await service.create('user_1', request);
+      expect(second.run.metadata).toMatchObject({ toolNames: ['echo'] });
+      const empty = await service.create('user_1', { ...request, metadata: { toolNames: [] } });
+      expect(empty.run.metadata).toMatchObject({ toolNames: [] });
+    } finally {
+      if (previous === undefined) delete process.env.OCEAN_GATEWAY_TOOL_NAMES;
+      else process.env.OCEAN_GATEWAY_TOOL_NAMES = previous;
+    }
+  });
+
   it('persists a queued run and its first validated event', async () => {
     const snapshot = await service.create('user_1', {
       space: { id: 'space_1', type: 'work' },

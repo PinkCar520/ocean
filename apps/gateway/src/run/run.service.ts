@@ -1,3 +1,4 @@
+import { intersectGatewayToolNames } from '../config/gateway-product-profile';
 import { selectedRunSkillMetadata, selectedSkillActivationRequest, validateSkillActivationPolicy, SKILL_ACTIVATION_APPROVAL } from './selected-run-skills';
 import { PermissionService } from '../skill/permission.service';
 import { RUN_INQUIRY_TOOL, runInquiryResponseSchema, runInquirySchema } from './run-inquiry';
@@ -15,6 +16,7 @@ import { recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLife
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import {
   agentRunSchema,
+  runToolNamesSchema,
   runEventSchema,
   runSnapshotSchema,
   toolCallSchema,
@@ -105,7 +107,11 @@ export class RunService {
     request: CreateRunRequest,
     spaceRef: { id: string; type: string },
   ): Promise<RunSnapshot> {
-    const selected = await selectedRunSkillMetadata(transaction, userId, request.metadata,
+    const requested = runToolNamesSchema.safeParse(request.metadata?.toolNames);
+    if (!requested.success) throw new BadRequestException('Invalid Run tool scope.');
+    const effective = intersectGatewayToolNames(requested.data);
+    const metadata = effective === undefined ? request.metadata : { ...request.metadata, toolNames: effective };
+    const selected = await selectedRunSkillMetadata(transaction, userId, metadata,
       slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }));
     const prepared = selected && typeof selected === 'object' && !Array.isArray(selected) &&
       (selected as Prisma.InputJsonObject).selectedSkillActivationPolicyVersion !== undefined

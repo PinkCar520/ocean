@@ -1,3 +1,4 @@
+import { intersectGatewayToolNames } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
 import { skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
@@ -238,7 +239,7 @@ export class RunRunner {
           selectedSkillGuidance: metadata?.selectedSkillGuidance,
           verifiedSkillCount: Array.isArray(metadata?.selectedSkillBindings) ? metadata.selectedSkillBindings.length : 0,
           skillBindingMode: run.parentRunId ? 'preloaded' as const : 'selected' as const,
-          toolNames: toolScope.data,
+          toolNames: intersectGatewayToolNames(toolScope.data),
         };
       });
 

@@ -1,3 +1,4 @@
+import { intersectGatewayToolNames } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalPolicyVersion, skillCommandAllows, skillScopesAllowTool, skillActivationAuthorizesCommand } from '@ocean/core';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, findRegistrySkill, registrySkillInput, validateRegistryActivation, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
@@ -187,6 +188,9 @@ export class ToolExecutor {
       if (!['queued', 'running'].includes(runCheck.status)) return { jobId: job.id, runId, status: 'succeeded' };
       const toolScope = runToolNamesSchema.safeParse((runCheck.metadata as { toolNames?: unknown } | null)?.toolNames);
       if (!toolScope.success) throw new TerminalToolError('Invalid Run tool scope.');
+      let effectiveTools: string[] | undefined;
+      try { effectiveTools = intersectGatewayToolNames(toolScope.data); }
+      catch { throw new TerminalToolError('Invalid Gateway product tool scope.'); }
       let activationVerified: boolean;
       try {
         assertSelectedSkillBindings(runCheck.metadata);
@@ -236,7 +240,7 @@ export class ToolExecutor {
         ? await activeRegistrySkills(this.prisma, runId, userId, authorizeSkill).catch(error => { throw new TerminalToolError((error as Error).message); }) : [];
       let dynamicReceipt: ReturnType<typeof validateRegistryActivation> | undefined;
       let permissionDenial: string | undefined;
-      if (toolScope.data !== undefined && !toolScope.data.includes(toolCall.name)) {
+      if (effectiveTools !== undefined && !effectiveTools.includes(toolCall.name)) {
         permissionDenial = `Tool ${toolCall.name} is disabled for this Run.`;
       } else if (decision.action === 'deny') {
         permissionDenial = `Permission Denied: ${toolCall.name} (${decision.reason}${decision.ruleId ? `; ${decision.ruleId}` : ''}; policy ${decision.policyVersion})`;

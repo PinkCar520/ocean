@@ -167,6 +167,28 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     expect(tx.runApproval.create).not.toHaveBeenCalled();
   });
 
+  it('does not execute a previously selected tool removed by the current Gateway product ceiling', async () => {
+    const previous = process.env.OCEAN_GATEWAY_TOOL_NAMES;
+    process.env.OCEAN_GATEWAY_TOOL_NAMES = '["echo"]';
+    try {
+      const { executor, toolExecute, hooks, prisma, tx } = createExecutor({
+        run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: { nonInteractive: true, toolNames: ['approval.tool'] } },
+      });
+      prisma.runStep.findFirst.mockResolvedValueOnce({ id: 'model_step' });
+      tx.runStep.findFirst.mockImplementation(async ({ where }) => where.kind === 'model_call' ? { id: 'model_step' } : null);
+      await expect(executor.execute(toolJob({ name: 'approval.tool' }))).resolves.toMatchObject({ status: 'succeeded' });
+      expect(tx.runStep.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ output: { error: 'Tool approval.tool is disabled for this Run.' } }),
+      }));
+      expect(toolExecute).not.toHaveBeenCalled();
+      expect(hooks.run).not.toHaveBeenCalled();
+      expect(tx.runApproval.create).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env.OCEAN_GATEWAY_TOOL_NAMES;
+      else process.env.OCEAN_GATEWAY_TOOL_NAMES = previous;
+    }
+  });
+
   it('returns a disabled-tool result without seeking approval or executing the tool', async () => {
     const { executor, toolExecute, hooks, prisma, tx, audit } = createExecutor({
       run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: { nonInteractive: true, toolNames: [] } },
