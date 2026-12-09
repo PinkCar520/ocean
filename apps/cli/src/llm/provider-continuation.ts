@@ -1,6 +1,6 @@
 import type { ModelMessage } from 'ai';
 import type { AgentModelDecision } from '@ocean/core';
-import { normalizeMessagesForAPI, ensureToolResultPairing, projectToolResultsForModel } from './messageNormalization.js';
+import { normalizeMessagesForAPI, ensureToolResultPairing, projectModelRequestMessages } from './messageNormalization.js';
 import { ProviderStreamFailure, providerRetryDelay, isProviderContextOverflow } from './providerRetry.js';
 
 /** SDK exposes response.id (may generate a fallback if the provider omits it).
@@ -48,7 +48,7 @@ export function isNativeDeepSeek(model: unknown): boolean {
 export function providerMessages(model: unknown, messages: readonly ModelMessage[]): ModelMessage[] {
   const anthropic = isNativeAnthropic(model), deepseek = isNativeDeepSeek(model);
   const normalized: ModelMessage[] = [];
-  for (const message of normalizeMessagesForAPI(projectToolResultsForModel(messages))) {
+  for (const message of normalizeMessagesForAPI(projectModelRequestMessages(messages))) {
     if (message.role !== 'assistant' || !Array.isArray(message.content)) {
       normalized.push(message); continue;
     }
