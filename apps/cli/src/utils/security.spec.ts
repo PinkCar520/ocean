@@ -162,6 +162,9 @@ describe('CLI workspace security', () => {
     expect(glob.error).toBeUndefined();
     expect(glob.data).toMatchObject({ count: 100, truncated: true });
     expect(glob.data.files).toHaveLength(100);
+    const discovery = await createGlobTool().execute({ pattern: 'match-*.txt' }, { ...context, referenceDiscovery: true });
+    expect(discovery.data.files).toHaveLength(101);
+    expect(discovery.data.truncated).toBeUndefined();
   });
 
   it('pages Grep results and supports filenames, counts, case and line-number controls', async () => {
