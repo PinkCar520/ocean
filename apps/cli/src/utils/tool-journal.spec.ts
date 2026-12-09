@@ -167,3 +167,18 @@ it('projects only a validated session summary and binds its read exemption to th
   expect(restarted.sessionMemoryPath(session.id, workspace)).toBeUndefined();
  } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+it('does not persist text output solely because of presentation size', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'journal-ui-budget-')));
+  try {
+    const workspace = join(root, 'workspace');
+    await mkdir(workspace);
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(workspace);
+    const output = { data: { stdout: 'short semantic output', stderr: '' },
+      ui: { uiType: 'code_block', props: { output: 'UI-only '.repeat(10000) } } };
+    const result = await store.executeToolCall(session.id, workspace, 'ui-only', 'bash', {}, async () => output, normalizeToolOutput);
+    expect(result).toEqual(output);
+    expect(result.persistedOutput).toBeUndefined();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
