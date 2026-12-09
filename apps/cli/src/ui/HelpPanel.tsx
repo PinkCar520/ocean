@@ -3,21 +3,16 @@ import { Box, Text, useStdout } from 'ink';
 import wrapAnsi from 'wrap-ansi';
 import { useOceanInput, type OceanInputHandler } from '../hooks/useOceanInput.js';
 import { builtinCommandName, commandCatalog, commandSuggestions, type CommandDescriptor } from './slashCommands.js';
-import { truncateToWidth } from './PromptInputFooterSuggestions.js';
-import { stringWidth } from './markdown/format.js';
+import { commandSuggestionColumns, formatCommandSuggestion, truncateToWidth } from './PromptInputFooterSuggestions.js';
 import { CursorText } from './input/CursorText.js';
-import { selectionMarker, terminalRule } from './design/symbols.js';
+import { selectionMarker } from './design/symbols.js';
 import { cliColors } from './design/tokens.js';
 
 const sections = ['Overview', 'Commands', 'Extensions'] as const;
-const gettingStarted = [
-  ['@', 'Reference files', 'Include files and directories in your conversation.'],
-  ['/', 'Explore commands', 'Find and run built-in commands or skills.'],
-  ['↑ / ↓', 'Input history', 'Navigate previous messages.'],
-  ['/resume', 'Resume work', 'Return to an existing conversation.'],
-] as const;
 const shortcuts = [
   ['?', 'Open help from an empty prompt'],
+  ['/', 'Find a command'],
+  ['@', 'Find a workspace reference'],
   ['!', 'Run a shell command'],
   ['Ctrl+R', 'Search prompt history'],
   ['Shift+Tab', 'Cycle permission modes'],
@@ -27,20 +22,6 @@ const shortcuts = [
   ['Ctrl+D', 'Exit from an empty prompt'],
 ] as const;
 const sourceLabels = { builtin: 'Built-in', user: 'User skill', project: 'Project skill', plugin: 'Plugin', mcp: 'MCP prompt' };
-// Keep the catalog order and paginate only by physical rows per item.
-function helpWindow(items: readonly CommandDescriptor[], selected: number, budget: number, compact: boolean) {
-  const pageSize = Math.max(1, Math.min(8, Math.floor(budget / (compact ? 2 : 3))));
-  const start = Math.floor(selected / pageSize) * pageSize;
-  return { start, end: Math.min(items.length, start + pageSize) };
-}
-
-function helpSummary(command: CommandDescriptor): string {
-  const description = command.desc.replace(/\s+/g, ' ').trim();
-  // Skill descriptions often contain invocation instructions. Keep the
-  // directory scannable; the selected item retains the original description.
-  const firstSentence = description.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? description;
-  return truncateToWidth(firstSentence, 64);
-}
 
 interface HelpPanelProps {
   initialQuery?: string;
@@ -102,24 +83,14 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   };
   const selectedIndex = (items: readonly CommandDescriptor[]) => Math.max(0, items.findIndex(command => command.name === selectedName.current));
 
-  // Reserve physical terminal rows for the chrome, search, footer and detail.
-  // In a short terminal keep both lines of every command; reduce the page
-  // size and spacing instead of dropping its description.
-  const columns = Math.max(2, size.columns - 4);
-  const compact = size.rows < 30;
-  const detailLines = compact ? 2 : 4;
-  const listBudget = Math.max(2, size.rows - (compact ? 15 : 19) - detailLines);
-  const searchColumns = Math.max(2, columns - (compact ? 0 : 4));
-  const windowFor = (items: readonly CommandDescriptor[]) =>
-    helpWindow(items, selectedIndex(items), listBudget, compact);
-
+  const listHeight = Math.max(1, Math.min(14, size.rows - 17));
   const moveSelection = (text: string, amount: number) => {
     const items = matchesFor(text, sectionRef.current);
     const next = Math.max(0, Math.min(items.length - 1, selectedIndex(items) + amount));
     select(items[next]?.name);
   };
-  const { value, cursorOffset, setValue, setCursorOffset } = useOceanInput({
-    inputRouter, isActive: active, initialValue: initialQuery, multiline: false, killRing: false, columns: searchColumns,
+  const { value, cursorOffset } = useOceanInput({
+    inputRouter, isActive: active, initialValue: initialQuery, multiline: false, killRing: false, columns: Math.max(2, size.columns - 13),
     onChange: () => select(),
     onUp: text => { if (sectionRef.current) moveSelection(text, -1); },
     onDown: text => { if (sectionRef.current) moveSelection(text, 1); },
@@ -128,31 +99,21 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
         const items = matchesFor(text, sectionRef.current);
         const command = items[selectedIndex(items)];
         if (command) onSelect(command.name);
-      } else {
-        sectionRef.current = 1;
-        setSection(1);
-        select();
-        setValue('');
-        setCursorOffset(0);
       }
       return true;
     },
     onKey: (input, key, text) => {
       if (key.escape || (key.ctrl && input === 'c')) { onClose(); return true; }
-      if (key.tab || (sectionRef.current === 0 && (key.leftArrow || key.rightArrow))) {
+      if (key.tab || key.leftArrow || key.rightArrow) {
         const direction = key.leftArrow || key.shift ? -1 : 1;
         const next = (sectionRef.current + direction + sections.length) % sections.length;
         sectionRef.current = next;
         setSection(next);
         select();
-        setValue('');
-        setCursorOffset(0);
         return true;
       }
       if (sectionRef.current && (key.pageDown || key.pageUp)) {
-        const items = matchesFor(text, sectionRef.current);
-        const { start, end } = windowFor(items);
-        select(items[Math.max(0, Math.min(items.length - 1, key.pageDown ? end : start - 1))]?.name);
+        moveSelection(text, key.pageDown ? listHeight : -listHeight);
         return true;
       }
       return sectionRef.current === 0;
@@ -160,102 +121,51 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   });
   const matches = section ? matchesFor(value, section) : [];
   const selected = selectedIndex(matches);
-  const { start, end } = windowFor(matches);
+  const start = Math.max(0, Math.min(selected - Math.floor(listHeight / 2), matches.length - listHeight));
+  const end = Math.min(matches.length, start + listHeight);
+  const columns = Math.max(2, size.columns - 5);
   const current = matches[selected];
+  const nameWidth = commandSuggestionColumns(matches, columns);
   const usageText = current && current.name + (current.argumentHint ? ' ' + current.argumentHint : '');
   const details = current && [
     current.aliases?.length ? 'Aliases ' + current.aliases.join(', ') : '',
     sourceLabels[current.source ?? (section === 1 ? 'builtin' : 'project')],
   ].filter(Boolean).join(' · ');
 
-  const rule = <Text color={cliColors.muted}>{terminalRule(columns)}</Text>;
-  const sourceTag = (item: CommandDescriptor) => {
-    if (section !== 2) return '';
-    switch (item.source) {
-      case 'user': return 'User';
-      case 'plugin': return 'Plugin';
-      case 'mcp': return 'MCP';
-      default: return 'Project';
-    }
-  };
-  const listLabel = section === 1 ? 'Built-in commands' : 'Available extensions';
-
   return <Box flexDirection="column" width="100%" borderStyle="round" borderColor={cliColors.muted} paddingX={1} marginBottom={1}>
-    <Box justifyContent="space-between">
-      <Text bold>Ocean help</Text>
-      {columns >= 28 && <Text color={cliColors.muted}>Esc to close</Text>}
+    <Text color={cliColors.brand} bold>Ocean help</Text>
+    <Box gap={1} flexWrap="wrap" marginBottom={1}>
+      {sections.map((label, index) => <Text key={label} bold={index === section} color={index === section ? cliColors.accent : cliColors.muted}>
+        {index === section ? '[' + label + ']' : label}
+      </Text>)}
     </Box>
-    <Box gap={2} flexWrap="wrap" marginTop={compact ? 0 : 1}>
-      {sections.map((label, index) => <Box key={label} flexDirection="column">
-        <Text bold={index === section} color={index === section ? cliColors.accent : cliColors.muted}>{label}</Text>
-        <Text color={index === section ? cliColors.accent : undefined}>{index === section ? '─'.repeat(label.length) : ' '}</Text>
-      </Box>)}
-    </Box>
-    {rule}
     {section === 0 ? <>
-      <Box flexDirection="column" marginTop={compact ? 0 : 1}>
-        <Text bold>Get started with Ocean Code</Text>
-        <Text color={cliColors.muted}>Your AI coding agent, right in your terminal.</Text>
-      </Box>
-      <Box flexDirection="column" marginTop={1}>
-        {gettingStarted.map(([key, title, description]) => <Box key={key} marginBottom={compact ? 0 : 1}>
-          <Box width={10} flexShrink={0}><Text bold>{key}</Text></Box>
-          <Box flexDirection="column" flexGrow={1} flexShrink={1}>
-            <Text wrap="truncate-end">{title}</Text>
-            <Text color={cliColors.muted} wrap="truncate-end">{description}</Text>
-          </Box>
-        </Box>)}
-      </Box>
       <Text bold>Keyboard shortcuts</Text>
-      {shortcuts.map(([key, description]) => <Text key={key} wrap="truncate-end"><Text bold>{key.padEnd(11)}</Text><Text color={cliColors.muted}>{description}</Text></Text>)}
-      <Box marginTop={compact ? 0 : 1} flexDirection="column">
-        {rule}
-        <Box justifyContent="space-between">
-          <Text color={cliColors.muted}>Explore more</Text>
-          <Text color={cliColors.accent}>Commands ›</Text>
-        </Box>
+      <Box flexDirection="column" marginBottom={1}>
+        {shortcuts.map(([key, description]) => <Text key={key}><Text bold color={cliColors.accent}>{key.padEnd(11)}</Text>{description}</Text>)}
       </Box>
     </> : <>
-      <Box marginTop={compact ? 0 : 1} marginBottom={compact ? 0 : 1}
-        borderStyle={compact ? undefined : 'round'} borderColor={cliColors.muted} paddingX={compact ? 0 : 1}>
-        <CursorText value={value} offset={cursorOffset} columns={searchColumns}
-          active={active} maxLines={1} placeholder={truncateToWidth(section === 1 ? 'Search commands…' : 'Search extensions…', searchColumns - 2)} />
+      <Box marginBottom={1}>
+        <Text bold>Search </Text>
+        <CursorText value={value} offset={cursorOffset} columns={Math.max(2, size.columns - 13)}
+          active={active} maxLines={1} placeholder={truncateToWidth('Type to filter', size.columns - 16)} />
       </Box>
-      <Text color={cliColors.muted} bold wrap="truncate-end">{listLabel} · {matches.length}</Text>
       {matches.slice(start, end).map((item, index) => {
-        const absolute = start + index;
-        const focused = absolute === selected;
-        const tag = sourceTag(item);
-        const showTag = Boolean(tag) && columns >= 32 && stringWidth(item.name) + stringWidth(tag) + 5 <= columns;
-        const nameCells = Math.max(1, columns - 2 - (showTag ? stringWidth(tag) + 2 : 0));
-        return <Box key={item.name} flexDirection="column" marginBottom={compact ? 0 : 1}>
-            <Box justifyContent="space-between">
-              <Text wrap="truncate-end" bold={focused} color={focused ? cliColors.accent : undefined}>{selectionMarker(focused)}{truncateToWidth(item.name, nameCells)}</Text>
-              {showTag && <Text color={cliColors.muted}>{tag}</Text>}
-            </Box>
-            <Box paddingLeft={2}>
-              <Text color={cliColors.muted} wrap="truncate-end">{truncateToWidth(helpSummary(item), columns - 2)}</Text>
-            </Box>
-        </Box>;
+        const focused = start + index === selected;
+        const row = formatCommandSuggestion(item, nameWidth, columns);
+        return <Text key={item.name} wrap="truncate" color={focused ? cliColors.accent : undefined}>
+          {selectionMarker(focused)}<Text bold={focused}>{row.name}</Text><Text dimColor={!focused}>{row.description}</Text>
+        </Text>;
       })}
-      {matches.length === 0 && <Text color={cliColors.muted}>{value.trim() ? 'No matching commands' : section === 1 ? 'No commands available' : 'No extension commands available'}</Text>}
-      {matches.length > 0 && (matches.length > end - start) && <Text color={cliColors.muted}>Showing {start + 1}–{end} of {matches.length}</Text>}
-      {section === 2 && mcp.status === 'loading' && <Text color={cliColors.muted}>Loading MCP prompts…</Text>}
-      {section === 2 && mcp.status === 'unavailable' && <Text color={cliColors.muted}>MCP prompts unavailable</Text>}
-      {current && <Box flexDirection="column" marginTop={compact ? 0 : 1}>
-        {rule}
-        <Text bold wrap="truncate-end">{usageText}</Text>
-        {details && <Text color={cliColors.muted} wrap="truncate-end">{details}</Text>}
-        {(() => {
-          const lines = wrapAnsi(current.desc.replace(/\s+/g, ' ').trim(), columns, { hard: true }).split('\n');
-          return lines.slice(0, detailLines).map((line, index) =>
-            <Text wrap="truncate-end" key={index}>{index === detailLines - 1 && lines.length > detailLines ? truncateToWidth(line + '…', columns) : line}</Text>);
-        })()}
-      </Box>}
+      {matches.length === 0 && <Text dimColor>{value.trim() ? 'No matching commands' : 'No extension commands available'}</Text>}
+      {matches.length > listHeight && <Text dimColor>Showing {start + 1}–{end} of {matches.length}</Text>}
+      {section === 2 && mcp.status === 'loading' && <Text dimColor>Loading MCP prompts…</Text>}
+      {section === 2 && mcp.status === 'unavailable' && <Text dimColor>MCP prompts unavailable</Text>}
+      {usageText && <Box marginTop={1}><Text bold wrap="truncate-end">{usageText}</Text></Box>}
+      {details && <Text dimColor wrap="truncate-end">{details}</Text>}
+      {current && wrapAnsi(current.desc.replace(/\s+/g, ' '), columns, { hard: true }).split('\n').slice(0, 2)
+        .map((line, index) => <Text wrap="truncate-end" dimColor key={index}>{line}</Text>)}
     </>}
-    <Box flexDirection="column" marginTop={compact ? 0 : 1}>
-      {rule}
-      <Text color={cliColors.muted}>{section ? '↑↓ Navigate · Enter Insert · Tab Switch · Esc Close' : 'Enter Commands · Tab Switch · Esc Close'}</Text>
-    </Box>
+    <Text dimColor>{section ? '↑/↓ Browse  ·  Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
   </Box>;
 }
