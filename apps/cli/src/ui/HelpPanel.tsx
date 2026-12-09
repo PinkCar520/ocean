@@ -102,7 +102,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   };
   const selectedIndex = (items: readonly CommandDescriptor[]) => Math.max(0, items.findIndex(command => command.name === selectedName.current));
 
-  const listHeight = Math.max(1, Math.min(14, size.rows - 18));
+  const listHeight = Math.max(1, Math.min(14, size.rows - 17));
   const moveSelection = (text: string, amount: number) => {
     const items = matchesFor(text, sectionRef.current);
     const next = Math.max(0, Math.min(items.length - 1, selectedIndex(items) + amount));
@@ -152,8 +152,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   ].filter(Boolean).join(' · ');
 
   return <Box flexDirection="column" width="100%" borderStyle="round" borderColor={cliColors.muted} paddingX={1} marginBottom={1}>
-    <Text color={cliColors.foreground} bold>Help</Text>
-    <Box gap={1} flexWrap="wrap" marginTop={1} marginBottom={1}>
+    <Box gap={1} flexWrap="wrap" marginBottom={1}>
       {sections.map((label, index) => {
         const tab = helpTabPresentation(label, index === section);
         return <Text key={label} bold={tab.bold} color={tab.color} backgroundColor={tab.backgroundColor}>{tab.label}</Text>;
@@ -186,6 +185,11 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       {current && wrapAnsi(current.desc.replace(/\s+/g, ' '), columns, { hard: true }).split('\n').slice(0, 2)
         .map((line, index) => <Text wrap="truncate-end" dimColor key={index}>{line}</Text>)}
     </>}
-    <Text dimColor>{section ? '↑/↓ Browse  ·  Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
+    <Box justifyContent="space-between" alignItems="flex-end" gap={1}>
+      <Box flexShrink={1}>
+        <Text dimColor>{section ? '↑/↓ Browse  ·  Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
+      </Box>
+      <Box flexShrink={0}><Text color={cliColors.info} bold>Help</Text></Box>
+    </Box>
   </Box>;
 }
