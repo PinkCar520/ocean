@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import type { ModelMessage } from 'ai';
 import { messagesFromDecision } from './messages.js';
 import { providerMessages } from './provider-continuation.js';
-import { ensureToolResultPairing, splitsMessageGroup } from './messageNormalization.js';
+import { ensureToolResultPairing, splitsMessageGroup, projectToolResultsForModel } from './messageNormalization.js';
 import { isValidCompaction, compactionDigest } from '../utils/compactBoundary.js';
 
 const first = messagesFromDecision({ kind: 'tools', calls: [{ id: 'a', name: 'read', input: { path: 'a' } }], text: 'inspect',
@@ -46,4 +46,27 @@ it('does not permit compaction to split siblings even though the first tool pair
   expect(splitsMessageGroup(messages, 3)).toBe(true);
   expect(isValidCompaction(messages, { covered: 3, summary: 'old', digest: compactionDigest(messages.slice(0, 3)) })).toBe(false);
   expect(splitsMessageGroup(messages, 5)).toBe(false);
+});
+
+it('projects only presentation metadata from historical tool receipts without mutating them', () => {
+  const receipt = { data: { checkpointId: 'cp', path: 'a.ts', replaced: true, ui: { domain: 'keep' } },
+    ui: { uiType: 'file_preview', props: { content: 'UI_ONLY'.repeat(10000) } },
+    persistedOutput: { filepath: 'result.json', digest: 'abc', originalSize: 70000 } };
+  const history = messagesFromDecision({ kind: 'tools', calls: [{ id: 'edit', name: 'file_edit', input: {} }] }, receipt);
+  const original = structuredClone(history);
+  const projected = providerMessages({}, history);
+  expect(projected[1]).toMatchObject({ content: [{ toolCallId: 'edit', output: { type: 'json', value: {
+    data: receipt.data, persistedOutput: receipt.persistedOutput,
+  } } }] });
+  expect(JSON.stringify(projected)).not.toContain('UI_ONLY');
+  expect(history).toEqual(original);
+  expect(projectToolResultsForModel(projected)).toEqual(projected);
+});
+
+it('preserves errors and actual read content, and leaves non-envelope results unchanged', () => {
+  const actual = { data: { content: 'actual source' }, error: 'read warning', ui: { uiType: 'file_preview', props: { content: 'duplicate' } } };
+  const history = messagesFromDecision({ kind: 'tools', calls: [{ id: 'read', name: 'file_read', input: {} }] }, actual);
+  expect(providerMessages({}, history)[1]).toMatchObject({ content: [{ output: { value: { data: actual.data, error: actual.error } } }] });
+  const raw = messagesFromDecision({ kind: 'tools', calls: [{ id: 'raw', name: 'mcp_test', input: {} }] }, { ui: { uiType: 'custom', props: {} } });
+  expect(projectToolResultsForModel(raw)).toEqual(raw);
 });
