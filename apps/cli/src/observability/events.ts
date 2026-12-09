@@ -1,6 +1,6 @@
 import type { Attributes } from '@opentelemetry/api'
 import { trace } from '@opentelemetry/api'
-import { recordDiagnosticEvent, isDebugMode } from './debugLog.js'
+import { recordDiagnosticEvent, isDebugMode, debugCaptureToken } from './debugLog.js'
 
 // Monotonically increasing counter for ordering events within a session
 let eventSequence = 0
@@ -13,6 +13,7 @@ export function redactIfDisabled(_content: string): string {
 export async function logOTelEvent(
   eventName: string,
   metadata: { [key: string]: string | undefined } = {},
+  capture: object | null = debugCaptureToken() ?? null,
 ): Promise<void> {
   try {
   const span = trace.getActiveSpan()
@@ -32,7 +33,7 @@ export async function logOTelEvent(
 
   // Use the already-active Core span and the explicit local debug sink.
   if (!['api_query', 'api_request', 'api_error', 'api_retry'].includes(eventName)) return
-  recordDiagnosticEvent(eventName, attributes)
+  if (capture && capture === debugCaptureToken()) recordDiagnosticEvent(eventName, attributes)
   span?.addEvent(`ocean.${eventName}`, attributes)
   } catch { /* optional telemetry must never change execution */ }
 }

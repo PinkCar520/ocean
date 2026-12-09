@@ -46,3 +46,15 @@ it('isolates diagnostics for concurrent root sessions including explicit diagnos
     expect(buildDebugPrompt(a, 'timeout')).not.toContain('"message_count":"2"');
   } finally { closeDebugLogging(); rmSync(dirname(path), { recursive: true, force: true }); }
 });
+
+it('attributes a span to the session where it started, even when ended elsewhere', async () => {
+  const { withSessionDiagnostics, sessionDiagnosticKey } = await import('./sessionScope.js');
+  const path = enableDebugLogging()!;
+  const provider = new NodeTracerProvider({ spanProcessors: [createLocalSpanProcessor()] });
+  try {
+    const span = withSessionDiagnostics('/workspace', 'a', () => provider.getTracer('ocean.agent').startSpan('ocean.model.call'));
+    withSessionDiagnostics('/workspace', 'b', () => span.end());
+    expect(readDebugSnapshot(1024*1024, sessionDiagnosticKey('/workspace', 'a'))?.content).toContain('ocean.model.call');
+    expect(readDebugSnapshot(1024*1024, sessionDiagnosticKey('/workspace', 'b'))?.content).toBe('');
+  } finally { await provider.shutdown(); closeDebugLogging(); rmSync(dirname(path), { recursive: true, force: true }); }
+});

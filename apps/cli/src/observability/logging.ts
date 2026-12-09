@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logOTelEvent } from './events.js';
+import { debugCaptureToken } from './debugLog.js';
 
 // Reference services/api/logging.ts: gateway fingerprints and detection.
 type KnownGateway =
@@ -90,7 +91,7 @@ export function detectGateway({
 
 // Attach response observations to the exact provider attempt, not global session
 // state. Concurrent subagents and retries must not overwrite one another.
-type AttemptState = { requestId: string; attempt: number; started: number; firstTokenMs?: number; response: Record<string, string>; };
+type AttemptState = { requestId: string; attempt: number; started: number; firstTokenMs?: number; response: Record<string, string>; capture?: object; };
 const attemptContext = new AsyncLocalStorage<AttemptState>();
 export function currentApiAttempt(): { requestId: string; attempt: number } | undefined {
   const state = attemptContext.getStore();
@@ -116,18 +117,18 @@ export function observeApiGateway(headers: Headers): void {
   }
 }
 export async function logApiAttempt<T>(requestId: string, attempt: number, logicalStarted: number, messageCount: number | undefined, streaming: boolean | undefined, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
-  const state: AttemptState = { requestId, attempt, started: performance.now(), response: {} };
+  const state: AttemptState = { requestId, attempt, started: performance.now(), response: {}, capture: debugCaptureToken() };
   return attemptContext.run(state, async () => {
     const identity = { request_id: requestId, attempt: String(attempt), ...(messageCount !== undefined && { message_count: String(messageCount) }), ...(streaming !== undefined && { streaming: String(streaming) }) };
-    void logOTelEvent('api_query', identity);
+    void logOTelEvent('api_query', identity, state.capture ?? null);
     const timing = () => ({ ...identity, ...state.response, duration_ms: String(Math.round(performance.now() - state.started)), duration_including_retries_ms: String(Math.round(performance.now() - logicalStarted)), ...(state.firstTokenMs !== undefined && { ttft_ms: String(state.firstTokenMs) }) });
     try {
       const result = await work();
-      void logOTelEvent('api_request', { ...timing(), outcome: 'success' });
+      void logOTelEvent('api_request', { ...timing(), outcome: 'success' }, state.capture ?? null);
       return result;
     } catch (error) {
       const status = error && typeof error === 'object' && 'statusCode' in error ? error.statusCode : undefined;
-      void logOTelEvent('api_error', { ...timing(), outcome: signal?.aborted ? 'cancelled' : 'failed', ...(typeof status === 'number' && { status_code: String(status) }) });
+      void logOTelEvent('api_error', { ...timing(), outcome: signal?.aborted ? 'cancelled' : 'failed', ...(typeof status === 'number' && { status_code: String(status) }) }, state.capture ?? null);
       throw error;
     }
   });

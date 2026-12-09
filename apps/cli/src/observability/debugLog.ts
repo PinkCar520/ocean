@@ -106,10 +106,10 @@ function writeEvidence(current: Sink, evidence: Evidence): void {
   appendEvidence(current, level, evidence);
 }
 
-function appendEvidence(current: Sink, level: DebugLogLevel, evidence: object): void {
+function appendEvidence(current: Sink, level: DebugLogLevel, evidence: object, scope = currentDiagnosticScope()): void {
   if (sink !== current || current.full || current.failed) return;
   try {
-    const line = Buffer.from(JSON.stringify({ version: 1, timestamp: new Date().toISOString(), level, ...evidence, diagnosticScope: currentDiagnosticScope() }) + '\n');
+    const line = Buffer.from(JSON.stringify({ version: 1, timestamp: new Date().toISOString(), level, ...evidence, diagnosticScope: scope }) + '\n');
     if (current.bytes + line.length > MAX_BYTES) {
       current.full = true;
       return;
@@ -162,11 +162,11 @@ export async function diagnosticProviderFetch(provider: Provider, purpose: Purpo
 
 // Capture only spans that began within the same explicitly enabled sink.
 export function debugCaptureToken(): object | undefined { return sink; }
-export function recordLocalSpan(token: object | undefined, evidence: object): void {
+export function recordLocalSpan(token: object | undefined, evidence: object, scope?: string): void {
   const current = sink;
   if (!current || token !== current || !shouldShowDebugCategories(['trace', 'lifecycle'], current.filter)) return;
   if (LEVEL_ORDER.info < LEVEL_ORDER[getMinDebugLogLevel()]) return;
-  appendEvidence(current, 'info', { event: 'trace.span', ...evidence });
+  appendEvidence(current, 'info', { event: 'trace.span', ...evidence }, scope);
 }
 
 /** Read from the already-open private descriptor, never reopen a replaceable path.
