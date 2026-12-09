@@ -8,7 +8,16 @@ import { selectionMarker } from './design/symbols.js';
 import { cliColors, resolveCliColors } from './design/tokens.js';
 import { resolveCliTheme } from './design/theme.js';
 
-const sections = ['Overview', 'Commands', 'Extensions'] as const;
+const sections = ['Overview', 'Keyboard shortcuts', 'Commands', 'Extensions'] as const;
+type HelpSection = typeof sections[number];
+const isCommandSection = (section: HelpSection) => section === 'Commands' || section === 'Extensions';
+
+const gettingStarted = [
+  ['@', 'Reference files', 'Include files and directories in your conversation.'],
+  ['/', 'Explore commands', 'Find and run built-in commands or skills.'],
+  ['↑ / ↓', 'Input history', 'Navigate previous messages.'],
+  ['/resume', 'Resume work', 'Return to an existing conversation.'],
+] as const;
 
 // Help navigation has its own contrasting foreground, without changing
 // the shared selection/caret tokens used by other CLI components.
@@ -32,6 +41,7 @@ const shortcuts = [
   ['/', 'Find a command'],
   ['@', 'Find a workspace reference'],
   ['!', 'Run a shell command'],
+  ['↑ / ↓', 'Navigate input history'],
   ['Ctrl+R', 'Search prompt history'],
   ['Shift+Tab', 'Cycle permission modes'],
   ['Ctrl+O', 'Open conversation record'],
@@ -61,7 +71,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
     return () => { stdout.off('resize', resize); };
   }, [stdout]);
 
-  const sectionRef = useRef(initialQuery ? 1 : 0);
+  const sectionRef = useRef<HelpSection>(initialQuery ? 'Commands' : 'Overview');
   const [section, setSection] = useState(sectionRef.current);
   // An explicit /help <command> jumps to a command without filtering the catalog.
   const selectedName = useRef<string | undefined>(initialQuery
@@ -75,7 +85,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   const [mcp, setMcp] = useState<{ commands: CommandDescriptor[]; status: 'idle' | 'loading' | 'ready' | 'unavailable' }>({
     commands: [], status: 'idle',
   });
-  const shouldLoadMcp = section === 2;
+  const shouldLoadMcp = section === 'Extensions';
   useEffect(() => {
     if (!shouldLoadMcp || !listMcpCommands) return;
     const controller = new AbortController();
@@ -89,11 +99,21 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   }, [shouldLoadMcp, listMcpCommands]);
 
   const extensions = useMemo(() => [...skills, ...mcp.commands], [skills, mcp.commands]);
-  const matchesFor = (tab: number) => commandCatalog(extensions).filter(command =>
-    !command.hidden && (tab === 1) === Boolean(builtinCommandName(command.name)));
+  const matchesFor = (tab: HelpSection) => commandCatalog(extensions).filter(command =>
+    !command.hidden && (tab === 'Commands') === Boolean(builtinCommandName(command.name)));
   const selectedIndex = (items: readonly CommandDescriptor[]) => Math.max(0, items.findIndex(command => command.name === selectedName.current));
 
-  const listHeight = Math.max(1, Math.min(14, size.rows - 19));
+  // Each tab occupies its label plus two padding cells, with one cell between tabs.
+  // Allow a wrapped tab row to consume vertical space rather than displacing content.
+  const tabColumns = Math.max(1, size.columns - 4);
+  let tabRows = 1;
+  let tabUsed = 0;
+  for (const label of sections) {
+    const width = Math.min(tabColumns, label.length + 2);
+    if (tabUsed && tabUsed + 1 + width > tabColumns) { tabRows++; tabUsed = 0; }
+    tabUsed += (tabUsed ? 1 : 0) + width;
+  }
+  const listHeight = Math.max(1, Math.min(14, size.rows - 19 - (tabRows - 1)));
   const moveSelection = (amount: number) => {
     const items = matchesFor(sectionRef.current);
     const next = Math.max(0, Math.min(items.length - 1, selectedIndex(items) + amount));
@@ -101,10 +121,10 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   };
   useOceanInput({
     inputRouter, isActive: active, multiline: false, killRing: false,
-    onUp: () => { if (sectionRef.current) moveSelection(-1); },
-    onDown: () => { if (sectionRef.current) moveSelection(1); },
+    onUp: () => { if (isCommandSection(sectionRef.current)) moveSelection(-1); },
+    onDown: () => { if (isCommandSection(sectionRef.current)) moveSelection(1); },
     onEnter: () => {
-      if (sectionRef.current) {
+      if (isCommandSection(sectionRef.current)) {
         const items = matchesFor(sectionRef.current);
         const command = items[selectedIndex(items)];
         if (command) onSelect(command.name);
@@ -115,13 +135,13 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       if (key.escape || (key.ctrl && input === 'c')) { onClose(); return true; }
       if (key.tab || key.leftArrow || key.rightArrow) {
         const direction = key.leftArrow || key.shift ? -1 : 1;
-        const next = (sectionRef.current + direction + sections.length) % sections.length;
+        const next = sections[(sections.indexOf(sectionRef.current) + direction + sections.length) % sections.length]!;
         sectionRef.current = next;
         setSection(next);
         select();
         return true;
       }
-      if (sectionRef.current && (key.pageDown || key.pageUp)) {
+      if (isCommandSection(sectionRef.current) && (key.pageDown || key.pageUp)) {
         moveSelection(key.pageDown ? listHeight : -listHeight);
         return true;
       }
@@ -129,7 +149,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       return !(key.upArrow || key.downArrow || key.return || (key.ctrl && (input === 'p' || input === 'n')));
     },
   });
-  const matches = section ? matchesFor(section) : [];
+  const matches = isCommandSection(section) ? matchesFor(section) : [];
   const selected = selectedIndex(matches);
   const start = Math.max(0, Math.min(selected - Math.floor(listHeight / 2), matches.length - listHeight));
   const end = Math.min(matches.length, start + listHeight);
@@ -143,24 +163,36 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   const usageText = current && current.name + (current.argumentHint ? ' ' + current.argumentHint : '');
   const details = current && [
     current.aliases?.length ? 'Aliases ' + current.aliases.join(', ') : '',
-    sourceLabels[current.source ?? (section === 1 ? 'builtin' : 'project')],
+    sourceLabels[current.source ?? (section === 'Commands' ? 'builtin' : 'project')],
   ].filter(Boolean).join(' · ');
 
   return <Box flexDirection="column" width="100%" borderStyle="round" borderColor={cliColors.muted} paddingRight={1} marginBottom={1}>
     <Box paddingLeft={1} gap={1} flexWrap="wrap" marginBottom={1}>
-      {sections.map((label, index) => {
-        const tab = helpTabPresentation(label, index === section);
+      {sections.map(label => {
+        const tab = helpTabPresentation(label, label === section);
         return <Text key={label} bold={tab.bold} color={tab.color} backgroundColor={tab.backgroundColor}>{tab.label}</Text>;
       })}
     </Box>
-    {section === 0 ? <Box flexDirection="column" paddingLeft={textInset} paddingRight={1}>
+    {section === 'Overview' ? <Box flexDirection="column" paddingLeft={textInset} paddingRight={1}>
+      <Text bold>Get started with Ocean Code</Text>
+      <Text dimColor>Your AI coding agent, right in your terminal.</Text>
+      <Box flexDirection="column" marginTop={1} marginBottom={1} gap={1}>
+        {gettingStarted.map(([key, title, description]) => <Box key={key}>
+          <Box width={11} flexShrink={0}><Text bold color={cliColors.accent}>{key}</Text></Box>
+          <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+            <Text bold>{title}</Text>
+            <Text dimColor>{description}</Text>
+          </Box>
+        </Box>)}
+      </Box>
+    </Box> : section === 'Keyboard shortcuts' ? <Box flexDirection="column" paddingLeft={textInset} paddingRight={1}>
       <Text bold>Keyboard shortcuts</Text>
       <Box flexDirection="column" marginTop={1} marginBottom={1}>
         {shortcuts.map(([key, description]) => <Text key={key}><Text bold color={cliColors.accent}>{key.padEnd(11)}</Text>{description}</Text>)}
       </Box>
     </Box> : <>
       <Box paddingLeft={textInset} paddingRight={1} marginBottom={1}>
-        <Text bold>{section === 1 ? 'Built-in commands' : 'Available extensions'}</Text>
+        <Text bold>{section === 'Commands' ? 'Built-in commands' : 'Available extensions'}</Text>
       </Box>
       <Box flexDirection="column" paddingRight={1}>
       {matches.slice(start, end).map((item, index) => {
@@ -172,10 +204,10 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       })}
       </Box>
       <Box flexDirection="column" paddingLeft={textInset} paddingRight={1}>
-      {matches.length === 0 && <Text dimColor>{section === 1 ? 'No commands available' : 'No extension commands available'}</Text>}
+      {matches.length === 0 && <Text dimColor>{section === 'Commands' ? 'No commands available' : 'No extension commands available'}</Text>}
       {matches.length > listHeight && <Text dimColor>Showing {start + 1}–{end} of {matches.length}</Text>}
-      {section === 2 && mcp.status === 'loading' && <Text dimColor>Loading MCP prompts…</Text>}
-      {section === 2 && mcp.status === 'unavailable' && <Text dimColor>MCP prompts unavailable</Text>}
+      {section === 'Extensions' && mcp.status === 'loading' && <Text dimColor>Loading MCP prompts…</Text>}
+      {section === 'Extensions' && mcp.status === 'unavailable' && <Text dimColor>MCP prompts unavailable</Text>}
       {usageText && <Box marginTop={1}><Text bold wrap="truncate-end">{usageText}</Text></Box>}
       {details && <Text dimColor wrap="truncate-end">{details}</Text>}
       {current && wrapAnsi(current.desc.replace(/\s+/g, ' '), columns, { hard: true }).split('\n').slice(0, 2)
@@ -184,7 +216,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
     </>}
     <Box paddingLeft={textInset} paddingRight={1} justifyContent="space-between" alignItems="flex-end" gap={1}>
       <Box flexShrink={1}>
-        <Text dimColor>{section ? '↑/↓ Browse  ·  Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
+        <Text dimColor>{isCommandSection(section) ? '↑/↓ Browse  ·  Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
       </Box>
       <Box flexShrink={0}><Text color={cliColors.info}>Help</Text></Box>
     </Box>
