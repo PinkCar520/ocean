@@ -3,6 +3,7 @@ import { lstat, mkdir, open, readdir, unlink } from 'node:fs/promises';
 import * as path from 'node:path';
 import { checkReadableInternalPath, type InternalPathResource } from '@ocean/core';
 import { internalDigest, privateDirectory, privateFile, storageRoot } from './internalStorage.js';
+import { projectToolResultValue } from '../../llm/messageNormalization.js';
 
 export const TOOL_RESULTS_SUBDIR = 'tool-results';
 export const PREVIEW_SIZE_BYTES = 2000;
@@ -62,9 +63,14 @@ export async function maybePersistLargeToolResult(
   if (!TEXT_OUTPUT_TOOLS.has(toolName) || !output || typeof output !== 'object' ||
       output.error || output.persistedOutput || !output.data) return output;
   try {
+    // Persistence threshold and preview are based on semantic output, not
+    // the duplicate UI representation. Retain the exact original durable
+    // payload and digest for compatible journal replay and authorized Read.
+    const modelContent = JSON.stringify(projectToolResultValue(output));
+    if (Buffer.byteLength(modelContent) <= PERSIST_THRESHOLD) return output;
     const content = JSON.stringify(output);
     const originalSize = Buffer.byteLength(content);
-    if (originalSize <= PERSIST_THRESHOLD || originalSize > MAX_RESULT_BYTES) return output;
+    if (originalSize > MAX_RESULT_BYTES) return output;
     const hash = digest(content);
     const dir = await ensureToolResultsDir(rootDir, id, workspace);
     const filepath = path.join(dir, callKey(id, toolCallId) + '-' + hash + '.json');
@@ -100,7 +106,7 @@ export async function maybePersistLargeToolResult(
     if (!privateDirectory(dir) || !privateFile(filepath, MAX_RESULT_BYTES) ||
         digest(readFileSync(filepath)) !== hash) return output;
     const persistedOutput: PersistedOutput = { filepath, digest: hash, originalSize, isJson: true };
-    const message = buildLargeToolResultMessage(persistedOutput, content);
+    const message = buildLargeToolResultMessage(persistedOutput, modelContent);
     return { data: { message }, persistedOutput,
       ui: { uiType: 'code_block', props: { output: message, status: 'success', language: 'text' } } };
   } catch {
