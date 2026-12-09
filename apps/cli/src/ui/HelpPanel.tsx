@@ -93,7 +93,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
     !command.hidden && (tab === 1) === Boolean(builtinCommandName(command.name)));
   const selectedIndex = (items: readonly CommandDescriptor[]) => Math.max(0, items.findIndex(command => command.name === selectedName.current));
 
-  const listHeight = Math.max(1, Math.min(14, size.rows - 17));
+  const listHeight = Math.max(1, Math.min(14, size.rows - 19));
   const moveSelection = (amount: number) => {
     const items = matchesFor(sectionRef.current);
     const next = Math.max(0, Math.min(items.length - 1, selectedIndex(items) + amount));
@@ -155,6 +155,9 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
         {shortcuts.map(([key, description]) => <Text key={key}><Text bold color={cliColors.accent}>{key.padEnd(11)}</Text>{description}</Text>)}
       </Box>
     </> : <>
+      <Box marginBottom={1}>
+        <Text bold>{section === 1 ? 'Built-in commands' : 'Available extensions'}</Text>
+      </Box>
       {matches.slice(start, end).map((item, index) => {
         const focused = start + index === selected;
         const row = formatCommandSuggestion(item, nameWidth, columns);
