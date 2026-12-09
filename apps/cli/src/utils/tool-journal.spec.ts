@@ -1,3 +1,4 @@
+import { toolBatchResultThresholds } from './permissions/toolResultStorage.js';
 import { it, expect } from 'vitest';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -180,5 +181,38 @@ it('does not persist text output solely because of presentation size', async () 
     const result = await store.executeToolCall(session.id, workspace, 'ui-only', 'bash', {}, async () => output, normalizeToolOutput);
     expect(result).toEqual(output);
     expect(result.persistedOutput).toBeUndefined();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('bounds a multi-tool response before journal commit and retains exact replay evidence', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'journal-batch-budget-')));
+  try {
+    const workspace = join(root, 'workspace');
+    const storage = join(root, 'sessions');
+    await mkdir(workspace);
+    const store = new SessionStore(storage);
+    const session = await store.create(workspace);
+    const calls = Array.from({ length: 10 }, (_, i) => ({ id: 'batch-' + i, name: 'bash' }));
+    const thresholds = toolBatchResultThresholds([...calls, { id: 'read', name: 'file_read' }]);
+    expect(thresholds.get('read')).toBeUndefined();
+    expect(thresholds.get('batch-0')).toBe(20000);
+    const output = { data: { stdout: 'semantic '.repeat(2700), stderr: '' } };
+    const receipts = [];
+    for (const call of calls) {
+      const receipt = await store.executeToolCall(session.id, workspace, call.id, call.name, {},
+        async () => output, normalizeToolOutput, thresholds.get(call.id));
+      expect(receipt.data.message).toContain('<persisted-output>');
+      expect(JSON.parse(await readFile(receipt.persistedOutput.filepath, 'utf8'))).toEqual(output);
+      receipts.push(receipt);
+    }
+    expect(JSON.stringify(receipts.map(r => r.data)).length).toBeLessThan(200000);
+    const restarted = new SessionStore(storage);
+    const replay = vi.fn();
+    expect(await restarted.executeToolCall(session.id, workspace, calls[0].id, 'bash', {}, replay, normalizeToolOutput))
+      .toEqual(receipts[0]);
+    expect(replay).not.toHaveBeenCalled();
+    const grep = await store.executeToolCall(session.id, workspace, 'grep-threshold', 'grep', {},
+      async () => ({ data: { matches: ['x'.repeat(21000)] } }), normalizeToolOutput);
+    expect(grep.persistedOutput).toBeDefined();
   } finally { await rm(root, { recursive: true, force: true }); }
 });
