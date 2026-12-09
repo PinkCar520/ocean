@@ -178,6 +178,12 @@ describe('real Ink terminal design regressions', () => {
 
     await withTerminal(<RoutedHelp />, 40, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Keyboard shortcuts'));
+      const helpLines = t.read().split('\n').map(line => line.replace(/[│╭╮╰╯]/g, '').trim());
+      const heading = helpLines.indexOf('Help');
+      expect(heading).toBeGreaterThanOrEqual(0);
+      expect(helpLines[heading + 1]).toBe('');
+      expect(helpLines[heading + 2]).toContain('Overview');
+      expect(t.read()).not.toContain('Ocean help');
       expect(commands).not.toHaveBeenCalled();
       t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 20'));
