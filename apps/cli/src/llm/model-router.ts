@@ -3,6 +3,7 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createDeepSeek } from '@ai-sdk/deepseek';
 import { wrapLanguageModel } from 'ai';
+import { diagnosticProviderFetch } from '../observability/debugLog.js';
 import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel, resolveModelContextCapabilities, deriveModelContextBudget, type ModelContextCapabilities } from '@ocean/core';
 import type { ModelConfig, ModelProvider, CliConfig } from '../types.js';
 import type { LanguageModel } from 'ai';
@@ -101,11 +102,11 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
     const resolved = resolveModel(modelId ?? selection.model ?? undefined);
     
     if (resolved.provider === 'anthropic') {
-      return createAnthropic({ apiKey: resolved.apiKey })(resolved.id);
+      return createAnthropic({ apiKey: resolved.apiKey, fetch: (input, init) => diagnosticProviderFetch('anthropic', purpose, input, init) })(resolved.id);
     }
     
     if (resolved.provider === 'gemini') {
-      return createGoogleGenerativeAI({ apiKey: resolved.apiKey })(resolved.id);
+      return createGoogleGenerativeAI({ apiKey: resolved.apiKey, fetch: (input, init) => diagnosticProviderFetch('gemini', purpose, input, init) })(resolved.id);
     }
 
     // Use the provider-native adapter already used by Gateway. OpenAI Chat
@@ -121,9 +122,9 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
             body.thinking = { type: thinkingEnabled ? 'enabled' : 'disabled' };
             if (thinkingEnabled) body.reasoning_effort = reasoningEffort;
             else delete body.reasoning_effort;
-            return globalThis.fetch(input, { ...init, body: JSON.stringify(body) });
+            return diagnosticProviderFetch('deepseek', purpose, input, { ...init, body: JSON.stringify(body) });
           }
-          return globalThis.fetch(input, init);
+          return diagnosticProviderFetch('deepseek', purpose, input, init);
         },
       });
       return wrapLanguageModel({ model: deepseek(resolved.id), middleware: chatImageMiddleware });
@@ -132,16 +133,14 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
     const model = createOpenAI({
       baseURL: resolved.baseURL,
       apiKey: resolved.apiKey || 'empty',
-      ...(resolved.provider === 'dashscope' && resolved.id.includes('deepseek') ? {
-        fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-          if (typeof init?.body === 'string') {
-            const body = JSON.parse(init.body);
-            body.enable_thinking = true;
-            return globalThis.fetch(input, { ...init, body: JSON.stringify(body) });
-          }
-          return globalThis.fetch(input, init);
-        },
-      } : {}),
+      fetch: async (input, init) => {
+        if (resolved.provider === 'dashscope' && resolved.id.includes('deepseek') && typeof init?.body === 'string') {
+          const body = JSON.parse(init.body);
+          body.enable_thinking = true;
+          return diagnosticProviderFetch('dashscope', purpose, input, { ...init, body: JSON.stringify(body) });
+        }
+        return diagnosticProviderFetch(resolved.provider, purpose, input, init);
+      },
     }).chat(resolved.id);
     return wrapLanguageModel({ model, middleware: chatImageMiddleware });
   }
