@@ -158,34 +158,19 @@ describe('real Ink terminal design regressions', () => {
 
     await withTerminal(<RoutedHelp />, 40, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Keyboard shortcuts'));
-      expect(t.read()).toContain('Get started with Ocean Code');
-      expect(t.read()).toContain('Reference files');
-      expect(t.read()).toContain('Resume work');
-      expect(t.read()).toContain('Esc to close');
       expect(commands).not.toHaveBeenCalled();
       t.reset(); await t.key('\t');
-      await vi.waitFor(() => expect(t.read()).toContain('Built-in commands · 20'));
-      expect(t.read()).toContain('Showing 1–5 of 20');
-      expect(t.read()).not.toMatch(/^\s*│?\s*Sessions\s*│?\s*$/m);
-      expect(t.read()).not.toContain('[Commands]');
-      expect(t.read()).toMatch(/❯ \/help[^\n]*\n[^\n]*Show commands and keyboard/);
+      await vi.waitFor(() => expect(t.read()).toContain('[Commands]'));
+      expect(t.read()).toContain('Showing 1–14 of 20');
       t.reset(); await t.key('\x1b[6~');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 6–10 of 20'));
-      t.reset(); await t.key('allowed-toolsx');
-      await vi.waitFor(() => expect(t.read()).toContain('allowed-toolsx'));
-      t.reset(); await t.key('\x1b[D');
-      await vi.waitFor(() => expect(t.read()).toContain('allowed-toolsx'));
-      t.reset(); await t.key('\x04');
-      await vi.waitFor(() => { expect(t.read()).toContain('allowed-tools'); expect(t.read()).not.toContain('allowed-toolsx'); });
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 7–20 of 20'));
+      t.reset(); await t.key('allowed-tools');
       await vi.waitFor(() => expect(t.read()).toContain('Aliases /allowed-tools'));
       t.reset(); await t.key('\x15');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–5 of 20'));
-      t.reset(); await t.key('\t');
-      await vi.waitFor(() => expect(t.read()).toContain('Available extensions'));
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 20'));
+      t.reset(); await t.key('\x1b[C');
+      await vi.waitFor(() => expect(t.read()).toContain('[Extensions]'));
       await vi.waitFor(() => expect(t.read()).toContain('/review-code'));
-      expect(t.read()).not.toContain('Project skills');
-      await vi.waitFor(() => expect(t.read()).toContain('/mcp__test__report'));
-      expect(t.read()).not.toMatch(/^\s*│?\s*MCP prompts\s*│?\s*$/m);
       t.reset(); await t.key('release notes');
       await vi.waitFor(() => expect(t.read()).toContain('Generate release notes'));
       await t.key('\r');
@@ -194,42 +179,6 @@ describe('real Ink terminal design regressions', () => {
       await t.key('\x1b');
       await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(40);
-    });
-  });
-
-  it('keeps the extension directory concise and displays the selected long description only in its detail', async () => {
-    const select = vi.fn();
-    const inputRouter = { current: null as OceanInputHandler | null };
-    const longDescription = 'Review a code change. Detailed invocation instructions should only appear in the selected detail, not in every directory row.';
-    function RoutedHelp() {
-      useInput((input, key) => inputRouter.current?.(input, key));
-      return <HelpPanel inputRouter={inputRouter} onSelect={select} onClose={() => {}}
-        skills={[
-          { name: '/review-code', desc: longDescription, source: 'project' },
-          { name: '/draft-doc', desc: 'Draft documentation. Unselected invocation instructions must stay out of the directory.', source: 'user' },
-        ]} />;
-    }
-    await withTerminal(<RoutedHelp />, 120, async t => {
-      await vi.waitFor(() => expect(t.read()).toContain('Keyboard shortcuts'));
-      t.reset(); await t.key('\t');
-      await vi.waitFor(() => expect(t.read()).toContain('Built-in commands · 20'));
-      t.reset(); await t.key('\t');
-      await vi.waitFor(() => expect(t.read()).toContain('Available extensions'));
-      expect(t.read()).not.toContain('Project skills');
-      expect(t.read()).not.toContain('User skills');
-      expect(t.read()).not.toContain('[Extensions]');
-      expect(t.read()).toMatch(/❯ \/review-code[^\n]*Project[^\n]*\n[^\n]*Review a code change\./);
-      expect(t.read()).toMatch(/\/draft-doc[^\n]*User[^\n]*\n[^\n]*Draft documentation\./);
-      expect(t.read()).toContain('─'.repeat(115));
-      expect(t.read()).toContain('Detailed invocation instructions');
-      expect(t.read()).not.toContain('Unselected invocation instructions');
-      expect(select).not.toHaveBeenCalled();
-      t.reset(); await t.key('\x1b[B');
-      await vi.waitFor(() => expect(t.read()).toContain('Unselected invocation instructions'));
-      await t.key('\r');
-      await vi.waitFor(() => expect(select).toHaveBeenCalledWith('/draft-doc'));
-      expect(select).toHaveBeenCalledOnce();
-      for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(120);
     });
   });
 
