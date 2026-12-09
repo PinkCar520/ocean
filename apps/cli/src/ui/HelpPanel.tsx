@@ -182,8 +182,8 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
         })}
       </Box>
       <Box flexShrink={0}>
-        <Text color={cliColors.info}
-          backgroundColor={cliColors.monochrome ? undefined : resolveCliTheme(process.env) === 'dark' ? '#A3A3A3' : '#D4D4D4'}> Help </Text>
+        <Text color={cliColors.monochrome ? undefined : dark ? '#E5E5E5' : '#525252'}
+          backgroundColor={cliColors.monochrome ? undefined : dark ? '#404040' : '#E5E5E5'}> Help </Text>
       </Box>
     </Box>
     {section === 'Overview' ? <Box flexDirection="column" paddingLeft={textInset} paddingRight={1}>
