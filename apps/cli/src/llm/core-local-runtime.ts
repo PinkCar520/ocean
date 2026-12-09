@@ -16,7 +16,6 @@ import {
   type AgentExecutionResult,
   type ToolAuthorization,
 } from '@ocean/core';
-import { toolBatchResultThresholds } from '../utils/permissions/toolResultStorage.js';
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
 import { SessionTranscriptPort } from '../utils/agent-transcript-port.js';
 import { createCliRuntimeRecovery } from '../utils/core-runtime-recovery.js';
@@ -53,6 +52,7 @@ type CoreContextReservation = {
   systemPrompt: string;
   historicalData: readonly ModelMessage[];
   reactive?: boolean;
+  projectToolBatches?: (messages: ModelMessage[]) => Promise<ModelMessage[]>;
 };
 
 type CoreLocalOptions = {
@@ -423,7 +423,9 @@ async function executeCoreLocal(
   // The Core write-ahead event precedes this host call. The existing CLI
   // journal provides a second durable side-effect fence before dispatch.
   // Stable call IDs are never replayed, even if the model/provider retries.
-  let batchThresholds: ReadonlyMap<string, number> = new Map();
+  const batchProjection = (signal?: AbortSignal) => sessions
+    ? (messages: ModelMessage[]) => sessions.projectToolBatches(options.sessionId, options.workspace, messages, signal)
+    : undefined;
   const host: import('@ocean/core').RuntimeHost = {
     execute: async invocation => {
       const invoke = async () => {
@@ -442,7 +444,7 @@ async function executeCoreLocal(
       };
       return sessions
         ? sessions.executeToolCall(options.sessionId, options.workspace, invocation.id,
-            invocation.toolName, invocation.input, invoke, normalizeToolOutput, batchThresholds.get(invocation.id))
+            invocation.toolName, invocation.input, invoke, normalizeToolOutput)
         : normalizeToolOutput(await invoke());
     },
   };
@@ -468,7 +470,6 @@ async function executeCoreLocal(
     model: {
       next: async (messages, signal, policy) => {
         modelRecord = undefined;
-        batchThresholds = new Map();
         if(directShell){
           const call={id:directShellId,name:'bash' as const,input:{command:directShell}};
           const persisted=await transcript.load(options.sessionId);
@@ -565,7 +566,7 @@ async function executeCoreLocal(
           signal?.throwIfAborted();
           if (contentStarted || modelMessages !== messages || !options.prepareContext || !isPromptTooLongError(error)) throw error;
           const full = await transcript.load(options.sessionId);
-          const projected = await options.prepareContext(full, signal, { systemPrompt: requestSystemPrompt, historicalData, reactive: true });
+          const projected = await options.prepareContext(full, signal, { systemPrompt: requestSystemPrompt, historicalData, reactive: true, projectToolBatches: batchProjection(signal) });
           const reduced = [...historicalData, ...projected];
           if (contextTokens(reduced) >= contextTokens([...modelMessages])) throw error;
           signal?.throwIfAborted();
@@ -575,7 +576,6 @@ async function executeCoreLocal(
           throw Error('Provider cannot invoke Fork Skill preprocessing tools.');
         if(decision.kind==='tools'&&decision.calls.some(call=>call.id.startsWith('plugin-shell-')||call.id.startsWith('manual-skill-')||call.id.startsWith('manual-shell-')))
           throw Error('Provider tool call uses a reserved host invocation identity.');
-        batchThresholds = decision.kind === 'tools' ? toolBatchResultThresholds(decision.calls) : new Map();
         modelRecord = {
           modelId: typeof options.model === 'string' ? options.model : options.model.modelId,
           completedAt: new Date().toISOString(),
@@ -606,9 +606,10 @@ async function executeCoreLocal(
         conditionalNames = conditionalSkillNames(conditionalSkills, messages, options.workspace);
         requestSystemPrompt = systemPrompt.replace(baseCatalog, buildCatalogXml(options.skills ?? [], conditionalNames).trimEnd());
       }
+      const projectToolBatches = batchProjection(signal);
       const transcript = options.prepareContext
-        ? await options.prepareContext(messages, signal, { systemPrompt: requestSystemPrompt, historicalData })
-        : messages;
+        ? await options.prepareContext(messages, signal, { systemPrompt: requestSystemPrompt, historicalData, projectToolBatches })
+        : projectToolBatches ? await projectToolBatches([...messages]) : messages;
       if (!historicalData.length && !conditionalSkills.length) return transcript;
       // Keep metadata outside transcript, compaction fingerprints and summaries.
       const request = [...historicalData, ...transcript];
