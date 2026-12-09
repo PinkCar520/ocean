@@ -176,20 +176,35 @@ describe('real Ink terminal design regressions', () => {
         listMcpCommands={commands} skills={[{ name: '/review-code', desc: 'Review a code change', source: 'project' }]} />;
     }
 
-    await withTerminal(<RoutedHelp />, 40, async t => {
-      await vi.waitFor(() => expect(t.read()).toContain('Keyboard shortcuts'));
+    await withTerminal(<RoutedHelp />, 80, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('Get started with Ocean Code'));
       const helpLines = t.read().split('\n');
       const footer = helpLines.find(line => /Esc Close\s+Help\s*│/.test(line));
       expect(footer).toBeDefined();
-      expect(stringWidth(footer!)).toBe(40);
+      expect(stringWidth(footer!)).toBe(80);
       expect(helpLines.find(line => line.includes('Overview'))?.indexOf('Overview')).toBe(3);
-      expect(helpLines.find(line => line.includes('Keyboard shortcuts'))?.indexOf('Keyboard shortcuts')).toBe(3);
-      expect(helpLines.find(line => line.includes('Open help from'))?.indexOf('?')).toBe(3);
+      expect(helpLines.find(line => line.includes('Get started with Ocean Code'))?.indexOf('Get started')).toBe(3);
+      expect(helpLines.find(line => line.includes('Reference files'))?.indexOf('@')).toBe(3);
       expect(footer!.indexOf('Tab Switch')).toBe(3);
-      expect(helpLines.findIndex(line => line.includes('Keyboard shortcuts'))).toBeLessThan(helpLines.indexOf(footer!));
-      expect(helpLines.findIndex(line => line.includes('Overview'))).toBeLessThan(helpLines.indexOf(footer!));
+      expect(t.read()).toContain('Input history');
+      expect(t.read()).toContain('Resume work');
       expect(t.read()).not.toContain('Ocean help');
+      expect(t.read()).not.toContain('Open help from an empty prompt');
+      expect(t.read()).not.toContain('Enter Insert');
       expect(commands).not.toHaveBeenCalled();
+      t.reset(); await t.key('\t');
+      await vi.waitFor(() => expect(t.read()).toContain('Open help from an empty prompt'));
+      expect(t.read()).toContain('Navigate input history');
+      expect(t.read()).toMatch(/│ {2}Keyboard shortcuts\s*│\r?\n│\s*│/);
+      expect(t.read()).not.toContain('Get started with Ocean Code');
+      expect(t.read()).not.toContain('Enter Insert');
+      await t.key('\r');
+      expect(select).not.toHaveBeenCalled();
+      expect(commands).not.toHaveBeenCalled();
+      t.reset(); await t.key('\x1b[Z');
+      await vi.waitFor(() => expect(t.read()).toContain('Get started with Ocean Code'));
+      t.reset(); await t.key('\t');
+      await vi.waitFor(() => expect(t.read()).toContain('Open help from an empty prompt'));
       t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 20'));
       expect(t.read()).toContain(helpTabPresentation('Commands', true).label);
@@ -221,7 +236,28 @@ describe('real Ink terminal design regressions', () => {
       expect(select).toHaveBeenCalledOnce();
       await t.key('\x1b');
       await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+      for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(80);
+    });
+  });
+
+  it('wraps four help tabs on a narrow terminal and preserves direct command navigation', async () => {
+    const select = vi.fn();
+    const close = vi.fn();
+    const inputRouter = { current: null as OceanInputHandler | null };
+    function RoutedHelp() {
+      useInput((input, key) => inputRouter.current?.(input, key));
+      return <HelpPanel initialQuery="resume" inputRouter={inputRouter} onSelect={select} onClose={close} skills={[]} />;
+    }
+    await withTerminal(<RoutedHelp />, 40, async t => {
+      await vi.waitFor(() => expect(t.read()).toMatch(/❯ \/resume\s/));
+      expect(t.read()).toContain('Overview');
+      expect(t.read()).toContain('Keyboard shortcuts');
+      expect(t.read()).toContain('Extensions');
+      expect(t.read()).toContain('Built-in commands');
+      expect(t.read()).not.toContain('Get started with Ocean Code');
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(40);
+      await t.key('\r');
+      await vi.waitFor(() => expect(select).toHaveBeenCalledWith('/resume'));
     });
   });
 
