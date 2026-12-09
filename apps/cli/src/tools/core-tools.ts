@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 import { glob as globFn } from 'glob';
+import ignore from 'ignore';
 import { SecurityEngine } from '../utils/security.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
 import { wrapWithSandbox } from '../utils/sandbox/sandboxAdapter.js';
@@ -497,6 +498,30 @@ function assertExternalSearchPattern(pattern: string, context: ToolContext): voi
   }
 }
 
+// Root-scoped ignore files supplement, never replace, the existing Read
+// checks. Do not inspect an ignore file outside the authorized search root.
+async function searchIgnore(root: string, security: SecurityEngine, canRead?: (file: string) => boolean) {
+  const matcher = ignore();
+  for (const name of ['.gitignore', '.ignore', '.rgignore']) {
+    const lexical = path.join(root, name);
+    if (canRead && !canRead(lexical)) continue;
+    try {
+      security.assertReadablePath(lexical);
+      const resolved = await security.resolveReadablePath(lexical);
+      if (canRead && !canRead(resolved)) continue;
+      const info = await fs.stat(resolved);
+      if (!info.isFile() || info.size > 128 * 1024) continue;
+      matcher.add(await fs.readFile(resolved, 'utf8'));
+    } catch { /* absent or unauthorized ignore files are not read */ }
+  }
+  return (relative: string) => {
+    const normalized = relative.split(path.sep).join('/');
+    return !!normalized && !path.isAbsolute(relative) &&
+      !normalized.split('/').some(part => part === '..' || part === '.') &&
+      matcher.ignores(normalized);
+  };
+}
+
 // ─── Grep Tool ────────────────────────────────────────────────
 
 export function createGrepTool(canRead?: (file: string) => boolean) {
@@ -542,6 +567,7 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
               ignore,
             })).map((file) => path.join(searchPath, file));
         const matcher = new RegExp(input.pattern, input['-i'] ? 'i' : '');
+        const ignored = stat.isFile() ? () => false : await searchIgnore(lexicalSearchPath, security, canRead);
         const matches: string[] = [];
         let seen = 0;
         let truncated = false;
@@ -553,6 +579,7 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
         for (const file of files.sort()) {
           throwIfAborted(ctx);
           if (truncated) break;
+          if (ignored(path.relative(searchPath, file))) continue;
           const lexicalFile = path.join(lexicalSearchPath, path.relative(searchPath, file));
           if (canRead && (!canRead(lexicalFile) || !canRead(file))) continue;
           try { security.assertReadablePath(lexicalFile); } catch { continue; }
@@ -634,8 +661,10 @@ export function createGlobTool(canRead?: (file: string) => boolean) {
         });
         const safeMatches: string[] = [];
         let truncated = false;
-        for (const match of matches) {
+        const ignored = await searchIgnore(lexicalSearchPath, security, canRead);
+        for (const match of matches.sort()) {
           throwIfAborted(ctx);
+          if (ignored(match)) continue;
           try {
             const file = path.join(searchPath, match);
             const lexicalFile = path.join(lexicalSearchPath, match);
