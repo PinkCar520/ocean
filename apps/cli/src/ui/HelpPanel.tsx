@@ -151,7 +151,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
     </Box>
     {section === 0 ? <>
       <Text bold>Keyboard shortcuts</Text>
-      <Box flexDirection="column" marginBottom={1}>
+      <Box flexDirection="column" marginTop={1} marginBottom={1}>
         {shortcuts.map(([key, description]) => <Text key={key}><Text bold color={cliColors.accent}>{key.padEnd(11)}</Text>{description}</Text>)}
       </Box>
     </> : <>
