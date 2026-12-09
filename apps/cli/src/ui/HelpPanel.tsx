@@ -22,6 +22,56 @@ const shortcuts = [
   ['Ctrl+D', 'Exit from an empty prompt'],
 ] as const;
 const sourceLabels = { builtin: 'Built-in', user: 'User skill', project: 'Project skill', plugin: 'Plugin', mcp: 'MCP prompt' };
+const builtinGroups: readonly [string, readonly string[]][] = [
+  ['Sessions', ['/new', '/resume', '/clear', '/compact', '/tasks']],
+  ['Configuration', ['/model', '/permissions', '/mode', '/voice']],
+  ['Workspace', ['/add-dir', '/remove-dir']],
+  ['Tools & extensions', ['/skills', '/tools', '/mcp']],
+  ['Account', ['/login', '/logout', '/whoami']],
+  ['General', ['/help', '/exit', '/quit']],
+];
+const extensionGroups = ['Project skills', 'User skills', 'Plugins', 'MCP prompts'] as const;
+function helpGroup(command: CommandDescriptor, section: number): string {
+  if (section === 1) return builtinGroups.find(([, names]) => names.includes(command.name))?.[0] ?? 'General';
+  switch (command.source) {
+    case 'user': return 'User skills';
+    case 'plugin': return 'Plugins';
+    case 'mcp': return 'MCP prompts';
+    default: return 'Project skills';
+  }
+}
+function groupHelpCommands(items: CommandDescriptor[], section: number): CommandDescriptor[] {
+  const groups = section === 1 ? builtinGroups.map(([label]) => label) : extensionGroups;
+  return groups.flatMap(group => items.filter(item => helpGroup(item, section) === group));
+}
+
+// Page boundaries are stable while navigating; group headings count towards
+// the terminal row budget, but never participate in keyboard selection.
+function helpWindow(items: readonly CommandDescriptor[], selected: number, budget: number, section: number, grouped: boolean) {
+  let start = 0;
+  while (start < items.length) {
+    let end = start;
+    let used = 0;
+    while (end < items.length && end - start < 8) {
+      const heading = grouped && (end === start || helpGroup(items[end], section) !== helpGroup(items[end - 1], section));
+      const cost = heading ? 2 : 1;
+      if (end > start && used + cost > budget) break;
+      used += cost;
+      end++;
+    }
+    if (selected < end) return { start, end };
+    start = end;
+  }
+  return { start: 0, end: 0 };
+}
+
+function helpSummary(command: CommandDescriptor): string {
+  const description = command.desc.replace(/\s+/g, ' ').trim();
+  // Skill descriptions often contain invocation instructions. Keep the
+  // directory scannable; the selected item retains the original description.
+  const firstSentence = description.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? description;
+  return truncateToWidth(firstSentence, 64);
+}
 
 interface HelpPanelProps {
   initialQuery?: string;
@@ -74,23 +124,31 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       ? commandSuggestions('/' + query, extensions, false, usage)
       : commandCatalog(extensions);
     const terms = query.split(/\s+/).filter(Boolean);
-    return catalog.filter(command => {
+    const matches = catalog.filter(command => {
       if (command.hidden || (tab === 1) !== Boolean(builtinCommandName(command.name))) return false;
       if (terms.length < 2) return true;
       const searchable = [command.name, command.desc, command.argumentHint, ...(command.aliases ?? [])].join(' ').toLowerCase();
       return terms.every(term => searchable.includes(term));
     });
+    return query ? matches : groupHelpCommands(matches, tab);
   };
   const selectedIndex = (items: readonly CommandDescriptor[]) => Math.max(0, items.findIndex(command => command.name === selectedName.current));
 
-  const listHeight = Math.max(1, Math.min(14, size.rows - 17));
+  const columns = Math.max(2, size.columns - 5);
+  const narrow = columns < 64;
+  const detailLines = size.rows < 22 ? 2 : 4;
+  const listBudget = Math.max(2, Math.min(12, size.rows - 14 - detailLines));
+  const searchColumns = Math.max(2, columns - 7);
+  const windowFor = (items: readonly CommandDescriptor[], text: string, tab: number) =>
+    helpWindow(items, selectedIndex(items), listBudget, tab, !text.trim().replace(/^\//, ''));
+
   const moveSelection = (text: string, amount: number) => {
     const items = matchesFor(text, sectionRef.current);
     const next = Math.max(0, Math.min(items.length - 1, selectedIndex(items) + amount));
     select(items[next]?.name);
   };
   const { value, cursorOffset } = useOceanInput({
-    inputRouter, isActive: active, initialValue: initialQuery, multiline: false, killRing: false, columns: Math.max(2, size.columns - 13),
+    inputRouter, isActive: active, initialValue: initialQuery, multiline: false, killRing: false, columns: searchColumns,
     onChange: () => select(),
     onUp: text => { if (sectionRef.current) moveSelection(text, -1); },
     onDown: text => { if (sectionRef.current) moveSelection(text, 1); },
@@ -104,7 +162,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
     },
     onKey: (input, key, text) => {
       if (key.escape || (key.ctrl && input === 'c')) { onClose(); return true; }
-      if (key.tab || key.leftArrow || key.rightArrow) {
+      if (key.tab || (sectionRef.current === 0 && (key.leftArrow || key.rightArrow))) {
         const direction = key.leftArrow || key.shift ? -1 : 1;
         const next = (sectionRef.current + direction + sections.length) % sections.length;
         sectionRef.current = next;
@@ -113,7 +171,9 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
         return true;
       }
       if (sectionRef.current && (key.pageDown || key.pageUp)) {
-        moveSelection(text, key.pageDown ? listHeight : -listHeight);
+        const items = matchesFor(text, sectionRef.current);
+        const { start, end } = windowFor(items, text, sectionRef.current);
+        select(items[Math.max(0, Math.min(items.length - 1, key.pageDown ? end : start - 1))]?.name);
         return true;
       }
       return sectionRef.current === 0;
@@ -121,9 +181,8 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   });
   const matches = section ? matchesFor(value, section) : [];
   const selected = selectedIndex(matches);
-  const start = Math.max(0, Math.min(selected - Math.floor(listHeight / 2), matches.length - listHeight));
-  const end = Math.min(matches.length, start + listHeight);
-  const columns = Math.max(2, size.columns - 5);
+  const { start, end } = windowFor(matches, value, section);
+  const grouped = !value.trim().replace(/^\//, '');
   const current = matches[selected];
   const nameWidth = commandSuggestionColumns(matches, columns);
   const usageText = current && current.name + (current.argumentHint ? ' ' + current.argumentHint : '');
@@ -132,40 +191,62 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
     sourceLabels[current.source ?? (section === 1 ? 'builtin' : 'project')],
   ].filter(Boolean).join(' · ');
 
-  return <Box flexDirection="column" width="100%" borderStyle="round" borderColor={cliColors.muted} paddingX={1} marginBottom={1}>
-    <Text color={cliColors.brand} bold>Ocean help</Text>
+  return <Box flexDirection="column" width="100%" paddingX={1} marginBottom={1}>
+    <Text bold>Ocean help</Text>
     <Box gap={1} flexWrap="wrap" marginBottom={1}>
       {sections.map((label, index) => <Text key={label} bold={index === section} color={index === section ? cliColors.accent : cliColors.muted}>
         {index === section ? '[' + label + ']' : label}
       </Text>)}
     </Box>
     {section === 0 ? <>
+      <Text bold>Get started</Text>
+      <Text color={cliColors.muted}>Work with Ocean Code from your terminal.</Text>
+      <Box flexDirection="column" marginTop={1} marginBottom={1}>
+        {shortcuts.slice(0, 4).map(([key, description]) => <Text key={key}><Text bold>{key.padEnd(11)}</Text>{description}</Text>)}
+      </Box>
       <Text bold>Keyboard shortcuts</Text>
       <Box flexDirection="column" marginBottom={1}>
-        {shortcuts.map(([key, description]) => <Text key={key}><Text bold color={cliColors.accent}>{key.padEnd(11)}</Text>{description}</Text>)}
+        {shortcuts.slice(4).map(([key, description]) => <Text key={key}><Text bold>{key.padEnd(11)}</Text>{description}</Text>)}
       </Box>
     </> : <>
       <Box marginBottom={1}>
-        <Text bold>Search </Text>
-        <CursorText value={value} offset={cursorOffset} columns={Math.max(2, size.columns - 13)}
-          active={active} maxLines={1} placeholder={truncateToWidth('Type to filter', size.columns - 16)} />
+        <Text color={cliColors.muted}>Search </Text>
+        <CursorText value={value} offset={cursorOffset} columns={searchColumns}
+          active={active} maxLines={1} placeholder={truncateToWidth(section === 1 ? 'Search commands…' : 'Search extensions…', searchColumns - 2)} />
       </Box>
       {matches.slice(start, end).map((item, index) => {
-        const focused = start + index === selected;
-        const row = formatCommandSuggestion(item, nameWidth, columns);
-        return <Text key={item.name} wrap="truncate" color={focused ? cliColors.accent : undefined}>
-          {selectionMarker(focused)}<Text bold={focused}>{row.name}</Text><Text dimColor={!focused}>{row.description}</Text>
-        </Text>;
+        const absolute = start + index;
+        const focused = absolute === selected;
+        const group = helpGroup(item, section);
+        const heading = grouped && (index === 0 || helpGroup(matches[absolute - 1], section) !== group);
+        const row = formatCommandSuggestion({ ...item, desc: helpSummary(item) }, nameWidth, columns);
+        return <React.Fragment key={item.name}>
+          {heading && <Text color={cliColors.muted} bold wrap="truncate-end">{group}</Text>}
+          <Text wrap="truncate-end">
+            <Text color={focused ? cliColors.accent : undefined}>{selectionMarker(focused)}</Text>
+            <Text color={focused ? cliColors.accent : undefined} bold={focused}>{narrow ? truncateToWidth(item.name, columns - 2) : row.name}</Text>
+            {!narrow && <Text color={cliColors.muted}>{row.description}</Text>}
+          </Text>
+        </React.Fragment>;
       })}
-      {matches.length === 0 && <Text dimColor>{value.trim() ? 'No matching commands' : 'No extension commands available'}</Text>}
-      {matches.length > listHeight && <Text dimColor>Showing {start + 1}–{end} of {matches.length}</Text>}
-      {section === 2 && mcp.status === 'loading' && <Text dimColor>Loading MCP prompts…</Text>}
-      {section === 2 && mcp.status === 'unavailable' && <Text dimColor>MCP prompts unavailable</Text>}
-      {usageText && <Box marginTop={1}><Text bold wrap="truncate-end">{usageText}</Text></Box>}
-      {details && <Text dimColor wrap="truncate-end">{details}</Text>}
-      {current && wrapAnsi(current.desc.replace(/\s+/g, ' '), columns, { hard: true }).split('\n').slice(0, 2)
-        .map((line, index) => <Text wrap="truncate-end" dimColor key={index}>{line}</Text>)}
+      {matches.length === 0 && <Text color={cliColors.muted}>{value.trim() ? 'No matching commands' : section === 1 ? 'No commands available' : 'No extension commands available'}</Text>}
+      {matches.length > 0 && <Text color={cliColors.muted}>Showing {start + 1}–{end} of {matches.length}</Text>}
+      {section === 2 && mcp.status === 'loading' && <Text color={cliColors.muted}>Loading MCP prompts…</Text>}
+      {section === 2 && mcp.status === 'unavailable' && <Text color={cliColors.muted}>MCP prompts unavailable</Text>}
+      {current && <Box flexDirection="column" marginTop={1}>
+        <Text color={cliColors.muted}>Selected command</Text>
+        <Text bold wrap="truncate-end">{usageText}</Text>
+        {details && <Text color={cliColors.muted} wrap="truncate-end">{details}</Text>}
+        {(() => {
+          const description = current.desc.replace(/\s+/g, ' ').trim();
+          const summary = formatCommandSuggestion({ ...current, desc: helpSummary(current) }, nameWidth, columns).description;
+          if (!narrow && description === summary) return null;
+          const lines = wrapAnsi(description, columns, { hard: true }).split('\n');
+          return lines.slice(0, detailLines).map((line, index) =>
+            <Text wrap="truncate-end" key={index}>{index === detailLines - 1 && lines.length > detailLines ? truncateToWidth(line + '…', columns) : line}</Text>);
+        })()}
+      </Box>}
     </>}
-    <Text dimColor>{section ? '↑/↓ Browse  ·  Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
+    <Box marginTop={1}><Text color={cliColors.muted}>{section ? '↑/↓ Browse · Enter Insert · ' : ''}Tab Switch · Esc Close</Text></Box>
   </Box>;
 }
