@@ -44,3 +44,54 @@ export function resolveConfiguredModel(
   if (!selected) throw new ModelSelectionError('No supported Ocean model is configured. Set a model or pass --model.');
   return selected;
 }
+
+/** Context metadata is separate from model selection and provider transport.
+ * Missing maxOutputTokens means no verified output limit was supplied. */
+export interface ModelContextCapabilities {
+  contextWindow: number;
+  maxOutputTokens?: number;
+}
+
+/** Preserve the existing verified native DeepSeek window as catalog data.
+ * Never assume a compatible proxy has the same limits. */
+const BUILTIN_CONTEXT_CAPABILITIES: readonly {
+  provider: ModelProviderId; endpoint: RegExp; models: readonly string[];
+  capabilities: ModelContextCapabilities;
+}[] = [{
+  provider: 'deepseek',
+  endpoint: /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/,
+  models: ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro'],
+  capabilities: { contextWindow: 1000000 },
+}];
+
+export function resolveModelContextCapabilities(
+  model: ConfiguredModel & { baseURL: string },
+  configured?: string,
+): ModelContextCapabilities | undefined {
+  // Explicit host configuration takes priority, as in reference context.ts.
+  // Numeric values retain compatibility with OCEAN_MODEL_CONTEXT_WINDOWS;
+  // structured values can additionally bound summary output.
+  if (configured) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(configured); }
+    catch { throw new ModelSelectionError('Invalid OCEAN_MODEL_CONTEXT_WINDOWS JSON'); }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      throw new ModelSelectionError('Invalid OCEAN_MODEL_CONTEXT_WINDOWS map');
+    const key = model.provider + '/' + model.id;
+    if (Object.hasOwn(parsed, key)) {
+      const entry = (parsed as Record<string, unknown>)[key];
+      const value = typeof entry === 'number' ? { contextWindow: entry }
+        : entry && typeof entry === 'object' && !Array.isArray(entry) ? entry as Record<string, unknown> : {};
+      const window = value.contextWindow;
+      const output = value.maxOutputTokens;
+      if (typeof window !== 'number' || !Number.isSafeInteger(window) || window < 40000)
+        throw new ModelSelectionError('Invalid configured model context window; expected at least 40000 tokens');
+      if (output !== undefined && (typeof output !== 'number' || !Number.isSafeInteger(output) || output < 1 || output >= window))
+        throw new ModelSelectionError('Invalid configured model output limit');
+      return { contextWindow: window, ...(typeof output === 'number' && { maxOutputTokens: output }) };
+    }
+  }
+  const match = BUILTIN_CONTEXT_CAPABILITIES.find(entry => entry.provider === model.provider &&
+    entry.endpoint.test(model.baseURL) && entry.models.includes(model.id));
+  return match ? { ...match.capabilities } : undefined;
+}
