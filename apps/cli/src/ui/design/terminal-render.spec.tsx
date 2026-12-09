@@ -167,7 +167,7 @@ describe('real Ink terminal design regressions', () => {
   it('browses help commands without a search field or executing them', async () => {
     const select = vi.fn();
     const close = vi.fn();
-    const commands = vi.fn(async () => [{ name: '/mcp__test__report', desc: 'Generate release notes', source: 'mcp' as const }]);
+    const commands = vi.fn(async () => [{ name: '/mcp__test__report', desc: 'Generate release notes. ' + 'Include verified changes and relevant context. '.repeat(8) + 'End of description.', source: 'mcp' as const }]);
     const inputRouter = { current: null as OceanInputHandler | null };
 
     function RoutedHelp() {
@@ -238,7 +238,7 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => expect(t.read()).toContain('/review-code'));
       expect(t.read()).toContain(helpTabPresentation('Extensions', true).label);
       expect(t.read()).toMatch(/│ {2}Available extensions/);
-      expect(t.read()).toMatch(/│ {2}Project skill\s*│/);
+      expect(t.read()).toMatch(/│ {2}\/review-code\s+Project skill\s*│\r?\n│\s*│\r?\n│ {2}Review a code change/);
       expect(t.read()).toMatch(/│ {2}Review a code change\s*│\r?\n│\s*│\r?\n│ {2}↑\/↓ Browse/);
       expect(t.read()).toMatch(/│❯ \/review-code/);
       expect(t.read()).toMatch(/│\s+Available extensions\s*│\r?\n│\s*│/);
@@ -247,6 +247,9 @@ describe('real Ink terminal design regressions', () => {
       t.reset(); await t.burst('release notes', '\x1b[B');
       await vi.waitFor(() => expect(t.read()).toMatch(/❯ \/mcp__test__report/));
       expect(t.read()).toContain('/review-code');
+      expect(t.read()).toMatch(/│ {2}\/mcp__test__report\s+MCP prompt\s*│\r?\n│\s*│\r?\n│ {2}Generate release notes/);
+      expect(t.read()).toMatch(/│ {2}[^│\r\n]*…\s*│\r?\n│\s*│\r?\n│ {2}↑\/↓ Browse/);
+      expect(t.read()).not.toContain('End of description.');
       await t.key('\r');
       await vi.waitFor(() => expect(select).toHaveBeenCalledWith('/mcp__test__report'));
       expect(select).toHaveBeenCalledOnce();
