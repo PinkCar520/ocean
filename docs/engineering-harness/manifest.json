@@ -37,10 +37,11 @@
         ".dependency-cruiser.cjs",
         "scripts/engineering/architecture-gate.mjs",
         "scripts/engineering/architecture-gate.test.mjs",
-        "scripts/engineering/architecture-baseline.json"
+        "scripts/engineering/architecture-baseline.json",
+        "apps/cli/docs/design-system.md"
       ],
       "remaining": [
-        "Broader package boundary and unresolved/generated edge coverage"
+        "CLI UI M01 directory governance COMPLETED / CLOSED (owner-authorized 2026-12-09; accepted source 98dd9b8b684ea5f1a6ca1653cc18bf96ede82e82, Quality Gate 48242241912 scoped evidence in apps/cli/docs/design-system.md). Broader package boundary and unresolved/generated edge coverage remain PARTIAL. M02/M03 not started; Ubuntu Sandbox and real-model provider timeout are outside the accepted UI scope; no full Quality Gate or independent global VERIFIED claim."
       ]
     },
     {
