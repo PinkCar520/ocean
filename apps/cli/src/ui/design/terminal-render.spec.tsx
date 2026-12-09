@@ -164,7 +164,7 @@ describe('real Ink terminal design regressions', () => {
     });
   });
 
-  it('browses and filters help commands without executing them', async () => {
+  it('browses help commands without a search field or executing them', async () => {
     const select = vi.fn();
     const close = vi.fn();
     const commands = vi.fn(async () => [{ name: '/mcp__test__report', desc: 'Generate release notes', source: 'mcp' as const }]);
@@ -193,15 +193,18 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toContain('Showing 1–14 of 20');
       t.reset(); await t.key('\x1b[6~');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 7–20 of 20'));
-      t.reset(); await t.key('allowed-tools');
-      await vi.waitFor(() => expect(t.read()).toContain('Aliases /allowed-tools'));
-      t.reset(); await t.key('\x15');
+      expect(t.read()).not.toContain('Type to filter');
+      expect(t.read()).not.toMatch(/│\s+Search\s/);
+      t.reset(); await t.key('\x1b[5~');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 20'));
       t.reset(); await t.key('\x1b[C');
       await vi.waitFor(() => expect(t.read()).toContain('/review-code'));
       expect(t.read()).toContain(helpTabPresentation('Extensions', true).label);
-      t.reset(); await t.key('release notes');
-      await vi.waitFor(() => expect(t.read()).toContain('Generate release notes'));
+      await vi.waitFor(() => expect(t.read()).toContain('/mcp__test__report'));
+      expect(t.read()).not.toContain('Type to filter');
+      t.reset(); await t.burst('release notes', '\x1b[B');
+      await vi.waitFor(() => expect(t.read()).toMatch(/❯ \/mcp__test__report/));
+      expect(t.read()).toContain('/review-code');
       await t.key('\r');
       await vi.waitFor(() => expect(select).toHaveBeenCalledWith('/mcp__test__report'));
       expect(select).toHaveBeenCalledOnce();
