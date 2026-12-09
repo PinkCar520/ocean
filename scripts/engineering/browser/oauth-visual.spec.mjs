@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {renderOAuthLogin} from '../../../apps/gateway/src/auth/oauth-login-page.ts';
-import {renderOAuthCallback} from '../../../apps/cli/src/ui/oauth-callback-page.ts';
+import {renderOAuthCallback} from '../../../apps/cli/src/ui/auth/oauthCallbackPage.ts';
 
 test('standalone OAuth hosts share the same visual shell',()=>{
  const login=renderOAuthLogin({transaction:'fixture'}),callback=renderOAuthCallback(true);

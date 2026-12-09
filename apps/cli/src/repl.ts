@@ -1,4 +1,4 @@
-import { builtinCommandName } from './ui/slashCommands.js';
+import { builtinCommandName } from './ui/commands/slashCommands.js';
 import { resolveResumeSession, resumableSessions, safeSessionText } from './utils/resumeSessions.js';
 import { StdioSdkMcpHost } from './mcp/stdio-sdk-transport.js';
 import { StdioApproval } from './approval/stdio-approval.js';
@@ -35,7 +35,7 @@ import { McpClientManager } from './mcp/client.js';
 import { SessionStore, type StoredSession } from './utils/session-store.js';
 import { formatTaskPlan } from './utils/task-manager.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from './utils/permission-policy.js';
-import { runInkApp } from './ui/app.js';
+import { runInkApp } from './ui/App.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import chalk from 'chalk';

@@ -1,5 +1,5 @@
 import type { LoadedSkill } from '../types.js';
-import { builtinCommandName, type CommandDescriptor } from '../ui/slashCommands.js';
+import { builtinCommandName, type CommandDescriptor } from '../ui/commands/slashCommands.js';
 
 export interface ManualSkillInput { skill_name: string; args: string }
 

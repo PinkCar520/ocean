@@ -27,7 +27,7 @@ import { conditionalSkillNames } from '../skills/conditionalSkills.js';
 import { manualSkillInput } from '../skills/manualInvocation.js';
 import { pluginShellPlan, settledPluginShellOutputs, projectPluginShellPrompt, projectForkShellPrompt, parsePluginShellSpans, type ForkShellRequest } from '../skills/pluginPromptShell.js';
 import { skillRevision } from '../skills/skill-revision.js';
-import { explicitShellCommand } from '../ui/shellCompletion.js';
+import { explicitShellCommand } from '../ui/composer/shellCompletion.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
 import type { AnyApprovalHandler } from './chat.js';

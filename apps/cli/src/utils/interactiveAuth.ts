@@ -5,8 +5,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolveApiKey, saveCredentials } from './auth.js';
-import { runAuthMenu } from '../ui/auth.js';
-import { renderOAuthCallback } from '../ui/oauth-callback-page.js';
+import { runAuthMenu } from '../ui/auth/AuthUI.js';
+import { renderOAuthCallback } from '../ui/auth/oauthCallbackPage.js';
 
 /**
  * Ensure user is authenticated before entering CLI session.

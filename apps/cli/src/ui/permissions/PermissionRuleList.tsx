@@ -6,13 +6,13 @@ import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { cliColors } from '../design/tokens.js';
 import { selectionMarker } from '../design/symbols.js';
 import { getDirectoryCompletions, validateNewWorkspaceDirectory, type DirectorySuggestion } from '../../utils/permissions/directoryCompletion.js';
-import { PromptInputFooterSuggestions } from '../PromptInputFooterSuggestions.js';
+import { PromptInputFooterSuggestions } from '../composer/PromptInputFooterSuggestions.js';
 import type { RecentDenial } from '../../utils/permissions/recentDenials.js';
 import { describeRule, shadowingRule } from '../../utils/permissions/permissionRuleDetails.js';
 import { permissionRuleValueFromString, permissionRuleValueToString } from '../../utils/permissions/permissionRuleParser.js';
 import { Cursor } from '../../utils/input/Cursor.js';
 import { editCursor } from '../../utils/input/editCursor.js';
-import { CursorText } from '../input/CursorText.js';
+import { CursorText } from '../terminal/CursorText.js';
 
 const tabs = ['Allow', 'Ask', 'Deny', 'Workspace', 'Recently denied'] as const;
 const tabOrder = [4, 0, 1, 2, 3];

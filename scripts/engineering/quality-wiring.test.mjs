@@ -112,7 +112,7 @@ test('PR scope fails closed on missing or stale checkout and uses an untruncated
 });
 
 test('browser is skipped only for audited CLI visual surfaces',()=>{
- const safe=['apps/cli/src/ui/status-bar.tsx','apps/cli/src/ui/design/tokens.ts','apps/cli/docs/design-system.md'];
+ const safe=['apps/cli/src/ui/layout/StatusBar.tsx','apps/cli/src/ui/design/tokens.ts','apps/cli/docs/design-system.md'];
  assert.equal(affectedProducts(safe).browser,false);
  for(const path of ['apps/cli/src/llm/chat.ts','apps/cli/src/ui/new-component.tsx','packages/core/a','packages/ui/a','apps/gateway/a','apps/web/a','apps/desktop/a','pnpm-lock.yaml','.github/workflows/ci.yml','scripts/engineering/product-scope.mjs','unknown']) {
   assert.equal(affectedProducts([...safe,path]).browser,true,path);
