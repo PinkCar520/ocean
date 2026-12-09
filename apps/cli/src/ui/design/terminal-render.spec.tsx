@@ -195,6 +195,11 @@ describe('real Ink terminal design regressions', () => {
       t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('Open help from an empty prompt'));
       expect(t.read()).toContain('Navigate input history');
+      expect(t.read()).toMatch(/Shift\+Enter\s+Insert a newline/);
+      expect(t.read()).toMatch(/Tab\s+Complete a command or reference/);
+      expect(t.read()).toMatch(/Hold Space\s+Record when hold-to-talk is enabled/);
+      expect(t.read()).toMatch(/Ctrl\+C\s+Press twice to exit/);
+      expect(t.read()).toMatch(/Ctrl\+D\s+Delete forward or exit from an empty prompt/);
       expect(t.read()).toMatch(/│ {2}Keyboard shortcuts\s*│\r?\n│\s*│/);
       expect(t.read()).not.toContain('Get started');
       expect(t.read()).not.toContain('Enter Insert');
