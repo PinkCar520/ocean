@@ -96,8 +96,8 @@ export class RunService {
     return snapshot;
   }
 
-  /** Use the existing durable Run/Outbox path; no alternate agent loop.
-   * OLO session IDs are correlation only, not Gateway Session authority. */
+  /** Bind the external correlation ID to a server-owned Session. Use the
+   * existing durable Run/Outbox and Worker conversation path. */
   async createOloTurn(userId: string, spaceId: string, turn: OloAgentTurn): Promise<RunSnapshot> {
     const space = await this.spaceService.requireAccessibleSpace(userId, spaceId);
     if (space.type !== 'life') throw new ForbiddenException('OLO Agent Host requires an accessible Life Space.');
@@ -105,19 +105,96 @@ export class RunService {
       sessionId: turn.sessionId, turnId: turn.turnId };
     const idempotencyKey = 'olo-turn:' + createHash('sha256')
       .update(JSON.stringify([turn.subjectId, turn.sourceBodyId, turn.turnId])).digest('hex');
-    const request: CreateRunRequest = {
-      space: { id: space.id, type: 'life' },
-      input: turn.transcript,
-      idempotencyKey,
-      metadata: { productProfile: 'olo', oloTurn: identity, nonInteractive: true, toolNames: [] },
-    };
+    const sessionId = 'olo-session:' + createHash('sha256')
+      .update(JSON.stringify([userId, space.id, turn.subjectId, turn.sourceBodyId, turn.sessionId])).digest('hex');
+    const existingRun = () => this.prisma.agentRun.findUnique({
+      where: { userId_idempotencyKey: { userId, idempotencyKey } }, select: { id: true },
+    });
     let snapshot: RunSnapshot;
-    try { snapshot = await this.create(userId, request); }
-    catch (error) {
-      // The existing unique user/key constraint fences concurrent submissions.
+    let created = false;
+    const prior = await existingRun();
+    if (prior) {
+      // Preserve the existing receipt for pre-Session releases as well.
+      snapshot = await this.get(prior.id, userId);
+    } else try {
+      const result = await this.prisma.$transaction(async tx => {
+        // Native upsert plus row lock serializes new OLO turns of the same
+        // conversation. Never accept a caller-supplied Gateway Session ID.
+        await tx.session.upsert({
+          where: { id: sessionId },
+          create: { id: sessionId, userId, spaceId: space.id, channel: 'olo', title: 'OLO' },
+          update: {},
+        });
+        const locked = await tx.$queryRaw<{ id: string; userId: string; spaceId: string; channel: string; status: string }[]>
+          `SELECT id, "userId", "spaceId", channel, status FROM sessions WHERE id = ${sessionId} FOR UPDATE`;
+        const session = locked[0];
+        if (!session || session.userId !== userId || session.spaceId !== space.id ||
+            session.channel !== 'olo' || session.status !== 'active')
+          throw new ForbiddenException('OLO conversation is unavailable.');
+        const duplicate = await tx.agentRun.findUnique({
+          where: { userId_idempotencyKey: { userId, idempotencyKey } }, select: { id: true },
+        });
+        if (duplicate) return { existingId: duplicate.id };
+        const sessionScope = { userId, spaceId: space.id, parentRunId: null,
+          metadata: { path: ['sessionId'], equals: sessionId } };
+        const active = await tx.agentRun.findFirst({
+          where: { ...sessionScope, status: { in: [...CANCELLABLE_STATUSES] } }, select: { id: true },
+        });
+        if (active) throw new ConflictException('An OLO conversation turn is still active.');
+        // Use only committed OLO replies and their owned user messages, not
+        // arbitrary client history. Bound the durable context before projection.
+        const previous = await tx.agentRun.findMany({
+          where: { ...sessionScope, status: 'succeeded',
+            AND: [{ metadata: { path: ['productProfile'], equals: 'olo' } }] },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 20,
+          select: { id: true, metadata: true },
+        });
+        const history: { id: string; parentId: string | null; role: string; text: string }[] = [];
+        let parentId: string | null = null;
+        for (const run of previous.reverse()) {
+          const priorMetadata = run.metadata as { chatUserMessageId?: unknown; oloTurn?: Record<string, unknown> } | null;
+          if (priorMetadata?.oloTurn?.subjectId !== turn.subjectId ||
+              priorMetadata?.oloTurn?.sourceBodyId !== turn.sourceBodyId ||
+              priorMetadata?.oloTurn?.sessionId !== turn.sessionId ||
+              typeof priorMetadata.chatUserMessageId !== 'string') continue;
+          const question = await tx.message.findFirst({
+            where: { id: priorMetadata.chatUserMessageId, sessionId, role: 'user' },
+          });
+          if (!question) continue;
+          const replies = await tx.message.findMany({
+            where: { sessionId, parentId: question.id, role: 'assistant' },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 20,
+          });
+          const reply = replies.find(message => Array.isArray(message.parts) &&
+            message.parts.some(part => part !== null && typeof part === 'object' && !Array.isArray(part) &&
+              part.completedRunId === run.id));
+          if (!reply || !reply.content.trim()) continue;
+          for (const message of [question, reply]) history.push({
+            id: message.id, parentId: message.parentId, role: message.role, text: message.content.slice(0, 8_000),
+          });
+          parentId = reply.id;
+        }
+        const message = await tx.message.create({ data: {
+          sessionId, parentId, role: 'user', content: turn.transcript,
+        } });
+        await tx.session.update({ where: { id: sessionId }, data: { updatedAt: new Date() } });
+        const request: CreateRunRequest = {
+          space: { id: space.id, type: 'life' }, input: turn.transcript, idempotencyKey,
+          metadata: { productProfile: 'olo', oloTurn: identity, nonInteractive: true, toolNames: [],
+            sessionId, chatUserMessageId: message.id, chatHistory: history },
+        };
+        return { snapshot: await this.createInTransaction(tx, userId, request, space) };
+      });
+      if ('existingId' in result && result.existingId) snapshot = await this.get(result.existingId, userId);
+      else if ('snapshot' in result && result.snapshot) { snapshot = result.snapshot; created = true; }
+      else throw new Error('Missing OLO Run transaction result');
+    } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
-      snapshot = await this.create(userId, request);
+      const winner = await existingRun();
+      if (!winner) throw error;
+      snapshot = await this.get(winner.id, userId);
     }
+    if (created) this.recordCommittedRun(snapshot);
     const metadata = snapshot.run.metadata;
     const stored = metadata?.oloTurn as Record<string, unknown> | undefined;
     if (snapshot.run.space.id !== space.id || snapshot.run.space.type !== 'life' ||

@@ -215,6 +215,19 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      if (receipts.length) return Promise.resolve({ text: JSON.stringify(receipts).includes('SCOPED_MCP_RESULT') ? 'SCOPED_MCP_ACCEPTED' : 'SCOPED_MCP_FAILED', toolCalls: [] });
      return Promise.resolve({ text: '', toolCalls: [{ id: 'scoped-mcp-fixture', name: 'mcp_call_tool', input: { ...args, server } }] });
     }
+    if (req.messages.some(message => message.role === 'user' && message.text === 'OLO continuity question')) {
+     if (req.tools?.length) throw new Error('OLO must remain text-only');
+     const expected = [{ role: 'user', text: 'OLO text-only fixture' }, { role: 'assistant', text: '[SIM] OLO text-only fixture' },
+      { role: 'user', text: 'OLO continuity question' }];
+     if (JSON.stringify(req.messages.map(message => ({ role: message.role, text: 'text' in message ? message.text : undefined }))) !== JSON.stringify(expected))
+      throw new Error('OLO prior committed conversation not restored');
+     return Promise.resolve({ text: 'OLO continuity verified', toolCalls: [] });
+    }
+    if (req.messages.some(message => message.role === 'user' && message.text === 'OLO isolated question')) {
+     if (req.tools?.length || req.messages.some(message => 'text' in message && message.text === 'OLO text-only fixture'))
+      throw new Error('OLO history leaked into a different conversation');
+     return Promise.resolve({ text: 'OLO isolated verified', toolCalls: [] });
+    }
     if (req.messages.some(message => message.role === 'user' && message.text === 'Gateway delegation fixture')) {
      const result = req.messages.find(message => message.role === 'tool' && message.toolName === 'delegate_task');
      if (result) return Promise.resolve({ text: 'Delegation result received', toolCalls: [] });
@@ -382,17 +395,39 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     .send({ ...turn, transcript: 'changed' }).expect(409);
    expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(1);
    expect(first.body.run.metadata).toMatchObject({ productProfile: 'olo', nonInteractive: true, toolNames: [] });
+   const sessionId = first.body.run.metadata.sessionId;
+   expect(typeof sessionId).toBe('string');
+   const follow = { ...turn, turnId: randomUUID(), transcript: 'OLO continuity question' };
+   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(follow).expect(409);
+   expect(await db.message.count({ where: { sessionId } })).toBe(1);
    worker.start();
    try { await waitFor(runId!, 'succeeded'); } finally { worker.stop(); }
    const steps = await db.runStep.findMany({ where: { runId: runId! } });
    expect(steps.some(step => step.kind === 'model_call' && step.status === 'succeeded')).toBe(true);
    expect(steps.some(step => step.kind === 'tool_call')).toBe(false);
    expect(replayRuntime(runId!, await new PrismaRuntimeEventStore(db).read(runId!)).state).toBe('completed');
+   const next = await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(follow).expect(201);
+   expect(next.body.run.metadata.sessionId).toBe(sessionId);
+   const isolated = await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' })
+    .send({ ...turn, sessionId: 'different_session', turnId: randomUUID(), transcript: 'OLO isolated question' }).expect(201);
+   expect(isolated.body.run.metadata.sessionId).not.toBe(sessionId);
+   worker.start();
+   try { await waitFor(next.body.run.id, 'succeeded'); await waitFor(isolated.body.run.id, 'succeeded'); }
+   finally { worker.stop(); }
+   const messages = await db.message.findMany({ where: { sessionId } });
+   expect(messages).toHaveLength(4);
+   const answer = messages.find(message => message.content === 'OLO continuity verified');
+   const question = messages.find(message => message.content === follow.transcript);
+   const priorReply = messages.find(message => message.content === '[SIM] OLO text-only fixture');
+   expect(answer?.parentId).toBe(question?.id);
+   expect(question?.parentId).toBe(priorReply?.id);
+   expect((await db.session.findUniqueOrThrow({ where: { id: sessionId } }))).toMatchObject({ userId, spaceId: lifeId, channel: 'olo' });
   } finally {
    if (previous === undefined) delete process.env.OCEAN_OLO_AGENT_BINDING;
    else process.env.OCEAN_OLO_AGENT_BINDING = previous;
    worker.stop();
    await db.agentRun.deleteMany({ where: { spaceId: lifeId } });
+   await db.session.deleteMany({ where: { spaceId: lifeId } });
    await db.membership.deleteMany({ where: { spaceId: lifeId } });
    await db.space.delete({ where: { id: lifeId } });
    await db.apiKey.deleteMany({ where: { id: { in: [key.id, otherKey.id] } } });
@@ -452,6 +487,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    if (previous === undefined) delete process.env.OCEAN_OLO_AGENT_BINDING;
    else process.env.OCEAN_OLO_AGENT_BINDING = previous;
    await db.agentRun.deleteMany({ where: { spaceId: lifeId } });
+   await db.session.deleteMany({ where: { spaceId: lifeId } });
    await db.membership.deleteMany({ where: { spaceId: lifeId } });
    await db.space.delete({ where: { id: lifeId } });
    await db.apiKey.deleteMany({ where: { id: credential.id } });
