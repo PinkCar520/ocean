@@ -110,7 +110,8 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
 
   // Each tab occupies its label plus two padding cells, with one cell between tabs.
   // Allow a wrapped tab row to consume vertical space rather than displacing content.
-  const tabColumns = Math.max(1, size.columns - 4);
+  // Reserve six cells for the padded Help label and one for the header gap.
+  const tabColumns = Math.max(1, size.columns - 12);
   let tabRows = 1;
   let tabUsed = 0;
   for (const label of sections) {
@@ -118,7 +119,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
     if (tabUsed && tabUsed + 1 + width > tabColumns) { tabRows++; tabUsed = 0; }
     tabUsed += (tabUsed ? 1 : 0) + width;
   }
-  const listHeight = Math.max(1, Math.min(14, size.rows - 19 - (tabRows - 1)));
+  const listHeight = Math.max(1, Math.min(14, size.rows - 20 - (tabRows - 1)));
   const moveSelection = (amount: number) => {
     const items = matchesFor(sectionRef.current);
     const next = Math.max(0, Math.min(items.length - 1, selectedIndex(items) + amount));
@@ -172,11 +173,17 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   ].filter(Boolean).join(' · ');
 
   return <Box flexDirection="column" width="100%" borderStyle="round" borderColor={cliColors.muted} paddingRight={1} marginBottom={1}>
-    <Box paddingLeft={1} gap={1} flexWrap="wrap" marginBottom={1}>
-      {sections.map(label => {
-        const tab = helpTabPresentation(label, label === section);
-        return <Text key={label} bold={tab.bold} color={tab.color} backgroundColor={tab.backgroundColor}>{tab.label}</Text>;
-      })}
+    <Box paddingLeft={1} paddingRight={1} gap={1} alignItems="flex-start" marginBottom={1}>
+      <Box flexGrow={1} flexShrink={1} gap={1} flexWrap="wrap">
+        {sections.map(label => {
+          const tab = helpTabPresentation(label, label === section);
+          return <Text key={label} bold={tab.bold} color={tab.color} backgroundColor={tab.backgroundColor}>{tab.label}</Text>;
+        })}
+      </Box>
+      <Box flexShrink={0}>
+        <Text color={cliColors.monochrome ? undefined : '#262626'}
+          backgroundColor={cliColors.monochrome ? undefined : resolveCliTheme(process.env) === 'dark' ? '#A3A3A3' : '#D4D4D4'}> Help </Text>
+      </Box>
     </Box>
     {section === 'Overview' ? <Box flexDirection="column" paddingLeft={textInset} paddingRight={1}>
       <Text bold>Get started</Text>
@@ -218,11 +225,8 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
         .map((line, index) => <Text wrap="truncate-end" dimColor key={index}>{line}</Text>)}
       </Box>
     </>}
-    <Box paddingLeft={textInset} paddingRight={1} justifyContent="space-between" alignItems="flex-end" gap={1}>
-      <Box flexShrink={1}>
-        <Text dimColor>{isCommandSection(section) ? '↑/↓ Browse  ·  Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
-      </Box>
-      <Box flexShrink={0}><Text color={cliColors.info}>Help</Text></Box>
+    <Box paddingLeft={textInset} paddingRight={1} marginTop={isCommandSection(section) ? 1 : 0}>
+      <Text dimColor>{isCommandSection(section) ? '↑/↓ Browse  ·  Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
     </Box>
   </Box>;
 }
