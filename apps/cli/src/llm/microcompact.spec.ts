@@ -73,3 +73,13 @@ it('compacts real Core JSON output and retains persisted receipts, errors and re
   expect(JSON.stringify(messages)).toBe(before);
   expect(microcompactMessages(result, { keepRecent: 1 })).toBe(result);
 });
+
+it('does not microcompact small semantic receipts with large UI payloads', () => {
+  const original = [
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'ui', toolName: 'grep', input: {} }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'ui', toolName: 'grep', output: { type: 'json',
+      value: { data: { matches: ['small result'] }, ui: { uiType: 'code_block', props: { output: 'UI-only '.repeat(1000) } } },
+    } }] },
+  ] as ModelMessage[];
+  expect(microcompactMessages(original, { keepRecent: 0 })).toBe(original);
+});
