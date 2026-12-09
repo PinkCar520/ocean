@@ -498,27 +498,68 @@ function assertExternalSearchPattern(pattern: string, context: ToolContext): voi
   }
 }
 
-// Root-scoped ignore files supplement, never replace, the existing Read
-// checks. Do not inspect an ignore file outside the authorized search root.
-async function searchIgnore(root: string, security: SecurityEngine, canRead?: (file: string) => boolean) {
-  const matcher = ignore();
-  for (const name of ['.gitignore', '.ignore', '.rgignore']) {
-    const lexical = path.join(root, name);
-    if (canRead && !canRead(lexical)) continue;
-    try {
-      security.assertReadablePath(lexical);
-      const resolved = await security.resolveReadablePath(lexical);
-      if (canRead && !canRead(resolved)) continue;
-      const info = await fs.stat(resolved);
-      if (!info.isFile() || info.size > 128 * 1024) continue;
-      matcher.add(await fs.readFile(resolved, 'utf8'));
-    } catch { /* absent or unauthorized ignore files are not read */ }
-  }
-  return (relative: string) => {
-    const normalized = relative.split(path.sep).join('/');
-    return !!normalized && !path.isAbsolute(relative) &&
-      !normalized.split('/').some(part => part === '..' || part === '.') &&
-      matcher.ignores(normalized);
+// Read root and nested ignore files only within the authorized search
+// scope. For a workspace subdirectory inherit rules from the workspace
+// root; an external Read grant never authorizes its ancestors.
+function searchIgnore(root: string, workspace: string, security: SecurityEngine, canRead?: (file: string) => boolean, signal?: AbortSignal) {
+  const inside = (parent: string, child: string) => {
+    const relative = path.relative(parent, child);
+    return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
+  };
+  const base = inside(workspace, root) ? workspace : root;
+  const cache = new Map<string, Promise<ReturnType<typeof ignore>>>();
+  const readMatcher = (dir: string) => {
+    const existing = cache.get(dir);
+    if (existing) return existing;
+    const pending = (async () => {
+      const matcher = ignore();
+      for (const name of ['.gitignore', '.ignore', '.rgignore']) {
+        signal?.throwIfAborted();
+        const lexical = path.join(dir, name);
+        if (canRead && !canRead(lexical)) continue;
+        try {
+          security.assertReadablePath(lexical);
+          const resolved = await security.resolveReadablePath(lexical);
+          if (canRead && !canRead(resolved)) continue;
+          const info = await fs.stat(resolved);
+          if (!info.isFile() || info.size > 128 * 1024) continue;
+          matcher.add(await fs.readFile(resolved, 'utf8'));
+        } catch { /* absent or unauthorized ignore files are not read */ }
+      }
+      return matcher;
+    })();
+    cache.set(dir, pending);
+    return pending;
+  };
+  return async (relative: string): Promise<boolean> => {
+    signal?.throwIfAborted();
+    if (!relative || path.isAbsolute(relative) || relative.split(path.sep).some(part => part === '..' || part === '.')) return false;
+    const file = path.resolve(root, relative);
+    if (!inside(root, file)) return false;
+    const segments = path.relative(base, file).split(path.sep);
+    const active: { dir: string; matcher: ReturnType<typeof ignore> }[] = [];
+    const matches = (target: string, directory: boolean) => {
+      let ignored = false;
+      for (const { dir, matcher } of active) {
+        const name = path.relative(dir, target).split(path.sep).join('/');
+        if (!name || name.startsWith('../') || name === '..') continue;
+        const result = matcher.test(name + (directory ? '/' : ''));
+        if (result.ignored) ignored = true;
+        else if (result.unignored) ignored = false;
+      }
+      return ignored;
+    };
+    let dir = base;
+    active.push({ dir, matcher: await readMatcher(dir) });
+    for (const segment of segments.slice(0, -1)) {
+      signal?.throwIfAborted();
+      dir = path.join(dir, segment);
+      // A rule excluding a parent directory prevents descendant ignore
+      // files from resurrecting it (Git/ripgrep-style pruning).
+      if (matches(dir, true)) return true;
+      active.push({ dir, matcher: await readMatcher(dir) });
+    }
+    return matches(file, false);
   };
 }
 
@@ -547,7 +588,8 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
       // content mode for existing explicitly bounded calls.
       const mode = input.output_mode ?? (input.limit !== undefined ? 'content' : 'files_with_matches');
       try {
-        const lexicalSearchPath = path.resolve(await fs.realpath(ctx.cwd), input.path ?? '.');
+        const canonicalWorkspace = await fs.realpath(ctx.cwd);
+        const lexicalSearchPath = path.resolve(canonicalWorkspace, input.path ?? '.');
         security.assertReadablePath(lexicalSearchPath);
         const searchPath = await security.resolveReadablePath(input.path ?? '.');
         if (canRead && (!canRead(lexicalSearchPath) || !canRead(searchPath))) throw new Error('Search path denied by active read policy.');
@@ -578,7 +620,7 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
               ignore,
             })).map((file) => path.join(searchPath, file));
         const matcher = new RegExp(input.pattern, input['-i'] ? 'i' : '');
-        const ignored = stat.isFile() ? () => false : await searchIgnore(lexicalSearchPath, security, canRead);
+        const ignored = stat.isFile() ? () => false : searchIgnore(lexicalSearchPath, canonicalWorkspace, security, canRead, ctx.signal);
         const matches: string[] = [];
         let seen = 0;
         let truncated = false;
@@ -590,7 +632,7 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
         for (const file of files.sort()) {
           throwIfAborted(ctx);
           if (truncated) break;
-          if (ignored(path.relative(searchPath, file))) continue;
+          if (await ignored(path.relative(searchPath, file))) continue;
           const lexicalFile = path.join(lexicalSearchPath, path.relative(searchPath, file));
           if (canRead && (!canRead(lexicalFile) || !canRead(file))) continue;
           try { security.assertReadablePath(lexicalFile); } catch { continue; }
