@@ -214,6 +214,9 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 20'));
       expect(t.read()).toContain(helpTabPresentation('Commands', true).label);
       expect(t.read()).toMatch(/│ {2}Built-in commands/);
+      expect(t.read()).toMatch(/│ {2}\/help \[command\]\s*│/);
+      expect(t.read()).not.toMatch(/│ {2}Built-in\s*│/);
+      expect(t.read()).not.toMatch(/│ {2}Aliases /);
       expect(t.read()).toMatch(/│❯ \/help\s/);
       expect(t.read()).toMatch(/│ {2}\/login\s/);
       expect(t.read()).toMatch(/│\s+Built-in commands\s*│\r?\n│\s*│/);
@@ -229,6 +232,8 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => expect(t.read()).toContain('/review-code'));
       expect(t.read()).toContain(helpTabPresentation('Extensions', true).label);
       expect(t.read()).toMatch(/│ {2}Available extensions/);
+      expect(t.read()).toMatch(/│ {2}Project skill\s*│/);
+      expect(t.read()).toMatch(/│ {2}Review a code change\s*│/);
       expect(t.read()).toMatch(/│❯ \/review-code/);
       expect(t.read()).toMatch(/│\s+Available extensions\s*│\r?\n│\s*│/);
       await vi.waitFor(() => expect(t.read()).toContain('/mcp__test__report'));
