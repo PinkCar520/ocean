@@ -30,6 +30,7 @@ export const COMMANDS = [
   { name: '/tools', desc: 'List built-in tools' },
   { name: '/mcp', desc: 'List MCP servers' },
   { name: '/debug', desc: 'Enable, inspect or export local diagnostic logging', argumentHint: '[tail|export|perfetto|diagnose]' },
+  { name: '/export', desc: 'Export current conversation text', argumentHint: '[filename]' },
   { name: '/voice', desc: 'Toggle hold-to-talk voice mode' },
   { name: '/add-dir', desc: 'Add a session working directory', argumentHint: '<path>' },
   { name: '/remove-dir', desc: 'Remove a session working directory', argumentHint: '<path>' },

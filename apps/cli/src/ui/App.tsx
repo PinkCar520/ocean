@@ -1,3 +1,4 @@
+import { exportConversation } from '../commands/export.js';
 import { sessionDiagnosticKey } from '../observability/sessionScope.js';
 import { buildDebugPrompt } from '../skills/bundled/debug.js';
 import { manualSkillInput, userSkillCommands } from '../skills/manualInvocation.js';
@@ -494,6 +495,11 @@ export function InkApp(props: InkAppProps) {
 
       case 'debug':
         setCommandOutput(diagnosticCommand(args, sessionDiagnosticKey(props.workspace, props.activeSession.session.id)));
+        setCommandType('help');
+        break;
+
+      case 'export':
+        setCommandOutput(exportConversation(props.activeSession.session.messages, args));
         setCommandType('help');
         break;
 

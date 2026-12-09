@@ -1,3 +1,4 @@
+import { exportConversation } from './commands/export.js';
 import { sessionDiagnosticKey } from './observability/sessionScope.js';
 import { buildDebugPrompt } from './skills/bundled/debug.js';
 import { diagnosticCommand } from './observability/debugLog.js';
@@ -1041,6 +1042,7 @@ async function handleCommand(
       console.log(chalk.bold('\n▤ Available Commands:'));
       console.log(chalk.cyan('  /help              ') + chalk.white('- Show this help'));
       console.log(chalk.cyan('  /debug             ') + chalk.white('- Enable local diagnostic logging'));
+      console.log(chalk.cyan('  /export [filename] ') + chalk.white('- Export current conversation text'));
       console.log(chalk.cyan('  /clear             ') + chalk.white('- Clear conversation history'));
       console.log(chalk.cyan('  /new               ') + chalk.white('- Start a new persistent session'));
       console.log(chalk.cyan('  /compact [focus]   ') + chalk.white('- Compact conversation context'));
@@ -1056,6 +1058,9 @@ async function handleCommand(
       break;
     case 'debug':
       console.log(diagnosticCommand(args, sessionDiagnosticKey(sessions.workspace, sessions.activeSession.session.id)));
+      break;
+    case 'export':
+      console.log(exportConversation(sessions.activeSession.session.messages, args));
       break;
     case 'clear':
       await sessions.lifecycle.close('clear');

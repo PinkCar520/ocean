@@ -231,7 +231,7 @@ describe('real Ink terminal design regressions', () => {
       t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('Open help from an empty prompt'));
       t.reset(); await t.key('\t');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 21'));
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 22'));
       expect(t.read()).toContain(helpTabPresentation('Commands', true).label);
       expect(t.read()).toMatch(/│ {2}Built-in commands/);
       expect(t.read()).toMatch(/│ {2}\/help \[command\]\s*│/);
@@ -242,13 +242,13 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toMatch(/│\s+Built-in commands\s*│\r?\n│\s*│/);
       expect(t.read().split('\n').some(line => /^╭─+ Help ──╮$/.test(line))).toBe(true);
       expect(t.read()).toMatch(/│ {2}\/help \[command\]\s*│\r?\n│\s*│\r?\n│ {2}↑\/↓ Browse/);
-      expect(t.read()).toContain('Showing 1–14 of 21');
+      expect(t.read()).toContain('Showing 1–14 of 22');
       t.reset(); await t.key('\x1b[6~');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 8–21 of 21'));
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 9–22 of 22'));
       expect(t.read()).not.toContain('Type to filter');
       expect(t.read()).not.toMatch(/│\s+Search\s/);
       t.reset(); await t.key('\x1b[5~');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 21'));
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 22'));
       t.reset(); await t.key('\x1b[C');
       await vi.waitFor(() => expect(t.read()).toContain('/review-code'));
       expect(t.read()).toContain(helpTabPresentation('Extensions', true).label);
