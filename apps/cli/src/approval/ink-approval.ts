@@ -101,7 +101,7 @@ export class InkApprovalCoordinator {
         },
       });
     }
-    if (decision.kind === 'approved' && decision.scope === 'session' && !pending.request.skillApprovalContext && !pending.request.skillActivationApproval) {
+    if (decision.kind === 'approved' && decision.scope === 'session' && pending.request.sessionApprovalEligible !== false && !pending.request.skillApprovalContext && !pending.request.skillActivationApproval) {
       try {
         this.grantSession?.(pending.request.toolName, pending.request.args, pending.request);
       } catch {

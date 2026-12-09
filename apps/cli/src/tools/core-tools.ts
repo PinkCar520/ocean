@@ -1,3 +1,4 @@
+import { inspectBashCommand } from './bash-approval.js';
 import { Checkpoints } from '../utils/checkpoints.js';
 // Core tool implementations
 
@@ -94,9 +95,14 @@ export function createBashTool() {
           if (JSON.stringify(getSandbox()) !== JSON.stringify(sandbox)) throw new Error('Sandbox policy changed before dispatch');
         };
         const options = { cwd: workDir, timeout: input.timeout_ms ?? 120000, maxBuffer: 1024 * 1024 * 5, signal: ctx.signal };
+        // The literal read-only subset never needs repository-configured Git
+        // helpers. Keep those helpers disabled even in trusted workspaces.
+        const command = inspectBashCommand(input).reason ? input.command : input.command.replace(
+          /(^|&&|\|\||[;|])( *git) /g, '$1$2 --no-optional-locks -c core.fsmonitor=false -c log.showSignature=false ',
+        );
         const { stdout, stderr } = shouldUseSandbox(input, sandbox)
-          ? await wrapWithSandbox(input.command, sandbox, options, verifySandbox)
-          : (verifySandbox(), await execAsync(input.command, options));
+          ? await wrapWithSandbox(command, sandbox, options, verifySandbox)
+          : (verifySandbox(), await execAsync(command, options));
         
         const output = stderr ? `${stdout}\n[stderr]\n${stderr}` : stdout;
         

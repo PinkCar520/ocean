@@ -1,3 +1,4 @@
+import { inspectBashCommand } from './bash-approval.js';
 import type { ToolAuthorization, SkillActivationApproval, SkillBinding } from '@ocean/core';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 import type { DenialEvent } from '../utils/permissions/recentDenials.js';
@@ -41,9 +42,21 @@ export function createCliToolAuthorization(
       if (policyDecision === 'deny') return denied('Denied by active permission policy');
       const blocked = await tool?.beforeApproval?.(input);
       if (blocked) return denied(blocked);
+      const bash = context.toolName === 'bash' ? inspectBashCommand(input) : undefined;
       const additional = await tool?.additionalPermission?.(input);
       if (additional === 'deny') return denied('Denied by tool-specific permission checks');
       if (additional === 'ask') return 'ask';
+      if (bash) {
+        const current = policy.evaluateDecision('bash', input);
+        const parts = bash.segments.map(command => policy.evaluateDecision('bash', { ...input, command }));
+        if (current.action === 'deny' || parts.some(part => part.action === 'deny' && part.source !== 'default'))
+          return denied('Denied by active Bash permission policy');
+        if (parts.some(part => part.action === 'ask' && part.source !== 'default') ||
+            (current.action === 'ask' && current.source !== 'default')) return 'ask';
+        if (bash.segments.length && current.action === 'allow' && current.source === 'session') return 'allow';
+        if (!bash.reason && !current.managedRulesOnly) return 'allow';
+        if (!bash.segments.length && current.source === 'session') return 'ask';
+      }
       if (tool?.internalResourcePermission) {
         const decision = policy.evaluateDecision(context.toolName, input, tool.permissionServer);
         if (decision.action === 'deny') return denied(decision.reason);

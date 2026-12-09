@@ -104,13 +104,44 @@ it('restores worktree binding and file tool execution in a fresh process', async
     expect(JSON.stringify(result)).toContain('.ocean/worktrees/restart');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+it('pulls only after a fresh upstream and HEAD check and fast-forwards without stashing local edits', async () => {
+  const upstream = await repository();
+  const consumer = await mkdtemp(join(tmpdir(), 'ocean-git-pull-'));
+  try {
+    git(consumer, 'clone', '--', upstream, '.');
+    const status = await new GitTool(consumer).execute({ action: 'status' });
+    const { branch, sha, upstream: tracking } = status.data;
+    git(upstream, 'add', '-A');
+    git(upstream, 'commit', '--allow-empty', '-m', 'fast forward');
+    await writeFile(join(consumer, 'user.ts'), 'preserve my edit');
+    const { createGitAgentTool } = await import('./git-agent.js');
+    const tool = createGitAgentTool(consumer);
+    const context = { cwd: consumer } as Parameters<typeof tool.execute>[1];
+    const input = { action: 'pull', branch, expectedHead: sha, expectedUpstream: tracking };
+    expect(tool.requiresApproval(input)).toBe(true);
+    expect(await tool.execute({ ...input, expectedHead: 'stale' }, context)).toHaveProperty('error', expect.stringContaining('changed'));
+    expect(git(consumer, 'rev-parse', 'HEAD')).toBe(sha);
+    expect(await tool.execute(input, context)).toMatchObject({ data: {
+      previousHead: sha, head: git(upstream, 'rev-parse', 'HEAD'), upstream: 'origin/main',
+    } });
+    expect(await readFile(join(consumer, 'user.ts'), 'utf8')).toBe('preserve my edit');
+  } finally {
+    await rm(consumer, { recursive: true, force: true });
+    await rm(upstream, { recursive: true, force: true });
+  }
+});
+
 it('distinguishes staged, unstaged, untracked and renamed paths with spaces', async () => {
   const root = await repository();
   try {
+    expect((await new GitTool(root).execute({ action: 'status' })).data.upstream).toBeNull();
+    git(root, 'branch', 'upstream-fixture');
+    git(root, 'branch', '--set-upstream-to=upstream-fixture');
     git(root, 'mv', 'agent.ts', 'renamed file.ts');
     await writeFile(join(root, 'user.ts'), 'unstaged');
     await writeFile(join(root, 'new file.ts'), 'untracked');
     const status = await new GitTool(root).execute({ action: 'status' });
+    expect(status.data.upstream).toBe('upstream-fixture');
     expect(status.data.staged).toContainEqual(expect.objectContaining({ index: 'R', path: 'renamed file.ts', originalPath: 'agent.ts' }));
     expect(status.data.unstaged).toHaveLength(1);
     expect(status.data.untracked).toEqual(['new file.ts']);

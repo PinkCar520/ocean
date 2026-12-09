@@ -636,6 +636,12 @@ def run():
                 query('SLASH_SESSION_CASE')
                 wait(lambda s: 'SLASH_SESSION_REPLY' in s and 'Type your query' in s, 'real session seed')
                 assert len(requests) == 1
+                send(b'\x0f')
+                wait(lambda s: 'Conversation record' in s and 'SLASH_SESSION_REPLY' in s and 'pty-fixture' in s, 'open detailed conversation record')
+                send(b'\x1b[D')
+                wait(lambda s: 'Conversation record' in s and 'SLASH_SESSION_CASE' in s, 'browse earlier user prompt')
+                close_panel('close conversation record')
+                assert len(requests) == 1, 'opening conversation record called the model'
                 session_files = list((home / '.ocean/sessions').glob('*.json'))
                 saved = [(file, read_session(file)) for file in session_files if not file.name.startswith('journal-')]
                 original_file, original = next((file, session) for file, session in saved if 'SLASH_SESSION_CASE' in json.dumps(session.get('messages', [])))

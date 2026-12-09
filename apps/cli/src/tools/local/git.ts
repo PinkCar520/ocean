@@ -58,7 +58,7 @@ export function buildGitArgs(params: GitParams): string[] {
       if (legacy.some((arg) => !['--cached', '--stat', '--name-only'].includes(arg))) throw new Error('Unsupported git diff option');
       return [...legacy, ...(paths.length ? ['--', ...paths] : [])];
     case 'branch':
-      if (legacy.some((arg) => !['--show-current', '--list'].includes(arg))) throw new Error('Only branch listing is supported');
+      if (legacy.some((arg) => !['--show-current', '--list'].includes(arg))) throw new Error('Use status for tracking information, or branch with --show-current or --list');
       return legacy.length ? legacy : ['--show-current'];
     case 'add':
       if (legacy.length || paths.length === 0) throw new Error('git add requires paths and does not accept raw options');
@@ -166,9 +166,14 @@ export class GitTool extends LocalTool<GitParams, any> {
       }
       // For status, we combine FS reading with the porcelain output
       if (params.action === 'status') {
-        const [state, { stdout: rawStatus }] = await Promise.all([
+        const [state, { stdout: rawStatus }, upstream] = await Promise.all([
           getGitStateFs(cwd),
-          execFileAsync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd, signal: context?.signal })
+          execFileAsync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd, signal: context?.signal }),
+          execFileAsync('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], { cwd, signal: context?.signal })
+            .then(({ stdout }) => stdout.trim() || null, (error: { code?: unknown }) => {
+              if (context?.signal?.aborted || error.code !== 128) throw error;
+              return null;
+            }),
         ]);
 
         if (!state) {
@@ -189,6 +194,7 @@ export class GitTool extends LocalTool<GitParams, any> {
           data: {
             isClean: rawStatus.trim() === '',
             branch: state.branch,
+            upstream,
             sha: state.sha,
             gitDir: state.gitDir,
             cwd: cwd,

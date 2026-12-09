@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import stripAnsi from 'strip-ansi';
 import { StatusBar } from '../status-bar.js';
 import { HelpPanel } from '../HelpPanel.js';
+import { TranscriptPanel, transcriptEntries } from '../TranscriptPanel.js';
+import { createMessageView } from '../message-view.js';
 import { MessageInput } from '../message-input.js';
 import { commandSuggestionColumns, commandSuggestionWindow, formatCommandSuggestion } from '../PromptInputFooterSuggestions.js';
 import { AuthUI } from '../auth.js';
@@ -92,6 +94,56 @@ describe('real Ink terminal design regressions', () => {
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
     });
   });
+  it('keeps the full ordered record searchable without rendering model reasoning or control characters', async () => {
+    const records: ModelMessage[] = [
+      ...Array.from({ length: 24 }, (_, index) => ({ role: 'user' as const, content: 'Earlier prompt ' + index })),
+      { role: 'assistant', content: [
+        { type: 'reasoning', text: 'private reasoning' },
+        { type: 'text', text: 'First update' },
+        { type: 'tool-call', toolName: 'bash', toolCallId: 'git', input: { command: 'git status' } },
+        { type: 'text', text: 'Second update' },
+      ] },
+      { role: 'tool', content: [{ type: 'tool-result', toolName: 'bash', toolCallId: 'git',
+        output: { type: 'json', value: { success: true, data: { stdout: 'branch detail', stderr: '\x1b[31m', exitCode: 0 } } } }] },
+    ];
+    const entries = transcriptEntries(createMessageView(records));
+    expect(entries.slice(-4).map(entry => entry.title)).toEqual(['Thinking', 'Ocean', 'Bash', 'Ocean']);
+    expect(JSON.stringify(entries)).not.toContain('private reasoning');
+    expect(entries.at(-2)?.text).toContain('Stdout\nbranch detail');
+    expect(entries.at(-2)?.text).toContain('\\x1b[31m');
+    const onClose = vi.fn();
+    const inputRouter = { current: null as OceanInputHandler | null };
+    function RecordView() {
+      useInput((input, key) => inputRouter.current?.(input, key));
+      return <TranscriptPanel inputRouter={inputRouter} active entries={entries} onClose={onClose} />;
+    }
+    await withTerminal(<RecordView />, 80, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('Second update'));
+      t.reset(); await t.key('Earlier prompt 0');
+      await vi.waitFor(() => expect(t.read()).toContain('1/1'));
+      t.reset(); await t.key('\x15');
+      await vi.waitFor(() => expect(t.read()).toContain('Filter entries'));
+      await t.key('branch detail');
+      await vi.waitFor(() => expect(t.read()).toContain('Stdout'));
+      expect(t.read()).toContain('branch detail');
+      await t.key('\x1b');
+      await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    });
+  });
+
+  it('summarizes Git status and leaves the permission panel as the single shell approval surface', async () => {
+    await withTerminal(<ToolCallDisplay toolCalls={[
+      { id: 'status', name: 'local_git', args: { action: 'status' } },
+      { id: 'pull', name: 'bash', args: { command: 'git pull --ff-only' } },
+    ]} toolResults={[
+      { id: 'status', name: 'local_git', result: { isClean: true, branch: 'feature', sha: 'aabbccdd1122' } },
+    ]} approvalCallId="pull" />, 80, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('feature · aabbccdd · Working tree clean'));
+      expect(t.read()).not.toContain('Bash command');
+      expect(t.read()).not.toContain('isClean');
+    });
+  });
+
   it('browses and filters help commands without executing them', async () => {
     const select = vi.fn();
     const close = vi.fn();

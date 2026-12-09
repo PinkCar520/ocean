@@ -54,6 +54,7 @@ it('keeps completed text visible across subsequent content blocks and clears it 
   apply({ type: 'block-delta', id: 'b', kind: 'text', text: ' second' });
   apply({ type: 'block-stop', id: 'b', kind: 'text' });
   apply({ type: 'request-end' });
+  expect(view.streamMode).toBeUndefined();
   expect(view.streamingText).toBe('first second');
   expect(failMessageView(view).uncommittedReply).toBe('first second');
   view = acceptAssistantMessage(view, assistantMessageFromDecision({ kind: 'complete', text: 'first second' }));

@@ -6,6 +6,9 @@ import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
 import { z } from 'zod';
 import { GitTool } from './git.js';
+import { createBashTool } from '../core-tools.js';
+
+export const gitPullCommand = 'git pull --ff-only --no-rebase --no-autostash --no-prune --no-recurse-submodules';
 import type { ToolContext } from '../../types.js';
 
 const READ_ONLY_ACTIONS = new Set([
@@ -20,24 +23,45 @@ export function createGitAgentTool(workspace: string, storage?: PlanStorage) {
   const git = new GitTool(workspace);
   return {
     name: 'local_git',
-    description: 'Inspect Git status/diff or manage worktrees. add/commit require explicit paths, reviewed expectedHead, expectedHashes (SHA-256 or null for deletion), and ordered applied checkpointIds from checkpoint list/diff. worktree_enter binds this session; worktree_leave retains files. Commits preserve unrelated staging.',
+    description: 'Inspect Git status/diff or manage worktrees. status reports the current branch, its upstream, HEAD and working tree changes. branch only accepts --show-current or --list. pull fast-forwards the current branch from its configured upstream and requires branch, expectedHead and expectedUpstream from status. add/commit require explicit paths, reviewed expectedHead, expectedHashes (SHA-256 or null for deletion), and ordered applied checkpointIds from checkpoint list/diff. worktree_enter binds this session; worktree_leave retains files. Commits preserve unrelated staging.',
     requiresApproval: (input: { action?: string }) => !READ_ONLY_ACTIONS.has(input?.action ?? ''),
     inputSchema: z.object({
       action: z.enum([
-        'status', 'log', 'diff', 'branch', 'add', 'commit', 'push',
+        'status', 'log', 'diff', 'branch', 'add', 'commit', 'push', 'pull',
         'worktree_list', 'worktree_add', 'worktree_remove', 'worktree_enter', 'worktree_leave',
       ]),
-      args: z.string().optional().describe('Narrow read-only options only; writes use structured fields'),
+      args: z.string().optional().describe('Optional read-only flags. For branch, use --show-current or --list. For tracking information, use status.'),
       paths: z.array(z.string()).optional().describe('Workspace paths for add/diff'),
       message: z.string().optional().describe('Commit message'),
       remote: z.string().optional().describe('Explicit push remote'),
       branch: z.string().optional().describe('Explicit push branch or new worktree branch'),
       name: z.string().optional().describe('Managed worktree name'),
       expectedHead: z.string().optional(),
+      expectedUpstream: z.string().optional(),
       expectedHashes: z.record(z.string(), z.string().nullable()).optional(),
       checkpointIds: z.array(z.string()).optional().describe('Applied checkpoints proving ownership of every selected file'),
     }),
     async execute(input: Record<string, unknown>, context: ToolContext) {
+      if (input.action === 'pull') {
+        if (input.args !== undefined || input.remote !== undefined || typeof input.branch !== 'string' ||
+            typeof input.expectedHead !== 'string' || typeof input.expectedUpstream !== 'string' ||
+            !input.expectedUpstream || input.branch === 'HEAD') {
+          return { error: 'Use the branch, HEAD and configured upstream from Git status before pulling.' };
+        }
+        const current = new GitTool(context.cwd);
+        const before = await current.execute({ action: 'status' }, context);
+        if (!before.success) return { error: before.error };
+        if (before.data.branch !== input.branch || before.data.sha !== input.expectedHead ||
+            before.data.upstream !== input.expectedUpstream) {
+          return { error: 'Git branch, HEAD or upstream changed. Refresh status before pulling.' };
+        }
+        const result = await createBashTool().execute({ command: gitPullCommand }, context);
+        if (result.error) return result;
+        const after = await current.execute({ action: 'status' }, context);
+        if (!after.success) return result;
+        return { ...result, data: { ...result.data, branch: after.data.branch, upstream: after.data.upstream,
+          previousHead: before.data.sha, head: after.data.sha } };
+      }
       if (input.action === 'worktree_enter' || input.action === 'worktree_leave') {
         if (!storage?.saveWorktree) return { error: 'Worktree binding requires a persistent session' };
         if (input.action === 'worktree_leave') {

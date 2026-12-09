@@ -25,6 +25,27 @@ afterEach(async () => {
 });
 
 describe('CLI shared Agent Core execution and side effects', () => {
+ it('returns invalid Bash arguments to the model and authorizes only the corrected invocation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-local-invalid-tool-')); roots.push(root);
+  const sessions = new SessionStore(join(root, 'sessions'));
+  const session = await sessions.create(root);
+  const execute = vi.fn(async () => ({ data: 'ok' }));
+  const evaluate = vi.fn(async () => 'allow' as const);
+  next.mockResolvedValueOnce({ kind: 'tools', calls: [{ id: 'bad', name: 'bash', input: { command: 'pwd', timeout_ms: 'fast' } }] })
+   .mockImplementationOnce(async messages => {
+    expect(JSON.stringify(messages.at(-1))).toContain('timeout_ms (expected number)');
+    return { kind: 'tools', calls: [{ id: 'valid', name: 'bash', input: { command: 'pwd', timeout_ms: 1000 } }] };
+   }).mockResolvedValueOnce({ kind: 'complete', text: 'done' });
+  const result = await runOceanCoreLocal({
+   sessionStore: sessions, sessionId: session.id, runId: 'invalid-bash', workspace: root, prompt: 'Inspect directory',
+   model: {} as any, systemPrompt: 'fixture', runtimeDirectory: join(root, 'events'),
+   tools: { bash: { inputSchema: z.object({ command: z.string(), timeout_ms: z.number() }), execute } },
+   authorization: { evaluate }, completion: { verify: async () => ['host validated'] },
+  });
+  expect(result.snapshot.state).toBe('completed');
+  expect(evaluate).toHaveBeenCalledOnce();
+  expect(execute).toHaveBeenCalledOnce();
+ });
  it('discloses conditional skills only after a successful file operation in the current session', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-local-conditional-skill-')); roots.push(root);
   const sessions = new SessionStore(join(root, 'sessions'));

@@ -57,7 +57,10 @@ export function normalizeToolOutput(result: unknown): unknown {
   return result;
 }
 
-/** Only a confirmed response from an approval host can continue the turn. */
+/** A rejected input can be corrected by the model without starting a new turn. */
+export class InvalidToolInput extends Error {}
+
+/** A confirmed denial from the approval host may be recorded as a tool result. */
 export class ExplicitToolDenial extends Error {
   constructor() { super('Permission denied by host.'); }
 }

@@ -140,6 +140,9 @@ export function MessageList({
         <ToolCallDisplay toolCalls={toolCalls} toolResults={toolResults} expanded={expandToolResults} approvalCallId={approvalCallId} />
       )}
 
+      {!isThinking && !approvalCallId && (history.size > 0 || toolResults.length > 0) &&
+        <Text dimColor>Ctrl+O for conversation details</Text>}
+
       {/* Streaming text with typing cursor */}
       {streamingText && (
         <Box flexDirection="column" marginBottom={1}>
@@ -197,6 +200,6 @@ export function RunStatus({ active, mode }: { active: boolean; mode?: StreamMode
     const timer = setInterval(() => setFrame(value => (value + 1) % SPINNERS.length), 100);
     return () => clearInterval(timer);
   }, [active]);
-  const label = mode === 'thinking' ? 'Thinking...' : mode === 'responding' ? 'Responding...' : mode === 'tool-input' ? 'Preparing tool...' : 'Working...';
+  const label = mode === 'thinking' ? 'Thinking...' : mode === 'responding' ? 'Responding...' : mode === 'tool-input' ? 'Preparing tool...' : mode === 'tool-use' ? 'Running tools...' : 'Working...';
   return active ? <Box marginBottom={1}><Text color={cliColors.accent}>{SPINNERS[frame]} {label}</Text><Text dimColor> · Esc to interrupt</Text></Box> : null;
 }

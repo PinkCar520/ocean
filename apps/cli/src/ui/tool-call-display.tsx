@@ -46,31 +46,41 @@ export function projectToolHistory(messages: readonly ModelMessage[]): Map<numbe
 
 const names: Record<string, string> = { bash: 'Bash', powershell: 'PowerShell', file_read: 'Read',
   file_write: 'Write', file_edit: 'Edit', file_patch: 'Patch', notebook_edit: 'Edit notebook',
-  grep: 'Search', glob: 'Find files', task_plan: 'Plan', activate_skill: 'Skill' };
+  grep: 'Search', glob: 'Find files', task_plan: 'Plan', activate_skill: 'Skill', local_git: 'Git' };
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 // Tool output is untrusted. Never write terminal control sequences to Ink.
-function clean(value: string): string {
+export function sanitizeTerminalText(value: string): string {
   return value.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, char => char === '\r' ? ' ' : '\\x' + char.charCodeAt(0).toString(16).padStart(2, '0'));
 }
 function bounded(value: string, limit = 160): string {
-  const safe = clean(value);
+  const safe = sanitizeTerminalText(value);
   return safe.length > limit ? safe.slice(0, limit) + '…' : safe;
 }
 function json(value: unknown): string {
   try { return JSON.stringify(value) ?? ''; } catch { return '[unavailable]'; }
 }
-export function toolTitle(name: string): string { return names[name] ?? clean(name); }
+export function toolTitle(name: string): string { return names[name] ?? sanitizeTerminalText(name); }
 export function toolArgument(name: string, args: unknown): string {
   const data = record(args);
   const value = name === 'bash' || name === 'powershell' ? data.command
     : name === 'grep' || name === 'glob' ? [data.pattern, data.path].filter(v => typeof v === 'string').join(' · ')
-    : name === 'activate_skill' ? data.skill_name : data.path;
+    : name === 'activate_skill' ? data.skill_name
+    : name === 'local_git' ? [data.action, data.remote, data.branch].filter(part => typeof part === 'string').join(' ')
+    : data.path;
   return bounded(typeof value === 'string' && value ? value : json(args));
 }
 function resultSummary(name: string, result: unknown, expanded: boolean): string {
   const value = record(result);
   const data = record(value.data);
   if (value.error) return cliSymbols.danger + ' ' + bounded(typeof value.error === 'string' ? value.error : json(value.error), expanded ? 2000 : 320);
+  if (!expanded && name === 'local_git' && typeof data.head === 'string' && typeof data.previousHead === 'string') {
+    return data.head === data.previousHead ? 'Already up to date' : 'Fast-forwarded to ' + bounded(data.head.slice(0, 8));
+  }
+  if (!expanded && name === 'local_git' && typeof value.isClean === 'boolean' && typeof value.branch === 'string') {
+    const head = typeof value.sha === 'string' ? ' · ' + value.sha.slice(0, 8) : '';
+    const tracking = typeof value.upstream === 'string' ? ' → ' + value.upstream : '';
+    return bounded(value.branch + tracking + head + ' · ' + (value.isClean ? 'Working tree clean' : 'Working tree has changes'));
+  }
   if (name === 'activate_skill' && typeof value.skill === 'string') return 'Activated ' + bounded(value.skill);
   if (name === 'file_read') {
     if (data.kind === 'image') return 'Read image (' + String(data.size ?? '?') + ' bytes)';
@@ -163,7 +173,7 @@ export function ToolCallDisplay({ toolCalls, toolResults, historical = false, ex
 }) {
   const receipts = new Map(toolResults.map(result => [result.id, result]));
   const collapsible = !expanded && toolCalls.length > 1 && toolCalls.every(call => successfulReadSearch(call, receipts.get(call.id)));
-  if (collapsible) return <Box flexDirection="column"><Text><Text color={cliColors.success}>{cliSymbols.success} </Text>{summarizeReadSearch(toolCalls)}</Text><Box paddingLeft={2}><Text dimColor>(ctrl+o to expand)</Text></Box></Box>;
+  if (collapsible) return <Box flexDirection="column"><Text><Text color={cliColors.success}>{cliSymbols.success} </Text>{summarizeReadSearch(toolCalls)}</Text></Box>;
   return <Box flexDirection="column">
     {toolCalls.map((call, index) => {
       const candidate = receipts.get(call.id);
@@ -171,16 +181,39 @@ export function ToolCallDisplay({ toolCalls, toolResults, historical = false, ex
       const result = record(receipt?.result);
       const failed = !!receipt && (Boolean(result.error) || result.success === false);
       const color = failed ? cliColors.danger : receipt ? cliColors.success : historical ? cliColors.muted : cliColors.warning;
+      if (!receipt && approvalCallId === call.id && (['bash', 'powershell'].includes(call.name) || (call.name === 'local_git' && record(call.args).action === 'pull'))) return null;
       if (!receipt && approvalCallId === call.id) return <Box key={call.id + ':' + index} flexDirection="column">
-        <Text dimColor>{call.name === 'file_read' ? '● Reading 1 file…' : call.name === 'bash' || call.name === 'powershell' ? '● ' + toolTitle(call.name) + ' command' : '● ' + toolTitle(call.name) + ' (awaiting approval)'}</Text>
+        <Text dimColor>{call.name === 'file_read' ? '● Reading 1 file…' :  '● ' + toolTitle(call.name) + ' (awaiting approval)'}</Text>
         {call.name === 'file_read' && <Box paddingLeft={2}><Text dimColor>└ {toolArgument(call.name, call.args)}</Text></Box>}
       </Box>;
       return <Box key={call.id + ':' + index} flexDirection="column">
         <Text><Text color={color}>{failed ? cliSymbols.danger : receipt ? cliSymbols.success : historical ? cliSymbols.inactive : cliSymbols.working} </Text><Text bold>{toolTitle(call.name)}</Text>({toolArgument(call.name, call.args)})</Text>
         {receipt ? <Box paddingLeft={2}><Text color={failed ? cliColors.danger : undefined} dimColor={!failed}>{'└ ' + resultSummary(call.name, receipt.result, expanded)}</Text></Box>
-          : historical ? <Box paddingLeft={2}><Text dimColor>└ Result unavailable</Text></Box> : null}
+          : <Box paddingLeft={2}><Text dimColor>{historical ? '└ Result unavailable' : '└ Running…'}</Text></Box>}
       </Box>;
     })}
-    {toolCalls.some(call => receipts.get(call.id)?.name === call.name) && <Box paddingLeft={2}><Text dimColor>(ctrl+o to {expanded ? 'collapse' : 'expand'})</Text></Box>}
   </Box>;
+}
+
+/** Use the recorded tool payload for review, independent of the compact preview. */
+export function detailedToolText(call: DisplayToolCall, receipt?: DisplayToolResult, live = false): string {
+  const shell = ['bash', 'powershell'].includes(call.name) ? record(call.args).command : undefined;
+  const payload = receipt?.name === call.name ? receipt.result : undefined;
+  const result = record(payload);
+  const status = !receipt || receipt.name !== call.name ? (live ? 'Awaiting result' : 'Result unavailable')
+    : result.error || result.success === false ? 'Failed' : 'Completed';
+  const format = (value: unknown) => {
+    if (typeof value === 'string') return value;
+    try { return JSON.stringify(value, null, 2) ?? ''; } catch { return '[unavailable]'; }
+  };
+  const shellResult = record(result.data);
+  const output = typeof shell === 'string' && (typeof shellResult.stdout === 'string' || typeof shellResult.stderr === 'string')
+    ? [
+      ...(typeof shellResult.exitCode === 'number' ? ['Exit code ' + shellResult.exitCode] : []),
+      ...(shellResult.stdout ? ['Stdout', String(shellResult.stdout)] : []),
+      ...(shellResult.stderr ? ['Stderr', String(shellResult.stderr)] : []),
+      ...(result.error ? [format(result.error)] : []),
+    ]
+    : payload === undefined ? [] : [format(payload)];
+  return sanitizeTerminalText([typeof shell === 'string' ? shell : format(call.args), status, ...output].join('\n'));
 }

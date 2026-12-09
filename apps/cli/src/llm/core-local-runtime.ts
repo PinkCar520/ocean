@@ -84,6 +84,7 @@ type CoreLocalOptions = {
   onTranscript?: (messages: readonly ModelMessage[]) => void;
   onToolCall?: (name: string, input: unknown, toolCallId: string) => void;
   onToolResult?: (name: string, result: unknown, toolCallId: string) => void;
+  recordedToolApproval?: (toolCallId: string) => string | undefined;
   beforeToolUse?: (name: string, input: unknown, callId: string) => Promise<string | undefined>;
   afterToolUse?: (name: string, input: unknown, callId: string, output: unknown) => Promise<unknown>;
   onToolFailure?: (name: string, input: unknown, callId: string, error: unknown) => Promise<void>;
@@ -458,11 +459,13 @@ async function executeCoreLocal(
       ephemeralMessages = [...ephemeralMessages, ...structuredClone(messages)];
     },
   };
+  let modelRecord: { modelId: string; completedAt: string } | undefined;
   const engine = new AgentExecutionEngine<ModelMessage>({
     events,
     host,
     model: {
       next: async (messages, signal, policy) => {
+        modelRecord = undefined;
         if(directShell){
           const call={id:directShellId,name:'bash' as const,input:{command:directShell}};
           const persisted=await transcript.load(options.sessionId);
@@ -569,6 +572,10 @@ async function executeCoreLocal(
           throw Error('Provider cannot invoke Fork Skill preprocessing tools.');
         if(decision.kind==='tools'&&decision.calls.some(call=>call.id.startsWith('plugin-shell-')||call.id.startsWith('manual-skill-')||call.id.startsWith('manual-shell-')))
           throw Error('Provider tool call uses a reserved host invocation identity.');
+        modelRecord = {
+          modelId: typeof options.model === 'string' ? options.model : options.model.modelId,
+          completedAt: new Date().toISOString(),
+        };
         return decision;
       },
     },
@@ -621,7 +628,19 @@ async function executeCoreLocal(
     onModelDecision: options.onAssistantMessage ? decision => options.onAssistantMessage?.(assistantMessageFromDecision(decision)) : undefined,
     onTranscript: options.onTranscript,
     toMessage: assistantMessageFromDecision,
-    toMessages: messagesFromDecision,
+    toMessages: (decision, result, group) => {
+      const batch = messagesFromDecision(decision, result, group);
+      const toolApproval = decision.kind === 'tools' && decision.calls.length === 1
+        ? options.recordedToolApproval?.(decision.calls[0].id) : undefined;
+      if (!modelRecord && !toolApproval) return batch;
+      return batch.map(message => message.role === 'assistant' ? {
+        ...message,
+        providerOptions: {
+          ...message.providerOptions,
+          ocean: { ...message.providerOptions?.ocean, ...modelRecord, ...(toolApproval && { toolApproval }) },
+        },
+      } : message);
+    },
     completion: options.completion,
   });
   try {

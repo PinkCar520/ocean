@@ -16,7 +16,7 @@ const shortcuts = [
   ['!', 'Run a shell command'],
   ['Ctrl+R', 'Search prompt history'],
   ['Shift+Tab', 'Cycle permission modes'],
-  ['Ctrl+O', 'Toggle tool details'],
+  ['Ctrl+O', 'Open conversation record'],
   ['Ctrl+X', 'Start voice input'],
   ['Esc', 'Stop a running response'],
   ['Ctrl+D', 'Exit from an empty prompt'],

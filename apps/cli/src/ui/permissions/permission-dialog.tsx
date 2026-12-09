@@ -2,7 +2,8 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import { cliColors } from '../design/tokens.js';
 import type { ApprovalRequest } from '../../approval/types.js';
-import { toolTitle } from '../tool-call-display.js';
+import { gitPullCommand } from '../../tools/local/git-agent.js';
+import { sanitizeTerminalText as safe, toolTitle } from '../tool-call-display.js';
 
 /** Reference PermissionDialog: a top-only permission-colored rule,
  * independent title and content, then question and selection. */
@@ -13,14 +14,12 @@ export function PermissionDialog({ title, children }: { title: string; children:
     <Box flexDirection="column" paddingX={1}>{children}</Box>
   </Box>;
 }
-function safe(value: string): string {
-  return value.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, char => char === '\r' ? ' ' : '\\x' + char.charCodeAt(0).toString(16).padStart(2, '0'));
-}
 function json(value: unknown): string {
   try { return JSON.stringify(value, null, 2) ?? ''; } catch { return '[unavailable]'; }
 }
 export function permissionTitle(request: ApprovalRequest): string {
   switch (request.toolName) {
+    case 'local_git': return request.args.action === 'pull' ? 'Git pull' : 'Git';
     case 'bash': return 'Bash command';
     case 'powershell': return 'PowerShell command';
     case 'file_read': return 'Read file';
@@ -40,9 +39,13 @@ export function PermissionRequestContent({ request }: { request: ApprovalRequest
   const shell = request.toolName === 'bash' || request.toolName === 'powershell';
   const read = request.toolName === 'file_read';
   return <Box flexDirection="column" paddingX={2} paddingY={1}>
-    {shell && typeof args.command === 'string' ? <>
+    {request.toolName === 'local_git' && args.action === 'pull' ? <>
+      <Text>{gitPullCommand}</Text>
+      <Text>Update {safe(String(args.branch))} from {safe(String(args.expectedUpstream))}</Text>
+      <Text dimColor>Directory: {safe(request.workspace)}</Text>
+    </> : shell && typeof args.command === 'string' ? <>
       <Text>{safe(args.command)}</Text>
-      {typeof args.cwd === 'string' && args.cwd !== request.workspace && <Text dimColor>Directory: {safe(args.cwd)}</Text>}
+      <Text dimColor>Directory: {safe(typeof args.cwd === 'string' ? args.cwd : request.workspace)}</Text>
       {args.timeout_ms !== undefined && <Text dimColor>Timeout: {String(args.timeout_ms)} ms</Text>}
     </> : read && typeof args.path === 'string' ? <>
       <Text>Read({safe(args.path)})</Text>

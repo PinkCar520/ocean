@@ -31,6 +31,7 @@ export function permissionOptions(request: ApprovalRequest): Option[] {
   ];
   if (request.skillApprovalContext) return request.commandGrantEligible
     ? [yes, { label: 'Yes, allow identical calls in this Skill run', decision: { kind: 'approved', scope: 'command' } }, no] : [yes, no];
+  if (request.sessionApprovalEligible === false) return [yes, no];
   const updates = request.permissionSuggestions ?? [];
   if (request.toolName === 'file_read' && typeof request.args.path === 'string') {
     const directory = dirname(resolve(request.workspace, request.args.path));
@@ -95,6 +96,7 @@ export function ApprovalPrompt({ pending, onDecide, inputRouter }: ApprovalPromp
       {request.skillActivationApproval.allowedTools.map((rule, index) => <Text key={index}>{JSON.stringify(rule)}</Text>)}
       <Text dimColor>Revision: {request.skillActivationApproval.revision}</Text>
     </Box>}
+    {request.approvalReason && <Text dimColor>{request.approvalReason}</Text>}
     <Text>Do you want to proceed?</Text>
     {options.map((option, index) => <Box key={option.label}>
       <Text color={index === selected ? cliColors.permission : undefined}>{index === selected ? cliSymbols.selection : ' '} {index + 1}. </Text>

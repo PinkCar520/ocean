@@ -41,7 +41,7 @@ export function failMessageView(view: MessageView, persisted?: readonly ModelMes
 export function applyContentStreamEvent(view: MessageView, event: ContentStreamEvent): MessageView {
   switch (event.type) {
     case 'request-start': return { ...view, streamMode: 'requesting', streamingText: '', streamBlocks: [] };
-    case 'request-end': return { ...view, streamMode: 'tool-use' };
+    case 'request-end': return { ...view, streamMode: undefined };
     case 'block-start': {
       if (view.streamBlocks.some(block => block.id === event.id)) return view;
       const streamMode = event.kind === 'text' ? 'responding' : event.kind === 'thinking' ? 'thinking' : 'tool-input';

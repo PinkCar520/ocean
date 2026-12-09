@@ -22,6 +22,8 @@ export type ApprovalDecisionKind =
 export interface ApprovalRequest {
   toolName: string;
   toolCallId?: string;
+  approvalReason?: string;
+  sessionApprovalEligible?: boolean;
   args: Record<string, unknown>;
   sessionId: string;
   workspace: string;

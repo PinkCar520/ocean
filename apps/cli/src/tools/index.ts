@@ -14,7 +14,7 @@ import type { LoadedSkill, ToolContext } from '../types.js';
 import { createSkillActivationTool } from './skill-tool.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import { bundledSkillResourceForPath } from '../skills/bundledSkills.js';
-import { createGitAgentTool } from './local/git-agent.js';
+import { createGitAgentTool, gitPullCommand } from './local/git-agent.js';
 import { createTaskPlanTool, type PlanStorage } from './task-plan.js';
 import { createPowerShellTool, resolvePowerShellCommandSegments, checkPowerShellSubcommandPolicy } from './powershell.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
@@ -374,6 +374,10 @@ export async function toAgentToolSet(
           },
         } : {}),
         beforeApproval: async (input: any) => {
+          if (name === 'local_git' && input?.action === 'pull' &&
+              permissionPolicy.evaluate('bash', { command: gitPullCommand }) === 'deny') {
+            return 'Permission policy denied the Git pull shell command.';
+          }
           if (name === 'bash') {
             try {
               const execution = await executionContext();
@@ -410,6 +414,10 @@ export async function toAgentToolSet(
             : undefined;
         },
         execute: async (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string; skillInvocation?: 'user'; skillFork?: ToolContext['skillFork'] }) => {
+          if (name === 'local_git' && input?.action === 'pull' &&
+              permissionPolicy.evaluate('bash', { command: gitPullCommand }) === 'deny') {
+            return { error: 'Permission policy denied the Git pull shell command.' };
+          }
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return { error: `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.` };
           }

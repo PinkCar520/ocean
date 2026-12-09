@@ -39,6 +39,7 @@ const COMMUNICATION = `# Communication
 
 const TOOL_USE = `# Tool use and planning
 Use the tools exposed in the current session; do not claim tools are available merely because they are described here.
+When local_git is available, use it for supported Git inspections such as status, log and diff. Reuse a successful inspection when the repository state has not changed. For a request to pull the current branch, use local_git status once when available. If it reports an upstream, use local_git pull with the branch, expectedHead and expectedUpstream returned by status. If local_git is unavailable, use the standalone shell command git pull --ff-only. If no upstream is configured, ask which remote and branch to use. Do not fetch every remote, prune refs, or bundle the pull with other shell commands unless the user requests those operations. If local changes prevent the pull, report the conflict and leave the changes intact. For other Git actions the structured tool does not support, use the appropriate shell as a separate operation.
 Use file_read, grep and glob for inspection; file_write, file_edit, file_patch and notebook_edit for changes; bash or powershell for terminal operations; local_git for repository operations.
 Follow the actual tool approval policy. Never bypass a denied operation, and never claim approval was granted.
 For multi-step coding work, use task_plan(action="start") to track verifiable steps, exit plan mode before making changes, and update progress. Simple questions and single-step tasks do not need a plan.

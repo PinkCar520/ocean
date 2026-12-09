@@ -1,7 +1,7 @@
 import { recordSkillActivation } from './observability/agentTrace.js';
 import { AgentRuntime } from './agent-runtime.js';
 import { skillScopesAllowTool, skillRequiresToolApproval, skillPermissionContextDigest, skillCommandRulesMatch } from './skills-runtime.js';
-import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor, type SkillActivationApproval } from './tool-runtime.js';
+import { ExplicitToolDenial, InvalidToolInput, ToolRuntime, type ToolAuthorization, type ToolDescriptor, type SkillActivationApproval } from './tool-runtime.js';
 import { countInlineModelTurns, hasModelTurnBudget, type RuntimeEventStore, type RuntimeHost, type RuntimeSnapshot, type ToolInvocation } from './runtime-contract.js';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -838,17 +838,18 @@ export class AgentExecutionEngine<Message> {
             ? (call.input as { skill_name: string }).skill_name : undefined;
           const commandVersion = requestedSkill && await baseAuthorization.skillCommandPolicyVersion?.(requestedSkill);
           let result: unknown;
-          let denied = false;
+          let rejection: 'approval' | 'input' | undefined;
           try {
             result = await tools.invoke(runId, call.id, descriptor, call.input);
           } catch (error) {
             signal?.throwIfAborted();
-            if (!(error instanceof ExplicitToolDenial)) throw error;
-            denied = true;
+            if (error instanceof InvalidToolInput) rejection = 'input';
+            else if (error instanceof ExplicitToolDenial) rejection = 'approval';
+            else throw error;
             result = { error: error.message };
           }
           try { ports.onToolResult?.(call.name, result, call.id); } catch { /* telemetry cannot affect execution */ }
-          const activated = denied ? undefined : ports.activatedSkill?.(call.name, result);
+          const activated = rejection ? undefined : ports.activatedSkill?.(call.name, result);
           const interactive = interactiveActivations.get(call.id);
           interactiveActivations.delete(call.id);
           if (interactive && (!activated || activated.id !== interactive.skillId || activated.revision !== interactive.revision ||
@@ -868,13 +869,13 @@ export class AgentExecutionEngine<Message> {
           await ports.transcript.append(sessionId, messages.length, next);
           messages.push(...next);
           publishTranscript();
-          if (denied) {
+          if (rejection) {
             // Only settle a denied model proposal after the durable transcript
             // contains the error. No host execution or write journal is needed.
             const snapshot = await runtime.snapshot(runId);
             await ports.events.append(runId, snapshot.revision, [{
               type: 'tool.rejected', runId, at: new Date().toISOString(), invocationId: call.id,
-              toolName: call.name, reason: 'approval', transcriptRecorded: true,
+              toolName: call.name, reason: rejection, transcriptRecorded: true,
             }]);
           }
           claimed.add(call.id);

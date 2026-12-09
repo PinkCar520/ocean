@@ -14,6 +14,7 @@ import { createModelRouter } from '../llm/model-router.js';
 import { buildSystemPrompt } from '../llm/chat.js';
 import { runOceanCoreLocal } from '../llm/core-local-runtime.js';
 import { createCliToolAuthorization } from '../tools/core-tool-authorization.js';
+import { inspectBashCommand } from '../tools/bash-approval.js';
 import { compactContext, type CompactionMetrics } from '../llm/compaction.js';
 import { ContextWarning } from './ContextWarning.js';
 import { manualCompactSession } from '../llm/manualCompact.js';
@@ -39,6 +40,7 @@ import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permi
 import { StatusBar } from './status-bar.js';
 import { HelpPanel } from './HelpPanel.js';
 import { MessageList, RunStatus } from './message-list.js';
+import { TranscriptPanel, transcriptEntries, type TranscriptEntry } from './TranscriptPanel.js';
 import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent } from './message-view.js';
 import { MessageInput } from './message-input.js';
 import { explicitShellCommand } from './shellCompletion.js';
@@ -68,9 +70,12 @@ export interface InkAppProps {
   /** Approval handler bound to the coordinator; passed to runChatLoop. */
   approvalHandler: ApprovalHandler;
   /** Returns the current policy fingerprint for drift detection. */
+<<<<<<< HEAD
   getPolicyVersion: () => string;
   requestLogin?: () => void;
+=======
   initialResumePicker?: boolean;
+>>>>>>> 9d58a7e6 (cli_fix)
   requestWorktreeResume?: (target: WorktreeResumeTarget) => void;
   requestLogout: () => void;
   sessionLifecycle?: {
@@ -108,7 +113,8 @@ export function InkApp(props: InkAppProps) {
   const [contextMetrics, setContextMetrics] = useState<{ sessionId: string; modelId: string; metrics: CompactionMetrics }>();
   const [isWaitingInput, setIsWaitingInput] = useState(true);
   const [selectedModel, setSelectedModel] = useState('');
-  const [expandToolResults, setExpandToolResults] = useState(false);
+  const [transcript, setTranscript] = useState<TranscriptEntry[] | null>(null);
+  const transcriptInput = useRef<OceanInputHandler | null>(null);
   const permissionPolicy = useMemo(
     () => new PermissionPolicy(props.workspace, undefined, {
       mode: props.toolContext.getPermissionMode,
@@ -331,13 +337,17 @@ export function InkApp(props: InkAppProps) {
       // Show only the resolved attachment summaries. The actual content is
       // retained in the same prompt sent to Core and its durable transcript.
       setMessages(prev => prev.map(message => message === userMsg ? { role: 'user', content: prompt } : message));
+      const toolApprovals = new Map<string, string>();
       const authorization = createCliToolAuthorization(
         permissionPolicy,
         async context => {
+          const bashReview = context.toolName === 'bash' ? inspectBashCommand(context.input as Record<string, unknown>) : undefined;
           const decision = await props.approvalHandler({
             toolName: context.toolName,
             toolCallId: context.invocationId,
             args: context.input as Record<string, unknown>,
+            approvalReason: bashReview && (bashReview.reason || 'Active permissions require confirmation'),
+            sessionApprovalEligible: bashReview && bashReview.segments.length > 0,
             sessionId, workspace: props.workspace,
             policyVersion: props.getPolicyVersion(),
             skillApprovalContext: context.skillApprovalContext,
@@ -346,6 +356,8 @@ export function InkApp(props: InkAppProps) {
             permissionSuggestions: context.permissionSuggestions,
             signal: abortController.signal,
           });
+          if (decision.kind === 'rejected') toolApprovals.set(context.invocationId, 'rejected');
+          else if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput) toolApprovals.set(context.invocationId, decision.scope || 'once');
           if (decision.kind === 'rejected') recentDenials.record({ invocationId: context.invocationId, toolName: context.toolName, input: context.input, reason: decision.reason ?? 'Denied by user' });
           if (decision.kind === 'approved' && decision.scope === 'permissionUpdates' && decision.persistUpdates && !decision.interrupt && !decision.updatedInput) return { kind: 'permission_update_allow' as const, apply: decision.persistUpdates };
           if (decision.persistUpdates) await decision.persistUpdates();
@@ -362,6 +374,7 @@ export function InkApp(props: InkAppProps) {
         sessionId, prompt, workspace: props.workspace,
         model, tools: props.tools, skills: props.skills, systemPrompt,
         authorization, streaming: true, signal: abortController.signal,
+        recordedToolApproval: id => toolApprovals.get(id),
         delegation: { approvalHandler: props.approvalHandler }, agentMcpHost: createAgentMcpHost(props.toolContext, props.sessionStore),
         completion: {
           verify: async (_, text) => {
@@ -409,7 +422,9 @@ export function InkApp(props: InkAppProps) {
         onStreamEvent: event => setMessageView(previous => applyContentStreamEvent(previous, event)),
         onAssistantMessage: message => setMessageView(previous => acceptAssistantMessage(previous, message)),
         onTranscript: transcript => setMessageView(previous => acceptTranscript(previous, transcript)),
-        onToolCall: (toolName, args, id) => setMessageView(previous => ({ ...previous, toolCalls: [...previous.toolCalls, { id, name: toolName, args }] })),
+        onToolCall: (toolName, args, id) => setMessageView(previous => ({
+          ...previous, streamMode: 'tool-use', toolCalls: [...previous.toolCalls, { id, name: toolName, args }],
+        })),
         onToolResult: (toolName, toolResult, id) => setMessageView(previous => ({ ...previous, toolResults: [...previous.toolResults, { id, name: toolName, result: toolResult }] })),
       });
       const persisted = await props.sessionStore.load(sessionId, props.workspace);
@@ -669,6 +684,7 @@ export function InkApp(props: InkAppProps) {
       else approvalInput.current?.(input, key);
       return;
     }
+    if (transcript) { transcriptInput.current?.(input, key); return; }
     if (helpOpen || helpOpening.current) { helpInput.current?.(input, key); return; }
     if (mcpInput.current) { mcpInput.current(input, key); return; }
     if (skillsInput.current) { skillsInput.current(input, key); return; }
@@ -676,7 +692,7 @@ export function InkApp(props: InkAppProps) {
     if (permissionsInput.current) { permissionsInput.current(input, key); return; }
     if (resumeInput.current) { resumeInput.current(input, key); return; }
     if (mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen) return;
-    if (key.ctrl && input === 'o') { setExpandToolResults(value => !value); return; }
+    if (key.ctrl && input === 'o') { setTranscript(transcriptEntries(messageView)); return; }
     if (key.shift && key.tab && !isThinking && !submissionGuard.isActive && props.setSessionMode) {
       const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
       props.setSessionMode(cycle[(cycle.indexOf(permissionMode) + 1) % cycle.length]);
@@ -705,7 +721,11 @@ export function InkApp(props: InkAppProps) {
   };
   // Stable subscription; modal and composer never receive the same event.
   useLayoutEffect(() => { appInput.current = handleAppInput; }, [handleAppInput]);
-  useInput(useCallback<OceanInputHandler>((input, key) => appInput.current(input, key), []));
+<<<<<<< HEAD
+      {!mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <MessageList
+=======
+      {!helpOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && <MessageList
+>>>>>>> 9d58a7e6 (cli_fix)
 
   return (
     <Box ref={rootRef} flexDirection="column" width="100%">
@@ -718,7 +738,7 @@ export function InkApp(props: InkAppProps) {
         skills={props.skills}
       />
 
-      {!helpOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <MessageList
+      {(!transcript || pendingApproval) && !helpOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <MessageList
         messages={messages}
         streamingText={streamingText}
         pendingAssistant={pendingAssistant}
@@ -726,14 +746,13 @@ export function InkApp(props: InkAppProps) {
         isThinking={isThinking && !pendingApproval}
         toolCalls={currentToolCalls}
         toolResults={currentToolResults}
-        expandToolResults={expandToolResults}
         approvalCallId={pendingApproval?.request.toolCallId}
         commandOutput={commandOutput}
         commandType={commandType}
         error={error}
       />}
 
-      <RunStatus active={isThinking && !pendingApproval && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen} mode={messageView.streamMode} />
+      <RunStatus active={isThinking && !pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen} mode={messageView.streamMode} />
 
       {pendingApproval && (
         <ApprovalPrompt
@@ -744,8 +763,14 @@ export function InkApp(props: InkAppProps) {
         />
       )}
 
+      {transcript && <Box display={pendingApproval ? 'none' : 'flex'}>
+        <TranscriptPanel entries={transcript} inputRouter={transcriptInput}
+          active={!pendingApproval} onClose={() => setTranscript(null)} />
+      </Box>}
+
       {helpQuery !== null && <Box display={pendingApproval ? 'none' : 'flex'}>
         <HelpPanel initialQuery={helpQuery} skills={userSkillCommands(props.skills)} listMcpCommands={listMcpCommands}
+<<<<<<< HEAD
           usage={commandUsage} active={!pendingApproval} inputRouter={helpInput} onClose={closeHelp}
           onSelect={command => { stageCommand.current?.(command); closeHelp(); }} />
       </Box>}
@@ -767,8 +792,11 @@ export function InkApp(props: InkAppProps) {
         currentId={props.activeSession.session.id} verifyTrust={props.toolContext.verifyWorkspaceTrust}
         inputRouter={resumeInput} onCancel={() => { setResumeOpen(false); setCommandOutput('Resume cancelled'); setCommandType('help'); }}
         onWorktreeSelect={props.requestWorktreeResume ? async (id, workspace) => {
-          const release = submissionGuard.tryAcquire();
+      <Box display={pendingApproval || skillsOpen || mcpOpen || modelOpen || permissionsOpen || resumeOpen ? 'none' : 'flex'} flexDirection="column">
           if (!release) throw new Error('Another submission is active.');
+=======
+      <Box display={pendingApproval || helpOpen || skillsOpen || mcpOpen || modelOpen || permissionsOpen ? 'none' : 'flex'} flexDirection="column">
+>>>>>>> 9d58a7e6 (cli_fix)
           try {
             props.toolContext.verifyWorkspaceTrust?.();
             const target = await relatedResumeTarget(props.sessionStore, props.workspace, id);
@@ -784,7 +812,7 @@ export function InkApp(props: InkAppProps) {
           try { await resumeSession(id); setResumeOpen(false); }
           finally { release(); }
         }} />}
-      <Box display={pendingApproval || helpOpen || skillsOpen || mcpOpen || modelOpen || permissionsOpen || resumeOpen ? 'none' : 'flex'} flexDirection="column">
+      <Box display={pendingApproval || transcript || helpOpen || skillsOpen || mcpOpen || modelOpen || permissionsOpen || resumeOpen ? 'none' : 'flex'} flexDirection="column">
       {!isThinking && contextMetrics?.sessionId === props.activeSession.session.id && contextMetrics.modelId === selectedModel && <ContextWarning metrics={contextMetrics.metrics} />}
       <MessageInput
         key={userId + ':' + props.activeSession.session.id}
@@ -792,7 +820,11 @@ export function InkApp(props: InkAppProps) {
           if (message.role !== 'user') return [];
           const text = referencePromptForHistory(message.content);
           return text ? [text] : [];
-        }))}
+<<<<<<< HEAD
+        isActive={!pendingApproval && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
+=======
+        isActive={!pendingApproval && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen}
+>>>>>>> 9d58a7e6 (cli_fix)
         loadSearchHistory={() => [
           ...promptHistory.recent().map(entry => entry.display),
           ...messages.flatMap(message => message.role === 'user' ? [referencePromptForHistory(message.content)] : []).reverse(),
@@ -809,7 +841,7 @@ export function InkApp(props: InkAppProps) {
         listCommandArguments={listCommandArguments}
         frameHeight={frameHeight}
         rowsBelowInput={showExitHint ? 1 : 0}
-        isActive={!pendingApproval && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
+        isActive={!pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
         inputRouter={composerInput}
         stageCommandRef={stageCommand}
         onOpenHelp={openHelp}
@@ -834,7 +866,7 @@ export function InkApp(props: InkAppProps) {
 async function resolveDisplayName(apiKey: string | null): Promise<string | undefined> {
   if (!apiKey) return undefined;
   try {
-    const gatewayUrl = process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000';
+type InkSessionExit = { action: 'login' | 'exit' } | { action: 'worktree'; target: WorktreeResumeTarget; previousId?: string };
     const response = await fetch(`${gatewayUrl}/api/user/profile`, {
       headers: { Authorization: `Bearer ${apiKey}`, 'x-api-key': apiKey },
       signal: AbortSignal.timeout(2000),
@@ -864,7 +896,11 @@ export async function runInkApp(options: InkAppOptions) {
       if (!next.worktreeSource) throw error;
       process.stderr.write('Unable to resume worktree: ' + safeSessionText(String(error)) + '\n');
       return;
+<<<<<<< HEAD
     }
+=======
+async function runInkSession(options: InkAppOptions): Promise<'login' | 'logout' | 'exit'> {
+>>>>>>> 9d58a7e6 (cli_fix)
     if (result.action === 'worktree') {
       const { target } = result;
       // The previous Host has already ended its lifecycle and disconnected MCP.
@@ -949,7 +985,11 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
   // fingerprint used for drift detection.
   const approvalPolicy = new PermissionPolicy(options.workspace, undefined, {
     grants: defaultSessionPermissionGrants,
+<<<<<<< HEAD
     verifyWorkspaceTrust,
+=======
+  const terminalExit: { action: 'login' | 'logout' | 'exit' } = { action: 'exit' };
+>>>>>>> 9d58a7e6 (cli_fix)
     mode: () => modes.get(activeSession.session.id),
     additionalDirectories: options.commandAdditionalDirectories,
     sessionId: () => activeSession.session.id,
@@ -978,9 +1018,13 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
   const { waitUntilExit } = await renderTerminal(
     <InkApp
       userId={options.userId}
+<<<<<<< HEAD
       displayName={displayName}
       workspace={options.workspace}
-      cliConfig={cliConfig}
+=======
+      requestLogin={() => { terminalExit.action = 'login'; }}
+      requestLogout={() => { terminalExit.action = 'logout'; }}
+>>>>>>> 9d58a7e6 (cli_fix)
       skills={skills}
       skillAvailability={skillAvailability}
       toolContext={toolContext}
@@ -990,12 +1034,16 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
       mcpManager={mcpManager}
       mcpTools={mcpTools}
       sessionStore={sessionStore}
-      activeSession={activeSession}
+<<<<<<< HEAD
+      await sessionLifecycle.end(activeSession.session.id, terminalExit.result.action === 'login' ? 'logout' : terminalExit.result.action === 'worktree' ? 'resume' : 'prompt_input_exit');
+=======
+      await sessionLifecycle.end(activeSession.session.id, terminalExit.action === 'exit' ? 'prompt_input_exit' : 'logout');
+>>>>>>> 9d58a7e6 (cli_fix)
       systemPrompt={systemPrompt}
       approvalCoordinator={approvalCoordinator}
       approvalHandler={approvalHandler}
       getPolicyVersion={() => approvalPolicy.getPolicyVersion()}
-      requestLogin={() => { terminalExit.result = { action: 'login' }; }}
+  if (terminalExit.action === 'logout') {
       requestWorktreeResume={target => { terminalExit.result = { action: 'worktree', target, previousId: activeSession.session.id }; }}
       requestLogout={() => { terminalExit.result = { action: 'logout' }; }}
       sessionLifecycle={sessionLifecycle}
