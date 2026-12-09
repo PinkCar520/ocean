@@ -161,16 +161,25 @@ describe('real Ink terminal design regressions', () => {
       expect(commands).not.toHaveBeenCalled();
       t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('[Commands]'));
-      expect(t.read()).toContain('Showing 1–14 of 20');
+      expect(t.read()).toContain('Showing 1–8 of 20');
+      expect(t.read()).toContain('Sessions');
+      expect(t.read()).toContain('Configuration');
       t.reset(); await t.key('\x1b[6~');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 7–20 of 20'));
-      t.reset(); await t.key('allowed-tools');
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 9–16 of 20'));
+      t.reset(); await t.key('allowed-toolsx');
+      await vi.waitFor(() => expect(t.read()).toContain('allowed-toolsx'));
+      t.reset(); await t.key('\x1b[D');
+      await vi.waitFor(() => expect(t.read()).toContain('allowed-toolsx'));
+      t.reset(); await t.key('\x04');
+      await vi.waitFor(() => { expect(t.read()).toContain('allowed-tools'); expect(t.read()).not.toContain('allowed-toolsx'); });
       await vi.waitFor(() => expect(t.read()).toContain('Aliases /allowed-tools'));
       t.reset(); await t.key('\x15');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 20'));
-      t.reset(); await t.key('\x1b[C');
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–8 of 20'));
+      t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('[Extensions]'));
       await vi.waitFor(() => expect(t.read()).toContain('/review-code'));
+      expect(t.read()).toContain('Project skills');
+      await vi.waitFor(() => expect(t.read()).toContain('MCP prompts'));
       t.reset(); await t.key('release notes');
       await vi.waitFor(() => expect(t.read()).toContain('Generate release notes'));
       await t.key('\r');
@@ -179,6 +188,39 @@ describe('real Ink terminal design regressions', () => {
       await t.key('\x1b');
       await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(40);
+    });
+  });
+
+  it('keeps the extension directory concise and displays the selected long description only in its detail', async () => {
+    const select = vi.fn();
+    const inputRouter = { current: null as OceanInputHandler | null };
+    const longDescription = 'Review a code change. Detailed invocation instructions should only appear in the selected detail, not in every directory row.';
+    function RoutedHelp() {
+      useInput((input, key) => inputRouter.current?.(input, key));
+      return <HelpPanel inputRouter={inputRouter} onSelect={select} onClose={() => {}}
+        skills={[
+          { name: '/review-code', desc: longDescription, source: 'project' },
+          { name: '/draft-doc', desc: 'Draft documentation. Unselected invocation instructions must stay out of the directory.', source: 'user' },
+        ]} />;
+    }
+    await withTerminal(<RoutedHelp />, 120, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('Keyboard shortcuts'));
+      t.reset(); await t.key('\t');
+      await vi.waitFor(() => expect(t.read()).toContain('[Commands]'));
+      t.reset(); await t.key('\t');
+      await vi.waitFor(() => expect(t.read()).toContain('[Extensions]'));
+      expect(t.read()).toContain('Project skills');
+      expect(t.read()).toContain('User skills');
+      expect(t.read()).toContain('Selected command');
+      expect(t.read()).toContain('Detailed invocation instructions');
+      expect(t.read()).not.toContain('Unselected invocation instructions');
+      expect(select).not.toHaveBeenCalled();
+      t.reset(); await t.key('\x1b[B');
+      await vi.waitFor(() => expect(t.read()).toContain('Unselected invocation instructions'));
+      await t.key('\r');
+      await vi.waitFor(() => expect(select).toHaveBeenCalledWith('/draft-doc'));
+      expect(select).toHaveBeenCalledOnce();
+      for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(120);
     });
   });
 
