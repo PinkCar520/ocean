@@ -47,7 +47,7 @@ export function providerRetryDelay(error: unknown, attempt = 1): number | undefi
 /** Only retain the numeric retry decision when sanitizing a streaming error.
  * Raw SDK request/response bodies and headers are not retained. */
 export class ProviderStreamFailure extends Error {
-  constructor(message: string, readonly retryDelayMs: number | undefined) {
+  constructor(message: string, readonly retryDelayMs: number | undefined, readonly contextOverflow = false) {
     super(message);
     this.name = 'ProviderStreamFailure';
   }
@@ -68,4 +68,27 @@ export async function withProviderRetry<T>(request: (markContentStarted: () => v
       if (delay > 0) await sleep(delay, undefined, { signal });
     }
   }
+}
+
+/** Recognize structured SDK context-limit failures before sanitizing stream
+ * errors. Never preserve request bodies, response bodies or raw provider data. */
+export function isProviderContextOverflow(error: unknown): boolean {
+  const codePattern = /^(?:context_length_exceeded|prompt_too_long|input_tokens_exceeded|context_window_exceeded)$/i;
+  const messagePattern = /(?:prompt|context|input|request).{0,48}(?:too long|too large|exceeds?|overflow|maximum (?:context|tokens)|token limit)|(?:context_length_exceeded|maximum context length|prompt_too_long|input_tokens_exceeded)/i;
+  const record = (value: unknown): Record<string, unknown> =>
+    value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (let i = 0; current !== undefined && current !== null && i < 4 && !seen.has(current); i++) {
+    seen.add(current);
+    const detail = record(current);
+    if (current instanceof ProviderStreamFailure && current.contextOverflow) return true;
+    if (detail.statusCode === 413) return true;
+    const nested = record(record(detail.data).error);
+    if ([detail.code, nested.code, record(detail.data).code].some(code => typeof code === 'string' && codePattern.test(code))) return true;
+    if ([typeof current === 'string' ? current : detail.message, nested.message].some(message =>
+      typeof message === 'string' && messagePattern.test(message.slice(0, 4000)))) return true;
+    current = detail.cause;
+  }
+  return false;
 }
