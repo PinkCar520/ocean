@@ -149,8 +149,9 @@ paths:
       summary: Capture a final voice transcript for a trusted OLO device
       description: >
         Stores the transcript as a captured task. This is not an execution or
-        authorization endpoint. Deployment must verify the device identity
-        and restrict access before exposing the endpoint.
+        authorization endpoint. A deployment token must be provisioned with
+        exactly one subject/body binding; other identities are rejected.
+        Deployment must still restrict access and protect the transport.
       security:
         - OloVoiceCaptureToken: []
       requestBody:
@@ -162,10 +163,10 @@ paths:
               additionalProperties: false
               required: [subjectId, sessionId, sourceBodyId, transcript]
               properties:
-                subjectId: {type: string, minLength: 1}
-                sessionId: {type: string, minLength: 1}
-                sourceBodyId: {type: string, minLength: 1}
-                transcript: {type: string, minLength: 1}
+                subjectId: {type: string, minLength: 1, pattern: '\S', not: {pattern: '\u0000'}}
+                sessionId: {type: string, minLength: 1, pattern: '\S', not: {pattern: '\u0000'}}
+                sourceBodyId: {type: string, minLength: 1, pattern: '\S', not: {pattern: '\u0000'}}
+                transcript: {type: string, minLength: 1, pattern: '\S', not: {pattern: '\u0000'}}
       responses:
         "202":
           description: Transcript captured without executing tools
@@ -180,6 +181,7 @@ paths:
                   status: {const: captured}
                   message: {type: string}
         "401": {description: Missing or invalid voice capture credentials}
+        "403": {description: Subject or source body does not match the provisioned identity}
         "409": {description: Conflicting task receipt}
         "422": {description: Invalid request body}
         "503": {description: Voice capture is not configured}

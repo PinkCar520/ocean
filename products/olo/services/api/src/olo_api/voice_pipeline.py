@@ -4,6 +4,14 @@ from dataclasses import dataclass
 from typing import Protocol
 
 
+def validate_voice_field(value: str) -> str:
+    # The capture fingerprint uses NUL separators; preserve existing IDs while
+    # rejecting ambiguous tuples and whitespace-only input at every ingress.
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise ValueError("voice turn fields must be non-blank and contain no NUL")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class VoiceTurn:
     """Transport-neutral final transcript passed to an Agent host."""
@@ -14,9 +22,8 @@ class VoiceTurn:
     source_body_id: str
 
     def __post_init__(self) -> None:
-        if not all((self.subject_id.strip(), self.session_id.strip(),
-                    self.transcript.strip(), self.source_body_id.strip())):
-            raise ValueError("voice turn fields must be non-empty")
+        for value in (self.subject_id, self.session_id, self.transcript, self.source_body_id):
+            validate_voice_field(value)
 
 
 @dataclass(frozen=True, slots=True)

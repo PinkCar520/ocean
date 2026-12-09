@@ -3,7 +3,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+
+from .voice_pipeline import validate_voice_field
 
 
 class SourceModel(BaseModel):
@@ -91,3 +93,8 @@ class VoiceTurnModel(BaseModel):
     sessionId: str = Field(min_length=1)
     sourceBodyId: str = Field(min_length=1)
     transcript: str = Field(min_length=1)
+
+    @field_validator("subjectId", "sessionId", "sourceBodyId", "transcript")
+    @classmethod
+    def validate_voice_turn_field(cls, value: str) -> str:
+        return validate_voice_field(value)
