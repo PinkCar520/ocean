@@ -143,3 +143,49 @@ paths:
             application/json:
               schema: {$ref: "./schemas/domain.schema.json#/$defs/ActionReceipt"}
         "404": {description: Unknown action}
+  /v1/voice/turns:
+    post:
+      operationId: captureVoiceTurn
+      summary: Capture a final voice transcript for a trusted OLO device
+      description: >
+        Stores the transcript as a captured task. This is not an execution or
+        authorization endpoint. Deployment must verify the device identity
+        and restrict access before exposing the endpoint.
+      security:
+        - OloVoiceCaptureToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subjectId, sessionId, sourceBodyId, transcript]
+              properties:
+                subjectId: {type: string, minLength: 1}
+                sessionId: {type: string, minLength: 1}
+                sourceBodyId: {type: string, minLength: 1}
+                transcript: {type: string, minLength: 1}
+      responses:
+        "202":
+          description: Transcript captured without executing tools
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessionId, taskId, status, message]
+                properties:
+                  sessionId: {type: string}
+                  taskId: {type: string}
+                  status: {const: captured}
+                  message: {type: string}
+        "401": {description: Missing or invalid voice capture credentials}
+        "409": {description: Conflicting task receipt}
+        "422": {description: Invalid request body}
+        "503": {description: Voice capture is not configured}
+components:
+  securitySchemes:
+    OloVoiceCaptureToken:
+      type: apiKey
+      in: header
+      name: X-OLO-Voice-Token

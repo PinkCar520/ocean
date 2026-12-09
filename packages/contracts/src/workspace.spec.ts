@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   workspaceConfigurationSchema,
+  workspaceHostMethodSchema,
   workspaceRecordSchema,
   workspaceSnapshotSchema,
 } from './workspace.js';
@@ -144,5 +145,19 @@ describe('workspace snapshot contract', () => {
     });
 
     expect(result.success).toBe(false);
+  });
+});
+
+describe('restricted Workspace Host method profile', () => {
+  it('keeps the existing file, notebook and language tooling methods', () => {
+    for (const method of ['notebook_read', 'notebook_edit', 'file_read', 'file_write', 'file_edit', 'file_patch', 'lsp']) {
+      expect(workspaceHostMethodSchema.parse(method)).toBe(method);
+    }
+  });
+
+  it('does not include legacy daemon commands or coerce invalid values', () => {
+    for (const method of ['bash', 'powershell', 'local_file_edit', 'ls', 'create_local_project', ['file_read'], null]) {
+      expect(workspaceHostMethodSchema.safeParse(method).success).toBe(false);
+    }
   });
 });

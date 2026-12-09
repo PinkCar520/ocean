@@ -94,6 +94,25 @@ def test_unknown_task_returns_404() -> None:
     assert client.get("/v1/tasks/missing").status_code == 404
 
 
+def test_capability_flags_match_shared_json_boolean_types() -> None:
+    endpoint = "/v1/bodies/iphone_1/capabilities"
+    valid = {
+        "capability": "apple.reminders.create.v1",
+        "execution": "device",
+        "sideEffect": "reversible_write",
+        "supportsIdempotency": True,
+        "supportsQuery": False,
+        "supportsCancel": False,
+    }
+    assert client.post(endpoint, json=valid).status_code == 201
+
+    for field in ("supportsIdempotency", "supportsQuery", "supportsCancel"):
+        for invalid in ("false", 1):
+            response = client.post(endpoint, json={**valid, field: invalid})
+            assert response.status_code == 422
+            assert any(issue["loc"][-1] == field for issue in response.json()["detail"])
+
+
 def register_reminder_capability() -> None:
     response = client.post(
         "/v1/bodies/iphone_1/capabilities",

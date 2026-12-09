@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+/** Cross-process method profile for the restricted Desktop / Remote Workspace Host. */
+export const workspaceHostMethodSchema = z.enum([
+  'notebook_read', 'notebook_edit', 'file_read', 'file_write', 'file_edit', 'file_patch', 'lsp',
+]);
+export type WorkspaceHostMethod = z.infer<typeof workspaceHostMethodSchema>;
+
 const localPathSchema = z
   .string()
   .min(1)

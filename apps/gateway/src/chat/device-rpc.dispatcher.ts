@@ -3,7 +3,7 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { DEVICE_RPC_TOPIC } from '../tool/device-rpc.broker';
 import { RemoteRpcError, RpcGateway } from './rpc.gateway';
-import { workspaceSnapshotSchema } from '@ocean/contracts';
+import { workspaceHostMethodSchema, workspaceSnapshotSchema } from '@ocean/contracts';
 
 /** A Gateway dispatches persisted requests only for CLI sockets connected to this process. */
 @Injectable()
@@ -37,8 +37,9 @@ export class DeviceRpcDispatcher implements OnModuleInit, OnModuleDestroy {
 
   private async dispatch(row: { id: string; payload: Prisma.JsonValue }): Promise<void> {
     const request = row.payload as { runId?: unknown; userId?: unknown; workId?: unknown; sessionId?: unknown; workspaceSnapshot?: unknown; method?: unknown; input?: unknown; expiresAt?: unknown } | null;
+    const method = workspaceHostMethodSchema.safeParse(request?.method);
     if (!request || typeof request.runId !== 'string' || typeof request.userId !== 'string' || typeof request.workId !== 'string' || typeof request.sessionId !== 'string' ||
-      !['notebook_read', 'notebook_edit', 'file_read', 'file_write', 'file_edit', 'file_patch', 'lsp'].includes(String(request.method)) || !request.input || typeof request.input !== 'object' || Array.isArray(request.input) || typeof request.expiresAt !== 'string' || !Number.isFinite(Date.parse(request.expiresAt))) {
+      !method.success || !request.input || typeof request.input !== 'object' || Array.isArray(request.input) || typeof request.expiresAt !== 'string' || !Number.isFinite(Date.parse(request.expiresAt))) {
       await this.prisma.outboxEvent.updateMany({ where: { id: row.id, status: 'pending' }, data: { status: 'failed', lastError: 'Invalid device request.' } });
       return;
     }
@@ -71,7 +72,7 @@ export class DeviceRpcDispatcher implements OnModuleInit, OnModuleDestroy {
     });
     if (!claim.count) return;
     try {
-      const result = await this.rpc.sendToHost(snapshot.data.hostId, String(request.method), {
+      const result = await this.rpc.sendToHost(snapshot.data.hostId, method.data, {
         ...request.input,
         sessionId: request.sessionId,
         workspaceSnapshot: snapshot.data,
