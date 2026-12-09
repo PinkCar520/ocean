@@ -174,7 +174,7 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
   const first: Step[] = [
     { name: 'file_read', args: { path: 'AGENTS.md' }, receipt: /ENGINEERING_POLICY_FIXTURE/ },
     { name: 'glob', args: { pattern: '**/*.cjs', path: '.' }, receipt: /backend\/price\.cjs/ },
-    { name: 'grep', args: { pattern: 'price \\+ count', path: 'backend' }, receipt: /price \+ count/ },
+    { name: 'grep', args: { pattern: 'price \\+ count', path: 'backend', output_mode: 'content' }, receipt: /price \+ count/ },
     { name: 'activate_skill', args: { skill_name: 'cart-review' }, receipt: /CART_SKILL_GUIDANCE/ },
     { name: 'task_plan', args: { action: 'start', subjects: ['Inspect price calculation', 'Verify cart integration'] }, receipt: /Inspect price calculation/ },
     { name: 'file_read', args: { path: 'backend/price.cjs' }, receipt: /price \+ count/ },
