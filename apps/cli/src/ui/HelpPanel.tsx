@@ -189,7 +189,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       <Box flexShrink={1}>
         <Text dimColor>{section ? '↑/↓ Browse  ·  Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
       </Box>
-      <Box flexShrink={0}><Text color={cliColors.info} bold>Help</Text></Box>
+      <Box flexShrink={0}><Text color={cliColors.info}>Help</Text></Box>
     </Box>
   </Box>;
 }
