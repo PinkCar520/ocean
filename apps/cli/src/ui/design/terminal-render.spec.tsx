@@ -177,13 +177,13 @@ describe('real Ink terminal design regressions', () => {
     }
 
     await withTerminal(<RoutedHelp />, 80, async t => {
-      await vi.waitFor(() => expect(t.read()).toContain('Get started with Ocean Code'));
+      await vi.waitFor(() => expect(t.read()).toContain('Get started'));
       const helpLines = t.read().split('\n');
       const footer = helpLines.find(line => /Esc Close\s+Help\s*│/.test(line));
       expect(footer).toBeDefined();
       expect(stringWidth(footer!)).toBe(80);
       expect(helpLines.find(line => line.includes('Overview'))?.indexOf('Overview')).toBe(3);
-      expect(helpLines.find(line => line.includes('Get started with Ocean Code'))?.indexOf('Get started')).toBe(3);
+      expect(helpLines.find(line => line.includes('Get started'))?.indexOf('Get started')).toBe(3);
       expect(helpLines.find(line => line.includes('Reference files'))?.indexOf('@')).toBe(3);
       expect(footer!.indexOf('Tab Switch')).toBe(3);
       expect(t.read()).toContain('Input history');
@@ -196,13 +196,13 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => expect(t.read()).toContain('Open help from an empty prompt'));
       expect(t.read()).toContain('Navigate input history');
       expect(t.read()).toMatch(/│ {2}Keyboard shortcuts\s*│\r?\n│\s*│/);
-      expect(t.read()).not.toContain('Get started with Ocean Code');
+      expect(t.read()).not.toContain('Get started');
       expect(t.read()).not.toContain('Enter Insert');
       await t.key('\r');
       expect(select).not.toHaveBeenCalled();
       expect(commands).not.toHaveBeenCalled();
       t.reset(); await t.key('\x1b[Z');
-      await vi.waitFor(() => expect(t.read()).toContain('Get started with Ocean Code'));
+      await vi.waitFor(() => expect(t.read()).toContain('Get started'));
       t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('Open help from an empty prompt'));
       t.reset(); await t.key('\t');
@@ -254,7 +254,7 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toContain('Keyboard shortcuts');
       expect(t.read()).toContain('Extensions');
       expect(t.read()).toContain('Built-in commands');
-      expect(t.read()).not.toContain('Get started with Ocean Code');
+      expect(t.read()).not.toContain('Get started');
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(40);
       await t.key('\r');
       await vi.waitFor(() => expect(select).toHaveBeenCalledWith('/resume'));
