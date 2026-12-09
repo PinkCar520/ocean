@@ -17,11 +17,15 @@ export function helpTabPresentation(label: string, selected: boolean, env: NodeJ
   const colors = resolveCliColors(env);
   if (!selected) return { label: ' ' + label + ' ', bold: false, color: undefined, backgroundColor: undefined };
   if (colors.monochrome) return { label: '[' + label + ']', bold: true, color: undefined, backgroundColor: undefined };
+  // A terminal without a reliable background hint is not necessarily dark
+  // (e.g. macOS Terminal). Use the light-safe, high-contrast pair unless
+  // dark mode is explicitly resolved. RGB avoids ANSI palette remapping.
+  const dark = resolveCliTheme(env) === 'dark';
   return {
     label: ' ' + label + ' ',
     bold: true,
-    color: resolveCliTheme(env) === 'light' ? 'white' : 'black',
-    backgroundColor: colors.accent,
+    color: dark ? '#000000' : '#FFFFFF',
+    backgroundColor: dark ? colors.accent : resolveCliColors({ ...env, OCEAN_CLI_THEME: 'light' }).accent,
   };
 }
 const shortcuts = [
