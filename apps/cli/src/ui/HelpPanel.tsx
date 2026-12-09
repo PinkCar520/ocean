@@ -213,8 +213,8 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       {section === 'Extensions' && mcp.status === 'loading' && <Text dimColor>Loading MCP prompts…</Text>}
       {section === 'Extensions' && mcp.status === 'unavailable' && <Text dimColor>MCP prompts unavailable</Text>}
       {usageText && <Box marginTop={1}><Text bold wrap="truncate-end">{usageText}</Text></Box>}
-      {details && <Text dimColor wrap="truncate-end">{details}</Text>}
-      {current && wrapAnsi(current.desc.replace(/\s+/g, ' '), columns, { hard: true }).split('\n').slice(0, 2)
+      {section === 'Extensions' && details && <Text dimColor wrap="truncate-end">{details}</Text>}
+      {section === 'Extensions' && current && wrapAnsi(current.desc.replace(/\s+/g, ' '), columns, { hard: true }).split('\n').slice(0, 2)
         .map((line, index) => <Text wrap="truncate-end" dimColor key={index}>{line}</Text>)}
       </Box>
     </>}
