@@ -1,4 +1,6 @@
 import { executeTool } from './base.js';
+import { bashPermissionDecision, inspectBashCommand } from './bash-approval.js';
+import { literalBashReadOnly } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
@@ -228,6 +230,35 @@ export async function toAgentToolSet(
     const decisions = [...candidates].map(candidate => permissionPolicy.internalPathRestriction(candidate, input?.action !== 'list'));
     return decisions.find(decision => decision?.action === 'deny') ?? decisions.find(decision => decision?.action === 'ask');
   };
+  // Every newly auto-approved literal read path shares the existing
+  // resolved workspace and credential boundaries of the native read tools.
+  const bashPathRestriction = async (input: any, cwd: string): Promise<'deny' | 'ask' | undefined> => {
+    const roots = [...permissionPolicy.getAdditionalWorkingDirectories().keys()];
+    const workDir = await new SecurityEngine(cwd, roots).resolveWorkspacePath(input.cwd || '.');
+    const security = new SecurityEngine(workDir, roots);
+    if (!security.auditCommand(input.command).allowed) return 'deny';
+    let ask = false;
+    for (const segment of inspectBashCommand(input).parsed) {
+      if (!security.auditCommand(segment.text).allowed) return 'deny';
+      const read = literalBashReadOnly(segment);
+      if (!read) {
+        if (['cat','head','tail','wc','ls','grep','rg','find'].includes(segment.words[0])) ask = true;
+        continue;
+      }
+      for (const operand of read.paths) {
+        const lexical = path.resolve(workDir, operand);
+        const resolved = await security.resolveReadablePath(operand);
+        security.assertReadablePath(lexical);
+        for (const target of new Set([lexical, resolved])) {
+          const decision = permissionPolicy.evaluateDecision('file_read', {path: target});
+          if (decision.action === 'deny') return 'deny';
+          if (decision.action === 'ask') ask = true;
+        }
+        if (read.filesOnly && !await lstat(resolved).then(info => info.isFile()).catch(() => false)) ask = true;
+      }
+    }
+    return ask ? 'ask' : undefined;
+  };
   const taskPlan = localToolSet.task_plan;
   const skillHasRules = (input: any) => !!skills.find(skill => skill.manifest.name === input?.skill_name)?.manifest['allowed-tools']?.length;
   const tools: Record<string, AgentTool> = Object.fromEntries(
@@ -262,7 +293,7 @@ export async function toAgentToolSet(
           },
         } : {}),
         ...(localTool.toModelOutput ? { toModelOutput: localTool.toModelOutput } : {}),
-        requiresApproval: (input: any) => (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) ||
+        requiresApproval: (input: any) => name === 'bash' ? bashPermissionDecision(input, permissionPolicy) !== 'allow' : (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) ||
           (name === 'activate_skill' && skillHasRules(input) && !permissionPolicy.skillCommandPolicyVersion(input.skill_name)) || permissionPolicy.requiresApproval(name, input, {
           alwaysAskInBypass: name === 'powershell',
         }),
@@ -365,6 +396,12 @@ export async function toAgentToolSet(
             } catch { return 'deny'; }
           },
         } : {}),
+        ...(name === 'bash' ? {
+          additionalPermission: async (input: any) => {
+            try { return await bashPathRestriction(input, (await executionContext()).cwd); }
+            catch { return 'deny' as const; }
+          },
+        } : {}),
         ...(name === 'powershell' ? {
           additionalPermission: async (input: any) => {
             const execution = await executionContext();
@@ -409,7 +446,7 @@ export async function toAgentToolSet(
               if (result.requiresResolvedApproval) return 'Resolved filesystem path requires approval; retry with the canonical target path.';
             } catch (error) { return (error as Error).message; }
           }
-          return permissionPolicy.evaluate(name, input) === 'deny'
+          return (name === 'bash' ? bashPermissionDecision(input, permissionPolicy) : permissionPolicy.evaluate(name, input)) === 'deny'
             ? `Permission policy denied ${name}. Check the active Ocean settings.`
             : undefined;
         },
@@ -421,7 +458,7 @@ export async function toAgentToolSet(
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return { error: `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.` };
           }
-          if (permissionPolicy.evaluate(name, input) === 'deny') {
+          if ((name === 'bash' ? bashPermissionDecision(input, permissionPolicy) : permissionPolicy.evaluate(name, input)) === 'deny') {
             return { error: `Permission policy denied ${name}. Check the active Ocean settings.` };
           }
           const policyVersion = permissionPolicy.getPolicyVersion();
@@ -474,6 +511,11 @@ export async function toAgentToolSet(
               }
               // Keep the lexical search path for candidate-level alias checks.
               if (!searchTools.has(name)) executionInput = { ...input, path: resolved };
+            } catch (error) { return { error: (error as Error).message }; }
+          }
+          if (name === 'bash') {
+            try {
+              if (await bashPathRestriction(input, execution.cwd) === 'deny') return { error: 'Bash path or command denied by active policy.' };
             } catch (error) { return { error: (error as Error).message }; }
           }
           if (name === 'powershell' && await checkPowerShellSubcommandPolicy(input, execution.cwd,

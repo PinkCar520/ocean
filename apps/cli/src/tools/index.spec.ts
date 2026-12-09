@@ -3,6 +3,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toAgentToolSet } from './index.js';
+import { createCliToolAuthorization } from './core-tool-authorization.js';
+import { PermissionPolicy } from '../utils/permission-policy.js';
 import { SessionStore } from '../utils/session-store.js';
 
 describe('CLI Agent tool adapter', () => {
@@ -194,4 +196,25 @@ describe('CLI Agent tool adapter', () => {
     await resumed.task_plan.execute({ action: 'exit' }, {});
     expect((await sessions.load(session.id, workspace)).plan?.mode).toBe('auto');
   });
+});
+
+
+it('native Bash authorization follows actual rules and resolved file boundaries', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-bash-permission-'));
+  try {
+    await writeFile(path.join(root,'README.md'),'fixture');
+    await mkdir(path.join(root,'.ocean'));
+    await writeFile(path.join(root,'.ocean','settings.json'),JSON.stringify({allow:['Bash(pnpm test:*)'],deny:['Bash(git push:*)','Read(./protected.txt)'],ask:['Bash(pnpm publish:*)']}));
+    await writeFile(path.join(root,'protected.txt'),'private');
+    const ctx = {cwd:root,userId:'tester',sessionId:'bash-test',permissionSources:new Set(['project','local'] as const)};
+    const tools = await toAgentToolSet(ctx);
+    const policy = new PermissionPolicy(root,undefined,{sessionId:'bash-test',sources:ctx.permissionSources});
+    const authorization = createCliToolAuthorization(policy,undefined,tools);
+    const evaluate = (command:string) => authorization.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}});
+    expect(await evaluate('cat README.md')).toBe('allow');
+    expect(await evaluate('cat protected.txt')).toBe('deny');
+    expect(await evaluate('pnpm test --filter cli')).toBe('allow');
+    expect(await evaluate('pnpm test && git push')).toBe('deny');
+    expect(await evaluate('pnpm test && pnpm publish')).toBe('ask');
+  } finally { await rm(root,{recursive:true,force:true}); }
 });

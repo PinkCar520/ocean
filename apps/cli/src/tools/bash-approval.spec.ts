@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { inspectBashCommand } from './bash-approval.js';
+import { inspectBashCommand, hardenedBashCommand } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 
@@ -28,4 +28,24 @@ it('honors an exact Bash session grant while retaining forced approval', async (
   expect(await createCliToolAuthorization(policy, undefined, {
     bash: { requiresApproval: true, additionalPermission: async () => 'ask' },
   }).evaluate(context)).toBe('ask');
+});
+
+
+it('honors scoped rules per literal segment, not a prefix of a compound command', async () => {
+  const decide = (command: string) => command.startsWith('pnpm test') ? { action:'allow',source:'rule' } :
+    command === 'git push' ? {action:'deny',source:'deny-rule'} : {action:'ask',source:'default'};
+  const policy = { evaluate: () => 'allow', evaluateDecision: (_:string,input:{command:string}) => decide(input.command) } as unknown as PermissionPolicy;
+  const authorization = createCliToolAuthorization(policy,undefined,{bash:{requiresApproval:true}});
+  const evaluate = (command:string) => authorization.evaluate({runId:'r',invocationId:'i',toolName:'bash',input:{command}});
+  expect(await evaluate('pnpm test --filter cli')).toBe('allow');
+  expect(await evaluate('pnpm test && git diff --stat')).toBe('allow');
+  expect(await evaluate('pnpm test && git push')).toBe('deny');
+  expect(await evaluate('pnpm test && npm install')).toBe('ask');
+  expect(await evaluate('pnpm test $(other)')).toBe('ask');
+  expect(await evaluate('git diff --output=out')).toBe('ask');
+  expect(await evaluate('git branch newbranch')).toBe('ask');
+  expect(await evaluate('ls -la && cat README.md')).toBe('allow');
+  expect(inspectBashCommand({command:"rg 'a|b' README.md"}).segments).toEqual(["rg 'a|b' README.md"]);
+  expect(hardenedBashCommand({command:"echo 'git status' | head -1"})).toBe("echo 'git status' | head -1");
+  expect(hardenedBashCommand({command:"git diff --stat"})).toContain("diff --no-ext-diff --no-textconv --stat");
 });
