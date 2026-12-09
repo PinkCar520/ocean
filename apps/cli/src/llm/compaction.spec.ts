@@ -560,3 +560,37 @@ it('does not trigger compaction solely because an edit receipt has a large UI pr
   expect(generate).not.toHaveBeenCalled();
   expect(persist).not.toHaveBeenCalled();
 });
+
+it('recognizes context overflow from structured and sanitized provider failures', async () => {
+  const { isPromptTooLongError } = await import('./compaction.js');
+  const { modelStreamError } = await import('./provider-continuation.js');
+  const upstream = Object.assign(new Error('Invalid request'), {
+    statusCode: 400, data: { error: { code: 'context_length_exceeded' } },
+  });
+  expect(isPromptTooLongError(upstream)).toBe(true);
+  expect(isPromptTooLongError(modelStreamError(upstream))).toBe(true);
+  expect(isPromptTooLongError({ statusCode: 413 })).toBe(true);
+  expect(isPromptTooLongError(modelStreamError({ statusCode: 413, message: 'Invalid request' }))).toBe(true);
+  expect(isPromptTooLongError({ statusCode: 401, message: 'Invalid credentials' })).toBe(false);
+  expect(isPromptTooLongError({ statusCode: 429, message: 'Rate limited' })).toBe(false);
+});
+
+it('budgets summary input against the summary prompt rather than unrelated agent instructions', async () => {
+  generate.mockReset();
+  generate.mockResolvedValue({ text: JSON.stringify(summary) });
+  const messages: ModelMessage[] = [
+    { role: 'user', content: 'Important historical context ' + 'alpha '.repeat(7000) },
+    { role: 'assistant', content: 'Historical response' },
+    { role: 'user', content: 'Continue current task' },
+  ];
+  const persist = vi.fn();
+  const result = await compactContext(messages, {
+    model: {}, systemPrompt: 'Agent-only instructions '.repeat(1200), budget: 6000,
+    contextWindow: 12000, outputReserve: 2000, toolReserve: 0, boundary: 'user',
+    scope: 'actual-summary-budget', persist,
+  });
+  expect(generate.mock.calls[0][0].messages[0].content).toContain('Important historical context');
+  expect(generate.mock.calls[0][0].messages[0].content).not.toContain('Agent-only instructions');
+  expect(JSON.parse(persist.mock.calls[0][0].summary).historyOmitted).toBeUndefined();
+  expect(result.at(-1)).toEqual(messages.at(-1));
+});
