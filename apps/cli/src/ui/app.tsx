@@ -70,12 +70,9 @@ export interface InkAppProps {
   /** Approval handler bound to the coordinator; passed to runChatLoop. */
   approvalHandler: ApprovalHandler;
   /** Returns the current policy fingerprint for drift detection. */
-<<<<<<< HEAD
   getPolicyVersion: () => string;
   requestLogin?: () => void;
-=======
   initialResumePicker?: boolean;
->>>>>>> 9d58a7e6 (cli_fix)
   requestWorktreeResume?: (target: WorktreeResumeTarget) => void;
   requestLogout: () => void;
   sessionLifecycle?: {
@@ -721,11 +718,7 @@ export function InkApp(props: InkAppProps) {
   };
   // Stable subscription; modal and composer never receive the same event.
   useLayoutEffect(() => { appInput.current = handleAppInput; }, [handleAppInput]);
-<<<<<<< HEAD
-      {!mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <MessageList
-=======
-      {!helpOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && <MessageList
->>>>>>> 9d58a7e6 (cli_fix)
+  useInput(useCallback<OceanInputHandler>((input, key) => appInput.current(input, key), []));
 
   return (
     <Box ref={rootRef} flexDirection="column" width="100%">
@@ -770,7 +763,6 @@ export function InkApp(props: InkAppProps) {
 
       {helpQuery !== null && <Box display={pendingApproval ? 'none' : 'flex'}>
         <HelpPanel initialQuery={helpQuery} skills={userSkillCommands(props.skills)} listMcpCommands={listMcpCommands}
-<<<<<<< HEAD
           usage={commandUsage} active={!pendingApproval} inputRouter={helpInput} onClose={closeHelp}
           onSelect={command => { stageCommand.current?.(command); closeHelp(); }} />
       </Box>}
@@ -792,11 +784,8 @@ export function InkApp(props: InkAppProps) {
         currentId={props.activeSession.session.id} verifyTrust={props.toolContext.verifyWorkspaceTrust}
         inputRouter={resumeInput} onCancel={() => { setResumeOpen(false); setCommandOutput('Resume cancelled'); setCommandType('help'); }}
         onWorktreeSelect={props.requestWorktreeResume ? async (id, workspace) => {
-      <Box display={pendingApproval || skillsOpen || mcpOpen || modelOpen || permissionsOpen || resumeOpen ? 'none' : 'flex'} flexDirection="column">
+          const release = submissionGuard.tryAcquire();
           if (!release) throw new Error('Another submission is active.');
-=======
-      <Box display={pendingApproval || helpOpen || skillsOpen || mcpOpen || modelOpen || permissionsOpen ? 'none' : 'flex'} flexDirection="column">
->>>>>>> 9d58a7e6 (cli_fix)
           try {
             props.toolContext.verifyWorkspaceTrust?.();
             const target = await relatedResumeTarget(props.sessionStore, props.workspace, id);
@@ -820,11 +809,7 @@ export function InkApp(props: InkAppProps) {
           if (message.role !== 'user') return [];
           const text = referencePromptForHistory(message.content);
           return text ? [text] : [];
-<<<<<<< HEAD
-        isActive={!pendingApproval && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
-=======
-        isActive={!pendingApproval && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen}
->>>>>>> 9d58a7e6 (cli_fix)
+        }))}
         loadSearchHistory={() => [
           ...promptHistory.recent().map(entry => entry.display),
           ...messages.flatMap(message => message.role === 'user' ? [referencePromptForHistory(message.content)] : []).reverse(),
@@ -866,7 +851,7 @@ export function InkApp(props: InkAppProps) {
 async function resolveDisplayName(apiKey: string | null): Promise<string | undefined> {
   if (!apiKey) return undefined;
   try {
-type InkSessionExit = { action: 'login' | 'exit' } | { action: 'worktree'; target: WorktreeResumeTarget; previousId?: string };
+    const gatewayUrl = process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000';
     const response = await fetch(`${gatewayUrl}/api/user/profile`, {
       headers: { Authorization: `Bearer ${apiKey}`, 'x-api-key': apiKey },
       signal: AbortSignal.timeout(2000),
@@ -896,11 +881,7 @@ export async function runInkApp(options: InkAppOptions) {
       if (!next.worktreeSource) throw error;
       process.stderr.write('Unable to resume worktree: ' + safeSessionText(String(error)) + '\n');
       return;
-<<<<<<< HEAD
     }
-=======
-async function runInkSession(options: InkAppOptions): Promise<'login' | 'logout' | 'exit'> {
->>>>>>> 9d58a7e6 (cli_fix)
     if (result.action === 'worktree') {
       const { target } = result;
       // The previous Host has already ended its lifecycle and disconnected MCP.
@@ -985,11 +966,7 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
   // fingerprint used for drift detection.
   const approvalPolicy = new PermissionPolicy(options.workspace, undefined, {
     grants: defaultSessionPermissionGrants,
-<<<<<<< HEAD
     verifyWorkspaceTrust,
-=======
-  const terminalExit: { action: 'login' | 'logout' | 'exit' } = { action: 'exit' };
->>>>>>> 9d58a7e6 (cli_fix)
     mode: () => modes.get(activeSession.session.id),
     additionalDirectories: options.commandAdditionalDirectories,
     sessionId: () => activeSession.session.id,
@@ -1018,13 +995,10 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
   const { waitUntilExit } = await renderTerminal(
     <InkApp
       userId={options.userId}
-<<<<<<< HEAD
       displayName={displayName}
       workspace={options.workspace}
-=======
-      requestLogin={() => { terminalExit.action = 'login'; }}
-      requestLogout={() => { terminalExit.action = 'logout'; }}
->>>>>>> 9d58a7e6 (cli_fix)
+      cliConfig={cliConfig}
+      requestLogin={() => { terminalExit.result = { action: 'login' }; }}
       skills={skills}
       skillAvailability={skillAvailability}
       toolContext={toolContext}
@@ -1034,16 +1008,11 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
       mcpManager={mcpManager}
       mcpTools={mcpTools}
       sessionStore={sessionStore}
-<<<<<<< HEAD
-      await sessionLifecycle.end(activeSession.session.id, terminalExit.result.action === 'login' ? 'logout' : terminalExit.result.action === 'worktree' ? 'resume' : 'prompt_input_exit');
-=======
-      await sessionLifecycle.end(activeSession.session.id, terminalExit.action === 'exit' ? 'prompt_input_exit' : 'logout');
->>>>>>> 9d58a7e6 (cli_fix)
+      activeSession={activeSession}
       systemPrompt={systemPrompt}
       approvalCoordinator={approvalCoordinator}
       approvalHandler={approvalHandler}
       getPolicyVersion={() => approvalPolicy.getPolicyVersion()}
-  if (terminalExit.action === 'logout') {
       requestWorktreeResume={target => { terminalExit.result = { action: 'worktree', target, previousId: activeSession.session.id }; }}
       requestLogout={() => { terminalExit.result = { action: 'logout' }; }}
       sessionLifecycle={sessionLifecycle}
