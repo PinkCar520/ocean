@@ -4,7 +4,7 @@ import { render, useInput, Text } from 'ink';
 import { describe, expect, it, vi } from 'vitest';
 import stripAnsi from 'strip-ansi';
 import { StatusBar } from '../status-bar.js';
-import { HelpPanel } from '../HelpPanel.js';
+import { HelpPanel, helpTabPresentation } from '../HelpPanel.js';
 import { TranscriptPanel, transcriptEntries } from '../TranscriptPanel.js';
 import { createMessageView } from '../message-view.js';
 import { MessageInput } from '../message-input.js';
@@ -144,6 +144,25 @@ describe('real Ink terminal design regressions', () => {
     });
   });
 
+  it('uses contrasting help tab colors with a visible monochrome fallback', () => {
+    expect(helpTabPresentation('Commands', true, { OCEAN_CLI_THEME: 'light' })).toEqual({
+      label: ' Commands ', bold: true, color: 'white', backgroundColor: '#A83D09',
+    });
+    expect(helpTabPresentation('Commands', true, { OCEAN_CLI_THEME: 'dark' })).toEqual({
+      label: ' Commands ', bold: true, color: 'black', backgroundColor: '#ED5B12',
+    });
+    expect(helpTabPresentation('Commands', true, { OCEAN_CLI_THEME: 'terminal' })).toEqual({
+      label: ' Commands ', bold: true, color: 'black', backgroundColor: '#ED5B12',
+    });
+    expect(helpTabPresentation('Commands', true, { NO_COLOR: '1' })).toEqual({
+      label: '[Commands]', bold: true, color: undefined, backgroundColor: undefined,
+    });
+    expect(helpTabPresentation('Commands', true, { FORCE_COLOR: '0' }).label).toBe('[Commands]');
+    expect(helpTabPresentation('Overview', false, { OCEAN_CLI_THEME: 'dark' })).toEqual({
+      label: ' Overview ', bold: false, color: undefined, backgroundColor: undefined,
+    });
+  });
+
   it('browses and filters help commands without executing them', async () => {
     const select = vi.fn();
     const close = vi.fn();
@@ -160,7 +179,8 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => expect(t.read()).toContain('Keyboard shortcuts'));
       expect(commands).not.toHaveBeenCalled();
       t.reset(); await t.key('\t');
-      await vi.waitFor(() => expect(t.read()).toContain('[Commands]'));
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 20'));
+      expect(t.read()).toContain(helpTabPresentation('Commands', true).label);
       expect(t.read()).toContain('Showing 1–14 of 20');
       t.reset(); await t.key('\x1b[6~');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 7–20 of 20'));
@@ -169,8 +189,8 @@ describe('real Ink terminal design regressions', () => {
       t.reset(); await t.key('\x15');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 20'));
       t.reset(); await t.key('\x1b[C');
-      await vi.waitFor(() => expect(t.read()).toContain('[Extensions]'));
       await vi.waitFor(() => expect(t.read()).toContain('/review-code'));
+      expect(t.read()).toContain(helpTabPresentation('Extensions', true).label);
       t.reset(); await t.key('release notes');
       await vi.waitFor(() => expect(t.read()).toContain('Generate release notes'));
       await t.key('\r');
