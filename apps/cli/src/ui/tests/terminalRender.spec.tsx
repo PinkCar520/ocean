@@ -244,6 +244,8 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toMatch(/│ {2}\/help \[command\]\s*│\r?\n│\s*│\r?\n│ {2}↑\/↓ Browse/);
       expect(t.read()).toContain('Showing 1–14 of 22');
       t.reset(); await t.key('\x1b[6~');
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 8–21 of 22'));
+      t.reset(); await t.key('\x1b[6~');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 9–22 of 22'));
       expect(t.read()).not.toContain('Type to filter');
       expect(t.read()).not.toMatch(/│\s+Search\s/);
