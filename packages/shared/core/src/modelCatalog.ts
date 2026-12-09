@@ -80,7 +80,7 @@ export function resolveModelContextCapabilities(
     const key = model.provider + '/' + model.id;
     if (Object.hasOwn(parsed, key)) {
       const entry = (parsed as Record<string, unknown>)[key];
-      const value = typeof entry === 'number' ? { contextWindow: entry }
+      const value: Record<string, unknown> = typeof entry === 'number' ? { contextWindow: entry }
         : entry && typeof entry === 'object' && !Array.isArray(entry) ? entry as Record<string, unknown> : {};
       const window = value.contextWindow;
       const output = value.maxOutputTokens;
