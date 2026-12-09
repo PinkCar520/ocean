@@ -15,6 +15,7 @@ const GREP_FLAGS: Record<string, FlagArgType> = {
   '-q':'none','--quiet':'none','--silent':'none','-s':'none','--no-messages':'none',
   '-b':'none','--byte-offset':'none','-H':'none','--with-filename':'none',
   '-h':'none','--no-filename':'none','-n':'none','--line-number':'none',
+  '-r':'none','--recursive':'none',
   '-A':'number','--after-context':'number','-B':'number','--before-context':'number',
   '-C':'number','--context':'number','--color':'string','--colour':'string',
 };
@@ -30,12 +31,15 @@ const COLOR_FLAGS = new Set(['--color','--colour']);
 export type SearchOperandEvidence = { paths: string[]; filesOnly: true };
 export function literalSearchOperands(exe: 'rg'|'grep', args: string[], safePath: (value: string) => boolean): SearchOperandEvidence | undefined {
   const flags = exe === 'rg' ? RG_FLAGS : GREP_FLAGS;
-  let options = true, explicitPattern = false;
+  let options = true, explicitPattern = false, recursive = false;
   const positionals: string[] = [], patternFiles: string[] = [];
   const accept = (flag: string, value?: string) => {
     const type = Object.hasOwn(flags,flag) ? flags[flag] : undefined;
     if (!type || (exe === 'rg' && RG_EXCLUDED.has(flag))) return false;
-    if (type === 'none') return value === undefined;
+    if (type === 'none') {
+      if (exe === 'grep' && (flag === '-r' || flag === '--recursive')) recursive = true;
+      return value === undefined;
+    }
     if (value === undefined || !validateFlagArgument(value,type)) return false;
     if (COLOR_FLAGS.has(flag) && !['never','auto','always'].includes(value)) return false;
     if (PATTERN_FLAGS.has(flag)) {
@@ -76,9 +80,11 @@ export function literalSearchOperands(exe: 'rg'|'grep', args: string[], safePath
     }
   }
   // Without an explicit -e/-f pattern, the first positional is the pattern.
+  if (!explicitPattern && !positionals.length) return;
   const files = explicitPattern ? positionals : positionals.slice(1);
-  // rg's default directory traversal and grep's implicit stdin depend on
-  // runtime state. Do not authorize either by guessing search inputs.
+  // Implicit root is path evidence, not traversal authority. The Host
+  // still checks filesOnly and asks before raw directory traversal.
+  if (!files.length && (exe === 'rg' || recursive)) files.push('.');
   if (!files.length || files.some(value => !safePath(value))) return;
   return { paths: [...new Set([...patternFiles,...files])], filesOnly: true };
 }
@@ -99,7 +105,10 @@ export function literalFindOperands(args: string[], safePath: (value: string) =>
   for (; i < args.length; i++) {
     const flag = args[i];
     if (flag === '-print' || flag === '-print0') continue;
-    if (flag === '-maxdepth' && args[i+1] === '0') { zeroDepth = true; i++; continue; }
+    if (flag === '-maxdepth' && /^\d{1,6}$/.test(args[i+1] ?? '')) {
+      if (args.slice(0,i).includes('-maxdepth')) return;
+      zeroDepth = args[i+1] === '0'; i++; continue;
+    }
     if (flag === '-type' && /^[fdl]$/.test(args[i+1] ?? '')) { i++; continue; }
     if (['-name','-iname'].includes(flag) && !!args[i+1] && !args[i+1].startsWith('-')) { i++; continue; }
     // No -exec/-delete/-fprint, reference-file predicates, link-following,

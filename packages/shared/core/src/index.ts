@@ -161,7 +161,7 @@ export type {
 
 export type { PermissionHookOutcome } from './permission-policy.js';
 export { uniquePermissionRuleIds } from './permission-policy.js';
-export { parseShellCommand } from './shell-ast.js';
+export { parseShellCommand, collectShellRestrictionCommands } from './shell-ast.js';
 export { splitLiteralBash, literalBashReadOnly } from './shell/bashReadOnly.js';
 export type { LiteralBashSegment, BashReadOnly } from './shell/bashReadOnly.js';
 export { parsePermissionRule as parseShellPermissionRule, matchWildcardPattern as matchShellWildcardPattern } from './shell/ruleMatching.js';

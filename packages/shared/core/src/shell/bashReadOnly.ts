@@ -8,12 +8,12 @@ export type LiteralBashSegment = { text: string; words: string[]; operator?: '&&
  * Preserve original quoting. Unsupported constructs never inherit a grant. */
 export function splitLiteralBash(command: unknown): LiteralBashSegment[] | undefined {
   if (typeof command !== 'string' || !command.trim() || command.length > 8192 ||
-      /[\x00-\x1f\x7f\\]/.test(command)) return;
+      /[\x00-\x1f\x7f\\]/.test(command) || /[^\S ]/u.test(command) || /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u.test(command)) return;
   const segments: LiteralBashSegment[] = [];
   let start = 0, quote = '';
   const add = (end: number, operator?: LiteralBashSegment['operator']) => {
     const text = command.slice(start, end).trim();
-    const node = parseShellCommand(text);
+    const node = parseShellCommand(text, { quotedPatterns: true });
     if (node.type !== 'command' || !node.words.length || segments.length >= 32) return false;
     segments.push({ text, words: node.words, operator });
     return true;

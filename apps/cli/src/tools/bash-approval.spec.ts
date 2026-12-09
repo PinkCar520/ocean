@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { literalBashReadOnly, splitLiteralBash } from '@ocean/core';
+import { literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -95,12 +95,34 @@ it('extracts search operands using the actual value-taking flag grammar', () => 
   expect(classify('grep -- pattern README.md')).toEqual({paths:['README.md'],filesOnly:true});
   expect(classify('find README.md -type f -print')).toEqual({paths:['README.md'],filesOnly:true});
   expect(classify('find src -maxdepth 0 -type d -print')).toEqual({paths:['src'],filesOnly:false});
-  for (const command of ['rg pattern','rg --pre helper pattern README.md','rg -L pattern src',
+  expect(classify('rg pattern')).toEqual({paths:['.'],filesOnly:true});
+  expect(classify('grep -r pattern')).toEqual({paths:['.'],filesOnly:true});
+  expect(classify("find src -maxdepth 1 -name '*.ts'")).toEqual({paths:['src'],filesOnly:true});
+  expect(classify("find src -maxdepth 0 -name '*.ts'")).toEqual({paths:['src'],filesOnly:false});
+  expect(classify("rg -g '*.ts' pattern README.md")).toEqual({paths:['README.md'],filesOnly:true});
+  for (const command of ['rg --pre helper pattern README.md','rg -L pattern src',
     'rg -f ../patterns.txt README.md','grep --exclude-from=patterns.txt pattern README.md',
     'grep -R pattern src','grep -e pattern','grep -C -n README.md',
     'grep pattern README.md -f patterns.txt','rg pattern -- README.md',
     'find -L src -print','find src -delete','find src -newer /tmp/reference',
-    'find src -fprint result.txt','find src -maxdepth 1']) {
+    'find src -fprint result.txt','find src -maxdepth 0 -maxdepth 2','find src -name *.ts']) {
     expect(classify(command),command).toBeUndefined();
   }
+});
+
+
+it('uses actual nested AST commands only as restriction evidence', async () => {
+  const decide = (command:string) => /^git push(?: |$)/.test(command) ? {action:'deny',source:'rule'} :
+    /^pnpm test(?: |$)/.test(command) ? {action:'allow',source:'rule'} : {action:'ask',source:'default'};
+  const policy = {evaluate:()=> 'ask',evaluateDecision:(_:string,input:{command:string})=>decide(input.command)} as unknown as PermissionPolicy;
+  const auth = createCliToolAuthorization(policy,undefined,{bash:{requiresApproval:true}});
+  const evaluate = (command:string) => auth.evaluate({runId:'r',invocationId:'i',toolName:'bash',input:{command}});
+  for (const command of ['(git push)','if true; then git push; fi','echo $(git push)','git push > result.txt']) {
+    expect(collectShellRestrictionCommands(command),command).toContain('git push');
+    expect(await evaluate(command),command).toBe('deny');
+  }
+  expect(collectShellRestrictionCommands("echo 'git push'")).not.toContain('git push');
+  expect(await evaluate('(pnpm test)')).toBe('ask');
+  expect(await evaluate('cat README.md\u00a0')).toBe('ask');
+  expect(await evaluate("rg 'a*b' README.md")).toBe('allow');
 });

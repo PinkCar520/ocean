@@ -220,6 +220,13 @@ it('native Bash authorization follows actual rules and resolved file boundaries'
     expect(await evaluate('grep -f protected.txt README.md')).toBe('deny');
     expect(await evaluate('rg -f protected.txt README.md')).toBe('deny');
     expect(await evaluate('rg fixture src')).toBe('ask');
+    expect(await evaluate('rg fixture')).toBe('ask');
+    expect(await evaluate('grep -r fixture src')).toBe('ask');
+    expect(await evaluate("rg -g '*.md' fixture README.md")).toBe('allow');
+    expect(await evaluate("find src -maxdepth 0 -name '*.ts'")).toBe('allow');
+    expect(await evaluate("find src -name '*.ts'")).toBe('ask');
+    expect(await evaluate('(git push)')).toBe('deny');
+    expect(await evaluate('echo $(git push)')).toBe('deny');
     expect(await evaluate('find src -print')).toBe('ask');
     expect(await evaluate('find src -maxdepth 0 -print')).toBe('allow');
     expect(await evaluate('find protected.txt -print')).toBe('deny');
