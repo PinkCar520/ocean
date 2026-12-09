@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { extractReferenceToken, replaceCompletionToken } from '../composer/typeaheadTokens.js';
 import { FileSuggestionIndex } from './fileSuggestionIndex.js';
 
-type ReadTool = CliToolGate & { execute(input: unknown, options: { abortSignal?: AbortSignal; toolCallId?: string }): Promise<any> };
+type ReadTool = CliToolGate & { execute(input: unknown, options: { abortSignal?: AbortSignal; toolCallId?: string; referenceDiscovery?: boolean }): Promise<any> };
 type ToolMap = Readonly<Record<string, ReadTool>>;
 type Hooks = { run(event: 'PreToolUse' | 'PostToolUse', payload: Record<string, unknown>, signal?: AbortSignal): Promise<{ blocked?: boolean; reason?: string }> };
 
@@ -118,7 +118,7 @@ export async function allowedReferenceTool(
   const before = await hooks.run('PreToolUse', { tool_name: name, tool_input: input, tool_use_id: id }, signal);
   if (before.blocked) throw Error(before.reason || 'Reference blocked by hook.');
   await check();
-  const result = await tool.execute(input, { abortSignal: signal, toolCallId: id });
+  const result = await tool.execute(input, { abortSignal: signal, toolCallId: id, ...(name === 'glob' && { referenceDiscovery: true }) });
   const data = name.startsWith('mcp_') ? result : result?.data;
   if (result?.error || !data) throw Error(result?.error || 'Reference unavailable.');
   await check();
