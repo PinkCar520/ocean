@@ -1,3 +1,4 @@
+import { captureProviderContent } from '../observability/contentCapture.js';
 import { observeApiResponse, observeFirstToken } from '../observability/logging.js';
 import { streamText, type ModelMessage } from 'ai';
 import { isNativeDeepSeek, isNativeAnthropic, anthropicMetadata, anthropicContinuation, providerMessages, modelStreamError, providerMessageIdentity } from './provider-continuation.js';
@@ -46,6 +47,8 @@ export function createAiSdkStreamingModelPort(options: {
         if (!block || block.ended) throw new Error('Provider content delta outside an open block');
         // Tool arguments are parsed by the SDK, not independently reconstructed here.
         if (value.length > 0) observeFirstToken();
+        if (kind === 'text') captureProviderContent('response.text', value, id);
+        if (kind === 'tool-input') captureProviderContent('response.tool_input', value, id);
         if (kind !== 'tool-input') block.text += value;
         emit({ type: 'block-delta', id: k, kind, ...(kind === 'text' && { text: value }) });
         if (kind === 'text') { try { options.onText?.(value); } catch { /* observer only */ } }

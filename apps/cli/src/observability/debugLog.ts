@@ -1,3 +1,4 @@
+import { captureProviderContent } from './contentCapture.js';
 import { currentDiagnosticScope } from './sessionScope.js';
 import { currentApiAttempt, observeApiGateway } from './logging.js';
 import { extractConnectionErrorDetails } from './errorUtils.js';
@@ -140,6 +141,7 @@ function correlation(): Correlation {
 /** Actual provider fetch boundary. Return the original response without cloning,
  * consuming, buffering or changing the body, signal, URL or retry decision. */
 export async function diagnosticProviderFetch(provider: Provider, purpose: Purpose, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (typeof init?.body === 'string') captureProviderContent('request.body', init.body);
   const current = sink;
   if (!current || current.full || current.failed) return globalThis.fetch(input, init);
   const attempt = currentApiAttempt();
