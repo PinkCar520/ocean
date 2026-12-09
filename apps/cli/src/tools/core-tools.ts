@@ -502,22 +502,30 @@ function assertExternalSearchPattern(pattern: string, context: ToolContext): voi
 export function createGrepTool(canRead?: (file: string) => boolean) {
   return {
     name: 'grep',
-    description: 'Search file contents using regex patterns. Similar to grep -r.',
+    description: 'Search file contents using regex patterns. Use output_mode to choose content, filenames or counts and head_limit/offset to page results.',
     inputSchema: z.object({
       pattern: z.string().describe('Regex pattern to search for'),
       path: z.string().optional().describe('Directory or file to search in (defaults to cwd)'),
       glob: z.string().optional().describe('File glob pattern to filter (e.g. "*.ts")'),
-      limit: z.number().optional().describe('Limit number of results'),
+      limit: z.number().optional().describe('Legacy result limit'),
+      output_mode: z.enum(['content', 'files_with_matches', 'count']).optional(),
+      head_limit: z.number().int().min(1).max(500).optional(),
+      offset: z.number().int().min(0).optional(),
+      '-i': z.boolean().optional(),
+      '-n': z.boolean().optional(),
     }),
-    async execute(input: { pattern: string; path?: string; glob?: string; limit?: number }, ctx: ToolContext): Promise<ToolResult> {
+    async execute(input: { pattern: string; path?: string; glob?: string; limit?: number; output_mode?: 'content' | 'files_with_matches' | 'count'; head_limit?: number; offset?: number; '-i'?: boolean; '-n'?: boolean }, ctx: ToolContext): Promise<ToolResult> {
       const security = new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots, ctx.authorizeExternalRead);
-      const limit = Math.min(Math.max(input.limit ?? 100, 1), 500);
+      const limit = Math.min(Math.max(input.head_limit ?? input.limit ?? 250, 1), 500);
+      const offset = input.offset ?? 0;
+      // Keep legacy default content mode until callers are migrated.
+      const mode = input.output_mode ?? 'content';
       try {
         const lexicalSearchPath = path.resolve(await fs.realpath(ctx.cwd), input.path ?? '.');
         security.assertReadablePath(lexicalSearchPath);
         const searchPath = await security.resolveReadablePath(input.path ?? '.');
         if (canRead && (!canRead(lexicalSearchPath) || !canRead(searchPath))) throw new Error('Search path denied by active read policy.');
-        assertExternalSearchPattern(input.glob || '**/*', ctx);
+        assertExternalSearchPattern(input.glob?.replace(/^!/, '') || '**/*', ctx);
         // A leading ! is an exclusion (ripgrep --glob semantics), not a
         // positive Node glob pattern. Preserve all existing per-file checks.
         const excluded = input.glob?.startsWith('!') ? input.glob.slice(1) : undefined;
@@ -533,11 +541,18 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
               nodir: true,
               ignore,
             })).map((file) => path.join(searchPath, file));
-        const matcher = new RegExp(input.pattern);
+        const matcher = new RegExp(input.pattern, input['-i'] ? 'i' : '');
         const matches: string[] = [];
-        for (const file of files) {
+        let seen = 0;
+        let truncated = false;
+        const push = (value: string) => {
+          if (seen++ < offset) return;
+          if (matches.length >= limit) { truncated = true; return; }
+          matches.push(value);
+        };
+        for (const file of files.sort()) {
           throwIfAborted(ctx);
-          if (matches.length >= limit) break;
+          if (truncated) break;
           const lexicalFile = path.join(lexicalSearchPath, path.relative(searchPath, file));
           if (canRead && (!canRead(lexicalFile) || !canRead(file))) continue;
           try { security.assertReadablePath(lexicalFile); } catch { continue; }
@@ -547,21 +562,29 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
           const info = await fs.stat(safeFile);
           if (info.size > 1_000_000) continue;
           const text = await fs.readFile(safeFile, 'utf-8').catch(() => '');
-          text.split(/\r?\n/).forEach((line, index) => {
-            matcher.lastIndex = 0;
-            if (matches.length < limit && matcher.test(line)) {
-              matches.push(`${path.relative(ctx.cwd, safeFile)}:${index + 1}:${line.length > MAX_GREP_LINE_CHARS ? '[Long matching line omitted; use Read for exact content]' : line}`);
-            }
-          });
+          if (text.includes('\0')) continue;
+          const displayPath = path.relative(ctx.cwd, safeFile);
+          let matchedLines = 0;
+          const lines = text.split(/\r?\n/);
+          for (let index = 0; index < lines.length && !truncated; index++) {
+            throwIfAborted(ctx);
+            const line = lines[index];
+            if (!matcher.test(line)) continue;
+            matchedLines++;
+            if (mode === 'files_with_matches') { push(displayPath); break; }
+            if (mode === 'content') push(displayPath + ':' + (input['-n'] === false ? '' : (index + 1) + ':') +
+              (line.length > MAX_GREP_LINE_CHARS ? '[Long matching line omitted; use Read for exact content]' : line));
+          }
+          if (mode === 'count' && matchedLines) push(displayPath + ':' + matchedLines);
         }
 
         return {
-          data: { matches, count: matches.length },
+          data: { matches, count: matches.length, mode, ...(truncated && { truncated: true, nextOffset: offset + matches.length }) },
           ui: {
             uiType: 'code_block',
             props: {
               command: `grep ${JSON.stringify(input.pattern)} ${input.glob || ''}`,
-              output: matches.join('\n') || 'No matches found',
+              output: (matches.join('\n') || 'No matches found') + (truncated ? '\n[More results; use offset ' + (offset + matches.length) + ']' : ''),
               status: matches.length > 0 ? 'success' as const : 'warning' as const,
               language: 'text',
             },
