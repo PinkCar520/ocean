@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands } from '@ocean/core';
+import { literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -125,4 +125,19 @@ it('uses actual nested AST commands only as restriction evidence', async () => {
   expect(await evaluate('(pnpm test)')).toBe('ask');
   expect(await evaluate('cat README.md\u00a0')).toBe('ask');
   expect(await evaluate("rg 'a*b' README.md")).toBe('allow');
+});
+
+
+it('adapts the complete reference parser and its path/semantic analysis at the live decision boundary', async () => {
+  const evidence = analyzeReferenceBash('timeout 5 cat README.md && mkdir -p generated');
+  expect(evidence.kind).toBe('simple');
+  if (evidence.kind !== 'simple') throw Error(evidence.reason);
+  expect(evidence.commands.map(c=>c.argv[0])).toEqual(['cat','mkdir']);
+  expect(evidence.commands[0].paths).toContainEqual({path:'README.md',operation:'read'});
+  expect(evidence.commands[1].paths).toContainEqual({path:'generated',operation:'create'});
+  expect(analyzeReferenceBash('eval "echo ok"').kind).toBe('review');
+  expect(referenceBashCreatePaths('acceptEdits',['mkdir','-p','generated'])).toEqual(['generated']);
+  expect(referenceBashCreatePaths('default',['mkdir','generated'])).toBeUndefined();
+  expect(referenceBashCreatePaths('acceptEdits',['touch','../other'])).toBeUndefined();
+  expect(referenceBashCreatePaths('acceptEdits',['rm','README.md'])).toBeUndefined();
 });

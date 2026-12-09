@@ -1,4 +1,4 @@
-import { literalBashReadOnly, splitLiteralBash, type FilesystemPermissionSuggestion } from '@ocean/core';
+import { literalBashReadOnly, splitLiteralBash, analyzeReferenceBash, referenceBashCreatePaths, type FilesystemPermissionSuggestion } from '@ocean/core';
 import type { PermissionDecision } from '@ocean/core/permission-policy';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 import { bashRestrictionCandidates } from '../utils/sandbox/excludedCommands.js';
@@ -14,7 +14,7 @@ export function inspectBashCommand(input: Record<string, unknown>) {
 
 /** Whole-command restrictions and every subcommand are checked first.
  * Only independently allowed or proven read-only segments may proceed. */
-export function bashPermissionDecision(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'>): 'allow' | 'ask' | 'deny' {
+export function bashPermissionDecision(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getMode'>>): 'allow' | 'ask' | 'deny' {
   const review = inspectBashCommand(input);
   const current = policy.evaluateDecision('bash', input);
   const parts = review.parsed.map(segment => policy.evaluateDecision('bash', { ...input, command: segment.text }));
@@ -26,6 +26,11 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
   if (explicitDeny(current) || parts.some(explicitDeny) || normalizedRestrictions.some(explicitDeny)) return 'deny';
   if (explicitAsk(current) || parts.some(explicitAsk) || normalizedRestrictions.some(explicitAsk)) return 'ask';
   if (!review.parsed.length) return current.action === 'deny' ? 'deny' : 'ask';
+  const reference = analyzeReferenceBash(input.command);
+  if (reference.kind !== 'simple') return current.action === 'deny' ? 'deny' : 'ask';
+  if (reference.commands.length !== review.parsed.length ||
+      reference.commands.some((item,i) => item.command.envVars.length || item.command.redirects.length ||
+        JSON.stringify(item.command.argv) !== JSON.stringify(review.parsed[i].words))) return 'ask';
   // Relative operands after a shell state/cwd change cannot inherit checks
   // performed against the original working directory.
   if (review.parsed.length > 1 && review.parsed.some(segment => changesShellState(segment.words[0]))) return 'ask';
@@ -33,8 +38,8 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
   const authorized = review.parsed.every((segment,i) => {
     const part = parts[i];
     if (part.action === 'allow' && ['rule','session','mode'].includes(part.source)) return true;
-    return !current.managedRulesOnly && (!input.cwd || input.cwd === '.') &&
-      !!literalBashReadOnly(segment) && part.action !== 'deny';
+    return !current.managedRulesOnly && (!input.cwd || input.cwd === '.') && part.action !== 'deny' &&
+      (!!literalBashReadOnly(segment) || !!referenceBashCreatePaths(policy.getMode?.() ?? 'default',segment.words));
   });
   if (authorized) return 'allow';
   return current.action === 'deny' ? 'deny' : 'ask';
@@ -48,7 +53,7 @@ const changesShellState = (exe: string) =>
  * by the existing explicit approval/update transaction. */
 export function bashPermissionSuggestions(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'>): FilesystemPermissionSuggestion[] {
   const review = inspectBashCommand(input);
-  if (!review.parsed.length || (input.cwd && input.cwd !== '.') ||
+  if (analyzeReferenceBash(input.command).kind !== 'simple' || !review.parsed.length || (input.cwd && input.cwd !== '.') ||
       review.parsed.some(segment => changesShellState(segment.words[0]))) return [];
   const current = policy.evaluateDecision('bash', input);
   if (current.managedRulesOnly || current.action === 'deny' ||

@@ -1,4 +1,4 @@
-import { parseShellPermissionRule, matchShellWildcardPattern, parseShellCommand, collectShellRestrictionCommands } from '@ocean/core';
+import { parseShellPermissionRule, matchShellWildcardPattern, parseShellCommand, collectShellRestrictionCommands, analyzeReferenceBash } from '@ocean/core';
 
 // Adapted from reference BashTool/bashPermissions.ts and shouldUseSandbox.ts.
 // Matching is a convenience classifier, not proof that a command is safe.
@@ -129,7 +129,10 @@ function splitCandidates(command: string): string[] {
 export function bashRestrictionCandidates(command: unknown): string[] {
   if (typeof command !== 'string' || command.length > 8192) return [];
   const seen = new Set<string>();
-  const pending = [...splitCandidates(command), ...collectShellRestrictionCommands(command)];
+  const reference = analyzeReferenceBash(command);
+  const referenceCommands = reference.kind === 'simple'
+    ? reference.commands.flatMap(item => [item.command.text, item.argv.join(' '), item.command.argv.join(' ')]) : [];
+  const pending = [...splitCandidates(command), ...collectShellRestrictionCommands(command), ...referenceCommands];
   for (let i = 0; i < pending.length; i++) {
     if (seen.size >= 128) break;
     const cmd = pending[i].trim();

@@ -212,6 +212,12 @@ it('native Bash authorization follows actual rules and resolved file boundaries'
     const authorization = createCliToolAuthorization(policy,undefined,tools);
     const evaluate = (command:string) => authorization.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}});
     expect(await evaluate('cat README.md')).toBe('allow');
+    const editsContext = {...ctx, permissionMode:'acceptEdits' as const};
+    const editsPolicy = new PermissionPolicy(root,undefined,{sessionId:'bash-test',sources:ctx.permissionSources,mode:'acceptEdits'});
+    const editsTools = await toAgentToolSet(editsContext);
+    const edits = createCliToolAuthorization(editsPolicy,undefined,editsTools);
+    expect(await edits.evaluate({runId:'edits',invocationId:'mkdir',toolName:'bash',input:{command:'mkdir -p generated'}})).toBe('allow');
+    expect(await edits.evaluate({runId:'edits',invocationId:'rm',toolName:'bash',input:{command:'rm README.md'}})).toBe('ask');
     expect(await evaluate('cat protected.txt')).toBe('deny');
     await mkdir(path.join(root,'src'));
     await writeFile(path.join(root,'src','public.txt'),'fixture');

@@ -1,6 +1,6 @@
 import { executeTool } from './base.js';
 import { bashPermissionDecision, bashPermissionSuggestions, inspectBashCommand } from './bash-approval.js';
-import { literalBashReadOnly, isCurrentDirectoryBareGitRepo } from '@ocean/core';
+import { literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
@@ -238,10 +238,36 @@ export async function toAgentToolSet(
     const security = new SecurityEngine(workDir, roots);
     if (!security.auditCommand(input.command).allowed) return 'deny';
     let ask = false;
+    const reference = analyzeReferenceBash(input.command);
+    if (reference.kind === 'simple') {
+      // Apply reference read/write path evidence to explicit restrictions.
+      // It is not an exhaustive grant for arbitrary flags or descendants.
+      for (const item of reference.commands) {
+        for (const access of item.paths) {
+          if (/[*?\[\]{}$]/.test(access.path) || access.path.startsWith('~')) { ask = true; continue; }
+          const lexical = path.resolve(workDir,access.path);
+          const resolved = await security.resolvePathForPermissionCheck(access.path);
+          for (const target of new Set([lexical,resolved])) {
+            if (access.operation === 'read') security.assertReadablePath(target);
+            const restriction = permissionPolicy.internalPathRestriction(target,access.operation !== 'read');
+            if (restriction?.action === 'deny') return 'deny';
+            if (restriction?.action === 'ask') ask = true;
+          }
+        }
+      }
+    }
     for (const segment of inspectBashCommand(input).parsed) {
       if (!security.auditCommand(segment.text).allowed) return 'deny';
       const read = literalBashReadOnly(segment);
       if (!read) {
+        const createPaths = referenceBashCreatePaths(permissionPolicy.getMode(),segment.words);
+        if (createPaths) {
+          for (const target of createPaths) {
+            const {result} = await checkFilePermission('file_write',{path:target},workDir,false);
+            if (result.behavior === 'deny') return 'deny';
+            if (result.behavior !== 'allow') ask = true;
+          }
+        }
         if (['cat','head','tail','wc','ls','grep','rg','find'].includes(segment.words[0])) ask = true;
         continue;
       }
