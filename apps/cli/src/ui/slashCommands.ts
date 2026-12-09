@@ -15,7 +15,7 @@ export interface CommandDescriptor {
 }
 
 export const COMMANDS = [
-  { name: '/help', desc: 'Show commands and keyboard shortcuts', argumentHint: '[search]' },
+  { name: '/help', desc: 'Show commands and keyboard shortcuts', argumentHint: '[command]' },
   { name: '/login', desc: 'Sign in to Ocean Gateway' },
   { name: '/logout', desc: 'Remove local credentials' },
   { name: '/whoami', desc: 'Show current identity' },
