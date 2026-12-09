@@ -141,7 +141,7 @@ describe('CLI workspace security', () => {
     await writeFile(path.join(workspace, 'denied.txt'), 'needle');
     await writeFile(path.join(workspace, 'excluded', 'hidden.txt'), 'needle');
     const result = await createGrepTool(file => !file.endsWith('denied.txt')).execute(
-      { pattern: 'needle', glob: '!**/excluded/**' },
+      { pattern: 'needle', glob: '!**/excluded/**', output_mode: 'content' },
       { cwd: workspace, userId: 'u1', sessionId: 's1' },
     );
     expect(result.error).toBeUndefined();
@@ -152,7 +152,7 @@ describe('CLI workspace security', () => {
   it('bounds generated search lines and reports truncated glob results', async () => {
     await writeFile(path.join(workspace, 'long.txt'), 'needle' + 'x'.repeat(10000));
     const context = { cwd: workspace, userId: 'u1', sessionId: 's1' };
-    const grep = await createGrepTool().execute({ pattern: 'needle', glob: 'long.txt' }, context);
+    const grep = await createGrepTool().execute({ pattern: 'needle', glob: 'long.txt', output_mode: 'content' }, context);
     expect(grep.error).toBeUndefined();
     expect(grep.data.matches[0]).toContain('Long matching line omitted');
     expect(grep.data.matches[0].length).toBeLessThan(500);
@@ -185,7 +185,7 @@ describe('CLI workspace security', () => {
     });
   });
 
-  it('filters root ignore rules from search and discovery without broadening Read policy', async () => {
+  it('applies Grep ignore rules but retains Glob discovery and Read policy', async () => {
     const cwd = await import('node:fs/promises').then(fs => fs.realpath(workspace));
     const ctx = { cwd, userId: 'u1', sessionId: 's1' };
     await writeFile(path.join(cwd, '.gitignore'), 'generated/\n');
@@ -196,10 +196,24 @@ describe('CLI workspace security', () => {
     await writeFile(path.join(cwd, 'visible.txt'), 'needle');
     await writeFile(path.join(cwd, 'denied.txt'), 'needle');
     const canRead = (file: string) => !file.endsWith('denied.txt');
-    expect(await createGrepTool(canRead).execute({ pattern: 'needle', output_mode: 'files_with_matches' }, ctx))
-      .toMatchObject({ data: { matches: ['visible.txt'] } });
+    expect(await createGrepTool(canRead).execute({ pattern: 'needle' }, ctx))
+      .toMatchObject({ data: { matches: ['visible.txt'], mode: 'files_with_matches' } });
     expect(await createGlobTool(canRead).execute({ pattern: '**/*.txt' }, ctx))
-      .toMatchObject({ data: { files: ['visible.txt'] } });
+      .toMatchObject({ data: { files: ['generated/bundle.txt', 'noise.txt', 'visible.txt'] } });
+  });
+
+  it('matches basename globs recursively and accepts multiple includes and excludes', async () => {
+    const cwd = await import('node:fs/promises').then(fs => fs.realpath(workspace));
+    const ctx = { cwd, userId: 'u1', sessionId: 's1' };
+    await mkdir(path.join(cwd, 'nested'));
+    await writeFile(path.join(cwd, 'a.ts'), 'needle');
+    await writeFile(path.join(cwd, 'nested', 'b.ts'), 'needle');
+    await writeFile(path.join(cwd, 'nested', 'c.js'), 'needle');
+    await writeFile(path.join(cwd, 'nested', 'skip.ts'), 'needle');
+    const result = await createGrepTool().execute({ pattern: 'needle', glob: '*.ts,*.js !skip.ts' }, ctx);
+    expect(result.error).toBeUndefined();
+    expect(result.data.matches.map((file: string) => file.split(path.sep).join('/')))
+      .toEqual(['a.ts', 'nested/b.ts', 'nested/c.js']);
   });
 
   it('searches patterns without invoking a shell', async () => {
