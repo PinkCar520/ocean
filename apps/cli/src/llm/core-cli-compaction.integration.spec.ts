@@ -98,6 +98,17 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
       .toEqual(['user', 'assistant', 'tool', 'assistant', 'tool', 'assistant', 'tool', 'assistant']);
     expect(summaries).toHaveLength(1);
     expect(summaries[0]).toContain('read-0');
+    // The native Core path must preserve UI for durable replay, but not send
+    // it to the model, even on summary generation and process restart.
+    expect(JSON.stringify(saved.messages.filter(m => m.role === 'tool'))).toContain('"uiType":"file_preview"');
+    expect(summaries[0]).not.toContain('"uiType"');
+    for (const request of calls) {
+      for (const message of request.filter(m => m.role === 'tool')) {
+        const wire = typeof message.content === 'string' ? message.content : JSON.stringify(message.content);
+        expect(wire).not.toContain('"uiType"');
+        expect(wire).toContain('fixture');
+      }
+    }
     expect(calls[3].filter(m => m.role === 'tool').map(m => m.tool_call_id)).toEqual(['read-1', 'read-2']);
 
     // Simulate persisted, bounded metadata written by the existing task plan
@@ -120,6 +131,7 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
     expect(summaries).toHaveLength(1);
     expect(calls[4].some(m => m.content?.includes('Retain the closed first step'))).toBe(true);
     expect(calls[4].filter(m => m.role === 'tool').map(m => m.tool_call_id)).toEqual(['read-1', 'read-2']);
+    expect(JSON.stringify(calls[4].filter(m => m.role === 'tool'))).not.toContain('uiType');
     const state = calls[4].filter(m => m.role !== 'system').map(m => JSON.stringify(m.content)).join(' ');
     expect(state).toContain('Persisted plan fixture');
     expect(state).toContain('persisted-branch-fixture');
