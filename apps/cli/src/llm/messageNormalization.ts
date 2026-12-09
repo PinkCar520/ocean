@@ -94,3 +94,22 @@ export function ensureToolResultPairing(messages: readonly ModelMessage[]): void
   }
   if (pending.size) throw invalid();
 }
+
+/** Model-only projection of Ocean's ToolResult envelope. Keep the durable
+ * transcript, original UI, checkpoint, error and persisted-output evidence.
+ * Do not remove nested application data or arbitrary third-party JSON. */
+export function projectToolResultsForModel(messages: readonly ModelMessage[]): ModelMessage[] {
+  const record = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === 'object' && !Array.isArray(value);
+  return messages.map(message => {
+    if (message.role !== 'tool') return message;
+    return { ...message, content: message.content.map(part => {
+      if (part.type !== 'tool-result' || part.output.type !== 'json') return part;
+      const value = part.output.value;
+      if (!record(value) || !Object.hasOwn(value, 'data') || !record(value.ui) ||
+          typeof value.ui.uiType !== 'string' || !record(value.ui.props)) return part;
+      const { ui: _presentation, ...semantic } = value;
+      return { ...part, output: { ...part.output, value: semantic as typeof part.output.value } };
+    }) };
+  });
+}
