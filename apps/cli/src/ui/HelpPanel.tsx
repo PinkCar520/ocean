@@ -133,38 +133,45 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   const selected = selectedIndex(matches);
   const start = Math.max(0, Math.min(selected - Math.floor(listHeight / 2), matches.length - listHeight));
   const end = Math.min(matches.length, start + listHeight);
-  const columns = Math.max(2, size.columns - 5);
+  // One shared text baseline: tab text and body start at cell 3 (after border).
+  // Command rows reserve the two preceding cells for the selection marker.
+  const textInset = 2;
+  const columns = Math.max(2, size.columns - 6);
+  const rowColumns = Math.max(2, size.columns - 4);
   const current = matches[selected];
-  const nameWidth = commandSuggestionColumns(matches, columns);
+  const nameWidth = commandSuggestionColumns(matches, rowColumns);
   const usageText = current && current.name + (current.argumentHint ? ' ' + current.argumentHint : '');
   const details = current && [
     current.aliases?.length ? 'Aliases ' + current.aliases.join(', ') : '',
     sourceLabels[current.source ?? (section === 1 ? 'builtin' : 'project')],
   ].filter(Boolean).join(' · ');
 
-  return <Box flexDirection="column" width="100%" borderStyle="round" borderColor={cliColors.muted} paddingX={1} marginBottom={1}>
-    <Box gap={1} flexWrap="wrap" marginBottom={1}>
+  return <Box flexDirection="column" width="100%" borderStyle="round" borderColor={cliColors.muted} paddingRight={1} marginBottom={1}>
+    <Box paddingLeft={1} gap={1} flexWrap="wrap" marginBottom={1}>
       {sections.map((label, index) => {
         const tab = helpTabPresentation(label, index === section);
         return <Text key={label} bold={tab.bold} color={tab.color} backgroundColor={tab.backgroundColor}>{tab.label}</Text>;
       })}
     </Box>
-    {section === 0 ? <>
+    {section === 0 ? <Box flexDirection="column" paddingLeft={textInset} paddingRight={1}>
       <Text bold>Keyboard shortcuts</Text>
       <Box flexDirection="column" marginTop={1} marginBottom={1}>
         {shortcuts.map(([key, description]) => <Text key={key}><Text bold color={cliColors.accent}>{key.padEnd(11)}</Text>{description}</Text>)}
       </Box>
-    </> : <>
-      <Box marginBottom={1}>
+    </Box> : <>
+      <Box paddingLeft={textInset} paddingRight={1} marginBottom={1}>
         <Text bold>{section === 1 ? 'Built-in commands' : 'Available extensions'}</Text>
       </Box>
+      <Box flexDirection="column" paddingRight={1}>
       {matches.slice(start, end).map((item, index) => {
         const focused = start + index === selected;
-        const row = formatCommandSuggestion(item, nameWidth, columns);
+        const row = formatCommandSuggestion(item, nameWidth, rowColumns);
         return <Text key={item.name} wrap="truncate" color={focused ? cliColors.accent : undefined}>
           {selectionMarker(focused)}<Text bold={focused}>{row.name}</Text><Text dimColor={!focused}>{row.description}</Text>
         </Text>;
       })}
+      </Box>
+      <Box flexDirection="column" paddingLeft={textInset} paddingRight={1}>
       {matches.length === 0 && <Text dimColor>{section === 1 ? 'No commands available' : 'No extension commands available'}</Text>}
       {matches.length > listHeight && <Text dimColor>Showing {start + 1}–{end} of {matches.length}</Text>}
       {section === 2 && mcp.status === 'loading' && <Text dimColor>Loading MCP prompts…</Text>}
@@ -173,8 +180,9 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       {details && <Text dimColor wrap="truncate-end">{details}</Text>}
       {current && wrapAnsi(current.desc.replace(/\s+/g, ' '), columns, { hard: true }).split('\n').slice(0, 2)
         .map((line, index) => <Text wrap="truncate-end" dimColor key={index}>{line}</Text>)}
+      </Box>
     </>}
-    <Box justifyContent="space-between" alignItems="flex-end" gap={1}>
+    <Box paddingLeft={textInset} paddingRight={1} justifyContent="space-between" alignItems="flex-end" gap={1}>
       <Box flexShrink={1}>
         <Text dimColor>{section ? '↑/↓ Browse  ·  Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
       </Box>
