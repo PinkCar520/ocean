@@ -143,3 +143,43 @@ it('resolves exact configured model capabilities without GLM or provider-specifi
     else process.env.OCEAN_AUTO_COMPACT_WINDOW = previousWindow;
   }
 });
+
+it('discovers and caches native model capabilities without model-name assumptions', async () => {
+  const originalFetch = globalThis.fetch;
+  const previous = process.env.OCEAN_MODEL_CONTEXT_WINDOWS;
+  const previousWindow = process.env.OCEAN_AUTO_COMPACT_WINDOW;
+  const previousAnthropicBase = process.env.ANTHROPIC_BASE_URL;
+  const previousGeminiBase = process.env.GOOGLE_GENERATIVE_AI_BASE_URL;
+  try {
+    delete process.env.OCEAN_MODEL_CONTEXT_WINDOWS;
+    delete process.env.OCEAN_AUTO_COMPACT_WINDOW;
+    delete process.env.ANTHROPIC_BASE_URL;
+    delete process.env.GOOGLE_GENERATIVE_AI_BASE_URL;
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ max_input_tokens: 200000, max_tokens: 8192 })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ inputTokenLimit: 128000, outputTokenLimit: 8192 })));
+    globalThis.fetch = fetchMock;
+    const router = createModelRouter({ defaultAiProvider: 'anthropic', anthropicModel: 'claude-fixture', anthropicApiKey: 'fixture',
+      geminiModel: 'gemini-fixture', geminiApiKey: 'fixture', localModel: 'proxy', localBaseUrl: 'https://proxy.invalid/v1' });
+    await Promise.all([router.refreshModelCapabilities(), router.refreshModelCapabilities()]);
+    expect(router.getCompactionOptions()).toMatchObject({ contextWindow: 200000, budget: 178808, outputReserve: 8192 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://api.anthropic.com/v1/models/claude-fixture');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: 'error' });
+    router.selectModel('gemini-fixture');
+    await router.refreshModelCapabilities();
+    expect(router.getCompactionOptions()).toMatchObject({ contextWindow: 128000, budget: 106808 });
+    router.selectModel('proxy');
+    await router.refreshModelCapabilities();
+    expect(router.getCompactionOptions().contextWindow).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    process.env.OCEAN_MODEL_CONTEXT_WINDOWS = '{"anthropic/claude-fixture":64000}';
+    expect(router.getCompactionOptions('claude-fixture').contextWindow).toBe(64000);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries({ OCEAN_MODEL_CONTEXT_WINDOWS: previous, OCEAN_AUTO_COMPACT_WINDOW: previousWindow,
+      ANTHROPIC_BASE_URL: previousAnthropicBase, GOOGLE_GENERATIVE_AI_BASE_URL: previousGeminiBase })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
