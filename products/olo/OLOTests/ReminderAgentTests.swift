@@ -272,3 +272,39 @@ final class ControlledAgentRuntimeTests: XCTestCase {
         }
     }
 }
+
+
+@MainActor
+final class OLORemoteAgentReceiptTests: XCTestCase {
+    func testCommittedReplyAndPendingIdentity() throws {
+        let session = UUID(), turn = UUID()
+        func receipt(_ status: String, _ message: Any) throws -> Data {
+            try JSONSerialization.data(withJSONObject: [
+                "runId": "run_fixture", "sessionId": session.uuidString,
+                "turnId": turn.uuidString, "status": status, "message": message
+            ])
+        }
+        let pending = try OLORemoteAgentReceipt.validated(
+            receipt("queued", NSNull()), httpStatus: 202, sessionID: session, turnID: turn
+        )
+        XCTAssertNil(pending.message)
+        let complete = try OLORemoteAgentReceipt.validated(
+            receipt("succeeded", "真实回复"), httpStatus: 200, sessionID: session, turnID: turn
+        )
+        XCTAssertEqual(complete.message, "真实回复")
+        XCTAssertThrowsError(try OLORemoteAgentReceipt.validated(
+            receipt("succeeded", "真实回复"), httpStatus: 200, sessionID: session, turnID: UUID()
+        ))
+        XCTAssertThrowsError(try OLORemoteAgentReceipt.validated(
+            receipt("queued", "伪造回复"), httpStatus: 202, sessionID: session, turnID: turn
+        ))
+        XCTAssertThrowsError(try OLORemoteAgentReceipt.validated(
+            receipt("failed", NSNull()), httpStatus: 200, sessionID: session, turnID: turn
+        )) { error in
+            guard case OLORemoteAgentError.terminal = error else { return XCTFail("Expected terminal failure") }
+        }
+        XCTAssertThrowsError(try OLORemoteAgentReceipt.validated(
+            receipt("succeeded", " "), httpStatus: 200, sessionID: session, turnID: turn
+        ))
+    }
+}

@@ -112,3 +112,8 @@ Add focused tests for parsers, scheduling rules, permission-state mapping, persi
 - Apple microphone authorization: https://developer.apple.com/documentation/avfaudio/avaudioapplication/requestrecordpermission(completionhandler:)
 - Apple speech authorization: https://developer.apple.com/documentation/speech/asking-permission-to-use-speech-recognition
 - Apple live speech recognition: https://developer.apple.com/documentation/speech/recognizing-speech-in-live-audio
+
+
+### Opt-in shared remote text Agent (CD03)
+
+The existing local iPhone Agent is the default and remains the offline/device-action path. For a provisioned development launch only, set `OLO_REMOTE_AGENT_ENABLED=1`, `OLO_CONTROL_PLANE_URL` to the trusted HTTPS OLO API origin (literal loopback HTTP for local simulator), and `OLO_REMOTE_AGENT_TOKEN` to the separate device-facing Agent token. Never place the Gateway API key on the device. Provision the existing stable subject/body IDs on the server. The remote mode routes voice/text turns exclusively to the text-only Agent and does not invoke local Wake/Reminder tools or the capture-only endpoint. Unconfigured/failed remote mode never silently falls back to local actions. An explicit tap retries the same in-memory pending request; stopping waiting or entering privacy/background does not claim remote cancellation. The conversation ID survives app restart, but the pending transcript/turn ID are not persisted, so full restart recovery of an unresolved client turn is not yet supported. No product release enablement, device actions, or physical-device acceptance is implied.
