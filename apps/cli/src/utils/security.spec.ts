@@ -185,6 +185,23 @@ describe('CLI workspace security', () => {
     });
   });
 
+  it('filters root ignore rules from search and discovery without broadening Read policy', async () => {
+    const cwd = await import('node:fs/promises').then(fs => fs.realpath(workspace));
+    const ctx = { cwd, userId: 'u1', sessionId: 's1' };
+    await writeFile(path.join(cwd, '.gitignore'), 'generated/\n');
+    await writeFile(path.join(cwd, '.rgignore'), 'noise.txt\n');
+    await mkdir(path.join(cwd, 'generated'));
+    await writeFile(path.join(cwd, 'generated', 'bundle.txt'), 'needle');
+    await writeFile(path.join(cwd, 'noise.txt'), 'needle');
+    await writeFile(path.join(cwd, 'visible.txt'), 'needle');
+    await writeFile(path.join(cwd, 'denied.txt'), 'needle');
+    const canRead = (file: string) => !file.endsWith('denied.txt');
+    expect(await createGrepTool(canRead).execute({ pattern: 'needle', output_mode: 'files_with_matches' }, ctx))
+      .toMatchObject({ data: { matches: ['visible.txt'] } });
+    expect(await createGlobTool(canRead).execute({ pattern: '**/*.txt' }, ctx))
+      .toMatchObject({ data: { files: ['visible.txt'] } });
+  });
+
   it('searches patterns without invoking a shell', async () => {
     await writeFile(path.join(workspace, 'sample.txt'), 'needle here\n');
     const marker = path.join(outside, 'injected');
