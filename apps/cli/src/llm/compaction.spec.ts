@@ -541,3 +541,22 @@ it('extracts session memory into the existing manifest without activating a comp
     expect(store.sessionMemoryPath(session.id, root)).toBeUndefined();
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+it('does not trigger compaction solely because an edit receipt has a large UI preview', async () => {
+  generate.mockClear();
+  const messages: ModelMessage[] = [
+    { role: 'user', content: 'Add a model label' },
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'edit-ui', toolName: 'file_edit', input: {} }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'edit-ui', toolName: 'file_edit', output: {
+      type: 'json', value: { data: { checkpointId: 'cp', path: 'StatusBar.tsx', replaced: true },
+        ui: { uiType: 'file_preview', props: { content: 'large file source '.repeat(5000) } } },
+    } }] },
+  ];
+  const original = structuredClone(messages);
+  const persist = vi.fn();
+  expect(contextTokens(messages)).toBeLessThan(1000);
+  await compactContext(messages, { model: {}, systemPrompt: '', budget: 1000, scope: 'edit-ui-budget', persist });
+  expect(messages).toEqual(original);
+  expect(generate).not.toHaveBeenCalled();
+  expect(persist).not.toHaveBeenCalled();
+});
