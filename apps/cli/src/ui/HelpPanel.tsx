@@ -3,7 +3,7 @@ import { Box, Text, useStdout } from 'ink';
 import wrapAnsi from 'wrap-ansi';
 import { useOceanInput, type OceanInputHandler } from '../hooks/useOceanInput.js';
 import { builtinCommandName, commandCatalog, commandSuggestions, type CommandDescriptor } from './slashCommands.js';
-import { commandSuggestionColumns, formatCommandSuggestion } from './PromptInputFooterSuggestions.js';
+import { commandSuggestionColumns, formatCommandSuggestion, truncateToWidth } from './PromptInputFooterSuggestions.js';
 import { selectionMarker } from './design/symbols.js';
 import { cliColors, resolveCliColors } from './design/tokens.js';
 import { resolveCliTheme } from './design/theme.js';
@@ -167,10 +167,11 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   const current = matches[selected];
   const nameWidth = commandSuggestionColumns(matches, rowColumns);
   const usageText = current && current.name + (current.argumentHint ? ' ' + current.argumentHint : '');
-  const details = current && [
-    current.aliases?.length ? 'Aliases ' + current.aliases.join(', ') : '',
-    sourceLabels[current.source ?? (section === 'Commands' ? 'builtin' : 'project')],
-  ].filter(Boolean).join(' · ');
+  const extensionSource = section === 'Extensions' && current ? sourceLabels[current.source ?? 'project'] : undefined;
+  const descriptionLines = section === 'Extensions' && current?.desc.trim()
+    ? wrapAnsi(current.desc.replace(/\s+/g, ' ').trim(), columns, { hard: true }).split('\n')
+    : [];
+  const dark = resolveCliTheme(process.env) === 'dark';
 
   return <Box flexDirection="column" width="100%" borderStyle="round" borderColor={cliColors.muted} paddingRight={1} marginBottom={1}>
     <Box paddingLeft={1} paddingRight={1} gap={1} alignItems="flex-start" marginBottom={1}>
@@ -219,10 +220,17 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       {matches.length > listHeight && <Text dimColor>Showing {start + 1}–{end} of {matches.length}</Text>}
       {section === 'Extensions' && mcp.status === 'loading' && <Text dimColor>Loading MCP prompts…</Text>}
       {section === 'Extensions' && mcp.status === 'unavailable' && <Text dimColor>MCP prompts unavailable</Text>}
-      {usageText && <Box marginTop={1}><Text bold wrap="truncate-end">{usageText}</Text></Box>}
-      {section === 'Extensions' && details && <Text dimColor wrap="truncate-end">{details}</Text>}
-      {section === 'Extensions' && current && wrapAnsi(current.desc.replace(/\s+/g, ' '), columns, { hard: true }).split('\n').slice(0, 2)
-        .map((line, index) => <Text wrap="truncate-end" dimColor key={index}>{line}</Text>)}
+      {usageText && <Box marginTop={1} gap={1} flexWrap="wrap" alignItems="flex-start">
+        <Text bold wrap="truncate-end">{usageText}</Text>
+        {extensionSource && <Text color={cliColors.monochrome ? undefined : dark ? '#E5E5E5' : '#666666'}
+          backgroundColor={cliColors.monochrome ? undefined : dark ? '#525252' : '#E5E5E5'}>{' ' + extensionSource + ' '}</Text>}
+        {extensionSource && current?.aliases?.length ? <Text dimColor>{'Aliases ' + current.aliases.join(', ')}</Text> : null}
+      </Box>}
+      {descriptionLines.length > 0 && <Box flexDirection="column" marginTop={1}>
+        {descriptionLines.slice(0, 2).map((line, index) => <Text wrap="truncate-end" key={index}>
+          {index === 1 && descriptionLines.length > 2 ? truncateToWidth(line + '…', columns) : line}
+        </Text>)}
+      </Box>}
       </Box>
     </>}
     <Box paddingLeft={textInset} paddingRight={1} marginTop={isCommandSection(section) ? 1 : 0}>
