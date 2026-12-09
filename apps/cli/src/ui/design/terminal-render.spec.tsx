@@ -239,6 +239,13 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toContain(helpTabPresentation('Extensions', true).label);
       expect(t.read()).toMatch(/│ {2}Available extensions/);
       expect(t.read()).toMatch(/│ {2}\/review-code\s+Project skill\s*│\r?\n│\s*│\r?\n│ {2}Review a code change/);
+      const extensionLines = t.read().split('\n');
+      const headerLine = extensionLines.find(line => line.includes('Overview') && /Help\s*│$/.test(line));
+      const sourceLine = extensionLines.find(line => /│ {2}\/review-code\s+Project skill\s*│$/.test(line));
+      expect(headerLine).toBeDefined();
+      expect(sourceLine).toBeDefined();
+      expect(stringWidth(sourceLine!)).toBe(80);
+      expect(sourceLine!.match(/Project skill( +)│$/)?.[1]).toBe(headerLine!.match(/Help( +)│$/)?.[1]);
       expect(t.read()).toMatch(/│ {2}Review a code change\s*│\r?\n│\s*│\r?\n│ {2}↑\/↓ Browse/);
       expect(t.read()).toMatch(/│❯ \/review-code/);
       expect(t.read()).toMatch(/│\s+Available extensions\s*│\r?\n│\s*│/);
