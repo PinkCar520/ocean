@@ -147,19 +147,39 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
 
   function getCompactionOptions(modelId?: string) {
     const resolved = resolveModel(modelId ?? selection.model ?? undefined);
-    if (resolved.provider !== 'deepseek') return {};
-    // Reference autoCompact.ts: derive the threshold from the model window,
-    // reserve summary output and an independent proactive compaction buffer.
-    // Native DeepSeek capacity: https://api-docs.deepseek.com/quick_start/pricing/
-    // Unknown/custom compatible endpoints keep the conservative fallback.
-    const native = /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/.test(resolved.baseURL);
-    const known = /^(?:deepseek-flash|deepseek-v4-flash|deepseek-v4-pro)$/.test(resolved.id);
+    const nativeDeepSeek = resolved.provider === 'deepseek' &&
+      /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/.test(resolved.baseURL) &&
+      /^(?:deepseek-flash|deepseek-v4-flash|deepseek-v4-pro)$/.test(resolved.id);
+    // Only verified model/endpoint combinations get a built-in window.
+    // ZCode recommends 500K for GLM-5.4, below the advertised 1M limit:
+    // https://zcode.z.ai/en/docs/configuration
+    // Alibaba's exact model: https://help.aliyun.com/en/model-studio/glm-5-4-by-zhipu
+    const compatible = ['openai', 'dashscope', 'local'].includes(resolved.provider);
+    const nativeGlm = compatible && resolved.id === 'glm-5.4' &&
+      /^https:\/\/(?:open\.bigmodel\.cn|api\.z\.ai)\/api\/(?:coding\/)?paas\/v4\/?$/.test(resolved.baseURL);
+    const alibabaGlm = resolved.provider === 'dashscope' && resolved.id === 'ZHIPU/GLM-5.4' &&
+      /^https:\/\/dashscope\.aliyuncs\.com\/compatible-mode\/v1\/?$/.test(resolved.baseURL);
+    const summary = resolved.provider === 'deepseek' ? { summaryModel: getModel(resolved.id, 'summary') } : {};
+    // Exact provider/model overrides are host configuration, not model input.
+    // A custom proxy never inherits a native model's advertised capacity.
+    let explicit: unknown;
+    const overrides = process.env.OCEAN_MODEL_CONTEXT_WINDOWS;
+    if (overrides) {
+      let parsed: unknown;
+      try { parsed = JSON.parse(overrides); } catch { throw new Error('Invalid OCEAN_MODEL_CONTEXT_WINDOWS JSON'); }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid OCEAN_MODEL_CONTEXT_WINDOWS map');
+      const key = resolved.provider + '/' + resolved.id;
+      if (Object.hasOwn(parsed, key)) explicit = (parsed as Record<string, unknown>)[key];
+      if (explicit !== undefined && (typeof explicit !== 'number' || !Number.isSafeInteger(explicit) || explicit < 40000))
+        throw new Error('Invalid configured model context window; expected at least 40000 tokens');
+    }
     const configured = Number(process.env.OCEAN_AUTO_COMPACT_WINDOW);
-    const window = Number.isSafeInteger(configured) && configured >= 40000 ? Math.min(1000000, configured) : 1000000;
-    return {
-      summaryModel: getModel(resolved.id, 'summary'),
-      ...(native && known ? { contextWindow: window, budget: window - 20000 - 13000 - 4096, outputReserve: 20000, toolReserve: 4096 } : {}),
-    };
+    const knownWindow = nativeDeepSeek ? 1000000 : nativeGlm || alibabaGlm ? 500000 : undefined;
+    const window = typeof explicit === 'number' ? explicit : knownWindow !== undefined
+      ? (Number.isSafeInteger(configured) && configured >= 40000 ? Math.min(knownWindow, configured) : knownWindow)
+      : undefined;
+    if (window === undefined) return summary;
+    return { ...summary, contextWindow: window, budget: window - 20000 - 13000 - 4096, outputReserve: 20000, toolReserve: 4096 };
   }
 
   return {
