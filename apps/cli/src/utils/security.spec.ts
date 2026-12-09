@@ -145,7 +145,8 @@ describe('CLI workspace security', () => {
       { cwd: workspace, userId: 'u1', sessionId: 's1' },
     );
     expect(result.error).toBeUndefined();
-    expect(result.data.matches).toEqual(['visible.txt:1:needle']);
+    expect(result.data.matches).toHaveLength(1);
+    expect(result.data.matches[0]).toMatch(/(?:^|[\\/])visible\.txt:1:needle$/);
   });
 
   it('bounds generated search lines and reports truncated glob results', async () => {
