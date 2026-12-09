@@ -26,7 +26,7 @@ export async function renderTerminal(node: React.ReactNode, options: RenderOptio
   const entry = import.meta.resolve('ink');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', entry), 'utf8')) as { version: string };
   if (pkg.version !== '6.8.0') throw new Error('Ocean terminal cursor adapter requires Ink 6.8.0');
-  const { default: instances } = await import(new URL('../input/instances.js', entry).href) as { default: WeakMap<object, InkInstance> };
+  const { default: instances } = await import(new URL('./instances.js', entry).href) as { default: WeakMap<object, InkInstance> };
   const accessibility = /^(1|true|yes|on)$/i.test(process.env.OCEAN_CLI_ACCESSIBILITY ?? '');
   // The terminal's first visible frame can precede Ink useInput's passive
   // effect. Acquire raw input before painting, so committed IME bytes and
