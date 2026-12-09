@@ -98,18 +98,24 @@ export function ensureToolResultPairing(messages: readonly ModelMessage[]): void
 /** Model-only projection of Ocean's ToolResult envelope. Keep the durable
  * transcript, original UI, checkpoint, error and persisted-output evidence.
  * Do not remove nested application data or arbitrary third-party JSON. */
-export function projectToolResultsForModel(messages: readonly ModelMessage[]): ModelMessage[] {
+export function projectToolResultValue(value: unknown): unknown {
   const record = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (!record(value) || !Object.hasOwn(value, 'data') || !record(value.ui) ||
+      typeof value.ui.uiType !== 'string' || !record(value.ui.props)) return value;
+  const { ui: _presentation, ...semantic } = value;
+  return semantic;
+}
+
+export function projectToolResultsForModel(messages: readonly ModelMessage[]): ModelMessage[] {
   return messages.map(message => {
     if (message.role !== 'tool') return message;
-    return { ...message, content: message.content.map(part => {
+    const content = message.content.map(part => {
       if (part.type !== 'tool-result' || part.output.type !== 'json') return part;
-      const value = part.output.value;
-      if (!record(value) || !Object.hasOwn(value, 'data') || !record(value.ui) ||
-          typeof value.ui.uiType !== 'string' || !record(value.ui.props)) return part;
-      const { ui: _presentation, ...semantic } = value;
-      return { ...part, output: { ...part.output, value: semantic as typeof part.output.value } };
-    }) };
+      const value = projectToolResultValue(part.output.value);
+      return value === part.output.value ? part :
+        { ...part, output: { ...part.output, value: value as typeof part.output.value } };
+    });
+    return content.every((part, i) => part === message.content[i]) ? message : { ...message, content };
   });
 }
