@@ -117,3 +117,29 @@ it('uses non-thinking summaries and a bounded budget for native DeepSeek Flash o
   const custom = createModelRouter({ deepseekModel: 'deepseek-flash', deepseekBaseUrl: 'https://fixture.invalid/v1' });
   expect(custom.getCompactionOptions().budget).toBeUndefined();
 });
+
+it('uses the vendor-recommended GLM window only for known endpoints and allows exact per-model overrides', () => {
+  const previous = process.env.OCEAN_MODEL_CONTEXT_WINDOWS;
+  const previousWindow = process.env.OCEAN_AUTO_COMPACT_WINDOW;
+  try {
+    delete process.env.OCEAN_MODEL_CONTEXT_WINDOWS;
+    delete process.env.OCEAN_AUTO_COMPACT_WINDOW;
+    const native = createModelRouter({ defaultAiProvider: 'openai', openaiModel: 'glm-5.4,other',
+      openaiBaseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4' });
+    expect(native.getCompactionOptions('glm-5.4')).toMatchObject({ contextWindow: 500000, budget: 462904 });
+    expect(native.getCompactionOptions('other').contextWindow).toBeUndefined();
+    const custom = createModelRouter({ defaultAiProvider: 'openai', openaiModel: 'glm-5.4,other',
+      openaiBaseUrl: 'https://fixture.invalid/v1' });
+    expect(custom.getCompactionOptions('glm-5.4').contextWindow).toBeUndefined();
+    process.env.OCEAN_MODEL_CONTEXT_WINDOWS = '{"openai/glm-5.4": 200000, "local/glm-5.4": 80000}';
+    expect(custom.getCompactionOptions('glm-5.4')).toMatchObject({ contextWindow: 200000, budget: 162904 });
+    expect(custom.getCompactionOptions('other').contextWindow).toBeUndefined();
+    process.env.OCEAN_MODEL_CONTEXT_WINDOWS = '{"openai/glm-5.4": 1000}';
+    expect(() => custom.getCompactionOptions('glm-5.4')).toThrow('Invalid configured model context window');
+  } finally {
+    if (previous === undefined) delete process.env.OCEAN_MODEL_CONTEXT_WINDOWS;
+    else process.env.OCEAN_MODEL_CONTEXT_WINDOWS = previous;
+    if (previousWindow === undefined) delete process.env.OCEAN_AUTO_COMPACT_WINDOW;
+    else process.env.OCEAN_AUTO_COMPACT_WINDOW = previousWindow;
+  }
+});
