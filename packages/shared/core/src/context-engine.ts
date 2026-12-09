@@ -1,3 +1,5 @@
+import type { ModelContextCapabilities } from './modelCatalog.js';
+
 /** Host-neutral context layers and post-compaction acceptance contract. */
 export interface ContextLayers<T> {
   /** Immutable constraints and current task intent. Never summarized away. */
@@ -124,4 +126,25 @@ export function validateContextBoundary(
       throw new ContextBudgetError('Compaction boundary splits a tool invocation and result');
   }
   if (calls.size) throw new ContextBudgetError('Unsettled tool invocation in context');
+}
+
+/** Reference autoCompact.ts: reserve at most the model's allowed summary
+ * output, then leave independent proactive headroom. Unknown models keep the
+ * existing Host fallback instead of inventing a provider capability. */
+export function deriveModelContextBudget(
+  capabilities: ModelContextCapabilities,
+  configuredWindow?: number,
+): { contextWindow: number; budget: number; outputReserve: number; toolReserve: number } {
+  const window = capabilities.contextWindow;
+  const maxOutput = capabilities.maxOutputTokens;
+  if (!Number.isSafeInteger(window) || window < 40000 ||
+      (maxOutput !== undefined && (!Number.isSafeInteger(maxOutput) || maxOutput < 1 || maxOutput >= window)))
+    throw new ContextBudgetError('Invalid model context capabilities');
+  const contextWindow = configuredWindow !== undefined && Number.isSafeInteger(configuredWindow) && configuredWindow >= 40000
+    ? Math.min(window, configuredWindow) : window;
+  const outputReserve = Math.min(maxOutput ?? 20000, 20000);
+  // The reference's 13K buffer is separate from summary output. Do not
+  // subtract an additional fixed tool allowance from this threshold.
+  const budget = contextWindow - outputReserve - 13000;
+  return { contextWindow, budget, outputReserve, toolReserve: 0 };
 }
