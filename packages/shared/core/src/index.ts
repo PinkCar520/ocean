@@ -180,7 +180,7 @@ export { MemoryRuntimeEventStore } from './runtime-memory-store.js';
 export { AgentRuntime } from './agent-runtime.js';
 export { ToolRuntime, normalizeToolOutput, InvalidToolInput } from './tool-runtime.js';
 export type { ToolDescriptor, ToolAuthorization, ToolPolicyContext, SkillActivationApproval } from './tool-runtime.js';
-export { assembleContext, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from './context-engine.js';
+export { assembleContext, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError, deriveModelContextBudget } from './context-engine.js';
 export type { ContextLayers, ContextBudgetEvidence } from './context-engine.js';
 export { resolveSkills, skillAllowedTools, skillScopesAllowTool, skillRequiresToolApproval, skillRevisionDigest, skillPermissionContextDigest, skillApprovalPolicyVersion, skillActivationAuthorizesCommand, skillCommandAllows, parseSkillCommandRules, skillCommandRulesMatch, parseBooleanFrontmatter } from './skills-runtime.js';
 export type { SkillDescriptor, SkillActivation, SkillBinding } from './skills-runtime.js';
@@ -230,8 +230,8 @@ export { recordApprovalCancellation } from './observability/agentTrace.js';
 
 export { recordSkillActivation, traceMcpOperation, traceSubagentExecution, recordSubagentLifecycle, recordSkillBindings } from './observability/agentTrace.js';
 
-export { MODEL_PROVIDER_IDS, buildModelCatalog, resolveConfiguredModel, ModelSelectionError } from './modelCatalog.js';
-export type { ModelProviderId, ConfiguredModel } from './modelCatalog.js';
+export { MODEL_PROVIDER_IDS, buildModelCatalog, resolveConfiguredModel, ModelSelectionError, resolveModelContextCapabilities } from './modelCatalog.js';
+export type { ModelProviderId, ConfiguredModel, ModelContextCapabilities } from './modelCatalog.js';
 
 export { PERSISTED_EMBEDDING_DIMENSIONS, validatePersistedEmbedding, validatePersistedEmbeddingBatch, bindPersistedEmbedding, bindPersistedEmbeddingBatch } from './embeddingContract.js';
 export type { EmbeddingProviderPort, BatchEmbeddingProviderPort } from './embeddingContract.js';
