@@ -13,6 +13,8 @@ export interface ToolDefinition<TInput = any, TOutput = any> {
 }
 
 export interface ToolContext {
+  /** Host-only @ discovery; model-facing Glob remains bounded. */
+  referenceDiscovery?: boolean;
   /** Native interactive Host trust guard, never supplied by model arguments. */
   verifyWorkspaceTrust?: () => void;
   /** Canonical additional roots supplied by the trusted Host. */
