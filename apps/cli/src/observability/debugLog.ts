@@ -1,3 +1,4 @@
+import { extractConnectionErrorDetails } from './errorUtils.js';
 import { closeSync, mkdtempSync, openSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -28,7 +29,7 @@ type Correlation = { traceId?: string; spanId?: string };
 type Evidence = Correlation & { requestId: string; provider: Provider; purpose: Purpose } & (
   { event: 'provider.request'; bodyBytes?: number } |
   { event: 'provider.headers'; status: number; elapsedMs: number } |
-  { event: 'provider.fetch_failed'; elapsedMs: number; cancelled: boolean }
+  { event: 'provider.fetch_failed'; elapsedMs: number; cancelled: boolean; connectionCode?: string; sslError?: boolean }
 );
 type Sink = { fd: number; path: string; bytes: number; full: boolean; failed: boolean; writer: BufferedWriter; filter: DebugFilter | null };
 let sink: Sink | undefined;
@@ -133,7 +134,10 @@ export async function diagnosticProviderFetch(provider: Provider, purpose: Purpo
     writeEvidence(current, { ...base, event: 'provider.headers', status: response.status, elapsedMs: Math.round(performance.now() - started) });
     return response;
   } catch (error) {
-    writeEvidence(current, { ...base, event: 'provider.fetch_failed', elapsedMs: Math.round(performance.now() - started), cancelled: init?.signal?.aborted === true });
+    const details = extractConnectionErrorDetails(error);
+    const code = details?.code;
+    const safeCode = code && /^(?:E[A-Z0-9_]{1,63}|CERT_[A-Z_]+|UNABLE_TO_[A-Z_]+|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|HOSTNAME_MISMATCH|PATH_LENGTH_EXCEEDED)$/.test(code) ? code : undefined;
+    writeEvidence(current, { ...base, event: 'provider.fetch_failed', elapsedMs: Math.round(performance.now() - started), cancelled: init?.signal?.aborted === true, ...(safeCode && { connectionCode: safeCode, sslError: details?.isSSLError }) });
     throw error;
   }
 }
