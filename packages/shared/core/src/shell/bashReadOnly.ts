@@ -1,5 +1,6 @@
 import { GIT_READ_ONLY_COMMANDS, validateFlags } from './readOnlyValidation.js';
 import { parseShellCommand } from '../shell-ast.js';
+import { literalSearchOperands, literalFindOperands } from './searchOperands.js';
 
 export type LiteralBashSegment = { text: string; words: string[]; operator?: '&&' | '||' | ';' | '|' };
 
@@ -70,16 +71,8 @@ export function literalBashReadOnly(segment: LiteralBashSegment): BashReadOnly |
     const paths = fileOperands(rest, flags);
     return paths ? { paths, filesOnly: true } : undefined;
   }
-  if (exe === 'grep' || exe === 'rg') {
-    let i = 0;
-    while (i < args.length && /^-[inHFlwcq]+$/.test(args[i])) i++;
-    if (args[i] === '--') i++;
-    const pattern = args[i++];
-    if (!pattern || pattern.startsWith('-')) return;
-    const paths = args.slice(i);
-    if (paths.length && paths.every(safePath)) return { paths, filesOnly: true };
-    return;
-  }
+  if (exe === 'grep' || exe === 'rg') return literalSearchOperands(exe, args, safePath);
+  if (exe === 'find') return literalFindOperands(args, safePath);
   if (exe !== 'git') return;
   const [sub, ...rest] = args;
   if (sub === 'remote' && rest.every(v => v === '-v' || v === '--verbose')) return { paths: [], git: true };

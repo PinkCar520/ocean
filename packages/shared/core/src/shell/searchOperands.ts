@@ -1,0 +1,106 @@
+import { RIPGREP_READ_ONLY_COMMANDS, validateFlagArgument, type FlagArgType } from './readOnlyValidation.js';
+
+/** The source reference separates flag validation and parsePatternCommand.
+ * Keep both in a single pass here: an accepted option must consume exactly
+ * the same argv words when extracting search inputs. File-taking flags are
+ * separate read operands, never just a pattern or ignored flag value. */
+const GREP_FLAGS: Record<string, FlagArgType> = {
+  '-e':'string','--regexp':'string','-f':'string','--file':'string',
+  '-F':'none','--fixed-strings':'none','-G':'none','--basic-regexp':'none',
+  '-E':'none','--extended-regexp':'none','-i':'none','--ignore-case':'none',
+  '-v':'none','--invert-match':'none','-w':'none','--word-regexp':'none',
+  '-x':'none','--line-regexp':'none','-c':'none','--count':'none',
+  '-l':'none','--files-with-matches':'none','-L':'none','--files-without-match':'none',
+  '-m':'number','--max-count':'number','-o':'none','--only-matching':'none',
+  '-q':'none','--quiet':'none','--silent':'none','-s':'none','--no-messages':'none',
+  '-b':'none','--byte-offset':'none','-H':'none','--with-filename':'none',
+  '-h':'none','--no-filename':'none','-n':'none','--line-number':'none',
+  '-A':'number','--after-context':'number','-B':'number','--before-context':'number',
+  '-C':'number','--context':'number','--color':'string','--colour':'string',
+};
+const RG_FLAGS = RIPGREP_READ_ONLY_COMMANDS.rg.safeFlags;
+const RG_EXCLUDED = new Set([
+  '-L','--follow','-z','-u','--hidden','--no-ignore','--debug',
+  '--type-list','--help','--version','--',
+]);
+const PATTERN_FLAGS = new Set(['-e','--regexp','-f','--file']);
+const FILE_FLAGS = new Set(['-f','--file']);
+const COLOR_FLAGS = new Set(['--color','--colour']);
+
+export type SearchOperandEvidence = { paths: string[]; filesOnly: true };
+export function literalSearchOperands(exe: 'rg'|'grep', args: string[], safePath: (value: string) => boolean): SearchOperandEvidence | undefined {
+  const flags = exe === 'rg' ? RG_FLAGS : GREP_FLAGS;
+  let options = true, explicitPattern = false;
+  const positionals: string[] = [], patternFiles: string[] = [];
+  const accept = (flag: string, value?: string) => {
+    const type = Object.hasOwn(flags,flag) ? flags[flag] : undefined;
+    if (!type || (exe === 'rg' && RG_EXCLUDED.has(flag))) return false;
+    if (type === 'none') return value === undefined;
+    if (value === undefined || !validateFlagArgument(value,type)) return false;
+    if (COLOR_FLAGS.has(flag) && !['never','auto','always'].includes(value)) return false;
+    if (PATTERN_FLAGS.has(flag)) {
+      explicitPattern = true;
+      if (FILE_FLAGS.has(flag)) {
+        if (!safePath(value)) return false;
+        patternFiles.push(value);
+      }
+    }
+    return true;
+  };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (options && arg === '--') { options = false; continue; }
+    if (!options || !arg.startsWith('-') || arg === '-') { positionals.push(arg); continue; }
+    if (arg.startsWith('--')) {
+      const equal = arg.indexOf('=');
+      const flag = equal < 0 ? arg : arg.slice(0,equal);
+      if (!Object.hasOwn(flags,flag)) return;
+      const type = flags[flag];
+      const value = equal >= 0 ? arg.slice(equal+1) : type !== 'none' ? args[++i] : undefined;
+      if (!accept(flag,value)) return;
+      continue;
+    }
+    // POSIX/GNU short bundles: a value-taking option consumes the entire
+    // remainder (or exactly one following argument), ending the bundle.
+    for (let j = 1; j < arg.length; j++) {
+      const flag = '-' + arg[j];
+      if (!Object.hasOwn(flags,flag)) return;
+      if (flags[flag] === 'none') { if (!accept(flag)) return; continue; }
+      const value = j+1 < arg.length ? arg.slice(j+1) : args[++i];
+      if (!accept(flag,value)) return;
+      break;
+    }
+  }
+  // Without an explicit -e/-f pattern, the first positional is the pattern.
+  const files = explicitPattern ? positionals : positionals.slice(1);
+  // rg's default directory traversal and grep's implicit stdin depend on
+  // runtime state. Do not authorize either by guessing search inputs.
+  if (!files.length || files.some(value => !safePath(value))) return;
+  return { paths: [...new Set([...patternFiles,...files])], filesOnly: true };
+}
+
+/** Reference find path/predicate separation. Only a literal starting file
+ * or a zero-depth search is proven here. Recursive directory traversal
+ * needs per-descendant enforcement, not just approval of the root. */
+export function literalFindOperands(args: string[], safePath: (value: string) => boolean): { paths: string[]; filesOnly: boolean } | undefined {
+  let i = 0;
+  if (args[i] === '-P') i++;
+  const roots: string[] = [];
+  while (i < args.length && !args[i].startsWith('-')) {
+    if (!safePath(args[i])) return;
+    roots.push(args[i++]);
+  }
+  if (!roots.length) return;
+  let zeroDepth = false;
+  for (; i < args.length; i++) {
+    const flag = args[i];
+    if (flag === '-print' || flag === '-print0') continue;
+    if (flag === '-maxdepth' && args[i+1] === '0') { zeroDepth = true; i++; continue; }
+    if (flag === '-type' && /^[fdl]$/.test(args[i+1] ?? '')) { i++; continue; }
+    if (['-name','-iname'].includes(flag) && !!args[i+1] && !args[i+1].startsWith('-')) { i++; continue; }
+    // No -exec/-delete/-fprint, reference-file predicates, link-following,
+    // alternate roots or arbitrary expressions in the automatically allowed subset.
+    return;
+  }
+  return { paths: roots, filesOnly: !zeroDepth };
+}

@@ -213,6 +213,16 @@ it('native Bash authorization follows actual rules and resolved file boundaries'
     const evaluate = (command:string) => authorization.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}});
     expect(await evaluate('cat README.md')).toBe('allow');
     expect(await evaluate('cat protected.txt')).toBe('deny');
+    await mkdir(path.join(root,'src'));
+    await writeFile(path.join(root,'src','public.txt'),'fixture');
+    expect(await evaluate('grep -in -C1 fixture README.md')).toBe('allow');
+    expect(await evaluate('rg -e fixture -- README.md')).toBe('allow');
+    expect(await evaluate('grep -f protected.txt README.md')).toBe('deny');
+    expect(await evaluate('rg -f protected.txt README.md')).toBe('deny');
+    expect(await evaluate('rg fixture src')).toBe('ask');
+    expect(await evaluate('find src -print')).toBe('ask');
+    expect(await evaluate('find src -maxdepth 0 -print')).toBe('allow');
+    expect(await evaluate('find protected.txt -print')).toBe('deny');
     expect(await evaluate('pnpm test --filter cli')).toBe('allow');
     expect(await evaluate('pnpm test && git push')).toBe('deny');
     expect(await evaluate('timeout 10 git push')).toBe('deny');

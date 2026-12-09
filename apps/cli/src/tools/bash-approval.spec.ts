@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { literalBashReadOnly, splitLiteralBash } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -79,4 +80,26 @@ it('retains Deny/Ask through reference wrapper/env normalization without grantin
   }
   expect(await evaluate('timeout 10 pnpm test')).toBe('ask');
   expect(await evaluate('echo "git push"')).toBe('allow');
+});
+
+
+it('extracts search operands using the actual value-taking flag grammar', () => {
+  const classify = (command:string) => {
+    const segments = splitLiteralBash(command);
+    return segments?.length === 1 ? literalBashReadOnly(segments[0]) : undefined;
+  };
+  expect(classify('rg -in -C2 -e pattern src/file.ts')).toEqual({paths:['src/file.ts'],filesOnly:true});
+  expect(classify('rg --regexp=pattern --max-count=3 README.md')).toEqual({paths:['README.md'],filesOnly:true});
+  expect(classify('grep -n -f patterns.txt -- README.md')).toEqual({paths:['patterns.txt','README.md'],filesOnly:true});
+  expect(classify('grep -e pattern -fpatterns.txt README.md')).toEqual({paths:['patterns.txt','README.md'],filesOnly:true});
+  expect(classify('grep -- pattern README.md')).toEqual({paths:['README.md'],filesOnly:true});
+  expect(classify('find README.md -type f -print')).toEqual({paths:['README.md'],filesOnly:true});
+  expect(classify('find src -maxdepth 0 -type d -print')).toEqual({paths:['src'],filesOnly:false});
+  for (const command of ['rg pattern','rg --pre helper pattern README.md','rg -L pattern src',
+    'rg -f ../patterns.txt README.md','grep --exclude-from=patterns.txt pattern README.md',
+    'grep -R pattern src','grep -e pattern','grep -C -n README.md',
+    'find -L src -print','find src -delete','find src -newer /tmp/reference',
+    'find src -fprint result.txt','find src -maxdepth 1']) {
+    expect(classify(command),command).toBeUndefined();
+  }
 });
