@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { normalizeDebugArguments } from './observability/debugArguments.js';
 import { enableContentCapture, closeContentCapture } from './observability/contentCapture.js';
 
 /**
@@ -87,6 +88,7 @@ program
   .option('-d, --debug', 'Enable local diagnostic metadata logging')
   .option('--debug-content', 'Explicitly capture sensitive request bodies and decoded responses locally; review before sharing')
   .option('--debug-file <path>', 'Write local diagnostics to a new private file')
+  .option('--debug-to-stderr', 'Mirror metadata diagnostics to stderr')
   .option('--debug-filter <categories>', 'Include or exclude diagnostic categories (comma-separated)')
   .addOption(new Option('--input-format <format>', 'Print input format').choices(['text', 'stream-json']))
   .option('--replay-user-messages', 'Acknowledge each structured user message')
@@ -116,8 +118,8 @@ program
   .option('--gateway', '通过 Gateway Run API 执行（统一工具/审批/审计）')
   .option('--remote-workspace <id>', 'Attach an enrolled workspace to the Gateway session')
   .action(async (query, options) => {
-    if (options.debug || options.debugFile || options.debugFilter || options.debugContent) {
-      const debugFile = enableDebugLogging(options.debugFile, options.debugFilter);
+    if (options.debug || options.debugFile || options.debugFilter || options.debugContent || options.debugToStderr) {
+      const debugFile = enableDebugLogging(options.debugFile, options.debugFilter, options.debugToStderr === true);
       console.error(debugFile ? '[Diagnostics] ' + debugFile : '[Diagnostics] DEBUG_LOG_UNAVAILABLE');
     }
     if (options.debugContent) {
@@ -433,7 +435,7 @@ registerVoiceCommands(program);
 registerRemoteCommands(program);
 registerSessionCommands(program);
 
-await program.parseAsync(process.argv).catch((error: unknown) => {
+await program.parseAsync(normalizeDebugArguments(process.argv)).catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 }).finally(async () => {

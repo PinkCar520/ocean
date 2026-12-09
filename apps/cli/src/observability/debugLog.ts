@@ -34,19 +34,19 @@ type Evidence = Correlation & { requestId: string; provider: Provider; purpose: 
   { event: 'provider.headers'; status: number; elapsedMs: number } |
   { event: 'provider.fetch_failed'; elapsedMs: number; cancelled: boolean; connectionCode?: string; sslError?: boolean }
 );
-type Sink = { fd: number; path: string; bytes: number; full: boolean; failed: boolean; writer: BufferedWriter; filter: DebugFilter | null };
+type Sink = { fd: number; path: string; bytes: number; full: boolean; failed: boolean; writer: BufferedWriter; filter: DebugFilter | null; stderr: boolean };
 let sink: Sink | undefined;
 // A direct process.exit() skips async finalizers. Drain the bounded synchronous
 // writer on exit as in the reference explicit-debug lifecycle.
 function onProcessExit(): void { closeDebugLogging(); }
 
 /** Explicit launcher or user-command opt-in only. Never append to an existing file or follow a final symlink. */
-export function enableDebugLogging(file?: string, filter?: string): string | undefined {
+export function enableDebugLogging(file?: string, filter?: string, stderr = false): string | undefined {
   if (sink) return sink.path;
   try {
     const path = file === undefined ? join(mkdtempSync(join(tmpdir(), 'ocean-debug-')), 'debug.jsonl') : resolve(file);
     const fd = openSync(path, 'wx+', 0o600);
-    const current: Sink = { fd, path, bytes: 0, full: false, failed: false, filter: parseDebugFilter(filter),
+    const current: Sink = { fd, path, bytes: 0, full: false, failed: false, filter: parseDebugFilter(filter), stderr,
       writer: createBufferedWriter({ maxBufferSize: 100, maxBufferBytes: 64 * 1024, flushIntervalMs: 1000,
         writeFn(content) {
           if (current.failed) return;
@@ -107,10 +107,10 @@ function writeEvidence(current: Sink, evidence: Evidence): void {
   appendEvidence(current, level, evidence);
 }
 
-function appendEvidence(current: Sink, level: DebugLogLevel, evidence: object, scope = currentDiagnosticScope()): void {
+function appendEvidence(current: Sink, level: DebugLogLevel, evidence: object, scope: string | null | undefined = currentDiagnosticScope()): void {
   if (sink !== current || current.full || current.failed) return;
   try {
-    const line = Buffer.from(JSON.stringify({ version: 1, timestamp: new Date().toISOString(), level, ...evidence, diagnosticScope: scope }) + '\n');
+    const line = Buffer.from(JSON.stringify({ version: 1, timestamp: new Date().toISOString(), level, ...evidence, diagnosticScope: scope ?? undefined }) + '\n');
     if (current.bytes + line.length > MAX_BYTES) {
       current.full = true;
       return;
@@ -118,6 +118,7 @@ function appendEvidence(current: Sink, level: DebugLogLevel, evidence: object, s
     // Reserve bytes before queuing: bound both on-disk data and pending writes.
     current.bytes += line.length;
     current.writer.write(line.toString('utf8'));
+    if (current.stderr) { try { process.stderr.write(line); } catch { /* observer only */ } }
   } catch { current.failed = true; }
 }
 
@@ -168,7 +169,7 @@ export function recordLocalSpan(token: object | undefined, evidence: object, sco
   const current = sink;
   if (!current || token !== current || !shouldShowDebugCategories(['trace', 'lifecycle'], current.filter)) return;
   if (LEVEL_ORDER.info < LEVEL_ORDER[getMinDebugLogLevel()]) return;
-  appendEvidence(current, 'info', { event: 'trace.span', ...evidence }, scope);
+  appendEvidence(current, 'info', { event: 'trace.span', ...evidence }, scope ?? null);
 }
 
 /** Read from the already-open private descriptor, never reopen a replaceable path.
@@ -214,7 +215,7 @@ export function diagnosticCommand(args: string, scope?: string): string {
       return (scope ? 'Session' : 'Process') + ' diagnostic bundle exported: ' + path;
     } catch { return 'Diagnostic export failed.'; }
   }
-  if (args && args !== 'tail') return 'Usage: /debug [tail|export|perfetto]';
+  if (args && args !== 'tail') return 'Usage: /debug [tail|export|perfetto|diagnose]';
   const status = scope ? (() => { const result = enableSessionDebugLogging(); return result ? (result.alreadyActive ? 'Session diagnostic capture active.' : 'Diagnostic logging enabled. Earlier activity was not captured. Reproduce the issue to collect evidence.') : 'Debug logging unavailable.'; })() : sessionDebugStatus();
   const snapshot = readDebugSnapshot(64 * 1024, scope);
   const lines = snapshot?.content.trimEnd().split('\n').filter(Boolean).slice(-20) ?? [];

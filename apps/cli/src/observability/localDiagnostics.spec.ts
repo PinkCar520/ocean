@@ -58,3 +58,15 @@ it('attributes a span to the session where it started, even when ended elsewhere
     expect(readDebugSnapshot(1024*1024, sessionDiagnosticKey('/workspace', 'b'))?.content).toBe('');
   } finally { await provider.shutdown(); closeDebugLogging(); rmSync(dirname(path), { recursive: true, force: true }); }
 });
+
+it('does not attribute an unscoped span to an unrelated session at end', async () => {
+  const { withSessionDiagnostics, sessionDiagnosticKey } = await import('./sessionScope.js');
+  const path = enableDebugLogging()!;
+  const provider = new NodeTracerProvider({ spanProcessors: [createLocalSpanProcessor()] });
+  try {
+    const span = provider.getTracer('ocean.agent').startSpan('ocean.model.call');
+    withSessionDiagnostics('/workspace', 'b', () => span.end());
+    expect(readDebugSnapshot()?.content).toContain('ocean.model.call');
+    expect(readDebugSnapshot(1024*1024, sessionDiagnosticKey('/workspace', 'b'))?.content).toBe('');
+  } finally { await provider.shutdown(); closeDebugLogging(); rmSync(dirname(path), { recursive: true, force: true }); }
+});
