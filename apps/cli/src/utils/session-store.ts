@@ -12,7 +12,7 @@ import { isValidCompaction, isValidSessionMemory, type CompactBoundary } from '.
 import { journalOrigin, recoverOrphanedParallelToolResults, type TerminalJournal } from './recoveryProjection.js';
 import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
-import { maybePersistLargeToolResult, toolResultResourceForPath } from './permissions/toolResultStorage.js';
+import { maybePersistLargeToolResult, toolResultResourceForPath, projectSettledToolBatches } from './permissions/toolResultStorage.js';
 import { getSessionMemoryPath, persistSessionMemory, sessionMemoryResourceForPath } from './permissions/sessionMemory.js';
 
 const SESSION_VERSION = 1;
@@ -146,7 +146,12 @@ export class SessionStore {
     return toolResultResourceForPath(this.rootDir, id, workspace, lexical, resolved);
   }
 
-  async executeToolCall(id: string, workspace: string, toolCallId: string, toolName: string, input: unknown, execute: () => Promise<any>, normalizeResult?: (result: unknown) => unknown, batchThreshold?: number): Promise<any> {
+  /** Only model-facing projection: never modify terminal evidence. */
+  projectToolBatches(id: string, workspace: string, messages: ModelMessage[], signal?: AbortSignal): Promise<ModelMessage[]> {
+    return projectSettledToolBatches(this.rootDir, id, workspace, messages, signal);
+  }
+
+  async executeToolCall(id: string, workspace: string, toolCallId: string, toolName: string, input: unknown, execute: () => Promise<any>, normalizeResult?: (result: unknown) => unknown): Promise<any> {
     const durable = await this.loadPersisted(id, workspace);
     if (!toolCallId) throw new Error('Persistent tool execution requires a toolCallId');
     const inputDigest = createHash('sha256').update(JSON.stringify(input)).digest('hex');
@@ -190,7 +195,7 @@ export class SessionStore {
     let output;
     try {
       const result = await execute();
-      const persisted = await maybePersistLargeToolResult(this.rootDir, id, workspace, toolCallId, toolName, result, batchThreshold);
+      const persisted = await maybePersistLargeToolResult(this.rootDir, id, workspace, toolCallId, toolName, result);
       output = normalizeResult ? normalizeResult(persisted) : persisted;
     }
     catch (error) { record.state = 'unknown'; record.error = String(error); await save(); throw error; }
