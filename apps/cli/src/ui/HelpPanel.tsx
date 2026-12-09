@@ -27,47 +27,11 @@ const shortcuts = [
   ['Ctrl+D', 'Exit from an empty prompt'],
 ] as const;
 const sourceLabels = { builtin: 'Built-in', user: 'User skill', project: 'Project skill', plugin: 'Plugin', mcp: 'MCP prompt' };
-const builtinGroups: readonly [string, readonly string[]][] = [
-  ['Sessions', ['/new', '/resume', '/clear', '/compact', '/tasks']],
-  ['Configuration', ['/model', '/permissions', '/mode', '/voice']],
-  ['Workspace', ['/add-dir', '/remove-dir']],
-  ['Tools & extensions', ['/skills', '/tools', '/mcp']],
-  ['Account', ['/login', '/logout', '/whoami']],
-  ['General', ['/help', '/exit', '/quit']],
-];
-const extensionGroups = ['Project skills', 'User skills', 'Plugins', 'MCP prompts'] as const;
-function helpGroup(command: CommandDescriptor, section: number): string {
-  if (section === 1) return builtinGroups.find(([, names]) => names.includes(command.name))?.[0] ?? 'General';
-  switch (command.source) {
-    case 'user': return 'User skills';
-    case 'plugin': return 'Plugins';
-    case 'mcp': return 'MCP prompts';
-    default: return 'Project skills';
-  }
-}
-function groupHelpCommands(items: CommandDescriptor[], section: number): CommandDescriptor[] {
-  const groups = section === 1 ? builtinGroups.map(([label]) => label) : extensionGroups;
-  return groups.flatMap(group => items.filter(item => helpGroup(item, section) === group));
-}
-
-// Page boundaries are stable while navigating; group headings count towards
-// the terminal row budget, but never participate in keyboard selection.
-function helpWindow(items: readonly CommandDescriptor[], selected: number, budget: number, section: number, grouped: boolean, compact: boolean) {
-  let start = 0;
-  while (start < items.length) {
-    let end = start;
-    let used = 0;
-    while (end < items.length && end - start < 8) {
-      const heading = grouped && (end === start || helpGroup(items[end], section) !== helpGroup(items[end - 1], section));
-      const cost = 2 + (compact ? 0 : 1) + (heading ? 1 : 0);
-      if (end > start && used + cost > budget) break;
-      used += cost;
-      end++;
-    }
-    if (selected < end) return { start, end };
-    start = end;
-  }
-  return { start: 0, end: 0 };
+// Keep the catalog order and paginate only by physical rows per item.
+function helpWindow(items: readonly CommandDescriptor[], selected: number, budget: number, compact: boolean) {
+  const pageSize = Math.max(1, Math.min(8, Math.floor(budget / (compact ? 2 : 3))));
+  const start = Math.floor(selected / pageSize) * pageSize;
+  return { start, end: Math.min(items.length, start + pageSize) };
 }
 
 function helpSummary(command: CommandDescriptor): string {
@@ -129,13 +93,12 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       ? commandSuggestions('/' + query, extensions, false, usage)
       : commandCatalog(extensions);
     const terms = query.split(/\s+/).filter(Boolean);
-    const matches = catalog.filter(command => {
+    return catalog.filter(command => {
       if (command.hidden || (tab === 1) !== Boolean(builtinCommandName(command.name))) return false;
       if (terms.length < 2) return true;
       const searchable = [command.name, command.desc, command.argumentHint, ...(command.aliases ?? [])].join(' ').toLowerCase();
       return terms.every(term => searchable.includes(term));
     });
-    return query ? matches : groupHelpCommands(matches, tab);
   };
   const selectedIndex = (items: readonly CommandDescriptor[]) => Math.max(0, items.findIndex(command => command.name === selectedName.current));
 
@@ -147,8 +110,8 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   const detailLines = compact ? 2 : 4;
   const listBudget = Math.max(2, size.rows - (compact ? 15 : 19) - detailLines);
   const searchColumns = Math.max(2, columns - (compact ? 0 : 4));
-  const windowFor = (items: readonly CommandDescriptor[], text: string, tab: number) =>
-    helpWindow(items, selectedIndex(items), listBudget, tab, !text.trim().replace(/^\//, ''), compact);
+  const windowFor = (items: readonly CommandDescriptor[]) =>
+    helpWindow(items, selectedIndex(items), listBudget, compact);
 
   const moveSelection = (text: string, amount: number) => {
     const items = matchesFor(text, sectionRef.current);
@@ -188,7 +151,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       }
       if (sectionRef.current && (key.pageDown || key.pageUp)) {
         const items = matchesFor(text, sectionRef.current);
-        const { start, end } = windowFor(items, text, sectionRef.current);
+        const { start, end } = windowFor(items);
         select(items[Math.max(0, Math.min(items.length - 1, key.pageDown ? end : start - 1))]?.name);
         return true;
       }
@@ -197,8 +160,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   });
   const matches = section ? matchesFor(value, section) : [];
   const selected = selectedIndex(matches);
-  const { start, end } = windowFor(matches, value, section);
-  const grouped = !value.trim().replace(/^\//, '');
+  const { start, end } = windowFor(matches);
   const current = matches[selected];
   const usageText = current && current.name + (current.argumentHint ? ' ' + current.argumentHint : '');
   const details = current && [
@@ -263,14 +225,10 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       {matches.slice(start, end).map((item, index) => {
         const absolute = start + index;
         const focused = absolute === selected;
-        const group = helpGroup(item, section);
-        const heading = grouped && (index === 0 || helpGroup(matches[absolute - 1], section) !== group);
         const tag = sourceTag(item);
         const showTag = Boolean(tag) && columns >= 32 && stringWidth(item.name) + stringWidth(tag) + 5 <= columns;
         const nameCells = Math.max(1, columns - 2 - (showTag ? stringWidth(tag) + 2 : 0));
-        return <React.Fragment key={item.name}>
-          {heading && <Text color={cliColors.muted} wrap="truncate-end">{group}</Text>}
-          <Box flexDirection="column" marginBottom={compact ? 0 : 1}>
+        return <Box key={item.name} flexDirection="column" marginBottom={compact ? 0 : 1}>
             <Box justifyContent="space-between">
               <Text wrap="truncate-end" bold={focused} color={focused ? cliColors.accent : undefined}>{selectionMarker(focused)}{truncateToWidth(item.name, nameCells)}</Text>
               {showTag && <Text color={cliColors.muted}>{tag}</Text>}
@@ -278,8 +236,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
             <Box paddingLeft={2}>
               <Text color={cliColors.muted} wrap="truncate-end">{truncateToWidth(helpSummary(item), columns - 2)}</Text>
             </Box>
-          </Box>
-        </React.Fragment>;
+        </Box>;
       })}
       {matches.length === 0 && <Text color={cliColors.muted}>{value.trim() ? 'No matching commands' : section === 1 ? 'No commands available' : 'No extension commands available'}</Text>}
       {matches.length > 0 && (matches.length > end - start) && <Text color={cliColors.muted}>Showing {start + 1}–{end} of {matches.length}</Text>}
