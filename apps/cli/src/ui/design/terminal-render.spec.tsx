@@ -179,13 +179,18 @@ describe('real Ink terminal design regressions', () => {
     await withTerminal(<RoutedHelp />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Get started'));
       const helpLines = t.read().split('\n');
-      const footer = helpLines.find(line => /Esc Close\s+Help\s*│/.test(line));
+      const header = helpLines.find(line => line.includes('Overview') && /Help\s*│$/.test(line));
+      expect(header).toBeDefined();
+      expect(stringWidth(header!)).toBe(80);
+      const footer = helpLines.find(line => /Esc Close\s*│$/.test(line));
       expect(footer).toBeDefined();
       expect(stringWidth(footer!)).toBe(80);
       expect(helpLines.find(line => line.includes('Overview'))?.indexOf('Overview')).toBe(3);
       expect(helpLines.find(line => line.includes('Get started'))?.indexOf('Get started')).toBe(3);
       expect(helpLines.find(line => line.includes('Reference files'))?.indexOf('@')).toBe(3);
       expect(footer!.indexOf('Tab Switch')).toBe(3);
+      expect(footer!).not.toContain('Help');
+      expect(helpLines.indexOf(header!)).toBeLessThan(helpLines.indexOf(footer!));
       expect(t.read()).toContain('Input history');
       expect(t.read()).toContain('Resume work');
       expect(t.read()).not.toContain('Ocean help');
@@ -220,7 +225,8 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toMatch(/│❯ \/help\s/);
       expect(t.read()).toMatch(/│ {2}\/login\s/);
       expect(t.read()).toMatch(/│\s+Built-in commands\s*│\r?\n│\s*│/);
-      expect(t.read().split('\n').some(line => /Help\s*│$/.test(line))).toBe(true);
+      expect(t.read().split('\n').some(line => line.includes('Overview') && /Help\s*│$/.test(line))).toBe(true);
+      expect(t.read()).toMatch(/│ {2}\/help \[command\]\s*│\r?\n│\s*│\r?\n│ {2}↑\/↓ Browse/);
       expect(t.read()).toContain('Showing 1–14 of 20');
       t.reset(); await t.key('\x1b[6~');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 7–20 of 20'));
@@ -233,7 +239,7 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toContain(helpTabPresentation('Extensions', true).label);
       expect(t.read()).toMatch(/│ {2}Available extensions/);
       expect(t.read()).toMatch(/│ {2}Project skill\s*│/);
-      expect(t.read()).toMatch(/│ {2}Review a code change\s*│/);
+      expect(t.read()).toMatch(/│ {2}Review a code change\s*│\r?\n│\s*│\r?\n│ {2}↑\/↓ Browse/);
       expect(t.read()).toMatch(/│❯ \/review-code/);
       expect(t.read()).toMatch(/│\s+Available extensions\s*│\r?\n│\s*│/);
       await vi.waitFor(() => expect(t.read()).toContain('/mcp__test__report'));
@@ -264,6 +270,7 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toContain('Keyboard shortcuts');
       expect(t.read()).toContain('Extensions');
       expect(t.read()).toContain('Built-in commands');
+      expect(t.read().split('\n').some(line => line.includes('Overview') && /Help\s*│$/.test(line))).toBe(true);
       expect(t.read()).not.toContain('Get started');
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(40);
       await t.key('\r');
