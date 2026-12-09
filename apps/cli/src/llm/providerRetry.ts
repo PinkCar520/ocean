@@ -50,7 +50,7 @@ export function providerRetryDelay(error: unknown, attempt = 1): number | undefi
 /** Only retain the numeric retry decision when sanitizing a streaming error.
  * Raw SDK request/response bodies and headers are not retained. */
 export class ProviderStreamFailure extends Error {
-  constructor(message: string, readonly retryDelayMs: number | undefined, readonly contextOverflow = false) {
+  constructor(message: string, readonly retryDelayMs: number | undefined, readonly contextOverflow = false, readonly statusCode?: number) {
     super(message);
     this.name = 'ProviderStreamFailure';
   }

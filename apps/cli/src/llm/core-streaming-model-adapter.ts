@@ -23,7 +23,7 @@ export function createAiSdkStreamingModelPort(options: {
       return withProviderRetry(async markContentStarted => {
       let responseId: string | undefined;
       let reportedUsage: Parameters<typeof observeApiResponse>[0]['usage'];
-      let finishReason: string | undefined;
+      let finishReason: Awaited<ReturnType<typeof streamText>['finishReason']> | undefined;
       const blocks = new Map<string, { kind: ContentBlockKind; text: string; ended: boolean; metadata?: { signature?: string; redactedData?: string } }>();
       const anthropic = isNativeAnthropic(options.model);
       const rememberMetadata = (id: string, metadata: unknown) => {
@@ -102,6 +102,7 @@ export function createAiSdkStreamingModelPort(options: {
         if (failure !== undefined) throw modelStreamError(failure);
         calls = await result.toolCalls;
         finishReason = await result.finishReason;
+        observeApiResponse({ usage: reportedUsage, finishReason, toolCount: calls.length });
         assertModelResponseComplete(finishReason, calls.length);
         if ([...blocks.values()].some(block => !block.ended)) throw new Error('Model response incomplete: unfinished content block');
       } catch (error) {

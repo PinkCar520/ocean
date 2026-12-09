@@ -83,5 +83,5 @@ export function modelStreamError(error: unknown): Error {
   const status = typeof detail.statusCode === 'number' ? ' (HTTP ' + detail.statusCode + ')' : '';
   const message = typeof detail.message === 'string' ? detail.message : typeof error === 'string' ? error : 'Unknown provider error';
   const safe = message.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').replace(/\bBearer\s+\S+|\bsk-[A-Za-z0-9_-]{8,}/gi, '[redacted]').slice(0, 500);
-  return new ProviderStreamFailure('Model stream failed' + status + ': ' + safe, providerRetryDelay(error), isProviderContextOverflow(error));
+  return new ProviderStreamFailure('Model stream failed' + status + ': ' + safe, providerRetryDelay(error), isProviderContextOverflow(error), typeof detail.statusCode === 'number' && Number.isInteger(detail.statusCode) && detail.statusCode >= 100 && detail.statusCode <= 599 ? detail.statusCode : undefined);
 }

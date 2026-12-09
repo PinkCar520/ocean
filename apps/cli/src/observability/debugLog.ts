@@ -185,24 +185,41 @@ export function readDebugSnapshot(maxBytes = MAX_BYTES): { content: string; trun
       count += n;
     }
     let content = buffer.toString('utf8', 0, count);
-    if (size > readSize) content = content.slice(content.indexOf('\n') + 1);
+    if (size > readSize) { const boundary = content.indexOf('\n'); content = boundary < 0 ? '' : content.slice(boundary + 1); }
+    if (content && !content.endsWith('\n')) { const boundary = content.lastIndexOf('\n'); content = boundary < 0 ? '' : content.slice(0, boundary + 1); }
     return { content, truncated: current.full || current.failed || size > readSize };
   } catch { return undefined; }
 }
 
 export function diagnosticCommand(args: string): string {
-  if (args === 'export') {
+  if (args === 'export' || args === 'perfetto') {
     const snapshot = readDebugSnapshot();
     if (!snapshot) return 'No diagnostic capture available. Run /debug and reproduce the issue first.';
     try {
-      const path = join(mkdtempSync(join(tmpdir(), 'ocean-diagnostic-export-')), 'diagnostics.json');
-      writeFileSync(path, JSON.stringify({ version: 1, scope: 'cli-process', truncated: snapshot.truncated, events: snapshot.content.split('\n').filter(Boolean).map(line => JSON.parse(line)) }, null, 2), { flag: 'wx', mode: 0o600 });
+      const events = snapshot.content.split('\n').filter(Boolean).map(line => JSON.parse(line));
+      const path = join(mkdtempSync(join(tmpdir(), 'ocean-diagnostic-export-')), args === 'perfetto' ? 'trace.json' : 'diagnostics.json');
+      const document = args === 'perfetto' ? toPerfettoTrace(events, snapshot.truncated) : { version: 1, scope: 'cli-process', truncated: snapshot.truncated, events };
+      writeFileSync(path, JSON.stringify(document, null, 2), { flag: 'wx', mode: 0o600 });
       return 'Process diagnostic bundle exported: ' + path;
     } catch { return 'Diagnostic export failed.'; }
   }
-  if (args && args !== 'tail') return 'Usage: /debug [tail|export]';
+  if (args && args !== 'tail') return 'Usage: /debug [tail|export|perfetto]';
   const status = sessionDebugStatus();
   const snapshot = readDebugSnapshot(64 * 1024);
   const lines = snapshot?.content.trimEnd().split('\n').filter(Boolean).slice(-20) ?? [];
   return lines.length ? status + '\nRecent diagnostic events:\n' + lines.join('\n') : status;
+}
+
+// Chrome Trace Event format, as used by reference perfettoTracing.ts. Convert
+// captured Core spans rather than introducing a parallel live span registry.
+export function toPerfettoTrace(events: readonly { event?: string; name?: string; traceId?: string; spanId?: string; parentSpanId?: string; startedAt?: number; durationMs?: number; attributes?: unknown; status?: number }[], truncated: boolean) {
+  const tracks = new Map<string, number>();
+  const spans = events.filter(event => event.event === 'trace.span' && typeof event.name === 'string' && typeof event.startedAt === 'number' && typeof event.durationMs === 'number');
+  const origin = spans.reduce((min, span) => Math.min(min, span.startedAt!), Infinity);
+  const traceEvents = spans.map(span => {
+    const key = span.traceId ?? 'unknown';
+    if (!tracks.has(key)) tracks.set(key, tracks.size + 1);
+    return { name: span.name, cat: 'ocean.agent', ph: 'X', ts: Math.round((span.startedAt! - origin) * 1000), dur: Math.round(span.durationMs! * 1000), pid: 1, tid: tracks.get(key), args: { traceId: span.traceId, spanId: span.spanId, parentSpanId: span.parentSpanId, status: span.status, attributes: span.attributes } };
+  });
+  return { traceEvents, metadata: { scope: 'cli-process', truncated } };
 }
