@@ -175,7 +175,6 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
     </Box>
     {section === 'Overview' ? <Box flexDirection="column" paddingLeft={textInset} paddingRight={1}>
       <Text bold>Get started</Text>
-      <Text dimColor>Your AI coding agent, right in your terminal.</Text>
       <Box flexDirection="column" marginTop={1} marginBottom={1} gap={1}>
         {gettingStarted.map(([key, title, description]) => <Box key={key}>
           <Box width={11} flexShrink={0}><Text bold color={cliColors.accent}>{key}</Text></Box>
