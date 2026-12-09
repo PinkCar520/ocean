@@ -387,7 +387,10 @@ export function InkApp(props: InkAppProps) {
             ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
             : undefined,
         },
-        prepareContext: async (request, _signal, reservation) => compactContext([...request], {
+        prepareContext: async (request, _signal, reservation) => {
+          await props.modelRouter.refreshModelCapabilities();
+          _signal?.throwIfAborted();
+          return compactContext([...request], {
           hooks, sessionId, reactive: reservation?.reactive,
           boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
           model, ...props.modelRouter.getCompactionOptions(), systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal: abortController.signal,
@@ -398,7 +401,8 @@ export function InkApp(props: InkAppProps) {
           persist: async snapshot => {
             props.activeSession.session = await props.sessionStore.saveCompaction(sessionId, props.workspace, snapshot);
           },
-        }),
+          });
+        },
         beforeToolUse: async (name, input, callId) => {
           const verdict = await hooks.run('PreToolUse', {
             tool_name: name, tool_input: input, tool_use_id: callId,
@@ -558,6 +562,8 @@ export function InkApp(props: InkAppProps) {
         activeAbortController.current = controller;
         setIsThinking(true); setIsWaitingInput(false);
         try {
+          await props.modelRouter.refreshModelCapabilities();
+          controller.signal.throwIfAborted();
           const result = await manualCompactSession({ store: props.sessionStore, workspace: props.workspace,
             id: props.activeSession.session.id, model: props.modelRouter.getModel(), ...props.modelRouter.getCompactionOptions(),
             systemPrompt: buildSystemPrompt(userId, props.skills, props.workspace, undefined, permissionPolicy),
