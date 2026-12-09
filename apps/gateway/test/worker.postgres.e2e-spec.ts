@@ -350,6 +350,55 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   await request(app.getHttpServer()).post('/api/runs').send({ space: { id: spaceId, type: 'work' }, input: 'hello' }).expect(401);
   expect(await db.agentRun.count({ where: { userId } })).toBe(0);
  });
+ it('accepts only a provisioned OLO server key and executes a durable text-only Life Run', async () => {
+  const lifeId = 'olo-e2e-' + randomUUID();
+  const previous = process.env.OCEAN_OLO_AGENT_BINDING;
+  const key = await app.get(ApiKeyService).createApiKey(userId, { name: 'OLO fixture' });
+  const otherKey = await app.get(ApiKeyService).createApiKey(userId, { name: 'Unbound fixture' });
+  const endpoint = '/api/runs/olo';
+  const turn = { subjectId: 'person_fixture', sourceBodyId: 'iphone_fixture', sessionId: 'session_fixture',
+   turnId: randomUUID(), transcript: 'OLO text-only fixture' };
+  let runId: string | undefined;
+  await db.space.create({ data: { id: lifeId, slug: lifeId, name: 'OLO fixture', type: 'life' } });
+  await db.membership.create({ data: { userId, spaceId: lifeId } });
+  try {
+   delete process.env.OCEAN_OLO_AGENT_BINDING;
+   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(turn).expect(503);
+   process.env.OCEAN_OLO_AGENT_BINDING = JSON.stringify({ userId, spaceId: lifeId, subjectId: turn.subjectId,
+    bodyId: turn.sourceBodyId, apiKeyHash: createHash('sha256').update(key.key).digest('hex') });
+   await request(app.getHttpServer()).post(endpoint).send(turn).expect(401);
+   await request(app.getHttpServer()).post(endpoint).auth(auth(), { type: 'bearer' }).send(turn).expect(403);
+   await request(app.getHttpServer()).post(endpoint).auth(otherKey.key, { type: 'bearer' }).send(turn).expect(403);
+   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' })
+    .send({ ...turn, sourceBodyId: 'unbound' }).expect(403);
+   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' })
+    .send({ ...turn, toolNames: ['echo'] }).expect(400);
+   expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(0);
+   const first = await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(turn).expect(201);
+   runId = first.body.run.id;
+   const second = await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(turn).expect(201);
+   expect(second.body.run.id).toBe(runId);
+   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' })
+    .send({ ...turn, transcript: 'changed' }).expect(409);
+   expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(1);
+   expect(first.body.run.metadata).toMatchObject({ productProfile: 'olo', nonInteractive: true, toolNames: [] });
+   worker.start();
+   try { await waitFor(runId!, 'succeeded'); } finally { worker.stop(); }
+   const steps = await db.runStep.findMany({ where: { runId: runId! } });
+   expect(steps.some(step => step.kind === 'model_call' && step.status === 'succeeded')).toBe(true);
+   expect(steps.some(step => step.kind === 'tool_call')).toBe(false);
+   expect(replayRuntime(runId!, await new PrismaRuntimeEventStore(db).read(runId!)).state).toBe('completed');
+  } finally {
+   if (previous === undefined) delete process.env.OCEAN_OLO_AGENT_BINDING;
+   else process.env.OCEAN_OLO_AGENT_BINDING = previous;
+   worker.stop();
+   await db.agentRun.deleteMany({ where: { spaceId: lifeId } });
+   await db.membership.deleteMany({ where: { spaceId: lifeId } });
+   await db.space.delete({ where: { id: lifeId } });
+   await db.apiKey.deleteMany({ where: { id: { in: [key.id, otherKey.id] } } });
+  }
+ }, 15000);
+
  it('forks the latest Gateway message branch into independent records', async () => {
   const original = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Fork fixture' } });
   const root = await db.message.create({ data: { sessionId: original.id, role: 'user', content: 'Root', createdAt: new Date(1000) } });

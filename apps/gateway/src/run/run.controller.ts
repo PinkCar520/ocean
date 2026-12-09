@@ -15,12 +15,14 @@ import type { Response } from 'express';
 import {
   approvalDecisionSchema,
   createRunRequestSchema,
+  oloAgentTurnSchema,
   runPrioritySchema,
   toolCallSchema,
 } from '@ocean/contracts';
 
 import { ArtifactStore } from '../artifact/artifact.store';
 import { RunService } from './run.service';
+import { requireOloAgentBinding } from '../config/olo-agent-binding';
 
 @Controller('api/runs')
 export class RunController {
@@ -105,6 +107,19 @@ export class RunController {
     const parsed = runPrioritySchema.optional().safeParse(priority);
     if (!parsed.success) throw new BadRequestException('Invalid run priority.');
     return this.runService.list(this.userId(request), spaceId, parsed.data);
+  }
+
+  /** Explicit remote text-only OLO turn. The global SsoAuthGuard must
+   * authenticate the exact provisioned server credential before this call. */
+  @Post('olo')
+  async createOloTurn(@Body() body: unknown, @Req() request: any) {
+    const userId = this.userId(request);
+    const parsed = oloAgentTurnSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Invalid OLO Agent turn.');
+    const turn = parsed.data;
+    const binding = requireOloAgentBinding(userId, request.user?.authType,
+      request.headers?.authorization, turn.subjectId, turn.sourceBodyId);
+    return this.runService.createOloTurn(userId, binding.spaceId, turn);
   }
 
   @Post()

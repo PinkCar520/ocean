@@ -23,6 +23,7 @@ import {
   toolRequestedMessageSchema,
   type AgentRun,
   type CreateRunRequest,
+  type OloAgentTurn,
   type RunEvent,
   type RunSnapshot,
   type ToolCall,
@@ -92,6 +93,38 @@ export class RunService {
 
     const snapshot = await this.prisma.$transaction(tx => this.createInTransaction(tx, userId, request, spaceRef));
     this.recordCommittedRun(snapshot);
+    return snapshot;
+  }
+
+  /** Use the existing durable Run/Outbox path; no alternate agent loop.
+   * OLO session IDs are correlation only, not Gateway Session authority. */
+  async createOloTurn(userId: string, spaceId: string, turn: OloAgentTurn): Promise<RunSnapshot> {
+    const space = await this.spaceService.requireAccessibleSpace(userId, spaceId);
+    if (space.type !== 'life') throw new ForbiddenException('OLO Agent Host requires an accessible Life Space.');
+    const identity = { subjectId: turn.subjectId, sourceBodyId: turn.sourceBodyId,
+      sessionId: turn.sessionId, turnId: turn.turnId };
+    const idempotencyKey = 'olo-turn:' + createHash('sha256')
+      .update(JSON.stringify([turn.subjectId, turn.sourceBodyId, turn.turnId])).digest('hex');
+    const request: CreateRunRequest = {
+      space: { id: space.id, type: 'life' },
+      input: turn.transcript,
+      idempotencyKey,
+      metadata: { productProfile: 'olo', oloTurn: identity, nonInteractive: true, toolNames: [] },
+    };
+    let snapshot: RunSnapshot;
+    try { snapshot = await this.create(userId, request); }
+    catch (error) {
+      // The existing unique user/key constraint fences concurrent submissions.
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+      snapshot = await this.create(userId, request);
+    }
+    const metadata = snapshot.run.metadata;
+    const stored = metadata?.oloTurn as Record<string, unknown> | undefined;
+    if (snapshot.run.space.id !== space.id || snapshot.run.space.type !== 'life' ||
+        snapshot.run.input !== turn.transcript || metadata?.productProfile !== 'olo' ||
+        metadata?.nonInteractive !== true || !Array.isArray(metadata.toolNames) || metadata.toolNames.length !== 0 ||
+        !stored || Object.entries(identity).some(([key, value]) => stored[key] !== value))
+      throw new ConflictException('OLO turn identity already used with a different request.');
     return snapshot;
   }
 
