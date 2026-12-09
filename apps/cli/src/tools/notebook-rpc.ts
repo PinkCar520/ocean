@@ -5,7 +5,7 @@ import { createLspTool } from './lsp.js';
 import { createNotebookEditTool } from './notebook-edit.js';
 import { NotebookSnapshots } from '../utils/notebook-snapshots.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
-import { workspaceSnapshotSchema } from '@ocean/contracts';
+import { workspaceHostMethodSchema, workspaceSnapshotSchema, type WorkspaceHostMethod } from '@ocean/contracts';
 
 function isWithinRoot(rootPath: string, targetPath: string): boolean {
   const relative = path.relative(path.resolve(rootPath), path.resolve(targetPath));
@@ -21,7 +21,8 @@ export function createNotebookRpc(workspace?: string, hostId?: string) {
   const fileEdit = createFileEditTool();
   const patch = createFilePatchTool();
   const lsp = createLspTool();
-  return async (method: 'notebook_read' | 'notebook_edit' | 'file_read' | 'file_write' | 'file_edit' | 'file_patch' | 'lsp', params: Record<string, unknown>, userId: string, toolCallId?: string) => {
+  return async (method: WorkspaceHostMethod, params: Record<string, unknown>, userId: string, toolCallId?: string) => {
+    if (!workspaceHostMethodSchema.safeParse(method).success) throw new Error('Method is unavailable on Workspace Host.');
     if (typeof params.sessionId !== 'string' || !params.sessionId) throw new Error('Device RPC requires a session.');
     if (typeof params.path !== 'string') throw new Error('File path is required.');
     if ((method === 'notebook_read' || method === 'notebook_edit') && path.extname(params.path).toLowerCase() !== '.ipynb') throw new Error('Notebook path must end in .ipynb.');
