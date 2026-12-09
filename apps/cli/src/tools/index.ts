@@ -108,7 +108,7 @@ interface AgentTool extends CliToolGate {
   toModelOutput?: any;
   requiresApproval: (input: any) => boolean;
   beforeApproval: (input: any) => Promise<string | undefined>;
-  execute: (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string; skillInvocation?: 'user'; skillFork?: ToolContext['skillFork'] }) => Promise<any>;
+  execute: (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string; referenceDiscovery?: boolean; skillInvocation?: 'user'; skillFork?: ToolContext['skillFork'] }) => Promise<any>;
 }
 
 /** Adapt local tools to the current AI SDK contract and pass cancellation to executors. */
@@ -486,7 +486,7 @@ export async function toAgentToolSet(
             ? `Permission policy denied ${name}. Check the active Ocean settings.`
             : undefined;
         },
-        execute: async (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string; skillInvocation?: 'user'; skillFork?: ToolContext['skillFork'] }) => {
+        execute: async (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string; referenceDiscovery?: boolean; skillInvocation?: 'user'; skillFork?: ToolContext['skillFork'] }) => {
           if (name === 'local_git' && input?.action === 'pull' &&
               permissionPolicy.evaluate('bash', { command: gitPullCommand }) === 'deny') {
             return { error: 'Permission policy denied the Git pull shell command.' };
@@ -566,7 +566,7 @@ export async function toAgentToolSet(
             if (permissionPolicy.getPolicyVersion() !== policyVersion) throw new Error('Permission policy changed during file operation.');
           };
           const evaluateCheckpointPath = (tool: 'file_read' | 'file_write', target: string) => permissionPolicy.evaluate(tool, { path: target });
-          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, getSandboxPolicy: cwd => permissionPolicy.getSandboxPolicy(cwd), signal: options?.abortSignal, toolCallId: options?.toolCallId, skillInvocation: name === 'activate_skill' ? options?.skillInvocation : undefined, skillFork: name === 'activate_skill' ? options?.skillFork : undefined });
+          return executeTool(localTool, executionInput, { ...execution, additionalWorkingRoots, getAdditionalWorkingRoots, verifyCheckpointPolicy, evaluateCheckpointPath, authorizeExternalRead, authorizeExternalEdit, getSandboxPolicy: cwd => permissionPolicy.getSandboxPolicy(cwd), signal: options?.abortSignal, toolCallId: options?.toolCallId, referenceDiscovery: name === 'glob' && options?.referenceDiscovery === true, skillInvocation: name === 'activate_skill' ? options?.skillInvocation : undefined, skillFork: name === 'activate_skill' ? options?.skillFork : undefined });
         },
       }];
     }),
