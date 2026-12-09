@@ -145,15 +145,16 @@ describe('real Ink terminal design regressions', () => {
   });
 
   it('uses contrasting help tab colors with a visible monochrome fallback', () => {
-    expect(helpTabPresentation('Commands', true, { OCEAN_CLI_THEME: 'light' })).toEqual({
-      label: ' Commands ', bold: true, color: 'white', backgroundColor: '#A83D09',
-    });
-    expect(helpTabPresentation('Commands', true, { OCEAN_CLI_THEME: 'dark' })).toEqual({
-      label: ' Commands ', bold: true, color: 'black', backgroundColor: '#ED5B12',
-    });
-    expect(helpTabPresentation('Commands', true, { OCEAN_CLI_THEME: 'terminal' })).toEqual({
-      label: ' Commands ', bold: true, color: 'black', backgroundColor: '#ED5B12',
-    });
+    const lightTab = { label: ' Commands ', bold: true, color: '#FFFFFF', backgroundColor: '#A83D09' };
+    const darkTab = { label: ' Commands ', bold: true, color: '#000000', backgroundColor: '#ED5B12' };
+    expect(helpTabPresentation('Commands', true, { OCEAN_CLI_THEME: 'light' })).toEqual(lightTab);
+    expect(helpTabPresentation('Commands', true, { OCEAN_CLI_THEME: 'dark' })).toEqual(darkTab);
+    expect(helpTabPresentation('Commands', true, { OCEAN_CLI_THEME: 'terminal' })).toEqual(lightTab);
+    expect(helpTabPresentation('Commands', true, {})).toEqual(lightTab);
+    expect(helpTabPresentation('Commands', true, { TERM_PROGRAM: 'Apple_Terminal' })).toEqual(lightTab);
+    expect(helpTabPresentation('Commands', true, { COLORFGBG: '0;15' })).toEqual(lightTab);
+    expect(helpTabPresentation('Commands', true, { COLORFGBG: '15;0' })).toEqual(darkTab);
+    expect(helpTabPresentation('Commands', true, { COLORFGBG: '0;12' })).toEqual(lightTab);
     expect(helpTabPresentation('Commands', true, { NO_COLOR: '1' })).toEqual({
       label: '[Commands]', bold: true, color: undefined, backgroundColor: undefined,
     });
