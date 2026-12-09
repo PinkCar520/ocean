@@ -189,6 +189,7 @@ describe('real Ink terminal design regressions', () => {
       t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 20'));
       expect(t.read()).toContain(helpTabPresentation('Commands', true).label);
+      expect(t.read()).toMatch(/│\s+Built-in commands\s*│\r?\n│\s*│/);
       expect(t.read().split('\n').some(line => /Help\s*│$/.test(line))).toBe(true);
       expect(t.read()).toContain('Showing 1–14 of 20');
       t.reset(); await t.key('\x1b[6~');
@@ -200,6 +201,7 @@ describe('real Ink terminal design regressions', () => {
       t.reset(); await t.key('\x1b[C');
       await vi.waitFor(() => expect(t.read()).toContain('/review-code'));
       expect(t.read()).toContain(helpTabPresentation('Extensions', true).label);
+      expect(t.read()).toMatch(/│\s+Available extensions\s*│\r?\n│\s*│/);
       await vi.waitFor(() => expect(t.read()).toContain('/mcp__test__report'));
       expect(t.read()).not.toContain('Type to filter');
       t.reset(); await t.burst('release notes', '\x1b[B');
