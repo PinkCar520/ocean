@@ -152,6 +152,9 @@ export const runEventSchema = z.discriminatedUnion('type', [
 
 export type RunEvent = z.infer<typeof runEventSchema>;
 
+/** An absent scope inherits the Host catalog; an explicit empty scope enables no tools. Invalid scopes must never broaden access. */
+export const runToolNamesSchema = z.array(z.string().min(1)).optional();
+
 export const createRunRequestSchema = z
   .object({
     space: spaceRefSchema,

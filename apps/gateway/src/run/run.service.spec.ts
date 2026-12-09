@@ -301,6 +301,12 @@ describe('RunService', () => {
     expect(metrics.inc).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['echo', null, { echo: true }, ['echo', 1]])('rejects malformed tool scope before enqueue (%p)', async (toolNames) => {
+    await expect(service.create('user_1', { space: { id: 'space_1', type: 'work' }, input: 'scope fixture',
+      metadata: { toolNames } })).rejects.toThrow('Invalid Run tool scope');
+    expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
+  });
+
   it('persists a queued run and its first validated event', async () => {
     const snapshot = await service.create('user_1', {
       space: { id: 'space_1', type: 'work' },

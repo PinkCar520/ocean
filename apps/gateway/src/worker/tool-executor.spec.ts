@@ -157,6 +157,16 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     expect(toolExecute).not.toHaveBeenCalled();
   });
 
+  it.each(['echo', null, { echo: true }, ['echo', 1]])('rejects persisted malformed tool scope without execution (%p)', async (toolNames) => {
+    const { executor, toolExecute, hooks, tx } = createExecutor({
+      run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: { toolNames } },
+    });
+    await expect(executor.execute(toolJob({ name: 'approval.tool' }))).resolves.toMatchObject({ status: 'failed', retryable: false });
+    expect(toolExecute).not.toHaveBeenCalled();
+    expect(hooks.run).not.toHaveBeenCalled();
+    expect(tx.runApproval.create).not.toHaveBeenCalled();
+  });
+
   it('returns a disabled-tool result without seeking approval or executing the tool', async () => {
     const { executor, toolExecute, hooks, prisma, tx, audit } = createExecutor({
       run: { id: 'run_1', userId: 'user_1', status: 'queued', metadata: { nonInteractive: true, toolNames: [] } },

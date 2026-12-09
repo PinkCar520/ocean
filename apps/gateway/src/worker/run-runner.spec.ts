@@ -50,7 +50,7 @@ function createTxMock(
 }
 
 function createRunner(
-  run: { id: string; userId: string; status: string; input?: string; spaceId?: string } | null,
+  run: { id: string; userId: string; status: string; input?: string; spaceId?: string; metadata?: Record<string, unknown> } | null,
   opts: {
     startedStep?: { id: string; seq: number; status: string } | null;
     generateResult?: { text: string; reasoning?: string; toolCalls: ModelToolCall[] };
@@ -126,6 +126,12 @@ describe('RunRunner', () => {
   afterEach(() => {
     process.env.WORKER_SIM_MS = originalSimMs;
     jest.restoreAllMocks();
+  });
+
+  it.each(['echo', null, { echo: true }, ['echo', 1]])('rejects persisted malformed tool scope without invoking the model (%p)', async (toolNames) => {
+    const { runner, gateway } = createRunner({ id: 'run_1', userId: 'user_1', status: 'queued', input: 'fixture', metadata: { toolNames } });
+    await expect(runner.execute(job)).resolves.toMatchObject({ status: 'failed', retryable: false, error: expect.stringContaining('Invalid Run tool scope') });
+    expect(gateway.generate).not.toHaveBeenCalled();
   });
 
   it('settles a terminal model delivery under the current Run transaction', async () => {

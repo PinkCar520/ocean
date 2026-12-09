@@ -15,6 +15,7 @@ import { createHash, randomUUID } from 'crypto';
 import { AgentExecutionDriver, AgentExecutionEngine, IncompleteModelResponseError, hasModelTurnBudget, countTextTokens, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from '@ocean/core';
 import {
   reasoningEffortSchema,
+  runToolNamesSchema,
   runEventSchema,
   runStepSchema,
   toolRequestedMessageSchema,
@@ -219,6 +220,8 @@ export class RunRunner {
         const metadata = run.metadata && typeof run.metadata === 'object' && !Array.isArray(run.metadata)
           ? run.metadata
           : undefined;
+        const toolScope = runToolNamesSchema.safeParse(metadata?.toolNames);
+        if (!toolScope.success) throw new Error('Invalid Run tool scope.');
         assertSelectedSkillBindings(metadata);
         await assertSubagentSkillPreloads(tx, userId, run.parentRunId, metadata,
           slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug }));
@@ -235,7 +238,7 @@ export class RunRunner {
           selectedSkillGuidance: metadata?.selectedSkillGuidance,
           verifiedSkillCount: Array.isArray(metadata?.selectedSkillBindings) ? metadata.selectedSkillBindings.length : 0,
           skillBindingMode: run.parentRunId ? 'preloaded' as const : 'selected' as const,
-          toolNames: Array.isArray(metadata?.toolNames) ? metadata.toolNames : undefined,
+          toolNames: toolScope.data,
         };
       });
 

@@ -16,6 +16,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import {
   runEventSchema,
+  runToolNamesSchema,
   runStepSchema,
   runRequestedMessageSchema,
   type LeasedRunJob,
@@ -184,6 +185,8 @@ export class ToolExecutor {
         };
       }
       if (!['queued', 'running'].includes(runCheck.status)) return { jobId: job.id, runId, status: 'succeeded' };
+      const toolScope = runToolNamesSchema.safeParse((runCheck.metadata as { toolNames?: unknown } | null)?.toolNames);
+      if (!toolScope.success) throw new TerminalToolError('Invalid Run tool scope.');
       let activationVerified: boolean;
       try {
         assertSelectedSkillBindings(runCheck.metadata);
@@ -233,7 +236,7 @@ export class ToolExecutor {
         ? await activeRegistrySkills(this.prisma, runId, userId, authorizeSkill).catch(error => { throw new TerminalToolError((error as Error).message); }) : [];
       let dynamicReceipt: ReturnType<typeof validateRegistryActivation> | undefined;
       let permissionDenial: string | undefined;
-      if (Array.isArray(metadata?.toolNames) && !metadata.toolNames.includes(toolCall.name)) {
+      if (toolScope.data !== undefined && !toolScope.data.includes(toolCall.name)) {
         permissionDenial = `Tool ${toolCall.name} is disabled for this Run.`;
       } else if (decision.action === 'deny') {
         permissionDenial = `Permission Denied: ${toolCall.name} (${decision.reason}${decision.ruleId ? `; ${decision.ruleId}` : ''}; policy ${decision.policyVersion})`;

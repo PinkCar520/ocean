@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { runToolNamesSchema } from '@ocean/contracts';
 import type { Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { countTextTokens, skillScopesAllowTool, skillRevisionDigest, skillActivationAuthorizesCommand, skillPermissionContextDigest, skillApprovalPolicyVersion, canonicalPermissionInput, type SkillBinding, type PermissionDecision } from '@ocean/core';
@@ -20,6 +21,8 @@ export async function selectedRunSkillMetadata(
   const { selectedSkillRefs: raw, selectedSkillGuidance: _guidance,
     selectedSkillApprovalTools: _approval, selectedSkillBindings: _bindings, selectedSkillCommandPolicyVersion: _command, selectedSkillActivationPolicyVersion: _activation,
     selectedSkillActivationApprovalId: _activationApproval, registryFork: _registryFork, inlineMcpOwner: _inlineMcpOwner, ...result } = metadata;
+  const scope = runToolNamesSchema.safeParse(result.toolNames);
+  if (!scope.success) throw new BadRequestException('Invalid Run tool scope.');
   if (raw === undefined) return result as Prisma.InputJsonObject;
   if (!Array.isArray(raw) || raw.length > MAX_SKILLS ||
       !raw.every((ref): ref is string => typeof ref === 'string' && ref.length <= 128 && ref.trim() === ref && ref.length > 0 && !/[\u0000-\u001f\u007f]/.test(ref))) {
@@ -60,9 +63,7 @@ export async function selectedRunSkillMetadata(
   const commandVersion = activationDecisions.length && activationDecisions.every(decision =>
     skillActivationAuthorizesCommand(decision) && decision.policyVersion === activationDecisions[0].policyVersion)
     ? activationDecisions[0].policyVersion : undefined;
-  let allowed = Array.isArray(result.toolNames)
-    ? result.toolNames.filter((name): name is string => typeof name === 'string')
-    : undefined;
+  let allowed = scope.data;
   const approval = new Set<string>();
   const guidance: Array<{ skill: string; content: string }> = [];
   const bindings: RegistrySkillBinding[] = [];
