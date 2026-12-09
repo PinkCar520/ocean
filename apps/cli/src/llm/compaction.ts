@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { isProviderContextOverflow } from './providerRetry.js';
 import { microcompactMessages } from './microcompact.js';
 import { hasClosedToolPairs, isValidCompaction, isValidSessionMemory, restoreCompactedContext } from '../utils/compactBoundary.js';
-import { splitsMessageGroup, projectToolResultsForModel } from './messageNormalization.js';
+import { splitsMessageGroup, projectToolResultsForModel, projectModelRequestMessages } from './messageNormalization.js';
 
 export interface CompactionMetrics {
   strategy: 'none' | 'microcompact' | 'summary' | 'fallback';
@@ -19,7 +19,7 @@ export interface Compaction {
   digest: string;
   summary: string;
 }
-export const contextTokens = (messages: ModelMessage[]) => countTextTokens(JSON.stringify(projectToolResultsForModel(messages)), (process.env.OCEAN_TOKEN_ENCODING ?? 'o200k_base') as TokenEncoding);
+export const contextTokens = (messages: ModelMessage[]) => countTextTokens(JSON.stringify(projectModelRequestMessages(messages)), (process.env.OCEAN_TOKEN_ENCODING ?? 'o200k_base') as TokenEncoding);
 
 /** Provider-reported context size for the first `messageCount` messages. */
 export interface TokenUsageSnapshot {
