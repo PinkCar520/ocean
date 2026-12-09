@@ -179,9 +179,10 @@ describe('real Ink terminal design regressions', () => {
     await withTerminal(<RoutedHelp />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Get started'));
       const helpLines = t.read().split('\n');
-      const header = helpLines.find(line => line.includes('Overview') && /Help\s*│$/.test(line));
+      const header = helpLines.find(line => /^╭─+ Help ──╮$/.test(line));
       expect(header).toBeDefined();
       expect(stringWidth(header!)).toBe(80);
+      expect(helpLines.find(line => line.includes('Overview'))).not.toContain('Help');
       const footer = helpLines.find(line => /Esc Close\s*│$/.test(line));
       expect(footer).toBeDefined();
       expect(stringWidth(footer!)).toBe(80);
@@ -225,7 +226,7 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toMatch(/│❯ \/help\s/);
       expect(t.read()).toMatch(/│ {2}\/login\s/);
       expect(t.read()).toMatch(/│\s+Built-in commands\s*│\r?\n│\s*│/);
-      expect(t.read().split('\n').some(line => line.includes('Overview') && /Help\s*│$/.test(line))).toBe(true);
+      expect(t.read().split('\n').some(line => /^╭─+ Help ──╮$/.test(line))).toBe(true);
       expect(t.read()).toMatch(/│ {2}\/help \[command\]\s*│\r?\n│\s*│\r?\n│ {2}↑\/↓ Browse/);
       expect(t.read()).toContain('Showing 1–14 of 20');
       t.reset(); await t.key('\x1b[6~');
@@ -240,12 +241,13 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toMatch(/│ {2}Available extensions/);
       expect(t.read()).toMatch(/│ {2}\/review-code\s+Project skill\s*│\r?\n│\s*│\r?\n│ {2}Review a code change/);
       const extensionLines = t.read().split('\n');
-      const headerLine = extensionLines.find(line => line.includes('Overview') && /Help\s*│$/.test(line));
+      const headerLine = extensionLines.find(line => /^╭─+ Help ──╮$/.test(line));
       const sourceLine = extensionLines.find(line => /│ {2}\/review-code\s+Project skill\s*│$/.test(line));
       expect(headerLine).toBeDefined();
       expect(sourceLine).toBeDefined();
       expect(stringWidth(sourceLine!)).toBe(80);
-      expect(sourceLine!.match(/Project skill( +)│$/)?.[1]).toBe(headerLine!.match(/Help( +)│$/)?.[1]);
+      expect(stringWidth(sourceLine!.slice(0, sourceLine!.indexOf('Project skill') + 'Project skill'.length)))
+        .toBe(stringWidth(headerLine!.slice(0, headerLine!.indexOf('Help') + 'Help'.length)));
       expect(t.read()).toMatch(/│ {2}Review a code change\s*│\r?\n│\s*│\r?\n│ {2}↑\/↓ Browse/);
       expect(t.read()).toMatch(/│❯ \/review-code/);
       expect(t.read()).toMatch(/│\s+Available extensions\s*│\r?\n│\s*│/);
@@ -280,7 +282,7 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toContain('Keyboard shortcuts');
       expect(t.read()).toContain('Extensions');
       expect(t.read()).toContain('Built-in commands');
-      expect(t.read().split('\n').some(line => line.includes('Overview') && /Help\s*│$/.test(line))).toBe(true);
+      expect(t.read().split('\n').some(line => /^╭─+ Help ──╮$/.test(line))).toBe(true);
       expect(t.read()).not.toContain('Get started');
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(40);
       await t.key('\r');
