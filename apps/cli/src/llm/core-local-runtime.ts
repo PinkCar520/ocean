@@ -16,6 +16,7 @@ import {
   type AgentExecutionResult,
   type ToolAuthorization,
 } from '@ocean/core';
+import { toolBatchResultThresholds } from '../utils/permissions/toolResultStorage.js';
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
 import { SessionTranscriptPort } from '../utils/agent-transcript-port.js';
 import { createCliRuntimeRecovery } from '../utils/core-runtime-recovery.js';
@@ -422,6 +423,7 @@ async function executeCoreLocal(
   // The Core write-ahead event precedes this host call. The existing CLI
   // journal provides a second durable side-effect fence before dispatch.
   // Stable call IDs are never replayed, even if the model/provider retries.
+  let batchThresholds: ReadonlyMap<string, number> = new Map();
   const host: import('@ocean/core').RuntimeHost = {
     execute: async invocation => {
       const invoke = async () => {
@@ -440,7 +442,7 @@ async function executeCoreLocal(
       };
       return sessions
         ? sessions.executeToolCall(options.sessionId, options.workspace, invocation.id,
-            invocation.toolName, invocation.input, invoke, normalizeToolOutput)
+            invocation.toolName, invocation.input, invoke, normalizeToolOutput, batchThresholds.get(invocation.id))
         : normalizeToolOutput(await invoke());
     },
   };
@@ -466,6 +468,7 @@ async function executeCoreLocal(
     model: {
       next: async (messages, signal, policy) => {
         modelRecord = undefined;
+        batchThresholds = new Map();
         if(directShell){
           const call={id:directShellId,name:'bash' as const,input:{command:directShell}};
           const persisted=await transcript.load(options.sessionId);
@@ -572,6 +575,7 @@ async function executeCoreLocal(
           throw Error('Provider cannot invoke Fork Skill preprocessing tools.');
         if(decision.kind==='tools'&&decision.calls.some(call=>call.id.startsWith('plugin-shell-')||call.id.startsWith('manual-skill-')||call.id.startsWith('manual-shell-')))
           throw Error('Provider tool call uses a reserved host invocation identity.');
+        batchThresholds = decision.kind === 'tools' ? toolBatchResultThresholds(decision.calls) : new Map();
         modelRecord = {
           modelId: typeof options.model === 'string' ? options.model : options.model.modelId,
           completedAt: new Date().toISOString(),
