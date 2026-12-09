@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SecurityEngine } from './security.js';
-import { createFileEditTool, createFilePatchTool, createFileWriteTool, createGrepTool } from '../tools/core-tools.js';
+import { createFileEditTool, createFilePatchTool, createFileWriteTool, createGrepTool, createGlobTool } from '../tools/core-tools.js';
 import { FileEditTool as LocalFileEditTool } from '../tools/local/file-edit.js';
 
 describe('CLI workspace security', () => {
@@ -133,6 +133,34 @@ describe('CLI workspace security', () => {
 
     expect(result.error).toBe('cancelled by user');
     expect(await readFile(target, 'utf-8')).toBe('before');
+  });
+
+  it('honors negative search globs while retaining per-file Read restrictions', async () => {
+    await mkdir(path.join(workspace, 'excluded'));
+    await writeFile(path.join(workspace, 'visible.txt'), 'needle');
+    await writeFile(path.join(workspace, 'denied.txt'), 'needle');
+    await writeFile(path.join(workspace, 'excluded', 'hidden.txt'), 'needle');
+    const result = await createGrepTool(file => !file.endsWith('denied.txt')).execute(
+      { pattern: 'needle', glob: '!**/excluded/**' },
+      { cwd: workspace, userId: 'u1', sessionId: 's1' },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.data.matches).toEqual(['visible.txt:1:needle']);
+  });
+
+  it('bounds generated search lines and reports truncated glob results', async () => {
+    await writeFile(path.join(workspace, 'long.txt'), 'needle' + 'x'.repeat(10000));
+    const context = { cwd: workspace, userId: 'u1', sessionId: 's1' };
+    const grep = await createGrepTool().execute({ pattern: 'needle', glob: 'long.txt' }, context);
+    expect(grep.error).toBeUndefined();
+    expect(grep.data.matches[0]).toContain('Long matching line omitted');
+    expect(grep.data.matches[0].length).toBeLessThan(500);
+    await Promise.all(Array.from({ length: 101 }, (_, i) =>
+      writeFile(path.join(workspace, 'match-' + i + '.txt'), 'sample')));
+    const glob = await createGlobTool().execute({ pattern: 'match-*.txt' }, context);
+    expect(glob.error).toBeUndefined();
+    expect(glob.data).toMatchObject({ count: 100, truncated: true });
+    expect(glob.data.files).toHaveLength(100);
   });
 
   it('searches patterns without invoking a shell', async () => {
