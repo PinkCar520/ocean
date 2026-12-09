@@ -22,6 +22,7 @@ export async function manualCompactSession(options: ContextBudgetOptions & {
   const context = await compactContext(session.messages, {
     ...options, scope: session.id, sessionId: session.id, previous: session.compaction, usage: session.usage,
     manual: { instructions }, boundary: 'any',
+    projectToolBatches: messages => options.store.projectToolBatches(session.id, options.workspace, messages, options.signal),
     sessionMemory: sessionMemoryEnabled() ? session.sessionMemory : undefined,
     persist: async snapshot => {
       options.verifyTrust?.();
