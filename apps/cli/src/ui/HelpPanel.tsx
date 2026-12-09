@@ -234,7 +234,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
         </Box>
         : <Box marginTop={1}><Text bold wrap="truncate-end">{usageText}</Text></Box>)}
       {descriptionLines.length > 0 && <Box flexDirection="column" marginTop={1}>
-        {descriptionLines.slice(0, 2).map((line, index) => <Text wrap="truncate-end" key={index}>
+        {descriptionLines.slice(0, 2).map((line, index) => <Text wrap="truncate-end" dimColor key={index}>
           {index === 1 && descriptionLines.length > 2 ? truncateToWidth(line + '…', columns) : line}
         </Text>)}
       </Box>}
