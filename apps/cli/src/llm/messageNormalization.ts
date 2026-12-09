@@ -119,3 +119,37 @@ export function projectToolResultsForModel(messages: readonly ModelMessage[]): M
     return content.every((part, i) => part === message.content[i]) ? message : { ...message, content };
   });
 }
+
+/** Reference FileReadTool's unchanged-file stub, adapted to a request-only
+ * projection: require the identical actual read and a full-content anchor
+ * in this very request. A compacted-away anchor never suppresses a read.
+ * Durable receipts, permissions, and notebook/image handling are unchanged. */
+export function projectModelRequestMessages(messages: readonly ModelMessage[]): ModelMessage[] {
+  const anchors = new Map<string, { content: string; id: string }>();
+  const record = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === 'object' && !Array.isArray(value);
+  return projectToolResultsForModel(messages).map(message => {
+    if (message.role !== 'tool') return message;
+    const content = message.content.map(part => {
+      if (part.type !== 'tool-result' || part.toolName !== 'file_read' || part.output.type !== 'json') return part;
+      const value = part.output.value;
+      if (!record(value) || value.error || value.persistedOutput || !record(value.data)) return part;
+      const data = value.data;
+      if (data.kind || data.unchangedFromToolCallId || typeof data.path !== 'string' ||
+          typeof data.content !== 'string' || typeof data.offset !== 'number' ||
+          typeof data.linesRead !== 'number' || typeof data.truncated !== 'boolean') return part;
+      const key = JSON.stringify([data.path, data.offset, data.linesRead, data.totalLines, data.truncated]);
+      const anchor = anchors.get(key);
+      if (anchor?.content === data.content) {
+        const stub = '[File content unchanged from tool result ' + anchor.id + ' in this request; refer to that result.]';
+        if (data.content.length > stub.length + 64) {
+          const projected = { ...value, data: { ...data, content: stub, unchangedFromToolCallId: anchor.id } };
+          return { ...part, output: { ...part.output, value: projected as typeof part.output.value } };
+        }
+      }
+      anchors.set(key, { content: data.content, id: part.toolCallId });
+      return part;
+    });
+    return content.every((part, i) => part === message.content[i]) ? message : { ...message, content };
+  });
+}
