@@ -8,6 +8,8 @@ import { projectToolResultValue } from '../../llm/messageNormalization.js';
 export const TOOL_RESULTS_SUBDIR = 'tool-results';
 export const PREVIEW_SIZE_BYTES = 2000;
 const PERSIST_THRESHOLD = 50_000;
+const MAX_BATCH_RESULT_CHARS = 200_000;
+const TOOL_RESULT_THRESHOLDS: Readonly<Record<string, number>> = { bash: 30_000, powershell: 30_000, grep: 20_000, glob: 100_000 };
 const MAX_RESULT_BYTES = 16 * 1024 * 1024;
 const MAX_JOURNAL_BYTES = 20 * 1024 * 1024;
 const MAX_SESSION_RESULTS = 256;
@@ -16,6 +18,16 @@ const MAX_SESSION_RESULT_BYTES = 128 * 1024 * 1024;
 // checkpoint IDs and subagent results). Only these text-producing tools
 // opt into the file-backed result representation for now.
 const TEXT_OUTPUT_TOOLS = new Set(['bash', 'powershell', 'grep', 'glob']);
+
+/** Adapt the reference per-message budget to Ocean's sequential durable
+ * batch commits. Reserve an equal share before the first effect; do not
+ * rewrite a settled journal, and never include Read or structured receipts. */
+export function toolBatchResultThresholds(calls: readonly { id: string; name: string }[]): ReadonlyMap<string, number> {
+  const eligible = calls.filter(call => TEXT_OUTPUT_TOOLS.has(call.name));
+  if (eligible.length < 2) return new Map();
+  const share = Math.max(4000, Math.floor(MAX_BATCH_RESULT_CHARS / eligible.length));
+  return new Map(eligible.map(call => [call.id, share]));
+}
 
 const digest = internalDigest;
 const callKey = (id: string, toolCallId: string) => digest(JSON.stringify([id, toolCallId]));
@@ -58,7 +70,7 @@ function buildLargeToolResultMessage(result: PersistedOutput, content: string): 
 }
 
 export async function maybePersistLargeToolResult(
-  rootDir: string, id: string, workspace: string, toolCallId: string, toolName: string, output: any,
+  rootDir: string, id: string, workspace: string, toolCallId: string, toolName: string, output: any, batchThreshold?: number,
 ): Promise<any> {
   if (!TEXT_OUTPUT_TOOLS.has(toolName) || !output || typeof output !== 'object' ||
       output.error || output.persistedOutput || !output.data) return output;
@@ -67,7 +79,9 @@ export async function maybePersistLargeToolResult(
     // the duplicate UI representation. Retain the exact original durable
     // payload and digest for compatible journal replay and authorized Read.
     const modelContent = JSON.stringify(projectToolResultValue(output));
-    if (Buffer.byteLength(modelContent) <= PERSIST_THRESHOLD) return output;
+    const threshold = Math.min(PERSIST_THRESHOLD, TOOL_RESULT_THRESHOLDS[toolName] ?? PERSIST_THRESHOLD,
+      typeof batchThreshold === 'number' && Number.isSafeInteger(batchThreshold) && batchThreshold >= 4000 ? batchThreshold : PERSIST_THRESHOLD);
+    if (modelContent.length <= threshold) return output;
     const content = JSON.stringify(output);
     const originalSize = Buffer.byteLength(content);
     if (originalSize > MAX_RESULT_BYTES) return output;
