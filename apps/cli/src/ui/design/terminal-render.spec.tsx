@@ -178,16 +178,18 @@ describe('real Ink terminal design regressions', () => {
 
     await withTerminal(<RoutedHelp />, 40, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Keyboard shortcuts'));
-      const helpLines = t.read().split('\n').map(line => line.replace(/[│╭╮╰╯]/g, '').trim());
-      const heading = helpLines.indexOf('Help');
-      expect(heading).toBeGreaterThanOrEqual(0);
-      expect(helpLines[heading + 1]).toBe('');
-      expect(helpLines[heading + 2]).toContain('Overview');
+      const helpLines = t.read().split('\n');
+      const footer = helpLines.find(line => /Esc Close\s+Help\s*│/.test(line));
+      expect(footer).toBeDefined();
+      expect(stringWidth(footer!)).toBe(40);
+      expect(helpLines.findIndex(line => line.includes('Keyboard shortcuts'))).toBeLessThan(helpLines.indexOf(footer!));
+      expect(helpLines.findIndex(line => line.includes('Overview'))).toBeLessThan(helpLines.indexOf(footer!));
       expect(t.read()).not.toContain('Ocean help');
       expect(commands).not.toHaveBeenCalled();
       t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 20'));
       expect(t.read()).toContain(helpTabPresentation('Commands', true).label);
+      expect(t.read().split('\n').some(line => /Help\s*│$/.test(line))).toBe(true);
       expect(t.read()).toContain('Showing 1–14 of 20');
       t.reset(); await t.key('\x1b[6~');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 7–20 of 20'));
