@@ -41,13 +41,18 @@ const shortcuts = [
   ['/', 'Find a command'],
   ['@', 'Find a workspace reference'],
   ['!', 'Run a shell command'],
+  ['Enter', 'Submit a message or confirm a selection'],
+  ['Shift+Enter', 'Insert a newline'],
+  ['Tab', 'Complete a command or reference'],
   ['↑ / ↓', 'Navigate input history'],
   ['Ctrl+R', 'Search prompt history'],
   ['Shift+Tab', 'Cycle permission modes'],
   ['Ctrl+O', 'Open conversation record'],
   ['Ctrl+X', 'Start voice input'],
-  ['Esc', 'Stop a running response'],
-  ['Ctrl+D', 'Exit from an empty prompt'],
+  ['Hold Space', 'Record when hold-to-talk is enabled'],
+  ['Esc', 'Stop a response or cancel an operation'],
+  ['Ctrl+C', 'Press twice to exit'],
+  ['Ctrl+D', 'Delete forward or exit from an empty prompt'],
 ] as const;
 const sourceLabels = { builtin: 'Built-in', user: 'User skill', project: 'Project skill', plugin: 'Plugin', mcp: 'MCP prompt' };
 
@@ -187,7 +192,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
     </Box> : section === 'Keyboard shortcuts' ? <Box flexDirection="column" paddingLeft={textInset} paddingRight={1}>
       <Text bold>Keyboard shortcuts</Text>
       <Box flexDirection="column" marginTop={1} marginBottom={1}>
-        {shortcuts.map(([key, description]) => <Text key={key}><Text bold color={cliColors.accent}>{key.padEnd(11)}</Text>{description}</Text>)}
+        {shortcuts.map(([key, description]) => <Text key={key}><Text bold color={cliColors.accent}>{key.padEnd(13)}</Text>{description}</Text>)}
       </Box>
     </Box> : <>
       <Box paddingLeft={textInset} paddingRight={1} marginBottom={1}>
