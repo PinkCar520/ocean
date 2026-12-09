@@ -78,6 +78,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
 
   const sectionRef = useRef<HelpSection>(initialQuery ? 'Commands' : 'Overview');
   const [section, setSection] = useState(sectionRef.current);
+  const [shortcutOffset, setShortcutOffset] = useState(0);
   // An explicit /help <command> jumps to a command without filtering the catalog.
   const selectedName = useRef<string | undefined>(initialQuery
     ? commandSuggestions('/' + initialQuery.trim().replace(/^\//, ''), [], false, usage).find(command => !command.hidden && builtinCommandName(command.name))?.name
@@ -118,16 +119,29 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
     if (tabUsed && tabUsed + 1 + width > tabColumns) { tabRows++; tabUsed = 0; }
     tabUsed += (tabUsed ? 1 : 0) + width;
   }
-  const listHeight = Math.max(1, Math.min(14, size.rows - 20 - (tabRows - 1)));
+  const listHeight = Math.max(1, Math.min(10, size.rows - 20 - (tabRows - 1)));
+  const maxShortcutStart = Math.max(0, shortcuts.length - listHeight);
+  const shortcutStart = Math.min(shortcutOffset, maxShortcutStart);
+  const shortcutEnd = Math.min(shortcuts.length, shortcutStart + listHeight);
+  useEffect(() => {
+    setShortcutOffset(offset => Math.min(offset, maxShortcutStart));
+  }, [maxShortcutStart]);
+  const scrollShortcuts = (amount: number) => {
+    setShortcutOffset(offset => Math.max(0, Math.min(maxShortcutStart, Math.min(offset, maxShortcutStart) + amount)));
+  };
   const moveSelection = (amount: number) => {
     const items = matchesFor(sectionRef.current);
     const next = Math.max(0, Math.min(items.length - 1, selectedIndex(items) + amount));
     select(items[next]?.name);
   };
+  const browse = (amount: number) => {
+    if (sectionRef.current === 'Keyboard shortcuts') scrollShortcuts(amount);
+    else if (isCommandSection(sectionRef.current)) moveSelection(amount);
+  };
   useOceanInput({
     inputRouter, isActive: active, multiline: false, killRing: false,
-    onUp: () => { if (isCommandSection(sectionRef.current)) moveSelection(-1); },
-    onDown: () => { if (isCommandSection(sectionRef.current)) moveSelection(1); },
+    onUp: () => browse(-1),
+    onDown: () => browse(1),
     onEnter: () => {
       if (isCommandSection(sectionRef.current)) {
         const items = matchesFor(sectionRef.current);
@@ -143,11 +157,12 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
         const next = sections[(sections.indexOf(sectionRef.current) + direction + sections.length) % sections.length]!;
         sectionRef.current = next;
         setSection(next);
+        setShortcutOffset(0);
         select();
         return true;
       }
-      if (isCommandSection(sectionRef.current) && (key.pageDown || key.pageUp)) {
-        moveSelection(key.pageDown ? listHeight : -listHeight);
+      if (sectionRef.current !== 'Overview' && (key.pageDown || key.pageUp)) {
+        browse(key.pageDown ? listHeight : -listHeight);
         return true;
       }
       // Only navigation and submission keys reach the input hook; typing cannot filter or edit a hidden buffer.
@@ -199,9 +214,10 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       </Box>
     </Box> : section === 'Keyboard shortcuts' ? <Box flexDirection="column" paddingLeft={textInset} paddingRight={1}>
       <Text bold>Keyboard shortcuts</Text>
-      <Box flexDirection="column" marginTop={1} marginBottom={1}>
-        {shortcuts.map(([key, description]) => <Text key={key}><Text bold color={cliColors.accent}>{key.padEnd(13)}</Text>{description}</Text>)}
+      <Box flexDirection="column" marginTop={1}>
+        {shortcuts.slice(shortcutStart, shortcutEnd).map(([key, description]) => <Text key={key}><Text bold color={cliColors.accent}>{key.padEnd(13)}</Text>{description}</Text>)}
       </Box>
+      {shortcuts.length > listHeight && <Text dimColor>Showing {shortcutStart + 1}–{shortcutEnd} of {shortcuts.length}</Text>}
     </Box> : <>
       <Box paddingLeft={textInset} paddingRight={1} marginBottom={1}>
         <Text bold>{section === 'Commands' ? 'Built-in commands' : 'Available extensions'}</Text>
@@ -240,8 +256,8 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       </Box>}
       </Box>
     </>}
-    <Box paddingLeft={textInset} paddingRight={1} marginTop={isCommandSection(section) ? 1 : 0}>
-      <Text dimColor>{isCommandSection(section) ? '↑/↓ Browse  ·  Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
+    <Box paddingLeft={textInset} paddingRight={1} marginTop={section !== 'Overview' ? 1 : 0}>
+      <Text dimColor>{section !== 'Overview' ? '↑/↓ Browse  ·  ' : ''}{isCommandSection(section) ? 'Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
     </Box>
     </Box>
   </Box>;
