@@ -164,6 +164,27 @@ describe('CLI workspace security', () => {
     expect(glob.data.files).toHaveLength(100);
   });
 
+  it('pages Grep results and supports filenames, counts, case and line-number controls', async () => {
+    const cwd = await import('node:fs/promises').then(fs => fs.realpath(workspace));
+    const ctx = { cwd, userId: 'u1', sessionId: 's1' };
+    await writeFile(path.join(cwd, 'a.txt'), 'needle\nNEEDLE');
+    await writeFile(path.join(cwd, 'b.txt'), 'needle');
+    await writeFile(path.join(cwd, 'denied.txt'), 'needle');
+    const tool = createGrepTool(file => !file.endsWith('denied.txt'));
+    expect(await tool.execute({ pattern: 'needle', output_mode: 'files_with_matches', head_limit: 1 }, ctx)).toMatchObject({
+      data: { matches: ['a.txt'], truncated: true, nextOffset: 1 },
+    });
+    expect(await tool.execute({ pattern: 'needle', output_mode: 'files_with_matches', head_limit: 1, offset: 1 }, ctx)).toMatchObject({
+      data: { matches: ['b.txt'], count: 1 },
+    });
+    expect(await tool.execute({ pattern: 'needle', output_mode: 'count', '-i': true }, ctx)).toMatchObject({
+      data: { matches: ['a.txt:2', 'b.txt:1'] },
+    });
+    expect(await tool.execute({ pattern: 'needle', output_mode: 'content', '-n': false }, ctx)).toMatchObject({
+      data: { matches: ['a.txt:needle', 'b.txt:needle'] },
+    });
+  });
+
   it('searches patterns without invoking a shell', async () => {
     await writeFile(path.join(workspace, 'sample.txt'), 'needle here\n');
     const marker = path.join(outside, 'injected');
