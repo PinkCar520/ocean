@@ -1,3 +1,5 @@
+import { sessionDiagnosticKey } from './observability/sessionScope.js';
+import { buildDebugPrompt } from './skills/bundled/debug.js';
 import { diagnosticCommand } from './observability/debugLog.js';
 import { builtinCommandName } from './ui/commands/slashCommands.js';
 import { resolveResumeSession, resumableSessions, safeSessionText } from './utils/resumeSessions.js';
@@ -868,7 +870,7 @@ async function runReadlineRepl(options: ReplOptions) {
     rl.question(chalk.bold.green('\nocean> '), (input) => {
       if (isClosing) return;
       activeInput = (async () => {
-      const trimmed = input.trim();
+      let trimmed = input.trim();
       if (!trimmed) { prompt(); return; }
       try {
         skillAvailability.refresh(options.workspace, [...approvalPolicy.getAdditionalWorkingDirectories().keys()]);
@@ -877,6 +879,9 @@ async function runReadlineRepl(options: ReplOptions) {
         prompt(); return;
       }
 
+      if (/^\/debug\s+diagnose(?:\s|$)/i.test(trimmed)) {
+        trimmed = buildDebugPrompt(sessionDiagnosticKey(options.workspace, activeSession.session.id), trimmed.replace(/^\/debug\s+diagnose\s*/i, ''));
+      }
       if (trimmed.startsWith('/') && (builtinCommandName(trimmed) || !skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0]))) {
         await handleCommand(trimmed, rl, modelRouter, mcpTools, skills, messages, {
           store: sessionStore,
@@ -1050,7 +1055,7 @@ async function handleCommand(
       console.log(chalk.cyan('  /exit, /quit       ') + chalk.white('- Exit REPL'));
       break;
     case 'debug':
-      console.log(diagnosticCommand(args));
+      console.log(diagnosticCommand(args, sessionDiagnosticKey(sessions.workspace, sessions.activeSession.session.id)));
       break;
     case 'clear':
       await sessions.lifecycle.close('clear');

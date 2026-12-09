@@ -1,3 +1,5 @@
+import { sessionDiagnosticKey } from '../observability/sessionScope.js';
+import { buildDebugPrompt } from '../skills/bundled/debug.js';
 import { manualSkillInput, userSkillCommands } from '../skills/manualInvocation.js';
 import { SubmissionGuard } from './composer/submissionGuard.js';
 import { cliColors } from './design/tokens.js';
@@ -274,7 +276,7 @@ export function InkApp(props: InkAppProps) {
   },[props.workspace,props.mcpManager,props.toolContext.verifyWorkspaceTrust,permissionPolicy]);
 
   const handleSubmit = useCallback(async (input: string) => {
-    const trimmed = input.trim();
+    let trimmed = input.trim();
     if (!trimmed || isThinking) return;
     const releaseSubmission = submissionGuard.tryAcquire();
     if (!releaseSubmission) return;
@@ -295,6 +297,9 @@ export function InkApp(props: InkAppProps) {
 
     if (trimmed.toLowerCase() === '/mcp') { setMcpOpen(true); return; }
     if (trimmed.toLowerCase() === '/skills') { setSkillsOpen(true); return; }
+    if (/^\/debug\s+diagnose(?:\s|$)/i.test(trimmed)) {
+      trimmed = buildDebugPrompt(sessionDiagnosticKey(props.workspace, props.activeSession.session.id), trimmed.replace(/^\/debug\s+diagnose\s*/i, ''));
+    }
     const manualSkill = manualSkillInput(trimmed,props.skills);
     const mcpPrompt = !manualSkill && isMcpPromptCommand(trimmed);
     if (trimmed.startsWith('/') && !mcpPrompt && (builtinCommandName(trimmed) || !manualSkill)) {
@@ -488,7 +493,7 @@ export function InkApp(props: InkAppProps) {
         break;
 
       case 'debug':
-        setCommandOutput(diagnosticCommand(args));
+        setCommandOutput(diagnosticCommand(args, sessionDiagnosticKey(props.workspace, props.activeSession.session.id)));
         setCommandType('help');
         break;
 

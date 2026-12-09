@@ -1,3 +1,4 @@
+import { withSessionDiagnostics } from '../observability/sessionScope.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
@@ -649,9 +650,9 @@ async function executeCoreLocal(
     completion: options.completion,
   });
   try {
-    return await traceCliRun({ runId: options.runId, sessionId: options.sessionId }, options.signal, () => options.resume
+    return await withSessionDiagnostics(options.workspace, options.sessionId, () => traceCliRun({ runId: options.runId, sessionId: options.sessionId }, options.signal, () => options.resume
       ? engine.resume(options.sessionId, options.runId, options.maxSteps, options.signal)
-      : engine.run(options.sessionId, options.runId, options.maxSteps, options.signal), options.persistedDelegatedSession);
+      : engine.run(options.sessionId, options.runId, options.maxSteps, options.signal), options.persistedDelegatedSession));
   } finally {
     // Some native REPL exit paths exit immediately. Flush completed turn
     // evidence here; do not depend on process exit handlers.

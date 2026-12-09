@@ -27,3 +27,22 @@ it('captures the existing Core span locally and exports a private process-scoped
     if (exported?.startsWith('/')) rmSync(dirname(exported), { recursive: true, force: true });
   }
 });
+
+it('isolates diagnostics for concurrent root sessions including explicit diagnosis', async () => {
+  const { withSessionDiagnostics, sessionDiagnosticKey } = await import('./sessionScope.js');
+  const { logOTelEvent } = await import('./events.js');
+  const { buildDebugPrompt } = await import('../skills/bundled/debug.js');
+  const path = enableDebugLogging()!;
+  try {
+    await Promise.all(['a', 'b'].map((id, i) => withSessionDiagnostics('/workspace', id, async () => {
+      await Promise.resolve();
+      await logOTelEvent('api_query', { message_count: String(i+1) });
+    })));
+    const a = sessionDiagnosticKey('/workspace', 'a');
+    const snapshot = readDebugSnapshot(1024*1024, a)!;
+    expect(snapshot.content).toContain('"message_count":"1"');
+    expect(snapshot.content).not.toContain('"message_count":"2"');
+    expect(buildDebugPrompt(a, 'timeout')).toContain('"message_count":"1"');
+    expect(buildDebugPrompt(a, 'timeout')).not.toContain('"message_count":"2"');
+  } finally { closeDebugLogging(); rmSync(dirname(path), { recursive: true, force: true }); }
+});
