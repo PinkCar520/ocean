@@ -119,7 +119,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
     if (tabUsed && tabUsed + 1 + width > tabColumns) { tabRows++; tabUsed = 0; }
     tabUsed += (tabUsed ? 1 : 0) + width;
   }
-  const listHeight = Math.max(1, Math.min(10, size.rows - 20 - (tabRows - 1)));
+  const listHeight = Math.max(1, Math.min(14, size.rows - 20 - (tabRows - 1)));
   const maxShortcutStart = Math.max(0, shortcuts.length - listHeight);
   const shortcutStart = Math.min(shortcutOffset, maxShortcutStart);
   const shortcutEnd = Math.min(shortcuts.length, shortcutStart + listHeight);
