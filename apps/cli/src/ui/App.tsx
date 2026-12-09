@@ -394,7 +394,7 @@ export function InkApp(props: InkAppProps) {
           hooks, sessionId, reactive: reservation?.reactive,
           boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
           model, ...props.modelRouter.getCompactionOptions(), systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal: abortController.signal,
-          reservedMessages: reservation?.historicalData, scope: sessionId, previous: props.activeSession.session.compaction,
+          reservedMessages: reservation?.historicalData, projectToolBatches: reservation?.projectToolBatches, scope: sessionId, previous: props.activeSession.session.compaction,
           usage: props.activeSession.session.usage,
           sessionMemory: sessionMemoryEnabled() ? props.activeSession.session.sessionMemory : undefined,
           onMetrics: metrics => setContextMetrics({ sessionId, modelId: props.modelRouter.resolveModel(props.modelRouter.getSelection().model ?? undefined).id, metrics }),
