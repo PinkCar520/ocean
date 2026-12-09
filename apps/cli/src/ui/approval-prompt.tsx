@@ -33,6 +33,10 @@ export function permissionOptions(request: ApprovalRequest): Option[] {
     ? [yes, { label: 'Yes, allow identical calls in this Skill run', decision: { kind: 'approved', scope: 'command' } }, no] : [yes, no];
   if (request.sessionApprovalEligible === false) return [yes, no];
   const updates = request.permissionSuggestions ?? [];
+  if (request.toolName === 'bash' && updates.length && updates.every(update => update.type === 'addRules' && update.destination === 'localSettings')) {
+    const rules = updates.flatMap(update => update.type === 'addRules' ? update.rules.map(rule => rule.ruleContent) : []);
+    return [yes, { label: "Yes, and don't ask again for " + rules.map(rule => rule.endsWith(':*') ? rule.slice(0,-2) + ' commands' : rule).join(', ') + ' in this project', decision: { kind: 'approved', scope: 'permissionUpdates' } }, no];
+  }
   if (request.toolName === 'file_read' && typeof request.args.path === 'string') {
     const directory = dirname(resolve(request.workspace, request.args.path));
     const expected = createReadRuleSuggestion(directory);
@@ -84,10 +88,10 @@ export function ApprovalPrompt({ pending, onDecide, inputRouter }: ApprovalPromp
   useInput(handleInput, { isActive: !inputRouter });
 
   const { request } = pending;
-  const scopedRead = options.length === 3 && options[1].decision.scope === 'permissionUpdates';
+  const scopedSuggestion = options.length === 3 && options[1].decision.scope === 'permissionUpdates';
   return <PermissionDialog title={permissionTitle(request)}>
     <PermissionRequestContent request={request} />
-    {!scopedRead && !request.skillApprovalContext && !request.skillActivationApproval && !!request.permissionSuggestions?.length && <Box flexDirection="column" marginBottom={1}>
+    {!scopedSuggestion && !request.skillApprovalContext && !request.skillActivationApproval && !!request.permissionSuggestions?.length && <Box flexDirection="column" marginBottom={1}>
       <Text dimColor>Suggested session permission updates:</Text>
       {request.permissionSuggestions.map((update, index) => <Text key={index}>{JSON.stringify(update)}</Text>)}
     </Box>}

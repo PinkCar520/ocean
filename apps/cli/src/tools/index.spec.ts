@@ -216,5 +216,16 @@ it('native Bash authorization follows actual rules and resolved file boundaries'
     expect(await evaluate('pnpm test --filter cli')).toBe('allow');
     expect(await evaluate('pnpm test && git push')).toBe('deny');
     expect(await evaluate('pnpm test && pnpm publish')).toBe('ask');
+    expect(await evaluate('npm run fixture -- first')).toBe('ask');
+    const suggestions = await tools.bash.permissionSuggestions?.({command:'npm run fixture -- first'});
+    expect(suggestions).toMatchObject([{destination:'localSettings',rules:[{ruleContent:'npm run fixture:*'}]}]);
+    const version = policy.getPolicyVersion();
+    await policy.applyApprovalSuggestions(suggestions!,{sessionId:'bash-test',policyVersion:version});
+    await expect(policy.applyApprovalSuggestions(suggestions!,{sessionId:'bash-test',policyVersion:version})).rejects.toThrow('changed');
+    expect(await evaluate('npm run fixture -- second')).toBe('allow');
+    const nextPolicy = new PermissionPolicy(root,undefined,{sessionId:'another',sources:ctx.permissionSources});
+    const nextTools = await toAgentToolSet({...ctx,sessionId:'another'});
+    const next = createCliToolAuthorization(nextPolicy,undefined,nextTools);
+    expect(await next.evaluate({runId:'r2',invocationId:'c2',toolName:'bash',input:{command:'npm run fixture -- third'}})).toBe('allow');
   } finally { await rm(root,{recursive:true,force:true}); }
 });

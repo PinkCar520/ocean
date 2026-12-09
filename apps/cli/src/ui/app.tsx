@@ -976,7 +976,7 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
     validateRequest: request => request.sessionId === activeSession.session.id &&
       request.policyVersion === approvalPolicy.getPolicyVersion(),
     grantSession: (toolName, args, request) => approvalPolicy.grantSession(toolName, args, undefined, request),
-    applyPermissionSuggestions: (request, updates) => approvalPolicy.applySessionUpdates(updates, request),
+    applyPermissionSuggestions: (request, updates) => approvalPolicy.applyApprovalSuggestions(updates, request, request.signal),
   });
   const approvalHandler: ApprovalHandler = (request: ApprovalRequest) => approvalCoordinator.request(request);
 

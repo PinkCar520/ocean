@@ -1,6 +1,6 @@
 import { executeTool } from './base.js';
-import { bashPermissionDecision, inspectBashCommand } from './bash-approval.js';
-import { literalBashReadOnly } from '@ocean/core';
+import { bashPermissionDecision, bashPermissionSuggestions, inspectBashCommand } from './bash-approval.js';
+import { literalBashReadOnly, isCurrentDirectoryBareGitRepo } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
@@ -245,6 +245,7 @@ export async function toAgentToolSet(
         if (['cat','head','tail','wc','ls','grep','rg','find'].includes(segment.words[0])) ask = true;
         continue;
       }
+      if (read.git && await isCurrentDirectoryBareGitRepo(workDir)) ask = true;
       for (const operand of read.paths) {
         const lexical = path.resolve(workDir, operand);
         const resolved = await security.resolveReadablePath(operand);
@@ -400,6 +401,12 @@ export async function toAgentToolSet(
           additionalPermission: async (input: any) => {
             try { return await bashPathRestriction(input, (await executionContext()).cwd); }
             catch { return 'deny' as const; }
+          },
+          permissionSuggestions: async (input: any) => {
+            try {
+              if (!permissionPolicy.canPersistBashSuggestions() || await bashPathRestriction(input, (await executionContext()).cwd)) return [];
+              return bashPermissionSuggestions(input, permissionPolicy);
+            } catch { return []; }
           },
         } : {}),
         ...(name === 'powershell' ? {

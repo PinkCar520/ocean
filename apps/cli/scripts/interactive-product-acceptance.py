@@ -105,6 +105,9 @@ def run():
             mcp_file = home / '.ocean/mcp.json'
             mcp_file.write_text(json.dumps({'mcpServers': {'fixture': {'command': 'node', 'args': [str(ROOT / 'apps/cli/src/mcp/fixtures/echo.mjs')], 'enabled': True}}}))
             mcp_file.chmod(0o600)
+        if SLASH_ONLY:
+            (workspace / 'package.json').write_text(json.dumps({'private': True, 'scripts': {'fixture': 'node fixture.cjs'}}))
+            (workspace / 'fixture.cjs').write_text("console.log('BASH_REUSE_' + process.argv[2]);\n")
         exchanges, requests, model_ids = [], [], []
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -219,6 +222,17 @@ def run():
                     else:
                         assert any(tool.get('function', {}).get('name') == tool_name for tool in body.get('tools', [])), 'tool not exposed: ' + tool_name
                         delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': marker.lower(), 'type': 'function', 'function': {'name': tool_name, 'arguments': json.dumps(arguments)}}]}, 'tool_calls'
+                elif any(marker in json.dumps(user) for marker in ('BASH_RULE_FIRST', 'BASH_RULE_SECOND', 'BASH_READ_CASE')):
+                    marker, command, expected, reply = next(row for row in [
+                        ('BASH_RULE_FIRST', 'npm run fixture -- first', 'BASH_REUSE_first', 'BASH_RULE_FIRST_COMPLETE'),
+                        ('BASH_RULE_SECOND', 'npm run fixture -- second', 'BASH_REUSE_second', 'BASH_RULE_SECOND_COMPLETE'),
+                        ('BASH_READ_CASE', 'cat reference-fixture.txt', 'REFERENCE_CONTENT_UNIQUE_9182', 'BASH_READ_COMPLETE'),
+                    ] if row[0] in json.dumps(user))
+                    if tool_result:
+                        assert expected in json.dumps([m['content'] for m in messages[user_index + 1:] if m['role'] == 'tool']), 'missing actual Bash receipt'
+                        delta, reason = {'role': 'assistant', 'content': reply}, 'stop'
+                    else:
+                        delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': marker.lower(), 'type': 'function', 'function': {'name': 'bash', 'arguments': json.dumps({'command': command})}}]}, 'tool_calls'
                 elif 'SLASH_SESSION_CASE' in json.dumps(user):
                     delta, reason = {'role': 'assistant', 'content': 'SLASH_SESSION_REPLY'}, 'stop'
                 elif tool_result:
@@ -674,10 +688,21 @@ def run():
                 check('/continue ' + original_id, 'Resumed ')
                 check('/clear', 'Conversation cleared')
                 assert read_session(original_file)['messages'] == [], 'clear did not persist'
+                query('BASH_RULE_FIRST')
+                wait(lambda s: "don't ask again for npm run fixture commands in this project" in re.sub(r'\s+', ' ', s), 'Bash persistent prefix choice')
+                send(b'2')
+                wait(lambda s: 'BASH_RULE_FIRST_COMPLETE' in s and 'Type your query' in s, 'Bash first actual receipt')
+                assert 'Bash(npm run fixture:*)' in json.loads((workspace / '.ocean/settings.local.json').read_text())['allow']
+                check('/new', 'Started session')
+                for prompt, reply in [('BASH_RULE_SECOND', 'BASH_RULE_SECOND_COMPLETE'), ('BASH_READ_CASE', 'BASH_READ_COMPLETE')]:
+                    query(prompt)
+                    result = wait(lambda s: 'unexpected-approval' if 'Do you want to proceed?' in s else 'done' if reply in s and 'Type your query' in s else None, prompt)
+                    assert result == 'done', 'repeated or read-only Bash command unexpectedly asked approval'
+                print('PASS native persistent Bash prefix across sessions and actual read-only Bash result', flush=True)
                 query('/logout')
                 wait(lambda s: 'Successfully logged out from your Ocean account.' in s, 'slash logout')
                 assert not creds.exists(), 'slash logout left credentials'
-                assert len(requests) == 1, 'command dispatched an extra model request'
+                assert len(requests) == 7, 'command dispatched an extra model request'
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
                     pump()

@@ -1,4 +1,4 @@
-import { literalBashReadOnly, splitLiteralBash } from '@ocean/core';
+import { literalBashReadOnly, splitLiteralBash, type FilesystemPermissionSuggestion } from '@ocean/core';
 import type { PermissionDecision } from '@ocean/core/permission-policy';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 
@@ -22,6 +22,9 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
   if (explicitDeny(current) || parts.some(explicitDeny)) return 'deny';
   if (explicitAsk(current) || parts.some(explicitAsk)) return 'ask';
   if (!review.parsed.length) return current.action === 'deny' ? 'deny' : 'ask';
+  // Relative operands after a shell state/cwd change cannot inherit checks
+  // performed against the original working directory.
+  if (review.parsed.length > 1 && review.parsed.some(segment => changesShellState(segment.words[0]))) return 'ask';
   if (current.action === 'allow' && current.source === 'session') return 'allow';
   const authorized = review.parsed.every((segment,i) => {
     const part = parts[i];
@@ -33,6 +36,44 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
   return current.action === 'deny' ? 'deny' : 'ask';
 }
 
+const changesShellState = (exe: string) =>
+  /^(?:cd|pushd|popd|export|unset|alias|unalias|source|\.|eval|exec|set|shopt|hash|enable|trap|read|umask)$/.test(exe);
+
+/** Reference exact/prefix suggestion semantics, with bounded locally
+ * certifiable scopes. A suggestion is not permission and is only persisted
+ * by the existing explicit approval/update transaction. */
+export function bashPermissionSuggestions(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'>): FilesystemPermissionSuggestion[] {
+  const review = inspectBashCommand(input);
+  if (!review.parsed.length || (input.cwd && input.cwd !== '.') ||
+      review.parsed.some(segment => changesShellState(segment.words[0]))) return [];
+  const current = policy.evaluateDecision('bash', input);
+  if (current.managedRulesOnly || current.action === 'deny' ||
+      (current.action === 'ask' && current.source !== 'default')) return [];
+  const parts = review.parsed.map(segment => policy.evaluateDecision('bash', { ...input, command: segment.text }));
+  if (parts.some(p => p.managedRulesOnly || p.action === 'deny' || (p.action === 'ask' && p.source !== 'default'))) return [];
+  const rules: { toolName: 'Bash'; ruleContent: string }[] = [];
+  for (const [i, segment] of review.parsed.entries()) {
+    if (parts[i].action === 'allow' && parts[i].source !== 'read-only' || literalBashReadOnly(segment)) continue;
+    const [exe, sub, script] = segment.words;
+    const packageRunner = ['npm','pnpm','yarn','bun'].includes(exe);
+    const scope = packageRunner && sub === 'run' && script && /^[a-zA-Z0-9_-]+$/.test(script)
+      ? [exe,sub,script] : packageRunner && ['test','build','lint','typecheck'].includes(sub)
+      ? [exe,sub] : exe === 'gh' && ['pr','run','issue','repo'].includes(sub) &&
+        ['view','list','checks'].includes(script) ? [exe,sub,script] : undefined;
+    if (scope && (segment.text === scope.join(' ') || segment.text.startsWith(scope.join(' ') + ' '))) {
+      rules.push({toolName:'Bash',ruleContent:scope.join(' ') + ':*'});
+    } else {
+      // Unknown literal commands can get an exact rule only, never a
+      // wildcard inferred from a shell, interpreter, wrapper or deletion.
+      if (!/^[a-zA-Z0-9_./ =-]+$/.test(segment.text) ||
+          /^(?:rm|sudo|su|sh|bash|zsh|eval|source|exec|env|curl|wget|chmod|chown|python\d*|node|perl|ruby)\b|^git (?:push|reset|clean|config)\b|^(?:npm|pnpm) publish\b/.test(segment.text)) return [];
+      rules.push({toolName:'Bash',ruleContent:segment.text});
+    }
+  }
+  return rules.length ? [{type:'addRules',behavior:'allow',destination:'localSettings',
+    rules: [...new Map(rules.map(rule => [rule.ruleContent, rule])).values()]}] : [];
+}
+
 /** Rewrite only verified, literal Git read commands; quoted text and
  * mutation commands are never accidentally rewritten by a global regex. */
 export function hardenedBashCommand(input: {command: string; cwd?: string}): string {
@@ -41,6 +82,7 @@ export function hardenedBashCommand(input: {command: string; cwd?: string}): str
   return review.parsed.map(segment => {
     const read = literalBashReadOnly(segment);
     let text = segment.text;
+    if (read && segment.words[0] === 'rg') text = text.replace(/^rg +/, 'rg --no-config ');
     if (read?.git) {
       text = text.replace(/^git +/, 'git --no-pager --no-optional-locks -c core.fsmonitor=false -c log.showSignature=false ');
       if (['diff','log','show'].includes(segment.words[1])) text = text.replace(/ (diff|log|show)(?= |$)/, ' $1 --no-ext-diff --no-textconv');

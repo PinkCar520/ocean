@@ -11,7 +11,7 @@ interface CoordinatorOptions {
   /** Called when the user chooses "Allow for this session". */
   grantSession?: (toolName: string, args: Record<string, unknown>, request: ApprovalRequest) => void;
   validateRequest?: (request: ApprovalRequest) => boolean;
-  applyPermissionSuggestions?: (request: ApprovalRequest, updates: readonly unknown[]) => void;
+  applyPermissionSuggestions?: (request: ApprovalRequest, updates: readonly unknown[]) => void | Promise<void>;
   defaultTimeoutMs?: number;
 }
 
@@ -97,7 +97,7 @@ export class InkApprovalCoordinator {
         persistUpdates: async () => {
           if (consumed || request.signal?.aborted || (this.validateRequest && !this.validateRequest(request))) throw new Error('Permission approval is stale or already consumed.');
           consumed = true;
-          this.applyPermissionSuggestions!(request, updates);
+          await this.applyPermissionSuggestions!(request, updates);
         },
       });
     }

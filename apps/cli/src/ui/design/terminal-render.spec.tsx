@@ -937,3 +937,16 @@ it('warns near the actual compact threshold and suppresses stale warnings after 
     expect(t.read()).not.toContain('context left');
   });
 });
+
+
+it('shows the trusted Bash prefix and persists only by explicit second-option consent', async () => {
+  const request = { toolName:'bash', args:{command:'npm run fixture -- first'}, sessionId:'s', workspace:'/workspace', policyVersion:'p',
+    permissionSuggestions:[{type:'addRules' as const, rules:[{toolName:'Bash' as const,ruleContent:'npm run fixture:*'}],behavior:'allow' as const,destination:'localSettings' as const}] };
+  expect(permissionOptions(request)).toHaveLength(3);
+  const decide = vi.fn();
+  await withTerminal(<ApprovalPrompt pending={{id:'bash-rule',request,resolve:vi.fn()}} onDecide={decide} />,120,async terminal => {
+    await vi.waitFor(()=>expect(terminal.read()).toContain("don't ask again for npm run fixture commands in this project"));
+    await terminal.key('2');
+    await vi.waitFor(()=>expect(decide).toHaveBeenCalledWith('bash-rule',{kind:'approved',scope:'permissionUpdates'}));
+  });
+});

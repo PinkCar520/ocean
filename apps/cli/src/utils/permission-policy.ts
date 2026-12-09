@@ -331,6 +331,35 @@ export class PermissionPolicy {
     this.cached = undefined;
   }
 
+  canPersistBashSuggestions(): boolean {
+    const live = this.load(true);
+    return !!this.activeSessionId() && !live.invalid && !live.settings.allowManagedPermissionRulesOnly &&
+      !['plan','dontAsk'].includes(live.settings.mode ?? 'default') && (!this.options.sources || this.options.sources.has('local'));
+  }
+
+  /** Trusted pending approval only. Use the existing settings reducer and
+   * lock, and recheck the session/policy epoch at the atomic write boundary. */
+  async applyApprovalSuggestions(updates: readonly unknown[], expected: { sessionId: string; policyVersion: string }, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    if (updates.length && updates.every(update => !!update && typeof update === 'object' && (update as {destination?: string}).destination === 'session')) {
+      this.applySessionUpdates(updates, expected); return;
+    }
+    const parsed = updates.map(parsePermissionSettingsUpdate);
+    if (!parsed.length || parsed.some(update => update.type !== 'addRules' || update.destination !== 'localSettings' ||
+        update.behavior !== 'allow' || !update.patterns.length || update.patterns.some(pattern => !pattern.startsWith('Bash(') || !pattern.endsWith(')'))))
+      throw new Error('Unsupported persistent approval suggestion.');
+    const verify = () => {
+      signal?.throwIfAborted();
+      if (!this.canPersistBashSuggestions() || this.activeSessionId() !== expected.sessionId || this.getPolicyVersion() !== expected.policyVersion)
+        throw new Error('Session or policy changed during approval.');
+    };
+    verify();
+    await this.updateSettings('localSettings', settings => {
+      verify();
+      return parsed.reduce(applyPermissionSettingsUpdate, settings);
+    }, signal, verify);
+  }
+
   getAdditionalWorkingDirectories(): ReadonlyMap<string, unknown> {
     return new Map(this.load(true).additionalWorkingDirectories ?? []);
   }
@@ -374,6 +403,7 @@ export class PermissionPolicy {
     destination: SettingsDestination,
     update: (settings: PermissionSettings) => PermissionSettings,
     signal?: AbortSignal,
+    verifyBeforeCommit?: () => void,
   ): Promise<void> {
     this.options.verifyWorkspaceTrust?.();
     const root = fs.realpathSync(destination === 'userSettings' ? this.homePath : this.workspacePath);
@@ -401,6 +431,7 @@ export class PermissionPolicy {
         beforeCommit: async () => {
           signal?.throwIfAborted();
           this.options.verifyWorkspaceTrust?.();
+          verifyBeforeCommit?.();
           verifyDirectory();
         },
       });

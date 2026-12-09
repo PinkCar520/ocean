@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { inspectBashCommand, hardenedBashCommand } from './bash-approval.js';
+import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 
@@ -48,4 +48,14 @@ it('honors scoped rules per literal segment, not a prefix of a compound command'
   expect(inspectBashCommand({command:"rg 'a|b' README.md"}).segments).toEqual(["rg 'a|b' README.md"]);
   expect(hardenedBashCommand({command:"echo 'git status' | head -1"})).toBe("echo 'git status' | head -1");
   expect(hardenedBashCommand({command:"git diff --stat"})).toContain("diff --no-ext-diff --no-textconv --stat");
+});
+
+
+it('suggests narrow project-local rules only for unresolved literal commands', () => {
+  const policy = { evaluateDecision: () => ({action:'ask',source:'default'}) } as unknown as PermissionPolicy;
+  expect(bashPermissionSuggestions({command:'pnpm test --filter cli && git diff --stat'},policy))
+    .toEqual([{type:'addRules',behavior:'allow',destination:'localSettings',rules:[{toolName:'Bash',ruleContent:'pnpm test:*'}]}]);
+  expect(bashPermissionSuggestions({command:'pnpm run check --fast'},policy)[0]).toMatchObject({rules:[{ruleContent:'pnpm run check:*'}]});
+  for (const command of ['bash -c echo','git push','pnpm test > result','pnpm test $(other)','cd sub && pnpm test'])
+    expect(bashPermissionSuggestions({command},policy)).toEqual([]);
 });
