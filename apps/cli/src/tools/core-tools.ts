@@ -684,7 +684,7 @@ export function createGlobTool(canRead?: (file: string) => boolean) {
             security.assertReadablePath(lexicalFile);
             const safeFile = await security.resolveReadablePath(lexicalFile);
             if (canRead && !canRead(safeFile)) continue;
-            if (safeMatches.length >= MAX_GLOB_RESULTS) { truncated = true; break; }
+            if (!ctx.referenceDiscovery && safeMatches.length >= MAX_GLOB_RESULTS) { truncated = true; break; }
             safeMatches.push(match);
           } catch {
             // Ignore symlinks that resolve outside the workspace.
