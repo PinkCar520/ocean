@@ -219,6 +219,21 @@ describe('CLI workspace security', () => {
       .toEqual(['a.ts', 'nested/b.ts', 'nested/c.js']);
   });
 
+  it('inherits workspace and nested ignore rules when searching a subdirectory', async () => {
+    const cwd = await import('node:fs/promises').then(fs => fs.realpath(workspace));
+    const ctx = { cwd, userId: 'u1', sessionId: 's1' };
+    await mkdir(path.join(cwd, 'app', 'dist'), { recursive: true });
+    await mkdir(path.join(cwd, 'app', 'nested'));
+    await writeFile(path.join(cwd, '.gitignore'), 'dist/\n');
+    await writeFile(path.join(cwd, 'app', 'nested', '.ignore'), 'generated.txt\n');
+    await writeFile(path.join(cwd, 'app', 'dist', 'bundle.txt'), 'needle');
+    await writeFile(path.join(cwd, 'app', 'nested', 'generated.txt'), 'needle');
+    await writeFile(path.join(cwd, 'app', 'nested', 'source.txt'), 'needle');
+    const result = await createGrepTool().execute({ pattern: 'needle', path: 'app' }, ctx);
+    expect(result.error).toBeUndefined();
+    expect(result.data.matches.map((file: string) => file.split(path.sep).join('/'))).toEqual(['app/nested/source.txt']);
+  });
+
   it('searches patterns without invoking a shell', async () => {
     await writeFile(path.join(workspace, 'sample.txt'), 'needle here\n');
     const marker = path.join(outside, 'injected');
