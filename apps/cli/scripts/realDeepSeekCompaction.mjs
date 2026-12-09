@@ -30,6 +30,7 @@ try {
   assert.ok(!(basename(install) === 'cli' && basename(dirname(install)) === 'apps'));
   const { SessionStore } = await import(pathToFileURL(join(install, 'dist/utils/session-store.js')).href);
   const { contextTokens, contextBudget } = await import(pathToFileURL(join(install, 'dist/llm/compaction.js')).href);
+  const { createModelRouter } = await import(pathToFileURL(join(install, 'dist/llm/model-router.js')).href);
   const { isValidCompaction, hasClosedToolPairs } = await import(pathToFileURL(join(install, 'dist/utils/compactBoundary.js')).href);
   root = await realpath(await mkdtemp(join(tmpdir(), 'ocean-deepseek-compact-')));
   const home = join(root, 'home'), workspace = join(root, 'workspace');
@@ -40,7 +41,22 @@ try {
   await writeFile(fixture, fileCode + '\n', { mode: 0o600 });
   const store = new SessionStore(join(home, '.ocean', 'sessions'));
   const session = await store.create(workspace, 'DeepSeek compaction acceptance');
-  const budget = contextBudget({ contextWindow: 65000, outputReserve: 20000, toolReserve: 4096, budget: 27904 });
+  // Use the same router calculation as the actual child process. Keep
+  // the fixture independent of developer-specific model overrides.
+  const savedWindow = process.env.OCEAN_AUTO_COMPACT_WINDOW;
+  const savedCapabilities = process.env.OCEAN_MODEL_CONTEXT_WINDOWS;
+  let budget;
+  try {
+    process.env.OCEAN_AUTO_COMPACT_WINDOW = '65000';
+    delete process.env.OCEAN_MODEL_CONTEXT_WINDOWS;
+    budget = contextBudget(createModelRouter({ deepseekModel: 'deepseek-flash',
+      deepseekApiKey: process.env.DEEPSEEK_API_KEY }).getCompactionOptions());
+  } finally {
+    if (savedWindow === undefined) delete process.env.OCEAN_AUTO_COMPACT_WINDOW;
+    else process.env.OCEAN_AUTO_COMPACT_WINDOW = savedWindow;
+    if (savedCapabilities === undefined) delete process.env.OCEAN_MODEL_CONTEXT_WINDOWS;
+    else process.env.OCEAN_MODEL_CONTEXT_WINDOWS = savedCapabilities;
+  }
   // Seed closed synthetic history, not a synthetic model response. The actual
   // summary and both subsequent CLI responses must come from native DeepSeek.
   // Leave enough room for the summary request's system and output reservations.
@@ -52,7 +68,7 @@ try {
   ];
   while (contextTokens(history()) < budget + 2000) filler += 'Ordinary completed review record.\n'.repeat(100);
   const original = history();
-  assert.ok(contextTokens(original) < 35000, 'Synthetic history must fit the bounded summary request');
+  assert.ok(contextTokens(original) < 40000, 'Synthetic history must fit the bounded summary request');
   await store.save(session.id, workspace, original);
   const env = {
     PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, USERPROFILE: home,
