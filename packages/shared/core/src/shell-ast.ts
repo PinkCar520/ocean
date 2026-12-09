@@ -10,12 +10,24 @@ function literalPatternContext(source: string): boolean {
     if (ch === '\\') return false;
     if (quote) {
       if (ch === quote) quote = '';
-      else if (quote === '"' && (ch === '
+      else if (quote === '"' && (ch.charCodeAt(0) === 36 || ch.charCodeAt(0) === 96)) return false;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (/[*?\[\]~$<>(){}#\x60]/.test(ch)) {
+      return false;
+    }
+  }
+  return !quote;
+}
+
+/** Parse actual Bash syntax; only literal simple commands can be auto-allowed. */
 export function parseShellCommand(source: string, options?: { quotedPatterns?: boolean }): ShellNode {
   if (source.length > 8192 || /[\0\r\n]/.test(source)) return { type: 'unsupported', reason: 'size or control character' };
   if (/[^\S \t]/u.test(source) || /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u.test(source))
     return { type: 'unsupported', reason: 'ambiguous shell whitespace' };
-  const quotedPatterns = options?.quotedPatterns === true && literalPatternContext(source);
+  if (options?.quotedPatterns && !literalPatternContext(source))
+    return { type: 'unsupported', reason: 'nonliteral shell pattern' };
+  const quotedPatterns = options?.quotedPatterns === true;
   try {
     const script = parse(source);
     if (script.type !== 'Script' || script.commands?.length !== 1) return { type: 'unsupported', reason: 'compound command' };
@@ -28,32 +40,6 @@ export function parseShellCommand(source: string, options?: { quotedPatterns?: b
     return { type: 'command', words: nodes.map(node => node.text) };
   } catch { return { type: 'unsupported', reason: 'unsupported Bash syntax' }; }
 }
- || ch === '\x60')) return false;
-    } else if (ch === "'" || ch === '"') {
-      quote = ch;
-    } else if (/[*?\[\]~$<>(){}#\x60]/.test(ch)) {
-      return false;
-    }
-  }
-  return !quote;
-}
-
-/** Parse actual Bash syntax; only literal simple commands can be auto-allowed. */
-export function parseShellCommand(source: string): ShellNode {
-  if (source.length > 8192 || /[\0\r\n]/.test(source)) return { type: 'unsupported', reason: 'size or control character' };
-  try {
-    const script = parse(source);
-    if (script.type !== 'Script' || script.commands?.length !== 1) return { type: 'unsupported', reason: 'compound command' };
-    const command = script.commands[0];
-    if (command.type !== 'Command' || command.async || command.prefix?.length || !command.name) return { type: 'unsupported', reason: 'nonliteral command' };
-    const nodes = [command.name, ...(command.suffix ?? [])];
-    if (nodes.some(node => node.type !== 'Word' || node.expansion?.length || typeof node.text !== 'string' || /[*?\[\]~]/.test(node.text))) {
-      return { type: 'unsupported', reason: 'redirect or expansion' };
-    }
-    return { type: 'command', words: nodes.map(node => node.text) };
-  } catch { return { type: 'unsupported', reason: 'unsupported Bash syntax' }; }
-}
-
 
 /** Restriction-only evidence from actual nested AST command nodes. Never
  * grant Allow based on this traversal; unresolved arguments stop a prefix. */
