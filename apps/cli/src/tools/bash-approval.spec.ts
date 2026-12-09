@@ -98,6 +98,7 @@ it('extracts search operands using the actual value-taking flag grammar', () => 
   for (const command of ['rg pattern','rg --pre helper pattern README.md','rg -L pattern src',
     'rg -f ../patterns.txt README.md','grep --exclude-from=patterns.txt pattern README.md',
     'grep -R pattern src','grep -e pattern','grep -C -n README.md',
+    'grep pattern README.md -f patterns.txt','rg pattern -- README.md',
     'find -L src -print','find src -delete','find src -newer /tmp/reference',
     'find src -fprint result.txt','find src -maxdepth 1']) {
     expect(classify(command),command).toBeUndefined();

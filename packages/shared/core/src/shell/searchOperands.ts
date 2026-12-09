@@ -49,6 +49,10 @@ export function literalSearchOperands(exe: 'rg'|'grep', args: string[], safePath
   };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    // GNU getopt may permute options, but BSD tools and POSIXLY_CORRECT
+    // may interpret them as filenames after the first positional. Only
+    // authorize the portable options-before-operands ordering.
+    if (options && positionals.length && arg.startsWith('-') && arg !== '-') return;
     if (options && arg === '--') { options = false; continue; }
     if (!options || !arg.startsWith('-') || arg === '-') { positionals.push(arg); continue; }
     if (arg.startsWith('--')) {
