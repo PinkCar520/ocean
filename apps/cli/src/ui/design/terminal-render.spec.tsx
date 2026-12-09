@@ -166,9 +166,9 @@ describe('real Ink terminal design regressions', () => {
       t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('Built-in commands · 20'));
       expect(t.read()).toContain('Showing 1–5 of 20');
-      expect(t.read()).toContain('Sessions');
+      expect(t.read()).not.toMatch(/^\s*│?\s*Sessions\s*│?\s*$/m);
       expect(t.read()).not.toContain('[Commands]');
-      expect(t.read()).toMatch(/❯ \/new[^\n]*\n[^\n]*Start a new persistent session/);
+      expect(t.read()).toMatch(/❯ \/help[^\n]*\n[^\n]*Show commands and keyboard/);
       t.reset(); await t.key('\x1b[6~');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 6–10 of 20'));
       t.reset(); await t.key('allowed-toolsx');
@@ -183,8 +183,9 @@ describe('real Ink terminal design regressions', () => {
       t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('Available extensions'));
       await vi.waitFor(() => expect(t.read()).toContain('/review-code'));
-      expect(t.read()).toContain('Project skills');
-      await vi.waitFor(() => expect(t.read()).toContain('MCP prompts'));
+      expect(t.read()).not.toContain('Project skills');
+      await vi.waitFor(() => expect(t.read()).toContain('/mcp__test__report'));
+      expect(t.read()).not.toMatch(/^\s*│?\s*MCP prompts\s*│?\s*$/m);
       t.reset(); await t.key('release notes');
       await vi.waitFor(() => expect(t.read()).toContain('Generate release notes'));
       await t.key('\r');
@@ -214,8 +215,8 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => expect(t.read()).toContain('Built-in commands · 20'));
       t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('Available extensions'));
-      expect(t.read()).toContain('Project skills');
-      expect(t.read()).toContain('User skills');
+      expect(t.read()).not.toContain('Project skills');
+      expect(t.read()).not.toContain('User skills');
       expect(t.read()).not.toContain('[Extensions]');
       expect(t.read()).toMatch(/❯ \/review-code[^\n]*Project[^\n]*\n[^\n]*Review a code change\./);
       expect(t.read()).toMatch(/\/draft-doc[^\n]*User[^\n]*\n[^\n]*Draft documentation\./);
