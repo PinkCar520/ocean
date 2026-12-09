@@ -22,6 +22,8 @@ const execAsync = promisify(exec);
 const MAX_READ_BYTES = 2 * 1024 * 1024;
 const MAX_READ_LINES = 1_000;
 const MAX_READ_CHARS = 100_000;
+const MAX_GREP_LINE_CHARS = 500;
+const MAX_GLOB_RESULTS = 100;
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
 
 function throwIfAborted(context: ToolContext): void {
@@ -516,13 +518,20 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
         const searchPath = await security.resolveReadablePath(input.path ?? '.');
         if (canRead && (!canRead(lexicalSearchPath) || !canRead(searchPath))) throw new Error('Search path denied by active read policy.');
         assertExternalSearchPattern(input.glob || '**/*', ctx);
+        // A leading ! is an exclusion (ripgrep --glob semantics), not a
+        // positive Node glob pattern. Preserve all existing per-file checks.
+        const excluded = input.glob?.startsWith('!') ? input.glob.slice(1) : undefined;
+        if (excluded === '') throw new Error('Grep exclusion glob must not be empty.');
+        const include = excluded === undefined ? input.glob || '**/*' : '**/*';
+        const ignore = ['**/.git/**', '**/node_modules/**', '**/.ocean/worktrees/**'];
+        if (excluded) ignore.push(excluded.includes('/') ? excluded : '**/' + excluded);
         const stat = await fs.stat(searchPath);
         const files = stat.isFile()
           ? [searchPath]
-          : (await globFn(input.glob || '**/*', {
+          : (await globFn(include, {
               cwd: searchPath,
               nodir: true,
-              ignore: ['**/.git/**', '**/node_modules/**', '**/.ocean/worktrees/**'],
+              ignore,
             })).map((file) => path.join(searchPath, file));
         const matcher = new RegExp(input.pattern);
         const matches: string[] = [];
@@ -541,7 +550,7 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
           text.split(/\r?\n/).forEach((line, index) => {
             matcher.lastIndex = 0;
             if (matches.length < limit && matcher.test(line)) {
-              matches.push(`${path.relative(ctx.cwd, safeFile)}:${index + 1}:${line}`);
+              matches.push(`${path.relative(ctx.cwd, safeFile)}:${index + 1}:${line.length > MAX_GREP_LINE_CHARS ? '[Long matching line omitted; use Read for exact content]' : line}`);
             }
           });
         }
@@ -601,7 +610,9 @@ export function createGlobTool(canRead?: (file: string) => boolean) {
           ignore: ['**/.git/**', '**/node_modules/**', '**/.ocean/worktrees/**'],
         });
         const safeMatches: string[] = [];
+        let truncated = false;
         for (const match of matches) {
+          throwIfAborted(ctx);
           try {
             const file = path.join(searchPath, match);
             const lexicalFile = path.join(lexicalSearchPath, match);
@@ -609,6 +620,7 @@ export function createGlobTool(canRead?: (file: string) => boolean) {
             security.assertReadablePath(lexicalFile);
             const safeFile = await security.resolveReadablePath(lexicalFile);
             if (canRead && !canRead(safeFile)) continue;
+            if (safeMatches.length >= MAX_GLOB_RESULTS) { truncated = true; break; }
             safeMatches.push(match);
           } catch {
             // Ignore symlinks that resolve outside the workspace.
@@ -616,13 +628,13 @@ export function createGlobTool(canRead?: (file: string) => boolean) {
         }
 
         return {
-          data: { files: safeMatches, count: safeMatches.length },
+          data: { files: safeMatches, count: safeMatches.length, ...(truncated && { truncated: true, message: 'More files matched; narrow the glob pattern or search path.' }) },
           ui: {
             uiType: 'code_block',
             props: {
               command: `glob "${input.pattern}"`,
               output: safeMatches.length > 0
-                ? safeMatches.map(f => `- ${f}`).join('\n')
+                ? safeMatches.map(f => `- ${f}`).join('\n') + (truncated ? '\n[More files matched; narrow the glob pattern or search path.]' : '')
                 : 'No files matched the pattern',
               status: safeMatches.length > 0 ? 'success' as const : 'warning' as const,
               language: 'text',
