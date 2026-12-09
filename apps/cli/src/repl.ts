@@ -1,3 +1,4 @@
+import { sessionDebugStatus } from './observability/debugLog.js';
 import { builtinCommandName } from './ui/commands/slashCommands.js';
 import { resolveResumeSession, resumableSessions, safeSessionText } from './utils/resumeSessions.js';
 import { StdioSdkMcpHost } from './mcp/stdio-sdk-transport.js';
@@ -1034,6 +1035,7 @@ async function handleCommand(
     case 'help':
       console.log(chalk.bold('\n▤ Available Commands:'));
       console.log(chalk.cyan('  /help              ') + chalk.white('- Show this help'));
+      console.log(chalk.cyan('  /debug             ') + chalk.white('- Enable local diagnostic logging'));
       console.log(chalk.cyan('  /clear             ') + chalk.white('- Clear conversation history'));
       console.log(chalk.cyan('  /new               ') + chalk.white('- Start a new persistent session'));
       console.log(chalk.cyan('  /compact [focus]   ') + chalk.white('- Compact conversation context'));
@@ -1046,6 +1048,9 @@ async function handleCommand(
       console.log(chalk.cyan('  /tools             ') + chalk.white('- List available tools'));
       console.log(chalk.cyan('  /mcp               ') + chalk.white('- List MCP tools'));
       console.log(chalk.cyan('  /exit, /quit       ') + chalk.white('- Exit REPL'));
+      break;
+    case 'debug':
+      console.log(sessionDebugStatus());
       break;
     case 'clear':
       await sessions.lifecycle.close('clear');

@@ -7,6 +7,21 @@ import { createBufferedWriter, type BufferedWriter } from './bufferedWriter.js';
 import { parseDebugFilter, shouldShowDebugCategories, type DebugFilter } from './debugFilter.js';
 
 const MAX_BYTES = 1024 * 1024;
+
+// Reference utils/debug.ts: ordered debug levels and runtime enablement.
+// Keep the Ocean evidence schema allowlisted rather than accepting arbitrary
+// debug strings that may contain credentials or user content.
+export type DebugLogLevel = 'verbose' | 'debug' | 'info' | 'warn' | 'error';
+const LEVEL_ORDER: Record<DebugLogLevel, number> = {
+  verbose: 0, debug: 1, info: 2, warn: 3, error: 4,
+};
+export function getMinDebugLogLevel(): DebugLogLevel {
+  const raw = process.env.OCEAN_DEBUG_LOG_LEVEL?.toLowerCase().trim();
+  return raw && Object.hasOwn(LEVEL_ORDER, raw) ? raw as DebugLogLevel : 'debug';
+}
+export function isDebugMode(): boolean { return sink !== undefined; }
+export function getDebugLogPath(): string | undefined { return sink?.path; }
+
 type Provider = 'anthropic' | 'gemini' | 'deepseek' | 'dashscope' | 'openai' | 'local';
 type Purpose = 'agent' | 'summary';
 type Correlation = { traceId?: string; spanId?: string };
@@ -17,8 +32,11 @@ type Evidence = Correlation & { requestId: string; provider: Provider; purpose: 
 );
 type Sink = { fd: number; path: string; bytes: number; full: boolean; failed: boolean; writer: BufferedWriter; filter: DebugFilter | null };
 let sink: Sink | undefined;
+// A direct process.exit() skips async finalizers. Drain the bounded synchronous
+// writer on exit as in the reference explicit-debug lifecycle.
+function onProcessExit(): void { closeDebugLogging(); }
 
-/** Launcher opt-in only. Never append to an existing file or follow a final symlink. */
+/** Explicit launcher or user-command opt-in only. Never append to an existing file or follow a final symlink. */
 export function enableDebugLogging(file?: string, filter?: string): string | undefined {
   if (sink) return sink.path;
   try {
@@ -41,13 +59,30 @@ export function enableDebugLogging(file?: string, filter?: string): string | und
       }),
     };
     sink = current;
+    process.once('exit', onProcessExit);
     return path;
   } catch { return undefined; }
+}
+
+/** Runtime activation reports the capture boundary; it never implies history
+ * was recorded before the user enabled diagnostics. */
+export function enableSessionDebugLogging(): { path: string; alreadyActive: boolean } | undefined {
+  const alreadyActive = isDebugMode();
+  const path = enableDebugLogging();
+  return path === undefined ? undefined : { path, alreadyActive };
+}
+
+export function sessionDebugStatus(): string {
+  const result = enableSessionDebugLogging();
+  if (!result) return 'Debug logging unavailable.';
+  return result.alreadyActive ? 'Debug logging is active: ' + result.path
+    : 'Debug logging enabled: ' + result.path + '\nEarlier activity was not captured. Reproduce the issue to collect evidence.';
 }
 
 export function closeDebugLogging(): void {
   const current = sink;
   sink = undefined;
+  process.removeListener('exit', onProcessExit);
   if (current) {
     try { current.writer.dispose(); } catch { /* optional evidence */ }
     try { closeSync(current.fd); } catch { /* optional evidence */ }
@@ -59,11 +94,14 @@ export function flushDebugLogs(): void {
 }
 
 function writeEvidence(current: Sink, evidence: Evidence): void {
+  const level: DebugLogLevel = evidence.event === 'provider.fetch_failed' ? 'error'
+    : evidence.event === 'provider.headers' ? (evidence.status >= 500 ? 'error' : evidence.status >= 400 ? 'warn' : 'info') : 'debug';
+  if (LEVEL_ORDER[level] < LEVEL_ORDER[getMinDebugLogLevel()]) return;
   // Do not write an in-flight response into a different diagnostic sink.
   if (sink !== current || current.full || current.failed) return;
   if (!shouldShowDebugCategories(['api', 'provider', evidence.provider], current.filter)) return;
   try {
-    const line = Buffer.from(JSON.stringify({ version: 1, timestamp: new Date().toISOString(), ...evidence }) + '\n');
+    const line = Buffer.from(JSON.stringify({ version: 1, timestamp: new Date().toISOString(), level, ...evidence }) + '\n');
     if (current.bytes + line.length > MAX_BYTES) {
       current.full = true;
       return;

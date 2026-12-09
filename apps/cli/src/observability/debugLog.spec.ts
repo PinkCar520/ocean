@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeDebugLogging, diagnosticProviderFetch, enableDebugLogging, flushDebugLogs } from './debugLog.js';
+import { closeDebugLogging, diagnosticProviderFetch, enableDebugLogging, flushDebugLogs, getDebugLogPath, getMinDebugLogLevel, isDebugMode, enableSessionDebugLogging } from './debugLog.js';
 
 let dir: string | undefined;
 function file() {
@@ -12,6 +12,7 @@ function file() {
 afterEach(() => {
   closeDebugLogging();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   if (dir) rmSync(dir, { recursive: true, force: true });
   dir = undefined;
 });
@@ -86,4 +87,44 @@ it('filters categories with the reference inclusive/exclusive semantics', async 
   const raw = readFileSync(path, 'utf8');
   expect(raw).not.toContain('deepseek');
   expect(raw).toContain('openai');
+});
+
+it('uses reference level ordering and safe fallback for invalid configuration', async () => {
+  const path = file();
+  vi.stubEnv('OCEAN_DEBUG_LOG_LEVEL', ' WARN ');
+  expect(getMinDebugLogLevel()).toBe('warn');
+  enableDebugLogging(path);
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response('ok')).mockResolvedValueOnce(new Response('rate limited', { status: 429 })));
+  await diagnosticProviderFetch('openai', 'agent', 'https://example.invalid');
+  await diagnosticProviderFetch('openai', 'agent', 'https://example.invalid');
+  flushDebugLogs();
+  const lines = readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatchObject({ event: 'provider.headers', level: 'warn', status: 429 });
+  vi.stubEnv('OCEAN_DEBUG_LOG_LEVEL', 'invalid');
+  expect(getMinDebugLogLevel()).toBe('debug');
+});
+
+it('runtime enable is idempotent and never replaces the existing sink', () => {
+  const path = file();
+  expect(isDebugMode()).toBe(false);
+  enableDebugLogging(path);
+  expect(getDebugLogPath()).toBe(path);
+  expect(enableSessionDebugLogging()).toEqual({ path, alreadyActive: true });
+  closeDebugLogging();
+  expect(isDebugMode()).toBe(false);
+  expect(getDebugLogPath()).toBeUndefined();
+});
+
+it('registers a synchronous exit drain and removes it on close', async () => {
+  const path = file();
+  const before = new Set(process.listeners('exit'));
+  enableDebugLogging(path);
+  const added = process.listeners('exit').filter(listener => !before.has(listener));
+  expect(added).toHaveLength(1);
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('ok')));
+  await diagnosticProviderFetch('openai', 'agent', 'https://example.invalid');
+  added[0]!(0);
+  expect(readFileSync(path, 'utf8')).toContain('provider.headers');
+  expect(process.listeners('exit')).not.toContain(added[0]);
 });

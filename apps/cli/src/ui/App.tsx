@@ -83,6 +83,7 @@ export interface InkAppProps {
 
 import { resolveApiKey, removeCredentials, getAutoUserId, LOGOUT_SUCCESS_MESSAGE, LOGOUT_ENV_KEY_MESSAGE } from '../utils/auth.js';
 import { ensureAuth } from '../utils/interactiveAuth.js';
+import { sessionDebugStatus } from '../observability/debugLog.js';
 import { builtinCommandName, commandUsageScores } from './commands/slashCommands.js';
 import { allowedReferenceTool, attachReferences, referencePromptForHistory } from './references/contextReferences.js';
 import { filterReferenceFiles, ReferenceGitIndexCache } from './references/contextReferenceIndex.js';
@@ -484,6 +485,11 @@ export function InkApp(props: InkAppProps) {
     switch (command) {
       case 'help':
         openHelp(args);
+        break;
+
+      case 'debug':
+        setCommandOutput(sessionDebugStatus());
+        setCommandType('help');
         break;
 
       case 'voice': {
