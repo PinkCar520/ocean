@@ -46,6 +46,7 @@ export async function maybeExtractSessionMemory(options: ContextBudgetOptions & 
     await compactContext(session.messages, {
       ...options, signal, scope: session.id + ':memory', previous: baseline(session),
       manual: {}, memoryExtraction: true, boundary: 'any',
+      projectToolBatches: messages => store.projectToolBatches(session.id, session.workspace, messages, signal),
       persist: async candidate => {
         signal.throwIfAborted();
         options.verifyTrust?.();
