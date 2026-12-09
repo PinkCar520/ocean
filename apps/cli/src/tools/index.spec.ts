@@ -215,6 +215,9 @@ it('native Bash authorization follows actual rules and resolved file boundaries'
     expect(await evaluate('cat protected.txt')).toBe('deny');
     expect(await evaluate('pnpm test --filter cli')).toBe('allow');
     expect(await evaluate('pnpm test && git push')).toBe('deny');
+    expect(await evaluate('timeout 10 git push')).toBe('deny');
+    expect(await evaluate('FOO=bar git push')).toBe('deny');
+    expect(await tools.bash.execute({command:'nice git push'},{})).toMatchObject({error:expect.stringContaining('Permission policy denied')});
     expect(await evaluate('pnpm test && pnpm publish')).toBe('ask');
     expect(await evaluate('npm run fixture -- first')).toBe('ask');
     const suggestions = await tools.bash.permissionSuggestions?.({command:'npm run fixture -- first'});

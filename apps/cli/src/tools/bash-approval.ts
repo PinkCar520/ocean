@@ -1,6 +1,7 @@
 import { literalBashReadOnly, splitLiteralBash, type FilesystemPermissionSuggestion } from '@ocean/core';
 import type { PermissionDecision } from '@ocean/core/permission-policy';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
+import { bashRestrictionCandidates } from '../utils/sandbox/excludedCommands.js';
 
 export function inspectBashCommand(input: Record<string, unknown>) {
   const parsed = splitLiteralBash(input.command);
@@ -17,10 +18,13 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
   const review = inspectBashCommand(input);
   const current = policy.evaluateDecision('bash', input);
   const parts = review.parsed.map(segment => policy.evaluateDecision('bash', { ...input, command: segment.text }));
+  const normalizedRestrictions = bashRestrictionCandidates(input.command)
+    .filter(command => command !== input.command && !review.segments.includes(command))
+    .map(command => policy.evaluateDecision('bash', { ...input, command }));
   const explicitDeny = (d: PermissionDecision) => d.action === 'deny' && d.source !== 'default';
   const explicitAsk = (d: PermissionDecision) => d.action === 'ask' && d.source !== 'default';
-  if (explicitDeny(current) || parts.some(explicitDeny)) return 'deny';
-  if (explicitAsk(current) || parts.some(explicitAsk)) return 'ask';
+  if (explicitDeny(current) || parts.some(explicitDeny) || normalizedRestrictions.some(explicitDeny)) return 'deny';
+  if (explicitAsk(current) || parts.some(explicitAsk) || normalizedRestrictions.some(explicitAsk)) return 'ask';
   if (!review.parsed.length) return current.action === 'deny' ? 'deny' : 'ask';
   // Relative operands after a shell state/cwd change cannot inherit checks
   // performed against the original working directory.
@@ -51,6 +55,10 @@ export function bashPermissionSuggestions(input: Record<string, unknown>, policy
       (current.action === 'ask' && current.source !== 'default')) return [];
   const parts = review.parsed.map(segment => policy.evaluateDecision('bash', { ...input, command: segment.text }));
   if (parts.some(p => p.managedRulesOnly || p.action === 'deny' || (p.action === 'ask' && p.source !== 'default'))) return [];
+  if (bashRestrictionCandidates(input.command).some(command => {
+    const d = policy.evaluateDecision('bash', { ...input, command });
+    return d.managedRulesOnly || (d.action !== 'allow' && d.source !== 'default');
+  })) return [];
   const rules: { toolName: 'Bash'; ruleContent: string }[] = [];
   for (const [i, segment] of review.parsed.entries()) {
     if (parts[i].action === 'allow' && parts[i].source !== 'read-only' || literalBashReadOnly(segment)) continue;

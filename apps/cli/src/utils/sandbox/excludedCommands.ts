@@ -1,4 +1,4 @@
-import { parseShellPermissionRule, matchShellWildcardPattern } from '@ocean/core';
+import { parseShellPermissionRule, matchShellWildcardPattern, parseShellCommand } from '@ocean/core';
 
 // Adapted from reference BashTool/bashPermissions.ts and shouldUseSandbox.ts.
 // Matching is a convenience classifier, not proof that a command is safe.
@@ -121,6 +121,59 @@ function splitCandidates(command: string): string[] {
   }
   if (!quote && start) parts.push(command.slice(start).trim());
   return [...new Set(parts.filter(Boolean))];
+}
+
+/** Restriction-only candidates, adapted from reference BashTool
+ * bashPermissions.ts and pathValidation.ts. Reuse existing lexical splitting
+ * and wrapper/env stripping. Never use these lossy candidates for Allow. */
+export function bashRestrictionCandidates(command: unknown): string[] {
+  if (typeof command !== 'string' || command.length > 8192) return [];
+  const seen = new Set<string>();
+  const pending = splitCandidates(command);
+  for (let i = 0; i < pending.length; i++) {
+    if (seen.size >= 128) break;
+    const cmd = pending[i].trim();
+    if (!cmd || seen.has(cmd)) continue;
+    seen.add(cmd);
+    // Unlike sandbox exclusions, explicit restrictions also apply when
+    // an assignment changes executable resolution (e.g. PATH).
+    pending.push(stripAllLeadingEnvVars(cmd), stripSafeWrappers(cmd));
+    const parsed = parseShellCommand(cmd);
+    if (parsed.type !== 'command') continue;
+    const words = parsed.words;
+    if (!words.length || words.some(word => !word || /[\x00-\x1f\x7f]/.test(word))) continue;
+    pending.push(words.join(' '));
+    const [exe, ...args] = words;
+    if (exe === 'command') {
+      let j = 0;
+      if (args[j] === '-p') j++;
+      if (args[j] === '--') j++;
+      if (args[j] && !args[j].startsWith('-')) pending.push(args.slice(j).join(' '));
+    }
+    if (exe === 'env') {
+      let j = 0;
+      while (j < args.length) {
+        const arg = args[j];
+        if (arg === '--') { j++; break; }
+        if (arg === '-i' || arg === '-v' || arg === '--ignore-environment') { j++; continue; }
+        if ((arg === '-u' || arg === '--unset') && /^[A-Za-z_][A-Za-z0-9_]*$/.test(args[j+1] ?? '')) { j += 2; continue; }
+        if (/^(?:--unset=[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*=.*)$/.test(arg)) { j++; continue; }
+        break;
+      }
+      if (args[j] && !args[j].startsWith('-')) pending.push(args.slice(j).join(' '));
+    }
+    if (exe === 'stdbuf') {
+      let j = 0;
+      while (j < args.length) {
+        if (/^-[ioe]$/.test(args[j]) && /^[A-Za-z0-9]+$/.test(args[j+1] ?? '')) { j += 2; continue; }
+        if (/^(?:-[ioe][A-Za-z0-9]+|--(?:input|output|error)=[A-Za-z0-9]+)$/.test(args[j])) { j++; continue; }
+        break;
+      }
+      if (args[j] === '--') j++;
+      if (j && args[j] && !args[j].startsWith('-')) pending.push(args.slice(j).join(' '));
+    }
+  }
+  return [...seen];
 }
 
 export function containsExcludedCommand(command: string, patterns: readonly string[]): boolean {

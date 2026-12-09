@@ -59,3 +59,24 @@ it('suggests narrow project-local rules only for unresolved literal commands', (
   for (const command of ['bash -c echo','git push','pnpm test > result','pnpm test $(other)','cd sub && pnpm test'])
     expect(bashPermissionSuggestions({command},policy)).toEqual([]);
 });
+
+
+it('retains Deny/Ask through reference wrapper/env normalization without granting wrapper Allows', async () => {
+  const decide = (command: string) => /^git push(?: |$)/.test(command) ? { action:'deny',source:'deny-rule' } :
+    /^pnpm publish(?: |$)/.test(command) ? { action:'ask',source:'rule' } :
+    /^pnpm test(?: |$)/.test(command) ? { action:'allow',source:'rule' } : { action:'ask',source:'default' };
+  const policy = { evaluate: () => 'ask', evaluateDecision: (_:string,input:{command:string}) => decide(input.command) } as unknown as PermissionPolicy;
+  const authorization = createCliToolAuthorization(policy,undefined,{bash:{requiresApproval:true}});
+  const evaluate = (command:string) => authorization.evaluate({runId:'r',invocationId:'i',toolName:'bash',input:{command}});
+  for (const command of ['timeout 10 git push','nice -n 5 git push','nohup git push',
+    'FOO=bar git push','env -u FOO git push','command -- git push',
+    "'git' push",'echo ok && FOO=bar git push','stdbuf -o L git push']) {
+    expect(await evaluate(command), command).toBe('deny');
+  }
+  for (const command of ['timeout 10 pnpm publish','env FOO=bar pnpm publish','nice pnpm publish']) {
+    expect(await evaluate(command), command).toBe('ask');
+    expect(bashPermissionSuggestions({command},policy),command).toEqual([]);
+  }
+  expect(await evaluate('timeout 10 pnpm test')).toBe('ask');
+  expect(await evaluate('echo "git push"')).toBe('allow');
+});
