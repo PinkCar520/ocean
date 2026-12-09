@@ -220,12 +220,19 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       {matches.length > listHeight && <Text dimColor>Showing {start + 1}–{end} of {matches.length}</Text>}
       {section === 'Extensions' && mcp.status === 'loading' && <Text dimColor>Loading MCP prompts…</Text>}
       {section === 'Extensions' && mcp.status === 'unavailable' && <Text dimColor>MCP prompts unavailable</Text>}
-      {usageText && <Box marginTop={1} gap={1} flexWrap="wrap" alignItems="flex-start">
-        <Text bold wrap="truncate-end">{usageText}</Text>
-        {extensionSource && <Text color={cliColors.monochrome ? undefined : dark ? '#E5E5E5' : '#666666'}
-          backgroundColor={cliColors.monochrome ? undefined : dark ? '#525252' : '#E5E5E5'}>{' ' + extensionSource + ' '}</Text>}
-        {extensionSource && current?.aliases?.length ? <Text dimColor>{'Aliases ' + current.aliases.join(', ')}</Text> : null}
-      </Box>}
+      {usageText && (extensionSource
+        ? <Box marginTop={1} gap={1} alignItems="flex-start">
+          <Box flexGrow={1} flexShrink={1} flexBasis={0}>
+            <Text wrap="truncate-end"><Text bold>{usageText}</Text>
+              {current?.aliases?.length ? <Text dimColor>{'  Aliases ' + current.aliases.join(', ')}</Text> : null}
+            </Text>
+          </Box>
+          <Box flexShrink={0}>
+            <Text color={cliColors.monochrome ? undefined : dark ? '#E5E5E5' : '#666666'}
+              backgroundColor={cliColors.monochrome ? undefined : dark ? '#525252' : '#E5E5E5'}>{' ' + extensionSource + ' '}</Text>
+          </Box>
+        </Box>
+        : <Box marginTop={1}><Text bold wrap="truncate-end">{usageText}</Text></Box>)}
       {descriptionLines.length > 0 && <Box flexDirection="column" marginTop={1}>
         {descriptionLines.slice(0, 2).map((line, index) => <Text wrap="truncate-end" key={index}>
           {index === 1 && descriptionLines.length > 2 ? truncateToWidth(line + '…', columns) : line}
