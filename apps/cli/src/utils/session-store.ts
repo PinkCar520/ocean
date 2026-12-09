@@ -146,7 +146,7 @@ export class SessionStore {
     return toolResultResourceForPath(this.rootDir, id, workspace, lexical, resolved);
   }
 
-  async executeToolCall(id: string, workspace: string, toolCallId: string, toolName: string, input: unknown, execute: () => Promise<any>, normalizeResult?: (result: unknown) => unknown): Promise<any> {
+  async executeToolCall(id: string, workspace: string, toolCallId: string, toolName: string, input: unknown, execute: () => Promise<any>, normalizeResult?: (result: unknown) => unknown, batchThreshold?: number): Promise<any> {
     const durable = await this.loadPersisted(id, workspace);
     if (!toolCallId) throw new Error('Persistent tool execution requires a toolCallId');
     const inputDigest = createHash('sha256').update(JSON.stringify(input)).digest('hex');
@@ -190,7 +190,7 @@ export class SessionStore {
     let output;
     try {
       const result = await execute();
-      const persisted = await maybePersistLargeToolResult(this.rootDir, id, workspace, toolCallId, toolName, result);
+      const persisted = await maybePersistLargeToolResult(this.rootDir, id, workspace, toolCallId, toolName, result, batchThreshold);
       output = normalizeResult ? normalizeResult(persisted) : persisted;
     }
     catch (error) { record.state = 'unknown'; record.error = String(error); await save(); throw error; }
