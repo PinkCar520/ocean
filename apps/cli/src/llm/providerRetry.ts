@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { logOTelEvent } from '../observability/events.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ModelMessage } from 'ai';
 import { traceProviderAttempt, recordProviderRetryScheduled } from '@ocean/core';
@@ -55,16 +57,37 @@ export class ProviderStreamFailure extends Error {
 
 export async function withProviderRetry<T>(request: (markContentStarted: () => void) => Promise<T>,
   eligible: boolean, signal?: AbortSignal): Promise<T> {
+  const requestId = randomUUID();
+  const started = performance.now();
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
     let contentStarted = false;
     try {
-      return await traceProviderAttempt('cli', attempt + 1, signal, () => request(() => { contentStarted = true; }));
+      return await traceProviderAttempt('cli', attempt + 1, signal, async () => {
+        const attemptStarted = performance.now();
+        let ttft: number | undefined;
+        const metadata = { request_id: requestId, attempt: String(attempt + 1) };
+        void logOTelEvent('api_query', metadata);
+        const timing = () => ({ ...metadata, duration_ms: String(Math.round(performance.now() - attemptStarted)), duration_including_retries_ms: String(Math.round(performance.now() - started)), ...(ttft !== undefined && { ttft_ms: String(ttft) }) });
+        try {
+          const result = await request(() => {
+            if (!contentStarted) ttft = Math.round(performance.now() - attemptStarted);
+            contentStarted = true;
+          });
+          void logOTelEvent('api_request', { ...timing(), outcome: 'success' });
+          return result;
+        } catch (error) {
+          const status = error && typeof error === 'object' && 'statusCode' in error ? error.statusCode : undefined;
+          void logOTelEvent('api_error', { ...timing(), outcome: signal?.aborted ? 'cancelled' : 'failed', ...(typeof status === 'number' && { status_code: String(status) }) });
+          throw error;
+        }
+      });
     } catch (error) {
       signal?.throwIfAborted();
       const delay = error instanceof ProviderStreamFailure ? error.retryDelayMs : providerRetryDelay(error, attempt + 1);
       if (!eligible || contentStarted || attempt >= MAX_RETRIES || delay === undefined) throw error;
       recordProviderRetryScheduled('cli', attempt + 1, delay);
+      void logOTelEvent('api_retry', { request_id: requestId, attempt: String(attempt + 1), delay_ms: String(Math.round(delay)) });
       if (delay > 0) await sleep(delay, undefined, { signal });
     }
   }

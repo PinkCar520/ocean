@@ -3,7 +3,7 @@ import { closeSync, mkdtempSync, openSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { trace, isSpanContextValid } from '@opentelemetry/api';
+import { trace, isSpanContextValid, type Attributes } from '@opentelemetry/api';
 import { createBufferedWriter, type BufferedWriter } from './bufferedWriter.js';
 import { parseDebugFilter, shouldShowDebugCategories, type DebugFilter } from './debugFilter.js';
 
@@ -101,6 +101,11 @@ function writeEvidence(current: Sink, evidence: Evidence): void {
   // Do not write an in-flight response into a different diagnostic sink.
   if (sink !== current || current.full || current.failed) return;
   if (!shouldShowDebugCategories(['api', 'provider', evidence.provider], current.filter)) return;
+  appendEvidence(current, level, evidence);
+}
+
+function appendEvidence(current: Sink, level: DebugLogLevel, evidence: object): void {
+  if (sink !== current || current.full || current.failed) return;
   try {
     const line = Buffer.from(JSON.stringify({ version: 1, timestamp: new Date().toISOString(), level, ...evidence }) + '\n');
     if (current.bytes + line.length > MAX_BYTES) {
@@ -111,6 +116,15 @@ function writeEvidence(current: Sink, evidence: Evidence): void {
     current.bytes += line.length;
     current.writer.write(line.toString('utf8'));
   } catch { current.failed = true; }
+}
+
+/** Only called by the allowlisted API lifecycle event module. */
+export function recordDiagnosticEvent(event: string, attributes: Attributes): void {
+  const current = sink;
+  if (!current || !shouldShowDebugCategories(['api', 'provider', 'lifecycle'], current.filter)) return;
+  const level: DebugLogLevel = event === 'api_error' ? 'error' : event === 'api_retry' ? 'warn' : event === 'api_query' ? 'debug' : 'info';
+  if (LEVEL_ORDER[level] < LEVEL_ORDER[getMinDebugLogLevel()]) return;
+  appendEvidence(current, level, { event, ...correlation(), attributes });
 }
 
 function correlation(): Correlation {
