@@ -1,4 +1,5 @@
 import type { ModelMessage } from 'ai';
+import { projectToolResultValue } from './messageNormalization.js';
 
 /** Ephemeral replacement for stale tool output; durable history remains intact. */
 export const MICROCOMPACT_MARKER = '[Older tool output cleared from model context; the original result remains in session history. Do not replay completed actions.]';
@@ -56,7 +57,7 @@ export function microcompactMessages(
               typeof value.persistedOutput.originalSize === 'number') {
             replacement += '\nPersisted output: ' + JSON.stringify(value.persistedOutput);
           } else if (!['stdout', 'content', 'output', 'text', 'message', 'matches', 'files'].some(key => typeof data[key] === 'string' || Array.isArray(data[key]))) continue;
-          if (JSON.stringify(value).length < minChars) continue;
+          if (JSON.stringify(projectToolResultValue(value)).length < minChars) continue;
         }
         completed.push({ index: i, partIndex: j, replacement });
       }
