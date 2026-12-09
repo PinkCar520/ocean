@@ -246,7 +246,10 @@ export async function toAgentToolSet(
         for (const access of item.paths) {
           if (/[*?\[\]{}$]/.test(access.path) || access.path.startsWith('~')) { ask = true; continue; }
           const lexical = path.resolve(workDir,access.path);
-          const resolved = await security.resolvePathForPermissionCheck(access.path);
+          // A reference default root is exactly "."; resolve it against
+          // the already canonical working directory, not as a filename
+          // ending in a dot. Do not normalize other suspicious operands.
+          const resolved = await security.resolvePathForPermissionCheck(access.path === '.' ? workDir : access.path);
           for (const target of new Set([lexical,resolved])) {
             if (access.operation === 'read') security.assertReadablePath(target);
             const restriction = permissionPolicy.internalPathRestriction(target,access.operation !== 'read');

@@ -227,6 +227,13 @@ it('native Bash authorization follows actual rules and resolved file boundaries'
     expect(await evaluate('rg -f protected.txt README.md')).toBe('deny');
     expect(await evaluate('rg fixture src')).toBe('ask');
     expect(await evaluate('rg fixture')).toBe('ask');
+    expect(await evaluate('rg fixture .')).toBe('ask');
+    expect(await evaluate('grep -r fixture')).toBe('ask');
+    expect(await evaluate('find . -print')).toBe('ask');
+    expect(await evaluate('find . -maxdepth 0 -print')).toBe('allow');
+    expect(await evaluate('ls')).toBe('allow');
+    expect(await evaluate('ls .')).toBe('allow');
+    expect(await evaluate('cat README.md.')).toBe('deny');
     expect(await evaluate('grep -r fixture src')).toBe('ask');
     expect(await evaluate("rg -g '*.md' fixture README.md")).toBe('allow');
     expect(await evaluate("find src -maxdepth 0 -name '*.ts'")).toBe('allow');
