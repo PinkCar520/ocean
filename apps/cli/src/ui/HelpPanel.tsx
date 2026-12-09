@@ -3,8 +3,7 @@ import { Box, Text, useStdout } from 'ink';
 import wrapAnsi from 'wrap-ansi';
 import { useOceanInput, type OceanInputHandler } from '../hooks/useOceanInput.js';
 import { builtinCommandName, commandCatalog, commandSuggestions, type CommandDescriptor } from './slashCommands.js';
-import { commandSuggestionColumns, formatCommandSuggestion, truncateToWidth } from './PromptInputFooterSuggestions.js';
-import { CursorText } from './input/CursorText.js';
+import { commandSuggestionColumns, formatCommandSuggestion } from './PromptInputFooterSuggestions.js';
 import { selectionMarker } from './design/symbols.js';
 import { cliColors, resolveCliColors } from './design/tokens.js';
 import { resolveCliTheme } from './design/theme.js';
@@ -64,7 +63,10 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
 
   const sectionRef = useRef(initialQuery ? 1 : 0);
   const [section, setSection] = useState(sectionRef.current);
-  const selectedName = useRef<string | undefined>(undefined);
+  // An explicit /help <command> jumps to a command without filtering the catalog.
+  const selectedName = useRef<string | undefined>(initialQuery
+    ? commandSuggestions('/' + initialQuery.trim().replace(/^\//, ''), [], false, usage).find(command => !command.hidden && builtinCommandName(command.name))?.name
+    : undefined);
   const [, setSelection] = useState<string | undefined>();
   const select = (name?: string) => {
     selectedName.current = name;
@@ -87,41 +89,29 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
   }, [shouldLoadMcp, listMcpCommands]);
 
   const extensions = useMemo(() => [...skills, ...mcp.commands], [skills, mcp.commands]);
-  const matchesFor = (text: string, tab: number) => {
-    const query = text.trim().replace(/^\//, '').toLowerCase();
-    const catalog = query && !/\s/.test(query)
-      ? commandSuggestions('/' + query, extensions, false, usage)
-      : commandCatalog(extensions);
-    const terms = query.split(/\s+/).filter(Boolean);
-    return catalog.filter(command => {
-      if (command.hidden || (tab === 1) !== Boolean(builtinCommandName(command.name))) return false;
-      if (terms.length < 2) return true;
-      const searchable = [command.name, command.desc, command.argumentHint, ...(command.aliases ?? [])].join(' ').toLowerCase();
-      return terms.every(term => searchable.includes(term));
-    });
-  };
+  const matchesFor = (tab: number) => commandCatalog(extensions).filter(command =>
+    !command.hidden && (tab === 1) === Boolean(builtinCommandName(command.name)));
   const selectedIndex = (items: readonly CommandDescriptor[]) => Math.max(0, items.findIndex(command => command.name === selectedName.current));
 
   const listHeight = Math.max(1, Math.min(14, size.rows - 17));
-  const moveSelection = (text: string, amount: number) => {
-    const items = matchesFor(text, sectionRef.current);
+  const moveSelection = (amount: number) => {
+    const items = matchesFor(sectionRef.current);
     const next = Math.max(0, Math.min(items.length - 1, selectedIndex(items) + amount));
     select(items[next]?.name);
   };
-  const { value, cursorOffset } = useOceanInput({
-    inputRouter, isActive: active, initialValue: initialQuery, multiline: false, killRing: false, columns: Math.max(2, size.columns - 13),
-    onChange: () => select(),
-    onUp: text => { if (sectionRef.current) moveSelection(text, -1); },
-    onDown: text => { if (sectionRef.current) moveSelection(text, 1); },
-    onEnter: text => {
+  useOceanInput({
+    inputRouter, isActive: active, multiline: false, killRing: false,
+    onUp: () => { if (sectionRef.current) moveSelection(-1); },
+    onDown: () => { if (sectionRef.current) moveSelection(1); },
+    onEnter: () => {
       if (sectionRef.current) {
-        const items = matchesFor(text, sectionRef.current);
+        const items = matchesFor(sectionRef.current);
         const command = items[selectedIndex(items)];
         if (command) onSelect(command.name);
       }
       return true;
     },
-    onKey: (input, key, text) => {
+    onKey: (input, key) => {
       if (key.escape || (key.ctrl && input === 'c')) { onClose(); return true; }
       if (key.tab || key.leftArrow || key.rightArrow) {
         const direction = key.leftArrow || key.shift ? -1 : 1;
@@ -132,13 +122,14 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
         return true;
       }
       if (sectionRef.current && (key.pageDown || key.pageUp)) {
-        moveSelection(text, key.pageDown ? listHeight : -listHeight);
+        moveSelection(key.pageDown ? listHeight : -listHeight);
         return true;
       }
-      return sectionRef.current === 0;
+      // Only navigation and submission keys reach the input hook; typing cannot filter or edit a hidden buffer.
+      return !(key.upArrow || key.downArrow || key.return || (key.ctrl && (input === 'p' || input === 'n')));
     },
   });
-  const matches = section ? matchesFor(value, section) : [];
+  const matches = section ? matchesFor(section) : [];
   const selected = selectedIndex(matches);
   const start = Math.max(0, Math.min(selected - Math.floor(listHeight / 2), matches.length - listHeight));
   const end = Math.min(matches.length, start + listHeight);
@@ -164,11 +155,6 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
         {shortcuts.map(([key, description]) => <Text key={key}><Text bold color={cliColors.accent}>{key.padEnd(11)}</Text>{description}</Text>)}
       </Box>
     </> : <>
-      <Box marginBottom={1}>
-        <Text bold>Search </Text>
-        <CursorText value={value} offset={cursorOffset} columns={Math.max(2, size.columns - 13)}
-          active={active} maxLines={1} placeholder={truncateToWidth('Type to filter', size.columns - 16)} />
-      </Box>
       {matches.slice(start, end).map((item, index) => {
         const focused = start + index === selected;
         const row = formatCommandSuggestion(item, nameWidth, columns);
@@ -176,7 +162,7 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
           {selectionMarker(focused)}<Text bold={focused}>{row.name}</Text><Text dimColor={!focused}>{row.description}</Text>
         </Text>;
       })}
-      {matches.length === 0 && <Text dimColor>{value.trim() ? 'No matching commands' : 'No extension commands available'}</Text>}
+      {matches.length === 0 && <Text dimColor>{section === 1 ? 'No commands available' : 'No extension commands available'}</Text>}
       {matches.length > listHeight && <Text dimColor>Showing {start + 1}–{end} of {matches.length}</Text>}
       {section === 2 && mcp.status === 'loading' && <Text dimColor>Loading MCP prompts…</Text>}
       {section === 2 && mcp.status === 'unavailable' && <Text dimColor>MCP prompts unavailable</Text>}
