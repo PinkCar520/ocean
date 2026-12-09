@@ -158,14 +158,19 @@ describe('real Ink terminal design regressions', () => {
 
     await withTerminal(<RoutedHelp />, 40, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Keyboard shortcuts'));
+      expect(t.read()).toContain('Get started with Ocean Code');
+      expect(t.read()).toContain('Reference files');
+      expect(t.read()).toContain('Resume work');
+      expect(t.read()).toContain('Esc to close');
       expect(commands).not.toHaveBeenCalled();
       t.reset(); await t.key('\t');
-      await vi.waitFor(() => expect(t.read()).toContain('[Commands]'));
-      expect(t.read()).toContain('Showing 1–8 of 20');
+      await vi.waitFor(() => expect(t.read()).toContain('Built-in commands · 20'));
+      expect(t.read()).toContain('Showing 1–5 of 20');
       expect(t.read()).toContain('Sessions');
-      expect(t.read()).toContain('Configuration');
+      expect(t.read()).not.toContain('[Commands]');
+      expect(t.read()).toMatch(/❯ \/new[^\n]*\n[^\n]*Start a new persistent session/);
       t.reset(); await t.key('\x1b[6~');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 9–16 of 20'));
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 6–10 of 20'));
       t.reset(); await t.key('allowed-toolsx');
       await vi.waitFor(() => expect(t.read()).toContain('allowed-toolsx'));
       t.reset(); await t.key('\x1b[D');
@@ -174,9 +179,9 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => { expect(t.read()).toContain('allowed-tools'); expect(t.read()).not.toContain('allowed-toolsx'); });
       await vi.waitFor(() => expect(t.read()).toContain('Aliases /allowed-tools'));
       t.reset(); await t.key('\x15');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–8 of 20'));
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–5 of 20'));
       t.reset(); await t.key('\t');
-      await vi.waitFor(() => expect(t.read()).toContain('[Extensions]'));
+      await vi.waitFor(() => expect(t.read()).toContain('Available extensions'));
       await vi.waitFor(() => expect(t.read()).toContain('/review-code'));
       expect(t.read()).toContain('Project skills');
       await vi.waitFor(() => expect(t.read()).toContain('MCP prompts'));
@@ -206,12 +211,15 @@ describe('real Ink terminal design regressions', () => {
     await withTerminal(<RoutedHelp />, 120, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Keyboard shortcuts'));
       t.reset(); await t.key('\t');
-      await vi.waitFor(() => expect(t.read()).toContain('[Commands]'));
+      await vi.waitFor(() => expect(t.read()).toContain('Built-in commands · 20'));
       t.reset(); await t.key('\t');
-      await vi.waitFor(() => expect(t.read()).toContain('[Extensions]'));
+      await vi.waitFor(() => expect(t.read()).toContain('Available extensions'));
       expect(t.read()).toContain('Project skills');
       expect(t.read()).toContain('User skills');
-      expect(t.read()).toContain('Selected command');
+      expect(t.read()).not.toContain('[Extensions]');
+      expect(t.read()).toMatch(/❯ \/review-code[^\n]*Project[^\n]*\n[^\n]*Review a code change\./);
+      expect(t.read()).toMatch(/\/draft-doc[^\n]*User[^\n]*\n[^\n]*Draft documentation\./);
+      expect(t.read()).toContain('─'.repeat(115));
       expect(t.read()).toContain('Detailed invocation instructions');
       expect(t.read()).not.toContain('Unselected invocation instructions');
       expect(select).not.toHaveBeenCalled();
