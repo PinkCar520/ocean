@@ -4,7 +4,7 @@ import { generateText, type ModelMessage } from 'ai';
 import { createHash } from 'node:crypto';
 import { microcompactMessages } from './microcompact.js';
 import { hasClosedToolPairs, isValidCompaction, isValidSessionMemory, restoreCompactedContext } from '../utils/compactBoundary.js';
-import { splitsMessageGroup } from './messageNormalization.js';
+import { splitsMessageGroup, projectToolResultsForModel } from './messageNormalization.js';
 
 export interface CompactionMetrics {
   strategy: 'none' | 'microcompact' | 'summary' | 'fallback';
@@ -18,7 +18,7 @@ export interface Compaction {
   digest: string;
   summary: string;
 }
-export const contextTokens = (messages: ModelMessage[]) => countTextTokens(JSON.stringify(messages), (process.env.OCEAN_TOKEN_ENCODING ?? 'o200k_base') as TokenEncoding);
+export const contextTokens = (messages: ModelMessage[]) => countTextTokens(JSON.stringify(projectToolResultsForModel(messages)), (process.env.OCEAN_TOKEN_ENCODING ?? 'o200k_base') as TokenEncoding);
 
 /** Provider-reported context size for the first `messageCount` messages. */
 export interface TokenUsageSnapshot {
@@ -201,7 +201,7 @@ export async function compactContext(messages: ModelMessage[], options: {
   }
   // If microcompaction alone cannot fit, summarize the reduced historical
   // view rather than paying again for stale tool outputs.
-  const summaryView = microcompacted !== effective ? microcompacted : effective;
+  const summaryView = projectToolResultsForModel(microcompacted !== effective ? microcompacted : effective);
   const originalEstimate = contextTokens(effective) + systemTokens;
   const originalFits = !options.manual && !options.reactive && originalEstimate < budget;
   const cannotCompactSafely = (): ModelMessage[] => {
