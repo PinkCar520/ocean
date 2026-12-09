@@ -1,4 +1,4 @@
-import { sessionDebugStatus } from './observability/debugLog.js';
+import { diagnosticCommand } from './observability/debugLog.js';
 import { builtinCommandName } from './ui/commands/slashCommands.js';
 import { resolveResumeSession, resumableSessions, safeSessionText } from './utils/resumeSessions.js';
 import { StdioSdkMcpHost } from './mcp/stdio-sdk-transport.js';
@@ -1050,7 +1050,7 @@ async function handleCommand(
       console.log(chalk.cyan('  /exit, /quit       ') + chalk.white('- Exit REPL'));
       break;
     case 'debug':
-      console.log(sessionDebugStatus());
+      console.log(diagnosticCommand(args));
       break;
     case 'clear':
       await sessions.lifecycle.close('clear');

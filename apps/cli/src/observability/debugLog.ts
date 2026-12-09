@@ -1,6 +1,6 @@
 import { currentApiAttempt, observeApiGateway } from './logging.js';
 import { extractConnectionErrorDetails } from './errorUtils.js';
-import { closeSync, mkdtempSync, openSync, writeSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, writeSync, readSync, fstatSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -43,7 +43,7 @@ export function enableDebugLogging(file?: string, filter?: string): string | und
   if (sink) return sink.path;
   try {
     const path = file === undefined ? join(mkdtempSync(join(tmpdir(), 'ocean-debug-')), 'debug.jsonl') : resolve(file);
-    const fd = openSync(path, 'wx', 0o600);
+    const fd = openSync(path, 'wx+', 0o600);
     const current: Sink = { fd, path, bytes: 0, full: false, failed: false, filter: parseDebugFilter(filter),
       writer: createBufferedWriter({ maxBufferSize: 100, maxBufferBytes: 64 * 1024, flushIntervalMs: 1000,
         writeFn(content) {
@@ -157,4 +157,52 @@ export async function diagnosticProviderFetch(provider: Provider, purpose: Purpo
     writeEvidence(current, { ...base, event: 'provider.fetch_failed', elapsedMs: Math.round(performance.now() - started), cancelled: init?.signal?.aborted === true, ...(safeCode && { connectionCode: safeCode, sslError: details?.isSSLError }) });
     throw error;
   }
+}
+
+// Capture only spans that began within the same explicitly enabled sink.
+export function debugCaptureToken(): object | undefined { return sink; }
+export function recordLocalSpan(token: object | undefined, evidence: object): void {
+  const current = sink;
+  if (!current || token !== current || !shouldShowDebugCategories(['trace', 'lifecycle'], current.filter)) return;
+  if (LEVEL_ORDER.info < LEVEL_ORDER[getMinDebugLogLevel()]) return;
+  appendEvidence(current, 'info', { event: 'trace.span', ...evidence });
+}
+
+/** Read from the already-open private descriptor, never reopen a replaceable path.
+ * Adapt reference bundled debug skill's 64 KiB / 20-line tail. */
+export function readDebugSnapshot(maxBytes = MAX_BYTES): { content: string; truncated: boolean } | undefined {
+  const current = sink;
+  if (!current) return;
+  try {
+    flushDebugLogs();
+    const size = fstatSync(current.fd).size;
+    const readSize = Math.min(size, Math.max(0, Math.min(MAX_BYTES, maxBytes)));
+    const buffer = Buffer.alloc(readSize);
+    let count = 0;
+    while (count < readSize) {
+      const n = readSync(current.fd, buffer, count, readSize - count, size - readSize + count);
+      if (n === 0) break;
+      count += n;
+    }
+    let content = buffer.toString('utf8', 0, count);
+    if (size > readSize) content = content.slice(content.indexOf('\n') + 1);
+    return { content, truncated: current.full || current.failed || size > readSize };
+  } catch { return undefined; }
+}
+
+export function diagnosticCommand(args: string): string {
+  if (args === 'export') {
+    const snapshot = readDebugSnapshot();
+    if (!snapshot) return 'No diagnostic capture available. Run /debug and reproduce the issue first.';
+    try {
+      const path = join(mkdtempSync(join(tmpdir(), 'ocean-diagnostic-export-')), 'diagnostics.json');
+      writeFileSync(path, JSON.stringify({ version: 1, scope: 'cli-process', truncated: snapshot.truncated, events: snapshot.content.split('\n').filter(Boolean).map(line => JSON.parse(line)) }, null, 2), { flag: 'wx', mode: 0o600 });
+      return 'Process diagnostic bundle exported: ' + path;
+    } catch { return 'Diagnostic export failed.'; }
+  }
+  if (args && args !== 'tail') return 'Usage: /debug [tail|export]';
+  const status = sessionDebugStatus();
+  const snapshot = readDebugSnapshot(64 * 1024);
+  const lines = snapshot?.content.trimEnd().split('\n').filter(Boolean).slice(-20) ?? [];
+  return lines.length ? status + '\nRecent diagnostic events:\n' + lines.join('\n') : status;
 }

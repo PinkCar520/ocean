@@ -96,7 +96,8 @@
         "scripts/engineering/elevenlabs.mjs",
         "scripts/engineering/elevenlabs.test.mjs",
         "docs/engineering-harness/elevenlabs/README.md",
-        ".agents/skills/elevenlabs-development/SKILL.md"
+        ".agents/skills/elevenlabs-development/SKILL.md",
+        "Development Diagnostics candidate: reference errorUtils and telemetry events adapted; API gateway fingerprint block copied; CLI streaming/non-streaming attempt observations and local Core span processor, bounded descriptor tail and explicit process-scoped diagnostic export. Pending CI and real-model acceptance. Reference logging/sessionTracing/debug/Perfetto and bundled Skill/export parity not certified; no full EV-05 closure."
       ],
       "remaining": [
         "Run shared primitive browser tests and verify screenshot evidence; establish reviewed pixel baselines",
