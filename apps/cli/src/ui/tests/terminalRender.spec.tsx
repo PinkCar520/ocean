@@ -79,6 +79,7 @@ describe('real Ink terminal design regressions', () => {
   it.each([40, 80, 120])('renders brand and composer at %i columns', async columns => {
     await withTerminal(<StatusBar userId="developer" workspace="/workspace" model="deepseek" skills={[]} />, columns, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Ocean Code'));
+      expect(t.read()).toContain('Model:');
       expect(t.read()).toContain('deepseek');
       expect(t.read()).toContain('░▄████▄░');
     });

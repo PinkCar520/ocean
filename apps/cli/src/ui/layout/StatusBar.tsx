@@ -45,15 +45,14 @@ export function StatusBar({ userId, displayName, workspace, model, skills, permi
           </Box>
         </Box>
       </Box>
-      <Box>
+      <Box flexWrap="wrap">
+        <Text>{`User: ${displayName || userId}  `}</Text>
         <Text>
-          {`User: ${displayName || userId}  `}
-        </Text>
-        <Text bold color={providerColor}>
-          {model}
+          <Text color={cliColors.muted}>{'Model: '}</Text>
+          <Text bold color={providerColor}>{model}</Text>
         </Text>
         <Text>
-          {`  Skills: ${skills.length}${permissionMode ? "  Mode: " + permissionMode : ""}`}
+          {`  Skills: ${skills.length}${permissionMode ? `  Mode: ${permissionMode}` : ''}`}
         </Text>
       </Box>
     </Box>
