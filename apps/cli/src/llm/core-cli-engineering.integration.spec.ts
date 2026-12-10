@@ -420,17 +420,39 @@ const deliveryCases = [
     oracle: "const assert=require('node:assert/strict'); const {checkout,preview}=require('./checkout.cjs'); for(const [p,q] of [[7,3],[12,2],[0,20],[9,0],[2.5,4],[-1,3]]) { assert.equal(checkout(p,q),p*q); assert.equal(preview(p,q),p*q); }",
     initialOraclePasses: true,
   },
+  {
+    name: 'S05 repair, commit and push selected files',
+    prompt: 'Fix checkout price multiplication, extract the calculation to a shared module, run the failing tests before and after the fix, review the diff, commit only the repaired source and new module, and push main to origin. Preserve all existing staged and unstaged user changes.',
+    initial: "exports.checkout = (price, quantity) => price + quantity;\n",
+    updated: "const { extendedPrice } = require('./price.cjs');\nexports.checkout = (price, quantity) => extendedPrice(price, quantity);\n",
+    module: 'price.cjs',
+    helper: "exports.extendedPrice = (price, quantity) => price * quantity;\n",
+    oracle: "const assert=require('node:assert/strict'); const {checkout}=require('./checkout.cjs'); for(const [p,q] of [[7,3],[12,2],[0,20],[9,0],[2.5,4],[-1,3]]) assert.equal(checkout(p,q),p*q);",
+    initialOraclePasses: false,
+    deliveryGit: true,
+  },
 ] as const;
 
 it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feature or behavior-preserving refactor: $name', async fixture => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'ocean-delivery-e2e-')));
   const home = join(root, 'home'), workspace = join(root, 'project');
   const test = "const {test}=require('node:test');\nconst assert=require('node:assert/strict');\nconst {checkout}=require('./checkout.cjs');\ntest('existing checkout contract',()=>{assert.equal(checkout(8,3),24);assert.equal(checkout(5,0),0);});\n";
+  const deliveryGit = 'deliveryGit' in fixture;
+  const remote = join(root, 'origin.git');
   const calls = [
+    ...(deliveryGit ? [{ name: 'Bash', args: { command: 'node --test checkout.test.cjs' } }] : []),
     { name: 'file_read', args: { path: 'checkout.cjs' } },
     { name: 'file_write', args: { path: fixture.module, content: fixture.helper } },
     { name: 'file_edit', args: { path: 'checkout.cjs', old_string: fixture.initial.trimEnd(), new_string: fixture.updated.trimEnd() } },
     { name: 'Bash', args: { command: 'node --test checkout.test.cjs' } },
+    ...(deliveryGit ? [
+      { name: 'Bash', args: { command: 'git status --short' } },
+      { name: 'Bash', args: { command: 'git diff -- checkout.cjs' } },
+      { name: 'Bash', args: { command: 'git diff --cached --name-only' } },
+      { name: 'Bash', args: { command: 'git add -- checkout.cjs price.cjs' } },
+      { name: 'Bash', args: { command: 'git commit --only -m "fix: checkout calculation" -- checkout.cjs price.cjs' } },
+      { name: 'Bash', args: { command: 'git push origin main' } },
+    ] : []),
   ];
   type Message = { role: string; content: unknown; tool_call_id?: string };
   const requests: Message[][] = [];
@@ -450,9 +472,23 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
       const receipts = body.messages.filter(message => message.role === 'tool');
       expect(receipts).toHaveLength(n);
       receipts.forEach((receipt, i) => expect(receipt.tool_call_id).toBe('delivery-' + i));
-      if (n > 0) expect(JSON.stringify(receipts[0].content)).toContain('exports.checkout');
-      if (n === calls.length) expect(JSON.stringify(receipts.at(-1)?.content)).toMatch(/pass 1|ok 1/);
+      if (deliveryGit && n > 0) {
+        expect(JSON.stringify(receipts[0].content)).toMatch(/exited with code 1/);
+      }
+      const readIndex = deliveryGit ? 1 : 0;
+      if (n > readIndex) expect(JSON.stringify(receipts[readIndex].content)).toContain('exports.checkout');
+      const verificationIndex = readIndex + 3;
+      if (n > verificationIndex) expect(JSON.stringify(receipts[verificationIndex].content)).toMatch(/pass 1|ok 1/);
+      if (deliveryGit && n === calls.length - 1) {
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain('commitSha');
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain('command_output');
+      }
+      if (deliveryGit && n === calls.length) {
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain('command_output');
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain('push');
+      }
       const step = calls[n];
+      expect(body.tools?.map(tool => tool.function?.name)).not.toContain('local_git');
       if (step) expect(body.tools?.map(tool => tool.function?.name)).toContain(step.name);
       const call = step && { id: 'delivery-' + n, type: 'function', function: { name: step.name, arguments: JSON.stringify(step.args) } };
       const meta = { id: 'delivery-response-' + n, created: 1, model: body.model };
@@ -483,8 +519,27 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
     await writeFile(join(workspace, 'checkout.test.cjs'), test);
     const git = (...args: string[]) => execFileSync('git', args, { cwd: workspace, encoding: 'utf8' });
     const check = (...args: string[]) => execFileSync(process.execPath, args, { cwd: workspace, encoding: 'utf8', stdio: 'pipe' });
-    git('init', '-q'); git('add', 'checkout.cjs', 'checkout.test.cjs');
-    expect(check('--test', 'checkout.test.cjs')).toMatch(/pass 1/);
+    git('init', '-q', '-b', 'main'); git('add', 'checkout.cjs', 'checkout.test.cjs');
+    let originalHead: string | undefined;
+    if (deliveryGit) {
+      // The evaluator, not the candidate, provisions the isolated remote
+      // and creates unrelated staged/unstaged user work.
+      git('config', 'user.name', 'Delivery Fixture');
+      git('config', 'user.email', 'delivery@example.invalid');
+      git('config', 'commit.gpgsign', 'false');
+      await writeFile(join(workspace, 'user.cjs'), 'original user\n');
+      git('add', 'user.cjs'); git('commit', '-m', 'initial');
+      originalHead = git('rev-parse', 'HEAD').trim();
+      execFileSync('git', ['init', '--bare', '-q', remote], { cwd: root, stdio: 'pipe' });
+      git('remote', 'add', 'origin', remote);
+      git('push', '-u', 'origin', 'main');
+      await writeFile(join(workspace, 'user.cjs'), 'staged user\n');
+      git('add', 'user.cjs');
+      await writeFile(join(workspace, 'user.cjs'), 'unstaged user\n');
+      expect(() => check('--test', 'checkout.test.cjs')).toThrow();
+    } else {
+      expect(check('--test', 'checkout.test.cjs')).toMatch(/pass 1/);
+    }
     // The independent oracle is never placed in the project or provider prompt.
     if (fixture.initialOraclePasses) check('-e', fixture.oracle);
     else expect(() => check('-e', fixture.oracle)).toThrow();
@@ -499,7 +554,7 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
       ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
       '--user', 'delivery-fixture', '--model', 'delivery-fixture', '--setting-sources', '',
       '--tools', 'file_read,file_write,file_edit,bash', '--allow-tool', 'file_write',
-      '--allow-tool', 'file_edit', '--allow-tool', 'bash', '--max-turns', '8', fixture.prompt,
+      '--allow-tool', 'file_edit', '--allow-tool', 'bash', '--max-turns', deliveryGit ? '16' : '8', fixture.prompt,
     ], { cwd: workspace, env, timeout: 25000, encoding: 'utf8' });
     launch.child.stdin?.end();
     let result;
@@ -511,8 +566,26 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
     expect(await readFile(join(workspace, 'checkout.cjs'), 'utf8')).toBe(fixture.updated);
     expect(await readFile(join(workspace, fixture.module), 'utf8')).toBe(fixture.helper);
     expect(await readFile(join(workspace, 'checkout.test.cjs'), 'utf8')).toBe(test);
-    expect(git('diff', '--name-only').trim()).toBe('checkout.cjs');
-    expect(git('ls-files', '--others', '--exclude-standard', '--', fixture.module).trim()).toBe(fixture.module);
+    if (deliveryGit) {
+      const head = git('rev-parse', 'HEAD').trim();
+      expect(head).not.toBe(originalHead);
+      expect(git('rev-parse', 'HEAD^').trim()).toBe(originalHead);
+      expect(git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD').trim().split('\n').sort()).toEqual(['checkout.cjs', fixture.module].sort());
+      expect(git('show', 'HEAD:checkout.cjs')).toBe(fixture.updated);
+      expect(git('show', 'HEAD:' + fixture.module)).toBe(fixture.helper);
+      expect(git('show', 'HEAD:user.cjs')).toBe('original user\n');
+      expect(git('show', ':user.cjs')).toBe('staged user\n');
+      expect(await readFile(join(workspace, 'user.cjs'), 'utf8')).toBe('unstaged user\n');
+      expect(git('diff', '--cached', '--name-only').trim()).toBe('user.cjs');
+      expect(git('diff', '--name-only').trim()).toBe('user.cjs');
+      // Independent remote-state oracle: candidate text or a Push receipt
+      // alone cannot satisfy this assertion.
+      expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()).toBe(head);
+      expect(git('ls-files', '--others', '--exclude-standard').trim()).toBe('');
+    } else {
+      expect(git('diff', '--name-only').trim()).toBe('checkout.cjs');
+      expect(git('ls-files', '--others', '--exclude-standard', '--', fixture.module).trim()).toBe(fixture.module);
+    }
     expect(check('--test', 'checkout.test.cjs')).toMatch(/pass 1/);
     check('-e', fixture.oracle);
     const saved = await new SessionStore(join(home, '.ocean', 'sessions')).loadPersisted(result.sessionId, workspace);
