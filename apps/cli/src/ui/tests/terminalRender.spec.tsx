@@ -95,6 +95,16 @@ describe('real Ink terminal design regressions', () => {
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
     });
   });
+  it.each([40, 60, 80])('preserves the full model and status fields at %i columns', async columns => {
+    await withTerminal(<StatusBar userId="wine" workspace="/workspace" model="deepseek-flash" skills={Array.from({ length: 20 }, () => skill)} permissionMode="default" />, columns, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('Model: deepseek-flash'));
+      const output = t.read();
+      expect(output).toContain('User: wine');
+      expect(output).toContain('Skills: 20');
+      expect(output).toContain('Mode: default');
+      for (const line of output.split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
+    });
+  });
   it('keeps the full ordered record searchable without rendering model reasoning or control characters', async () => {
     const records: ModelMessage[] = [
       ...Array.from({ length: 24 }, (_, index) => ({ role: 'user' as const, content: 'Earlier prompt ' + index })),

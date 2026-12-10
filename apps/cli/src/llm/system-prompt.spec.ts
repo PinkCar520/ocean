@@ -12,6 +12,14 @@ describe('buildEffectiveSystemPrompt', () => {
     expect(prompt).not.toContain('银行内网 AI 助手');
   });
 
+  it('preserves Git safety and requires verifiable task completion', () => {
+    const prompt = buildEffectiveSystemPrompt(base);
+    expect(prompt).toContain('do not switch tools to evade the check');
+    expect(prompt).toContain('Preserve unrelated staged and unstaged user changes');
+    expect(prompt).toContain('actual exit status is preserved');
+    expect(prompt).toContain('including PR comments if requested');
+  });
+
   it('does not leak an employee ID in the prompt', () => {
     const prompt = buildEffectiveSystemPrompt({ ...base, userId: 'WB-1209' });
     expect(prompt).not.toContain('WB-1209');

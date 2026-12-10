@@ -1,4 +1,5 @@
 import { hardenedBashCommand } from './bash-approval.js';
+import { getBashTimeouts } from '../utils/timeouts.js';
 import { Checkpoints } from '../utils/checkpoints.js';
 // Core tool implementations
 
@@ -56,16 +57,21 @@ export function describeShellFailure(error: unknown, cancelled: boolean, timeout
 // ─── Bash Tool ────────────────────────────────────────────────
 
 export function createBashTool() {
+  const { defaultMs, maxMs } = getBashTimeouts();
   return {
     name: 'bash',
     description: 'Execute shell commands. For recursive file discovery or content search, prefer native glob/grep tools with per-candidate Read policy. Raw recursive shell traversal may require approval. For Git: 1. NEVER update git config. 2. NEVER skip hooks (--no-verify) unless requested. 3. ALWAYS create NEW commits, NEVER --amend. 4. DO NOT commit secrets (.env). 5. Avoid interactive commands.',
     requiresApproval: true, // 本地执行 shell 前需用户在对话窗口批准（对齐 Codex trust 模型）
     inputSchema: z.object({
       command: z.string().describe('The shell command to execute'),
-      timeout_ms: z.number().int().min(1).max(120000).optional(),
+      timeout_ms: z.number().int().min(1).max(maxMs).optional().describe(`Command timeout in milliseconds (default ${defaultMs}, maximum ${maxMs})`),
       cwd: z.string().optional().describe('Working directory (defaults to context cwd)'),
     }),
     async execute(input: { command: string; cwd?: string; timeout_ms?: number }, ctx: ToolContext): Promise<ToolResult> {
+      const timeoutMs = input.timeout_ms ?? defaultMs;
+      if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxMs) {
+        return { data: null, error: `Invalid timeout_ms: use an integer between 1 and ${maxMs} milliseconds.` };
+      }
       const security = new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots);
       let workDir: string;
       try {
@@ -97,7 +103,7 @@ export function createBashTool() {
           ctx.verifyCheckpointPolicy?.();
           if (JSON.stringify(getSandbox()) !== JSON.stringify(sandbox)) throw new Error('Sandbox policy changed before dispatch');
         };
-        const options = { cwd: workDir, timeout: input.timeout_ms ?? 120000, maxBuffer: 1024 * 1024 * 5, signal: ctx.signal };
+        const options = { cwd: workDir, timeout: timeoutMs, maxBuffer: 1024 * 1024 * 5, signal: ctx.signal };
         // The literal read-only subset never needs repository-configured Git
         // helpers. Keep those helpers disabled even in trusted workspaces.
         const command = hardenedBashCommand(input);
@@ -120,7 +126,7 @@ export function createBashTool() {
           },
         };
       } catch (err: any) {
-        const error = describeShellFailure(err, ctx.signal?.aborted === true, input.timeout_ms ?? 120000, Date.now() - started);
+        const error = describeShellFailure(err, ctx.signal?.aborted === true, timeoutMs, Date.now() - started);
         return {
           data: null,
           error,
