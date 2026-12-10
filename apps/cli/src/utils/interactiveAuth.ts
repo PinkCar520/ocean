@@ -7,13 +7,14 @@ import { resolveApiKey, saveCredentials } from './auth.js';
 import { runAuthMenu, type AuthCredentials } from '../ui/auth/AuthUI.js';
 import { renderOAuthCallback } from '../ui/auth/oauthCallbackPage.js';
 
-export async function ensureAuth(gatewayUrl: string, force = false): Promise<boolean> {
+export async function ensureAuth(gatewayUrl: string, force = false, onCancel?: () => void): Promise<boolean> {
   const existing = await resolveApiKey();
   if (existing && !force) return true;
   const result = await runAuthMenu({
     authorize: (action, signal, status) => requestOAuthCredentials(gatewayUrl, action === 'browser', signal, status),
     save: saveCredentials,
   });
+  if (result.action === 'cancel') { onCancel?.(); return false; }
   if (result.action === 'exit') return false;
   if (result.action === 'apiKey') console.log(chalk.green('✓ API Key saved.'));
   else console.log(chalk.green(result.userId ? 'Authentication successful. Logged in as ' + result.userId + '.' : 'Authentication successful.'));
