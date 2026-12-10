@@ -435,6 +435,28 @@ describe('real Ink terminal design regressions', () => {
     });
   });
 
+  it.each([40, 80, 120])('renders a focused masked API key field at %i columns', async columns => {
+    const select = vi.fn(), save = vi.fn().mockResolvedValue(undefined);
+    const authorize = vi.fn();
+    await withTerminal(<AuthUI onSelect={select} operations={{ authorize, save }} />, columns, async t => {
+      await t.key('3');
+      await vi.waitFor(() => {
+        expect(t.read()).toContain('Enter API Key:');
+        expect(t.read()).toContain('Paste your API key');
+        expect(t.read()).toMatch(/│\s+╭─+╮/);
+      });
+      t.reset();
+      const secret = 'fixture-' + 'x'.repeat(100);
+      await t.key(secret);
+      await vi.waitFor(() => expect(t.read()).toContain('****************'));
+      expect(t.read()).not.toContain(secret);
+      expect(t.read()).not.toContain('fixture-');
+      for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
+      await t.key('\r');
+      await vi.waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith({ apiKey: secret }));
+    });
+  });
+
   it('renders approval and keeps denial semantics', async () => {
     const decide = vi.fn();
     const pending = { id: 'test', request: { toolName: 'bash', args: { command: 'pwd' }, sessionId: 's', workspace: '/workspace', policyVersion: 'p' }, resolve: vi.fn() };
