@@ -17,6 +17,7 @@ import { createSkillActivationTool } from './skill-tool.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import { bundledSkillResourceForPath } from '../skills/bundledSkills.js';
 import { createGitAgentTool, gitPullCommand } from './local/git-agent.js';
+import { createWorktreeTools, worktreeCreationParams } from './local/worktree.js';
 
 /** Apply explicit Bash restrictions to the structured Git command too.
  * A Bash Allow never authorizes a structured Git mutation. */
@@ -84,6 +85,7 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
     local_git: createGitAgentTool(context.cwd, planStorage),
     task_plan: taskPlan,
   };
+  if (planStorage?.saveWorktree) Object.assign(tools, createWorktreeTools(context.cwd, planStorage));
   for (const tool of createWebTools()) tools[tool.name] = tool;
   tools.activate_skill = createSkillActivationTool(skills, () => ({ workspace: context.cwd, userId: context.userId, sessionId: context.getSessionId?.() ?? context.sessionId }));
   return tools;
@@ -164,6 +166,16 @@ export async function toAgentToolSet(
   const searchTools = new Set(['grep', 'glob']);
   const pathPermissionTools = new Set([...fileTools, ...searchTools]);
   const currentSessionId = () => context.getSessionId?.() ?? context.sessionId;
+  const worktreeLifecycleDenied = (name: string, input: unknown) => {
+    try {
+      if (name === 'EnterWorktree') {
+        const params = worktreeCreationParams(input, currentSessionId());
+        return permissionPolicy.evaluate('local_git', { ...params }) === 'deny' || structuredGitRestriction(params, permissionPolicy) === 'deny';
+      }
+      if (name === 'ExitWorktree') return permissionPolicy.evaluate('local_git', { action: 'worktree_leave' }) === 'deny';
+      return false;
+    } catch { return true; }
+  };
   const scratchpadDir = () => ensureScratchpadDir(context.cwd, context.userId, currentSessionId());
   const scratchpadResource = (name: string, lexical: string, resolved: string) =>
     scratchpadResourceForPath(context.cwd, context.userId, currentSessionId(), lexical, resolved, name !== 'file_read');
@@ -343,7 +355,7 @@ export async function toAgentToolSet(
           },
         } : {}),
         ...(localTool.toModelOutput ? { toModelOutput: localTool.toModelOutput } : {}),
-        requiresApproval: (input: any) => name === 'bash' ? bashPermissionDecision(input, permissionPolicy) !== 'allow' : (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) ||
+        requiresApproval: (input: any) => name === 'bash' ? bashPermissionDecision(input, permissionPolicy) !== 'allow' : ['EnterWorktree', 'ExitWorktree'].includes(name) || (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) ||
           (name === 'activate_skill' && skillHasRules(input) && !permissionPolicy.skillCommandPolicyVersion(input.skill_name)) || permissionPolicy.requiresApproval(name, input, {
           alwaysAskInBypass: name === 'powershell',
         }) || (name === 'local_git' && structuredGitRestriction(input, permissionPolicy) === 'ask'),
@@ -470,6 +482,7 @@ export async function toAgentToolSet(
           },
         } : {}),
         beforeApproval: async (input: any) => {
+          if (worktreeLifecycleDenied(name, input)) return 'Permission policy denied the corresponding managed worktree operation.';
           if (name === 'local_git' && (structuredGitRestriction(input, permissionPolicy) === 'deny' ||
               (input?.action === 'pull' && permissionPolicy.evaluate('bash', { command: gitPullCommand }) === 'deny'))) {
             return 'Permission policy denied the corresponding Git shell command.';
@@ -510,6 +523,7 @@ export async function toAgentToolSet(
             : undefined;
         },
         execute: async (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string; referenceDiscovery?: boolean; skillInvocation?: 'user'; skillFork?: ToolContext['skillFork'] }) => {
+          if (worktreeLifecycleDenied(name, input)) return { error: 'Permission policy denied the corresponding managed worktree operation.' };
           if (name === 'local_git' && (structuredGitRestriction(input, permissionPolicy) === 'deny' ||
               (input?.action === 'pull' && permissionPolicy.evaluate('bash', { command: gitPullCommand }) === 'deny'))) {
             return { error: 'Permission policy denied the corresponding Git shell command.' };

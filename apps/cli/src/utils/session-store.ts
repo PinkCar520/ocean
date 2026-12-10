@@ -109,7 +109,7 @@ export interface StoredSession {
   compactBoundary?: CompactBoundary;
   /** Provider-reported context size for the saved transcript. */
   usage?: TokenUsageSnapshot;
-  worktree?: { path: string; branch: string; runId?: string };
+  worktree?: { path: string; branch: string; runId?: string; createdBy?: 'EnterWorktree'; originalHead?: string };
   gitBranch?: string;
   tag?: string;
 }

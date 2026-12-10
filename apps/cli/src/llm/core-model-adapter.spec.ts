@@ -108,7 +108,7 @@ it('removes checkpoint-dependent Git mutations from the model contract without c
   const schema = generate.mock.calls[0][0].tools.local_git.inputSchema;
   for (const action of ['add', 'commit', 'push', 'pull']) expect(schema.safeParse({ action }).success).toBe(false);
   expect(schema.safeParse({ action: 'diff', paths: ['file.ts'] }).success).toBe(true);
-  expect(schema.safeParse({ action: 'worktree_enter', name: 'test' }).success).toBe(true);
+  expect(schema.safeParse({ action: 'worktree_enter', name: 'test' }).success).toBe(false);
   expect(schema.safeParse({ action: 'status', checkpointIds: ['hidden'] }).success).toBe(false);
   expect(hostTools.local_git.inputSchema).toBe(originalSchema);
   expect(execute).not.toHaveBeenCalled();

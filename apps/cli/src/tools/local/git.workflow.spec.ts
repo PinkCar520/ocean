@@ -227,3 +227,32 @@ it('delivers reviewed Git changes through Bash without checkpoint arguments and 
     expect(git(root, 'diff', '--cached', '--name-only')).toBe('user.ts');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+it('enters a new isolated worktree with the reference tool name, restores it and exits without discarding changes', async () => {
+  const root = await repository();
+  try {
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(root);
+    const context = { cwd: root, userId: 'u', sessionId: session.id };
+    const tools = await toAgentToolSet(context, undefined, [], store);
+    expect(tools.EnterWorktree.requiresApproval({ name: 'rs01' })).toBe(true);
+    expect(tools.EnterWorktree.inputSchema.safeParse({ name: '../escape' }).success).toBe(false);
+    const entered = await tools.EnterWorktree.execute({ name: 'rs01' }, {});
+    expect(entered.error).toBeUndefined();
+    expect(entered.worktreeBranch).toBe('worktree-rs01');
+    const binding = (await store.load(session.id, root)).worktree;
+    expect(binding).toMatchObject({ branch: 'refs/heads/worktree-rs01', createdBy: 'EnterWorktree', originalHead: git(root, 'rev-parse', 'HEAD') });
+    expect(await tools.EnterWorktree.execute({ name: 'nested' }, {})).toHaveProperty('error', expect.stringContaining('Already in a worktree'));
+    const restored = await toAgentToolSet(context, undefined, [], new SessionStore(join(root, 'sessions')));
+    expect((await restored.file_write.execute({ path: 'agent.ts', content: 'worktree change' }, {})).error).toBeUndefined();
+    expect(await readFile(join(root, 'agent.ts'), 'utf8')).toBe('old');
+    expect(await readFile(join(entered.worktreePath, 'agent.ts'), 'utf8')).toBe('worktree change');
+    expect(restored.ExitWorktree.inputSchema.safeParse({ action: 'remove' }).success).toBe(false);
+    expect((await restored.ExitWorktree.execute({ action: 'keep' }, {})).error).toBeUndefined();
+    expect((await store.load(session.id, root)).worktree).toBeUndefined();
+    expect(await readFile(join(entered.worktreePath, 'agent.ts'), 'utf8')).toBe('worktree change');
+    expect(await restored.EnterWorktree.execute({ name: 'rs01' }, {})).toHaveProperty('error', expect.stringContaining('already exists'));
+    expect(await restored.ExitWorktree.execute({ action: 'keep' }, {})).toHaveProperty('error', expect.stringContaining('No active worktree'));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
