@@ -66,7 +66,7 @@ export function AuthUI({ onSelect, operations }: AuthAppProps) {
     setKeyValue('');
     void (async () => {
       try {
-        const creds = action === 'apiKey' ? { apiKey: key! } : await operations.authorize(action, controller.signal, (message, url) => {
+        const creds: AuthCredentials = action === 'apiKey' ? { apiKey: key! } : await operations.authorize(action, controller.signal, (message, url) => {
           if (!current()) return;
           // Keep the complete authorization URL on one logical line for
           // device-code workflows and native terminal consumers.
