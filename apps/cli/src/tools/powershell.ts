@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { beginGitObservation } from './gitOperationTracking.js';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { ToolContext, ToolResult } from '../types.js';
@@ -148,11 +149,13 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
           if (JSON.stringify(getSandbox()) !== JSON.stringify(sandbox)) throw new Error('Sandbox policy changed before dispatch');
         };
         const executionOptions = { cwd, timeout: input.timeout_ms ?? DEFAULT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, signal: context.signal };
+        const observeGit = beginGitObservation(input.command, 'powershell');
         const result = shouldUseSandbox(input, sandbox)
           ? await wrapWithSandbox([executable, ...args].map(shellQuote).join(' '), sandbox, executionOptions, verifySandbox)
           : (verifySandbox(), await execFileAsync(executable, args, { ...executionOptions, windowsHide: true }));
+        const gitOperation = observeGit(result.stdout, result.stderr);
         return {
-          data: { stdout: result.stdout, stderr: result.stderr, exitCode: 0 },
+          data: { stdout: result.stdout, stderr: result.stderr, exitCode: 0, ...(gitOperation ? { gitOperation } : {}) },
           audit,
           ui: {
             uiType: 'code_block',

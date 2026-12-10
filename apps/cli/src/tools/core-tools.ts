@@ -1,4 +1,5 @@
 import { hardenedBashCommand } from './bash-approval.js';
+import { beginGitObservation } from './gitOperationTracking.js';
 import { getBashTimeouts } from '../utils/timeouts.js';
 import { Checkpoints } from '../utils/checkpoints.js';
 // Core tool implementations
@@ -107,14 +108,16 @@ export function createBashTool() {
         // The literal read-only subset never needs repository-configured Git
         // helpers. Keep those helpers disabled even in trusted workspaces.
         const command = hardenedBashCommand(input);
+        const observeGit = beginGitObservation(input.command, 'bash');
         const { stdout, stderr } = shouldUseSandbox(input, sandbox)
           ? await wrapWithSandbox(command, sandbox, options, verifySandbox)
           : (verifySandbox(), await execAsync(command, options));
         
+        const gitOperation = observeGit(stdout, stderr);
         const output = stderr ? `${stdout}\n[stderr]\n${stderr}` : stdout;
         
         return {
-          data: { stdout, stderr },
+          data: { stdout, stderr, exitCode: 0, ...(gitOperation ? { gitOperation } : {}) },
           ui: {
             uiType: 'code_block',
             props: {

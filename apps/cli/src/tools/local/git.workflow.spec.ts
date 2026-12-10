@@ -221,6 +221,8 @@ it('delivers reviewed Git changes through Bash without checkpoint arguments and 
     expect((await tools.bash.execute({ command: 'git add -- agent.ts' }, {})).error).toBeUndefined();
     const committed = await tools.bash.execute({ command: 'git commit --only -m "agent change" -- agent.ts' }, {});
     expect(committed.error).toBeUndefined();
+    expect(committed.data.gitOperation).toMatchObject({ operation: 'commit', evidence: 'command_output', commitSha: expect.stringMatching(/^[0-9a-f]+$/) });
+    expect(git(root, 'rev-parse', 'HEAD').startsWith(committed.data.gitOperation.commitSha)).toBe(true);
     expect(git(root, 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD')).toBe('agent.ts');
     expect(git(root, 'show', ':user.ts')).toBe('staged user change');
     expect(await readFile(join(root, 'user.ts'), 'utf8')).toBe('unstaged user change');

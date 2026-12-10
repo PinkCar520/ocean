@@ -131,6 +131,16 @@ export function recordDiagnosticEvent(event: string, attributes: Attributes): vo
   appendEvidence(current, level, { event, ...correlation(), attributes });
 }
 
+/** Metadata only; no command, output, branch, SHA, PR number or URL. */
+export function recordGitOperation(token: object | undefined, operation: string, shell: string): void {
+  const current = sink;
+  if (!current || token !== current || !shouldShowDebugCategories(['git', 'tool'], current.filter)) return;
+  if (LEVEL_ORDER.info < LEVEL_ORDER[getMinDebugLogLevel()]) return;
+  if (!['commit', 'amend', 'cherry_pick', 'push', 'pull', 'merge', 'rebase', 'pr_create', 'pr_edit', 'pr_merge', 'pr_comment', 'pr_close', 'pr_ready'].includes(operation) ||
+      !['bash', 'powershell'].includes(shell)) return;
+  appendEvidence(current, 'info', { event: 'git.operation', operation, shell, evidence: 'command_output', ...correlation() });
+}
+
 function correlation(): Correlation {
   try {
     const context = trace.getActiveSpan()?.spanContext();

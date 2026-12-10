@@ -70,3 +70,19 @@ it('does not attribute an unscoped span to an unrelated session at end', async (
     expect(readDebugSnapshot(1024*1024, sessionDiagnosticKey('/workspace', 'b'))?.content).toBe('');
   } finally { await provider.shutdown(); closeDebugLogging(); rmSync(dirname(path), { recursive: true, force: true }); }
 });
+
+
+it('records only bounded Git operation metadata within the active debug capture', async () => {
+  const { beginGitObservation } = await import('../tools/gitOperationTracking.js');
+  const before = beginGitObservation('git commit -m private-message', 'bash');
+  const path = enableDebugLogging()!;
+  try {
+    before('[private-branch abc1234] private-message', '');
+    expect(readDebugSnapshot()?.content).toBe('');
+    const receipt = beginGitObservation('git commit -m private-message', 'bash')('[private-branch abc1234] private-message', '');
+    expect(receipt).toMatchObject({ operation: 'commit', commitSha: 'abc1234' });
+    const evidence = readDebugSnapshot()!.content;
+    expect(JSON.parse(evidence.trim())).toMatchObject({ event: 'git.operation', operation: 'commit', shell: 'bash', evidence: 'command_output' });
+    expect(evidence).not.toMatch(/private-branch|private-message|abc1234/);
+  } finally { closeDebugLogging(); rmSync(dirname(path), { recursive: true, force: true }); }
+});
