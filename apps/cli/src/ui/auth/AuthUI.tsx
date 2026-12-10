@@ -41,8 +41,10 @@ export function AuthUI({ onSelect, operations }: AuthAppProps) {
     stdout.on('resize', resize);
     return () => { stdout.off('resize', resize); };
   }, [stdout]);
-  // Outer panel and inner field each reserve two border and two padding cells.
-  const keyColumns = Math.max(2, Math.min(60, terminalColumns - 8));
+  // Reserve the label and its separating space in addition to both frames.
+  // Only stack on exceptionally narrow terminals that cannot fit a useful field.
+  const inlineKey = terminalColumns >= 32;
+  const keyColumns = Math.max(2, Math.min(60, terminalColumns - 8 - (inlineKey ? 'Enter API Key:'.length + 1 : 0)));
   const maskedKey = '*'.repeat(Math.min(keyValue.length, 32, keyColumns - 1));
   const transition = (next: Phase) => { phaseRef.current = next; setPhase(next); };
   const cancelAttempt = () => { const previous = active.current; active.current = null; previous?.abort(); };
@@ -150,9 +152,9 @@ export function AuthUI({ onSelect, operations }: AuthAppProps) {
             </Text>
           </Box>
         ))}
-      </> : phase === 'key' ? <Box flexDirection="column">
-        <Text>Enter API Key:</Text>
-        <Box borderStyle="round" borderColor={cliColors.muted} paddingX={1} alignSelf="flex-start" width={keyColumns + 4}>
+      </> : phase === 'key' ? <Box flexDirection={inlineKey ? 'row' : 'column'} alignItems={inlineKey ? 'center' : 'flex-start'}>
+        <Box marginRight={inlineKey ? 1 : 0} flexShrink={0}><Text>Enter API Key:</Text></Box>
+        <Box borderStyle="round" borderColor={cliColors.muted} paddingX={1} flexShrink={0} width={keyColumns + 4}>
           <CursorText value={maskedKey} offset={maskedKey.length} columns={keyColumns}
             active maxLines={1} placeholder={'Paste your API key'.slice(0, Math.max(0, keyColumns - 2))} />
         </Box>
