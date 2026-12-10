@@ -442,8 +442,8 @@ describe('real Ink terminal design regressions', () => {
       await t.key('3');
       await vi.waitFor(() => {
         expect(t.read()).toContain('Enter API Key:');
-        expect(t.read()).toContain('Paste your API key');
-        expect(t.read()).toMatch(/│\s+╭─+╮/);
+        expect(t.read()).toMatch(/Enter API Key: +│ +Paste your API/);
+        expect(t.read()).toMatch(/│ +╭─+╮/);
       });
       t.reset();
       const secret = 'fixture-' + 'x'.repeat(100);
