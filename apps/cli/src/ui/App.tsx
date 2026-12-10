@@ -879,7 +879,7 @@ async function resolveDisplayName(apiKey: string | null): Promise<string | undef
  * Initialize and render the Ink app
  */
 type InkAppOptions = { modelId?: string; userId: string; workspace: string; continueSession?: boolean; resume?: string; resumePicker?: boolean; newSessionId?: string; forkSession?: boolean; commandAdditionalDirectories?: readonly string[]; worktreeSource?: string };
-type InkSessionExit = { action: 'login' | 'logout' | 'exit' } | { action: 'worktree'; target: WorktreeResumeTarget; previousId?: string };
+type InkSessionExit = { action: 'login'; previousId?: string; modelId?: string } | { action: 'logout' | 'exit' } | { action: 'worktree'; target: WorktreeResumeTarget; previousId?: string };
 
 export async function runInkApp(options: InkAppOptions) {
   let next = options;
@@ -903,8 +903,16 @@ export async function runInkApp(options: InkAppOptions) {
     if (result.action !== 'login') return;
     // Release the old Ink host before using the same authentication entrypoint
     // as ocean login. A changed identity starts a fresh conversation.
-    const authenticated = await ensureAuth(process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000', true);
-    if (!authenticated) return;
+    let cancelled = false;
+    const authenticated = await ensureAuth(process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000', true, () => { cancelled = true; });
+    if (!authenticated) {
+      if (!cancelled || !await resolveApiKey()) return;
+      // Cancellation did not replace credentials. Reopen the original
+      // durable conversation using the normal trusted Host entry.
+      next = { userId: next.userId, workspace: next.workspace, resume: result.previousId,
+        modelId: result.modelId, commandAdditionalDirectories: next.commandAdditionalDirectories };
+      continue;
+    }
     next = { userId: await getAutoUserId(), workspace: next.workspace, commandAdditionalDirectories: next.commandAdditionalDirectories };
   }
 }
@@ -1009,7 +1017,9 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
       displayName={displayName}
       workspace={options.workspace}
       cliConfig={cliConfig}
-      requestLogin={() => { terminalExit.result = { action: 'login' }; }}
+      requestLogin={() => { terminalExit.result = { action: 'login',
+        previousId: activeSession.session.messages.length ? activeSession.session.id : undefined,
+        modelId: modelRouter.getSelection().model ?? undefined }; }}
       skills={skills}
       skillAvailability={skillAvailability}
       toolContext={toolContext}
