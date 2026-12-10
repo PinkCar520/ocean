@@ -72,3 +72,26 @@ it('retries a transient initial HTTP request once with unchanged messages and re
   expect(generate).toHaveBeenCalledTimes(2);
   expect(generate.mock.calls[0][0]).toEqual(generate.mock.calls[1][0]);
 });
+
+
+it('publishes reference shell names but dispatches the stable host identity under Skill scopes', async () => {
+  generate.mockReset();
+  generate.mockResolvedValueOnce({ finishReason: 'tool-calls', text: '', toolCalls: [{ toolCallId: 'new', toolName: 'Bash', input: { command: 'git status' } }] });
+  const execute = vi.fn();
+  const port = createAiSdkModelPort({ model: {} as any, systemPrompt: '', tools: { bash: { inputSchema: {}, execute }, powershell: { inputSchema: {}, execute } } });
+  const history = [
+    { role: 'assistant' as const, content: [{ type: 'tool-call' as const, toolCallId: 'old', toolName: 'bash', input: { command: 'git log' } }] },
+    { role: 'tool' as const, content: [{ type: 'tool-result' as const, toolCallId: 'old', toolName: 'bash', output: { type: 'text' as const, value: 'receipt' } }] },
+    { role: 'user' as const, content: 'continue' },
+  ];
+  const before = JSON.stringify(history);
+  expect(await port.next(history, undefined, { skillToolScopes: [['bash']] })).toMatchObject({ kind: 'tools', calls: [{ id: 'new', name: 'bash', input: { command: 'git status' } }] });
+  const request = generate.mock.calls[0][0];
+  expect(Object.keys(request.tools)).toEqual(['Bash', 'PowerShell']);
+  expect(request.activeTools).toEqual(['Bash']);
+  expect(request.messages[0].content[0]).toMatchObject({ toolName: 'Bash', toolCallId: 'old' });
+  expect(request.messages[1].content[0]).toMatchObject({ toolName: 'Bash', toolCallId: 'old' });
+  expect(JSON.stringify(history)).toBe(before);
+  expect(request.tools.Bash.execute).toBeUndefined();
+  expect(execute).not.toHaveBeenCalled();
+});

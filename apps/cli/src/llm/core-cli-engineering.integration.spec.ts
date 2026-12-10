@@ -16,7 +16,7 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
   const calls = [
     { name: 'file_read', arguments: { path: 'sum.cjs' } },
     { name: 'file_edit', arguments: { path: 'sum.cjs', old_string: 'a - b', new_string: 'a + b' } },
-    { name: 'bash', arguments: { command: 'node --test sum.test.cjs' } },
+    { name: 'Bash', arguments: { command: 'node --test sum.test.cjs' } },
   ];
   const requests: Array<Array<{ role: string; content: unknown }>> = [];
   let rejectedRequests = 0;
@@ -235,12 +235,12 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
     { name: 'task_plan', args: { action: 'exit' }, receipt: /Plan mode ended/ },
     { name: 'delegate_task', args: { agent: 'cart-reviewer', task: childPrompt }, receipt: /CHILD_QUANTITY_REVIEW_COMPLETE/ },
     { name: 'file_edit', args: { path: 'backend/price.cjs', old_string: 'price + count', new_string: 'price * count' }, receipt: /price \* count|checkpointId/ },
-    { name: 'bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /Command exited with code 1/ },
+    { name: 'Bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /Command exited with code 1/ },
   ];
   const second: Step[] = [
     { name: 'file_read', args: { path: 'frontend/cart.cjs' }, receipt: /count \+ 1/ },
     { name: 'file_edit', args: { path: 'frontend/cart.cjs', old_string: 'count + 1', new_string: 'count' }, receipt: /checkpointId|total/ },
-    { name: 'bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /pass 2|ok 2/ },
+    { name: 'Bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /pass 2|ok 2/ },
     { name: 'mcp__fixture__echo', args: { text: 'PROJECT_DELIVERY_REVIEW_73' }, receipt: /PROJECT_DELIVERY_REVIEW_73/ },
     { name: 'local_git', args: { action: 'diff', paths: ['backend/price.cjs', 'frontend/cart.cjs'] }, receipt: /price\.cjs|cart\.cjs/ },
   ];
@@ -430,7 +430,7 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
     { name: 'file_read', args: { path: 'checkout.cjs' } },
     { name: 'file_write', args: { path: fixture.module, content: fixture.helper } },
     { name: 'file_edit', args: { path: 'checkout.cjs', old_string: fixture.initial.trimEnd(), new_string: fixture.updated.trimEnd() } },
-    { name: 'bash', args: { command: 'node --test checkout.test.cjs' } },
+    { name: 'Bash', args: { command: 'node --test checkout.test.cjs' } },
   ];
   type Message = { role: string; content: unknown; tool_call_id?: string };
   const requests: Message[][] = [];

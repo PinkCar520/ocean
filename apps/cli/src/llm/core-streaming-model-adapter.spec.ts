@@ -155,3 +155,17 @@ it('does not retry after any content block started', async () => {
   expect(stream).toHaveBeenCalledTimes(1);
   expect(onText.mock.calls).toEqual([['partial']]);
 });
+
+
+it('uses reference shell names for streaming requests and stable host dispatch', async () => {
+  stream.mockReset();
+  stream.mockReturnValueOnce({ fullStream: chunks(), toolCalls: Promise.resolve([{ toolCallId: 'shell', toolName: 'PowerShell', input: { command: 'Get-Location' } }]), finishReason: Promise.resolve('tool-calls') });
+  const execute = vi.fn();
+  const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: '', tools: { bash: { inputSchema: {}, execute }, powershell: { inputSchema: {}, execute } } });
+  expect(await port.next([{ role: 'user', content: 'inspect' }], undefined, { skillToolScopes: [['powershell']] })).toMatchObject({ kind: 'tools', calls: [{ id: 'shell', name: 'powershell' }] });
+  const request = stream.mock.calls[0][0];
+  expect(Object.keys(request.tools)).toEqual(['Bash', 'PowerShell']);
+  expect(request.activeTools).toEqual(['PowerShell']);
+  expect(request.tools.PowerShell.execute).toBeUndefined();
+  expect(execute).not.toHaveBeenCalled();
+});

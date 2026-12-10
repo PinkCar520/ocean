@@ -111,7 +111,7 @@ it('delegates to an isolated read-only child through the actual SDK and continue
     const result = await runChatLoop([{ role: 'user', content: 'PRIVATE_PARENT_CONTEXT' }], { model, tools, systemPrompt: 'Respect permissions', delegation: { workspace: root } });
     expect(result.text).toBe('Parent received child result');
     expect(JSON.stringify(model.doStreamCalls[1].prompt)).not.toContain('PRIVATE_PARENT_CONTEXT');
-    expect(model.doStreamCalls[1].tools?.map((tool) => tool.name)).not.toContain('bash');
+    expect(model.doStreamCalls[1].tools?.map((tool) => tool.name)).not.toContain('Bash');
     expect(JSON.stringify(model.doStreamCalls[3].prompt)).toContain('Child found broken=true');
   } finally { await rm(root, { recursive: true, force: true }); }
 });

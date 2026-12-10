@@ -232,7 +232,7 @@ def run():
                         assert expected in json.dumps([m['content'] for m in messages[user_index + 1:] if m['role'] == 'tool']), 'missing actual Bash receipt'
                         delta, reason = {'role': 'assistant', 'content': reply}, 'stop'
                     else:
-                        delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': marker.lower(), 'type': 'function', 'function': {'name': 'bash', 'arguments': json.dumps({'command': command})}}]}, 'tool_calls'
+                        delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': marker.lower(), 'type': 'function', 'function': {'name': 'Bash', 'arguments': json.dumps({'command': command})}}]}, 'tool_calls'
                 elif 'SLASH_SESSION_CASE' in json.dumps(user):
                     delta, reason = {'role': 'assistant', 'content': 'SLASH_SESSION_REPLY'}, 'stop'
                 elif tool_result:

@@ -1,3 +1,4 @@
+import { modelToolDefinitions, projectModelToolNames } from './model-tool-names.js';
 import { captureProviderContent } from '../observability/contentCapture.js';
 import { observeApiResponse, observeFirstToken } from '../observability/logging.js';
 import { streamText, type ModelMessage } from 'ai';
@@ -14,13 +15,10 @@ export function createAiSdkStreamingModelPort(options: {
   onText?: (delta: string) => void;
   onStreamEvent?: (event: ContentStreamEvent) => void;
 }): AgentModelPort<ModelMessage> {
-  const definitions = Object.fromEntries(Object.entries(options.tools).map(([name, tool]) => {
-    const { execute: _execute, ...definition } = tool;
-    return [name, definition];
-  }));
+  const { definitions, hostName } = modelToolDefinitions(options.tools);
   return {
     async next(messages, signal, policy): Promise<AgentModelDecision> {
-      const requestMessages = providerMessages(options.model, messages);
+      const requestMessages = projectModelToolNames(providerMessages(options.model, messages));
       return withProviderRetry(async markContentStarted => {
       let responseId: string | undefined;
       let reportedUsage: Parameters<typeof observeApiResponse>[0]['usage'];
@@ -72,7 +70,7 @@ export function createAiSdkStreamingModelPort(options: {
         // Keep definitions for historical tool results and response validation;
         // activeTools narrows only the current provider request. [] means none.
         activeTools: policy?.skillToolScopes.some(scope => scope !== null)
-          ? Object.keys(definitions).filter(name => skillScopesAllowTool(name, policy.skillToolScopes))
+          ? Object.keys(definitions).filter(name => skillScopesAllowTool(hostName(name), policy.skillToolScopes))
           : undefined,
         abortSignal: signal,
         maxRetries: 0,
@@ -131,7 +129,7 @@ export function createAiSdkStreamingModelPort(options: {
           kind: 'tools',
           ...continuation,
           text,
-          calls: calls.map(call => ({ id: call.toolCallId, name: call.toolName, input: call.input })),
+          calls: calls.map(call => ({ id: call.toolCallId, name: hostName(call.toolName), input: call.input })),
         };
       }
       return { kind: 'complete', text, ...continuation };

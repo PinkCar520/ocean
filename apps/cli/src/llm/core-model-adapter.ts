@@ -1,3 +1,4 @@
+import { modelToolDefinitions, projectModelToolNames } from './model-tool-names.js';
 import { captureProviderContent, isContentCaptureEnabled } from '../observability/contentCapture.js';
 import { observeApiResponse } from '../observability/logging.js';
 import { generateText, type ModelMessage } from 'ai';
@@ -13,15 +14,10 @@ export function createAiSdkModelPort(options: {
   systemPrompt: string;
   tools: Record<string, any>;
 }): AgentModelPort<ModelMessage> {
-  const definitions = Object.fromEntries(
-    Object.entries(options.tools).map(([name, tool]) => {
-      const { execute: _execute, ...definition } = tool;
-      return [name, definition];
-    }),
-  );
+  const { definitions, hostName } = modelToolDefinitions(options.tools);
   return {
     async next(messages, signal, policy): Promise<AgentModelDecision> {
-      const requestMessages = providerMessages(options.model, messages);
+      const requestMessages = projectModelToolNames(providerMessages(options.model, messages));
       const result = await withProviderRetry(async () => {
         const response = await generateText({
         model: options.model,
@@ -31,7 +27,7 @@ export function createAiSdkModelPort(options: {
         // Keep definitions for historical tool results and response validation;
         // activeTools narrows only the current provider request. [] means none.
         activeTools: policy?.skillToolScopes.some(scope => scope !== null)
-          ? Object.keys(definitions).filter(name => skillScopesAllowTool(name, policy.skillToolScopes))
+          ? Object.keys(definitions).filter(name => skillScopesAllowTool(hostName(name), policy.skillToolScopes))
           : undefined,
         maxRetries: 0,
         abortSignal: signal,
@@ -55,7 +51,7 @@ export function createAiSdkModelPort(options: {
           text: result.text,
           calls: result.toolCalls.map(call => ({
             id: call.toolCallId,
-            name: call.toolName,
+            name: hostName(call.toolName),
             input: call.input,
           })),
         };
