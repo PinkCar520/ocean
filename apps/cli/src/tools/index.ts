@@ -82,7 +82,7 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
     project_memory: createMemoryTool(),
     grep: createGrepTool(canRead),
     glob: createGlobTool(canRead),
-    local_git: createGitAgentTool(context.cwd, planStorage),
+    local_git: createGitAgentTool(context.cwd),
     task_plan: taskPlan,
   };
   if (planStorage?.saveWorktree) Object.assign(tools, createWorktreeTools(context.cwd, planStorage));
@@ -170,7 +170,11 @@ export async function toAgentToolSet(
     try {
       if (name === 'EnterWorktree') {
         const params = worktreeCreationParams(input, currentSessionId());
-        return permissionPolicy.evaluate('local_git', { ...params }) === 'deny' || structuredGitRestriction(params, permissionPolicy) === 'deny';
+        // Retiring an executor must not silently remove an existing Deny.
+        // The old identity is restriction-only, never an execution or Allow path.
+        return permissionPolicy.evaluate('local_git', { action: 'worktree_enter', name: params.name }) === 'deny' ||
+          permissionPolicy.evaluate('local_git', { ...params }) === 'deny' ||
+          structuredGitRestriction(params, permissionPolicy) === 'deny';
       }
       if (name === 'ExitWorktree') {
         if (permissionPolicy.evaluate('local_git', { action: 'worktree_leave' }) === 'deny') return true;

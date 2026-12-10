@@ -5,6 +5,7 @@ import { lstat, mkdir, realpath } from 'node:fs/promises';
 import * as path from 'node:path';
 import { z } from 'zod';
 import { GitTool, type GitParams } from './git.js';
+import { gitReadArgs } from './gitReadArgs.js';
 import type { PlanStorage } from '../task-plan.js';
 import type { ToolContext } from '../../types.js';
 import { withProcessFileLock } from '../../utils/file-system.js';
@@ -100,6 +101,8 @@ export function createWorktreeTools(workspace: string, storage: PlanStorage) {
     description: 'Only when the user explicitly asks to exit the worktree: keep restores the original workspace while retaining all changes. Remove deletes only a worktree created by EnterWorktree in this session, with no changes (including ignored files) and no new commits. If the state cannot be verified or work exists, use keep. Never discard changes through another tool.',
     inputSchema: exitSchema,
     async execute(input: z.infer<typeof exitSchema>, context: ToolContext) {
+      // A no-op exit must not create managed directories or a lock.
+      if (!(await storage.load(context.sessionId, workspace)).worktree) return { error: 'No active worktree session. No filesystem changes were made.' };
       return withLifecycleLock(workspace, async root => {
         const current = await storage.load(context.sessionId, workspace);
         if (!current.worktree) return { error: 'No active worktree session. No filesystem changes were made.' };
@@ -121,28 +124,40 @@ export function createWorktreeTools(workspace: string, storage: PlanStorage) {
         try {
           // Reference ExitWorktree verifies dirty files and commits. Ocean also
           // checks ignored files: normal git worktree remove can remove them.
-          const dirty = await gitOutput(binding.path, ['status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching'], context);
-          const head = (await gitOutput(binding.path, ['rev-parse', 'HEAD'], context)).trim();
+          const dirty = await gitOutput(binding.path, gitReadArgs('status', ['--porcelain=v1', '--untracked-files=all', '--ignored=matching']), context);
+          const head = (await gitOutput(binding.path, gitReadArgs('rev-parse', ['HEAD']), context)).trim();
           if (dirty || head !== binding.originalHead) return { error: 'Worktree contains changes or commits after creation; removal refused. Use keep to preserve the work.' };
         } catch (error) { return { error: 'Cannot verify worktree changes; removal refused. ' + (error as Error).message }; }
         context.signal?.throwIfAborted();
         context.verifyCheckpointPolicy?.();
-        // Never use --force in the automatic clean-removal path. Git checks
-        // the live worktree state again. The legacy executor validates paths.
-        const removed = await git.execute(removal, context);
-        if (!removed.success) return { error: removed.error ?? 'Worktree removal failed; the session remains bound.' };
+        // Persist the explicitly requested exit BEFORE destructive cleanup.
+        // A failed save or a crash before cleanup retains the worktree.
+        // Never persist a binding to a directory we have already removed.
         try {
           await save.call(storage, context.sessionId, workspace, undefined);
         } catch (error) {
-          return { error: 'Worktree was removed but session restoration failed. Branch retained; repair the session binding before continuing. ' + (error as Error).message };
+          return { error: 'Session exit could not be persisted; no worktree removal was attempted. ' + (error as Error).message };
         }
+        // Never use --force. Git checks the live worktree state again.
+        // If cleanup cannot complete, the exit is still durable; retain the
+        // worktree/branch rather than rebind or attempt destructive recovery.
+        const retained = (reason: string) => ({
+          error: 'Session exited to the original workspace; worktree cleanup did not complete. Inspect the retained branch and directory. ' + reason,
+          action: 'keep', originalCwd: root, worktreePath: binding.path, worktreeBranch: binding.branch, branchRetained: true,
+        });
+        try {
+          context.signal?.throwIfAborted();
+          context.verifyCheckpointPolicy?.();
+          const removed = await git.execute(removal, context);
+          if (!removed.success) return retained(removed.error ?? 'Git removal failed.');
+        } catch (error) { return retained((error as Error).message); }
         // Retain a branch that advanced concurrently or is not safely merged.
         // -d refuses a checked-out or unmerged branch; never force-delete.
         const branch = binding.branch.slice('refs/heads/'.length);
         try {
           context.signal?.throwIfAborted();
           context.verifyCheckpointPolicy?.();
-          const branchHead = (await gitOutput(root, ['rev-parse', '--verify', binding.branch], context)).trim();
+          const branchHead = (await gitOutput(root, gitReadArgs('rev-parse', ['--verify', binding.branch]), context)).trim();
           if (branchHead !== binding.originalHead) throw new Error('Branch HEAD changed');
           await gitOutput(root, ['branch', '-d', '--', branch], context);
           return { action: 'remove', originalCwd: root, worktreePath: binding.path, worktreeBranch: binding.branch, branchRetained: false, message: 'Removed the clean worktree and merged branch; restored the original workspace.' };

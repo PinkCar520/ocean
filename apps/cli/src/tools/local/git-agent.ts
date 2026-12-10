@@ -1,4 +1,3 @@
-import type { PlanStorage } from '../task-plan.js';
 import { SecurityEngine } from '../../utils/security.js';
 import { Checkpoints } from '../../utils/checkpoints.js';
 import { createHash } from 'node:crypto';
@@ -20,16 +19,16 @@ const READ_ONLY_ACTIONS = new Set([
   'worktree_list',
 ]);
 
-export function createGitAgentTool(workspace: string, storage?: PlanStorage) {
+export function createGitAgentTool(workspace: string) {
   const git = new GitTool(workspace);
   return {
     name: 'local_git',
-    description: 'Inspect Git status/diff or manage worktrees. status reports the current branch, its upstream, HEAD and working tree changes. branch only accepts --show-current or --list. pull fast-forwards the current branch from its configured upstream and requires branch, expectedHead and expectedUpstream from status. add/commit require explicit paths, reviewed expectedHead, expectedHashes (SHA-256 or null for deletion), and ordered applied checkpointIds from checkpoint list/diff. worktree_enter binds this session; worktree_leave retains files. Commits preserve unrelated staging.',
+    description: 'Inspect Git status/diff or manage worktrees. status reports the current branch, its upstream, HEAD and working tree changes. branch only accepts --show-current or --list. pull fast-forwards the current branch from its configured upstream and requires branch, expectedHead and expectedUpstream from status. add/commit require explicit paths, reviewed expectedHead, expectedHashes (SHA-256 or null for deletion), and ordered applied checkpointIds from checkpoint list/diff. Session worktree binding belongs to EnterWorktree and ExitWorktree. Commits preserve unrelated staging.',
     requiresApproval: (input: { action?: string }) => !READ_ONLY_ACTIONS.has(input?.action ?? ''),
     inputSchema: z.object({
       action: z.enum([
         'status', 'log', 'diff', 'branch', 'add', 'commit', 'push', 'pull',
-        'worktree_list', 'worktree_add', 'worktree_remove', 'worktree_enter', 'worktree_leave',
+        'worktree_list', 'worktree_add', 'worktree_remove',
       ]),
       args: z.string().optional().describe('Optional read-only flags. For branch, use --show-current or --list. For tracking information, use status.'),
       paths: z.array(z.string()).optional().describe('Workspace paths for add/diff'),
@@ -63,19 +62,8 @@ export function createGitAgentTool(workspace: string, storage?: PlanStorage) {
         return { ...result, data: { ...result.data, branch: after.data.branch, upstream: after.data.upstream,
           previousHead: before.data.sha, head: after.data.sha } };
       }
-      if (input.action === 'worktree_enter' || input.action === 'worktree_leave') {
-        if (!storage?.saveWorktree) return { error: 'Worktree binding requires a persistent session' };
-        if (input.action === 'worktree_leave') {
-          await storage.saveWorktree(context.sessionId, workspace, undefined);
-          return { cwd: workspace, retained: true };
-        }
-        if (typeof input.name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/.test(input.name)) return { error: 'Invalid worktree name' };
-        const target = await new SecurityEngine(workspace).resolveWorkspacePath(path.join('.ocean', 'worktrees', input.name));
-        const listing = await git.execute({ action: 'worktree_list' }, { signal: context.signal });
-        const registered = listing.success && listing.data.find((item: any) => item.worktree === target);
-        if (!registered || typeof registered.branch !== 'string') return { error: 'Worktree is not registered with this repository' };
-        await storage.saveWorktree(context.sessionId, workspace, { path: target, branch: registered.branch, runId: context.runId });
-        return { cwd: target, branch: registered.branch };
+      if (!['status', 'log', 'diff', 'branch', 'add', 'commit', 'push', 'worktree_list', 'worktree_add', 'worktree_remove'].includes(String(input.action))) {
+        return { error: 'Unsupported Git action. Use EnterWorktree or ExitWorktree for session worktree lifecycle.' };
       }
       if (input.action === 'worktree_remove' && context.cwd !== workspace) return { error: 'Leave the active worktree before removing it' };
       if (input.action === 'add' || input.action === 'commit') {

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, writeFile, readFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { GitTool } from './git.js';
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 async function repository() {
@@ -69,9 +69,8 @@ it('creates isolated worktrees, executes tools there, persists binding and refus
     const session = await store.create(root);
     const context = { cwd: root, userId: 'u', sessionId: session.id };
     const tools = await toAgentToolSet(context, undefined, [], store);
-    expect(await tools.local_git.execute({ action: 'worktree_add', name: 'task-a', branch: 'task/a' }, {})).not.toHaveProperty('error');
     expect(await tools.local_git.execute({ action: 'worktree_add', name: 'task-b', branch: 'task/b' }, {})).not.toHaveProperty('error');
-    expect(await tools.local_git.execute({ action: 'worktree_enter', name: 'task-a' }, {})).not.toHaveProperty('error');
+    expect(await tools.EnterWorktree.execute({ name: 'task-a' }, {})).not.toHaveProperty('error');
     const target = join(root, '.ocean/worktrees/task-a');
     const restoredTools = await toAgentToolSet(context, undefined, [], new SessionStore(join(root, 'sessions')));
     expect((await restoredTools.file_write.execute({ path: 'agent.ts', content: 'isolated' }, {})).error).toBeUndefined();
@@ -80,7 +79,7 @@ it('creates isolated worktrees, executes tools there, persists binding and refus
     expect(await readFile(join(root, '.ocean/worktrees/task-b/agent.ts'), 'utf8')).toBe('old');
     const shell = await restoredTools.bash.execute({ command: 'pwd' }, {});
     expect(shell.data.stdout.trim()).toBe(await realpath(target));
-    await restoredTools.local_git.execute({ action: 'worktree_leave' }, {});
+    expect(await restoredTools.ExitWorktree.execute({ action: 'keep' }, {})).not.toHaveProperty('error');
     expect(await restoredTools.local_git.execute({ action: 'worktree_remove', name: 'task-a' }, {})).toHaveProperty('error');
     expect(await restoredTools.local_git.execute({ action: 'worktree_remove', name: 'task-b' }, {})).not.toHaveProperty('error');
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -93,11 +92,12 @@ it('restores worktree binding and file tool execution in a fresh process', async
     const storeRoot = join(root, 'sessions');
     const store = new SessionStore(storeRoot);
     const session = await store.create(root);
-    const tool = createGitAgentTool(root, store);
     const context = { cwd: root, userId: 'u', sessionId: session.id };
-    await tool.execute({ action: 'worktree_add', name: 'restart', branch: 'task/restart' }, context);
-    expect(await tool.execute({ action: 'worktree_add', name: 'restart', branch: 'task/restart' }, context)).toHaveProperty('existing', true);
-    await tool.execute({ action: 'worktree_enter', name: 'restart' }, context);
+    const tools = await toAgentToolSet(context, undefined, [], store);
+    expect(await tools.EnterWorktree.execute({ name: 'restart' }, {})).not.toHaveProperty('error');
+    expect(await tools.EnterWorktree.execute({ name: 'restart' }, {})).toHaveProperty('error');
+    expect(tools.local_git.inputSchema.safeParse({ action: 'worktree_enter', name: 'restart' }).success).toBe(false);
+    expect(await createGitAgentTool(root).execute({ action: 'worktree_enter', name: 'restart' }, context)).toHaveProperty('error', expect.stringContaining('Unsupported Git action'));
     const script = `import {SessionStore} from './src/utils/session-store.ts'; import {toAgentToolSet} from './src/tools/index.ts'; const tools=await toAgentToolSet({cwd:process.argv[1],userId:'u',sessionId:process.argv[3]},undefined,[],new SessionStore(process.argv[2])); const result=await tools.file_read.execute({path:'agent.ts'},{}); console.log(JSON.stringify(result));`;
     const result = JSON.parse(exec(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, root, storeRoot, session.id], { encoding: 'utf8' }));
     expect(result.error).toBeUndefined();
@@ -293,7 +293,9 @@ it('refuses removal of committed work or a legacy-bound worktree without changin
     expect(await tools.ExitWorktree.execute({ action: 'remove' }, {})).toHaveProperty('error', expect.stringContaining('commits'));
     expect((await store.load(session.id, root)).worktree).toBeDefined();
     expect((await tools.ExitWorktree.execute({ action: 'keep' }, {})).error).toBeUndefined();
-    expect((await tools.local_git.execute({ action: 'worktree_enter', name: 'committed-exit' }, {})).error).toBeUndefined();
+    // Historical records may lack ownership proof. Test the stored data,
+    // not a retired tool that would create a second lifecycle implementation.
+    await store.saveWorktree(session.id, root, { path: entered.worktreePath, branch: 'refs/heads/worktree-committed-exit' });
     expect(await tools.ExitWorktree.execute({ action: 'remove' }, {})).toHaveProperty('error', expect.stringContaining('created by EnterWorktree'));
     expect((await store.load(session.id, root)).worktree).toBeDefined();
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -342,4 +344,69 @@ it('treats a real successful stderr-only Git push as success and still rejects a
     await rm(root, { recursive: true, force: true });
     await rm(remote, { recursive: true, force: true });
   }
+});
+
+
+it('retains an explicit prior Git enter denial after retiring the old executor', async () => {
+  const root = await repository();
+  try {
+    const { mkdir } = await import('node:fs/promises');
+    await mkdir(join(root, '.ocean'));
+    await writeFile(join(root, '.ocean', 'settings.json'), JSON.stringify({ deny: ['Git(worktree_enter)'] }));
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(root);
+    const tools = await toAgentToolSet({ cwd: root, userId: 'u', sessionId: session.id, permissionSources: new Set(['project'] as const) }, undefined, [], store);
+    const input = { name: 'denied' };
+    expect(await tools.EnterWorktree.beforeApproval(input)).toContain('denied');
+    expect(await tools.EnterWorktree.execute(input, {})).toHaveProperty('error', expect.stringContaining('denied'));
+    expect((await store.load(session.id, root)).worktree).toBeUndefined();
+    expect(git(root, 'worktree', 'list', '--porcelain')).not.toContain('worktree-denied');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('does not remove a clean worktree until the session exit is persisted', async () => {
+  const root = await repository();
+  try {
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(root);
+    const context = { cwd: root, userId: 'u', sessionId: session.id };
+    const tools = await toAgentToolSet(context, undefined, [], store);
+    const entered = await tools.EnterWorktree.execute({ name: 'save-failure' }, {});
+    expect(entered.error).toBeUndefined();
+    const fail = vi.spyOn(store, 'saveWorktree').mockRejectedValueOnce(new Error('injected persistence failure'));
+    try {
+      expect(await tools.ExitWorktree.execute({ action: 'remove' }, {})).toHaveProperty('error', expect.stringContaining('no worktree removal was attempted'));
+    } finally { fail.mockRestore(); }
+    expect((await store.load(session.id, root)).worktree?.path).toBe(entered.worktreePath);
+    expect(await readFile(join(entered.worktreePath, 'agent.ts'), 'utf8')).toBe('old');
+    const resumed = await toAgentToolSet(context, undefined, [], new SessionStore(join(root, 'sessions')));
+    expect(await resumed.ExitWorktree.execute({ action: 'remove' }, {})).toMatchObject({ action: 'remove', branchRetained: false });
+    expect((await store.load(session.id, root)).worktree).toBeUndefined();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('retains the worktree on cleanup refusal after durable exit without stale session binding', async () => {
+  const root = await repository();
+  try {
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(root);
+    const context = { cwd: root, userId: 'u', sessionId: session.id };
+    const tools = await toAgentToolSet(context, undefined, [], store);
+    const entered = await tools.EnterWorktree.execute({ name: 'cleanup-failure' }, {});
+    expect(entered.error).toBeUndefined();
+    const save = store.saveWorktree.bind(store);
+    const inject = vi.spyOn(store, 'saveWorktree').mockImplementationOnce(async (...args) => {
+      await save(...args);
+      await writeFile(join(entered.worktreePath, 'agent.ts'), 'user edit during exit');
+    });
+    try {
+      expect(await tools.ExitWorktree.execute({ action: 'remove' }, {})).toMatchObject({
+        error: expect.stringContaining('cleanup did not complete'), action: 'keep', branchRetained: true,
+      });
+    } finally { inject.mockRestore(); }
+    expect((await store.load(session.id, root)).worktree).toBeUndefined();
+    expect(await readFile(join(entered.worktreePath, 'agent.ts'), 'utf8')).toBe('user edit during exit');
+    const resumed = await toAgentToolSet(context, undefined, [], new SessionStore(join(root, 'sessions')));
+    expect((await resumed.bash.execute({ command: 'pwd' }, {})).data.stdout.trim()).toBe(await realpath(root));
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
