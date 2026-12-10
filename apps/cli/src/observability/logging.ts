@@ -91,11 +91,12 @@ export function detectGateway({
 
 // Attach response observations to the exact provider attempt, not global session
 // state. Concurrent subagents and retries must not overwrite one another.
-type AttemptState = { requestId: string; attempt: number; started: number; firstTokenMs?: number; response: Record<string, string>; capture?: object; };
+type AttemptPurpose = 'agent' | 'summary';
+type AttemptState = { requestId: string; attempt: number; purpose: AttemptPurpose; started: number; firstTokenMs?: number; response: Record<string, string>; capture?: object; };
 const attemptContext = new AsyncLocalStorage<AttemptState>();
-export function currentApiAttempt(): { requestId: string; attempt: number } | undefined {
+export function currentApiAttempt(): { requestId: string; attempt: number; purpose: AttemptPurpose } | undefined {
   const state = attemptContext.getStore();
-  return state ? { requestId: state.requestId, attempt: state.attempt } : undefined;
+  return state ? { requestId: state.requestId, attempt: state.attempt, purpose: state.purpose } : undefined;
 }
 export function observeFirstToken(): void {
   const state = attemptContext.getStore();
@@ -116,10 +117,10 @@ export function observeApiGateway(headers: Headers): void {
     if (gateway) state.response.gateway = gateway;
   }
 }
-export async function logApiAttempt<T>(requestId: string, attempt: number, logicalStarted: number, messageCount: number | undefined, streaming: boolean | undefined, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
-  const state: AttemptState = { requestId, attempt, started: performance.now(), response: {}, capture: debugCaptureToken() };
+export async function logApiAttempt<T>(requestId: string, attempt: number, logicalStarted: number, messageCount: number | undefined, streaming: boolean | undefined, signal: AbortSignal | undefined, work: () => Promise<T>, purpose: AttemptPurpose = 'agent'): Promise<T> {
+  const state: AttemptState = { requestId, attempt, purpose, started: performance.now(), response: {}, capture: debugCaptureToken() };
   return attemptContext.run(state, async () => {
-    const identity = { request_id: requestId, attempt: String(attempt), ...(messageCount !== undefined && { message_count: String(messageCount) }), ...(streaming !== undefined && { streaming: String(streaming) }) };
+    const identity = { request_id: requestId, attempt: String(attempt), purpose, ...(messageCount !== undefined && { message_count: String(messageCount) }), ...(streaming !== undefined && { streaming: String(streaming) }) };
     void logOTelEvent('api_query', identity, state.capture ?? null);
     const timing = () => ({ ...identity, ...state.response, duration_ms: String(Math.round(performance.now() - state.started)), duration_including_retries_ms: String(Math.round(performance.now() - logicalStarted)), ...(state.firstTokenMs !== undefined && { ttft_ms: String(state.firstTokenMs) }) });
     try {

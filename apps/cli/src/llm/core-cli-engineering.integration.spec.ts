@@ -1,7 +1,7 @@
 import { SessionStore } from '../utils/session-store.js';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -19,6 +19,8 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     { name: 'bash', arguments: { command: 'node --test sum.test.cjs' } },
   ];
   const requests: Array<Array<{ role: string; content: unknown }>> = [];
+  let rejectedRequests = 0;
+  const diagnosticsPath = join(root, 'engineering-diagnostics.jsonl');
   const telemetry: any[] = [];
   const collector = createServer(async (req, res) => {
     if (req.method !== 'POST' || req.url !== '/v1/traces') { res.writeHead(404).end(); return; }
@@ -39,6 +41,12 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
       let raw = '';
       for await (const part of req) raw += part;
       const body = JSON.parse(raw);
+      if (rejectedRequests === 0) {
+        rejectedRequests++;
+        res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '0' });
+        res.end(JSON.stringify({ error: { message: 'SYNTHETIC_PRIVATE_UPSTREAM_FAILURE', type: 'server_error' } }));
+        return;
+      }
       requests.push(body.messages);
       const n = requests.length - 1;
       if (n > calls.length) { res.writeHead(500).end(); return; }
@@ -75,8 +83,8 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     await once(server, 'listening');
     const addr = server.address();
     if (!addr || typeof addr === 'string') throw Error('Expected loopback provider');
-    const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
-      OCEAN_ENABLE_TELEMETRY: 'true', OTEL_SDK_DISABLED: 'false', OTEL_TRACES_EXPORTER: 'otlp',
+    const env = { ...process.env, HOME: home, USERPROFILE: home, TMPDIR: root, OCEAN_AGENT_CORE: '',
+      OCEAN_DEBUG_LOG_LEVEL: 'debug', OCEAN_ENABLE_TELEMETRY: 'true', OTEL_SDK_DISABLED: 'false', OTEL_TRACES_EXPORTER: 'otlp',
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://127.0.0.1:' + otlp.port + '/v1/traces',
       OTEL_EXPORTER_OTLP_COMPRESSION: 'none', OTEL_EXPORTER_OTLP_TRACES_COMPRESSION: 'none',
       OCEAN_API_KEY: 'engineering-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
@@ -84,6 +92,7 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
       LOCAL_BASE_URL: 'http://127.0.0.1:' + addr.port + '/v1' };
     const launch = promisify(execFile)(process.execPath, [
       ...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
+      '--debug-file', diagnosticsPath, '--debug-content',
       '--user', 'engineering-fixture', '--model', 'engineering-fixture',
       '--tools', 'file_read,file_edit,bash', '--setting-sources', '',
       '--allow-tool', 'file_edit', '--allow-tool', 'bash', '--max-turns', '8',
@@ -94,6 +103,7 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     const result = JSON.parse(stdout);
     expect(result).toMatchObject({ status: 'succeeded', text: 'ENGINEERING_FIX_COMPLETE', sessionId: expect.any(String) });
     expect(requests).toHaveLength(4);
+    expect(rejectedRequests).toBe(1);
     const parent = telemetry.find(s => s.name === 'ocean.agent.run');
     expect(parent).toBeDefined();
     const models = telemetry.filter(s => s.name === 'ocean.model.call');
@@ -104,6 +114,49 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
       expect(span.traceId).toBe(parent.traceId);
       expect(span.parentSpanId).toBe(parent.spanId);
     }
+    // Verify the local evidence against the fixture's actual transport and
+    // the independent OTLP collector, not against a candidate success marker.
+    const rawDiagnostics = await readFile(diagnosticsPath, 'utf8');
+    const diagnostics = rawDiagnostics.trim().split('\n').map(line => JSON.parse(line));
+    const events = (name: string) => diagnostics.filter(row => row.event === name);
+    const queries = events('api_query'), successes = events('api_request');
+    const failures = events('api_error'), retries = events('api_retry');
+    expect(queries).toHaveLength(5);
+    expect(successes).toHaveLength(4);
+    expect(failures).toHaveLength(1);
+    expect(retries).toHaveLength(1);
+    const failedId = failures[0].attributes.request_id;
+    expect(failures[0].attributes).toMatchObject({ attempt: '1', status_code: '503', outcome: 'failed', purpose: 'agent' });
+    expect(retries[0].attributes).toMatchObject({ request_id: failedId, attempt: '1' });
+    expect(successes.find(row => row.attributes.request_id === failedId)?.attributes).toMatchObject({ attempt: '2', outcome: 'success' });
+    expect(successes.map(row => row.attributes.finish_reason)).toEqual(['tool-calls', 'tool-calls', 'tool-calls', 'stop']);
+    expect(successes.map(row => row.attributes.tool_count)).toEqual(['1', '1', '1', '0']);
+    const transport = events('provider.request'), headers = events('provider.headers');
+    expect(transport).toHaveLength(5);
+    expect(headers.map(row => row.status)).toEqual([503, 200, 200, 200, 200]);
+    for (const request of transport) {
+      expect(headers.find(row => row.requestId === request.requestId)).toMatchObject({ apiRequestId: request.apiRequestId, apiAttempt: request.apiAttempt, traceId: request.traceId, spanId: request.spanId });
+      expect(queries.some(row => row.attributes.request_id === request.apiRequestId && Number(row.attributes.attempt) === request.apiAttempt)).toBe(true);
+    }
+    const spans = events('trace.span');
+    const localRun = spans.find(row => row.name === 'ocean.agent.run');
+    expect(localRun).toMatchObject({ traceId: parent.traceId, spanId: parent.spanId, diagnosticScope: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(spans.filter(row => row.name === 'ocean.model.call')).toHaveLength(4);
+    expect(spans.filter(row => row.name === 'ocean.tool.execute')).toHaveLength(3);
+    expect(spans.filter(row => row.name === 'ocean.provider.attempt')).toHaveLength(5);
+    for (const row of [...queries, ...transport, ...spans]) expect(row.diagnosticScope).toBe(localRun.diagnosticScope);
+    for (const privateValue of ['SYNTHETIC_PRIVATE_UPSTREAM_FAILURE', 'engineering-fixture', 'ENGINEERING_FIX_COMPLETE', 'sum.cjs', 'a - b', 'a + b', workspace, 'Fix the sum implementation']) expect(rawDiagnostics).not.toContain(privateValue);
+    expect((await stat(diagnosticsPath)).mode & 0o777).toBe(0o600);
+    const captureDirectories = (await readdir(root)).filter(name => name.startsWith('ocean-sensitive-diagnostics-'));
+    expect(captureDirectories).toHaveLength(1);
+    const capturePath = join(root, captureDirectories[0], 'content.jsonl');
+    expect((await stat(capturePath)).mode & 0o777).toBe(0o600);
+    const content = (await readFile(capturePath, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    expect(content.filter(row => row.kind === 'request.body')).toHaveLength(5);
+    expect(content.some(row => row.kind === 'request.body' && row.content.includes('Fix the sum implementation'))).toBe(true);
+    expect(content.filter(row => row.kind === 'response.text').map(row => row.content).join('')).toContain('ENGINEERING_FIX_COMPLETE');
+    expect(content.some(row => row.kind === 'response.tool_input')).toBe(true);
+    for (const row of content) expect(row.diagnosticScope).toBe(localRun.diagnosticScope);
     const runEvents = parent.events ?? [];
     expect(runEvents.filter((e: any) => e.name === 'ocean.permission.decision')).toHaveLength(3);
     expect(runEvents.filter((e: any) => e.name === 'ocean.tool.authorization')).toHaveLength(3);

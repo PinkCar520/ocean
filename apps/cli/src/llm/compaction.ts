@@ -1,7 +1,9 @@
 import type { LifecycleHooks } from '../utils/lifecycle-hooks.js';
 import { countTextTokens, validateCompaction, traceContextCompaction, traceContextSummary, type TokenEncoding } from '@ocean/core';
 import { generateText, type ModelMessage } from 'ai';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { logApiAttempt, observeApiResponse } from '../observability/logging.js';
+import { captureProviderContent, isContentCaptureEnabled } from '../observability/contentCapture.js';
 import { isProviderContextOverflow } from './providerRetry.js';
 import { microcompactMessages } from './microcompact.js';
 import { hasClosedToolPairs, isValidCompaction, isValidSessionMemory, restoreCompactedContext } from '../utils/compactBoundary.js';
@@ -333,17 +335,28 @@ export async function compactContext(messages: ModelMessage[], options: {
   const originalTokens = contextTokens(effective);
   let lastError: Error | undefined;
   let ptlRetries = 0;
+  const summaryRequestId = randomUUID();
+  const summaryStarted = performance.now();
+  let summaryAttempt = 0;
   for (let attempt = 0; attempt < 2; attempt++) {
     options.signal?.throwIfAborted();
     let result: { text: string };
-    try { result = await traceContextSummary('cli', options.signal, () => generateText({
-      model: options.summaryModel ?? options.model,
-      abortSignal: options.signal,
-      maxOutputTokens: attempt === 0 ? summaryOutputCap : Math.min(summaryOutputCap, Math.max(700, Math.floor(summaryOutputCap * 0.35))),
-      maxRetries: 0,
-      system: summarySystemPrompt(sourceWasTrimmed, attempt > 0),
-      messages: [{ role: 'user', content: JSON.stringify(boundedSource) + summaryFocus }],
-    }), value => value.totalUsage); }
+    try { result = await traceContextSummary('cli', options.signal, () => logApiAttempt(
+      summaryRequestId, ++summaryAttempt, summaryStarted, 1, false, options.signal, async () => {
+        const response = await generateText({
+          model: options.summaryModel ?? options.model,
+          abortSignal: options.signal,
+          maxOutputTokens: attempt === 0 ? summaryOutputCap : Math.min(summaryOutputCap, Math.max(700, Math.floor(summaryOutputCap * 0.35))),
+          maxRetries: 0,
+          system: summarySystemPrompt(sourceWasTrimmed, attempt > 0),
+          messages: [{ role: 'user', content: JSON.stringify(boundedSource) + summaryFocus }],
+        });
+        // Only observe the actual provider response. Summary validation, PTL
+        // recovery and quality retry remain owned by the existing compact loop.
+        observeApiResponse({ usage: response.totalUsage, finishReason: response.finishReason, textLength: response.text?.length });
+        if (isContentCaptureEnabled()) captureProviderContent('response.text', response.text);
+        return response;
+      }, 'summary'), value => value.totalUsage); }
     catch (error) {
       options.signal?.throwIfAborted();
       if (options.memoryExtraction || !isPromptTooLongError(error) || ptlRetries >= MAX_PTL_RETRIES) throw error;

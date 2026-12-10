@@ -43,6 +43,7 @@ function isSafeMetadata(key: string, value: string): boolean {
   if (key === 'request_id') return /^[a-f0-9-]{36}$/.test(value)
   if (key === 'finish_reason') return ['stop', 'length', 'content-filter', 'tool-calls', 'error', 'other', 'unknown'].includes(value)
   if (key === 'gateway') return ['litellm', 'helicone', 'portkey', 'cloudflare-ai-gateway', 'kong', 'braintrust', 'databricks'].includes(value)
+  if (key === 'purpose') return value === 'agent' || value === 'summary'
   if (key === 'outcome') return ['success', 'failed', 'cancelled'].includes(value)
   if (key === 'streaming') return value === 'true' || value === 'false'
   return false

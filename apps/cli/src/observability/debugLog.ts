@@ -146,7 +146,7 @@ export async function diagnosticProviderFetch(provider: Provider, purpose: Purpo
   const current = sink;
   if (!current || current.full || current.failed) return globalThis.fetch(input, init);
   const attempt = currentApiAttempt();
-  const base = { requestId: randomUUID(), provider, purpose, ...correlation(), ...(attempt && { apiRequestId: attempt.requestId, apiAttempt: attempt.attempt }) };
+  const base = { requestId: randomUUID(), provider, purpose: attempt?.purpose ?? purpose, ...correlation(), ...(attempt && { apiRequestId: attempt.requestId, apiAttempt: attempt.attempt }) };
   const started = performance.now();
   writeEvidence(current, { ...base, event: 'provider.request', ...(typeof init?.body === 'string' ? { bodyBytes: Buffer.byteLength(init.body) } : {}) });
   try {

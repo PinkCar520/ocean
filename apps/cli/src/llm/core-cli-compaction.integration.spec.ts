@@ -77,14 +77,16 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
     const args = [...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
       '--user', 'compaction-test', '--model', 'compaction-fixture', '--tools', 'file_read', '--setting-sources', ''];
     const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
-      OCEAN_ENABLE_TELEMETRY: 'true', OTEL_SDK_DISABLED: 'false', OTEL_TRACES_EXPORTER: 'otlp',
+      OCEAN_DEBUG_LOG_LEVEL: 'debug', OCEAN_ENABLE_TELEMETRY: 'true', OTEL_SDK_DISABLED: 'false', OTEL_TRACES_EXPORTER: 'otlp',
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `http://127.0.0.1:${address.port}/v1/traces`,
       OTEL_EXPORTER_OTLP_COMPRESSION: 'none', OTEL_EXPORTER_OTLP_TRACES_COMPRESSION: 'none',
       OCEAN_API_KEY: 'fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture',
       LOCAL_BASE_URL: `http://127.0.0.1:${address.port}/v1`, LOCAL_MODEL: 'compaction-fixture' };
+    let executions = 0;
+    const diagnosticPath = (index: number) => join(root, `diagnostic-${index}.jsonl`);
     const execute = async (...extra: string[]) => {
-      const processResult = run(process.execPath, [...args, ...extra], { cwd: workspace, env, timeout: 14000 });
+      const processResult = run(process.execPath, [...args, '--debug-file', diagnosticPath(++executions), ...extra], { cwd: workspace, env, timeout: 14000 });
       processResult.child.stdin?.end();
       return JSON.parse((await processResult).stdout);
     };
@@ -158,7 +160,24 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
     expect(attr(summaryCalls[0], 'gen_ai.usage.input_tokens')).toBe(100);
     expect(attr(summaryCalls[0], 'gen_ai.usage.output_tokens')).toBe(20);
     expect(compactSpans.some(s => attr(s, 'ocean.context.strategy') === 'cached' && attr(s, 'ocean.context.cached') === true)).toBe(true);
-    const wire = JSON.stringify(telemetry);
+    // The first and resumed CLI processes must produce independently usable
+    // evidence for the same durable session; cached context must not claim a
+    // second summary API request.
+    const readDiagnostics = async (index: number) => (await readFile(diagnosticPath(index), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    const initialRows = await readDiagnostics(1), resumedRows = await readDiagnostics(3);
+    const localCompact = initialRows.find(row => row.event === 'trace.span' && row.name === 'ocean.context.compact' && row.attributes['ocean.context.strategy'] === 'summary');
+    expect(localCompact).toMatchObject({ traceId: summarized.traceId, spanId: summarized.spanId, diagnosticScope: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(localCompact.attributes['ocean.context.before_tokens_estimate']).toBeGreaterThan(localCompact.attributes['ocean.context.after_tokens_estimate']);
+    const summaryRequest = initialRows.filter(row => row.event === 'provider.request' && row.purpose === 'summary');
+    expect(summaryRequest).toHaveLength(1);
+    expect(summaryRequest[0]).toMatchObject({ traceId: summaryCalls[0].traceId, spanId: summaryCalls[0].spanId, apiAttempt: 1 });
+    const summaryResponse = initialRows.filter(row => row.event === 'api_request' && row.attributes.purpose === 'summary');
+    expect(summaryResponse).toHaveLength(1);
+    expect(summaryResponse[0].attributes).toMatchObject({ request_id: summaryRequest[0].apiRequestId, input_tokens: '100', output_tokens: '20', outcome: 'success', streaming: 'false' });
+    expect(resumedRows.some(row => row.event === 'trace.span' && row.name === 'ocean.context.compact' && row.attributes['ocean.context.cached'] === true)).toBe(true);
+    expect(resumedRows.some(row => row.purpose === 'summary' || row.attributes?.purpose === 'summary')).toBe(false);
+    for (const row of [...initialRows, ...resumedRows].filter(row => row.event === 'provider.request' || row.event === 'api_query')) expect(row.diagnosticScope).toBe(localCompact.diagnosticScope);
+    const wire = JSON.stringify(telemetry) + JSON.stringify(initialRows) + JSON.stringify(resumedRows);
     for (const privateText of ['Retain the closed first step', 'Persisted plan fixture', 'read-0', 'fixture.txt', 'compaction-fixture', workspace, 'transcript step']) {
       expect(wire).not.toContain(privateText);
     }
