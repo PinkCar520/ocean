@@ -414,7 +414,7 @@ it('aligns legacy model shell names while preserving host approval, hooks and tr
   ];
   const before = JSON.stringify(history);
   streamTextMock.mockImplementation(async options => {
-    expect(Object.keys(options.tools)).toEqual(['Bash', 'PowerShell', 'local_git']);
+    expect(Object.keys(options.tools)).toEqual(['Bash', 'PowerShell']);
     expect(options.messages[0].content[0].toolName).toBe('Bash');
     expect(options.messages[1].content[0].toolName).toBe('Bash');
     options.onChunk({ chunk: call });
@@ -446,10 +446,7 @@ it('blocks legacy structured Git writes before approval, hooks or execution', as
   const approval = vi.fn();
   const hook = vi.fn().mockResolvedValue({ blocked: false, reason: '' });
   streamTextMock.mockImplementation(async options => {
-    const git = options.tools.local_git;
-    expect(git.inputSchema.safeParse({ action: 'status' }).success).toBe(true);
-    expect(git.inputSchema.safeParse({ action: 'commit' }).success).toBe(false);
-    expect(await git.execute({ action: 'commit', message: 'bad' }, {})).toHaveProperty('error', expect.stringContaining('read-only inspection'));
+    expect(options.tools.local_git).toBeUndefined();
     return { text: 'blocked', finishReason: 'stop', responseMessages: [] };
   });
   await runChatLoop([], { model: {}, systemPrompt: '', tools: { local_git: { execute, requiresApproval: true } }, approvalHandler: approval, hooks: { run: hook } as any });

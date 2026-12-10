@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -286,5 +287,31 @@ it('keeps explicit Git and Bash restrictions across the recognized Git entry poi
     expect(await evaluate('local_git', { action: 'push', remote: 'origin', branch: 'main' })).toBe('deny');
     expect(await tools.local_git.execute({ action: 'push', remote: 'origin', branch: 'main' }, {})).toHaveProperty('error', expect.stringContaining('denied'));
     expect(await evaluate('local_git', { action: 'branch' })).toBe('ask');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+it('permits reference-validated Git reads in a persisted plan without allowing shell writes', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-plan-bash-'));
+  try {
+    const workspace = path.join(root, 'repo');
+    await mkdir(workspace);
+    execFileSync('git', ['init', '-q'], { cwd: workspace });
+    await writeFile(path.join(workspace, 'source.ts'), 'original');
+    const sessions = new SessionStore(path.join(root, 'sessions'));
+    const session = await sessions.create(workspace);
+    const ctx = { cwd: workspace, userId: 'tester', sessionId: session.id };
+    const tools = await toAgentToolSet(ctx, undefined, [], sessions);
+    await tools.task_plan.execute({ action: 'start', subjects: ['inspect'] }, {});
+    const resumed = await toAgentToolSet(ctx, undefined, [], new SessionStore(path.join(root, 'sessions')));
+    const read = { command: 'git status --short' };
+    expect(await resumed.bash.beforeApproval(read)).toBeUndefined();
+    expect(await resumed.bash.execute(read, {})).toMatchObject({ data: { stdout: expect.stringContaining('source.ts') } });
+    for (const command of ['git add -- source.ts', 'git branch new-branch', 'git commit -m test', 'git status > output.txt', 'git status && echo done', 'echo changed > source.ts']) {
+      expect(await resumed.bash.beforeApproval({ command })).toEqual(expect.any(String));
+      expect(await resumed.bash.execute({ command }, {})).toHaveProperty('error');
+    }
+    expect(await readFile(path.join(workspace, 'source.ts'), 'utf8')).toBe('original');
+    expect(execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: workspace, encoding: 'utf8' })).toBe('');
   } finally { await rm(root, { recursive: true, force: true }); }
 });

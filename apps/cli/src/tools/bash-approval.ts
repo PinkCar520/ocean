@@ -67,6 +67,20 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
   return current.action === 'deny' ? 'deny' : 'ask';
 }
 
+/** Plan-mode Git discovery reuses the reference-derived literal flag and
+ * AST evidence. Never allow a sequence, redirect, env assignment or shell
+ * state change merely because its last command is a Git read. */
+export function isPlanReadOnlyGit(input: Record<string, unknown>): boolean {
+  if (!input || (input.cwd && input.cwd !== '.')) return false;
+  const review = inspectBashCommand(input);
+  if (review.parsed.length !== 1 || !literalBashReadOnly(review.parsed[0])?.git) return false;
+  const reference = analyzeReferenceBash(input.command);
+  if (reference.kind !== 'simple' || reference.commands.length !== 1) return false;
+  const command = reference.commands[0].command;
+  return command.envVars.length === 0 && command.redirects.length === 0 &&
+    JSON.stringify(command.argv) === JSON.stringify(review.parsed[0].words);
+}
+
 const changesShellState = (exe: string) =>
   /^(?:cd|pushd|popd|export|unset|alias|unalias|source|\.|eval|exec|set|shopt|hash|enable|trap|read|umask)$/.test(exe);
 

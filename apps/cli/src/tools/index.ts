@@ -1,5 +1,5 @@
 import { executeTool } from './base.js';
-import { bashPermissionDecision, bashPermissionSuggestions, inspectBashCommand } from './bash-approval.js';
+import { bashPermissionDecision, bashPermissionSuggestions, inspectBashCommand, isPlanReadOnlyGit } from './bash-approval.js';
 import { literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
@@ -334,6 +334,12 @@ export async function toAgentToolSet(
     return ask ? 'ask' : undefined;
   };
   const taskPlan = localToolSet.task_plan;
+  const inPlan = async () => permissionPolicy.getMode() === 'plan' || await taskPlan.isPlanMode();
+  const planBashBlocked = async (input: any, cwd: string) => {
+    if (!isPlanReadOnlyGit(input)) return true;
+    try { return (await bashPathRestriction(input, cwd)) !== undefined; }
+    catch { return true; }
+  };
   const skillHasRules = (input: any) => !!skills.find(skill => skill.manifest.name === input?.skill_name)?.manifest['allowed-tools']?.length;
   const tools: Record<string, AgentTool> = Object.fromEntries(
     Object.entries(localToolSet).map(([name, definition]) => {
@@ -504,6 +510,7 @@ export async function toAgentToolSet(
               const execution = await executionContext();
               const cwd = await new SecurityEngine(execution.cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]).resolveWorkspacePath(input.cwd || '.');
               shouldUseSandbox(input, permissionPolicy.getSandboxPolicy(cwd));
+              if (await inPlan() && await planBashBlocked(input, execution.cwd)) return 'Plan mode permits only verified read-only Git commands through Bash.';
             } catch (error) { return (error as Error).message; }
           }
           if (name === 'activate_skill' && skillHasRules(input) && permissionPolicy.getMode() === 'dontAsk' && !permissionPolicy.skillCommandPolicyVersion(input.skill_name))
@@ -600,6 +607,7 @@ export async function toAgentToolSet(
           }
           if (name === 'bash') {
             try {
+              if (await inPlan() && await planBashBlocked(input, execution.cwd)) return { error: 'Plan mode permits only verified read-only Git commands through Bash.' };
               if (await bashPathRestriction(input, execution.cwd) === 'deny') return { error: 'Bash path or command denied by active policy.' };
             } catch (error) { return { error: (error as Error).message }; }
           }
@@ -735,7 +743,9 @@ export async function toAgentToolSet(
 function isAllowedDuringPlan(name: string, input: any): boolean {
   if (['file_read', 'grep', 'glob', 'activate_skill', 'lsp'].includes(name)) return true;
   if (name === 'project_memory') return input?.action === 'list';
+  if (name === 'bash') return isPlanReadOnlyGit(input);
   if (name !== 'local_git') return false;
+  // Internal RPC and legacy recovery retain their existing read-only path.
   return ['status', 'log', 'diff', 'branch', 'worktree_list'].includes(input?.action);
 }
 

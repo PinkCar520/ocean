@@ -1,14 +1,4 @@
 import type { ModelMessage } from 'ai';
-import { z } from 'zod';
-
-// Transitional read/worktree surface only. The original host/RPC schema is
-// deliberately unchanged for old consumers and durable invocation recovery.
-const legacyGitModelInput = z.object({
-  action: z.enum(['status', 'log', 'diff', 'branch', 'worktree_list']),
-  args: z.string().optional().describe('Read-only Git options'),
-  paths: z.array(z.string()).optional().describe('Repository-relative paths for diff'),
-}).strict();
-
 /** Claude Code reference tool names at the provider boundary only.
  * Stable host IDs still drive permissions, Skills, journals, Hooks and RPC.
  * Do not expose two names for the same host executor. */
@@ -24,15 +14,13 @@ export function modelToolDefinitions(tools: Record<string, any>) {
   const definitions: Record<string, any> = Object.create(null);
   const names = new Map<string, string>();
   for (const [hostName, tool] of Object.entries(tools)) {
+    // Internal RPC/recovery stays available; the reference has no Git tool.
+    if (hostName === 'local_git') continue;
     const name = modelToolName(hostName);
     if (names.has(name)) throw new Error('Conflicting model tool name: ' + name);
     const { execute: _execute, ...definition } = tool;
     names.set(name, hostName);
-    definitions[name] = hostName === 'local_git' ? {
-      ...definition,
-      description: 'Legacy read-only Git inspection (including plan mode). Use Bash or PowerShell for normal Git operations and EnterWorktree/ExitWorktree for session worktree lifecycle when available.',
-      inputSchema: legacyGitModelInput,
-    } : definition;
+    definitions[name] = definition;
   }
   return {
     definitions,
@@ -41,9 +29,9 @@ export function modelToolDefinitions(tools: Record<string, any>) {
     hostName: (name: string) => names.get(name) ?? name,
     // Providers can ignore a published schema. Prevent a model-originated
     // structured mutation from reaching the broader legacy host executor.
-    validateModelCall: (name: string, input: unknown) => {
-      if ((names.get(name) ?? name) === 'local_git' && !legacyGitModelInput.safeParse(input).success) {
-        throw new Error('Legacy local_git supports only read-only inspection. Use Bash or PowerShell for ordinary Git operations and the dedicated worktree tools for session lifecycle.');
+    validateModelCall: (name: string, _input: unknown) => {
+      if (name === 'local_git') {
+        throw new Error('Legacy local_git is not a model tool. Use Bash or PowerShell for Git operations and the dedicated worktree tools for session lifecycle.');
       }
     },
   };

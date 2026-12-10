@@ -176,6 +176,6 @@ it('rejects a provider attempt to invoke the legacy checkpoint-dependent Git com
   const execute = vi.fn();
   stream.mockReturnValueOnce({ fullStream: chunks(), toolCalls: Promise.resolve([{ toolCallId: 'legacy', toolName: 'local_git', input: { action: 'commit', message: 'test' } }]), finishReason: Promise.resolve('tool-calls') });
   const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: '', tools: { local_git: { inputSchema: {}, execute }, bash: { inputSchema: {}, execute } } });
-  await expect(port.next([{ role: 'user', content: 'commit' }])).rejects.toThrow('Legacy local_git supports only');
+  await expect(port.next([{ role: 'user', content: 'commit' }])).rejects.toThrow('Legacy local_git is not a model tool');
   expect(execute).not.toHaveBeenCalled();
 });

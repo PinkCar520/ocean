@@ -104,12 +104,10 @@ it('removes checkpoint-dependent Git mutations from the model contract without c
   const hostTools = { local_git: { inputSchema: originalSchema, execute }, bash: { inputSchema: {}, execute } };
   const port = createAiSdkModelPort({ model: {} as any, systemPrompt: '', tools: hostTools });
   generate.mockResolvedValueOnce({ finishReason: 'tool-calls', text: '', toolCalls: [{ toolCallId: 'git', toolName: 'local_git', input: { action: 'commit', paths: ['file.ts'], message: 'unsafe' } }] });
-  await expect(port.next([{ role: 'user', content: 'commit' }])).rejects.toThrow('Legacy local_git supports only');
-  const schema = generate.mock.calls[0][0].tools.local_git.inputSchema;
-  for (const action of ['add', 'commit', 'push', 'pull']) expect(schema.safeParse({ action }).success).toBe(false);
-  expect(schema.safeParse({ action: 'diff', paths: ['file.ts'] }).success).toBe(true);
-  expect(schema.safeParse({ action: 'worktree_enter', name: 'test' }).success).toBe(false);
-  expect(schema.safeParse({ action: 'status', checkpointIds: ['hidden'] }).success).toBe(false);
+  await expect(port.next([{ role: 'user', content: 'commit' }])).rejects.toThrow('Legacy local_git is not a model tool');
+  expect(Object.keys(generate.mock.calls[0][0].tools)).toEqual(['Bash']);
+  generate.mockResolvedValueOnce({ finishReason: 'tool-calls', text: '', toolCalls: [{ toolCallId: 'read', toolName: 'local_git', input: { action: 'status' } }] });
+  await expect(port.next([{ role: 'user', content: 'inspect' }])).rejects.toThrow('Legacy local_git is not a model tool');
   expect(hostTools.local_git.inputSchema).toBe(originalSchema);
   expect(execute).not.toHaveBeenCalled();
 });
