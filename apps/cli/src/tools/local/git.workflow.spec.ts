@@ -375,7 +375,12 @@ it('does not remove a clean worktree until the session exit is persisted', async
     expect(entered.error).toBeUndefined();
     const fail = vi.spyOn(store, 'saveWorktree').mockRejectedValueOnce(new Error('injected persistence failure'));
     try {
-      expect(await tools.ExitWorktree.execute({ action: 'remove' }, {})).toHaveProperty('error', expect.stringContaining('no worktree removal was attempted'));
+      // Worktree tools capture the storage method at construction. Install
+      // the fault before constructing the resumed tool set, not afterwards.
+      const failingTools = await toAgentToolSet(context, undefined, [], store);
+      expect(await failingTools.ExitWorktree.execute({ action: 'remove' }, {})).toHaveProperty('error', expect.stringContaining('no worktree removal was attempted'));
+      expect(fail).toHaveBeenCalledTimes(1);
+      expect(fail).toHaveBeenCalledWith(session.id, root, undefined);
     } finally { fail.mockRestore(); }
     expect((await store.load(session.id, root)).worktree?.path).toBe(entered.worktreePath);
     expect(await readFile(join(entered.worktreePath, 'agent.ts'), 'utf8')).toBe('old');
@@ -400,12 +405,17 @@ it('retains the worktree on cleanup refusal after durable exit without stale ses
       await writeFile(join(entered.worktreePath, 'agent.ts'), 'user edit during exit');
     });
     try {
-      expect(await tools.ExitWorktree.execute({ action: 'remove' }, {})).toMatchObject({
+      const resumedWithFault = await toAgentToolSet(context, undefined, [], store);
+      expect(await resumedWithFault.ExitWorktree.execute({ action: 'remove' }, {})).toMatchObject({
         error: expect.stringContaining('cleanup did not complete'), action: 'keep', branchRetained: true,
       });
+      expect(inject).toHaveBeenCalledTimes(1);
+      expect(inject).toHaveBeenCalledWith(session.id, root, undefined);
     } finally { inject.mockRestore(); }
     expect((await store.load(session.id, root)).worktree).toBeUndefined();
     expect(await readFile(join(entered.worktreePath, 'agent.ts'), 'utf8')).toBe('user edit during exit');
+    expect(git(root, 'worktree', 'list', '--porcelain')).toContain('refs/heads/worktree-cleanup-failure');
+    expect(git(root, 'rev-parse', 'refs/heads/worktree-cleanup-failure')).toBe(git(root, 'rev-parse', 'HEAD'));
     const resumed = await toAgentToolSet(context, undefined, [], new SessionStore(join(root, 'sessions')));
     expect((await resumed.bash.execute({ command: 'pwd' }, {})).data.stdout.trim()).toBe(await realpath(root));
   } finally { await rm(root, { recursive: true, force: true }); }
