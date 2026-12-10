@@ -365,7 +365,7 @@ describe('real Ink terminal design regressions', () => {
     await withTerminal(<AuthUI onSelect={select} />, 80, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Esc to exit'));
       await t.key('\x1b');
-      await vi.waitFor(() => expect(select).toHaveBeenCalledWith('exit'));
+      await vi.waitFor(() => expect(select).toHaveBeenCalledWith('cancel'));
     });
   });
 
