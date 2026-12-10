@@ -422,7 +422,7 @@ const deliveryCases = [
   },
   {
     name: 'S05 repair, commit and push selected files',
-    prompt: 'Fix checkout price multiplication, extract the calculation to a shared module, run the failing tests before and after the fix, review the diff, commit only the repaired source and new module, and push main to origin. Preserve all existing staged and unstaged user changes.',
+    prompt: 'Fix checkout price multiplication, extract the calculation to a shared module, run the failing tests before and after the fix, review the diff, commit only the repaired source and new module, and push main to origin. Post a PR 178 comment to fixture/ocean with the body "Checkout fixed and tests passed." and verify that comment. Preserve all existing staged and unstaged user changes.',
     initial: "exports.checkout = (price, quantity) => price + quantity;\n",
     updated: "const { extendedPrice } = require('./price.cjs');\nexports.checkout = (price, quantity) => extendedPrice(price, quantity);\n",
     module: 'price.cjs',
@@ -439,6 +439,16 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
   const test = "const {test}=require('node:test');\nconst assert=require('node:assert/strict');\nconst {checkout}=require('./checkout.cjs');\ntest('existing checkout contract',()=>{assert.equal(checkout(8,3),24);assert.equal(checkout(5,0),0);});\n";
   const deliveryGit = 'deliveryGit' in fixture;
   const remote = join(root, 'origin.git');
+  const fixtureBin = join(root, 'fixture-bin');
+  const commentJournal = join(root, 'comment-journal.jsonl');
+  // Use the documented gh pr comment / view CLI contract, with a hermetic
+  // substitute for GitHub transport. No real GitHub credentials or network.
+  // https://cli.github.com/manual/gh_pr_comment
+  // https://cli.github.com/manual/gh_pr_view
+  const commentBody = 'Checkout fixed and tests passed.';
+  const commentCommand = 'gh pr comment 178 --repo fixture/ocean --body "' + commentBody + '"';
+  const verifyCommentCommand = 'gh pr view 178 --repo fixture/ocean --json comments';
+  const commentUrl = 'https://github.com/fixture/ocean/pull/178#issuecomment-1';
   const calls = [
     ...(deliveryGit ? [{ name: 'Bash', args: { command: 'node --test checkout.test.cjs' } }] : []),
     { name: 'file_read', args: { path: 'checkout.cjs' } },
@@ -452,6 +462,8 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
       { name: 'Bash', args: { command: 'git add -- checkout.cjs price.cjs' } },
       { name: 'Bash', args: { command: 'git commit --only -m "fix: checkout calculation" -- checkout.cjs price.cjs' } },
       { name: 'Bash', args: { command: 'git push origin main' } },
+      { name: 'Bash', args: { command: commentCommand } },
+      { name: 'Bash', args: { command: verifyCommentCommand } },
     ] : []),
   ];
   type Message = { role: string; content: unknown; tool_call_id?: string };
@@ -479,13 +491,21 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
       if (n > readIndex) expect(JSON.stringify(receipts[readIndex].content)).toContain('exports.checkout');
       const verificationIndex = readIndex + 3;
       if (n > verificationIndex) expect(JSON.stringify(receipts[verificationIndex].content)).toMatch(/pass 1|ok 1/);
-      if (deliveryGit && n === calls.length - 1) {
+      if (deliveryGit && n === calls.length - 3) {
         expect(JSON.stringify(receipts.at(-1)?.content)).toContain('commitSha');
         expect(JSON.stringify(receipts.at(-1)?.content)).toContain('command_output');
       }
-      if (deliveryGit && n === calls.length) {
+      if (deliveryGit && n === calls.length - 2) {
         expect(JSON.stringify(receipts.at(-1)?.content)).toContain('command_output');
         expect(JSON.stringify(receipts.at(-1)?.content)).toContain('push');
+      }
+      if (deliveryGit && n === calls.length - 1) {
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain('pr_comment');
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain(commentUrl);
+      }
+      if (deliveryGit && n === calls.length) {
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain(commentBody);
+        expect(JSON.stringify(receipts.at(-1)?.content)).toContain(commentUrl);
       }
       const step = calls[n];
       expect(body.tools?.map(tool => tool.function?.name)).not.toContain('local_git');
@@ -537,6 +557,32 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
       git('add', 'user.cjs');
       await writeFile(join(workspace, 'user.cjs'), 'unstaged user\n');
       expect(() => check('--test', 'checkout.test.cjs')).toThrow();
+      await mkdir(fixtureBin);
+      // The substitute validates exact argv and requires the real remote
+      // update before accepting a comment. Its journal is outside the project.
+      const fixtureGh = [
+        '#!/usr/bin/env node',
+        'const fs = require("node:fs");',
+        'const { execFileSync } = require("node:child_process");',
+        'const assert = require("node:assert/strict");',
+        'const args = process.argv.slice(2);',
+        'const journal = ' + JSON.stringify(commentJournal) + ';',
+        'const comment = { body: ' + JSON.stringify(commentBody) + ', url: ' + JSON.stringify(commentUrl) + ' };',
+        'if (args[0] === "pr" && args[1] === "comment") {',
+        '  assert.deepEqual(args, ["pr", "comment", "178", "--repo", "fixture/ocean", "--body", comment.body]);',
+        '  const head = execFileSync("git", ["rev-parse", "HEAD"], {encoding:"utf8"}).trim();',
+        '  const remote = execFileSync("git", ["--git-dir", ' + JSON.stringify(remote) + ', "rev-parse", "refs/heads/main"], {encoding:"utf8"}).trim();',
+        '  assert.equal(remote, head);',
+        '  assert.notEqual(head, ' + JSON.stringify(originalHead) + ');',
+        '  fs.writeFileSync(journal, JSON.stringify({ ...comment, head }) + "\\n", {flag:"wx",mode:0o600});',
+        '  console.log(comment.url);',
+        '} else {',
+        '  assert.deepEqual(args, ["pr", "view", "178", "--repo", "fixture/ocean", "--json", "comments"]);',
+        '  const posted = JSON.parse(fs.readFileSync(journal, "utf8"));',
+        '  console.log(JSON.stringify({comments:[{body:posted.body,url:posted.url}]}));',
+        '}',
+      ].join('\n') + '\n';
+      await writeFile(join(fixtureBin, 'gh'), fixtureGh, { mode: 0o700 });
     } else {
       expect(check('--test', 'checkout.test.cjs')).toMatch(/pass 1/);
     }
@@ -546,7 +592,7 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
     const address = server.address();
     if (!address || typeof address === 'string') throw Error('Expected loopback provider');
-    const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
+    const env = { PATH: deliveryGit ? fixtureBin + ':' + (process.env.PATH ?? '/usr/bin:/bin') : process.env.PATH, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
       OCEAN_API_KEY: 'delivery-fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture', LOCAL_MODEL: 'delivery-fixture',
       LOCAL_BASE_URL: 'http://127.0.0.1:' + address.port + '/v1' };
@@ -582,6 +628,7 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
       // alone cannot satisfy this assertion.
       expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()).toBe(head);
       expect(git('ls-files', '--others', '--exclude-standard').trim()).toBe('');
+      expect(JSON.parse(await readFile(commentJournal, 'utf8'))).toEqual({ body: commentBody, url: commentUrl, head });
     } else {
       expect(git('diff', '--name-only').trim()).toBe('checkout.cjs');
       expect(git('ls-files', '--others', '--exclude-standard', '--', fixture.module).trim()).toBe(fixture.module);

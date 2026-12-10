@@ -220,14 +220,12 @@ export class GitTool extends LocalTool<GitParams, any> {
         signal: context?.signal,
       });
       
-      if (stderr && !stdout) {
-        return { success: false, error: stderr };
-      }
-
+      // execFile rejects on nonzero exit. Git commonly writes successful
+      // push progress (and other informational output) to stderr.
       return {
         success: true,
         data: {
-          raw: stdout,
+          raw: stdout || stderr,
           command: ['git', ...commandArgs].map((part) => JSON.stringify(part)).join(' ')
         },
         uiHint: 'git'

@@ -322,3 +322,24 @@ it('uses the same hardened Git read arguments for internal structured reads and 
     expect(git(root, 'diff', '--cached', '--name-only')).toBe('');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+it('treats a real successful stderr-only Git push as success and still rejects a nonzero exit', async () => {
+  const root = await repository();
+  const remote = await mkdtemp(join(tmpdir(), 'ocean-git-remote-'));
+  try {
+    git(remote, 'init', '--bare');
+    git(root, 'remote', 'add', 'origin', remote);
+    const tool = new GitTool(root);
+    const result = await tool.execute({ action: 'push', remote: 'origin', branch: 'main' });
+    expect(result.success).toBe(true);
+    expect(result.data.raw).toContain('[new branch]');
+    expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(git(root, 'rev-parse', 'HEAD'));
+    const failed = await tool.execute({ action: 'push', remote: 'missing-origin', branch: 'main' });
+    expect(failed.success).toBe(false);
+    expect(failed.error).toBeTruthy();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(remote, { recursive: true, force: true });
+  }
+});
