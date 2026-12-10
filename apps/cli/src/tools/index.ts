@@ -17,7 +17,7 @@ import { createSkillActivationTool } from './skill-tool.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import { bundledSkillResourceForPath } from '../skills/bundledSkills.js';
 import { createGitAgentTool, gitPullCommand } from './local/git-agent.js';
-import { createWorktreeTools, worktreeCreationParams } from './local/worktree.js';
+import { createWorktreeTools, worktreeCreationParams, worktreeRemovalParams } from './local/worktree.js';
 
 /** Apply explicit Bash restrictions to the structured Git command too.
  * A Bash Allow never authorizes a structured Git mutation. */
@@ -166,13 +166,25 @@ export async function toAgentToolSet(
   const searchTools = new Set(['grep', 'glob']);
   const pathPermissionTools = new Set([...fileTools, ...searchTools]);
   const currentSessionId = () => context.getSessionId?.() ?? context.sessionId;
-  const worktreeLifecycleDenied = (name: string, input: unknown) => {
+  const worktreeLifecycleDenied = async (name: string, input: unknown) => {
     try {
       if (name === 'EnterWorktree') {
         const params = worktreeCreationParams(input, currentSessionId());
         return permissionPolicy.evaluate('local_git', { ...params }) === 'deny' || structuredGitRestriction(params, permissionPolicy) === 'deny';
       }
-      if (name === 'ExitWorktree') return permissionPolicy.evaluate('local_git', { action: 'worktree_leave' }) === 'deny';
+      if (name === 'ExitWorktree') {
+        if (permissionPolicy.evaluate('local_git', { action: 'worktree_leave' }) === 'deny') return true;
+        if ((input as { action?: string } | undefined)?.action !== 'remove') return false;
+        const binding = (await planStorage?.load(currentSessionId(), context.cwd))?.worktree;
+        if (!binding) return false; // Executor reports no active session.
+        const params = worktreeRemovalParams(binding, await realpath(context.cwd));
+        if (!params) return false; // Executor reports ownership failure.
+        const branch = binding.branch.slice('refs/heads/'.length);
+        return permissionPolicy.evaluate('local_git', { ...params }) === 'deny' ||
+          structuredGitRestriction(params, permissionPolicy) === 'deny' ||
+          permissionPolicy.evaluate('local_git', { action: 'branch' }) === 'deny' ||
+          permissionPolicy.evaluateDecision('bash', { command: 'git branch -d -- ' + branch }).action === 'deny';
+      }
       return false;
     } catch { return true; }
   };
@@ -482,7 +494,7 @@ export async function toAgentToolSet(
           },
         } : {}),
         beforeApproval: async (input: any) => {
-          if (worktreeLifecycleDenied(name, input)) return 'Permission policy denied the corresponding managed worktree operation.';
+          if (await worktreeLifecycleDenied(name, input)) return 'Permission policy denied the corresponding managed worktree operation.';
           if (name === 'local_git' && (structuredGitRestriction(input, permissionPolicy) === 'deny' ||
               (input?.action === 'pull' && permissionPolicy.evaluate('bash', { command: gitPullCommand }) === 'deny'))) {
             return 'Permission policy denied the corresponding Git shell command.';
@@ -523,7 +535,7 @@ export async function toAgentToolSet(
             : undefined;
         },
         execute: async (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string; referenceDiscovery?: boolean; skillInvocation?: 'user'; skillFork?: ToolContext['skillFork'] }) => {
-          if (worktreeLifecycleDenied(name, input)) return { error: 'Permission policy denied the corresponding managed worktree operation.' };
+          if (await worktreeLifecycleDenied(name, input)) return { error: 'Permission policy denied the corresponding managed worktree operation.' };
           if (name === 'local_git' && (structuredGitRestriction(input, permissionPolicy) === 'deny' ||
               (input?.action === 'pull' && permissionPolicy.evaluate('bash', { command: gitPullCommand }) === 'deny'))) {
             return { error: 'Permission policy denied the corresponding Git shell command.' };

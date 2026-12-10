@@ -248,11 +248,51 @@ it('enters a new isolated worktree with the reference tool name, restores it and
     expect((await restored.file_write.execute({ path: 'agent.ts', content: 'worktree change' }, {})).error).toBeUndefined();
     expect(await readFile(join(root, 'agent.ts'), 'utf8')).toBe('old');
     expect(await readFile(join(entered.worktreePath, 'agent.ts'), 'utf8')).toBe('worktree change');
-    expect(restored.ExitWorktree.inputSchema.safeParse({ action: 'remove' }).success).toBe(false);
+    expect(restored.ExitWorktree.inputSchema.safeParse({ action: 'remove' }).success).toBe(true);
+    expect(await restored.ExitWorktree.execute({ action: 'remove' }, {})).toHaveProperty('error', expect.stringContaining('contains changes'));
+    expect((await store.load(session.id, root)).worktree).toBeDefined();
     expect((await restored.ExitWorktree.execute({ action: 'keep' }, {})).error).toBeUndefined();
     expect((await store.load(session.id, root)).worktree).toBeUndefined();
     expect(await readFile(join(entered.worktreePath, 'agent.ts'), 'utf8')).toBe('worktree change');
     expect(await restored.EnterWorktree.execute({ name: 'rs01' }, {})).toHaveProperty('error', expect.stringContaining('already exists'));
     expect(await restored.ExitWorktree.execute({ action: 'keep' }, {})).toHaveProperty('error', expect.stringContaining('No active worktree'));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+it('removes a verified clean session-created worktree and restores the original workspace', async () => {
+  const root = await repository();
+  try {
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(root);
+    const tools = await toAgentToolSet({ cwd: root, userId: 'u', sessionId: session.id }, undefined, [], store);
+    const entered = await tools.EnterWorktree.execute({ name: 'clean-exit' }, {});
+    expect(entered.error).toBeUndefined();
+    const result = await tools.ExitWorktree.execute({ action: 'remove' }, {});
+    expect(result).toMatchObject({ action: 'remove', branchRetained: false });
+    expect((await store.load(session.id, root)).worktree).toBeUndefined();
+    expect(git(root, 'worktree', 'list', '--porcelain')).not.toContain('worktree-clean-exit');
+    expect(git(root, 'branch', '--list', 'worktree-clean-exit')).toBe('');
+    await expect(readFile(join(entered.worktreePath, 'agent.ts'), 'utf8')).rejects.toThrow();
+    expect(await readFile(join(root, 'agent.ts'), 'utf8')).toBe('old');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('refuses removal of committed work or a legacy-bound worktree without changing the binding', async () => {
+  const root = await repository();
+  try {
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(root);
+    const context = { cwd: root, userId: 'u', sessionId: session.id };
+    const tools = await toAgentToolSet(context, undefined, [], store);
+    const entered = await tools.EnterWorktree.execute({ name: 'committed-exit' }, {});
+    expect(entered.error).toBeUndefined();
+    git(entered.worktreePath, 'commit', '--allow-empty', '-m', 'new work');
+    expect(await tools.ExitWorktree.execute({ action: 'remove' }, {})).toHaveProperty('error', expect.stringContaining('commits'));
+    expect((await store.load(session.id, root)).worktree).toBeDefined();
+    expect((await tools.ExitWorktree.execute({ action: 'keep' }, {})).error).toBeUndefined();
+    expect((await tools.local_git.execute({ action: 'worktree_enter', name: 'committed-exit' }, {})).error).toBeUndefined();
+    expect(await tools.ExitWorktree.execute({ action: 'remove' }, {})).toHaveProperty('error', expect.stringContaining('created by EnterWorktree'));
+    expect((await store.load(session.id, root)).worktree).toBeDefined();
   } finally { await rm(root, { recursive: true, force: true }); }
 });

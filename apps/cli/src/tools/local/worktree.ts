@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import * as path from 'node:path';
 import { z } from 'zod';
@@ -11,7 +13,20 @@ import { withProcessFileLock } from '../../utils/file-system.js';
 // Ocean managed-directory grammar until all host consumers support nested slugs.
 const nameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/);
 const enterSchema = z.object({ name: nameSchema.optional() }).strict();
-const exitSchema = z.object({ action: z.literal('keep') }).strict();
+const exitSchema = z.object({ action: z.enum(['keep', 'remove']) }).strict();
+const execGit = promisify(execFile);
+
+// Only a session-created, canonically named worktree may be removed.
+export function worktreeRemovalParams(binding: NonNullable<Awaited<ReturnType<PlanStorage['load']>>['worktree']>, workspace: string): GitParams | undefined {
+  if (binding.createdBy !== 'EnterWorktree' || !binding.originalHead) return undefined;
+  const name = path.basename(binding.path);
+  if (!nameSchema.safeParse(name).success || binding.path !== path.join(workspace, '.ocean', 'worktrees', name) || binding.branch !== 'refs/heads/worktree-' + name) return undefined;
+  return { action: 'worktree_remove', name };
+}
+
+async function gitOutput(cwd: string, args: string[], context: ToolContext): Promise<string> {
+  return (await execGit('git', args, { cwd, timeout: 30_000, signal: context.signal, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })).stdout;
+}
 
 export function worktreeCreationParams(input: unknown, sessionId: string): GitParams {
   const parsed = enterSchema.parse(input);
@@ -82,17 +97,58 @@ export function createWorktreeTools(workspace: string, storage: PlanStorage) {
   };
   const exit = {
     name: 'ExitWorktree',
-    description: 'Only when the user explicitly asks to exit the worktree: restore the original session workspace and keep the worktree directory, branch, and all changes. Destructive removal is not supported by this migration slice.',
+    description: 'Only when the user explicitly asks to exit the worktree: keep restores the original workspace while retaining all changes. Remove deletes only a worktree created by EnterWorktree in this session, with no changes (including ignored files) and no new commits. If the state cannot be verified or work exists, use keep. Never discard changes through another tool.',
     inputSchema: exitSchema,
-    async execute(_input: z.infer<typeof exitSchema>, context: ToolContext) {
+    async execute(input: z.infer<typeof exitSchema>, context: ToolContext) {
       return withLifecycleLock(workspace, async root => {
         const current = await storage.load(context.sessionId, workspace);
         if (!current.worktree) return { error: 'No active worktree session. No filesystem changes were made.' };
         if (await realpath(context.cwd) !== current.worktree.path) return { error: 'Worktree session binding changed; inspect the current session before retrying.' };
         context.signal?.throwIfAborted();
         context.verifyCheckpointPolicy?.();
-        await save.call(storage, context.sessionId, workspace, undefined);
-        return { action: 'keep', originalCwd: root, worktreePath: current.worktree.path, worktreeBranch: current.worktree.branch, message: 'Exited worktree; its files and branch are retained.' };
+        const binding = current.worktree;
+        if (input.action === 'keep') {
+          await save.call(storage, context.sessionId, workspace, undefined);
+          return { action: 'keep', originalCwd: root, worktreePath: binding.path, worktreeBranch: binding.branch, message: 'Exited worktree; its files and branch are retained.' };
+        }
+        const removal = worktreeRemovalParams(binding, root);
+        if (!removal) return { error: 'Removal is limited to a worktree created by EnterWorktree in this session. Use keep.' };
+        const git = new GitTool(root);
+        const listing = await git.execute({ action: 'worktree_list' }, context);
+        if (!listing.success || !listing.data.some((entry: any) => entry.worktree === binding.path && entry.branch === binding.branch)) {
+          return { error: 'Cannot verify the registered worktree and branch. Use keep.' };
+        }
+        try {
+          // Reference ExitWorktree verifies dirty files and commits. Ocean also
+          // checks ignored files: normal git worktree remove can remove them.
+          const dirty = await gitOutput(binding.path, ['status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching'], context);
+          const head = (await gitOutput(binding.path, ['rev-parse', 'HEAD'], context)).trim();
+          if (dirty || head !== binding.originalHead) return { error: 'Worktree contains changes or commits after creation; removal refused. Use keep to preserve the work.' };
+        } catch (error) { return { error: 'Cannot verify worktree changes; removal refused. ' + (error as Error).message }; }
+        context.signal?.throwIfAborted();
+        context.verifyCheckpointPolicy?.();
+        // Never use --force in the automatic clean-removal path. Git checks
+        // the live worktree state again. The legacy executor validates paths.
+        const removed = await git.execute(removal, context);
+        if (!removed.success) return { error: removed.error ?? 'Worktree removal failed; the session remains bound.' };
+        try {
+          await save.call(storage, context.sessionId, workspace, undefined);
+        } catch (error) {
+          return { error: 'Worktree was removed but session restoration failed. Branch retained; repair the session binding before continuing. ' + (error as Error).message };
+        }
+        // Retain a branch that advanced concurrently or is not safely merged.
+        // -d refuses a checked-out or unmerged branch; never force-delete.
+        const branch = binding.branch.slice('refs/heads/'.length);
+        try {
+          context.signal?.throwIfAborted();
+          context.verifyCheckpointPolicy?.();
+          const branchHead = (await gitOutput(root, ['rev-parse', '--verify', binding.branch], context)).trim();
+          if (branchHead !== binding.originalHead) throw new Error('Branch HEAD changed');
+          await gitOutput(root, ['branch', '-d', '--', branch], context);
+          return { action: 'remove', originalCwd: root, worktreePath: binding.path, worktreeBranch: binding.branch, branchRetained: false, message: 'Removed the clean worktree and merged branch; restored the original workspace.' };
+        } catch (error) {
+          return { action: 'remove', originalCwd: root, worktreePath: binding.path, worktreeBranch: binding.branch, branchRetained: true, message: 'Removed the clean worktree and restored the original workspace. Branch retained: ' + (error as Error).message };
+        }
       });
     },
   };
