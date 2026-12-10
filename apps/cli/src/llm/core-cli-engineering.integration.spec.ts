@@ -242,7 +242,7 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
     { name: 'file_edit', args: { path: 'frontend/cart.cjs', old_string: 'count + 1', new_string: 'count' }, receipt: /checkpointId|total/ },
     { name: 'Bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /pass 2|ok 2/ },
     { name: 'mcp__fixture__echo', args: { text: 'PROJECT_DELIVERY_REVIEW_73' }, receipt: /PROJECT_DELIVERY_REVIEW_73/ },
-    { name: 'local_git', args: { action: 'diff', paths: ['backend/price.cjs', 'frontend/cart.cjs'] }, receipt: /price\.cjs|cart\.cjs/ },
+    { name: 'Bash', args: { command: 'git diff -- backend/price.cjs frontend/cart.cjs' }, receipt: /price\.cjs|cart\.cjs/ },
   ];
   const childSteps: Step[] = [{ name: 'file_read', args: { path: 'frontend/cart.cjs' }, receipt: /count \+ 1/ }];
   const requests: Request[] = [];

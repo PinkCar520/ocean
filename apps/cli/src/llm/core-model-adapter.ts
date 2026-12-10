@@ -14,7 +14,7 @@ export function createAiSdkModelPort(options: {
   systemPrompt: string;
   tools: Record<string, any>;
 }): AgentModelPort<ModelMessage> {
-  const { definitions, hostName } = modelToolDefinitions(options.tools);
+  const { definitions, hostName, validateModelCall } = modelToolDefinitions(options.tools);
   return {
     async next(messages, signal, policy): Promise<AgentModelDecision> {
       const requestMessages = projectModelToolNames(providerMessages(options.model, messages));
@@ -45,6 +45,7 @@ export function createAiSdkModelPort(options: {
       const continuation = { ...providerMessageIdentity(result.response?.id), ...anthropicContinuation(options.model, result.content),
         ...(isNativeDeepSeek(options.model) && result.reasoningText ? { deepseekReasoning: result.reasoningText } : {}) };
       if (result.toolCalls.length) {
+        for (const call of result.toolCalls) validateModelCall(call.toolName, call.input);
         return {
           kind: 'tools',
           ...continuation,

@@ -201,3 +201,29 @@ it('reports missing review inputs rather than falsely claiming later file change
     expect(git(root, 'diff', '--cached', '--name-only')).toBe('');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+it('delivers reviewed Git changes through Bash without checkpoint arguments and retains unrelated staging', async () => {
+  const root = await repository();
+  try {
+    await writeFile(join(root, 'user.ts'), 'staged user change');
+    git(root, 'add', '--', 'user.ts');
+    await writeFile(join(root, 'user.ts'), 'unstaged user change');
+    // A normal shell-originated edit has no Ocean checkpoint.
+    await writeFile(join(root, 'agent.ts'), 'reviewed agent change');
+    const tools = await toAgentToolSet({ cwd: root, userId: 'u', sessionId: 'rs01-shell-git' });
+    const status = await tools.bash.execute({ command: 'git status --short' }, {});
+    expect(status.error).toBeUndefined();
+    expect(status.data.stdout).toContain('agent.ts');
+    const diff = await tools.bash.execute({ command: 'git diff -- agent.ts' }, {});
+    expect(diff.error).toBeUndefined();
+    expect(diff.data.stdout).toContain('reviewed agent change');
+    expect((await tools.bash.execute({ command: 'git add -- agent.ts' }, {})).error).toBeUndefined();
+    const committed = await tools.bash.execute({ command: 'git commit --only -m "agent change" -- agent.ts' }, {});
+    expect(committed.error).toBeUndefined();
+    expect(git(root, 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD')).toBe('agent.ts');
+    expect(git(root, 'show', ':user.ts')).toBe('staged user change');
+    expect(await readFile(join(root, 'user.ts'), 'utf8')).toBe('unstaged user change');
+    expect(git(root, 'diff', '--cached', '--name-only')).toBe('user.ts');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

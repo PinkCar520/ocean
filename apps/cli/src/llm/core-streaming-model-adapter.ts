@@ -15,7 +15,7 @@ export function createAiSdkStreamingModelPort(options: {
   onText?: (delta: string) => void;
   onStreamEvent?: (event: ContentStreamEvent) => void;
 }): AgentModelPort<ModelMessage> {
-  const { definitions, hostName } = modelToolDefinitions(options.tools);
+  const { definitions, hostName, validateModelCall } = modelToolDefinitions(options.tools);
   return {
     async next(messages, signal, policy): Promise<AgentModelDecision> {
       const requestMessages = projectModelToolNames(providerMessages(options.model, messages));
@@ -125,6 +125,7 @@ export function createAiSdkStreamingModelPort(options: {
         }))),
       };
       if (calls.length) {
+        for (const call of calls) validateModelCall(call.toolName, call.input);
         return {
           kind: 'tools',
           ...continuation,

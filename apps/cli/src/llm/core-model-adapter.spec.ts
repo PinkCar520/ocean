@@ -95,3 +95,21 @@ it('publishes reference shell names but dispatches the stable host identity unde
   expect(request.tools.Bash.execute).toBeUndefined();
   expect(execute).not.toHaveBeenCalled();
 });
+
+
+it('removes checkpoint-dependent Git mutations from the model contract without changing the host definition', async () => {
+  generate.mockReset();
+  const execute = vi.fn();
+  const originalSchema = { legacy: true };
+  const hostTools = { local_git: { inputSchema: originalSchema, execute }, bash: { inputSchema: {}, execute } };
+  const port = createAiSdkModelPort({ model: {} as any, systemPrompt: '', tools: hostTools });
+  generate.mockResolvedValueOnce({ finishReason: 'tool-calls', text: '', toolCalls: [{ toolCallId: 'git', toolName: 'local_git', input: { action: 'commit', paths: ['file.ts'], message: 'unsafe' } }] });
+  await expect(port.next([{ role: 'user', content: 'commit' }])).rejects.toThrow('Legacy local_git supports only');
+  const schema = generate.mock.calls[0][0].tools.local_git.inputSchema;
+  for (const action of ['add', 'commit', 'push', 'pull']) expect(schema.safeParse({ action }).success).toBe(false);
+  expect(schema.safeParse({ action: 'diff', paths: ['file.ts'] }).success).toBe(true);
+  expect(schema.safeParse({ action: 'worktree_enter', name: 'test' }).success).toBe(true);
+  expect(schema.safeParse({ action: 'status', checkpointIds: ['hidden'] }).success).toBe(false);
+  expect(hostTools.local_git.inputSchema).toBe(originalSchema);
+  expect(execute).not.toHaveBeenCalled();
+});

@@ -169,3 +169,13 @@ it('uses reference shell names for streaming requests and stable host dispatch',
   expect(request.tools.PowerShell.execute).toBeUndefined();
   expect(execute).not.toHaveBeenCalled();
 });
+
+
+it('rejects a provider attempt to invoke the legacy checkpoint-dependent Git commit', async () => {
+  stream.mockReset();
+  const execute = vi.fn();
+  stream.mockReturnValueOnce({ fullStream: chunks(), toolCalls: Promise.resolve([{ toolCallId: 'legacy', toolName: 'local_git', input: { action: 'commit', message: 'test' } }]), finishReason: Promise.resolve('tool-calls') });
+  const port = createAiSdkStreamingModelPort({ model: {} as any, systemPrompt: '', tools: { local_git: { inputSchema: {}, execute }, bash: { inputSchema: {}, execute } } });
+  await expect(port.next([{ role: 'user', content: 'commit' }])).rejects.toThrow('Legacy local_git supports only');
+  expect(execute).not.toHaveBeenCalled();
+});
