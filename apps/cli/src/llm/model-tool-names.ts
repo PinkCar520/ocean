@@ -24,14 +24,17 @@ export function modelToolDefinitions(tools: Record<string, any>) {
   }
   return {
     definitions,
-    // Unrecognized names remain unknown to the host. In particular a provider
-    // cannot gain access to a host tool absent from this request's catalog.
+    // Preserve unknown-tool handling by the Core; validate internal aliases
+    // before mapping model-originated calls to stable host identities.
     hostName: (name: string) => names.get(name) ?? name,
-    // Providers can ignore a published schema. Prevent a model-originated
-    // structured mutation from reaching the broader legacy host executor.
+    // Providers can ignore a published schema. Reject hidden legacy Git
+    // and noncanonical shell aliases before they reach the host executor.
     validateModelCall: (name: string, _input: unknown) => {
       if (name === 'local_git') {
         throw new Error('Legacy local_git is not a model tool. Use Bash or PowerShell for Git operations and the dedicated worktree tools for session lifecycle.');
+      }
+      if (!names.has(name) && (name === 'bash' || name === 'powershell')) {
+        throw new Error('Internal shell tool alias is not a model tool. Use the advertised Bash or PowerShell name.');
       }
     },
   };
@@ -64,8 +67,8 @@ function mapMessageToolNames(messages: readonly ModelMessage[], rename: (name: s
 
 /** The legacy AI SDK executor uses the same provider-facing catalog as Core.
  * Keep the original wrapped executor (approval, hooks and journal) rather
- * than looking up executors by the provider name. Reject invalid legacy Git
- * mutations before approval or side effects even if a provider ignores schema.
+ * than looking up executors by the provider name. Reject hidden tool names
+ * before approval or side effects even if a provider ignores schema.
  */
 export function legacyModelToolSet(tools: Record<string, any>) {
   const { definitions, hostName, validateModelCall } = modelToolDefinitions(tools);

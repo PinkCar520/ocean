@@ -43,11 +43,21 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
   const normalizedRestrictions = bashRestrictionCandidates(input.command)
     .filter(command => command !== input.command && !review.segments.includes(command))
     .map(command => policy.evaluateDecision('bash', { ...input, command }));
-  const explicitDeny = (d: PermissionDecision) => d.action === 'deny' && d.source !== 'default';
+  // The shared policy has a deliberately narrow generic Plan allowlist.
+  // This native Host can additionally prove a single literal Git read.
+  // Only a Plan-mode denial may be refined; actual Deny/Ask and managed
+  // policy decisions retain precedence. Path and sandbox checks are
+  // still performed by the Host before approval and execution.
+  const nativePlan = policy.getMode?.() === 'plan';
+  const planRead = nativePlan && isPlanReadOnlyGit(input);
+  if (nativePlan && !planRead) return 'deny';
+  const explicitDeny = (d: PermissionDecision) => d.action === 'deny' && d.source !== 'default' &&
+    !(planRead && d.source === 'plan' && !d.managedRulesOnly);
   const explicitAsk = (d: PermissionDecision) => d.action === 'ask' && d.source !== 'default';
   const gitRestrictions = gitRuleRestrictions(input.command, policy);
   if (explicitDeny(current) || parts.some(explicitDeny) || normalizedRestrictions.some(explicitDeny) || gitRestrictions.some(explicitDeny)) return 'deny';
   if (explicitAsk(current) || parts.some(explicitAsk) || normalizedRestrictions.some(explicitAsk) || gitRestrictions.some(explicitAsk)) return 'ask';
+  if (planRead && ![current, ...parts, ...normalizedRestrictions].some(d => d.managedRulesOnly)) return 'allow';
   if (!review.parsed.length) return current.action === 'deny' ? 'deny' : 'ask';
   const reference = analyzeReferenceBash(input.command);
   if (reference.kind !== 'simple') return current.action === 'deny' ? 'deny' : 'ask';

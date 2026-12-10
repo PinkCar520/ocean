@@ -108,6 +108,8 @@ it('removes checkpoint-dependent Git mutations from the model contract without c
   expect(Object.keys(generate.mock.calls[0][0].tools)).toEqual(['Bash']);
   generate.mockResolvedValueOnce({ finishReason: 'tool-calls', text: '', toolCalls: [{ toolCallId: 'read', toolName: 'local_git', input: { action: 'status' } }] });
   await expect(port.next([{ role: 'user', content: 'inspect' }])).rejects.toThrow('Legacy local_git is not a model tool');
+  generate.mockResolvedValueOnce({ finishReason: 'tool-calls', text: '', toolCalls: [{ toolCallId: 'alias', toolName: 'bash', input: { command: 'git status' } }] });
+  await expect(port.next([{ role: 'user', content: 'inspect' }])).rejects.toThrow('Internal shell tool alias is not a model tool');
   expect(hostTools.local_git.inputSchema).toBe(originalSchema);
   expect(execute).not.toHaveBeenCalled();
 });

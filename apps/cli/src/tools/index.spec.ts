@@ -315,3 +315,37 @@ it('permits reference-validated Git reads in a persisted plan without allowing s
     expect(execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: workspace, encoding: 'utf8' })).toBe('');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+it('uses verified Git discovery in native permission Plan mode while retaining explicit restrictions', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-native-plan-git-'));
+  try {
+    const workspace = path.join(root, 'repo');
+    await mkdir(workspace);
+    execFileSync('git', ['init', '-q'], { cwd: workspace });
+    await writeFile(path.join(workspace, 'source.ts'), 'original');
+    await mkdir(path.join(workspace, '.ocean'));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
+      allow: ['Bash(git add:*)'],
+      deny: ['Bash(git branch:*)'],
+      ask: ['Git(diff)'],
+    }));
+    const ctx = { cwd: workspace, userId: 'tester', sessionId: 'native-plan-git', permissionMode: 'plan' as const, permissionSources: new Set(['project'] as const) };
+    const tools = await toAgentToolSet(ctx);
+    const policy = new PermissionPolicy(workspace, undefined, { mode: 'plan', sessionId: ctx.sessionId, sources: ctx.permissionSources });
+    const auth = createCliToolAuthorization(policy, undefined, tools);
+    const evaluate = (command: string) => auth.evaluate({ runId: 'run', invocationId: 'call', toolName: 'bash', input: { command } });
+    for (const command of ['git status --short', 'git remote -v']) {
+      expect(await evaluate(command), command).toBe('allow');
+      expect(await tools.bash.beforeApproval({ command })).toBeUndefined();
+      expect((await tools.bash.execute({ command }, {})).error).toBeUndefined();
+    }
+    expect(await evaluate('git diff -- source.ts')).toBe('ask');
+    for (const command of ['git branch --show-current', 'git branch unsafe', 'git add -- source.ts', 'git status > output.txt', 'git status && echo done', 'git -c core.fsmonitor=unsafe status']) {
+      expect(await evaluate(command), command).toBe('deny');
+      expect(await tools.bash.execute({ command }, {})).toHaveProperty('error');
+    }
+    expect(await readFile(path.join(workspace, 'source.ts'), 'utf8')).toBe('original');
+    expect(execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: workspace, encoding: 'utf8' })).toBe('');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

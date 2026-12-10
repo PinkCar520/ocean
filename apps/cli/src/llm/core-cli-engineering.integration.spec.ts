@@ -441,6 +441,7 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
   const remote = join(root, 'origin.git');
   const fixtureBin = join(root, 'fixture-bin');
   const commentJournal = join(root, 'comment-journal.jsonl');
+  const commentAttempt = join(root, 'comment-attempt');
   // Use the documented gh pr comment / view CLI contract, with a hermetic
   // substitute for GitHub transport. No real GitHub credentials or network.
   // https://cli.github.com/manual/gh_pr_comment
@@ -462,7 +463,8 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
       { name: 'Bash', args: { command: 'git add -- checkout.cjs price.cjs' } },
       { name: 'Bash', args: { command: 'git commit --only -m "fix: checkout calculation" -- checkout.cjs price.cjs' } },
       { name: 'Bash', args: { command: 'git push origin main' } },
-      { name: 'Bash', args: { command: commentCommand } },
+      { name: 'Bash', args: { command: commentCommand } }, // rejected before side effect
+      { name: 'Bash', args: { command: commentCommand } }, // retry after explicit failure
       { name: 'Bash', args: { command: verifyCommentCommand } },
     ] : []),
   ];
@@ -491,13 +493,20 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
       if (n > readIndex) expect(JSON.stringify(receipts[readIndex].content)).toContain('exports.checkout');
       const verificationIndex = readIndex + 3;
       if (n > verificationIndex) expect(JSON.stringify(receipts[verificationIndex].content)).toMatch(/pass 1|ok 1/);
-      if (deliveryGit && n === calls.length - 3) {
+      if (deliveryGit && n === calls.length - 4) {
         expect(JSON.stringify(receipts.at(-1)?.content)).toContain('commitSha');
         expect(JSON.stringify(receipts.at(-1)?.content)).toContain('command_output');
       }
-      if (deliveryGit && n === calls.length - 2) {
+      if (deliveryGit && n === calls.length - 3) {
         expect(JSON.stringify(receipts.at(-1)?.content)).toContain('command_output');
         expect(JSON.stringify(receipts.at(-1)?.content)).toContain('push');
+      }
+      if (deliveryGit && n === calls.length - 2) {
+        const rejected = JSON.stringify(receipts.at(-1)?.content);
+        expect(rejected).toContain('exited with code 1');
+        expect(rejected).toContain('synthetic pre-dispatch rejection');
+        expect(rejected).not.toContain('command_output');
+        expect((await readdir(root)).includes('comment-journal.jsonl')).toBe(false);
       }
       if (deliveryGit && n === calls.length - 1) {
         expect(JSON.stringify(receipts.at(-1)?.content)).toContain('pr_comment');
@@ -574,6 +583,8 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
         '  const remote = execFileSync("git", ["--git-dir", ' + JSON.stringify(remote) + ', "rev-parse", "refs/heads/main"], {encoding:"utf8"}).trim();',
         '  assert.equal(remote, head);',
         '  assert.notEqual(head, ' + JSON.stringify(originalHead) + ');',
+        '  const attempt = ' + JSON.stringify(commentAttempt) + ';',
+        '  if (!fs.existsSync(attempt)) { fs.writeFileSync(attempt, "rejected", {flag:"wx",mode:0o600}); console.error("synthetic pre-dispatch rejection"); process.exit(1); }',
         '  fs.writeFileSync(journal, JSON.stringify({ ...comment, head }) + "\\n", {flag:"wx",mode:0o600});',
         '  console.log(comment.url);',
         '} else {',
