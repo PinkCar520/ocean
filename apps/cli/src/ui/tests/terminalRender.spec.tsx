@@ -360,6 +360,81 @@ describe('real Ink terminal design regressions', () => {
       await t.key('\r'); await vi.waitFor(() => expect(select).toHaveBeenCalledWith('headless'));
     });
   });
+  it('cancels the login menu with Escape', async () => {
+    const select = vi.fn();
+    await withTerminal(<AuthUI onSelect={select} />, 80, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('Esc to exit'));
+      await t.key('\x1b');
+      await vi.waitFor(() => expect(select).toHaveBeenCalledWith('exit'));
+    });
+  });
+
+  it.each([['\x03', 'Ctrl-C'], ['\x04', 'Ctrl-D']])('requires a second %s exit press during authorization', async (key, label) => {
+    const select = vi.fn(), save = vi.fn();
+    let signal: AbortSignal | undefined;
+    const authorize = vi.fn((_action, s: AbortSignal, status: (message: string) => void) => {
+      signal = s; status('Waiting for authorization in browser...');
+      return new Promise<{ apiKey: string }>(() => {});
+    });
+    await withTerminal(<AuthUI onSelect={select} operations={{ authorize, save }} />, 80, async t => {
+      await t.key('1');
+      await vi.waitFor(() => expect(t.read()).toContain('Waiting for authorization in browser...'));
+      await t.key(key);
+      await vi.waitFor(() => expect(t.read()).toContain('Press ' + label + ' again to exit'));
+      expect(select).not.toHaveBeenCalled();
+      expect(signal?.aborted).toBe(false);
+      await t.key(key);
+      await vi.waitFor(() => expect(select).toHaveBeenCalledWith('exit'));
+      expect(signal?.aborted).toBe(true);
+      expect(save).not.toHaveBeenCalled();
+    });
+  });
+
+  it('cancels authorization, ignores a late result and allows a fresh attempt', async () => {
+    const select = vi.fn(), save = vi.fn().mockResolvedValue(undefined);
+    let oldSignal: AbortSignal | undefined;
+    let late: (value: { apiKey: string }) => void = () => {};
+    const authorize = vi.fn()
+      .mockImplementationOnce((_action, signal: AbortSignal, status: (message: string) => void) => {
+        oldSignal = signal; status('Waiting for authorization in browser...');
+        return new Promise<{ apiKey: string }>(resolve => { late = resolve; });
+      })
+      .mockResolvedValueOnce({ apiKey: 'new-fixture-key', userId: 'fixture' });
+    await withTerminal(<AuthUI onSelect={select} operations={{ authorize, save }} />, 80, async t => {
+      await t.key('1');
+      await vi.waitFor(() => expect(t.read()).toContain('Waiting for authorization in browser...'));
+      t.reset(); await t.key('\x1b');
+      await vi.waitFor(() => expect(t.read()).toContain('Sign in with Device Code'));
+      expect(oldSignal?.aborted).toBe(true);
+      late({ apiKey: 'stale-fixture-key' });
+      await Promise.resolve();
+      expect(save).not.toHaveBeenCalled();
+      await t.key('2');
+      await vi.waitFor(() => expect(select).toHaveBeenCalledWith('headless', 'fixture'));
+      expect(save).toHaveBeenCalledExactlyOnceWith({ apiKey: 'new-fixture-key', userId: 'fixture' });
+      expect(t.read()).not.toContain('new-fixture-key');
+    });
+  });
+
+  it('supports retry after authorization failure and masks API key input', async () => {
+    const select = vi.fn(), save = vi.fn().mockResolvedValue(undefined);
+    const authorize = vi.fn().mockRejectedValue(new Error('upstream failure'));
+    await withTerminal(<AuthUI onSelect={select} operations={{ authorize, save }} />, 80, async t => {
+      await t.key('1');
+      await vi.waitFor(() => expect(t.read()).toContain('Enter to retry'));
+      t.reset(); await t.key('\r');
+      await vi.waitFor(() => expect(t.read()).toContain('Sign in with Device Code'));
+      await t.key('3');
+      await vi.waitFor(() => expect(t.read()).toContain('Enter API Key:'));
+      await t.key('fixture-secret');
+      await vi.waitFor(() => expect(t.read()).toContain('**************'));
+      expect(t.read()).not.toContain('fixture-secret');
+      t.reset(); await t.key('\x1b');
+      await vi.waitFor(() => expect(t.read()).toContain('Sign in with Device Code'));
+      expect(save).not.toHaveBeenCalled();
+    });
+  });
+
   it('renders approval and keeps denial semantics', async () => {
     const decide = vi.fn();
     const pending = { id: 'test', request: { toolName: 'bash', args: { command: 'pwd' }, sessionId: 's', workspace: '/workspace', policyVersion: 'p' }, resolve: vi.fn() };
