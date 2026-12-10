@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
 import { z } from 'zod';
 import { GitTool } from './git.js';
+import { gitReadArgs } from './gitReadArgs.js';
 import { createBashTool } from '../core-tools.js';
 
 export const gitPullCommand = 'git pull --ff-only --no-rebase --no-autostash --no-prune --no-recurse-submodules';
@@ -91,7 +92,7 @@ export function createGitAgentTool(workspace: string, storage?: PlanStorage) {
           const entries = checkpoints.flatMap((record) => record.status === 'applied' ? record.files.filter((entry) => entry.path === file) : []);
           if (!entries.length) return { error: `No applied checkpoint owns ${selected}` };
           let baseline: string | null = null;
-          try { baseline = execFileSync('git', ['show', `HEAD:${String(selected)}`], { cwd: context.cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch {}
+          try { baseline = execFileSync('git', gitReadArgs('show', [`HEAD:${String(selected)}`]), { cwd: context.cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch {}
           let digest: string | null = baseline === null ? null : hash(baseline);
           for (const entry of entries) {
             if ((entry.before === null ? null : hash(entry.before)) !== digest) return { error: `Pre-existing user changes or checkpoint gap in ${selected}` };
@@ -99,7 +100,7 @@ export function createGitAgentTool(workspace: string, storage?: PlanStorage) {
           }
           if ((input.expectedHashes as any)?.[String(selected)] !== digest) return { error: `Untracked later changes in ${selected}` };
           let indexed: string | null = null;
-          try { indexed = hash(execFileSync('git', ['show', `:${String(selected)}`], { cwd: context.cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })); } catch {}
+          try { indexed = hash(execFileSync('git', gitReadArgs('show', [`:${String(selected)}`]), { cwd: context.cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })); } catch {}
           const baselineHash = baseline === null ? null : hash(baseline);
           if (indexed !== baselineHash && indexed !== digest) return { error: `Pre-existing staged changes in ${selected}` };
 

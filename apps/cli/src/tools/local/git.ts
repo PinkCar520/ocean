@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { LocalTool, LocalToolResponse } from '../base.js';
 import { getGitStateFs, isSafeRefName } from '../../utils/git-fs.js';
 import { SecurityEngine } from '../../utils/security.js';
+import { gitReadArgs } from './gitReadArgs.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -106,7 +107,7 @@ export class GitTool extends LocalTool<GitParams, any> {
     try {
       const gitArgs = buildGitArgs(params);
       if (params.action === 'worktree_list') {
-        const { stdout } = await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd, timeout: 15_000, signal: context?.signal });
+        const { stdout } = await execFileAsync('git', gitReadArgs('worktree', ['list', '--porcelain']), { cwd, timeout: 15_000, signal: context?.signal });
         const worktrees = stdout.trim().split(/\n\n/).filter(Boolean).map((entry) => {
           const fields = Object.fromEntries(entry.split('\n').map((line) => {
             const index = line.indexOf(' ');
@@ -141,7 +142,7 @@ export class GitTool extends LocalTool<GitParams, any> {
       }
       if (params.action === 'add' || params.action === 'commit') {
         if (!params.paths?.length || !params.expectedHead || !params.expectedHashes) throw new Error('Git mutation requires an explicit reviewed file manifest, expectedHead and expectedHashes');
-        const { stdout: head } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd, signal: context?.signal });
+        const { stdout: head } = await execFileAsync('git', gitReadArgs('rev-parse', ['HEAD']), { cwd, signal: context?.signal });
         if (head.trim() !== params.expectedHead) throw new Error('HEAD changed since review');
         for (const item of params.paths) {
           if (!item || item === '.' || item.startsWith(':') || path.isAbsolute(item) || item.split(/[\\/]/).some((part) => ['..', '.git', '.ocean'].includes(part))) throw new Error('Git manifest requires explicit repository-relative files');
@@ -168,8 +169,8 @@ export class GitTool extends LocalTool<GitParams, any> {
       if (params.action === 'status') {
         const [state, { stdout: rawStatus }, upstream] = await Promise.all([
           getGitStateFs(cwd),
-          execFileAsync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd, signal: context?.signal }),
-          execFileAsync('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], { cwd, signal: context?.signal })
+          execFileAsync('git', gitReadArgs('status', ['--porcelain=v1', '-z', '--untracked-files=all']), { cwd, timeout: 30_000, maxBuffer: 2 * 1024 * 1024, signal: context?.signal }),
+          execFileAsync('git', gitReadArgs('rev-parse', ['--abbrev-ref', '--symbolic-full-name', '@{upstream}']), { cwd, timeout: 15_000, signal: context?.signal })
             .then(({ stdout }) => stdout.trim() || null, (error: { code?: unknown }) => {
               if (context?.signal?.aborted || error.code !== 128) throw error;
               return null;
@@ -209,7 +210,9 @@ export class GitTool extends LocalTool<GitParams, any> {
       }
 
       // Default to exec for complex commands
-      const { stdout, stderr } = await execFileAsync('git', [params.action, ...gitArgs], {
+      const commandArgs = params.action === 'diff' || params.action === 'log' || params.action === 'branch'
+        ? gitReadArgs(params.action, gitArgs) : [params.action, ...gitArgs];
+      const { stdout, stderr } = await execFileAsync('git', commandArgs, {
         cwd,
         timeout: 30_000,
         maxBuffer: 2 * 1024 * 1024,
@@ -225,7 +228,7 @@ export class GitTool extends LocalTool<GitParams, any> {
         success: true,
         data: {
           raw: stdout,
-          command: ['git', params.action, ...gitArgs].map((part) => JSON.stringify(part)).join(' ')
+          command: ['git', ...commandArgs].map((part) => JSON.stringify(part)).join(' ')
         },
         uiHint: 'git'
       };

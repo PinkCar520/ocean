@@ -298,3 +298,27 @@ it('refuses removal of committed work or a legacy-bound worktree without changin
     expect((await store.load(session.id, root)).worktree).toBeDefined();
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+it('uses the same hardened Git read arguments for internal structured reads and Bash', async () => {
+  const root = await repository();
+  try {
+    git(root, 'config', 'diff.external', 'false');
+    await writeFile(join(root, 'agent.ts'), 'reviewed change');
+    const tool = new GitTool(root);
+    const status = await tool.execute({ action: 'status' });
+    expect(status.success).toBe(true);
+    expect(status.data.unstaged).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'agent.ts' })]));
+    const diff = await tool.execute({ action: 'diff', paths: ['agent.ts'] });
+    expect(diff.success).toBe(true);
+    expect(diff.data.raw).toContain('+reviewed change');
+    expect(diff.data.command).toContain('--no-ext-diff');
+    expect(diff.data.command).toContain('core.fsmonitor=false');
+    const tools = await toAgentToolSet({ cwd: root, userId: 'u', sessionId: 'git-read-hardening' });
+    const shell = await tools.bash.execute({ command: 'git diff -- agent.ts' }, {});
+    expect(shell.error).toBeUndefined();
+    expect(shell.data.stdout).toContain('+reviewed change');
+    expect(git(root, 'config', 'diff.external')).toBe('false');
+    expect(git(root, 'diff', '--cached', '--name-only')).toBe('');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

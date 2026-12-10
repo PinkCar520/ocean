@@ -2,6 +2,7 @@ import { literalBashReadOnly, splitLiteralBash, analyzeReferenceBash, referenceB
 import type { PermissionDecision } from '@ocean/core/permission-policy';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 import { bashRestrictionCandidates } from '../utils/sandbox/excludedCommands.js';
+import { gitReadGlobalArgs, gitReadDiffArgs } from './local/gitReadArgs.js';
 
 /** Legacy Git rules remain restrictions on recognizable shell Git operations.
  * Reuse the existing AST/wrapper evidence; this is not a proof about arbitrary
@@ -134,8 +135,8 @@ export function hardenedBashCommand(input: {command: string; cwd?: string}): str
     let text = segment.text;
     if (read && segment.words[0] === 'rg') text = text.replace(/^rg +/, 'rg --no-config ');
     if (read?.git) {
-      text = text.replace(/^git +/, 'git --no-pager --no-optional-locks -c core.fsmonitor=false -c log.showSignature=false ');
-      if (['diff','log','show'].includes(segment.words[1])) text = text.replace(/ (diff|log|show)(?= |$)/, ' $1 --no-ext-diff --no-textconv');
+      text = text.replace(/^git +/, 'git ' + gitReadGlobalArgs.join(' ') + ' ');
+      if (['diff','log','show'].includes(segment.words[1])) text = text.replace(/ (diff|log|show)(?= |$)/, ' $1 ' + gitReadDiffArgs.join(' '));
     }
     return text + (segment.operator ? ' ' + segment.operator + ' ' : '');
   }).join('');
