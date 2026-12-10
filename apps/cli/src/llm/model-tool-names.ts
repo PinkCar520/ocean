@@ -52,15 +52,46 @@ export function modelToolDefinitions(tools: Record<string, any>) {
 /** Projection only: retain original tool IDs and signed provider blocks.
  * Durable transcript and tool journal continue using the internal names. */
 export function projectModelToolNames(messages: readonly ModelMessage[]): ModelMessage[] {
+  return mapMessageToolNames(messages, modelToolName);
+}
+
+/** Inverse projection for legacy SDK callbacks and persisted messages. */
+export function restoreHostToolNames(messages: readonly ModelMessage[], hostName: (name: string) => string): ModelMessage[] {
+  return mapMessageToolNames(messages, hostName);
+}
+
+function mapMessageToolNames(messages: readonly ModelMessage[], rename: (name: string) => string): ModelMessage[] {
   return messages.map(message => {
     if (message.role === 'assistant' && Array.isArray(message.content)) {
       return { ...message, content: message.content.map(part => part.type === 'tool-call'
-        ? { ...part, toolName: modelToolName(part.toolName) } : part) };
+        ? { ...part, toolName: rename(part.toolName) } : part) };
     }
     if (message.role === 'tool') {
       return { ...message, content: message.content.map(part => part.type === 'tool-result'
-        ? { ...part, toolName: modelToolName(part.toolName) } : part) };
+        ? { ...part, toolName: rename(part.toolName) } : part) };
     }
     return message;
   });
+}
+
+/** The legacy AI SDK executor uses the same provider-facing catalog as Core.
+ * Keep the original wrapped executor (approval, hooks and journal) rather
+ * than looking up executors by the provider name. Reject invalid legacy Git
+ * mutations before approval or side effects even if a provider ignores schema.
+ */
+export function legacyModelToolSet(tools: Record<string, any>) {
+  const { definitions, hostName, validateModelCall } = modelToolDefinitions(tools);
+  const executableTools = Object.fromEntries(Object.entries(definitions).map(([name, definition]) => {
+    const original = tools[hostName(name)];
+    if (typeof original.execute !== 'function') return [name, definition];
+    return [name, {
+      ...definition,
+      execute: async (input: unknown, options: unknown) => {
+        try { validateModelCall(name, input); }
+        catch (error) { return { error: (error as Error).message }; }
+        return original.execute(input, options);
+      },
+    }];
+  }));
+  return { tools: executableTools, hostName };
 }
