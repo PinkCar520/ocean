@@ -418,7 +418,7 @@ it('aligns legacy model shell names while preserving host approval, hooks and tr
     expect(options.messages[0].content[0].toolName).toBe('Bash');
     expect(options.messages[1].content[0].toolName).toBe('Bash');
     options.onChunk({ chunk: call });
-    await options.tools.Bash.execute(call.input, {});
+    await options.tools.Bash.execute(call.input, { toolCallId: call.toolCallId });
     options.onStepFinish({ toolCalls: [call], toolResults: [result] });
     return { text: 'done', finishReason: 'stop', responseMessages: [{ role: 'assistant', content: [call] }, { role: 'tool', content: [result] }] };
   });
@@ -429,7 +429,8 @@ it('aligns legacy model shell names while preserving host approval, hooks and tr
       local_git: { execute },
     }, approvalHandler: approval, hooks: { run: hook } as any, onToolCall, onToolResult,
   });
-  expect(approval).toHaveBeenCalledWith('bash', { command: 'git status' });
+  expect(approval).toHaveBeenCalledOnce();
+  expect(approval).toHaveBeenCalledWith('bash', { command: 'git status' }, expect.objectContaining({ toolCallId: 'new', signal: expect.any(AbortSignal) }));
   expect(hook.mock.calls.some(c => c[0] === 'PreToolUse' && c[1].tool_name === 'bash')).toBe(true);
   expect(actual.toolCalls[0].toolName).toBe('bash');
   expect(actual.toolResults[0].toolName).toBe('bash');
