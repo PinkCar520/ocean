@@ -262,3 +262,29 @@ it('native Bash authorization follows actual rules and resolved file boundaries'
     expect(await next.evaluate({runId:'r2',invocationId:'c2',toolName:'bash',input:{command:'npm run fixture -- third'}})).toBe('allow');
   } finally { await rm(root,{recursive:true,force:true}); }
 });
+
+
+it('keeps explicit Git and Bash restrictions across the recognized Git entry points', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ocean-git-policy-'));
+  try {
+    await mkdir(path.join(root, '.ocean'));
+    await writeFile(path.join(root, '.ocean', 'settings.json'), JSON.stringify({
+      deny: ['Git(commit)', 'Bash(git push:*)'],
+      ask: ['Git(add)', 'Bash(git branch:*)'],
+    }));
+    const ctx = { cwd: root, userId: 'tester', sessionId: 'git-cross-policy', permissionSources: new Set(['project'] as const) };
+    const tools = await toAgentToolSet(ctx);
+    const policy = new PermissionPolicy(root, undefined, { sessionId: ctx.sessionId, sources: ctx.permissionSources });
+    const { createCliToolAuthorization } = await import('./core-tool-authorization.js');
+    const auth = createCliToolAuthorization(policy, undefined, tools);
+    const evaluate = (toolName: string, input: Record<string, unknown>) => auth.evaluate({ runId: 'run', invocationId: 'call', toolName, input });
+    expect(await evaluate('bash', { command: 'git status && git commit -m test' })).toBe('deny');
+    expect(await evaluate('bash', { command: 'env FOO=bar git commit -m test' })).toBe('deny');
+    expect(await tools.bash.execute({ command: 'git commit -m test' }, {})).toHaveProperty('error', expect.stringContaining('denied'));
+    expect(await evaluate('bash', { command: 'git add -- file.ts' })).toBe('ask');
+    expect(await tools.bash.permissionSuggestions?.({ command: 'git add -- file.ts' })).toEqual([]);
+    expect(await evaluate('local_git', { action: 'push', remote: 'origin', branch: 'main' })).toBe('deny');
+    expect(await tools.local_git.execute({ action: 'push', remote: 'origin', branch: 'main' }, {})).toHaveProperty('error', expect.stringContaining('denied'));
+    expect(await evaluate('local_git', { action: 'branch' })).toBe('ask');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

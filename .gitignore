@@ -62,3 +62,6 @@ __pycache__/
 # Generated engineering evidence
 /reports/engineering/
 /.engineering-fixture-*/
+
+# Local Ocean file-history journals (not source or deliverables)
+/.ocean/checkpoints/

@@ -1,7 +1,28 @@
-import { literalBashReadOnly, splitLiteralBash, analyzeReferenceBash, referenceBashCreatePaths, type FilesystemPermissionSuggestion } from '@ocean/core';
+import { literalBashReadOnly, splitLiteralBash, analyzeReferenceBash, referenceBashCreatePaths, parseShellCommand, type FilesystemPermissionSuggestion } from '@ocean/core';
 import type { PermissionDecision } from '@ocean/core/permission-policy';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 import { bashRestrictionCandidates } from '../utils/sandbox/excludedCommands.js';
+
+/** Legacy Git rules remain restrictions on recognizable shell Git operations.
+ * Reuse the existing AST/wrapper evidence; this is not a proof about arbitrary
+ * scripts, aliases or dynamically generated executable names. Never import Allows. */
+function gitRuleRestrictions(command: unknown, policy: Pick<PermissionPolicy, 'evaluateDecision'>): PermissionDecision[] {
+  const decisions: PermissionDecision[] = [];
+  for (const candidate of bashRestrictionCandidates(command)) {
+    const parsed = parseShellCommand(candidate);
+    if (parsed.type !== 'command' || !/(?:^|\/)git$/.test(parsed.words[0] ?? '')) continue;
+    const args = parsed.words.slice(1);
+    let i = 0;
+    while (i < args.length && args[i].startsWith('-')) {
+      const option = args[i++];
+      if (option === '-C' || option === '-c' || ['--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path'].includes(option)) i++;
+    }
+    const verb = args[i];
+    const action = verb === 'worktree' && ['list', 'add', 'remove'].includes(args[i + 1]) ? 'worktree_' + args[i + 1] : verb;
+    decisions.push(policy.evaluateDecision('local_git', { action, command: candidate }));
+  }
+  return decisions.filter(d => (d.source === 'rule' || d.source === 'deny-rule') && d.action !== 'allow');
+}
 
 export function inspectBashCommand(input: Record<string, unknown>) {
   const parsed = splitLiteralBash(input.command);
@@ -23,8 +44,9 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
     .map(command => policy.evaluateDecision('bash', { ...input, command }));
   const explicitDeny = (d: PermissionDecision) => d.action === 'deny' && d.source !== 'default';
   const explicitAsk = (d: PermissionDecision) => d.action === 'ask' && d.source !== 'default';
-  if (explicitDeny(current) || parts.some(explicitDeny) || normalizedRestrictions.some(explicitDeny)) return 'deny';
-  if (explicitAsk(current) || parts.some(explicitAsk) || normalizedRestrictions.some(explicitAsk)) return 'ask';
+  const gitRestrictions = gitRuleRestrictions(input.command, policy);
+  if (explicitDeny(current) || parts.some(explicitDeny) || normalizedRestrictions.some(explicitDeny) || gitRestrictions.some(explicitDeny)) return 'deny';
+  if (explicitAsk(current) || parts.some(explicitAsk) || normalizedRestrictions.some(explicitAsk) || gitRestrictions.some(explicitAsk)) return 'ask';
   if (!review.parsed.length) return current.action === 'deny' ? 'deny' : 'ask';
   const reference = analyzeReferenceBash(input.command);
   if (reference.kind !== 'simple') return current.action === 'deny' ? 'deny' : 'ask';
@@ -55,6 +77,7 @@ export function bashPermissionSuggestions(input: Record<string, unknown>, policy
   const review = inspectBashCommand(input);
   if (analyzeReferenceBash(input.command).kind !== 'simple' || !review.parsed.length || (input.cwd && input.cwd !== '.') ||
       review.parsed.some(segment => changesShellState(segment.words[0]))) return [];
+  if (gitRuleRestrictions(input.command, policy).length) return [];
   const current = policy.evaluateDecision('bash', input);
   if (current.managedRulesOnly || current.action === 'deny' ||
       (current.action === 'ask' && current.source !== 'default')) return [];

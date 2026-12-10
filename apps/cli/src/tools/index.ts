@@ -5,7 +5,7 @@ import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
 import { lstat, realpath } from 'node:fs/promises';
-import { GitTool } from './local/git.js';
+import { GitTool, buildGitArgs, type GitParams } from './local/git.js';
 import * as path from 'node:path';
 import { createCheckpointTool } from './checkpoint.js';
 import { jsonSchema } from 'ai';
@@ -17,6 +17,26 @@ import { createSkillActivationTool } from './skill-tool.js';
 import { skillRevision } from '../skills/skill-revision.js';
 import { bundledSkillResourceForPath } from '../skills/bundledSkills.js';
 import { createGitAgentTool, gitPullCommand } from './local/git-agent.js';
+
+/** Apply explicit Bash restrictions to the structured Git command too.
+ * A Bash Allow never authorizes a structured Git mutation. */
+function structuredGitRestriction(input: GitParams | { action: 'pull' }, policy: PermissionPolicy): 'ask' | 'deny' | undefined {
+  if (!input || typeof input.action !== 'string') return undefined;
+  let command: string;
+  try {
+    if (input.action === 'pull') command = gitPullCommand;
+    else {
+      const args = buildGitArgs(input);
+      if (!args) return undefined;
+      const verb = input.action.startsWith('worktree_') ? 'worktree' : input.action;
+      const quote = (arg: string) => /^[a-zA-Z0-9_./:=@+-]+$/.test(arg) ? arg : "'" + arg.replace(/'/g, "'\\''") + "'";
+      const commandArgs = input.action === 'commit' ? [...args, '--only', '--', ...(input.paths ?? [])] : args;
+      command = ['git', verb, ...commandArgs].map(quote).join(' ');
+    }
+  } catch { return undefined; } // The structured tool still validates invalid inputs.
+  const decision = policy.evaluateDecision('bash', { command });
+  return (decision.source === 'rule' || decision.source === 'deny-rule') && decision.action !== 'allow' ? decision.action : undefined;
+}
 import { createTaskPlanTool, type PlanStorage } from './task-plan.js';
 import { createPowerShellTool, resolvePowerShellCommandSegments, checkPowerShellSubcommandPolicy } from './powershell.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
@@ -326,7 +346,7 @@ export async function toAgentToolSet(
         requiresApproval: (input: any) => name === 'bash' ? bashPermissionDecision(input, permissionPolicy) !== 'allow' : (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) ||
           (name === 'activate_skill' && skillHasRules(input) && !permissionPolicy.skillCommandPolicyVersion(input.skill_name)) || permissionPolicy.requiresApproval(name, input, {
           alwaysAskInBypass: name === 'powershell',
-        }),
+        }) || (name === 'local_git' && structuredGitRestriction(input, permissionPolicy) === 'ask'),
         ...(name === 'activate_skill' ? {
           skillCommandPolicyVersion: (skillId: string) => permissionPolicy.skillCommandPolicyVersion(skillId),
           skillInteractivePolicyVersion: (skillId: string) => permissionPolicy.skillInteractivePolicyVersion(skillId),
@@ -426,6 +446,9 @@ export async function toAgentToolSet(
             } catch { return 'deny'; }
           },
         } : {}),
+        ...(name === 'local_git' ? {
+          additionalPermission: async (input: any) => structuredGitRestriction(input, permissionPolicy),
+        } : {}),
         ...(name === 'bash' ? {
           additionalPermission: async (input: any) => {
             try { return await bashPathRestriction(input, (await executionContext()).cwd); }
@@ -447,9 +470,9 @@ export async function toAgentToolSet(
           },
         } : {}),
         beforeApproval: async (input: any) => {
-          if (name === 'local_git' && input?.action === 'pull' &&
-              permissionPolicy.evaluate('bash', { command: gitPullCommand }) === 'deny') {
-            return 'Permission policy denied the Git pull shell command.';
+          if (name === 'local_git' && (structuredGitRestriction(input, permissionPolicy) === 'deny' ||
+              (input?.action === 'pull' && permissionPolicy.evaluate('bash', { command: gitPullCommand }) === 'deny'))) {
+            return 'Permission policy denied the corresponding Git shell command.';
           }
           if (name === 'bash') {
             try {
@@ -487,9 +510,9 @@ export async function toAgentToolSet(
             : undefined;
         },
         execute: async (input: any, options: { abortSignal?: AbortSignal; toolCallId?: string; referenceDiscovery?: boolean; skillInvocation?: 'user'; skillFork?: ToolContext['skillFork'] }) => {
-          if (name === 'local_git' && input?.action === 'pull' &&
-              permissionPolicy.evaluate('bash', { command: gitPullCommand }) === 'deny') {
-            return { error: 'Permission policy denied the Git pull shell command.' };
+          if (name === 'local_git' && (structuredGitRestriction(input, permissionPolicy) === 'deny' ||
+              (input?.action === 'pull' && permissionPolicy.evaluate('bash', { command: gitPullCommand }) === 'deny'))) {
+            return { error: 'Permission policy denied the corresponding Git shell command.' };
           }
           if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return { error: `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.` };

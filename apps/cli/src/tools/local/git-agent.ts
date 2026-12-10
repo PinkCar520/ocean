@@ -78,7 +78,12 @@ export function createGitAgentTool(workspace: string, storage?: PlanStorage) {
       }
       if (input.action === 'worktree_remove' && context.cwd !== workspace) return { error: 'Leave the active worktree before removing it' };
       if (input.action === 'add' || input.action === 'commit') {
-        if (!Array.isArray(input.checkpointIds) || !input.checkpointIds.length || !Array.isArray(input.paths)) return { error: 'Applied checkpoint ownership is required for every selected file' };
+        if (!Array.isArray(input.paths) || !input.paths.length) return { error: 'Git add/commit requires explicit selected file paths.' };
+        if (!Array.isArray(input.checkpointIds) || !input.checkpointIds.length) return { error: 'Applied checkpoint ownership is required for every selected file' };
+        if (typeof input.expectedHead !== 'string' || !input.expectedHead) return { error: 'Missing expectedHead. Review the current Git status before retrying.' };
+        if (!input.expectedHashes || typeof input.expectedHashes !== 'object' || input.paths.some(selected => !Object.hasOwn(input.expectedHashes as object, String(selected)))) {
+          return { error: 'Missing expectedHashes for selected files. Review the checkpoint diff before retrying.' };
+        }
         const checkpoints = await Promise.all(input.checkpointIds.map((id) => new Checkpoints(context).get(String(id))));
         const hash = (text: string) => createHash('sha256').update(text).digest('hex');
         for (const selected of input.paths) {

@@ -187,3 +187,17 @@ it('P0: a concurrent HEAD change rejects the stale manifest without changing ind
   expect(await readFile(join(root, 'agent.ts'), 'utf8')).toBe('agent change');
  } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+it('reports missing review inputs rather than falsely claiming later file changes', async () => {
+  const root = await repository();
+  try {
+    const context = { cwd: root, userId: 'u', sessionId: 's' };
+    const checkpointId = await new Checkpoints(context).change([{ path: 'agent.ts', content: 'changed' }]);
+    const tool = createGitAgentTool(root);
+    const input = { action: 'add', paths: ['agent.ts'], checkpointIds: [checkpointId] };
+    expect(await tool.execute(input, context)).toHaveProperty('error', expect.stringContaining('Missing expectedHead'));
+    expect(await tool.execute({ ...input, expectedHead: git(root, 'rev-parse', 'HEAD') }, context)).toHaveProperty('error', expect.stringContaining('Missing expectedHashes'));
+    expect(git(root, 'diff', '--cached', '--name-only')).toBe('');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
