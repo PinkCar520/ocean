@@ -3,6 +3,7 @@ import { cliColors } from '../design/tokens.js';
 import React, { useState, useRef, useEffect } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
 import { renderTerminal } from '../terminal/renderTerminal.js';
+import { CursorText } from '../terminal/CursorText.js';
 import { useExitOnCtrlCD } from '../../hooks/useExitOnCtrlCD.js';
 
 export type AuthAction = 'browser' | 'headless' | 'apiKey' | 'exit' | 'cancel';
@@ -32,7 +33,17 @@ export function AuthUI({ onSelect, operations }: AuthAppProps) {
   const [keyValue, setKeyValue] = useState('');
   const active = useRef<AbortController | null>(null);
   const completed = useRef(false);
-  const { write } = useStdout();
+  const { write, stdout } = useStdout();
+  const [terminalColumns, setTerminalColumns] = useState(() => stdout.columns || 80);
+  useEffect(() => {
+    const resize = () => setTerminalColumns(stdout.columns || 80);
+    resize();
+    stdout.on('resize', resize);
+    return () => { stdout.off('resize', resize); };
+  }, [stdout]);
+  // Outer panel and inner field each reserve two border and two padding cells.
+  const keyColumns = Math.max(2, Math.min(60, terminalColumns - 8));
+  const maskedKey = '*'.repeat(Math.min(keyValue.length, 32, keyColumns - 1));
   const transition = (next: Phase) => { phaseRef.current = next; setPhase(next); };
   const cancelAttempt = () => { const previous = active.current; active.current = null; previous?.abort(); };
   const finish = (action: AuthAction, userId?: string) => {
@@ -139,7 +150,13 @@ export function AuthUI({ onSelect, operations }: AuthAppProps) {
             </Text>
           </Box>
         ))}
-      </> : phase === 'key' ? <Text>Enter API Key: {'*'.repeat(Math.min(keyValue.length, 32))}</Text>
+      </> : phase === 'key' ? <Box flexDirection="column">
+        <Text>Enter API Key:</Text>
+        <Box borderStyle="round" borderColor={cliColors.muted} paddingX={1} alignSelf="flex-start" width={keyColumns + 4}>
+          <CursorText value={maskedKey} offset={maskedKey.length} columns={keyColumns}
+            active maxLines={1} placeholder={'Paste your API key'.slice(0, Math.max(0, keyColumns - 2))} />
+        </Box>
+      </Box>
         : <Text color={phase === 'error' ? 'red' : undefined}>{status}</Text>}
       <Box marginTop={1}><Text dimColor italic>{hint}</Text></Box>
     </Box>
