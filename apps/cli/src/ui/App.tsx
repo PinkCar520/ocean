@@ -49,6 +49,7 @@ import { MessageInput } from './composer/MessageInput.js';
 import { explicitShellCommand } from './composer/shellCompletion.js';
 import { PromptHistory } from '../history.js';
 import type { OceanInputHandler } from '../hooks/useOceanInput.js';
+import { useExitOnCtrlCD } from '../hooks/useExitOnCtrlCD.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 
@@ -158,9 +159,8 @@ export function InkApp(props: InkAppProps) {
   const [commandOutput, setCommandOutput] = useState<string | null>(null);
   const [commandType, setCommandType] = useState<'help' | 'model' | 'skills' | 'tools' | 'mcp' | 'tasks' | 'error' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [showExitHint, setShowExitHint] = useState(false);
-  const exitHintArmed = useRef(false);
-  const exitHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitConfirmation = useExitOnCtrlCD(exit);
+  const showExitHint = exitConfirmation.pending !== null;
   const activeAbortController = useRef<AbortController | null>(null);
   const submissionGuard = useRef(new SubmissionGuard()).current;
   const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([]);
@@ -191,10 +191,6 @@ export function InkApp(props: InkAppProps) {
     const { height } = measureElement(element);
     setFrameHeight(prev => (prev === height ? prev : height));
   });
-
-  useEffect(() => () => {
-    if (exitHintTimer.current) clearTimeout(exitHintTimer.current);
-  }, []);
 
   useEffect(() => {
     const resolved = props.modelRouter.resolveModel(props.modelRouter.getSelection().model ?? undefined);
@@ -726,15 +722,7 @@ export function InkApp(props: InkAppProps) {
     }
     if (input === 'c' && key.ctrl && composerVoiceCancel.current?.()) return;
     if (input === 'c' && key.ctrl) {
-      // 连续按两次 Ctrl-C 才退出，第一次给出提示。
-      if (exitHintArmed.current) exit();
-      exitHintArmed.current = true;
-      setShowExitHint(true);
-      if (exitHintTimer.current) clearTimeout(exitHintTimer.current);
-      exitHintTimer.current = setTimeout(() => {
-        exitHintArmed.current = false;
-        setShowExitHint(false);
-      }, 2000);
+      exitConfirmation.press('Ctrl-C');
       return;
     }
     composerInput.current?.(input, key);
