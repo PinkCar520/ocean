@@ -63,5 +63,5 @@ __pycache__/
 /reports/engineering/
 /.engineering-fixture-*/
 
-# Local Ocean file-history journals (not source or deliverables)
+# Local Ocean checkpoint journals (not source or deliverables)
 /.ocean/checkpoints/

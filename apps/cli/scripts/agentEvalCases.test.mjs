@@ -69,7 +69,7 @@ test('workspace verifier accepts only the current session checkpoint chain and r
   const userId = 'agent-eval', sessionId = randomUUID(), source = 'original', middle = 'edited', final = 'final';
   const digest = value => createHash('sha256').update(value).digest('hex');
   const candidate = join(project, 'solution.cjs');
-  const ocean = join(home, '.ocean'), history = join(ocean, 'file-history'), checkpoints = join(history, digest(project));
+  const ocean = join(home, '.ocean'), history = join(ocean, 'checkpoints'), checkpoints = join(history, digest(project));
   const journal = join(checkpoints, digest(JSON.stringify([userId, sessionId])));
   const identity = { userId, sessionId, source, home };
   async function record(before, after, patch = {}) {

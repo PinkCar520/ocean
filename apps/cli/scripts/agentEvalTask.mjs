@@ -70,7 +70,7 @@ export async function verifyEvalWorkspace(project, { sessionId, userId, source, 
   await requireEntries(root, ['solution.cjs']);
   assert.ok(typeof home === 'string' && home.length > 0);
   const ocean = join(await realpath(home), '.ocean');
-  const history = join(ocean, 'file-history');
+  const history = join(ocean, 'checkpoints');
   const workspaceKey = digestText(root);
   const checkpoints = join(history, workspaceKey);
   const scope = digestText(JSON.stringify([userId, sessionId]));
