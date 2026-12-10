@@ -5,8 +5,8 @@ import { Box, Text, useInput, useStdout } from 'ink';
 import { renderTerminal } from '../terminal/renderTerminal.js';
 import { useExitOnCtrlCD } from '../../hooks/useExitOnCtrlCD.js';
 
-export type AuthAction = 'browser' | 'headless' | 'apiKey' | 'exit';
-type LoginAction = Exclude<AuthAction, 'exit'>;
+export type AuthAction = 'browser' | 'headless' | 'apiKey' | 'exit' | 'cancel';
+type LoginAction = Exclude<AuthAction, 'exit' | 'cancel'>;
 export type AuthCredentials = { apiKey: string; userId?: string };
 export type AuthOperations = {
   authorize(action: 'browser' | 'headless', signal: AbortSignal, status: (message: string, url?: string) => void): Promise<AuthCredentials>;
@@ -20,7 +20,7 @@ const options = [
   { label: '1. Sign in with Browser (Recommended)', value: 'browser' },
   { label: '2. Sign in with Device Code', value: 'headless' },
   { label: '3. Provide your own API Key', value: 'apiKey' },
-  { label: '4. Cancel', value: 'exit' },
+  { label: '4. Cancel', value: 'cancel' },
 ] as const;
 type Phase = 'menu' | 'key' | 'waiting' | 'error' | 'saving';
 
@@ -87,7 +87,7 @@ export function AuthUI({ onSelect, operations }: AuthAppProps) {
     })();
   };
   const choose = (action: AuthAction) => {
-    if (action === 'exit' || !operations) { finish(action); return; }
+    if (action === 'exit' || action === 'cancel' || !operations) { finish(action); return; }
     exit.reset();
     if (action === 'apiKey') { setKeyValue(''); transition('key'); return; }
     start(action);
@@ -99,7 +99,7 @@ export function AuthUI({ onSelect, operations }: AuthAppProps) {
       exit.press(input === 'c' ? 'Ctrl-C' : 'Ctrl-D'); return;
     }
     if (key.escape) {
-      if (phaseRef.current === 'menu') finish('exit');
+      if (phaseRef.current === 'menu') finish('cancel');
       else menu();
       return;
     }
