@@ -1,7 +1,16 @@
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { Checkpoints as CoreCheckpoints } from '@ocean/core/checkpoints';
+let historyHome: string;
+beforeEach(async () => {
+  historyHome = await mkdtemp(join(tmpdir(), 'ocean-history-home-'));
+  vi.stubEnv('HOME', historyHome);
+  vi.stubEnv('USERPROFILE', historyHome);
+});
+afterEach(async () => { vi.unstubAllEnvs(); await rm(historyHome, { recursive: true, force: true }); });
 import { Checkpoints } from './checkpoints.js';
 describe('file checkpoints', () => {
   it('rolls back create/modify/delete and protects subsequent user edits', async () => {
@@ -45,7 +54,7 @@ it('does not modify the target when snapshot persistence fails', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-cp-fail-'));
   try {
     await writeFile(join(root, 'source'), 'old');
-    await writeFile(join(root, '.ocean'), 'not a directory');
+    await writeFile(join(historyHome, '.ocean'), 'not a directory');
     const result = await createFileWriteTool().execute({ path: 'source', content: 'new' }, { cwd: root, userId: 'u', sessionId: 's' });
     expect(result.error).toBeDefined();
     expect(await readFile(join(root, 'source'), 'utf8')).toBe('old');
@@ -157,4 +166,40 @@ it('rejects unsupported text before preparing or mutating any file in a batch', 
       expect(await cp.list()).toEqual([]);
     }
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+it('stores new CLI checkpoints outside Git workspaces and retains legacy rollback compatibility', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-cp-migration-'));
+  try {
+    const context = { cwd: root, userId: 'u', sessionId: 's' };
+    const cp = new Checkpoints(context);
+    await writeFile(join(root, 'a'), 'old');
+    const id = await cp.change([{ path: 'a', content: 'new' }]);
+    const realRoot = await import('node:fs/promises').then(fs => fs.realpath(root));
+    const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+    const journal = join(historyHome, '.ocean', 'file-history', digest(realRoot), digest(JSON.stringify(['u', 's'])), id + '.json');
+    expect(JSON.parse(await readFile(journal, 'utf8'))).toMatchObject({ id, status: 'applied' });
+    await expect(readFile(join(root, '.ocean', 'checkpoints', id + '.json'))).rejects.toThrow();
+    const { lstat } = await import('node:fs/promises');
+    await expect(lstat(join(root, '.ocean'))).rejects.toThrow();
+    if (process.platform !== 'win32') expect((await lstat(journal)).mode & 0o077).toBe(0);
+    const old = await new CoreCheckpoints(context).change([{ path: 'a', content: 'legacy' }]);
+    expect((await cp.list()).map(record => record.id).sort()).toEqual([id, old].sort());
+    await cp.rollback(old);
+    expect(await readFile(join(root, 'a'), 'utf8')).toBe('new');
+    await cp.rollback(id);
+    expect(await readFile(join(root, 'a'), 'utf8')).toBe('old');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('isolates identical session identities across canonical workspaces', async () => {
+  const roots = await Promise.all([mkdtemp(join(tmpdir(), 'ocean-history-a-')), mkdtemp(join(tmpdir(), 'ocean-history-b-'))]);
+  try {
+    const a = new Checkpoints({ cwd: roots[0], userId: 'u', sessionId: 's' });
+    const b = new Checkpoints({ cwd: roots[1], userId: 'u', sessionId: 's' });
+    const id = await a.change([{ path: 'a', content: 'new' }]);
+    expect(await b.list()).toEqual([]);
+    await expect(b.get(id)).rejects.toThrow();
+  } finally { await Promise.all(roots.map(root => rm(root, { recursive: true, force: true }))); }
 });

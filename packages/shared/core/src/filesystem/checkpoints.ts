@@ -19,25 +19,85 @@ interface Checkpoint { version: 1; id: string; sessionId: string; userId: string
 
 /** Local journals reuse atomic file persistence; interrupted changes are inspected, never replayed. */
 export class Checkpoints {
-  constructor(private readonly context: ToolContext) {}
-  private async coordinated<T>(action: () => Promise<T>): Promise<T> {
-    return locks.withLock(await fs.realpath(this.context.cwd), async () => {
-      await this.directory();
-      const root = await fs.realpath(this.context.cwd);
-      return withProcessFileLock(path.join(root, '.ocean', 'checkpoints', '.workspace.lock'), action, { timeoutMs: 500 });
-    });
+  /** historyHome is supplied by the trusted Host, never model input.
+   * Gateway retains its configured workspace-backed storage by default. */
+  constructor(private readonly context: ToolContext, private readonly historyHome?: string) {}
+
+  private scope(): string {
+    return createHash('sha256').update(JSON.stringify([this.context.userId, this.context.sessionId])).digest('hex');
   }
-  private async directory(): Promise<string> {
-    const root = await fs.realpath(this.context.cwd);
-    const scope = createHash('sha256').update(JSON.stringify([this.context.userId, this.context.sessionId])).digest('hex');
+
+  private async checkedDirectory(root: string, parts: string[], create: boolean, privateFrom = parts.length): Promise<string | undefined> {
     let dir = root;
-    for (const part of ['.ocean', 'checkpoints', scope]) {
-      dir = path.join(dir, part);
-      try { await fs.mkdir(dir, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-      const info = await fs.lstat(dir);
-      if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Unsafe checkpoint directory');
+    for (let i = 0; i < parts.length; i++) {
+      dir = path.join(dir, parts[i]);
+      if (create) {
+        try { await fs.mkdir(dir, { mode: 0o700 }); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+      }
+      try {
+        const info = await fs.lstat(dir);
+        if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Unsafe checkpoint directory');
+        if (i >= privateFrom && process.platform !== 'win32' &&
+            ((info.mode & 0o077) !== 0 || (process.getuid && info.uid !== process.getuid()))) {
+          throw new Error('Checkpoint history directory is not private');
+        }
+      } catch (error) {
+        if (!create && (error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+      }
     }
     return dir;
+  }
+
+  private async workspaceDirectory(): Promise<string> {
+    const root = await fs.realpath(this.context.cwd);
+    if (!this.historyHome) return (await this.checkedDirectory(root, ['.ocean', 'checkpoints'], true))!;
+    const home = await fs.realpath(this.historyHome);
+    // Reference fileHistory.ts keeps backups outside normal repositories.
+    // Canonical workspace identity prevents same-session IDs crossing roots.
+    const workspaceKey = createHash('sha256').update(root).digest('hex');
+    return (await this.checkedDirectory(home, ['.ocean', 'file-history', workspaceKey], true, 1))!;
+  }
+
+  private async directory(): Promise<string> {
+    return (await this.checkedDirectory(await this.workspaceDirectory(), [this.scope()], true, this.historyHome ? 0 : 1))!;
+  }
+
+  private async legacyDirectory(scope: boolean): Promise<string | undefined> {
+    if (!this.historyHome) return undefined;
+    const root = await fs.realpath(this.context.cwd);
+    return this.checkedDirectory(root, ['.ocean', 'checkpoints', ...(scope ? [this.scope()] : [])], false);
+  }
+
+  private async coordinated<T>(action: () => Promise<T>): Promise<T> {
+    return locks.withLock(await fs.realpath(this.context.cwd), async () => {
+      const dir = await this.workspaceDirectory();
+      await this.directory();
+      return withProcessFileLock(path.join(dir, '.workspace.lock'), async () => {
+        // Coordinate with existing legacy journals while old records remain.
+        // No legacy directory is created for a new CLI workspace.
+        const legacy = await this.legacyDirectory(false);
+        return legacy ? withProcessFileLock(path.join(legacy, '.workspace.lock'), action, { timeoutMs: 500 }) : action();
+      }, { timeoutMs: 500 });
+    });
+  }
+
+  private async recordPath(id: string): Promise<{ file: string; legacy: boolean }> {
+    if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error('Invalid checkpoint id');
+    const current = path.join(await this.directory(), id + '.json');
+    const legacy = await this.legacyDirectory(true);
+    if (!legacy) return { file: current, legacy: false };
+    const old = path.join(legacy, id + '.json');
+    const exists = async (file: string) => {
+      try { await fs.lstat(file); return true; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+    };
+    if (await exists(old)) {
+      if (await exists(current)) throw new Error('Duplicate checkpoint identity across storage locations');
+      return { file: old, legacy: true };
+    }
+    return { file: current, legacy: false };
   }
   private async target(value: string): Promise<string> {
     const lexical = path.resolve(this.context.cwd, value);
@@ -79,12 +139,13 @@ export class Checkpoints {
   private async save(record: Checkpoint): Promise<void> {
     const serialized = JSON.stringify(record);
     if (Buffer.byteLength(serialized) > 24 * 1024 * 1024) throw new Error('Checkpoint exceeds 24 MB limit');
-    await atomicWriteFile(path.join(await this.directory(), `${record.id}.json`), serialized, { defaultMode: 0o600 });
+    const { file } = await this.recordPath(record.id);
+    await atomicWriteFile(file, serialized, { defaultMode: 0o600 });
   }
   async get(id: string): Promise<Checkpoint> {
-    if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error('Invalid checkpoint id');
-    const file = path.join(await this.directory(), `${id}.json`);
+    const { file, legacy } = await this.recordPath(id);
     const info = await fs.lstat(file);
+    if (this.historyHome && !legacy && (info.nlink !== 1 || (process.platform !== 'win32' && ((info.mode & 0o077) !== 0 || (process.getuid && info.uid !== process.getuid()))))) throw new Error('Checkpoint history file is not private');
     if (!info.isFile() || info.isSymbolicLink() || info.size > 24 * 1024 * 1024) throw new Error('Unsafe checkpoint file');
     const record = JSON.parse(await fs.readFile(file, 'utf8')) as Checkpoint;
     if (record.version !== 1 || record.id !== id || record.sessionId !== this.context.sessionId || record.userId !== this.context.userId || !Array.isArray(record.files) || !record.files.length || record.files.length > 20 || !['prepared', 'applied', 'rolling_back', 'rolled_back'].includes(record.status)) throw new Error('Invalid checkpoint');
@@ -98,7 +159,11 @@ export class Checkpoints {
   }
   async list(): Promise<Checkpoint[]> {
     const entries = await fs.readdir(await this.directory());
-    return Promise.all(entries.filter((name) => name.endsWith('.json')).map((name) => this.get(name.slice(0, -5))));
+    const legacy = await this.legacyDirectory(true);
+    if (legacy) entries.push(...await fs.readdir(legacy));
+    const records = entries.filter(name => name.endsWith('.json'));
+    if (new Set(records).size !== records.length) throw new Error('Duplicate checkpoint identity across storage locations');
+    return Promise.all(records.map(name => this.get(name.slice(0, -5))));
   }
   async diff(id: string) {
     const record = await this.get(id);

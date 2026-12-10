@@ -60,18 +60,23 @@ async function requireEntries(path, expected) {
  * A valid directed trail must consume every record from original to final bytes.
  * No raw paths, file contents or checkpoint records enter the Eval report.
  */
-export async function verifyEvalWorkspace(project, { sessionId, userId, source }) {
+export async function verifyEvalWorkspace(project, { sessionId, userId, source, home }) {
   assert.ok(typeof sessionId === 'string' && checkpointIdPattern.test(sessionId));
   assert.equal(userId, 'agent-eval');
   const root = await realpath(project);
   const candidate = join(root, 'solution.cjs');
-  await requireEntries(root, ['solution.cjs', '.ocean']);
-  const ocean = join(root, '.ocean');
-  const checkpoints = join(ocean, 'checkpoints');
+  // The CLI Host writes private history outside the candidate workspace.
+  // Do not loosen the workspace oracle: reject *all* extra project entries.
+  await requireEntries(root, ['solution.cjs']);
+  assert.ok(typeof home === 'string' && home.length > 0);
+  const ocean = join(await realpath(home), '.ocean');
+  const history = join(ocean, 'file-history');
+  const workspaceKey = digestText(root);
+  const checkpoints = join(history, workspaceKey);
   const scope = digestText(JSON.stringify([userId, sessionId]));
   const journal = join(checkpoints, scope);
-  for (const dir of [ocean, checkpoints, journal]) await requirePrivateEntry(dir, true);
-  await requireEntries(ocean, ['checkpoints']);
+  for (const dir of [history, checkpoints, journal]) await requirePrivateEntry(dir, true);
+  await requireEntries(history, [workspaceKey]);
   await requireEntries(checkpoints, [scope]);
   const names = await readdir(journal);
   assert.ok(names.length >= 1 && names.length <= 64);

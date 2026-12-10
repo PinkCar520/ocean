@@ -36,7 +36,7 @@ export async function executeEvalTask({ task, project, home, entry, mode, model,
     onStage('provider_usage');
     if (!stats.usageComplete) throw Error('Provider did not report token usage');
     onStage('workspace_integrity');
-    workspaceEvidence = await verifyEvalWorkspace(project, { sessionId: result.sessionId, userId: 'agent-eval', source: task.source });
+    workspaceEvidence = await verifyEvalWorkspace(project, { sessionId: result.sessionId, userId: 'agent-eval', source: task.source, home });
     return workspaceEvidence;
   } finally {
     if (server.listening) { server.closeAllConnections(); await new Promise(done => server.close(done)); }
