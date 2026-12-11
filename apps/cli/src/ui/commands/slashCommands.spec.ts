@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { COMMANDS, builtinCommandName, commandCatalog, commandSuggestions, commandArgumentHint, commandUsageScores } from './slashCommands.js';
+import { COMMANDS, builtinCommandName, commandCatalog, commandSuggestions, commandArgumentHint, commandUsageScores, isCommandInvocation } from './slashCommands.js';
 import { readFileSync } from 'node:fs';
 
 it('keeps help, completion and the actual native dispatch names in sync', () => {
@@ -19,6 +19,20 @@ it('keeps help, completion and the actual native dispatch names in sync', () => 
   expect(builtinCommandName('/allowed-tools')).toBe('/permissions');
   expect(builtinCommandName('/continue')).toBe('/resume');
   expect(builtinCommandName('/sessions')).toBeUndefined();
+});
+
+it('dispatches only a bare leading command word and leaves glued prose to the model', () => {
+  expect(isCommandInvocation('/status')).toBe(true);
+  expect(isCommandInvocation('  /STATUS  ')).toBe(true);
+  expect(isCommandInvocation('/status 这是？')).toBe(true);
+  expect(isCommandInvocation('/allowed-tools x')).toBe(true);
+  expect(isCommandInvocation('/asdf')).toBe(true);
+  expect(isCommandInvocation('/status这是？')).toBe(false);
+  expect(isCommandInvocation('/status，')).toBe(false);
+  expect(isCommandInvocation('/状态')).toBe(false);
+  expect(isCommandInvocation('ocean/cli /status这是？')).toBe(false);
+  expect(isCommandInvocation('explain /status')).toBe(false);
+  expect(isCommandInvocation('')).toBe(false);
 });
 
 it('resolves canonical names and aliases, live availability, and dynamic source collisions', () => {

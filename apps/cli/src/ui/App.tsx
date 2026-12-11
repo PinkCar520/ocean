@@ -98,7 +98,7 @@ export interface InkAppProps {
 import { resolveApiKey, removeCredentials, getAutoUserId, LOGOUT_SUCCESS_MESSAGE, LOGOUT_ENV_KEY_MESSAGE } from '../utils/auth.js';
 import { ensureAuth } from '../utils/interactiveAuth.js';
 import { diagnosticCommand } from '../observability/debugLog.js';
-import { builtinCommandName, commandUsageScores } from './commands/slashCommands.js';
+import { builtinCommandName, commandUsageScores, isCommandInvocation } from './commands/slashCommands.js';
 import { allowedReferenceTool, attachReferences, referencePromptForHistory } from './references/contextReferences.js';
 import { filterReferenceFiles, ReferenceGitIndexCache } from './references/contextReferenceIndex.js';
 import { loadSubagents } from '../subagents/delegate.js';
@@ -337,7 +337,7 @@ export function InkApp(props: InkAppProps) {
     }
     const manualSkill = manualSkillInput(trimmed,props.skills);
     const mcpPrompt = !manualSkill && isMcpPromptCommand(trimmed);
-    if (trimmed.startsWith('/') && !mcpPrompt && (builtinCommandName(trimmed) || !manualSkill)) {
+    if (!mcpPrompt && !manualSkill && isCommandInvocation(trimmed)) {
       try {
         const prompt = await handleCommand(trimmed);
         if (!prompt) return;

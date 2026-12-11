@@ -580,7 +580,9 @@ export function MessageInput({
   const ghost = shellGhost??(slashSuggestions && cursorOffset === value.length && activeMatches[selectedIndex]?.name.startsWith(value)
     ? activeMatches[selectedIndex].name.slice(value.length) : hint ?? '');
   const firstSpace = value.indexOf(' ');
-  const highlightEnd = value.startsWith('/') ? (firstSpace === -1 ? value.length : firstSpace) : 0;
+  // Accent only a bare command word: `/status这是？` is prose, not an invocation.
+  const commandWord = /^\/[a-zA-Z0-9_:-]*/.exec(value)?.[0].length ?? 0;
+  const highlightEnd = Math.min(commandWord, firstSpace === -1 ? value.length : firstSpace);
   const maxLines = Math.max(1, Math.floor(terminalRows / 2) - 3);
 
   if (historySearch.state) return <HistorySearchDialog {...historySearch.state} active={isActive && !isThinking} />;

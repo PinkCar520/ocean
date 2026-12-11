@@ -47,6 +47,17 @@ export function builtinCommandName(input: string): string | undefined {
   return BUILTINS.find(command => command.name === name || command.aliases?.includes(name))?.name;
 }
 
+/** A command is invoked by one bare leading word. Prose that merely starts with
+ * a command name — `/status这是？` — is a question about the command, not an
+ * invocation, so it stays a model prompt. An unrecognized command word still
+ * reaches the dispatcher, which reports it. */
+const COMMAND_WORD = /^\/[a-zA-Z0-9_:-]+$/;
+const BUILTIN_NAMES = new Set(BUILTINS.flatMap(command => [command.name, ...(command.aliases ?? [])]).map(name => name.toLowerCase()));
+export function isCommandInvocation(input: string): boolean {
+  const token = input.trim().split(/\s+/)[0] ?? '';
+  return token.startsWith('/') && (BUILTIN_NAMES.has(token.toLowerCase()) || COMMAND_WORD.test(token));
+}
+
 /** Availability is evaluated on every read, not captured by a stale suggestion cache.
  * Keep Ocean's existing menu order; native names and aliases always retain priority. */
 export function commandCatalog(dynamic: readonly CommandDescriptor[] = []): CommandDescriptor[] {

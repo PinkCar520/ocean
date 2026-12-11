@@ -2,7 +2,7 @@ import { exportConversation } from './commands/export.js';
 import { sessionDiagnosticKey } from './observability/sessionScope.js';
 import { buildDebugPrompt } from './skills/bundled/debug.js';
 import { diagnosticCommand } from './observability/debugLog.js';
-import { builtinCommandName } from './ui/commands/slashCommands.js';
+import { builtinCommandName, isCommandInvocation } from './ui/commands/slashCommands.js';
 import { resolveResumeSession, resumableSessions, safeSessionText } from './utils/resumeSessions.js';
 import { StdioSdkMcpHost } from './mcp/stdio-sdk-transport.js';
 import { StdioApproval } from './approval/stdio-approval.js';
@@ -885,7 +885,7 @@ async function runReadlineRepl(options: ReplOptions) {
       if (/^\/debug\s+diagnose(?:\s|$)/i.test(trimmed)) {
         trimmed = buildDebugPrompt(sessionDiagnosticKey(options.workspace, activeSession.session.id), trimmed.replace(/^\/debug\s+diagnose\s*/i, ''));
       }
-      if (trimmed.startsWith('/') && (builtinCommandName(trimmed) || !skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0]))) {
+      if (isCommandInvocation(trimmed) && !skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0])) {
         await handleCommand(trimmed, rl, modelRouter, mcpTools, skills, messages, {
           store: sessionStore,
           activeSession,
