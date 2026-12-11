@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { Box, Text, useStdout } from 'ink';
-import wrapAnsi from 'wrap-ansi';
+import { filterHistory, historyLines, historyMatchLine, clampHistoryPosition, moveHistory, nextHistoryMatch, type HistoryPosition } from '../conversation/historyNavigation.js';
 import { useOceanInput, type OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { CursorText } from '../terminal/CursorText.js';
 import { cliColors } from '../design/tokens.js';
@@ -18,10 +18,13 @@ const approvalLabels: Record<string, string> = {
 
 export type TranscriptEntry = { title: string; text: string; user?: boolean; metadata?: string };
 
-export function transcriptEntries(view: MessageView): TranscriptEntry[] {
+const recordedEntryCache = new WeakMap<readonly import('ai').ModelMessage[], readonly TranscriptEntry[]>();
+function recordedEntries(messages: readonly import('ai').ModelMessage[]): readonly TranscriptEntry[] {
+  const cached = recordedEntryCache.get(messages);
+  if (cached) return cached;
   const entries: TranscriptEntry[] = [];
-  const history = projectToolHistory(view.messages);
-  view.messages.forEach((message, index) => {
+  const history = projectToolHistory(messages);
+  messages.forEach((message, index) => {
     if (message.role === 'user') {
       entries.push({ title: 'You', text: sanitizeTerminalText(referencePromptForHistory(message.content)), user: true });
     }
@@ -59,6 +62,12 @@ export function transcriptEntries(view: MessageView): TranscriptEntry[] {
     }
     flushText();
   });
+  recordedEntryCache.set(messages, entries);
+  return entries;
+}
+
+export function transcriptEntries(view: MessageView): TranscriptEntry[] {
+  const entries = [...recordedEntries(view.messages)];
   for (const call of view.toolCalls) {
     entries.push({ title: toolTitle(call.name), text: detailedToolText(call, view.toolResults.find(result => result.id === call.id), true) });
   }
@@ -90,41 +99,47 @@ export function TranscriptPanel({ entries, inputRouter, active, onClose }: {
   };
   const width = Math.max(2, size.columns - 6);
   const page = Math.max(1, size.rows - 17);
-  const matches = (query: string) => {
-    const needle = query.trim().toLowerCase();
-    return needle ? entries.filter(entry => ([entry.title, entry.metadata, entry.text].join('\n')).toLowerCase().includes(needle)) : entries;
-  };
-  const linesFor = (entry?: TranscriptEntry) => entry
-    ? wrapAnsi(entry.text.replace(/\t/g, '    '), width, { hard: true, trim: false }).split('\n') : [];
+  const matches = (query: string) => filterHistory(entries,query);
+  const linesFor = (entry?: TranscriptEntry) => historyLines(entry,width);
+  const lineCount = (entry: TranscriptEntry) => linesFor(entry).length;
+  const select = (next: HistoryPosition) => setPosition(next.entry,next.line);
   const { value, cursorOffset } = useOceanInput({
     inputRouter, isActive: active, multiline: false, killRing: false, columns: Math.max(2, width - 8),
-    onChange: () => setPosition(0, 0),
+    onChange: query => {
+      const filtered = matches(query);
+      select({entry:0,line:historyMatchLine(filtered[0],query,width,page)});
+    },
     onKey: (input, key, query) => {
       if (key.escape || (key.ctrl && (input === 'o' || input === 'c'))) { onClose(); return true; }
+      const matchStep = key.ctrl && (input === 'n' || input === 'p');
       const navigate = key.leftArrow || key.rightArrow || input === '{' || input === '}';
       const scroll = key.upArrow || key.downArrow || key.pageUp || key.pageDown;
-      if (!navigate && !scroll) return false;
+      if (!navigate && !scroll && !matchStep) return false;
       const filtered = matches(query);
-      const current = Math.min(position.current.entry, Math.max(0, filtered.length - 1));
-      if (navigate) {
+      const current = clampHistoryPosition(position.current,filtered,lineCount,page);
+      if (matchStep) {
+        select(nextHistoryMatch(current,filtered,query,width,page,input === 'p' ? -1 : 1));
+      } else if (navigate) {
         const step = key.leftArrow || input === '{' ? -1 : 1;
         const toPrompt = input === '{' || input === '}';
-        for (let target = current + step; target >= 0 && target < filtered.length; target += step) {
-          if (!toPrompt || filtered[target].user) { setPosition(target, 0); break; }
+        for (let target = current.entry + step; target >= 0 && target < filtered.length; target += step) {
+          if (!toPrompt || filtered[target]!.user) {
+            select({entry:target,line:historyMatchLine(filtered[target],query,width,page)});
+            break;
+          }
         }
       } else {
         const delta = key.pageUp ? -page : key.pageDown ? page : key.upArrow ? -1 : 1;
-        const maxLine = Math.max(0, linesFor(filtered[current]).length - page);
-        setPosition(current, Math.max(0, Math.min(maxLine, position.current.line + delta)));
+        select(moveHistory(current,filtered,lineCount,page,delta));
       }
       return true;
     },
     onEnter: () => true,
   });
-  const filtered = useMemo(() => matches(value), [entries, value]);
-  const index = Math.min(cursor.entry, Math.max(0, filtered.length - 1));
+  const filtered = useMemo(() => filterHistory(entries,value), [entries,value]);
+  const index = Math.max(0,Math.min(cursor.entry,filtered.length-1));
   const entry = filtered[index];
-  const lines = useMemo(() => linesFor(entry), [entry, width]);
+  const lines = useMemo(() => historyLines(entry,width), [entry,width]);
   const start = Math.min(cursor.line, Math.max(0, lines.length - page));
 
   return <Box flexDirection="column" width="100%" borderStyle="round" borderColor={cliColors.muted} paddingX={1}>
@@ -138,5 +153,6 @@ export function TranscriptPanel({ entries, inputRouter, active, onClose }: {
       {lines.length > page && <Text dimColor>Lines {start + 1}–{Math.min(start + page, lines.length)} of {lines.length}</Text>}
     </> : <Text dimColor>{value ? 'No matching entries' : 'No conversation entries yet'}</Text>}
     <Text dimColor>←/→ Entry  ·  ↑/↓ Scroll  ·  {'{ }'} User prompts  ·  Esc Close</Text>
+    {value.trim() && <Text dimColor>Ctrl+N/P Next/previous matching entry</Text>}
   </Box>;
 }

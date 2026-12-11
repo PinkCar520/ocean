@@ -44,7 +44,7 @@ import { StatusBar } from './layout/StatusBar.js';
 import { HelpPanel } from './panels/HelpPanel.js';
 import { MessageList, RunStatus } from './conversation/MessageList.js';
 import { startExecutionProgress, pauseExecutionProgress, markExecutionActivity, observeExecutionToolResult } from './conversation/executionProgress.js';
-import { TranscriptPanel, transcriptEntries, type TranscriptEntry } from './panels/TranscriptPanel.js';
+import { TranscriptPanel, transcriptEntries } from './panels/TranscriptPanel.js';
 import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent, applyShellProgress, acceptToolResult } from './conversation/messageView.js';
 import { MessageInput } from './composer/MessageInput.js';
 import { explicitShellCommand } from './composer/shellCompletion.js';
@@ -116,7 +116,8 @@ export function InkApp(props: InkAppProps) {
   const [contextMetrics, setContextMetrics] = useState<{ sessionId: string; modelId: string; metrics: CompactionMetrics }>();
   const [isWaitingInput, setIsWaitingInput] = useState(true);
   const [selectedModel, setSelectedModel] = useState('');
-  const [transcript, setTranscript] = useState<TranscriptEntry[] | null>(null);
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const transcript = useMemo(() => transcriptOpen ? transcriptEntries(messageView) : null, [transcriptOpen, messageView]);
   const transcriptInput = useRef<OceanInputHandler | null>(null);
   const permissionPolicy = useMemo(
     () => new PermissionPolicy(props.workspace, undefined, {
@@ -737,7 +738,7 @@ export function InkApp(props: InkAppProps) {
     if (permissionsInput.current) { permissionsInput.current(input, key); return; }
     if (resumeInput.current) { resumeInput.current(input, key); return; }
     if (mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen) return;
-    if (key.ctrl && input === 'o') { setTranscript(transcriptEntries(messageView)); return; }
+    if (key.ctrl && input === 'o') { setTranscriptOpen(true); return; }
     if (key.shift && key.tab && !isThinking && !submissionGuard.isActive && props.setSessionMode) {
       const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
       props.setSessionMode(cycle[(cycle.indexOf(permissionMode) + 1) % cycle.length]);
@@ -801,7 +802,7 @@ export function InkApp(props: InkAppProps) {
 
       {transcript && <Box display={pendingApproval ? 'none' : 'flex'}>
         <TranscriptPanel entries={transcript} inputRouter={transcriptInput}
-          active={!pendingApproval} onClose={() => setTranscript(null)} />
+          active={!pendingApproval} onClose={() => setTranscriptOpen(false)} />
       </Box>}
 
       {helpQuery !== null && <Box display={pendingApproval ? 'none' : 'flex'}>
