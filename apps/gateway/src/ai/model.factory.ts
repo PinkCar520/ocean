@@ -5,7 +5,7 @@ import {
   type DeepSeekLanguageModelChatOptions,
 } from '@ai-sdk/deepseek';
 import { createOpenAI } from '@ai-sdk/openai';
-import { wrapLanguageModel } from 'ai';
+import { wrapLanguageModel, type LanguageModelMiddleware } from 'ai';
 import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel } from '@ocean/core';
 import { CHAT_PROVIDER_API_KEY_ENV, DEFAULT_CHAT_PROVIDER, type ChatProviderId } from '../config/chat-provider.env';
 
@@ -90,7 +90,7 @@ export function createChatProviderOptions(
  * 从 SkillOrchestrator.getModel 提取，供 SkillOrchestrator（Web 直驱链路）与
  * Worker 的 ModelGateway（Run 链路）共同复用，避免两套 provider 配置漂移。
  */
-export function createChatModel(config: ConfigService, modelId?: string): any {
+export function createChatModel(config: ConfigService, modelId?: string, observation?: LanguageModelMiddleware): any {
   const { provider: activeProviderKey, modelId: selectedModelId, config: conf } =
     resolveChatModel(config, modelId);
   if (!selectedModelId) {
@@ -100,13 +100,15 @@ export function createChatModel(config: ConfigService, modelId?: string): any {
   if (activeProviderKey === 'anthropic') {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { createAnthropic } = require('@ai-sdk/anthropic');
-    return createAnthropic({ apiKey: conf.apiKey })(selectedModelId);
+    const model = createAnthropic({ apiKey: conf.apiKey })(selectedModelId);
+    return observation ? wrapLanguageModel({ model, middleware: observation }) : model;
   }
 
   if (activeProviderKey === 'gemini') {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { createGoogleGenerativeAI } = require('@ai-sdk/google');
-    return createGoogleGenerativeAI({ apiKey: conf.apiKey })(selectedModelId);
+    const model = createGoogleGenerativeAI({ apiKey: conf.apiKey })(selectedModelId);
+    return observation ? wrapLanguageModel({ model, middleware: observation }) : model;
   }
 
   if (activeProviderKey === 'deepseek') {
@@ -116,7 +118,7 @@ export function createChatModel(config: ConfigService, modelId?: string): any {
     });
     return wrapLanguageModel({
       model: deepseek(selectedModelId),
-      middleware: chatImageMiddleware,
+      middleware: observation ? [observation, chatImageMiddleware] : chatImageMiddleware,
     });
   }
 
@@ -142,5 +144,5 @@ export function createChatModel(config: ConfigService, modelId?: string): any {
       : {}),
   });
 
-  return wrapLanguageModel({ model: provider.chat(selectedModelId), middleware: chatImageMiddleware });
+  return wrapLanguageModel({ model: provider.chat(selectedModelId), middleware: observation ? [observation, chatImageMiddleware] : chatImageMiddleware });
 }
