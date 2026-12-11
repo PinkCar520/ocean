@@ -464,6 +464,7 @@ export function InkApp(props: InkAppProps) {
           _signal?.throwIfAborted();
           return compactContext([...request], {
           hooks, sessionId, reactive: reservation?.reactive, activePromptBatch: reservation?.activePromptBatch,
+          microcompact: { mainThread: true },
           boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
           model, ...props.modelRouter.getCompactionOptions(), systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal: abortController.signal,
           reservedMessages: reservation?.historicalData, projectToolBatches: reservation?.projectToolBatches, scope: sessionId, previous: props.activeSession.session.compaction,

@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { logApiAttempt, observeApiResponse } from '../observability/logging.js';
 import { captureProviderContent, isContentCaptureEnabled } from '../observability/contentCapture.js';
 import { isProviderContextOverflow } from './providerRetry.js';
-import { microcompactMessages } from './microcompact.js';
+import { microcompactMessages, type MicrocompactOptions } from './microcompact.js';
 import { hasClosedToolPairs, isValidCompaction, isValidSessionMemory, restoreCompactedContext } from '../utils/compactBoundary.js';
 import { splitsMessageGroup, projectToolResultsForModel, projectModelRequestMessages } from './messageNormalization.js';
 
@@ -157,6 +157,8 @@ export async function compactContext(messages: ModelMessage[], options: {
   sessionMemory?: Compaction;
   /** Extraction only: do not discard history or dispatch compact hooks. */
   memoryExtraction?: boolean;
+  /** Optional cold-cache maintenance; never evict active evidence based on budget alone. */
+  microcompact?: MicrocompactOptions;
   /** Provider usage for a prefix of `messages`, when no compacted snapshot is active. */
   usage?: TokenUsageSnapshot;
   /** `user` preserves user-turn boundaries; `any` allows a closed tool-step boundary. */
@@ -212,23 +214,24 @@ export async function compactContext(messages: ModelMessage[], options: {
       ? effectiveTokensWithUsage(messages, effective, usage, previous)
       : tokenCountWithEstimation(messages, usage))
     : contextTokens(effective);
+  // Reference query ordering: optional cold-cache maintenance runs before
+  // proactive autocompaction, independent of token pressure. Manual and
+  // reactive summary operations retain original historical evidence.
+  const microcompacted = !options.manual && !options.reactive
+    ? microcompactMessages(effective, options.microcompact) : effective;
+  if (microcompacted !== effective &&
+      contextTokens(microcompacted) + systemTokens < budget) {
+    emitMetrics({ strategy: 'microcompact', beforeTokens: contextTokens(effective) + systemTokens,
+      afterTokens: contextTokens(microcompacted) + systemTokens, budget });
+    return microcompacted;
+  }
   if (!options.manual && !options.reactive && currentTokens + systemTokens < budget) {
     emitMetrics({ strategy: 'none', beforeTokens: currentTokens + systemTokens, afterTokens: currentTokens + systemTokens, budget });
     return effective;
   }
-  // First clear stale, replayable tool outputs without touching the durable
-  // transcript. Only use the ephemeral view when it actually fits the budget.
-  // Keep provider usage as the pressure signal, but use local token counting
-  // to verify the reduced request before sending it.
-  const microcompacted = microcompactMessages(effective);
-  if (!options.manual && microcompacted !== effective &&
-      contextTokens(microcompacted) + systemTokens < budget) {
-    emitMetrics({ strategy: 'microcompact', beforeTokens: currentTokens + systemTokens, afterTokens: contextTokens(microcompacted) + systemTokens, budget });
-    return microcompacted;
-  }
-  // If microcompaction alone cannot fit, summarize the reduced historical
-  // view rather than paying again for stale tool outputs.
-  const summaryView = projectToolResultsForModel(microcompacted !== effective ? microcompacted : effective);
+  // The summary must see the actual evidence it replaces. An ephemeral
+  // cache-maintenance projection must not feed placeholders into durable memory.
+  const summaryView = projectToolResultsForModel(effective);
   const originalEstimate = contextTokens(effective) + systemTokens;
   const originalFits = !options.manual && !options.reactive && originalEstimate < budget;
   const cannotCompactSafely = (): ModelMessage[] => {

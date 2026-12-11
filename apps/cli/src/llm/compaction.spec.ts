@@ -277,7 +277,20 @@ it('preserves a short unresolved tool call when provider usage alone triggers co
   expect(persist).not.toHaveBeenCalled();
 });
 
-it('microcompacts stale tool results before invoking the summary model', async () => {
+const coldCompletedAt = '2026-12-11T00:00:00.000Z';
+const coldMicrocompact = {
+  mainThread: true, nowMs: Date.parse(coldCompletedAt) + 61 * 60_000,
+  config: { enabled: true, keepRecent: 2 },
+};
+function stampAssistantCompletion(messages: ModelMessage[]): void {
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (message.role === 'assistant')
+      messages[i] = { ...message, providerOptions: { ocean: { completedAt: coldCompletedAt } } };
+  }
+}
+
+it('microcompacts cold-cache tool results before invoking the summary model', async () => {
   generate.mockClear();
   const messages: ModelMessage[] = [{ role: 'user', content: 'inspect logs' }];
   for (let i = 0; i < 5; i++) {
@@ -286,10 +299,12 @@ it('microcompacts stale tool results before invoking the summary model', async (
       { role: 'tool', content: [{ type: 'tool-result', toolCallId: `micro-${i}`, toolName: 'bash', output: { type: 'text', value: 'x'.repeat(3000) } }] },
     );
   }
+  stampAssistantCompletion(messages);
   const original = JSON.stringify(messages);
   const persist = vi.fn();
   const result = await compactContext(messages, {
     model: {}, systemPrompt: '', budget: 1500, scope: 'microcompact-before-summary', persist,
+    microcompact: coldMicrocompact,
   });
   expect(result).not.toBe(messages);
   expect(contextTokens(result)).toBeLessThan(1500);
@@ -329,10 +344,12 @@ it('reports microcompact token savings without changing durable history', async 
     { role: 'assistant', content: [{ type: 'tool-call', toolCallId: `metric-${i}`, toolName: 'bash', input: {} }] },
     { role: 'tool', content: [{ type: 'tool-result', toolCallId: `metric-${i}`, toolName: 'bash', output: { type: 'text', value: 'x'.repeat(3000) } }] },
   );
+  stampAssistantCompletion(messages);
   const onMetrics = vi.fn();
   const before = JSON.stringify(messages);
   await compactContext(messages, {
     model: {}, systemPrompt: '', budget: 1500, scope: 'microcompact-metrics',
+    microcompact: coldMicrocompact,
     onMetrics, persist: vi.fn(),
   });
   expect(onMetrics).toHaveBeenCalledWith(expect.objectContaining({
@@ -623,4 +640,30 @@ it('compacts historical consecutive user messages but preserves the explicitly r
   const refusedPersist=vi.fn();
   await expect(compactContext(messages,{model:{},systemPrompt:'',budget:1500,persist:refusedPersist,activePromptBatch:{start:0,count:4}})).rejects.toThrow(/no safe compaction boundary/i);
   expect(refusedPersist).not.toHaveBeenCalled();
+});
+
+it('summarizes intact evidence instead of repeatedly clearing active tool outputs under pressure', async () => {
+  generate.mockReset();
+  generate.mockResolvedValue({ text: JSON.stringify(summary) });
+  const messages: ModelMessage[] = [{ role: 'user', content: 'Investigate slash command' }];
+  for (let i = 0; i < 8; i++) messages.push(
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'evidence-'+i,
+      toolName: 'file_read', input: { path: 'source-'+i+'.ts' } }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'evidence-'+i,
+      toolName: 'file_read', output: { type: 'text', value: 'exact source evidence '+i+' '+ 'alpha '.repeat(2200) } }] },
+  );
+  stampAssistantCompletion(messages);
+  const original = JSON.stringify(messages);
+  const persist = vi.fn();
+  const projected = await compactContext(messages, {
+    model: {}, systemPrompt: '', budget: 10000, contextWindow: 64000, boundary: 'any',
+    scope: 'active-evidence', persist, microcompact: { ...coldMicrocompact, nowMs: Date.parse(coldCompletedAt)+1000 },
+  });
+  expect(generate).toHaveBeenCalledOnce();
+  const request = generate.mock.calls[0][0].messages[0].content;
+  expect(request).toContain('exact source evidence 0');
+  expect(request).not.toContain('Older tool output cleared');
+  expect(persist).toHaveBeenCalledOnce();
+  expect(contextTokens(projected)).toBeLessThan(10000);
+  expect(JSON.stringify(messages)).toBe(original);
 });

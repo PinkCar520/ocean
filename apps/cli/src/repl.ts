@@ -957,6 +957,7 @@ async function runReadlineRepl(options: ReplOptions) {
             _signal?.throwIfAborted();
             return compactContext([...request], {
             hooks, sessionId: activeSession.session.id, reactive: reservation?.reactive,
+            microcompact: { mainThread: true },
             boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
             model, ...modelRouter.getCompactionOptions(), systemPrompt: reservation?.systemPrompt ?? systemPrompt, scope: activeSession.session.id,
             reservedMessages: reservation?.historicalData, projectToolBatches: reservation?.projectToolBatches,

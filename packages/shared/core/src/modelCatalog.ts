@@ -52,8 +52,8 @@ export interface ModelContextCapabilities {
   maxOutputTokens?: number;
 }
 
-/** Preserve the existing verified native DeepSeek window as catalog data.
- * Never assume a compatible proxy has the same limits. */
+/** Verified model windows belong to exact model and provider endpoint pairs.
+ * Never assume a compatible proxy or a routing alias has the same limits. */
 const BUILTIN_CONTEXT_CAPABILITIES: readonly {
   provider: ModelProviderId; endpoint: RegExp; models: readonly string[];
   capabilities: ModelContextCapabilities;
@@ -62,6 +62,15 @@ const BUILTIN_CONTEXT_CAPABILITIES: readonly {
   endpoint: /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/,
   models: ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro'],
   capabilities: { contextWindow: 1000000 },
+}, {
+  provider: 'dashscope',
+  // Official Model Studio Chat Completions endpoints. Do not infer limits for
+  // Token Plan gateways, private proxies, or auto-model routing aliases.
+  // https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions/
+  endpoint: /^https:\/\/(?:dashscope(?:-intl)?\.aliyuncs\.com|[a-zA-Z0-9-]+\.(?:cn-beijing|ap-southeast-1|cn-hongkong|eu-central-1|us-east-1|ap-northeast-1)\.maas\.aliyuncs\.com)\/compatible-mode\/v1\/?$/,
+  models: ['kimi-k3.1-pro'],
+  // https://help.aliyun.com/zh/model-studio/kimi-k3-1-pro
+  capabilities: { contextWindow: 1048576 },
 }];
 
 export function resolveModelContextCapabilities(

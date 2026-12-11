@@ -183,3 +183,27 @@ it('discovers and caches native model capabilities without model-name assumption
     }
   }
 });
+
+it('uses the documented Kimi K3.1 Pro window only for verified Model Studio endpoints', () => {
+  const old = process.env.OCEAN_MODEL_CONTEXT_WINDOWS;
+  const oldWindow = process.env.OCEAN_AUTO_COMPACT_WINDOW;
+  try {
+    delete process.env.OCEAN_MODEL_CONTEXT_WINDOWS;
+    delete process.env.OCEAN_AUTO_COMPACT_WINDOW;
+    const create = (baseURL?: string) => createModelRouter({
+      defaultAiProvider: 'dashscope', dashscopeModel: 'kimi-k3.1-pro,other', dashscopeBaseUrl: baseURL,
+    });
+    expect(create().getCompactionOptions()).toMatchObject({
+      contextWindow: 1048576, budget: 1015576, outputReserve: 20000, toolReserve: 0,
+    });
+    expect(create('https://workspace-id.cn-beijing.maas.aliyuncs.com/compatible-mode/v1')
+      .getCompactionOptions().contextWindow).toBe(1048576);
+    expect(create('https://fixture.invalid/compatible-mode/v1').getCompactionOptions().contextWindow).toBeUndefined();
+    expect(create().getCompactionOptions('other').contextWindow).toBeUndefined();
+    process.env.OCEAN_MODEL_CONTEXT_WINDOWS = '{"dashscope/kimi-k3.1-pro":128000}';
+    expect(create().getCompactionOptions().contextWindow).toBe(128000);
+  } finally {
+    if (old === undefined) delete process.env.OCEAN_MODEL_CONTEXT_WINDOWS; else process.env.OCEAN_MODEL_CONTEXT_WINDOWS = old;
+    if (oldWindow === undefined) delete process.env.OCEAN_AUTO_COMPACT_WINDOW; else process.env.OCEAN_AUTO_COMPACT_WINDOW = oldWindow;
+  }
+});
