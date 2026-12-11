@@ -27,6 +27,7 @@ import { describeRule, shadowingRule } from '../../utils/permissions/permissionR
 import { createModelRouter } from '../../llm/model-router.js';
 import { McpPanel, type McpPanelInput } from '../panels/McpPanel.js';
 import { MessageList, RunStatus } from '../conversation/MessageList.js';
+import type { JumpHandle } from '../conversation/VirtualMessageList.js';
 import ScrollBox, { type ScrollBoxHandle } from '../terminal/ScrollBox.js';
 import { useScrollKeybindingHandler } from '../terminal/ScrollKeybindingHandler.js';
 import type { DOMElement } from 'ink';
@@ -1459,4 +1460,29 @@ it('uses real rich message rows, routes paging keys and preserves the reading po
     t.reset();await t.key('\x1b[6~');
     await vi.waitFor(()=>expect(onLatest).toHaveBeenCalledTimes(1));
   });
+});
+
+it('navigates all indexed occurrences in a mounted virtual message without a private screen scanner', async()=>{
+  const scroll = React.createRef<ScrollBoxHandle>();
+  const jump = React.createRef<JumpHandle>();
+  const matches = vi.fn();
+  const items:ModelMessage[] = [{role:'user',content:'needle needle needle'}];
+  await withTerminal(
+    <MessageList messages={items} streamingText="" isThinking={false} toolCalls={[]} toolResults={[]}
+      commandOutput={null} commandType={null} error={null}
+      historyViewport={{height:12,scrollRef:scroll}} jumpRef={jump} onSearchMatchesChange={matches}/>,
+    80, async t=>{
+      await vi.waitFor(()=>expect(t.read()).toContain('needle needle needle'));
+      await vi.waitFor(()=>expect(jump.current).not.toBeNull());
+      jump.current!.setSearchQuery('needle');
+      await vi.waitFor(()=>expect(matches).toHaveBeenLastCalledWith(3,1));
+      jump.current!.nextMatch();
+      await vi.waitFor(()=>expect(matches).toHaveBeenLastCalledWith(3,2));
+      jump.current!.nextMatch();
+      await vi.waitFor(()=>expect(matches).toHaveBeenLastCalledWith(3,3));
+      jump.current!.nextMatch();
+      await vi.waitFor(()=>expect(matches).toHaveBeenLastCalledWith(3,1));
+      jump.current!.prevMatch();
+      await vi.waitFor(()=>expect(matches).toHaveBeenLastCalledWith(3,3));
+    });
 });
