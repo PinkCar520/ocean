@@ -233,6 +233,12 @@ def run():
                         delta, reason = {'role': 'assistant', 'content': reply}, 'stop'
                     else:
                         delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': marker.lower(), 'type': 'function', 'function': {'name': 'Bash', 'arguments': json.dumps({'command': command})}}]}, 'tool_calls'
+                elif 'DIAGNOSTICS_DIAGNOSE_CASE' in json.dumps(user):
+                    assert '# Debug Skill' in json.dumps(user), 'diagnosis was not routed through the bundled skill'
+                    assert 'api_query' in json.dumps(user), 'diagnosis did not receive captured API evidence'
+                    delta, reason = {'role': 'assistant', 'content': 'DIAGNOSTICS_DIAGNOSE_COMPLETE'}, 'stop'
+                elif 'DIAGNOSTICS_SEED_CASE' in json.dumps(user):
+                    delta, reason = {'role': 'assistant', 'content': 'DIAGNOSTICS_SEED_REPLY'}, 'stop'
                 elif 'SLASH_SESSION_CASE' in json.dumps(user):
                     delta, reason = {'role': 'assistant', 'content': 'SLASH_SESSION_REPLY'}, 'stop'
                 elif tool_result:
@@ -262,6 +268,8 @@ def run():
                    LANG='en_US.UTF-8', OCEAN_GATEWAY_URL=url, OCEAN_WEB_URL='', OCEAN_USER_ID='pty-test',
                    DEFAULT_AI_PROVIDER='local', LOCAL_API_KEY='fixture', LOCAL_MODEL='pty-fixture',
                    LOCAL_BASE_URL=url + '/v1')
+        if SLASH_ONLY:
+            env['TMPDIR'] = str(root)  # Keep private diagnostic/export artifacts inside the fixture.
         if STATE_ONLY or MCP_ONLY:
             env['LOCAL_MODEL'] = 'pty-fixture,pty-alternate'
         if not (BROWSER or SLASH_ONLY or STATE_ONLY or MCP_ONLY):
@@ -704,10 +712,57 @@ def run():
                     result = wait(lambda s: 'unexpected-approval' if 'Do you want to proceed?' in s else 'done' if reply in s and 'Type your query' in s else None, prompt)
                     assert result == 'done', 'repeated or read-only Bash command unexpectedly asked approval'
                 print('PASS native persistent Bash prefix across sessions and actual read-only Bash result', flush=True)
+
+                # Reuse the actual compiled Ink host, authenticated loopback provider,
+                # and independent filesystem assertions. No paid requests or new runner.
+                baseline = len(requests)
+                assert baseline == 7
+                check('/new', 'Started session')
+                check('/debug', 'Earlier activity was not captured')
+                query('DIAGNOSTICS_SEED_CASE')
+                wait(lambda s: 'DIAGNOSTICS_SEED_REPLY' in s and 'Type your query' in s, 'diagnostic seed settled')
+                assert len(requests) == baseline + 1
+                check('/debug tail', 'Recent diagnostic events:')
+                check('/debug export', 'Session diagnostic bundle exported:')
+                bundles = list(root.glob('ocean-diagnostic-export-*/diagnostics.json'))
+                assert len(bundles) == 1
+                bundle = json.loads(bundles[0].read_text())
+                events = bundle['events']
+                assert bundle['scope'] == 'session' and not bundle['truncated']
+                assert {'api_query', 'provider.request', 'provider.headers', 'api_success', 'trace.span'} <= {e['event'] for e in events}
+                scopes = {e['diagnosticScope'] for e in events}
+                assert len(scopes) == 1 and re.fullmatch(r'[0-9a-f]{64}', next(iter(scopes)))
+                assert 'DIAGNOSTICS_SEED_CASE' not in bundles[0].read_text()
+                assert 'DIAGNOSTICS_SEED_REPLY' not in bundles[0].read_text()
+                assert bundles[0].stat().st_mode & 0o777 == 0o600
+                check('/debug perfetto', 'Session diagnostic bundle exported:')
+                traces = list(root.glob('ocean-diagnostic-export-*/trace.json'))
+                assert len(traces) == 1
+                timeline = json.loads(traces[0].read_text())
+                assert timeline['metadata']['scope'] == 'session'
+                assert any(e['name'] == 'ocean.model.call' and e['ph'] == 'X' for e in timeline['traceEvents'])
+                assert traces[0].stat().st_mode & 0o777 == 0o600
+                check('/export ../escape', 'Invalid export filename')
+                check('/export diagnostic-conversation.txt', 'Conversation exported to:')
+                conversations = list(root.glob('ocean-conversation-export-*/diagnostic-conversation.txt'))
+                assert len(conversations) == 1
+                assert 'DIAGNOSTICS_SEED_CASE' in conversations[0].read_text()
+                assert 'DIAGNOSTICS_SEED_REPLY' in conversations[0].read_text()
+                assert conversations[0].stat().st_mode & 0o777 == 0o600
+                query('/debug diagnose DIAGNOSTICS_DIAGNOSE_CASE')
+                wait(lambda s: 'DIAGNOSTICS_DIAGNOSE_COMPLETE' in s and 'Type your query' in s, 'diagnosis model response')
+                assert len(requests) == baseline + 2
+                check('/new', 'Started session')
+                check('/debug export', 'Session diagnostic bundle exported:')
+                fresh = set(root.glob('ocean-diagnostic-export-*/diagnostics.json')) - set(bundles)
+                assert len(fresh) == 1
+                fresh_events = json.loads(fresh.pop().read_text())['events']
+                assert all(e.get('diagnosticScope') not in scopes for e in fresh_events), 'previous session diagnostics leaked'
+                print('PASS native Diagnostics activation, tail, export, Perfetto, conversation export, diagnosis and session isolation', flush=True)
                 query('/logout')
                 wait(lambda s: 'Successfully logged out from your Ocean account.' in s, 'slash logout')
                 assert not creds.exists(), 'slash logout left credentials'
-                assert len(requests) == 7, 'command dispatched an extra model request'
+                assert len(requests) == baseline + 2, 'command dispatched an extra model request'
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
                     pump()
