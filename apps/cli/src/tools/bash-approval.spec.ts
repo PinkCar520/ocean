@@ -298,3 +298,15 @@ it('preserves original command spacing while hardening path-verified ripgrep can
   expect(hardenedBashCommand({command:"rg needle '/workspace/a.txt'  |  head -3"})).toBe("rg --no-config needle '/workspace/a.txt'  |  head -3");
   expect(hardenedBashCommand({command:'rg --pre helper needle src'})).toBe('rg --pre helper needle src');
 });
+
+it('shares search operand evidence and retains explicit pattern files during review',()=>{
+  const access=(command:string)=>{
+    const result=analyzeReferenceBash(command);
+    expect(result.kind,command).toBe('simple');
+    return result.kind==='simple'?result.commands[0].paths:[];
+  };
+  expect(access("grep -f patterns.txt README.md")).toEqual([{path:'patterns.txt',operation:'read'},{path:'README.md',operation:'read'}]);
+  expect(access("rg -f patterns.txt")).toEqual([{path:'patterns.txt',operation:'read'},{path:'.',operation:'read'}]);
+  expect(access("grep -R -f patterns.txt src")).toContainEqual({path:'patterns.txt',operation:'read'});
+  expect(access("find . -maxdepth 2 -type d -not -path '*/node_modules*'")).toEqual([{path:'.',operation:'read'}]);
+});

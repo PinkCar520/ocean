@@ -4,6 +4,7 @@ import { PATH_EXTRACTORS, COMMAND_OPERATION_TYPE, stripWrappersFromArgv, type Pa
 import { referenceReadOnlyCandidate } from './readOnlyValidation.js';
 export { referenceBashCreatePaths } from './modeValidation.js';
 import { analyzeSed } from './sedValidation.js';
+import { literalSearchOperands, literalFindOperands, literalDirectorySearchOperands } from '../searchOperands.js';
 
 export type ReferenceBashAccess = { path: string; operation: 'read' | 'write' | 'create' };
 export type ReferenceBashCommand = { command: SimpleCommand; argv: string[]; paths: ReferenceBashAccess[]; readOnlyCandidate: boolean };
@@ -21,7 +22,17 @@ export function analyzeReferenceBash(command: unknown): ReferenceBashEvidence {
     const name = argv[0] as PathCommand;
     const paths: ReferenceBashAccess[] = [];
     const sed = argv[0] === 'sed' ? analyzeSed(argv) : undefined;
-    if (sed) {
+    // Reuse the same option/operand grammar as the read-only classifier.
+    // Here paths are restriction evidence, so absolute or external paths
+    // are retained for the Host to validate, not treated as a grant.
+    const operand=(value:string)=>!!value&&value!=='-';
+    const search= name==='grep'||name==='rg' ? literalSearchOperands(name,argv.slice(1),operand)
+      : name==='find' ? literalFindOperands(argv.slice(1),operand)
+      : argv[0]==='fd'||argv[0]==='fdfind'||argv[0]==='tree' ? literalDirectorySearchOperands(argv[0],argv.slice(1),operand)
+      : undefined;
+    if(search){
+      for(const value of search.paths)paths.push({path:value,operation:'read'});
+    } else if (sed) {
       for (const value of sed.paths) paths.push({path:value,operation:sed.kind==='edit'?'write':'read'});
     } else if (name && Object.hasOwn(PATH_EXTRACTORS,name)) {
       for (const value of PATH_EXTRACTORS[name](argv.slice(1))) {

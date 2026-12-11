@@ -61,6 +61,7 @@ function parsePatternCommand(
   defaults: string[] = [],
 ): string[] {
   const paths: string[] = []
+  const patternFiles:string[]=[]
   let patternFound = false
   // SECURITY: Track `--` end-of-options delimiter. After `--`, all args are
   // positional regardless of leading `-`. See filterOutFlags() doc comment.
@@ -81,6 +82,13 @@ function parsePatternCommand(
       if (flag && ['-e', '--regexp', '-f', '--file'].includes(flag)) {
         patternFound = true
       }
+      // Pattern files are themselves read operands, including = syntax.
+      // Preserve them even if other flags make this a review-only command.
+      if(flag==='-f'||flag==='--file'){
+        const equal=arg.indexOf('=');
+        const file=equal<0?args[i+1]:arg.slice(equal+1);
+        if(file&&file!=='-')patternFiles.push(file);
+      }
       // Skip next arg if flag needs it
       if (flag && flagsWithArgs.has(flag) && !arg.includes('=')) {
         i++
@@ -96,7 +104,7 @@ function parsePatternCommand(
     paths.push(arg)
   }
 
-  return paths.length > 0 ? paths : defaults
+  return [...new Set([...patternFiles,...(paths.length>0?paths:defaults)])]
 }
 
 /**
@@ -245,15 +253,8 @@ export const PATH_EXTRACTORS: Record<
       '-C',
       '--context',
     ])
-    const paths = parsePatternCommand(args, flags)
-    // Special: if -r/-R flag present and no paths, use current dir
-    if (
-      paths.length === 0 &&
-      args.some(a => ['-r', '-R', '--recursive'].includes(a))
-    ) {
-      return ['.']
-    }
-    return paths
+    return parsePatternCommand(args,flags,
+      args.some(a=>['-r','-R','--recursive'].includes(a))?['.']:[])
   },
 
   // rg: pattern then paths, defaults to current dir
