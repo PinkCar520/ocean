@@ -20,6 +20,7 @@ import { createModelRouter } from '../llm/model-router.js';
 import { buildSystemPrompt } from '../llm/chat.js';
 import { runOceanCoreLocal } from '../llm/core-local-runtime.js';
 import { createCliToolAuthorization } from '../tools/core-tool-authorization.js';
+import { createInteractivePlanModeTools, isPlanModeTool } from '../tools/planMode.js';
 import { inspectBashCommand } from '../tools/bash-approval.js';
 import { compactContext, type CompactionMetrics } from '../llm/compaction.js';
 import { ContextWarning } from './conversation/ContextWarning.js';
@@ -383,24 +384,30 @@ export function InkApp(props: InkAppProps) {
         return index>=0?{role:'user',content:followingPrompts[index]!}:message;
       }));
       const toolApprovals = new Map<string, string>();
+      const planMode = props.setSessionMode ? createInteractivePlanModeTools({policy:permissionPolicy,sessionId,currentSessionId:()=>props.activeSession.session.id,signal:abortController.signal,verifyTrust:props.toolContext.verifyWorkspaceTrust}) : undefined;
+      const runTools={...props.tools,...planMode?.tools};
       const authorization = createCliToolAuthorization(
         permissionPolicy,
         async context => {
           const bashReview = context.toolName === 'bash' ? inspectBashCommand(context.input as Record<string, unknown>) : undefined;
+          const transition=isPlanModeTool(context.toolName);
+          if(transition && (!planMode||context.skillApprovalContext))return false;
+          const version=props.getPolicyVersion();
           const decision = await props.approvalHandler({
             toolName: context.toolName,
             toolCallId: context.invocationId,
             args: context.input as Record<string, unknown>,
             approvalReason: bashReview && (bashReview.reason || 'Active permissions require confirmation'),
-            sessionApprovalEligible: bashReview && bashReview.segments.length > 0,
+            sessionApprovalEligible: transition ? false : bashReview && bashReview.segments.length > 0,
             sessionId, workspace: props.workspace,
-            policyVersion: props.getPolicyVersion(),
+            policyVersion: version,
             skillApprovalContext: context.skillApprovalContext,
             commandGrantEligible: context.commandGrantEligible,
             skillActivationApproval: context.skillActivationApproval,
             permissionSuggestions: context.permissionSuggestions,
             signal: abortController.signal,
           });
+          if(transition && decision.kind==='approved' && (decision.scope!=='once'||decision.interrupt||decision.updatedInput||decision.persistUpdates||decision.updatedPermissions||!planMode?.recordApproval(context,version)))return false;
           if (decision.kind === 'rejected') toolApprovals.set(context.invocationId, 'rejected');
           else if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput) toolApprovals.set(context.invocationId, decision.scope || 'once');
           if (decision.kind === 'rejected') recentDenials.record({ invocationId: context.invocationId, toolName: context.toolName, input: context.input, reason: decision.reason ?? 'Denied by user' });
@@ -410,14 +417,14 @@ export function InkApp(props: InkAppProps) {
           if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput && decision.scope === 'command') return { kind: 'command_allow' as const };
           return decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput;
         },
-        props.tools,
+        runTools,
         event => recentDenials.record(event),
       );
       let stopFeedback: string | undefined;
       await runOceanCoreLocal({
         sessionStore: props.sessionStore,
         sessionId, prompt, followingPrompts, workspace: props.workspace,
-        model, tools: props.tools, skills: props.skills, systemPrompt,
+        model, tools: runTools, skills: props.skills, systemPrompt,
         authorization, reportPolicyDenials: true, streaming: true, signal: abortController.signal,
         recordedToolApproval: id => toolApprovals.get(id),
         delegation: { approvalHandler: props.approvalHandler }, agentMcpHost: createAgentMcpHost(props.toolContext, props.sessionStore),
@@ -706,7 +713,7 @@ export function InkApp(props: InkAppProps) {
       case 'mode': {
         // Keep existing explicit /permissions <mode> compatibility.
         if (command === 'permissions' && !args) { setPermissionsOpen(true); break; }
-        const policy = new PermissionPolicy(props.workspace, undefined, { mode: props.toolContext.getPermissionMode, verifyWorkspaceTrust: props.toolContext.verifyWorkspaceTrust });
+        const policy = permissionPolicy;
         const modes = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'] as const;
         if (!args) {
           setCommandOutput(`Permission mode: ${policy.getMode()}\nAvailable: ${modes.join(', ')}`);
@@ -750,7 +757,7 @@ export function InkApp(props: InkAppProps) {
           '  grep              - Search file contents with regex\n' +
           '  glob              - Match file paths with glob patterns\n' +
           '  local_git         - Inspect and change Git state\n' +
-          '  task_plan         - Create and track a plan with read-only plan mode\n' +
+          '  task_plan         - Create and track a task list without changing permissions\n' +
           '  activate_skill    - Load a listed skill\n' +
           '  MCP tools         - Call approved tools from enabled servers',
         );
@@ -792,9 +799,11 @@ export function InkApp(props: InkAppProps) {
     if (key.ctrl && input === 'o') { setTranscriptOpen(true); return; }
     if (key.shift && key.tab && !isThinking && !submissionGuard.isActive && props.setSessionMode) {
       const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
-      props.setSessionMode(cycle[(cycle.indexOf(permissionMode) + 1) % cycle.length]);
-      setCommandOutput(`Permission mode: ${permissionPolicy.getMode()}`);
-      setCommandType('help');
+      try {
+        props.setSessionMode(cycle[(cycle.indexOf(permissionMode) + 1) % cycle.length]);
+        setCommandOutput(`Permission mode: ${permissionPolicy.getMode()}`);
+        setCommandType('help');
+      }catch(error){setCommandOutput(String(error));setCommandType('error');}
       return;
     }
     if (key.escape && isThinking) {
@@ -1059,14 +1068,12 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
     mcpTools = await mcpManager.getAllTools();
   } catch { /* skip */ }
 
-  const modes = new Map<string, PermissionMode>();
   const toolContext: ToolContext = {
     cwd: options.workspace,
     verifyWorkspaceTrust,
     userId: options.userId,
     sessionId: activeSession.session.id,
     getSessionId: () => activeSession.session.id,
-    getPermissionMode: () => modes.get(activeSession.session.id),
     commandAdditionalDirectories: options.commandAdditionalDirectories,
   };
 
@@ -1078,7 +1085,6 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
   const approvalPolicy = new PermissionPolicy(options.workspace, undefined, {
     grants: defaultSessionPermissionGrants,
     verifyWorkspaceTrust,
-    mode: () => modes.get(activeSession.session.id),
     additionalDirectories: options.commandAdditionalDirectories,
     sessionId: () => activeSession.session.id,
   });
@@ -1115,7 +1121,7 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
       skills={skills}
       skillAvailability={skillAvailability}
       toolContext={toolContext}
-      setSessionMode={(mode) => modes.set(activeSession.session.id, mode)}
+      setSessionMode={(mode) => approvalPolicy.applySessionUpdates([{type:'setMode',mode,destination:'session'}])}
       tools={tools}
       modelRouter={modelRouter}
       mcpManager={mcpManager}

@@ -1,5 +1,6 @@
 import { realpathSync, statSync } from 'node:fs';
 import * as path from 'node:path';
+import type { PermissionMode } from '@ocean/core/permission-policy';
 import { applyPermissionUpdates, parseSessionPermissionUpdate, hasSuspiciousWindowsPathPattern, type SessionPermissionContext } from '@ocean/core';
 
 /** In-memory permission context, isolated by canonical workspace and session.
@@ -36,6 +37,17 @@ export function updateSessionPermissionContext(workspace: string, sessionId: str
   const next = applyPermissionUpdates(readSessionPermissionContext(workspace, sessionId), updates);
   if (next.additionalWorkingDirectories.size > 128) throw new Error('Too many additional working directories.');
   contexts.set(key(workspace, sessionId), next);
+  return next;
+}
+
+/** Trusted Host transition; reuse the existing session reducer. No model
+ * arguments may choose the restoration mode. */
+export function transitionSessionPlanMode(workspace:string, sessionId:string, current:PermissionMode, direction:'enter'|'exit'):PermissionMode {
+  const state=readSessionPermissionContext(workspace,sessionId);
+  if(direction==='enter' && current==='plan' || direction==='exit' && current!=='plan')throw new Error('Invalid Plan mode transition.');
+  const next:PermissionMode=direction==='enter'?'plan':state.prePlanMode??'default';
+  const updated=applyPermissionUpdates(state,[{type:'setMode',mode:next,destination:'session'}]);
+  contexts.set(key(workspace,sessionId),{...updated,prePlanMode:direction==='enter' && current!=='plan'?current:undefined});
   return next;
 }
 

@@ -25,7 +25,7 @@ import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
 import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, getSandboxExcludedCommands, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
 import { permissionRuleValueFromString, permissionRuleValueToString } from './permissions/permissionRuleParser.js';
-import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory } from './permissions/sessionContext.js';
+import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory, transitionSessionPlanMode } from './permissions/sessionContext.js';
 import { getWorktreeSandboxProtectedPaths } from './sandbox/worktreeSandbox.js';
 
 const DEFAULT_SETTINGS: PermissionSettings = { mode: 'default' };
@@ -331,6 +331,31 @@ export class PermissionPolicy {
     this.cached = undefined;
   }
 
+  /** Use the live authority, never the task list, to enter or leave Plan mode. */
+  planModeTransitionBlock(direction:'enter'|'exit'):string|undefined {
+    const live=this.load(true);
+    if(!this.activeSessionId()||live.invalid||live.settings.allowManagedPermissionRulesOnly||
+        live.sandboxLayers?.some(layer=>layer.source==='managed' && layer.settings.mode!==undefined))
+      return 'Plan mode transitions are unavailable under the active permission policy.';
+    const mode=live.settings.mode??'default';
+    if(direction==='enter' && mode==='plan')return 'Already in Plan mode.';
+    if(direction==='enter' && mode==='dontAsk')return 'Plan mode entry requires interactive approval.';
+    if(direction==='exit' && mode!=='plan')return 'You are not in Plan mode.';
+    return undefined;
+  }
+
+  /** Only the approved native interactive tool invokes this method. */
+  applyPlanModeTransition(direction:'enter'|'exit',expected:{sessionId:string;policyVersion:string}):PermissionMode {
+    const blocked=this.planModeTransitionBlock(direction);
+    if(blocked)throw new Error(blocked);
+    if(this.activeSessionId()!==expected.sessionId||this.getPolicyVersion()!==expected.policyVersion)
+      throw new Error('Session or policy changed during plan approval.');
+    const mode=transitionSessionPlanMode(this.workspacePath,expected.sessionId,this.getMode(),direction);
+    PermissionPolicy.revision++;
+    this.cached=undefined;
+    return mode;
+  }
+
   canPersistBashSuggestions(): boolean {
     const live = this.load(true);
     return !!this.activeSessionId() && !live.invalid && !live.settings.allowManagedPermissionRulesOnly &&
@@ -552,7 +577,7 @@ export class PermissionPolicy {
       sandboxEnabled: layers.some(layer => layer.settings.sandbox?.enabled === true),
       sandboxLayers: layers,
       sandboxProtectedSettings: [...paths, ...managedPaths].map(item => item.file),
-      policyVersion: invalid ? 'invalid' : this.computePolicyVersion([...paths, ...managedPaths], sessionMode, JSON.stringify([managed.allowManagedPermissionRulesOnly ? {} : session.settings, [...additionalWorkingDirectories.keys()].sort()])),
+      policyVersion: invalid ? 'invalid' : this.computePolicyVersion([...paths, ...managedPaths], sessionMode, JSON.stringify([managed.allowManagedPermissionRulesOnly ? {} : session.settings, [...additionalWorkingDirectories.keys()].sort(), managed.allowManagedPermissionRulesOnly ? null : session.prePlanMode??null])),
     };
     return this.cached;
   }

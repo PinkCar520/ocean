@@ -25,6 +25,7 @@ const session: Option = { label: 'Yes, allow this exact operation during this se
 /** The permission backend is the authority. Only claim a directory-scoped
  * read grant when its exact trusted suggestion matches that directory. */
 export function permissionOptions(request: ApprovalRequest): Option[] {
+  if(request.toolName==='EnterPlanMode'||request.toolName==='ExitPlanMode')return [{...yes,label:request.toolName==='EnterPlanMode'?'Yes, enter plan mode':'Yes, approve plan and resume'},no];
   if (request.skillActivationApproval) return [
     { label: 'Yes, activate and allow declared tools in this Run', decision: { kind: 'approved', scope: 'skill' } },
     { label: 'Yes, activate without automatic permissions', decision: { kind: 'approved', scope: 'once' } }, no,

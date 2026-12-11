@@ -200,6 +200,11 @@ export function evaluateToolDecision(
     return matchingRuleDecision(ask, policyVersion);
   }
 
+  // Plan transitions are explicit interactive control actions, not a
+  // generic read exemption or an automatically allowed write.
+  if (toolName==='EnterPlanMode' || toolName==='ExitPlanMode') {
+    return decision(mode==='dontAsk'?'deny':'ask', 'Plan mode transition requires explicit user confirmation.', policyVersion, 'mode', 'mode:plan-transition');
+  }
   if (mode === 'plan') {
     return isReadOnlyTool(toolName, args)
       ? decision('allow', `Plan mode permits read-only tool ${toolName}.`, policyVersion, 'read-only', 'mode:plan')

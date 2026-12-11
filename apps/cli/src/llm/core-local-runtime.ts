@@ -30,6 +30,7 @@ import { pluginShellPlan, settledPluginShellOutputs, projectPluginShellPrompt, p
 import { skillRevision } from '../skills/skill-revision.js';
 import { explicitShellCommand } from '../ui/composer/shellCompletion.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
+import { isPlanModeTool } from '../tools/planMode.js';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
 import type { AnyApprovalHandler } from './chat.js';
 import { recoveryStatePrompt } from './recovery-state.js';
@@ -288,7 +289,7 @@ async function executeCoreLocal(
   // entrypoint, with independent context and the parent's live authorization.
   const delegationTool = (definitions.length || hasForkSkills) ? createDelegationTool(definitions, {
       model: options.model,
-      tools: options.tools,
+      tools: Object.fromEntries(Object.entries(options.tools).filter(([name])=>!isPlanModeTool(name))),
       systemPrompt,
       signal: options.signal,
       approvalHandler: options.delegation?.approvalHandler,
@@ -356,6 +357,7 @@ async function executeCoreLocal(
           // MCP side effect. Preserve explicit denial and require fresh approval.
           authorization: { ...options.authorization,
             evaluate: async context => {
+              if(isPlanModeTool(context.toolName))return 'deny';
               const decision = await options.authorization.evaluate(context);
               if (!context.toolName.startsWith('mcp__') || decision === 'deny') return decision;
               const tool = child.tools[context.toolName];

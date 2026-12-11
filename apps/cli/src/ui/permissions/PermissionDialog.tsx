@@ -28,6 +28,8 @@ export function permissionTitle(request: ApprovalRequest): string {
     case 'file_write': return 'Write file';
     case 'file_edit': case 'file_patch': return 'Edit file';
     case 'activate_skill': return 'Activate Skill';
+    case 'EnterPlanMode': return 'Enter plan mode';
+    case 'ExitPlanMode': return 'Approve implementation plan';
     default: return toolTitle(request.toolName);
   }
 }
@@ -39,7 +41,10 @@ export function PermissionRequestContent({ request }: { request: ApprovalRequest
   const shell = request.toolName === 'bash' || request.toolName === 'powershell';
   const read = request.toolName === 'file_read';
   return <Box flexDirection="column" paddingX={2} paddingY={1}>
-    {request.toolName === 'local_git' && args.action === 'pull' ? <>
+    {request.toolName==='EnterPlanMode' ? <Text>Enter read-only planning for this session.</Text> : request.toolName==='ExitPlanMode' && typeof args.plan==='string' ? <>
+      <Text>{safe(args.plan).replace(/[\u202a-\u202e\u2066-\u2069]/g,'')}</Text>
+      <Text dimColor>Approval restores the prior permission mode; normal tool permissions still apply.</Text>
+    </> : request.toolName === 'local_git' && args.action === 'pull' ? <>
       <Text>{gitPullCommand}</Text>
       <Text>Update {safe(String(args.branch))} from {safe(String(args.expectedUpstream))}</Text>
       <Text dimColor>Directory: {safe(request.workspace)}</Text>

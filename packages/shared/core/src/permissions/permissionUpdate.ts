@@ -1,5 +1,5 @@
 import * as path from 'node:path';
-import { applyPermissionSettingsUpdate, parsePermissionSettingsUpdate, type PermissionSettings, type PermissionSettingsUpdate } from '../permission-policy.js';
+import { applyPermissionSettingsUpdate, parsePermissionSettingsUpdate, type PermissionSettings, type PermissionSettingsUpdate, type PermissionMode } from '../permission-policy.js';
 import { hasSuspiciousWindowsPathPattern } from './filesystem.js';
 
 /** Reference PermissionUpdate session destination. Persistent settings continue
@@ -12,6 +12,8 @@ export type SessionPermissionUpdate =
 
 export interface SessionPermissionContext {
   settings: PermissionSettings;
+  /** Host-derived previous mode, never supplied by a permission update. */
+  prePlanMode?: Exclude<PermissionMode,'plan'>;
   additionalWorkingDirectories: ReadonlyMap<string, { path: string; source: 'session' }>;
 }
 
@@ -55,6 +57,7 @@ export function applyPermissionUpdate(
       return { ...context, additionalWorkingDirectories: directories };
     }
     case 'setMode':
+      return { ...context, prePlanMode: update.mode==='plan' ? context.prePlanMode : undefined, settings: applyPermissionSettingsUpdate(context.settings, { ...update, destination: 'localSettings' }) };
     case 'addRules':
     case 'replaceRules':
     case 'removeRules':
