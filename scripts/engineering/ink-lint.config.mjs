@@ -1,7 +1,10 @@
-import eslintConfigXoReact from 'eslint-config-xo-react';
-import {type FlatXoConfig} from 'xo';
+import {createRequire} from 'node:module';
+import {pathToFileURL} from 'node:url';
 
-const xoConfig: FlatXoConfig = [
+const require = createRequire(new URL('../../packages/ink/package.json', import.meta.url));
+const {default: eslintConfigXoReact} = await import(pathToFileURL(require.resolve('eslint-config-xo-react')).href);
+
+const xoConfig = [
 	{
 		ignores: ['src/parse-keypress.ts'],
 	},
