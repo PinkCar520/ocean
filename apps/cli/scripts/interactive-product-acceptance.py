@@ -729,7 +729,7 @@ def run():
                 bundle = json.loads(bundles[0].read_text())
                 events = bundle['events']
                 assert bundle['scope'] == 'session' and not bundle['truncated']
-                assert {'api_query', 'provider.request', 'provider.headers', 'api_success', 'trace.span'} <= {e['event'] for e in events}
+                assert {'api_query', 'provider.request', 'provider.headers', 'api_request', 'trace.span'} <= {e['event'] for e in events}
                 scopes = {e['diagnosticScope'] for e in events}
                 assert len(scopes) == 1 and re.fullmatch(r'[0-9a-f]{64}', next(iter(scopes)))
                 assert 'DIAGNOSTICS_SEED_CASE' not in bundles[0].read_text()
