@@ -589,7 +589,9 @@ export async function toAgentToolSet(
           },
         } : {}),
         ...(localTool.toModelOutput ? { toModelOutput: localTool.toModelOutput } : {}),
-        requiresApproval: (input: any) => name === 'bash' ? true : ['EnterWorktree', 'ExitWorktree'].includes(name) || (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) ||
+        // Advisory synchronous SDK metadata only. Actual dispatch uses the
+        // async evaluateBashPermission gate and revalidates host evidence.
+        requiresApproval: (input: any) => name === 'bash' ? !bashHostAuthorizationEvidence(input,permissionPolicy).executionCertified : ['EnterWorktree', 'ExitWorktree'].includes(name) || (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) ||
           (name === 'activate_skill' && skillHasRules(input) && !permissionPolicy.skillCommandPolicyVersion(input.skill_name)) || permissionPolicy.requiresApproval(name, input, {
           alwaysAskInBypass: name === 'powershell',
         }) || (name === 'local_git' && structuredGitRestriction(input, permissionPolicy) === 'ask'),
