@@ -1,8 +1,8 @@
 import { createToolAliases } from './tool-aliases';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { APICallError, asSchema, streamText, type FlexibleSchema } from 'ai';
-import { assertModelResponseComplete, countTextTokens } from '@ocean/core';
+import { APICallError, asSchema, streamText, type FlexibleSchema, type LanguageModelMiddleware } from 'ai';
+import { assertModelResponseComplete, countTextTokens, traceProviderAttempt } from '@ocean/core';
 import {
   createChatModel,
   createChatProviderOptions,
@@ -96,6 +96,16 @@ export class AiSdkModelGateway implements ModelGateway {
       if (rejection) throw rejection;
       if (streamFailure) throw streamFailure.error;
     };
+    // The SDK owns the retry policy. Observe each actual model dispatch, not a
+    // guessed retry count or an outer delivery replay. A successful dispatch
+    // means the stream opened; the enclosing model span owns completion.
+    let attempts = 0;
+    const observation: LanguageModelMiddleware = {
+      specificationVersion: 'v4',
+      async wrapStream({ doStream, params }) {
+        return traceProviderAttempt('worker', ++attempts, params.abortSignal ?? req.signal, async () => doStream());
+      },
+    };
     const options: Record<string, unknown> = {
       onError: ({ error }: { error: unknown }) => {
         // The SDK reports the typed HTTP response here; its text stream may
@@ -104,10 +114,12 @@ export class AiSdkModelGateway implements ModelGateway {
           rejection ??= new ModelRequestRejectedError(error);
         } else {
           streamFailure ??= { error };
-          console.error(error);
+          // Provider errors may contain request/response bodies or credentials.
+          // Preserve the original error for execution, but log no raw payload.
+          console.error('MODEL_PROVIDER_STREAM_FAILED');
         }
       },
-      model: createChatModel(this.config, modelId),
+      model: createChatModel(this.config, modelId, observation),
       abortSignal: req.signal,
       maxOutputTokens: req.maxOutputTokens,
       messages: sdkMessages,
