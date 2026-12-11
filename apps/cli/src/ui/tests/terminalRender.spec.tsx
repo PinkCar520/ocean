@@ -1247,3 +1247,41 @@ it.each([40, 80, 120])('fits execution status, elapsed time and token evidence w
     for (const line of output.split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
   });
 });
+
+
+it('renders persisted text and tool blocks in order and keeps private reasoning hidden', async () => {
+  const messages: ModelMessage[] = [
+    { role: 'assistant', content: [
+      {type:'text',text:'BEFORE_TOOL'},
+      {type:'reasoning',text:'PRIVATE_REASONING'},
+      {type:'tool-call',toolCallId:'ordered',toolName:'file_read',input:{path:'ordered.ts'}},
+      {type:'text',text:'AFTER_TOOL'},
+    ] },
+    { role:'tool',content:[{type:'tool-result',toolCallId:'ordered',toolName:'file_read',output:{type:'json',value:{data:{linesRead:3,content:'PRIVATE_FILE'}}}}] },
+  ];
+  await withTerminal(<MessageList messages={messages} streamingText="" isThinking={false}
+    toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null}/>, 80, async t => {
+    await vi.waitFor(()=>expect(t.read()).toMatch(/BEFORE_TOOL[\s\S]*Read\(ordered\.ts\)[\s\S]*Read 3 lines[\s\S]*AFTER_TOOL/));
+    expect(t.read()).not.toMatch(/PRIVATE_REASONING|PRIVATE_FILE/);
+  });
+});
+
+it('transitions from streaming to pending to durable text without duplicate rows or unexecuted tool proposals', async () => {
+  const common = {isThinking:true,toolCalls:[],toolResults:[],commandOutput:null,commandType:null,error:null};
+  const user: ModelMessage = {role:'user',content:'inspect'};
+  const assistant: ModelMessage = {role:'assistant',content:[{type:'text',text:'ONE_VISIBLE_REPLY'},{type:'reasoning',text:'PRIVATE_REASONING'},{type:'tool-call',toolCallId:'later',toolName:'bash',input:{command:'UNEXECUTED_PROPOSAL'}}]};
+  const textOnly: ModelMessage = {role:'assistant',content:'ONE_VISIBLE_REPLY'};
+  await withTerminal(<MessageList {...common} messages={[user]} streamingText="ONE_VISIBLE_REPLY"/>,80,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toContain('ONE_VISIBLE_REPLY'));
+    expect(t.read().match(/ONE_VISIBLE_REPLY/g)).toHaveLength(1);
+    t.reset();
+    t.rerender(<MessageList {...common} messages={[user]} streamingText="" pendingAssistant={assistant}/>);
+    await vi.waitFor(()=>expect(t.read()).toContain('ONE_VISIBLE_REPLY'));
+    expect(t.read().match(/ONE_VISIBLE_REPLY/g)).toHaveLength(1);
+    expect(t.read()).not.toMatch(/PRIVATE_REASONING|UNEXECUTED_PROPOSAL/);
+    t.reset();
+    t.rerender(<MessageList {...common} messages={[user,textOnly]} streamingText=""/>);
+    await vi.waitFor(()=>expect(t.read()).toContain('ONE_VISIBLE_REPLY'));
+    expect(t.read().match(/ONE_VISIBLE_REPLY/g)).toHaveLength(1);
+  });
+});

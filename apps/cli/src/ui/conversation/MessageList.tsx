@@ -3,37 +3,15 @@ import { cliColors } from '../design/tokens.js';
 import React, { useState, useEffect } from 'react';
 import { Box, Text, useStdout } from 'ink';
 import type { ModelMessage } from 'ai';
-import { visibleAssistantText } from '../../llm/messages.js';
 import type { StreamMode } from '../../llm/contentStream.js';
 import { referencePromptForHistory, referenceSummaries } from '../references/contextReferences.js';
 import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './ToolCallDisplay.js';
 import { Markdown, StreamingMarkdown } from '../markdown/Markdown.js';
 import { executionStatusDetails, fitExecutionStatus, type ExecutionProgress } from './executionProgress.js';
+import { projectAssistantContent, type AssistantContentBlock } from './assistantContent.js';
 
 // Spinner animation frames for "thinking" state
 const SPINNERS = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-
-/** Extract readable text from string or AI SDK content parts. */
-function extractText(content: unknown): string {
-  if (typeof content === 'string') {
-    const trimmed = content.trim();
-    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-      try {
-        const parsed = JSON.parse(trimmed);
-        if (parsed && typeof parsed === 'object' && typeof parsed.text === 'string'
-          && (parsed.type === 'text' || parsed.type === undefined)) {
-          return parsed.text;
-        }
-      } catch { /* not JSON, render as-is */ }
-    }
-    return content;
-  }
-  if (Array.isArray(content)) return content.map(extractText).join('');
-  if (content && typeof content === 'object' && (content as { type?: unknown }).type === 'text' && typeof (content as { text?: unknown }).text === 'string') {
-    return (content as { text: string }).text;
-  }
-  return '';
-}
 
 interface MessageListProps {
   messages: ModelMessage[];
@@ -64,83 +42,55 @@ export function MessageList({
   commandType,
   error,
 }: MessageListProps) {
-  const pendingText = visibleAssistantText(pendingAssistant);
   const history = React.useMemo(() => projectToolHistory(messages), [messages]);
   const maxMessages = Math.min(messages.length, 20);
   const start = messages.length - maxMessages;
-  const displayMessages = messages.slice(start);
   const grouped = React.useMemo(() => groupReadSearchHistory(messages, history, start), [messages, history, start]);
+  // Use absolute transcript positions, rather than the shifting viewport
+  // index. Pending, streaming and committed assistant rows share identity
+  // as the observed transcript grows. History window policy is unchanged.
+  const rows: Array<{ key: number; message?: ModelMessage; blocks?: AssistantContentBlock[]; historical?: boolean; streaming?: boolean }> = [];
+  for (let index = start; index < messages.length; index++) {
+    const message = messages[index]!;
+    if (message.role === 'user') rows.push({ key: index, message });
+    if (message.role === 'assistant' && (expandToolResults || !grouped.hidden.has(index))) {
+      const blocks = projectAssistantContent(message, expandToolResults ? history.get(index) : grouped.groups.get(index));
+      if (blocks.length) rows.push({ key: index, blocks, historical: true });
+    }
+  }
+  const liveGroup = { calls: toolCalls, results: toolResults };
+  const liveBlocks = pendingAssistant
+    ? projectAssistantContent(pendingAssistant, liveGroup)
+    : projectAssistantContent(undefined, liveGroup);
+  if (streamingText && !pendingAssistant) liveBlocks.push({ kind: 'text', text: streamingText });
+  if (liveBlocks.length) rows.push({ key: messages.length, blocks: liveBlocks, streaming: !!streamingText && !pendingAssistant });
 
   return (
     <Box flexDirection="column" flexGrow={1}>
-      {/* Previous messages */}
-      {displayMessages.map((msg, i) => {
-        if (msg.role === 'user') {
-          return (
-            <Box key={i} flexDirection="column" marginBottom={1}>
-              <Box>
-                <Text bold color={cliColors.success}>
-                  {cliSymbols.selection + ' '}
-                </Text>
-                <Text bold>
-                  {referencePromptForHistory(msg.content)}
-                </Text>
-              </Box>
-              {referenceSummaries(msg.content).map((summary, index) => <Box key={index} paddingLeft={2}><Text dimColor>{'└ ' + summary}</Text></Box>)}
+      {rows.map(row => row.message?.role === 'user'
+        ? <Box key={row.key} flexDirection="column" marginBottom={1}>
+            <Box>
+              <Text bold color={cliColors.success}>{cliSymbols.selection + ' '}</Text>
+              <Text bold>{referencePromptForHistory(row.message.content)}</Text>
             </Box>
-          );
-        }
-
-        if (msg.role === 'assistant') {
-          const index = start + i;
-          if (!expandToolResults && grouped.hidden.has(index)) return null;
-          const content = extractText(msg.content);
-          const group = expandToolResults ? history.get(index) : grouped.groups.get(index);
-          if (!content.trim() && !group) return null;
-
-          return (
-            <Box key={i} flexDirection="column" marginBottom={1}>
-              {!!content.trim() && <Box>
-                <Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
-                <Box flexDirection="column" flexShrink={1}>
-                  <Markdown>{content}</Markdown>
+            {referenceSummaries(row.message.content).map((summary, index) => <Box key={index} paddingLeft={2}><Text dimColor>{'└ ' + summary}</Text></Box>)}
+          </Box>
+        : <Box key={row.key} flexDirection="column" marginBottom={1}>
+            {row.blocks?.map((block, index) => block.kind === 'text'
+              ? <Box key={'text:' + index}>
+                  <Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
+                  <Box flexDirection="column" flexShrink={1}>
+                    {row.streaming && index === row.blocks!.length - 1
+                      ? <StreamingMarkdown>{block.text}</StreamingMarkdown>
+                      : <Markdown>{block.text}</Markdown>}
+                  </Box>
                 </Box>
-              </Box>}
-              {group && <ToolCallDisplay toolCalls={group.calls} toolResults={group.results} historical expanded={expandToolResults} />}
-            </Box>
-          );
-        }
-
-        return null;
-      })}
-
-      {/* Completed provider message arrives before its durable receipt.
-          Retire the delta buffer in the same state transition. */}
-      {!!pendingText && <Box flexDirection="column" marginBottom={1}>
-        <Box><Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
-          <Box flexDirection="column" flexShrink={1}><Markdown>{pendingText}</Markdown></Box>
-        </Box>
-      </Box>}
-
-      {/* Active tool calls */}
-      {toolCalls.length > 0 && (
-        <ToolCallDisplay toolCalls={toolCalls} toolResults={toolResults} expanded={expandToolResults} approvalCallId={approvalCallId} />
-      )}
+              : <ToolCallDisplay key={'tools:' + index} toolCalls={block.group.calls} toolResults={block.group.results}
+                  historical={row.historical} expanded={expandToolResults} approvalCallId={row.historical ? undefined : approvalCallId} />)}
+          </Box>)}
 
       {!isThinking && !approvalCallId && (history.size > 0 || toolResults.length > 0) &&
         <Text dimColor>Ctrl+O for conversation details</Text>}
-
-      {/* Streaming text itself is the output feedback; no separate cursor row. */}
-      {streamingText && (
-        <Box flexDirection="column" marginBottom={1}>
-          <Box>
-            <Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
-            <Box flexDirection="column" flexShrink={1}>
-              <StreamingMarkdown>{streamingText}</StreamingMarkdown>
-            </Box>
-          </Box>
-        </Box>
-      )}
 
       {/* Command output */}
       {commandOutput && (
