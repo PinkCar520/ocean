@@ -25,7 +25,7 @@ export async function renderTerminal(node: React.ReactNode, options: RenderOptio
   }
   const entry = import.meta.resolve('ink');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', entry), 'utf8')) as { version: string };
-  if (pkg.version !== '8.0.0') throw new Error('Ocean terminal cursor adapter requires Ink 8.0.0');
+  if (pkg.version !== '6.8.0') throw new Error('Ocean terminal cursor adapter requires Ink 6.8.0');
   const { default: instances } = await import(new URL('./instances.js', entry).href) as { default: WeakMap<object, InkInstance> };
   const accessibility = /^(1|true|yes|on)$/i.test(process.env.OCEAN_CLI_ACCESSIBILITY ?? '');
   // The terminal's first visible frame can precede Ink useInput's passive
@@ -80,7 +80,7 @@ export async function renderTerminal(node: React.ReactNode, options: RenderOptio
     if (acquireRaw) { stdin.setRawMode(true); rawAcquired = true; }
     stdout.write(HIDE_CURSOR);
     app = render(wrap(node), {
-      ...options, interactive: options.interactive ?? true, stdout: stream,
+      ...options, stdout: stream,
       onRender: metrics => {
         // Resolve after the real Ink renderer has completed Yoga layout.
         instance = instances.get(stream);
