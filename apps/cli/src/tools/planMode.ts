@@ -1,21 +1,22 @@
 import { z } from 'zod';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 import type { ToolPolicyContext } from '@ocean/core';
+import type { PlanFile,PlanReview } from '../utils/permissions/planFile.js';
 
 export const isPlanModeTool=(name:string):boolean=>name==='EnterPlanMode'||name==='ExitPlanMode';
 const enterInput=z.object({}).strict();
-const exitInput=z.object({plan:z.string().trim().min(1).max(16000)}).strict();
-type ApprovedTransition={name:string; input:string; version:string};
+const exitInput=z.object({}).strict();
+type ApprovedTransition={name:string; input:string; version:string; planDigest?:string};
 
 /** Reference EnterPlanModeTool / ExitPlanModeV2Tool: distinct permission
  * lifecycle, interactive consent and restoration of the previous mode.
  * This Host adapter is deliberately root interactive only. Approval evidence
  * is run-local and single-use; neither a tool argument nor an allow rule
- * supplies consent. The plan is shown verbatim as an approved input here;
- * the reference's dedicated plan-file resource is a separate pending port. */
+ * supplies consent. Exit reviews the actual private plan file and binds
+ * approval to its digest, not to model-provided plan text. */
 export function createInteractivePlanModeTools(options:{
   policy:PermissionPolicy; sessionId:string; currentSessionId:()=>string;
-  signal:AbortSignal; verifyTrust?:()=>void;
+  signal:AbortSignal; verifyTrust?:()=>void; planFile:PlanFile;
 }){
   const approvals=new Map<string,ApprovedTransition>();
   const blocked=(direction:'enter'|'exit')=>{
@@ -23,16 +24,25 @@ export function createInteractivePlanModeTools(options:{
     try{options.verifyTrust?.();return options.policy.planModeTransitionBlock(direction);}
     catch{return 'Workspace trust could not be verified.';}
   };
+  function reviewPlan():PlanReview|undefined{
+    if(blocked('exit')||!options.policy.allowsPlanFile('file_read',options.planFile.path,options.sessionId))return undefined;
+    try{return options.planFile.read();}catch{return undefined;}
+  }
   function definition(name:'EnterPlanMode'|'ExitPlanMode',direction:'enter'|'exit'){
     const inputSchema=direction==='enter'?enterInput:exitInput;
     return {
       description:direction==='enter'
         ?'Ask the user to enter read-only Plan mode for exploration and design. Use only when a distinct planning phase is warranted; ordinary task tracking does not need this tool.'
-        :'Present the complete implementation plan to the user for approval and leave Plan mode. Restores the prior permission mode, not blanket permission for changes.',
+        :'Present the current saved plan file to the user for approval and leave Plan mode. No arguments. Write the complete plan before calling. Restores prior permissions, not blanket permission for changes.',
       inputSchema, requiresApproval:true,
       beforeApproval:async(input:unknown)=>{
         if(!inputSchema.safeParse(input).success)return 'Invalid Plan mode tool arguments.';
-        return blocked(direction);
+        const reason=blocked(direction);
+        if(reason)return reason;
+        if(options.policy.evaluate(name,{})==='deny')return 'Plan mode transition denied by policy.';
+        try{options.planFile.verify();if(direction==='exit'&&!reviewPlan()?.content.trim())return 'Write the complete plan to '+options.planFile.path+' before requesting approval.';}
+        catch{return 'The plan file cannot be safely reviewed.';}
+        return undefined;
       },
       execute:async(input:unknown,call:{toolCallId?:string;abortSignal?:AbortSignal})=>{
         const receipt=call.toolCallId?approvals.get(call.toolCallId):undefined;
@@ -45,9 +55,12 @@ export function createInteractivePlanModeTools(options:{
         if(reason)return {error:reason};
         if(options.policy.evaluate(name,parsed.data)==='deny')return {error:'Plan mode transition denied by policy.'};
         try{
+          options.planFile.verify();
+          const reviewed=direction==='exit'?reviewPlan():undefined;
+          if(direction==='exit'&&(!reviewed||reviewed.digest!==receipt.planDigest))return {error:'Plan changed since approval; request a fresh review.'};
           const mode=options.policy.applyPlanModeTransition(direction,{sessionId:options.sessionId,policyVersion:receipt.version});
-          return {data:{mode,message:direction==='enter'
-            ?'Entered Plan mode. Explore read-only and present a complete plan with ExitPlanMode.'
+          return {data:{mode,filePath:options.planFile.path,...(reviewed&&{plan:reviewed.content}),message:direction==='enter'
+            ?'Entered Plan mode. Explore read-only. Write or edit only the plan file at '+options.planFile.path+' and call ExitPlanMode when ready.'
             :'Plan approved. Restored permission mode: '+mode+'. Continue under all active permissions.'}};
         }catch(error){return {error:error instanceof Error?error.message:String(error)};}
       },
@@ -55,14 +68,20 @@ export function createInteractivePlanModeTools(options:{
   }
   return {
     tools:{EnterPlanMode:definition('EnterPlanMode','enter'),ExitPlanMode:definition('ExitPlanMode','exit')},
+    reviewPlan,
     /** Called only by the native root approval callback after a one-time Yes. */
-    recordApproval(context:ToolPolicyContext,version:string):boolean{
+    recordApproval(context:ToolPolicyContext,version:string,review?:PlanReview):boolean{
       const direction=context.toolName==='EnterPlanMode'?'enter':'exit';
       if(!isPlanModeTool(context.toolName)||context.skillApprovalContext||blocked(direction)||
           version!==options.policy.getPolicyVersion())return false;
       const parsed=(direction==='enter'?enterInput:exitInput).safeParse(context.input);
       if(!parsed.success||approvals.has(context.invocationId))return false;
-      approvals.set(context.invocationId,{name:context.toolName,input:JSON.stringify(parsed.data),version});
+      if(options.policy.evaluate(context.toolName,parsed.data)==='deny')return false;
+      if(direction==='exit'){
+        const actual=reviewPlan();
+        if(!review||!actual||!actual.content.trim()||review.path!==actual.path||review.digest!==actual.digest||review.content!==actual.content)return false;
+      }
+      approvals.set(context.invocationId,{name:context.toolName,input:JSON.stringify(parsed.data),version,...(review&&{planDigest:review.digest})});
       return true;
     },
   };

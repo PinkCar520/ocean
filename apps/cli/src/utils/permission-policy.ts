@@ -87,7 +87,7 @@ export class PermissionPolicy {
   /** Full decision with reason/ruleId/policyVersion and session-grant accounting. */
   evaluateDecision(toolName: string, args?: Record<string, unknown>, mcpServer?: string): PermissionDecision {
     // Session authorization must see external policy changes before reuse.
-    const policy = this.load(!!this.options.grants);
+    const policy = this.load(!!this.options.grants || toolName==='EnterPlanMode' || toolName==='ExitPlanMode');
     if (policy.invalid) {
       return {
         action: 'deny',
@@ -342,6 +342,16 @@ export class PermissionPolicy {
     if(direction==='enter' && mode==='dontAsk')return 'Plan mode entry requires interactive approval.';
     if(direction==='exit' && mode!=='plan')return 'You are not in Plan mode.';
     return undefined;
+  }
+
+  /** Exact Host-bound plan file, not a working directory grant. */
+  allowsPlanFile(name:string,file:string,sessionId:string):boolean {
+    const live=this.load(true);
+    if(this.activeSessionId()!==sessionId||live.invalid||live.settings.mode!=='plan'||
+        live.settings.allowManagedPermissionRulesOnly||!['file_read','file_write','file_edit'].includes(name))return false;
+    const original=evaluateToolDecision(name,live.rules,{path:file},'plan',live.policyVersion);
+    if(original.action==='ask'||original.action==='deny'&&original.source!=='plan')return false;
+    return !this.internalPathRestriction(file,name!=='file_read');
   }
 
   /** Only the approved native interactive tool invokes this method. */

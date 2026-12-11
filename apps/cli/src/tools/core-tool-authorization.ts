@@ -6,6 +6,8 @@ import type { DenialEvent } from '../utils/permissions/recentDenials.js';
 
 export interface CliToolGate {
   requiresApproval?: boolean | ((input: unknown) => boolean);
+  /** Native root Plan File binding. undefined is ordinary tool dispatch. */
+  planFilePermission?: (input:unknown)=>'allow'|'deny'|undefined;
   beforeApproval?: (input: unknown) => Promise<string | undefined> | string | undefined;
   /** Host-resolved cwd evidence; model input cannot assert this authority. */
   verifyBashDefaultCwd?: (input: Record<string, unknown>) => Promise<boolean>;
@@ -45,6 +47,13 @@ export function createCliToolAuthorization(
         try { onDenied?.({ invocationId: context.invocationId, toolName: context.toolName, input, reason }); } catch { /* telemetry cannot change authorization */ }
         return 'deny' as const;
       };
+      const planFileDecision=tool?.planFilePermission?.(input);
+      if(planFileDecision!==undefined){
+        const decision=policy.evaluateDecision(context.toolName,input,tool?.permissionServer);
+        if(planFileDecision==='deny'||decision.managedRulesOnly||decision.action==='ask'||decision.action==='deny'&&decision.source!=='plan')
+          return denied('Plan file denied by active permission policy','plan_guard');
+        return 'allow';
+      }
       if (policyDecision === 'deny') return denied('Denied by active permission policy','policy');
       const blocked = await tool?.beforeApproval?.(input);
       if (blocked) return denied(blocked,blocked.startsWith('Plan mode ') ? 'plan_guard':'tool_guard');

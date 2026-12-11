@@ -14,6 +14,7 @@ import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
 import { maybePersistLargeToolResult, toolResultResourceForPath, projectSettledToolBatches } from './permissions/toolResultStorage.js';
 import { getSessionMemoryPath, persistSessionMemory, sessionMemoryResourceForPath } from './permissions/sessionMemory.js';
+import { PlanFile } from './permissions/planFile.js';
 
 const SESSION_VERSION = 1;
 const MAX_SESSION_BYTES = 20 * 1024 * 1024;
@@ -127,6 +128,13 @@ export class SessionStore {
   constructor(private readonly rootDir = path.join(os.homedir(), '.ocean', 'sessions'), options: { journalRetentionMs?: number } = {}) {
     this.journalRetentionMs = options.journalRetentionMs ?? Number(process.env.OCEAN_TOOL_JOURNAL_RETENTION_MS ?? 7 * 86400000);
     if (!Number.isSafeInteger(this.journalRetentionMs) || this.journalRetentionMs < 0) throw new Error('Invalid journal retention');
+  }
+
+  /** Bind a separate plan file to the verified session and workspace. */
+  async openPlanFile(id:string,workspace:string):Promise<PlanFile>{
+    await this.loadPersisted(id,workspace);
+    await this.ensureDirectory();
+    return new PlanFile(this.rootDir,id,workspace);
   }
 
   /** Expose only the current validated summary, never the raw session record. */

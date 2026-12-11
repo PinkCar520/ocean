@@ -289,7 +289,7 @@ async function executeCoreLocal(
   // entrypoint, with independent context and the parent's live authorization.
   const delegationTool = (definitions.length || hasForkSkills) ? createDelegationTool(definitions, {
       model: options.model,
-      tools: Object.fromEntries(Object.entries(options.tools).filter(([name])=>!isPlanModeTool(name))),
+      tools: Object.fromEntries(Object.entries(options.tools).filter(([name])=>!isPlanModeTool(name)).map(([name,tool])=>[name,tool.planFileFallback??tool])),
       systemPrompt,
       signal: options.signal,
       approvalHandler: options.delegation?.approvalHandler,
@@ -357,7 +357,7 @@ async function executeCoreLocal(
           // MCP side effect. Preserve explicit denial and require fresh approval.
           authorization: { ...options.authorization,
             evaluate: async context => {
-              if(isPlanModeTool(context.toolName))return 'deny';
+              if(isPlanModeTool(context.toolName)||options.tools[context.toolName]?.isPlanFileTarget?.(context.input))return 'deny';
               const decision = await options.authorization.evaluate(context);
               if (!context.toolName.startsWith('mcp__') || decision === 'deny') return decision;
               const tool = child.tools[context.toolName];

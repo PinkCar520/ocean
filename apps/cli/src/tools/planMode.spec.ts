@@ -1,10 +1,13 @@
-import { mkdtemp,mkdir,rm,writeFile } from 'node:fs/promises';
+import { mkdtemp,mkdir,rm,writeFile,symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { it,expect } from 'vitest';
 import { PermissionPolicy } from '../utils/permission-policy.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import { createInteractivePlanModeTools } from './planMode.js';
+import { PlanFile } from '../utils/permissions/planFile.js';
+import { bindPlanFileTools } from './planFileTools.js';
+import { createFileReadTool,createFileWriteTool,createFileEditTool } from './core-tools.js';
 import { permissionOptions } from '../ui/permissions/ApprovalPrompt.js';
 
 it('requires exact one-time consent, isolates session state and restores the pre-plan mode',async()=>{
@@ -14,7 +17,8 @@ it('requires exact one-time consent, isolates session state and restores the pre
   let session='s';
   const policy=new PermissionPolicy(root,home,{mode:'acceptEdits',sessionId:()=>session});
   const signal=new AbortController();
-  const host=createInteractivePlanModeTools({policy,sessionId:'s',currentSessionId:()=>session,signal:signal.signal});
+  const planFile=new PlanFile(root,'s',root);
+  const host=createInteractivePlanModeTools({planFile,policy,sessionId:'s',currentSessionId:()=>session,signal:signal.signal});
   const auth=createCliToolAuthorization(policy,undefined,host.tools);
   const enter={runId:'r',invocationId:'enter',toolName:'EnterPlanMode',input:{}};
   expect(await auth.evaluate(enter)).toBe('ask');
@@ -27,14 +31,16 @@ it('requires exact one-time consent, isolates session state and restores the pre
   expect(await host.tools.EnterPlanMode.execute({}, {toolCallId:'enter'})).toHaveProperty('error');
   session='other';expect(policy.getMode()).toBe('acceptEdits');
   session='s';
-  const exit={runId:'r',invocationId:'exit',toolName:'ExitPlanMode',input:{plan:'Inspect and update the tests.'}};
+  await planFile.write('Inspect and update the tests.',undefined,()=>{});
+  const exit={runId:'r',invocationId:'exit',toolName:'ExitPlanMode',input:{}};
   expect(await auth.evaluate(exit)).toBe('ask');
-  expect(host.recordApproval(exit,policy.getPolicyVersion())).toBe(true);
-  expect(await host.tools.ExitPlanMode.execute({plan:'Changed plan'}, {toolCallId:'exit'})).toHaveProperty('error');
+  expect(host.recordApproval(exit,policy.getPolicyVersion(),host.reviewPlan())).toBe(true);
+  await planFile.write('Changed plan',planFile.read()?.digest,()=>{});
+  expect(await host.tools.ExitPlanMode.execute({}, {toolCallId:'exit'})).toHaveProperty('error');
   expect(policy.getMode()).toBe('plan');
   expect(await host.tools.ExitPlanMode.execute(exit.input,{toolCallId:'exit'})).toHaveProperty('error');
   const approved={...exit,invocationId:'approved'};
-  expect(host.recordApproval(approved,policy.getPolicyVersion())).toBe(true);
+  expect(host.recordApproval(approved,policy.getPolicyVersion(),host.reviewPlan())).toBe(true);
   expect(await host.tools.ExitPlanMode.execute(exit.input,{toolCallId:'approved'})).toMatchObject({data:{mode:'acceptEdits'}});
   expect(policy.getMode()).toBe('acceptEdits');
   expect(await auth.evaluate(exit)).toBe('deny');
@@ -47,7 +53,8 @@ it('does not override deny rules, changed policies, cancelled approvals or expli
   const home=join(root,'home');await mkdir(home);
   const policy=new PermissionPolicy(root,home,{sessionId:'s'});
   const signal=new AbortController();
-  const host=createInteractivePlanModeTools({policy,sessionId:'s',currentSessionId:()=> 's',signal:signal.signal});
+  const planFile=new PlanFile(root,'s',root);
+  const host=createInteractivePlanModeTools({planFile,policy,sessionId:'s',currentSessionId:()=> 's',signal:signal.signal});
   const enter={runId:'r',invocationId:'enter',toolName:'EnterPlanMode',input:{}};
   const auth=createCliToolAuthorization(policy,undefined,host.tools);
   expect(host.recordApproval(enter,policy.getPolicyVersion())).toBe(true);
@@ -56,16 +63,49 @@ it('does not override deny rules, changed policies, cancelled approvals or expli
   expect(await host.tools.EnterPlanMode.execute({}, {toolCallId:'enter'})).toHaveProperty('error');
   await writeFile(join(root,'.ocean/settings.json'),'{}');
   policy.applySessionUpdates([{type:'setMode',mode:'plan',destination:'session'}]);
-  const exit={runId:'r',invocationId:'exit',toolName:'ExitPlanMode',input:{plan:'A plan.'}};
-  expect(host.recordApproval(exit,policy.getPolicyVersion())).toBe(true);
+  await planFile.write('A plan.',undefined,()=>{});
+  const exit={runId:'r',invocationId:'exit',toolName:'ExitPlanMode',input:{}};
+  expect(host.recordApproval(exit,policy.getPolicyVersion(),host.reviewPlan())).toBe(true);
   policy.applySessionUpdates([{type:'setMode',mode:'default',destination:'session'}]);
   expect(await host.tools.ExitPlanMode.execute(exit.input,{toolCallId:'exit'})).toHaveProperty('error');
   policy.applySessionUpdates([{type:'setMode',mode:'plan',destination:'session'}]);
   const approved={...exit,invocationId:'cancelled'};
-  expect(host.recordApproval(approved,policy.getPolicyVersion())).toBe(true);
+  expect(host.recordApproval(approved,policy.getPolicyVersion(),host.reviewPlan())).toBe(true);
   signal.abort();
   expect(await host.tools.ExitPlanMode.execute(exit.input,{toolCallId:'cancelled'})).toHaveProperty('error');
   expect(policy.getMode()).toBe('plan');
   expect(permissionOptions({toolName:'ExitPlanMode',args:exit.input,sessionId:'s',workspace:root,policyVersion:'v'}).map(x=>x.decision.scope)).toEqual(['once',undefined]);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+it('opens a durable, exact plan file through existing Read/Write/Edit schemas without allowing project writes',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'ocean-plan-file-'));
+ try{
+  const home=join(root,'home');await mkdir(home);
+  let session='one';
+  const policy=new PermissionPolicy(root,home,{sessionId:()=>session});
+  policy.applySessionUpdates([{type:'setMode',mode:'plan',destination:'session'}]);
+  const file=new PlanFile(root,'one',root);
+  const signal=new AbortController();
+  const tools=bindPlanFileTools({file_read:createFileReadTool(),file_write:createFileWriteTool(),file_edit:createFileEditTool()},{file,policy,sessionId:'one',currentSessionId:()=>session,signal:signal.signal});
+  const auth=createCliToolAuthorization(policy,undefined,tools);
+  const evaluate=(toolName:string,input:unknown)=>auth.evaluate({runId:'r',invocationId:'call',toolName,input});
+  const write={path:file.path,content:'Inspect source.\nVerify tests.'};
+  expect(await evaluate('file_write',write)).toBe('allow');
+  expect(await evaluate('file_write',{path:join(root,'source.ts'),content:'unsafe'})).toBe('deny');
+  expect(await tools.file_write.execute(write,{})).toMatchObject({data:{path:file.path}});
+  expect(await tools.file_edit.execute({path:file.path,old_string:'Verify tests.',new_string:'Run tests.'},{})).toMatchObject({data:{replaced:true}});
+  expect(await tools.file_read.execute({path:file.path,offset:1},{})).toMatchObject({data:{content:'Run tests.'}});
+  expect(new PlanFile(root,'one',root).read()?.content).toBe('Inspect source.\nRun tests.');
+  expect(new PlanFile(root,'two',root).path).not.toBe(file.path);
+  await mkdir(join(root,'.ocean'));await writeFile(join(root,'.ocean/settings.json'),JSON.stringify({deny:['Write']}));
+  expect(await evaluate('file_write',write)).toBe('deny');
+  expect(await tools.file_write.execute(write,{})).toHaveProperty('error');
+  await writeFile(join(root,'.ocean/settings.json'),'{}');
+  session='two';expect(await tools.file_write.execute(write,{})).toHaveProperty('error');
+  session='one';await rm(file.path);const target=join(root,'unrelated.md');await writeFile(target,'untouched');
+  await symlink(target,file.path);
+  expect(await tools.file_write.execute(write,{})).toHaveProperty('error');
+  expect(()=>file.read()).toThrow();
  }finally{await rm(root,{recursive:true,force:true});}
 });

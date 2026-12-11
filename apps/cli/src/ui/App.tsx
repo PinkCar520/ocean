@@ -21,6 +21,7 @@ import { buildSystemPrompt } from '../llm/chat.js';
 import { runOceanCoreLocal } from '../llm/core-local-runtime.js';
 import { createCliToolAuthorization } from '../tools/core-tool-authorization.js';
 import { createInteractivePlanModeTools, isPlanModeTool } from '../tools/planMode.js';
+import { bindPlanFileTools } from '../tools/planFileTools.js';
 import { inspectBashCommand } from '../tools/bash-approval.js';
 import { compactContext, type CompactionMetrics } from '../llm/compaction.js';
 import { ContextWarning } from './conversation/ContextWarning.js';
@@ -384,8 +385,10 @@ export function InkApp(props: InkAppProps) {
         return index>=0?{role:'user',content:followingPrompts[index]!}:message;
       }));
       const toolApprovals = new Map<string, string>();
-      const planMode = props.setSessionMode ? createInteractivePlanModeTools({policy:permissionPolicy,sessionId,currentSessionId:()=>props.activeSession.session.id,signal:abortController.signal,verifyTrust:props.toolContext.verifyWorkspaceTrust}) : undefined;
-      const runTools={...props.tools,...planMode?.tools};
+      const planFile=props.setSessionMode?await props.sessionStore.openPlanFile(sessionId,props.workspace):undefined;
+      const planHost={policy:permissionPolicy,sessionId,currentSessionId:()=>props.activeSession.session.id,signal:abortController.signal,verifyTrust:props.toolContext.verifyWorkspaceTrust};
+      const planMode=planFile?createInteractivePlanModeTools({...planHost,planFile}):undefined;
+      const runTools={...(planFile?bindPlanFileTools(props.tools,{...planHost,file:planFile}):props.tools),...planMode?.tools};
       const authorization = createCliToolAuthorization(
         permissionPolicy,
         async context => {
@@ -393,10 +396,12 @@ export function InkApp(props: InkAppProps) {
           const transition=isPlanModeTool(context.toolName);
           if(transition && (!planMode||context.skillApprovalContext))return false;
           const version=props.getPolicyVersion();
+          const review=context.toolName==='ExitPlanMode'?planMode?.reviewPlan():undefined;
+          if(context.toolName==='ExitPlanMode'&&!review?.content.trim())return false;
           const decision = await props.approvalHandler({
             toolName: context.toolName,
             toolCallId: context.invocationId,
-            args: context.input as Record<string, unknown>,
+            args: review?{plan:review.content,planFilePath:review.path}:context.input as Record<string, unknown>,
             approvalReason: bashReview && (bashReview.reason || 'Active permissions require confirmation'),
             sessionApprovalEligible: transition ? false : bashReview && bashReview.segments.length > 0,
             sessionId, workspace: props.workspace,
@@ -407,7 +412,7 @@ export function InkApp(props: InkAppProps) {
             permissionSuggestions: context.permissionSuggestions,
             signal: abortController.signal,
           });
-          if(transition && decision.kind==='approved' && (decision.scope!=='once'||decision.interrupt||decision.updatedInput||decision.persistUpdates||decision.updatedPermissions||!planMode?.recordApproval(context,version)))return false;
+          if(transition && decision.kind==='approved' && (decision.scope!=='once'||decision.interrupt||decision.updatedInput||decision.persistUpdates||decision.updatedPermissions||!planMode?.recordApproval(context,version,review)))return false;
           if (decision.kind === 'rejected') toolApprovals.set(context.invocationId, 'rejected');
           else if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput) toolApprovals.set(context.invocationId, decision.scope || 'once');
           if (decision.kind === 'rejected') recentDenials.record({ invocationId: context.invocationId, toolName: context.toolName, input: context.input, reason: decision.reason ?? 'Denied by user' });
