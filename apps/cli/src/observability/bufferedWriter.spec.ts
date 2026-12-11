@@ -24,3 +24,18 @@ it('flushes by interval and immediate mode without duplicate writes', async () =
   immediate.dispose();
   expect(writes).toEqual(['a', 'b']);
 });
+
+it('flushes at the UTF-8 byte threshold without splitting multibyte content', async () => {
+  vi.useFakeTimers();
+  const writes: string[] = [];
+  const writer = createBufferedWriter({ writeFn: content => writes.push(content), maxBufferSize: 100, maxBufferBytes: 7, flushIntervalMs: 1000 });
+  writer.write('诊');
+  writer.write('断');
+  expect(writes).toEqual([]);
+  writer.write('🙂');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(writes.join('')).toBe('诊断🙂');
+  writer.dispose();
+  await vi.runAllTimersAsync();
+  expect(writes.join('')).toBe('诊断🙂');
+});
