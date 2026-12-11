@@ -167,6 +167,7 @@ export { analyzeReferenceBash, referenceBashCreatePaths } from './shell/bash/evi
 export { parseBashCommandStructure, agreesWithBashStructure } from './shell/bash/parsedCommand.js';
 export { analyzeSed } from './shell/bash/sedValidation.js';
 export { analyzeBashSecurity } from './shell/bash/bashSecurity.js';
+export { bashRestrictionCandidates, stripAllLeadingEnvVars, stripSafeWrappers, splitBashRestrictionCandidates } from './shell/bash/restrictionCandidates.js';
 export { checkBashCompoundPathRestrictions } from './shell/bash/pathValidation.js';
 export { evaluateBashPermissions } from './shell/bash/bashPermissions.js';
 export { changesBashShellState, reduceBashCommandRestrictions } from './shell/bash/bashCommandHelpers.js';

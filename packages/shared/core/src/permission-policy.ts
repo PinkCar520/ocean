@@ -1,6 +1,7 @@
 import { matchesFileRule, getFileReadIgnorePatterns as groupFileReadIgnorePatterns, internalResourceToolGrant } from './permissions/filesystem.js';
 export { getManagedPermissionPaths } from './managed-permission-settings.js';
 import { parseShellCommand } from './shell-ast.js';
+import { bashRestrictionCandidates } from './shell/bash/restrictionCandidates.js';
 import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
 /** Shared permission policy contract used by the Gateway and local CLI. */
 export const IS_PUBLIC_KEY = 'isPublic';
@@ -188,7 +189,16 @@ export function evaluateToolDecision(
   policyVersion = 'unversioned',
   mcpServer?: string,
 ): PermissionDecision {
-  const matchingRules = rules.filter((rule) => permissionRuleMatches(rule, toolName, args, mcpServer));
+  // Both Hosts enforce recognized subcommand restrictions. Normalized
+  // candidates are strictly deny/ask evidence, never additional Allow inputs.
+  let shellRestrictions:string[]|undefined;
+  const matchingRules = rules.filter(rule=>{
+    if(permissionRuleMatches(rule,toolName,args,mcpServer))return true;
+    if(rule.action==='allow'||!['bash','local_bash','Bash'].includes(toolName)||
+        typeof args?.command!=='string'||!/^(?:Bash|bash|local_bash)\(/.test(rule.pattern))return false;
+    shellRestrictions??=bashRestrictionCandidates(args.command);
+    return shellRestrictions.some(command=>permissionRuleMatches(rule,toolName,{...args,command},mcpServer));
+  });
   const deny = matchingRules.find((rule) => rule.action === 'deny');
   if (deny) return matchingRuleDecision(deny, policyVersion);
 

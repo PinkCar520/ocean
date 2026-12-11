@@ -2,7 +2,7 @@ import type { SimpleCommand } from './ast.js';
 import { analyzeBashSecurity } from './bashSecurity.js';
 import { PATH_EXTRACTORS, COMMAND_OPERATION_TYPE, stripWrappersFromArgv, type PathCommand } from './pathValidation.js';
 import { referenceReadOnlyCandidate } from './readOnlyValidation.js';
-import { referenceBashModeCandidate } from './modeValidation.js';
+export { referenceBashCreatePaths } from './modeValidation.js';
 import { analyzeSed } from './sedValidation.js';
 
 export type ReferenceBashAccess = { path: string; operation: 'read' | 'write' | 'create' };
@@ -38,24 +38,3 @@ export function analyzeReferenceBash(command: unknown): ReferenceBashEvidence {
   return {kind:'simple',commands};
 }
 
-/** Adapt acceptEdits to a proven literal nonrecursive create subset.
- * Other reference mode candidates still require full mutation-path
- * validation; the mode must never bypass an explicit Ask or Deny. */
-export function referenceBashCreatePaths(mode: string, argv: readonly string[]): string[] | undefined {
-  if (!referenceBashModeCandidate(mode,argv)) return;
-  const [exe,...args] = argv;
-  if (exe !== 'mkdir' && exe !== 'touch') return;
-  const paths: string[] = [];
-  let options = true;
-  for (const arg of args) {
-    if (options && arg === '--') { options = false; continue; }
-    if (options && arg.startsWith('-')) {
-      if (exe === 'mkdir' && arg === '-p') continue;
-      return;
-    }
-    if (!arg || arg.startsWith('-') || arg.startsWith('/') || arg.includes('~') || /[\x00-\x1f\x7f\\:*?[\]{}$]/.test(arg) ||
-        arg.split('/').some(part => part === '..')) return;
-    paths.push(arg);
-  }
-  return paths.length ? paths : undefined;
-}

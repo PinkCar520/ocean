@@ -108,6 +108,26 @@ describe('CLI/Gateway permission parity (Worker uses PermissionService)', () => 
     }
   });
 
+  it('enforces shared Bash subcommand restrictions without inheriting normalized allows',()=>{
+    fs.writeFileSync(path.join(root,'.ocean/settings.json'),JSON.stringify({
+      permissions:{allow:['Bash(pnpm test:*)'],deny:['Bash(git push:*)'],ask:['Bash(pnpm publish:*)']},
+    }));
+    const cli=new PermissionPolicy(root,root);
+    const gateway=new PermissionService(root);
+    for(const [command,expected] of [
+      ['pwd && git push','deny'],
+      ['nice git push','deny'],
+      ['env FOO=bar git push','deny'],
+      ['pwd | pnpm publish','ask'],
+      ['pnpm test','allow'],
+      ['nice pnpm test','ask'],
+      ['pwd && pnpm test','ask'],
+    ]){
+      expect(cli.evaluate('bash',{command})).toBe(expected);
+      expect(gateway.evaluateTool('local_bash',root,{command})).toBe(expected);
+    }
+  });
+
   it('uses reference-style Skill name rules in the shared policy across Hosts', () => {
     const settings: PermissionSettings = {
       mode: 'bypassPermissions',
