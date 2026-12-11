@@ -45,3 +45,21 @@ it('keeps live text and observed calls in provider order through durable commit'
   const saved=transcriptEntries(acceptTranscript(live,[...messages,committed]));
   expect(saved.map(entry=>entry.id)).toEqual(entries.map(entry=>entry.id));
 });
+
+
+it('normalizes legacy replies consistently with the main conversation and keeps thinking marker identity across commit',()=>{
+  const prior:ModelMessage[]=[{role:'user',content:'run'},{role:'assistant',content:'{"type":"text","text":"legacy reply"}'}];
+  const assistant:ModelMessage={role:'assistant',content:[
+    {type:'text',text:'before'},
+    {type:'reasoning',text:'PRIVATE_PAYLOAD'},
+    {type:'text',text:'after'},
+  ]};
+  const pending={...createMessageView(prior),pendingAssistant:assistant};
+  const live=transcriptEntries(pending);
+  expect(live[1]?.text).toBe('legacy reply');
+  expect(live.slice(-3).map(item=>item.title)).toEqual(['Ocean · Incomplete','Thinking','Ocean · Incomplete']);
+  const durable=transcriptEntries(acceptTranscript(pending,[...prior,assistant]));
+  expect(durable.map(item=>item.id)).toEqual(live.map(item=>item.id));
+  expect(durable.map(item=>item.text)).toEqual(live.map(item=>item.text));
+  expect(JSON.stringify(durable)).not.toContain('PRIVATE_PAYLOAD');
+});

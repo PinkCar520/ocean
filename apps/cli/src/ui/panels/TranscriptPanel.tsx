@@ -6,7 +6,7 @@ import { CursorText } from '../terminal/CursorText.js';
 import { cliColors } from '../design/tokens.js';
 import { referencePromptForHistory } from '../references/contextReferences.js';
 import type { MessageView } from '../conversation/messageView.js';
-import { projectAssistantContent } from '../conversation/assistantContent.js';
+import { projectAssistantContent, projectLiveAssistantContent } from '../conversation/assistantContent.js';
 import { detailedToolText, projectToolHistory, sanitizeTerminalText, toolTitle, liveShellLines } from '../conversation/ToolCallDisplay.js';
 
 const approvalLabels: Record<string, string> = {
@@ -35,36 +35,21 @@ function recordedEntries(messages: readonly import('ai').ModelMessage[]): readon
     const { modelId, completedAt, toolApproval } = message.providerOptions?.ocean ?? {};
     const metadata = [modelId, completedAt].filter(value => typeof value === 'string').join(' · ');
     const detail = metadata ? sanitizeTerminalText(metadata) : undefined;
-    if (typeof message.content === 'string') {
-      if (message.content.trim()) entries.push({ id: 'message:' + index + ':0', title: 'Ocean', text: sanitizeTerminalText(message.content), metadata: detail });
-      return;
-    }
-    const group = history.get(index);
-    let hasThinking = false;
-    let text = '';
     let block = 0;
-    const flushText = () => {
-      if (text.trim()) entries.push({ id: 'message:' + index + ':' + block++, title: 'Ocean', text: sanitizeTerminalText(text), metadata: detail });
-      text = '';
-    };
-    for (const part of message.content) {
-      if (part.type === 'text') { text += part.text; continue; }
-      if (part.type === 'reasoning' && !hasThinking) {
-        flushText();
-        hasThinking = true;
+    const approval = typeof toolApproval === 'string' && Object.hasOwn(approvalLabels, toolApproval) ? approvalLabels[toolApproval] : undefined;
+    for (const item of projectAssistantContent(message, history.get(index), true)) {
+      if (item.kind === 'text') {
+        entries.push({ id: 'message:' + index + ':' + block++, title: 'Ocean', text: sanitizeTerminalText(item.text), metadata: detail });
+      } else if (item.kind === 'thinking') {
         entries.push({ id: 'thinking:' + index, title: 'Thinking', text: 'Model reasoning completed.', metadata: detail });
-      }
-      if (part.type === 'tool-call') {
-        flushText();
-        const call = group?.calls.find(candidate => candidate.id === part.toolCallId && candidate.name === part.toolName);
-        if (call) {
-          const output = detailedToolText(call, group?.results.find(result => result.id === call.id));
-          const approval = typeof toolApproval === 'string' && Object.hasOwn(approvalLabels, toolApproval) ? approvalLabels[toolApproval] : undefined;
+      } else {
+        for (const call of item.group.calls) {
+          const receipt = item.group.results.find(result => result.id === call.id && result.name === call.name);
+          const output = detailedToolText(call, receipt);
           entries.push({ id: toolEntryId(turn,call), title: toolTitle(call.name), text: approval ? approval + '\n' + output : output, metadata: detail });
         }
       }
     }
-    flushText();
   });
   recordedEntryCache.set(messages, entries);
   return entries;
@@ -85,17 +70,11 @@ export function transcriptEntries(view: MessageView): TranscriptEntry[] {
   const appendDraft = (text:string) => {
     if(text.trim())entries.push({id:'message:'+view.messages.length+':'+block++,title:'Ocean · Incomplete',text:sanitizeTerminalText(text)});
   };
-  if(view.pendingAssistant){
-    // Reuse the main conversation's ordered content projection. Only
-    // observed calls can appear, never a speculative provider tool proposal.
-    const blocks=projectAssistantContent(view.pendingAssistant,{calls:view.toolCalls,results:view.toolResults});
-    for(const item of blocks){
-      if(item.kind==='text')appendDraft(item.text);
-      else for(const call of item.group.calls)appendCall(call);
-    }
-  }else{
-    for(const call of view.toolCalls)appendCall(call);
-    appendDraft(view.streamingText || view.uncommittedReply);
+  const blocks = projectLiveAssistantContent(view.pendingAssistant, {calls:view.toolCalls,results:view.toolResults}, view.streamingText || view.uncommittedReply, true);
+  for (const item of blocks) {
+    if (item.kind === 'text') appendDraft(item.text);
+    else if (item.kind === 'thinking') entries.push({id:'thinking:'+view.messages.length,title:'Thinking',text:'Model reasoning completed.'});
+    else for (const call of item.group.calls) appendCall(call);
   }
   return entries;
 }

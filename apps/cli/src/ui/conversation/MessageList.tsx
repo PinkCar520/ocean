@@ -8,7 +8,7 @@ import { referencePromptForHistory, referenceSummaries } from '../references/con
 import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './ToolCallDisplay.js';
 import { Markdown, StreamingMarkdown } from '../markdown/Markdown.js';
 export { RunStatus } from './RunStatus.js';
-import { projectAssistantContent, type AssistantContentBlock } from './assistantContent.js';
+import { projectAssistantContent, projectLiveAssistantContent, type AssistantContentBlock } from './assistantContent.js';
 
 interface MessageListProps {
   messages: ModelMessage[];
@@ -60,10 +60,7 @@ export function MessageList({
     }
   }
   const liveGroup = { calls: toolCalls, results: toolResults };
-  const liveBlocks = pendingAssistant
-    ? projectAssistantContent(pendingAssistant, liveGroup)
-    : projectAssistantContent(undefined, liveGroup);
-  if (streamingText && !pendingAssistant) liveBlocks.push({ kind: 'text', text: streamingText });
+  const liveBlocks = projectLiveAssistantContent(pendingAssistant, liveGroup, streamingText);
   if (liveBlocks.length) rows.push({ key: messages.length, blocks: liveBlocks, streaming: !!streamingText && !pendingAssistant });
 
   return (

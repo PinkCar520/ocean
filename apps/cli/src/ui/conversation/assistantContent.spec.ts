@@ -47,3 +47,20 @@ it('retains collapsed adjacent read groups and legacy text without changing pers
   expect(grouped.hidden.has(2)).toBe(true);
   expect(projectAssistantContent({role:'assistant',content:'{"type":"text","text":"old reply"}'})).toEqual([{kind:'text',text:'old reply'}]);
 });
+
+
+it('shares ordered content across views while adding only a safe transcript thinking marker', () => {
+  const message: ModelMessage = {role:'assistant',content:[
+    {type:'text',text:'before'},
+    {type:'reasoning',text:'HIDDEN_INTERNAL'},
+    {type:'text',text:'after'},
+    {type:'reasoning',text:'HIDDEN_AGAIN'},
+    {type:'tool-call',toolCallId:'real',toolName:'bash',input:{command:'pwd'}},
+  ]};
+  const group = {calls:[{id:'real',name:'bash',args:{command:'pwd'}}],results:[]};
+  expect(projectAssistantContent(message,group).map(item=>item.kind)).toEqual(['text','tools']);
+  const blocks = projectAssistantContent(message,group,true);
+  expect(blocks.map(item=>item.kind)).toEqual(['text','thinking','text','tools']);
+  expect(blocks[1]).toEqual({kind:'thinking'});
+  expect(JSON.stringify(blocks)).not.toContain('HIDDEN');
+});
