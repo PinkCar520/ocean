@@ -6,6 +6,8 @@ import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js
 import type { ModelMessage } from 'ai';
 import { useVirtualScroll } from './useVirtualScroll.js';
 import { createNativeTailHandle } from './virtualScrollHandle.js';
+import { VirtualMessageList, type RenderableMessage } from './VirtualMessageList.js';
+import ScrollBox, { type ScrollBoxHandle } from '../terminal/ScrollBox.js';
 import { referencePromptForHistory, referenceSummaries } from '../references/contextReferences.js';
 import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './ToolCallDisplay.js';
 import { Markdown, StreamingMarkdown } from '../markdown/Markdown.js';
@@ -26,6 +28,7 @@ interface MessageListProps {
   commandOutput: string | null;
   commandType: 'help' | 'model' | 'skills' | 'tools' | 'mcp' | 'tasks' | 'error' | null;
   error: string | null;
+  historyViewport?: { height:number; scrollRef:React.RefObject<ScrollBoxHandle|null> };
 }
 
 export function MessageList({
@@ -42,6 +45,7 @@ export function MessageList({
   commandOutput,
   commandType,
   error,
+  historyViewport,
 }: MessageListProps) {
   const history = React.useMemo(() => projectToolHistory(messages), [messages]);
   const {stdout} = useStdout();
@@ -93,18 +97,15 @@ export function MessageList({
   const liveBlocks = projectLiveAssistantContent(pendingAssistant, liveGroup, streamingText);
   if (liveBlocks.length) rows.push({ key: messages.length, blocks: liveBlocks, streaming: !!streamingText && !pendingAssistant });
 
-  return (
-    <Box flexDirection="column" flexGrow={1}>
-      {start > 0 && <Text dimColor>PageUp for earlier conversation · Ctrl+O for details</Text>}
-      {rows.map(row => row.message?.role === 'user'
-        ? <Box key={row.key} ref={virtual.measureRef(keyByIndex.get(row.key)!)} flexDirection="column" marginBottom={1}>
+  const renderRow=(row:Row,measure?: (el:import('ink').DOMElement|null)=>void)=>row.message?.role === 'user'
+        ? <Box key={row.key} ref={measure} flexDirection="column" marginBottom={1}>
             <Box>
               <Text bold color={cliColors.success}>{cliSymbols.selection + ' '}</Text>
               <Text bold>{referencePromptForHistory(row.message.content)}</Text>
             </Box>
             {referenceSummaries(row.message.content).map((summary, index) => <Box key={index} paddingLeft={2}><Text dimColor>{'└ ' + summary}</Text></Box>)}
           </Box>
-        : <Box key={row.key} ref={row.historical ? virtual.measureRef(keyByIndex.get(row.key)!) : undefined} flexDirection="column" marginBottom={1}>
+        : <Box key={row.key} ref={measure} flexDirection="column" marginBottom={1}>
             {row.blocks?.map((block, index) => block.kind === 'text'
               ? <Box key={'text:' + index}>
                   <Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
@@ -116,7 +117,9 @@ export function MessageList({
                 </Box>
               : <ToolCallDisplay key={'tools:' + index} toolCalls={block.group.calls} toolResults={block.group.results}
                   historical={row.historical} expanded={expandToolResults} approvalCallId={row.historical ? undefined : approvalCallId} shellProgress={row.historical ? undefined : shellProgress} />)}
-          </Box>)}
+          </Box>;
+  const footer=(<>
+
 
       {!isThinking && !approvalCallId && (history.size > 0 || toolResults.length > 0) &&
         <Text dimColor>Ctrl+O for conversation details</Text>}
@@ -151,6 +154,41 @@ export function MessageList({
           <Text bold color={cliColors.danger}>{`${cliSymbols.danger} ${error}`}</Text>
         </Box>
       )}
-    </Box>
-  );
+    </>);
+
+  const fullRows=React.useMemo<RenderableMessage[]>(()=>historicalRows.map((row,index)=>({
+    ...row,uuid:keys[index]!,type:row.message?.role==='user'?'user':'assistant',
+    prompt:row.message?.role==='user'?referencePromptForHistory(row.message.content):undefined,
+    searchText:row.message?.role==='user'?referencePromptForHistory(row.message.content):(row.blocks??[]).map(block=>block.kind==='text'?block.text:block.group.calls.map(call=>call.name).join(' ')).join('\n'),
+  })),[historicalRows,keys]);
+  const scrollRows=React.useMemo<RenderableMessage[]>(()=>liveBlocks.length?[...fullRows,{
+    uuid:'live:'+messages.length,key:messages.length,type:'assistant',blocks:liveBlocks,
+    streaming:!!streamingText&&!pendingAssistant,searchText:streamingText,
+  }]:fullRows,[fullRows,liveBlocks,messages.length,streamingText,pendingAssistant]);
+  const itemKey=React.useCallback((row:RenderableMessage)=>row.uuid,[]);
+  // The full-screen-compatible list is mounted only when the user browses.
+  // Keep the same row renderer and live content on both paths.
+  return historyViewport ? <HistoryMessageViewport height={historyViewport.height} scrollRef={historyViewport.scrollRef} columns={size.columns} messages={scrollRows} itemKey={itemKey} renderItem={row=>renderRow(row)} footer={footer}/>:
+    <Box flexDirection="column" flexGrow={1}>
+      {start > 0 && <Text dimColor>PageUp for earlier conversation · Ctrl+O for details</Text>}
+      {rows.map(row=>renderRow(row,row.key<messages.length?virtual.measureRef(keyByIndex.get(row.key)!):undefined))}
+      {footer}
+    </Box>;
+}
+
+function HistoryMessageViewport({height,scrollRef,columns,messages,itemKey,renderItem,footer}:{
+  height:number;scrollRef:React.RefObject<ScrollBoxHandle|null>;columns:number;messages:RenderableMessage[];
+  itemKey:(row:RenderableMessage)=>string;renderItem:(row:RenderableMessage)=>React.ReactNode;footer:React.ReactNode;
+}){
+  React.useEffect(()=>{
+    const scroll=scrollRef.current;
+    if(scroll)scroll.scrollBy(-Math.max(1,height));
+  },[scrollRef]); // one initial PageUp per viewport mount
+  return <Box flexDirection="column">
+    <Text dimColor>Earlier conversation · PageUp/Down · Ctrl+End latest</Text>
+    <ScrollBox ref={scrollRef} height={height} stickyScroll>
+      <VirtualMessageList messages={messages} scrollRef={scrollRef} columns={columns} itemKey={itemKey} renderItem={renderItem}/>
+      {footer}
+    </ScrollBox>
+  </Box>;
 }

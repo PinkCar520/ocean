@@ -1462,3 +1462,18 @@ it('pins ScrollBox to the tail as content grows and supports element anchoring',
     expect(scroll.current?.getViewportHeight()).toBe(3);
   });
 });
+
+
+it('uses real rich message rows in the main history viewport and seeks the first message',async()=>{
+  const scroll=React.createRef<ScrollBoxHandle>();
+  const messages:ModelMessage[]=Array.from({length:1000},(_,i)=>({role:'user',content:'FULL_HISTORY_'+String(i).padStart(4,'0')}));
+  await withTerminal(<><MessageList messages={messages} streamingText="" isThinking={false} toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} historyViewport={{height:12,scrollRef:scroll}}/><Text>HISTORY_COMPOSER</Text></>,80,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toContain('Earlier conversation'));
+    await vi.waitFor(()=>expect(scroll.current?.getScrollHeight()).toBeGreaterThan(1000));
+    t.reset();scroll.current?.scrollTo(0);
+    await vi.waitFor(()=>expect(t.read()).toContain('FULL_HISTORY_0000'),{timeout:4000});
+    expect(t.read()).toContain('HISTORY_COMPOSER');
+    t.reset();scroll.current?.scrollToBottom();
+    await vi.waitFor(()=>expect(t.read()).toContain('FULL_HISTORY_0999'),{timeout:4000});
+  });
+});

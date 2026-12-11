@@ -49,7 +49,8 @@ import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permi
 import { StatusBar } from './layout/StatusBar.js';
 import { HelpPanel } from './panels/HelpPanel.js';
 import { MessageList, RunStatus } from './conversation/MessageList.js';
-import { ConversationHistory } from './conversation/ConversationHistory.js';
+import type { ScrollBoxHandle } from './terminal/ScrollBox.js';
+import { useWindowSize } from 'ink';
 import { startExecutionProgress, pauseExecutionProgress, markExecutionActivity, observeExecutionToolResult } from './conversation/executionProgress.js';
 import { TranscriptPanel, transcriptEntries } from './panels/TranscriptPanel.js';
 import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent, applyShellProgress, acceptToolResult } from './conversation/messageView.js';
@@ -126,8 +127,9 @@ export function InkApp(props: InkAppProps) {
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [historySession,setHistorySession]=useState<string>();
   const browsingHistory=historySession===props.activeSession.session.id;
-  const historyInput=useRef<OceanInputHandler|null>(null);
-  const historyEntries=useMemo(()=>browsingHistory?transcriptEntries(messageView):[],[browsingHistory,messageView]);
+  const historyScroll=useRef<ScrollBoxHandle|null>(null);
+  const terminalSize=useWindowSize();
+  const historyHeight=Math.max(1,terminalSize.rows-14);
   const transcript = useMemo(() => transcriptOpen ? transcriptEntries(messageView) : null, [transcriptOpen, messageView]);
   const transcriptInput = useRef<OceanInputHandler | null>(null);
   const permissionPolicy = useMemo(
@@ -828,7 +830,16 @@ export function InkApp(props: InkAppProps) {
     if (mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen) return;
     if (key.ctrl && input === 'o') { setHistorySession(undefined); setTranscriptOpen(true); return; }
     if (browsingHistory && (key.pageUp || key.pageDown || (key.ctrl&&(key.home||key.end)) || (key.shift&&(key.upArrow||key.downArrow)))) {
-      historyInput.current?.(input,key);return;
+      const scroll=historyScroll.current;
+      if(key.ctrl&&key.end){setHistorySession(undefined);return;}
+      if(key.ctrl&&key.home){scroll?.scrollTo(0);return;}
+      if(key.pageUp){scroll?.scrollBy(-historyHeight);return;}
+      if(key.pageDown){
+        if(!scroll||scroll.getScrollTop()+scroll.getPendingDelta()+historyHeight>=scroll.getScrollHeight()-scroll.getViewportHeight()){setHistorySession(undefined);return;}
+        scroll.scrollBy(historyHeight);return;
+      }
+      if(key.shift&&(key.upArrow||key.downArrow))scroll?.scrollBy(key.upArrow?-1:1);
+      return;
     }
     if (key.pageUp && (messages.length > 0 || streamingText || currentToolCalls.length > 0 || pendingAssistant || uncommittedReply)) {
       setHistorySession(props.activeSession.session.id);return;
@@ -876,7 +887,7 @@ export function InkApp(props: InkAppProps) {
         skills={props.skills}
       />
 
-      {(!transcript || pendingApproval) && !helpOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && ((browsingHistory && !pendingApproval) ? <ConversationHistory key={props.activeSession.session.id} entries={historyEntries} inputRouter={historyInput} onLatest={()=>setHistorySession(undefined)} /> : <MessageList
+      {(!transcript || pendingApproval) && !helpOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <MessageList
         key={props.activeSession.session.id}
         messages={messages}
         streamingText={streamingText}
@@ -890,7 +901,8 @@ export function InkApp(props: InkAppProps) {
         commandOutput={commandOutput}
         commandType={commandType}
         error={error}
-      />)}
+        historyViewport={browsingHistory&&!pendingApproval?{height:historyHeight,scrollRef:historyScroll}:undefined}
+      />}
 
       <RunStatus active={isThinking && !pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
         mode={messageView.streamMode} streamingText={streamingText} progress={messageView.executionProgress}

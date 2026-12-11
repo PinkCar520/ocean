@@ -469,7 +469,8 @@ export function useVirtualScroll(
     const prev = prevRangeRef.current
     const scrollVelocity =
       Math.abs(scrollTop - lastScrollTopRef.current) + Math.abs(pendingDelta)
-    if (prev && scrollVelocity > viewportH * 2) {
+    // Direct seek must mount the destination rather than walking from the old range.
+    if (prev && pendingDelta !== 0 && scrollVelocity > viewportH * 2) {
       const [pS, pE] = prev
       if (start < pS - SLIDE_STEP) start = pS - SLIDE_STEP
       if (end > pE + SLIDE_STEP) end = pE + SLIDE_STEP

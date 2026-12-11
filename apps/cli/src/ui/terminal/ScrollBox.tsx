@@ -71,7 +71,7 @@ export type ScrollBoxProps = Omit<ComponentProps<typeof Box>, 'ref' | 'overflow'
  * The next virtual commit can widen the clamp without losing the request.
  */
 type ScrollState = {
-  top:number; target:number; pending:number; sticky:boolean;
+  top:number; target:number; pending:number; sticky:boolean; direct:boolean;
   min:number|undefined; max:number|undefined;
   anchor?:{el:DOMElement;offset:number};
 };
@@ -90,7 +90,7 @@ function relativeTop(el:DOMElement,ancestor:DOMElement):number|undefined {
 function ScrollBox({children,ref,stickyScroll=false,height,...style}:PropsWithChildren<ScrollBoxProps>):React.ReactNode {
   const domRef=useRef<DOMElement>(null);
   const contentRef=useRef<DOMElement>(null);
-  const state=useRef<ScrollState>({top:0,target:0,pending:0,sticky:stickyScroll,min:undefined,max:undefined});
+  const state=useRef<ScrollState>({top:0,target:0,pending:0,sticky:stickyScroll,direct:false,min:undefined,max:undefined});
   const geometry=useRef({height:0,viewport:Math.max(1,Math.floor(height)),viewportTop:0});
   const [,forceRender]=useState(0);
   const listenersRef=useRef(new Set<()=>void>());
@@ -108,15 +108,15 @@ function ScrollBox({children,ref,stickyScroll=false,height,...style}:PropsWithCh
   const scrollMutated=()=>{notify();schedule();};
   const freshHeight=()=>contentRef.current ? measureElement(contentRef.current).height : geometry.current.height;
   const maxTop=()=>Math.max(0,geometry.current.height-geometry.current.viewport);
-  const request=(value:number)=>{
+  const request=(value:number,direct=false)=>{
     if(!Number.isFinite(value))return;
     const s=state.current;
-    s.sticky=false;s.anchor=undefined;s.target=Math.max(0,Math.floor(value));
+    s.sticky=false;s.direct=direct;s.anchor=undefined;s.target=Math.max(0,Math.floor(value));
     s.pending=s.target-s.top;
     scrollMutated();
   };
   useImperativeHandle(ref,():ScrollBoxHandle=>({
-    scrollTo(y){request(y);},
+    scrollTo(y){request(y,true);},
     scrollToElement(el,offset=0){
       const content=contentRef.current;
       if(!content||relativeTop(el,content)===undefined)return;
@@ -133,11 +133,11 @@ function ScrollBox({children,ref,stickyScroll=false,height,...style}:PropsWithCh
     },
     scrollToBottom(){
       const s=state.current;
-      s.anchor=undefined;s.pending=0;s.sticky=true;s.target=maxTop();
+      s.anchor=undefined;s.pending=0;s.sticky=true;s.direct=false;s.target=maxTop();
       scrollMutated();
     },
-    getScrollTop(){return state.current.top;},
-    getPendingDelta(){return state.current.pending;},
+    getScrollTop(){const s=state.current;return s.direct?s.target:s.top;},
+    getPendingDelta(){const s=state.current;return s.direct?0:s.pending;},
     getScrollHeight(){return geometry.current.height;},
     getFreshScrollHeight(){return freshHeight();},
     getViewportHeight(){return geometry.current.viewport;},
@@ -168,7 +168,7 @@ function ScrollBox({children,ref,stickyScroll=false,height,...style}:PropsWithCh
     const s=state.current;
     if(s.anchor){
       const top=relativeTop(s.anchor.el,content);
-      if(top!==undefined)s.target=Math.max(0,top+s.anchor.offset);
+      if(top!==undefined){s.target=Math.max(0,top+s.anchor.offset);s.direct=true;}
       s.anchor=undefined;
     }
     const limit=maxTop();
@@ -177,7 +177,7 @@ function ScrollBox({children,ref,stickyScroll=false,height,...style}:PropsWithCh
     const hi=Math.max(lo,Math.min(limit,s.max??limit));
     const next=s.sticky?limit:Math.max(lo,Math.min(target,hi));
     const changed=next!==s.top;
-    s.target=target;s.top=next;s.pending=target-next;
+    s.target=target;s.top=next;s.pending=target-next;if(next===target)s.direct=false;
     if(geometryChanged||changed){notify();schedule();}
   });
 
