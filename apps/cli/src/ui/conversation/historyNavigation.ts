@@ -165,3 +165,32 @@ export function scrollHistoryWindow(position:HistoryPosition, entries:readonly H
   }
   return {entry,line};
 }
+
+
+/** Page movement counts actual viewport rows, including intervening titles
+ * and metadata. Arrow movement remains a one-body-row operation. */
+export function pageHistoryWindow(position:HistoryPosition,entries:readonly HistoryEntry[],width:number,page:number,direction:-1|1,layout:LayoutReader):HistoryPosition{
+  if(!entries.length)return {entry:0,line:0};
+  const current=scrollHistoryWindow(position,entries,width,page,0,layout);
+  if(direction===1){
+    const next=historyViewport(entries,current,width,page+1,layout)[page];
+    if(!next)return scrollHistoryWindow(current,entries,width,page,page,layout);
+    return scrollHistoryWindow({entry:next.entry,line:Math.max(0,next.line)},entries,width,page,0,layout);
+  }
+  let entry=current.entry,line=current.line,remaining=page;
+  while(remaining>0){
+    if(remaining<=line)return {entry,line:line-remaining};
+    remaining-=line;
+    if(entry===0)return {entry:0,line:0};
+    // The current entry's title and optional metadata were visible when
+    // scrolling down from its predecessor.
+    remaining-=1+(entries[entry]!.metadata?1:0);
+    entry--;
+    const count=layout(entries[entry]!,width).rows.length;
+    if(remaining<=0)return {entry,line:Math.max(0,count-1)};
+    if(remaining<=count)return {entry,line:Math.max(0,count-remaining)};
+    remaining-=count;
+    line=0;
+  }
+  return {entry,line};
+}

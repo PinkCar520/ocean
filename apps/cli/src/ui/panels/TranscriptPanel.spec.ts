@@ -21,3 +21,27 @@ it('reuses recorded entries during live updates and retires transient results af
   expect(final[1]?.id).toBe(live[1]?.id);
   expect(final[1]?.text).toContain('hello');
 });
+
+
+it('keeps live text and observed calls in provider order through durable commit',()=>{
+  const messages:ModelMessage[]=[{role:'user',content:'run'}];
+  const assistant:ModelMessage={role:'assistant',content:[
+    {type:'text',text:'Before command'},
+    {type:'tool-call',toolCallId:'a',toolName:'bash',input:{command:'echo hi'}},
+    {type:'text',text:'After command'},
+    {type:'tool-call',toolCallId:'not-observed',toolName:'bash',input:{command:'never show proposal'}},
+  ]};
+  const live={...createMessageView(messages),pendingAssistant:assistant,toolCalls:[{id:'a',name:'bash',args:{command:'echo hi'}}]};
+  const entries=transcriptEntries(live);
+  expect(entries.map(entry=>entry.title)).toEqual(['You','Ocean · Incomplete','Bash','Ocean · Incomplete']);
+  expect(entries[1]?.text).toBe('Before command');
+  expect(entries[3]?.text).toBe('After command');
+  expect(JSON.stringify(entries)).not.toContain('never show proposal');
+  const committed:ModelMessage={role:'assistant',content:[
+    {type:'text',text:'Before command'},
+    {type:'tool-call',toolCallId:'a',toolName:'bash',input:{command:'echo hi'}},
+    {type:'text',text:'After command'},
+  ]};
+  const saved=transcriptEntries(acceptTranscript(live,[...messages,committed]));
+  expect(saved.map(entry=>entry.id)).toEqual(entries.map(entry=>entry.id));
+});

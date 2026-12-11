@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { Box, Text, useStdout } from 'ink';
-import { filterHistory, historyMatchLine, nextHistoryMatch, createHistoryLayoutCache, captureHistoryAnchor, resolveHistoryAnchor, historyViewport, scrollHistoryWindow, type HistoryAnchor, type HistoryPosition } from '../conversation/historyNavigation.js';
+import { filterHistory, historyMatchLine, nextHistoryMatch, createHistoryLayoutCache, captureHistoryAnchor, resolveHistoryAnchor, historyViewport, scrollHistoryWindow, pageHistoryWindow, type HistoryAnchor, type HistoryPosition } from '../conversation/historyNavigation.js';
 import { useOceanInput, type OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { CursorText } from '../terminal/CursorText.js';
 import { cliColors } from '../design/tokens.js';
 import { referencePromptForHistory } from '../references/contextReferences.js';
-import { visibleAssistantText } from '../../llm/messages.js';
 import type { MessageView } from '../conversation/messageView.js';
+import { projectAssistantContent } from '../conversation/assistantContent.js';
 import { detailedToolText, projectToolHistory, sanitizeTerminalText, toolTitle, liveShellLines } from '../conversation/ToolCallDisplay.js';
 
 const approvalLabels: Record<string, string> = {
@@ -74,15 +74,29 @@ export function transcriptEntries(view: MessageView): TranscriptEntry[] {
   const entries = [...recordedEntries(view.messages)];
   let turn = view.messages.length - 1;
   while (turn >= 0 && view.messages[turn]?.role !== 'user') turn--;
-  for (const call of view.toolCalls) {
+  const appendCall = (call: MessageView['toolCalls'][number]) => {
     const receipt = view.toolResults.find(result => result.id === call.id && result.name === call.name);
     const progress = !receipt ? view.shellProgress?.get(call.id) : undefined;
     const text = detailedToolText(call,receipt,true);
     const tail = progress?.name === call.name ? liveShellLines(progress.progress,true).map(line=>line.text).join('\n') : '';
     entries.push({ id: toolEntryId(turn,call), title: toolTitle(call.name), text: tail ? text + '\n' + tail : text });
+  };
+  let block=0;
+  const appendDraft = (text:string) => {
+    if(text.trim())entries.push({id:'message:'+view.messages.length+':'+block++,title:'Ocean · Incomplete',text:sanitizeTerminalText(text)});
+  };
+  if(view.pendingAssistant){
+    // Reuse the main conversation's ordered content projection. Only
+    // observed calls can appear, never a speculative provider tool proposal.
+    const blocks=projectAssistantContent(view.pendingAssistant,{calls:view.toolCalls,results:view.toolResults});
+    for(const item of blocks){
+      if(item.kind==='text')appendDraft(item.text);
+      else for(const call of item.group.calls)appendCall(call);
+    }
+  }else{
+    for(const call of view.toolCalls)appendCall(call);
+    appendDraft(view.streamingText || view.uncommittedReply);
   }
-  const draft = visibleAssistantText(view.pendingAssistant) || view.streamingText || view.uncommittedReply;
-  if (draft.trim()) entries.push({ id: 'message:' + view.messages.length + ':0', title: 'Ocean · Incomplete', text: sanitizeTerminalText(draft) });
   return entries;
 }
 
@@ -145,7 +159,9 @@ export function TranscriptPanel({ entries, inputRouter, active, onClose }: {
         }
       } else {
         const delta = key.pageUp ? -page : key.pageDown ? page : key.upArrow ? -1 : 1;
-        const next=scrollHistoryWindow(current,filtered,width,page,delta,layout);
+        const next=key.pageUp || key.pageDown
+          ? pageHistoryWindow(current,filtered,width,page,key.pageUp?-1:1,layout)
+          : scrollHistoryWindow(current,filtered,width,page,delta,layout);
         const tail=filtered.length>0 && next.entry===filtered.length-1 &&
           next.line===Math.max(0,layout(filtered[next.entry]!,width).rows.length-page);
         select(next,filtered,delta>0 && tail && !query.trim());

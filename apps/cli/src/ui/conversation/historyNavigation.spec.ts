@@ -27,7 +27,7 @@ it('cycles matching entries and supports a match spanning a wrapped row', () => 
 });
 
 
-import { createHistoryLayoutCache, captureHistoryAnchor, resolveHistoryAnchor, historyViewport, scrollHistoryWindow, type HistoryEntry } from './historyNavigation.js';
+import { createHistoryLayoutCache, captureHistoryAnchor, resolveHistoryAnchor, historyViewport, scrollHistoryWindow, pageHistoryWindow, type HistoryEntry } from './historyNavigation.js';
 it('mounts only the visible row budget even in a 10000-entry history',()=>{
   const entries=Array.from({length:10000},(_,i)=>({id:String(i),title:'Ocean',text:'entry '+i}));
   const layout=createHistoryLayoutCache();
@@ -60,4 +60,21 @@ it('bounds layout caching and invalidates on a terminal width change',()=>{
   expect(layout(first,20).rows).toHaveLength(2);
   const huge={title:'huge',text:'x'.repeat(200)};
   expect(layout(huge,10)).not.toBe(layout(huge,10));
+});
+
+
+it('pages by visible lines rather than skipping short entries with headings',()=>{
+  const entries=Array.from({length:50},(_,i)=>({id:String(i),title:'Ocean',text:'body '+i}));
+  const layout=createHistoryLayoutCache();
+  const current={entry:0,line:0};
+  const shown=historyViewport(entries,current,80,8,layout);
+  expect(shown.filter(row=>!row.heading).map(row=>row.entry)).toEqual([0,1,2,3]);
+  const next=pageHistoryWindow(current,entries,80,8,1,layout);
+  expect(next).toEqual({entry:4,line:0});
+  expect(pageHistoryWindow(next,entries,80,8,-1,layout)).toEqual(current);
+  const withMetadata=entries.map(e=>({...e,metadata:'model'}));
+  const viewport=historyViewport(withMetadata,current,80,8,layout);
+  const after=pageHistoryWindow(current,withMetadata,80,8,1,layout);
+  expect(after.entry).toBeLessThanOrEqual(viewport.at(-1)!.entry+1);
+  expect(after.entry).toBeGreaterThan(0);
 });
