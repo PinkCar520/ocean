@@ -594,3 +594,20 @@ it('budgets summary input against the summary prompt rather than unrelated agent
   expect(JSON.parse(persist.mock.calls[0][0].summary).historyOmitted).toBeUndefined();
   expect(result.at(-1)).toEqual(messages.at(-1));
 });
+
+
+it('compacts historical consecutive user messages but preserves the explicitly reserved active batch',async()=>{
+  generate.mockResolvedValue({text:JSON.stringify(summary)});
+  const messages:ModelMessage[]=[
+    {role:'user',content:'old first '+ 'x'.repeat(9000)},
+    {role:'user',content:'old second '+ 'x'.repeat(9000)},
+    {role:'user',content:'batch first'},
+    {role:'user',content:'batch second'},
+  ];
+  const persist=vi.fn();
+  const projected=await compactContext(messages,{model:{},systemPrompt:'',budget:1500,persist,activePromptBatch:{start:2,count:2}});
+  expect(persist).toHaveBeenCalledOnce();
+  expect(persist.mock.calls[0]![0].covered).toBe(2);
+  expect(projected.slice(-2)).toEqual(messages.slice(2));
+  await expect(compactContext(messages,{model:{},systemPrompt:'',budget:1500,persist:vi.fn(),activePromptBatch:{start:0,count:4}})).rejects.toThrow(/no safe compaction boundary/i);
+});

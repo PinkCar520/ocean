@@ -824,12 +824,12 @@ def run():
             wait(lambda s: 'Tools recently denied by Ocean' in s, 'return to denials list')
             close_panel('permissions dismissed after denial review')
             assert len(requests) == 4 and not (workspace / 'denied.txt').exists(), 'denial review must not grant or execute the tool'
+            # Denial intentionally leaves the interrupted turn recoverable.
+            # Both OAuth modes need a fresh session for subsequent execution.
+            query('/new')
+            wait(lambda s: 'Started session ' in s and 'Type your query' in s, 'fresh session after interrupted denial')
+            assert len(requests) == 4, 'creating a session must not contact the provider'
             if not BROWSER:
-                # Denial intentionally leaves the interrupted turn recoverable.
-                # Test a separate user's new session, not an implicit abandon/retry.
-                query('/new')
-                wait(lambda s: 'Started session ' in s and 'Type your query' in s, 'fresh session after interrupted denial')
-                assert len(requests) == 4, 'creating a session must not contact the provider'
                 query('/model deepseek-flash')
                 wait(lambda s: 'Selected model: deepseek-flash' in s and 'Type your query' in s, 'native DeepSeek selected')
                 before = len(requests)

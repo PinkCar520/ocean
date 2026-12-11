@@ -50,6 +50,7 @@ const hasPrompt = (prompt: UserPrompt): boolean => typeof prompt === 'string' ? 
 const samePrompt = (a: UserPrompt, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 type CoreContextReservation = {
+  activePromptBatch?: { start: number; count: number };
   systemPrompt: string;
   historicalData: readonly ModelMessage[];
   reactive?: boolean;
@@ -266,6 +267,8 @@ async function executeCoreLocal(
   if (!sessions && (reserved || options.resume)) throw new Error('Ephemeral turns cannot resume.');
   const unresolved = sessions && await sessions.hasUnresolvedToolOutcome(options.sessionId, options.workspace);
   const saved = sessions && await sessions.loadPersisted(options.sessionId, options.workspace);
+  const activePromptBatch = reserved && saved?.coreTurn?.runId===options.runId && saved.coreTurn.promptIndex!==undefined &&
+    (saved.coreTurn.promptCount??1)>1 ? {start:saved.coreTurn.promptIndex,count:saved.coreTurn.promptCount!} : undefined;
   const recoveredState = saved ? recoveryStatePrompt(saved) : '';
   const historicalData: readonly ModelMessage[] = recoveredState ? [{ role: 'user', content: recoveredState.trim() }] : [];
   // Only this fixed policy is privileged; saved plan/worktree/subagent fields
@@ -573,7 +576,7 @@ async function executeCoreLocal(
           signal?.throwIfAborted();
           if (contentStarted || modelMessages !== messages || !options.prepareContext || !isPromptTooLongError(error)) throw error;
           const full = await transcript.load(options.sessionId);
-          const projected = await options.prepareContext(full, signal, { systemPrompt: requestSystemPrompt, historicalData, reactive: true, projectToolBatches: batchProjection(signal) });
+          const projected = await options.prepareContext(full, signal, { systemPrompt: requestSystemPrompt, historicalData, reactive: true, projectToolBatches: batchProjection(signal), activePromptBatch });
           const reduced = [...historicalData, ...projected];
           if (contextTokens(reduced) >= contextTokens([...modelMessages])) throw error;
           signal?.throwIfAborted();
@@ -615,7 +618,7 @@ async function executeCoreLocal(
       }
       const projectToolBatches = batchProjection(signal);
       const transcript = options.prepareContext
-        ? await options.prepareContext(messages, signal, { systemPrompt: requestSystemPrompt, historicalData, projectToolBatches })
+        ? await options.prepareContext(messages, signal, { systemPrompt: requestSystemPrompt, historicalData, projectToolBatches, activePromptBatch })
         : projectToolBatches ? await projectToolBatches([...messages]) : messages;
       if (!historicalData.length && !conditionalSkills.length) return transcript;
       // Keep metadata outside transcript, compaction fingerprints and summaries.

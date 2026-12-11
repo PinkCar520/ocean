@@ -161,18 +161,25 @@ export async function compactContext(messages: ModelMessage[], options: {
   usage?: TokenUsageSnapshot;
   /** `user` preserves user-turn boundaries; `any` allows a closed tool-step boundary. */
   boundary?: 'user' | 'any';
+  /** Explicit durable reservation for a currently executing multi-prompt turn. */
+  activePromptBatch?: { start: number; count: number };
   persist: (snapshot: Compaction) => Promise<void>;
   hooks?: Pick<LifecycleHooks, 'run'>;
 }): Promise<ModelMessage[]> {
   return traceContextCompaction('cli', 'inline', options.signal, async report => {
   const previous = options.previous;
-  const valid = isValidCompaction(messages, previous);
+  const batch = options.activePromptBatch;
+  if (batch && (!Number.isSafeInteger(batch.start) || batch.start < 0 || !Number.isSafeInteger(batch.count) || batch.count < 2 ||
+      batch.start + batch.count > messages.length || messages.slice(batch.start,batch.start+batch.count).some(message=>message.role!=='user')))
+    throw new ContextCompactionError('Invalid active prompt batch boundary.');
+  const valid = isValidCompaction(messages, previous) && (!batch || previous.covered<=batch.start);
   const requestSource = options.projectToolBatches ? await options.projectToolBatches(messages) : messages;
   options.signal?.throwIfAborted();
   if (requestSource.length !== messages.length) throw new ContextCompactionError('Invalid tool-batch projection boundary.');
   // Validate snapshots against original messages, but use projected outputs
   // for model requests, estimates and summary preparation.
   const restore = (snapshot: Compaction | undefined): ModelMessage[] => {
+    if (batch && snapshot && snapshot.covered>batch.start) return requestSource;
     if (requestSource === messages) return restoreCompactedContext(messages, snapshot);
     return isValidCompaction(messages, snapshot)
       ? [summaryMessage(snapshot.summary), ...requestSource.slice(snapshot.covered)] : requestSource;
@@ -235,13 +242,13 @@ export async function compactContext(messages: ModelMessage[], options: {
   const boundary = options.manual ? 'any' : options.boundary ?? 'user';
   const safe = (cut: number) => cut > floor &&
     (boundary !== 'user' || messages[cut]?.role === 'user') &&
-    !(messages[cut-1]?.role==='user' && messages[cut]?.role==='user') &&
+    (!batch || cut<=batch.start) &&
     !splitsMessageGroup(messages, cut) && hasClosedToolPairs(messages.slice(0, cut));
   let latestUser = messages.length - 1;
   while (latestUser >= 0 && messages[latestUser]?.role !== 'user') latestUser--;
-  while (latestUser>0 && messages[latestUser-1]?.role==='user') latestUser--;
-  const maxCut = options.manual ? messages.length
+  const ordinaryMaxCut = options.manual ? messages.length
     : boundary === 'user' ? latestUser : messages.length - 1;
+  const maxCut = batch ? Math.min(ordinaryMaxCut,batch.start) : ordinaryMaxCut;
   // Adapt reference sessionMemoryCompact's token-driven retained segment.
   // Preserve the latest user turn (or latest closed tool round), preferring
   // the existing recent-history boundary when that suffix actually fits.
