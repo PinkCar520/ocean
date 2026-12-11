@@ -33,7 +33,7 @@ const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 // The reference debug calls include raw search terms. Do not emit them in
 // the Ocean host; diagnostic logging is independent of message navigation.
 const logForDebugging=(_message:string)=>{};
-export const ScrollChromeContext=React.createContext<{setStickyPrompt:(prompt:StickyPrompt|null)=>void}>({setStickyPrompt:()=>{}});
+import { ScrollChromeContext } from './FullscreenLayout.js';
 // Fallback extractor: lower + cache here for callers without the
 // Messages.tsx tool-lookup path (tests, static contexts). Messages.tsx
 // provides its own lowering cache that also handles tool extractSearchText.

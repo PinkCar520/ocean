@@ -4,10 +4,10 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import type { ModelMessage } from 'ai';
-import { useVirtualScroll } from './useVirtualScroll.js';
-import { createNativeTailHandle } from './virtualScrollHandle.js';
+import { computeSliceStart, type SliceAnchor } from './nativeMessageWindow.js';
+import { FullscreenLayout, useUnseenDivider, computeUnseenDivider } from './FullscreenLayout.js';
 import { VirtualMessageList, type RenderableMessage } from './VirtualMessageList.js';
-import ScrollBox, { type ScrollBoxHandle } from '../terminal/ScrollBox.js';
+import type { ScrollBoxHandle } from '../terminal/ScrollBox.js';
 import { referencePromptForHistory, referenceSummaries } from '../references/contextReferences.js';
 import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './ToolCallDisplay.js';
 import { Markdown, StreamingMarkdown } from '../markdown/Markdown.js';
@@ -82,30 +82,22 @@ export function MessageList({
     if(id===undefined){id=String(++nextIdentity.current);identities.current.set(message,id);}
     return id+':'+row.key;
   }),[historicalRows,messages]);
-  const viewportHeight=React.useRef(size.rows);
-  viewportHeight.current=size.rows;
-  const tailHandle=React.useRef(createNativeTailHandle(()=>viewportHeight.current));
-  const virtual=useVirtualScroll(tailHandle,keys,size.columns);
-  const [start,end]=virtual.range;
-  // Native terminal output is not an alternate-screen ScrollBox. Mount the
-  // reference hook's sticky tail without blank spacer rows. PageUp continues
-  // to use the existing full-history viewport until a real scrolling host
-  // is available; no fake scrollTo or viewport clipping is claimed here.
-  const rows=historicalRows.slice(start,end);
-  const keyByIndex=React.useMemo(()=>new Map(historicalRows.map((row,index)=>[row.key,keys[index]!])),[historicalRows,keys]);
+  const sliceAnchor=React.useRef<SliceAnchor>(null);
+  const start=computeSliceStart(keys.map(uuid=>({uuid})),sliceAnchor);
+  const rows=historicalRows.slice(start);
   const liveGroup = { calls: toolCalls, results: toolResults };
   const liveBlocks = projectLiveAssistantContent(pendingAssistant, liveGroup, streamingText);
   if (liveBlocks.length) rows.push({ key: messages.length, blocks: liveBlocks, streaming: !!streamingText && !pendingAssistant });
 
-  const renderRow=(row:Row,measure?: (el:import('ink').DOMElement|null)=>void)=>row.message?.role === 'user'
-        ? <Box key={row.key} ref={measure} flexDirection="column" marginBottom={1}>
+  const renderRow=(row:Row)=>row.message?.role === 'user'
+        ? <Box key={row.key} flexDirection="column" marginBottom={1}>
             <Box>
               <Text bold color={cliColors.success}>{cliSymbols.selection + ' '}</Text>
               <Text bold>{referencePromptForHistory(row.message.content)}</Text>
             </Box>
             {referenceSummaries(row.message.content).map((summary, index) => <Box key={index} paddingLeft={2}><Text dimColor>{'└ ' + summary}</Text></Box>)}
           </Box>
-        : <Box key={row.key} ref={measure} flexDirection="column" marginBottom={1}>
+        : <Box key={row.key} flexDirection="column" marginBottom={1}>
             {row.blocks?.map((block, index) => block.kind === 'text'
               ? <Box key={'text:' + index}>
                   <Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
@@ -171,7 +163,7 @@ export function MessageList({
   return historyViewport ? <HistoryMessageViewport height={historyViewport.height} scrollRef={historyViewport.scrollRef} columns={size.columns} messages={scrollRows} itemKey={itemKey} renderItem={row=>renderRow(row)} footer={footer}/>:
     <Box flexDirection="column" flexGrow={1}>
       {start > 0 && <Text dimColor>PageUp for earlier conversation · Ctrl+O for details</Text>}
-      {rows.map(row=>renderRow(row,row.key<messages.length?virtual.measureRef(keyByIndex.get(row.key)!):undefined))}
+      {rows.map(row=>renderRow(row))}
       {footer}
     </Box>;
 }
@@ -180,15 +172,27 @@ function HistoryMessageViewport({height,scrollRef,columns,messages,itemKey,rende
   height:number;scrollRef:React.RefObject<ScrollBoxHandle|null>;columns:number;messages:RenderableMessage[];
   itemKey:(row:RenderableMessage)=>string;renderItem:(row:RenderableMessage)=>React.ReactNode;footer:React.ReactNode;
 }){
+  const unseen=useUnseenDivider(messages.length);
+  const initial=React.useRef(true);
   React.useEffect(()=>{
     const scroll=scrollRef.current;
-    if(scroll)scroll.scrollBy(-Math.max(1,height));
-  },[scrollRef]); // one initial PageUp per viewport mount
-  return <Box flexDirection="column">
-    <Text dimColor>Earlier conversation · PageUp/Down · Ctrl+End latest</Text>
-    <ScrollBox ref={scrollRef} height={height} stickyScroll>
-      <VirtualMessageList messages={messages} scrollRef={scrollRef} columns={columns} itemKey={itemKey} renderItem={renderItem}/>
-      {footer}
-    </ScrollBox>
-  </Box>;
+    if(!scroll)return;
+    const track=()=>{
+      if(initial.current&&scroll.getScrollHeight()>0&&scroll.isSticky()){
+        // Wait until the sticky initial viewport has real layout.
+        initial.current=false;
+        queueMicrotask(()=>{if(scrollRef.current===scroll)scroll.scrollBy(-Math.max(1,scroll.getViewportHeight()));});
+        return;
+      }
+      if(scroll.isSticky())unseen.onRepin();else unseen.onScrollAway(scroll);
+    };
+    const unsubscribe=scroll.subscribe(track);track();
+    return unsubscribe;
+  },[scrollRef,unseen.onRepin,unseen.onScrollAway]);
+  const divider=computeUnseenDivider(messages,unseen.dividerIndex);
+  return <FullscreenLayout fullscreen viewportHeight={height} scrollRef={scrollRef} dividerYRef={unseen.dividerYRef} newMessageCount={divider?.count??0}
+    scrollable={<><VirtualMessageList messages={messages} scrollRef={scrollRef} columns={columns} itemKey={itemKey} trackStickyPrompt renderItem={(row,index)=><>
+      {divider?.firstUnseenUuid===row.uuid&&<Text dimColor>── {divider.count} new {divider.count===1?'message':'messages'} ──</Text>}
+      {renderItem(row)}
+    </>}/>{footer}</>}/>;
 }

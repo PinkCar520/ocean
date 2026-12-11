@@ -27,11 +27,8 @@ import { describeRule, shadowingRule } from '../../utils/permissions/permissionR
 import { createModelRouter } from '../../llm/model-router.js';
 import { McpPanel, type McpPanelInput } from '../panels/McpPanel.js';
 import { MessageList, RunStatus } from '../conversation/MessageList.js';
-import { useVirtualScroll } from '../conversation/useVirtualScroll.js';
 import ScrollBox, { type ScrollBoxHandle } from '../terminal/ScrollBox.js';
 import type { DOMElement } from 'ink';
-import { createNativeTailHandle } from '../conversation/virtualScrollHandle.js';
-import { ConversationHistory } from '../conversation/ConversationHistory.js';
 import { startExecutionProgress } from '../conversation/executionProgress.js';
 import { attachReferences } from '../references/contextReferences.js';
 import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory } from '../conversation/ToolCallDisplay.js';
@@ -1378,40 +1375,7 @@ it('opens the shared virtual history one page before the live tail when invoked 
 });
 
 
-it('browses older conversation in the main viewport while keeping composer visible',async()=>{
-  const entries=Array.from({length:1000},(_,i)=>({id:'entry:'+i,title:'Ocean',text:'MAIN_HISTORY_'+i}));
-  const inputRouter={current:null as OceanInputHandler|null};
-  const onLatest=vi.fn();
-  function View(){useInput((input,key)=>inputRouter.current?.(input,key));return <><ConversationHistory entries={entries} inputRouter={inputRouter} onLatest={onLatest}/><Text>COMPOSER_VISIBLE</Text></>;}
-  await withTerminal(<View/>,80,async t=>{
-    await vi.waitFor(()=>expect(t.read()).toContain('Earlier conversation'));
-    expect(t.read()).toContain('COMPOSER_VISIBLE');
-    expect(t.read()).not.toContain('Conversation record');
-    t.reset();await t.key('\x1b[5~');
-    await vi.waitFor(()=>expect(t.read()).toContain('Earlier conversation'));
-    expect(t.read()).not.toContain('MAIN_HISTORY_999');
-    t.reset();await t.key('\x1b[6~');await t.key('\x1b[6~');await t.key('\x1b[6~');
-    await vi.waitFor(()=>expect(onLatest).toHaveBeenCalled());
-  });
-});
-
-
-it('mounts a bounded sticky tail through the full reference virtual-scroll hook', async()=>{
-  const keys=Array.from({length:10000},(_,i)=>String(i));
-  function View(){
-    const handle=React.useRef(createNativeTailHandle(()=>40));
-    const result=useVirtualScroll(handle,keys,80);
-    return <Text>RANGE:{result.range[0]}:{result.range[1]} COUNT:{result.range[1]-result.range[0]}</Text>;
-  }
-  await withTerminal(<View/>,80,async t=>{
-    await vi.waitFor(()=>expect(t.read()).toMatch(/RANGE:\d+:10000 COUNT:\d+/));
-    const count=Number(t.read().match(/COUNT:(\d+)/)?.[1]);
-    expect(count).toBeGreaterThan(0);
-    expect(count).toBeLessThanOrEqual(300);
-  });
-});
-
-it('keeps native-tail rendering bounded while preserving access to earlier messages',async()=>{
+it('keeps reference native rendering bounded while preserving access to earlier messages',async()=>{
   const messages:ModelMessage[]=Array.from({length:1000},(_,i)=>({role:'user',content:'VIRTUAL_MESSAGE_'+i}));
   await withTerminal(<MessageList messages={messages} streamingText="" isThinking={false} toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null}/>,80,async t=>{
     await vi.waitFor(()=>expect(t.read()).toContain('VIRTUAL_MESSAGE_999'));

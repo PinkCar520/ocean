@@ -50,6 +50,7 @@ import { StatusBar } from './layout/StatusBar.js';
 import { HelpPanel } from './panels/HelpPanel.js';
 import { MessageList, RunStatus } from './conversation/MessageList.js';
 import type { ScrollBoxHandle } from './terminal/ScrollBox.js';
+import { ScrollKeybindingHandler } from './terminal/ScrollKeybindingHandler.js';
 import { useWindowSize } from 'ink';
 import { startExecutionProgress, pauseExecutionProgress, markExecutionActivity, observeExecutionToolResult } from './conversation/executionProgress.js';
 import { TranscriptPanel, transcriptEntries } from './panels/TranscriptPanel.js';
@@ -829,18 +830,7 @@ export function InkApp(props: InkAppProps) {
     if (resumeInput.current) { resumeInput.current(input, key); return; }
     if (mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen) return;
     if (key.ctrl && input === 'o') { setHistorySession(undefined); setTranscriptOpen(true); return; }
-    if (browsingHistory && (key.pageUp || key.pageDown || (key.ctrl&&(key.home||key.end)) || (key.shift&&(key.upArrow||key.downArrow)))) {
-      const scroll=historyScroll.current;
-      if(key.ctrl&&key.end){setHistorySession(undefined);return;}
-      if(key.ctrl&&key.home){scroll?.scrollTo(0);return;}
-      if(key.pageUp){scroll?.scrollBy(-historyHeight);return;}
-      if(key.pageDown){
-        if(!scroll||scroll.getScrollTop()+scroll.getPendingDelta()+historyHeight>=scroll.getScrollHeight()-scroll.getViewportHeight()){setHistorySession(undefined);return;}
-        scroll.scrollBy(historyHeight);return;
-      }
-      if(key.shift&&(key.upArrow||key.downArrow))scroll?.scrollBy(key.upArrow?-1:1);
-      return;
-    }
+    if (browsingHistory && ScrollKeybindingHandler(input,key,historyScroll.current,()=>setHistorySession(undefined))) return;
     if (key.pageUp && (messages.length > 0 || streamingText || currentToolCalls.length > 0 || pendingAssistant || uncommittedReply)) {
       setHistorySession(props.activeSession.session.id);return;
     }

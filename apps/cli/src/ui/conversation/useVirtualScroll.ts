@@ -9,7 +9,7 @@ import {
   useRef,
   useSyncExternalStore,
 } from 'react'
-import type { VirtualScrollHandle as ScrollBoxHandle } from './virtualScrollHandle.js'
+import type { ScrollBoxHandle } from '../terminal/ScrollBox.js'
 import type { DOMElement } from 'ink'
 
 /**
