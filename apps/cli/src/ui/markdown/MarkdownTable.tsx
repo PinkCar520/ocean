@@ -1,6 +1,6 @@
 import type { Token, Tokens } from 'marked';
 import React, { useEffect, useState } from 'react';
-import { useStdout } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import wrapAnsiNpm from 'wrap-ansi';
 import type { CliHighlight } from '../../utils/cli-highlight.js';
 import { Ansi } from './Ansi.js';

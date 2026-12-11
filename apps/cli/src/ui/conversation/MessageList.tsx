@@ -1,7 +1,8 @@
 import { cliSymbols } from '../design/symbols.js';
 import { cliColors } from '../design/tokens.js';
 import React from 'react';
-import { Box, Text, useStdout } from 'ink';
+import { Box, Text } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import type { ModelMessage } from 'ai';
 import { useVirtualScroll } from './useVirtualScroll.js';
 import { createNativeTailHandle } from './virtualScrollHandle.js';

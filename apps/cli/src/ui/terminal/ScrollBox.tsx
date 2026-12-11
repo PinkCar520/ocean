@@ -2,7 +2,7 @@ import React, { useImperativeHandle, useRef, useState, useLayoutEffect, type Pro
 import { Box, measureElement, type DOMElement } from 'ink';
 
 // Full-file adaptation of restored-src/src/ink/components/ScrollBox.tsx.
-// The reference public handle is retained in full. Ink 6.8.0 has no private
+// The reference public handle is retained in full. Ink 8.0.0 has no private
 // scrollTop/stickyScroll DOM attributes, overflow:scroll, markDirty or
 // scheduleRenderFrom. Keep that state here and use an explicitly clipped
 // viewport plus translated content. No direct terminal escape writes.
@@ -182,8 +182,8 @@ function ScrollBox({children,ref,stickyScroll=false,height,...style}:PropsWithCh
   });
 
   return <Box {...style} ref={domRef} flexDirection="column" height={Math.max(1,Math.floor(height))}
-    flexShrink={0} overflow="hidden">
-    <Box ref={contentRef} flexDirection="column" flexShrink={0} width="100%" marginTop={-state.current.top}>
+    flexShrink={0} overflow="hidden" contentOffsetY={state.current.top}>
+    <Box ref={contentRef} flexDirection="column" flexShrink={0} width="100%">
       {children}
     </Box>
   </Box>;

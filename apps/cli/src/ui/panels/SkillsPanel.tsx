@@ -2,7 +2,8 @@ import { cliSymbols, selectionMarker, terminalRule } from '../design/symbols.js'
 import { cliColors } from '../design/tokens.js';
 import React, { useState, useEffect, useLayoutEffect } from 'react';
 import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
-import { Box, Text, useInput, useStdout } from 'ink';
+import { Box, Text, useInput } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import type { LoadedSkill } from '../../types.js';
 import { catalogTokens, skillKey } from '../../skills/availability.js';
 

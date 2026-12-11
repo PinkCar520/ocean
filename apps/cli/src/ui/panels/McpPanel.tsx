@@ -1,7 +1,8 @@
 import { cliSymbols, selectionMarker, terminalRule, cliHints } from '../design/symbols.js';
 import { cliColors } from '../design/tokens.js';
 import React, { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
+import { Box, Text, useInput } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import type { McpClientManager } from '../../mcp/client.js';
 
 export type McpPanelInput = Parameters<typeof useInput>[0];

@@ -1,5 +1,6 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
+import { Box, Text, useInput } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import { CustomSelect, moveFocus, type SelectOption } from '../components/CustomSelect.js';
 import { effortLevels, type ModelEffort } from '../../llm/modelSelection.js';
 import type { createModelRouter } from '../../llm/model-router.js';

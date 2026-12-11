@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
+import { Box, Text, useInput } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import type { PermissionAction, PermissionSettingsDestination } from '@ocean/core/permission-policy';
 import type { PermissionPolicy, PanelRule, PanelDirectory } from '../../utils/permission-policy.js';
 import type { OceanInputHandler } from '../../hooks/useOceanInput.js';

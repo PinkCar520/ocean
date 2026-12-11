@@ -1,5 +1,6 @@
 import React from 'react';
-import { Box, Text, useStdout } from 'ink';
+import { Box, Text } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import { cliColors } from '../design/tokens.js';
 import { selectionMarker } from '../design/symbols.js';
 import { searchPrompts } from '../../hooks/useHistorySearch.js';

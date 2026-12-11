@@ -18,21 +18,21 @@ type InkInstance = {
  * in its log-update engine; translate visibility at the renderer boundary.
  * No process-wide stdout monkey patch. */
 export async function renderTerminal(node: React.ReactNode, options: RenderOptions = {}) {
-  const stdout = options.stdout ?? process.stdout;
-  const stdin = options.stdin ?? process.stdin;
+  const stdout = (options.stdout ?? process.stdout) as NodeJS.WriteStream;
+  const stdin = (options.stdin ?? process.stdin) as NodeJS.ReadStream;
   if (!stdout.isTTY || options.debug || options.isScreenReaderEnabled || process.env.INK_SCREEN_READER === 'true') {
     return render(node, options);
   }
   const entry = import.meta.resolve('ink');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', entry), 'utf8')) as { version: string };
-  if (pkg.version !== '6.8.0') throw new Error('Ocean terminal cursor adapter requires Ink 6.8.0');
+  if (pkg.version !== '8.0.0') throw new Error('Ocean terminal cursor adapter requires Ink 8.0.0');
   const { default: instances } = await import(new URL('./instances.js', entry).href) as { default: WeakMap<object, InkInstance> };
   const accessibility = /^(1|true|yes|on)$/i.test(process.env.OCEAN_CLI_ACCESSIBILITY ?? '');
   // The terminal's first visible frame can precede Ink useInput's passive
   // effect. Acquire raw input before painting, so committed IME bytes and
   // Enter cannot be consumed by the kernel's canonical input/echo buffer.
   // Ink still owns its readable subscription and ref-counted input lifecycle.
-  const acquireRaw = stdin.isTTY && !stdin.isRaw;
+  const acquireRaw = stdin.isTTY && typeof stdin.setRawMode === 'function' && !stdin.isRaw;
   let rawAcquired = false;
   let declaration: CursorDeclaration | null = null;
   let stopped = false;
@@ -80,7 +80,7 @@ export async function renderTerminal(node: React.ReactNode, options: RenderOptio
     if (acquireRaw) { stdin.setRawMode(true); rawAcquired = true; }
     stdout.write(HIDE_CURSOR);
     app = render(wrap(node), {
-      ...options, stdout: stream,
+      ...options, interactive: options.interactive ?? true, stdout: stream,
       onRender: metrics => {
         // Resolve after the real Ink renderer has completed Yoga layout.
         instance = instances.get(stream);

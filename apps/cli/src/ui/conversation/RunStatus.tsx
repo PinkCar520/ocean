@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Box, Text, useStdout } from 'ink';
+import { Box, Text } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import type { StreamMode } from '../../llm/contentStream.js';
 import { cliColors } from '../design/tokens.js';
 import { stringWidth } from '../markdown/format.js';

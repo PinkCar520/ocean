@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
-import { Box, Text, useStdout } from 'ink';
+import { Box, Text } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { useCliHighlight } from '../../utils/cli-highlight.js';
 import { cliColors } from '../design/tokens.js';

@@ -1,7 +1,8 @@
 import { cliSymbols, terminalRule } from '../design/symbols.js';
 import { cliColors } from '../design/tokens.js';
 import React, { useMemo, useState, useEffect, useRef, useLayoutEffect } from 'react';
-import { Box, Text, useStdout } from 'ink';
+import { Box, Text } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import { Cursor } from '../../utils/input/Cursor.js';
 import { editCursor } from '../../utils/input/editCursor.js';
 import { CursorText } from '../terminal/CursorText.js';

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Box, Text, useStdout } from 'ink';
+import { Box, Text } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import { useOceanInput, type OceanInputHandler } from '../../hooks/useOceanInput.js';
 import type { SessionStore, ResumeCatalogEntry } from '../../utils/session-store.js';
 import { crossProjectResumeCommand, currentGitBranch, filterResumeCatalog, isRelatedResumeWorkspace, relatedWorktrees, safeSessionText } from '../../utils/resumeSessions.js';

@@ -1,7 +1,8 @@
 import { cliHints, selectionMarker } from '../design/symbols.js';
 import { cliColors } from '../design/tokens.js';
 import React, { useState, useRef, useEffect } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
+import { Box, Text, useInput } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import { renderTerminal } from '../terminal/renderTerminal.js';
 import { CursorText } from '../terminal/CursorText.js';
 import { useExitOnCtrlCD } from '../../hooks/useExitOnCtrlCD.js';

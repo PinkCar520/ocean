@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
-import { Box, Text, useStdout } from 'ink';
+import { Box, Text } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import { filterHistory, historyMatchLine, nextHistoryMatch, createHistoryLayoutCache, captureHistoryAnchor, resolveHistoryAnchor, historyViewport, scrollHistoryWindow, pageHistoryWindow, type HistoryAnchor, type HistoryPosition } from '../conversation/historyNavigation.js';
 import { useOceanInput, type OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { CursorText } from '../terminal/CursorText.js';
