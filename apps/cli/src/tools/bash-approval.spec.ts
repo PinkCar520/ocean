@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { bashToolHasPermission, bashToolCheckExactMatchPermission, checkBashPermissionMode, getBashAutoAllowedCommands, checkBashPathConstraints, checkBashReadOnlyConstraints, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, checkSedConstraints, parseSedEditCommand, applySedSubstitution, sedCommandIsAllowedByAllowlist, ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { resolveHostedBashPermission, bashToolHasPermission, bashToolCheckExactMatchPermission, checkBashPermissionMode, getBashAutoAllowedCommands, checkBashPathConstraints, checkBashReadOnlyConstraints, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, checkSedConstraints, parseSedEditCommand, applySedSubstitution, sedCommandIsAllowedByAllowlist, ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, intersectReferenceBashSuggestions, scopedBashRead } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -403,4 +403,17 @@ it('distinguishes proven find predicates from actual file access operands in the
  visited.length=0;
  expect((await checkBashPathConstraints({command:'find . -newer protected.txt'},'/workspace',context)).behavior).toBe('deny');
  expect(visited).toContain('protected.txt');
+});
+
+it('resolves reference decisions against host restrictions and execution certification without a parallel policy verdict',()=>{
+ const evidence={mode:'default',executionCertified:true};
+ expect(resolveHostedBashPermission({behavior:'allow'},evidence)).toBe('allow');
+ expect(resolveHostedBashPermission({behavior:'deny'},evidence)).toBe('deny');
+ expect(resolveHostedBashPermission({behavior:'ask'},evidence)).toBe('ask');
+ expect(resolveHostedBashPermission({behavior:'allow'},{...evidence,restriction:'deny'})).toBe('deny');
+ expect(resolveHostedBashPermission({behavior:'allow'},{...evidence,restriction:'ask'})).toBe('ask');
+ expect(resolveHostedBashPermission({behavior:'allow'},{...evidence,executionCertified:false})).toBe('ask');
+ expect(resolveHostedBashPermission({behavior:'passthrough'},{...evidence,executionCertified:false})).toBe('ask');
+ expect(resolveHostedBashPermission({behavior:'passthrough'},evidence)).toBe('allow');
+ expect(resolveHostedBashPermission({behavior:'ask'},{...evidence,mode:'dontAsk'})).toBe('deny');
 });

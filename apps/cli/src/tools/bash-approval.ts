@@ -1,4 +1,4 @@
-import { evaluateBashPermissions, changesBashShellState, agreesWithBashStructure, literalBashReadOnly, splitLiteralBash, analyzeReferenceBash, parseShellCommand, type FilesystemPermissionSuggestion } from '@ocean/core';
+import { collectBashHostAuthorizationEvidence, resolveHostedBashPermission, changesBashShellState, agreesWithBashStructure, literalBashReadOnly, splitLiteralBash, analyzeReferenceBash, parseShellCommand, type FilesystemPermissionSuggestion } from '@ocean/core';
 import type { PermissionDecision } from '@ocean/core/permission-policy';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 import { bashRestrictionCandidates } from '../utils/sandbox/excludedCommands.js';
@@ -69,16 +69,21 @@ export function inspectBashCommand(input: Record<string, unknown>) {
       : unclassified ? 'Needs approval for ' + unclassified.text.slice(0,160) : undefined };
 }
 
-/** Whole-command restrictions and every subcommand are checked first.
- * Only independently allowed or proven read-only segments may proceed. */
-export function bashPermissionDecision(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getMode'>>, verifiedDefaultCwd = false, verifiedScopedRead = false): 'allow' | 'ask' | 'deny' {
-  return evaluateBashPermissions(input,inspectBashCommand(input).parsed,policy,{
+/** Host policy and execution evidence for the complete migrated engine. */
+export function bashHostAuthorizationEvidence(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getMode'>>, verifiedDefaultCwd = false, verifiedScopedRead = false) {
+  return collectBashHostAuthorizationEvidence(input,inspectBashCommand(input).parsed,policy,{
     verifiedDefaultCwd,verifiedScopedRead,
     isScopedRead:()=>!!scopedBashRead(input),
     isPlanRead:()=>isPlanReadOnlyGit(input,verifiedDefaultCwd),
     restrictionCandidates:bashRestrictionCandidates(input.command),
     additionalRestrictions:()=>gitRuleRestrictions(input.command,policy),
   });
+}
+
+/** Unbound compatibility adapter. Production uses the asynchronous Host
+ * adapter in toAgentToolSet and the complete reference engine. */
+export function bashPermissionDecision(input: Record<string,unknown>,policy:Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getMode'>>,verifiedDefaultCwd=false,verifiedScopedRead=false):'allow'|'ask'|'deny'{
+  return resolveHostedBashPermission({behavior:'passthrough'},bashHostAuthorizationEvidence(input,policy,verifiedDefaultCwd,verifiedScopedRead));
 }
 
 /** Plan-mode Git discovery reuses the reference-derived literal flag and

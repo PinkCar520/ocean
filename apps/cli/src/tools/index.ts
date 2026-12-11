@@ -1,6 +1,6 @@
 import { executeTool } from './base.js';
-import { bashPermissionDecision, bashPermissionSuggestions, intersectReferenceBashSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from './bash-approval.js';
-import { bashToolHasPermission, type ReferenceBashPermissionContext, checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { bashHostAuthorizationEvidence, bashPermissionSuggestions, intersectReferenceBashSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from './bash-approval.js';
+import { bashToolHasPermission, resolveHostedBashPermission, type ReferenceBashPermissionContext, checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
@@ -477,12 +477,11 @@ export async function toAgentToolSet(
     try {
       const execution = await executionContext();
       const version=permissionPolicy.getPolicyVersion();
-      const native=bashPermissionDecision(input, permissionPolicy, await verifiedDefaultBashCwd(input, execution.cwd), (await verifyScopedBashRead(input, execution.cwd))?.decision === 'allow');
-      if(native==='deny')return native;
+      const evidence=bashHostAuthorizationEvidence(input,permissionPolicy,await verifiedDefaultBashCwd(input,execution.cwd),(await verifyScopedBashRead(input,execution.cwd))?.decision==='allow');
+      if(evidence.restriction==='deny')return 'deny' as const;
       const reference=await evaluateReferenceBash(input,execution.cwd,signal);
-      if(reference.behavior==='deny'||permissionPolicy.getPolicyVersion()!==version||signal?.aborted)return 'deny' as const;
-      if(reference.behavior==='ask'||native==='ask')return permissionPolicy.getMode()==='dontAsk'?'deny' as const:'ask' as const;
-      return native;
+      if(permissionPolicy.getPolicyVersion()!==version||signal?.aborted)return 'deny' as const;
+      return resolveHostedBashPermission(reference,evidence);
     } catch { return 'deny' as const; }
   };
   const planBashBlocked = async (input: any, cwd: string) => {
@@ -523,7 +522,7 @@ export async function toAgentToolSet(
           },
         } : {}),
         ...(localTool.toModelOutput ? { toModelOutput: localTool.toModelOutput } : {}),
-        requiresApproval: (input: any) => name === 'bash' ? bashPermissionDecision(input, permissionPolicy) !== 'allow' : ['EnterWorktree', 'ExitWorktree'].includes(name) || (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) ||
+        requiresApproval: (input: any) => name === 'bash' ? true : ['EnterWorktree', 'ExitWorktree'].includes(name) || (name === 'checkpoint' && ['rollback', 'delete'].includes(input?.action)) ||
           (name === 'activate_skill' && skillHasRules(input) && !permissionPolicy.skillCommandPolicyVersion(input.skill_name)) || permissionPolicy.requiresApproval(name, input, {
           alwaysAskInBypass: name === 'powershell',
         }) || (name === 'local_git' && structuredGitRestriction(input, permissionPolicy) === 'ask'),

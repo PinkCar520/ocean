@@ -2634,43 +2634,72 @@ export interface BashPermissionHostEvidence {
   additionalRestrictions:()=>readonly PermissionDecision[];
 }
 
-/** Shared deterministic permission decision. The Host owns path verification,
- * workspace trust, sandbox selection, session grants and approval binding.
- * Core cannot mint that evidence from model input. This consolidates the
- * existing CLI decision path; it does not broaden the authorized subset. */
+/** Host-owned execution evidence, not an independent Bash permission decision.
+ * Explicit policy restrictions are authoritative. Certification is limited to
+ * execution forms Ocean can enforce today; lack of certification is not a
+ * rule denial and must not be mistaken for one. */
+export interface BashHostAuthorizationEvidence {
+  restriction?: 'deny'|'ask';
+  executionCertified: boolean;
+  mode: string;
+}
+export function collectBashHostAuthorizationEvidence(
+  input:Record<string,unknown>,segments:readonly LiteralBashSegment[],
+  policy:BashPermissionPolicyPort,host:BashPermissionHostEvidence,
+):BashHostAuthorizationEvidence {
+  const mode=policy.getMode?.()??'default';
+  const {current,parts,normalizedRestrictions}=collectBashCommandDecisions(input,segments,policy,host.restrictionCandidates);
+  const planRead=mode==='plan'&&host.isPlanRead();
+  const result=(executionCertified:boolean,restriction?:'deny'|'ask'):BashHostAuthorizationEvidence=>({executionCertified,restriction,mode});
+  if(mode==='plan'&&!planRead)return result(false,'deny');
+  const decisions=[current,...parts,...normalizedRestrictions];
+  const restriction=reduceBashCommandRestrictions([...decisions,...host.additionalRestrictions()],planRead);
+  if(restriction)return result(false,restriction);
+  if(planRead&&!decisions.some(d=>d.managedRulesOnly))return result(true);
+  const uncertified=()=>result(false,current.action==='deny'?'deny':undefined);
+  // Retain the host safety checks until the native executor can enforce the
+  // complete reference grammar. In particular, an explicit Bash rule must
+  // not bypass Sed constraints or parser disagreement.
+  if(typeof input.command==='string'&&segments.some(segment=>segment.words[0]==='sed')&&
+      checkSedConstraints({command:input.command},{mode}).behavior==='ask')return uncertified();
+  if(!segments.length||analyzeReferenceBash(input.command).kind!=='simple'||
+      !agreesWithBashStructure(input.command,segments))return uncertified();
+  const cwdAllowed=!input.cwd||input.cwd==='.'||host.verifiedDefaultCwd;
+  if(host.isScopedRead())return host.verifiedScopedRead&&cwdAllowed&&
+    decisions.every(d=>!d.managedRulesOnly&&d.action!=='deny')?result(true):uncertified();
+  if(segments.some(segment=>segment.redirects?.length)||
+    segments.length>1&&segments.some(segment=>changesBashShellState(segment.words[0])))return uncertified();
+  if(current.action==='allow'&&current.source==='session')return result(true);
+  const certified=segments.every((segment,i)=>{
+    const part=parts[i];
+    if(part.action==='allow'&&['rule','session','mode'].includes(part.source))return true;
+    return !current.managedRulesOnly&&cwdAllowed&&part.action!=='deny'&&
+      (!!literalBashReadOnly(segment)||!!referenceBashCreatePaths(mode,segment.words));
+  });
+  return certified?result(true):uncertified();
+}
+
+/** The complete reference result is the Bash decision; the host supplies
+ * explicit policy restrictions and execution certification. Passthrough can
+ * still be satisfied by pre-existing host-certified operations (session
+ * grants, structured managed search, or narrow stateless read/create).
+ * No reference-only Allow enlarges the native execution boundary yet. */
+export function resolveHostedBashPermission(
+  reference:Pick<PermissionResult,'behavior'>,
+  evidence:BashHostAuthorizationEvidence,
+):PermissionAction {
+  if(evidence.restriction==='deny'||reference.behavior==='deny')return 'deny';
+  if(evidence.restriction==='ask'||reference.behavior==='ask'||!evidence.executionCertified)
+    return evidence.mode==='dontAsk'?'deny':'ask';
+  return 'allow';
+}
+
+/** Compatibility for unbound callers and existing pure-policy tests. The CLI
+ * production Host invokes bashToolHasPermission and the host-result resolver
+ * instead of running a second independent decision engine. */
 export function evaluateBashPermissions(
   input:Record<string,unknown>,segments:readonly LiteralBashSegment[],
   policy:BashPermissionPolicyPort,host:BashPermissionHostEvidence,
 ):PermissionAction {
-  const {current,parts,normalizedRestrictions}=collectBashCommandDecisions(input,segments,policy,host.restrictionCandidates);
-  const nativePlan=policy.getMode?.()==='plan';
-  const planRead=nativePlan&&host.isPlanRead();
-  if(nativePlan&&!planRead)return 'deny';
-  const decisions=[current,...parts,...normalizedRestrictions];
-  const restriction=reduceBashCommandRestrictions([...decisions,...host.additionalRestrictions()],planRead);
-  if(restriction)return restriction;
-  if(planRead&&!decisions.some(d=>d.managedRulesOnly))return 'allow';
-  const fallback=()=>current.action==='deny'?'deny' as const:'ask' as const;
-  // The complete reference Sed validator adds a restriction only. Never
-  // confer permission to native writes before BP03 path/mode integration.
-  if(typeof input.command==='string'&&segments.some(segment=>segment.words[0]==='sed')&&
-      checkSedConstraints({command:input.command},{mode:policy.getMode?.()??'default'}).behavior==='ask')return fallback();
-  if(!segments.length)return fallback();
-  if(analyzeReferenceBash(input.command).kind!=='simple')return fallback();
-  if(!agreesWithBashStructure(input.command,segments))return fallback();
-  const cwdAllowed=!input.cwd||input.cwd==='.'||host.verifiedDefaultCwd;
-  if(host.isScopedRead()){
-    if(host.verifiedScopedRead&&cwdAllowed&&decisions.every(d=>!d.managedRulesOnly&&d.action!=='deny'))return 'allow';
-    return fallback();
-  }
-  if(segments.some(segment=>segment.redirects?.length))return fallback();
-  if(segments.length>1&&segments.some(segment=>changesBashShellState(segment.words[0])))return fallback();
-  if(current.action==='allow'&&current.source==='session')return 'allow';
-  const authorized=segments.every((segment,i)=>{
-    const part=parts[i];
-    if(part.action==='allow'&&['rule','session','mode'].includes(part.source))return true;
-    return !current.managedRulesOnly&&cwdAllowed&&part.action!=='deny'&&
-      (!!literalBashReadOnly(segment)||!!referenceBashCreatePaths(policy.getMode?.()??'default',segment.words));
-  });
-  return authorized?'allow':fallback();
+  return resolveHostedBashPermission({behavior:'passthrough'},collectBashHostAuthorizationEvidence(input,segments,policy,host));
 }

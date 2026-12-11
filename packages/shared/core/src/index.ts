@@ -176,8 +176,9 @@ export { checkBashCompoundPathRestrictions, checkPathConstraints as checkBashPat
 export { checkReadOnlyConstraints as checkBashReadOnlyConstraints, isCommandSafeViaFlagParsing as isBashCommandSafeViaFlagParsing } from './shell/bash/readOnlyValidation.js';
 export { checkPermissionMode as checkBashPermissionMode, getAutoAllowedCommands as getBashAutoAllowedCommands } from './shell/bash/modeValidation.js';
 export type { ReferencePathPermissionContext, ReferenceReadOnlyHost } from './shell/bash/validationHost.js';
-export { evaluateBashPermissions, bashToolHasPermission, bashToolCheckExactMatchPermission, bashToolCheckPermission, checkCommandAndSuggestRules } from './shell/bash/bashPermissions.js';
+export { evaluateBashPermissions, collectBashHostAuthorizationEvidence, resolveHostedBashPermission, bashToolHasPermission, bashToolCheckExactMatchPermission, bashToolCheckPermission, checkCommandAndSuggestRules } from './shell/bash/bashPermissions.js';
 export { checkCommandOperatorPermissions } from './shell/bash/bashCommandHelpers.js';
+export type { BashHostAuthorizationEvidence } from './shell/bash/bashPermissions.js';
 export type { ReferenceBashPermissionContext, ToolUseContext as ReferenceBashToolUseContext } from './shell/bash/permissionMigrationHost.js';
 export { changesBashShellState, reduceBashCommandRestrictions } from './shell/bash/bashCommandHelpers.js';
 export type { ReferenceBashEvidence, ReferenceBashCommand, ReferenceBashAccess } from './shell/bash/evidence.js';
