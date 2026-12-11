@@ -3,6 +3,7 @@ import { literalBashReadOnly } from '../bashReadOnly.js';
 import type { LiteralBashSegment } from './commands.js';
 import { analyzeReferenceBash, referenceBashCreatePaths } from './evidence.js';
 import { agreesWithBashStructure } from './parsedCommand.js';
+import { checkSedConstraints } from './sedValidation.js';
 import { changesBashShellState, collectBashCommandDecisions, reduceBashCommandRestrictions, type BashPermissionPolicyPort } from './bashCommandHelpers.js';
 
 export interface BashPermissionHostEvidence {
@@ -31,6 +32,10 @@ export function evaluateBashPermissions(
   if(restriction)return restriction;
   if(planRead&&!decisions.some(d=>d.managedRulesOnly))return 'allow';
   const fallback=()=>current.action==='deny'?'deny' as const:'ask' as const;
+  // The complete reference Sed validator adds a restriction only. Never
+  // confer permission to native writes before BP03 path/mode integration.
+  if(typeof input.command==='string'&&segments.some(segment=>segment.words[0]==='sed')&&
+      checkSedConstraints({command:input.command},{mode:policy.getMode?.()??'default'}).behavior==='ask')return fallback();
   if(!segments.length)return fallback();
   if(analyzeReferenceBash(input.command).kind!=='simple')return fallback();
   if(!agreesWithBashStructure(input.command,segments))return fallback();

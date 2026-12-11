@@ -168,8 +168,9 @@ export { parseBashCommandStructure, agreesWithBashStructure, ParsedCommand, buil
 export { splitCommandWithOperators, splitCommand_DEPRECATED, extractOutputRedirections, isHelpCommand } from './shell/bash/commands.js';
 export { tryParseShellCommand, tryQuoteShellArgs, hasMalformedTokens, hasShellQuoteSingleQuoteBug } from './shell/bash/shellQuote.js';
 export { extractHeredocs, restoreHeredocs, containsHeredoc } from './shell/bash/heredoc.js';
-export { analyzeSed } from './shell/bash/sedValidation.js';
-export { analyzeBashSecurity } from './shell/bash/bashSecurity.js';
+export { analyzeSed, isLinePrintingCommand, isPrintCommand, sedCommandIsAllowedByAllowlist, hasFileArgs, extractSedExpressions, checkSedConstraints } from './shell/bash/sedValidation.js';
+export { isSedInPlaceEdit, parseSedEditCommand, applySedSubstitution } from './shell/bash/sedEditParser.js';
+export { analyzeBashSecurity, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, stripSafeHeredocSubstitutions, hasSafeHeredocSubstitution } from './shell/bash/bashSecurity.js';
 export { bashRestrictionCandidates, stripAllLeadingEnvVars, stripSafeWrappers, splitBashRestrictionCandidates } from './shell/bash/restrictionCandidates.js';
 export { checkBashCompoundPathRestrictions } from './shell/bash/pathValidation.js';
 export { evaluateBashPermissions } from './shell/bash/bashPermissions.js';

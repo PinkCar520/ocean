@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, checkSedConstraints, parseSedEditCommand, applySedSubstitution, sedCommandIsAllowedByAllowlist, ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, scopedBashRead } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -331,4 +331,23 @@ it('exercises migrated reference ParsedCommand, shell quoting and command splitt
   expect(tryQuoteShellArgs(['echo','a b']).success).toBe(true);
   expect(tryQuoteShellArgs([{}]).success).toBe(false);
   expect(containsHeredoc("cat <<'EOF'\nhello\nEOF")).toBe(true);
+});
+
+
+it('exercises migrated synchronous and asynchronous Bash security validators',async()=>{
+  expect(bashCommandIsSafe_DEPRECATED('pwd').behavior).toBe('passthrough');
+  expect((await bashCommandIsSafeAsync_DEPRECATED('pwd')).behavior).toBe('passthrough');
+  const invalid='echo safe\u0000';
+  expect(bashCommandIsSafe_DEPRECATED(invalid)).toMatchObject({behavior:'ask',isBashSecurityCheckForMisparsing:true});
+  expect(await bashCommandIsSafeAsync_DEPRECATED(invalid)).toMatchObject({behavior:'ask',isBashSecurityCheckForMisparsing:true});
+});
+it('exercises migrated sed mode constraints and non-authoritative edit preview',()=>{
+  expect(sedCommandIsAllowedByAllowlist("sed -n '1,5p' README.md")).toBe(true);
+  expect(checkSedConstraints({command:"sed -n '1,5p' README.md"},{mode:'default'}).behavior).toBe('passthrough');
+  expect(checkSedConstraints({command:"sed -i 's/a/b/g' README.md"},{mode:'default'}).behavior).toBe('ask');
+  expect(checkSedConstraints({command:"sed -i 's/a/b/g' README.md"},{mode:'acceptEdits'}).behavior).toBe('passthrough');
+  expect(checkSedConstraints({command:"sed 's/a/b/e' README.md"},{mode:'acceptEdits'}).behavior).toBe('ask');
+  const info=parseSedEditCommand("sed -i 's/a/b/g' README.md");
+  expect(info).toMatchObject({filePath:'README.md',pattern:'a',replacement:'b',flags:'g'});
+  expect(applySedSubstitution('a a',info!)).toBe('b b');
 });
