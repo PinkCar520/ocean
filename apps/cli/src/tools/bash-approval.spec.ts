@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, checkSedConstraints, parseSedEditCommand, applySedSubstitution, sedCommandIsAllowedByAllowlist, ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { checkBashPermissionMode, getBashAutoAllowedCommands, checkBashPathConstraints, checkBashReadOnlyConstraints, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, checkSedConstraints, parseSedEditCommand, applySedSubstitution, sedCommandIsAllowedByAllowlist, ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, scopedBashRead } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -350,4 +350,16 @@ it('exercises migrated sed mode constraints and non-authoritative edit preview',
   const info=parseSedEditCommand("sed -i 's/a/b/g' README.md");
   expect(info).toMatchObject({filePath:'README.md',pattern:'a',replacement:'b',flags:'g'});
   expect(applySedSubstitution('a a',info!)).toBe('b b');
+});
+
+it('exercises migrated BP03 validators with explicit host evidence',async()=>{
+  expect(getBashAutoAllowedCommands('acceptEdits')).toEqual(['mkdir','touch','rm','rmdir','mv','cp','sed']);
+  expect(checkBashPermissionMode({command:'mkdir output'},{mode:'acceptEdits'}).behavior).toBe('allow');
+  expect(checkBashPermissionMode({command:'mkdir output'},{mode:'default'}).behavior).toBe('passthrough');
+  expect(checkBashReadOnlyConstraints({command:'pwd'},false,{cwd:'/workspace',originalCwd:'/workspace',bareGitRepository:false,sandboxEnabled:false}).behavior).toBe('allow');
+  const result=await checkBashPathConstraints({command:'cat protected.txt'},'/workspace',{
+    workspace:'/workspace',mode:'default',
+    validatePath:async()=>({allowed:false,resolvedPath:'/workspace/protected.txt',decisionReason:{type:'rule'}}),
+  });
+  expect(result.behavior).toBe('deny');
 });

@@ -172,7 +172,10 @@ export { analyzeSed, isLinePrintingCommand, isPrintCommand, sedCommandIsAllowedB
 export { isSedInPlaceEdit, parseSedEditCommand, applySedSubstitution } from './shell/bash/sedEditParser.js';
 export { analyzeBashSecurity, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, stripSafeHeredocSubstitutions, hasSafeHeredocSubstitution } from './shell/bash/bashSecurity.js';
 export { bashRestrictionCandidates, stripAllLeadingEnvVars, stripSafeWrappers, splitBashRestrictionCandidates } from './shell/bash/restrictionCandidates.js';
-export { checkBashCompoundPathRestrictions } from './shell/bash/pathValidation.js';
+export { checkBashCompoundPathRestrictions, checkPathConstraints as checkBashPathConstraints, createPathChecker as createBashPathChecker } from './shell/bash/pathValidation.js';
+export { checkReadOnlyConstraints as checkBashReadOnlyConstraints, isCommandSafeViaFlagParsing as isBashCommandSafeViaFlagParsing } from './shell/bash/readOnlyValidation.js';
+export { checkPermissionMode as checkBashPermissionMode, getAutoAllowedCommands as getBashAutoAllowedCommands } from './shell/bash/modeValidation.js';
+export type { ReferencePathPermissionContext, ReferenceReadOnlyHost } from './shell/bash/validationHost.js';
 export { evaluateBashPermissions } from './shell/bash/bashPermissions.js';
 export { changesBashShellState, reduceBashCommandRestrictions } from './shell/bash/bashCommandHelpers.js';
 export type { ReferenceBashEvidence, ReferenceBashCommand, ReferenceBashAccess } from './shell/bash/evidence.js';

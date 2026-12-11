@@ -1,8 +1,13 @@
-/** Compatibility types for the reference validators. Decisions are advisory
- * until the native Host, versioned policy and approval transaction agree.
- * BP04 will adapt the complete reference permission result contract. */
+import type { FilesystemPermissionSuggestion } from '../../permissions/filesystem.js';
+export type ReferenceDecisionReason =
+  | {type:'other'|'safetyCheck';reason:string}
+  | {type:'mode';mode:string}
+  | {type:'rule';reason?:string};
+
+/** Reference result transport; only the native permission policy grants execution. */
 export type PermissionResult =
-  | {behavior:'allow';updatedInput?:{command:string};decisionReason?:{type:'other'|'safetyCheck';reason:string};message?:string}
-  | {behavior:'ask';message:string;decisionReason?:{type:'other'|'safetyCheck';reason:string};isBashSecurityCheckForMisparsing?:boolean}
+  | {behavior:'allow';updatedInput?:{command:string};decisionReason?:ReferenceDecisionReason;message?:string}
+  | {behavior:'ask';message:string;decisionReason?:ReferenceDecisionReason;isBashSecurityCheckForMisparsing?:boolean;blockedPath?:string;suggestions?:FilesystemPermissionSuggestion[]}
+  | {behavior:'deny';message:string;decisionReason?:ReferenceDecisionReason}
   | {behavior:'passthrough';message:string};
 export interface ToolPermissionContext {mode:string;}
