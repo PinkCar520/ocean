@@ -4,6 +4,9 @@ import { filterHistory, historyMatchLine, nextHistoryMatch, createHistoryLayoutC
 import { useOceanInput, type OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { CursorText } from '../terminal/CursorText.js';
 import { cliColors } from '../design/tokens.js';
+import { Ansi } from '../markdown/Ansi.js';
+import { formatHistoryMarkdown } from '../markdown/Markdown.js';
+import { useCliHighlight } from '../../utils/cli-highlight.js';
 import { referencePromptForHistory } from '../references/contextReferences.js';
 import type { MessageView } from '../conversation/messageView.js';
 import { projectAssistantContent, projectLiveAssistantContent } from '../conversation/assistantContent.js';
@@ -16,7 +19,7 @@ const approvalLabels: Record<string, string> = {
   rejected: 'Approval declined',
 };
 
-export type TranscriptEntry = { id?: string; title: string; text: string; user?: boolean; metadata?: string };
+export type TranscriptEntry = { id?: string; title: string; text: string; user?: boolean; metadata?: string; format?: 'markdown' };
 const toolEntryId = (turn:number,call:{id:string;name:string}) => 'tool:' + turn + ':' + JSON.stringify([call.name,call.id]);
 
 const recordedEntryCache = new WeakMap<readonly import('ai').ModelMessage[], readonly TranscriptEntry[]>();
@@ -39,7 +42,7 @@ function recordedEntries(messages: readonly import('ai').ModelMessage[]): readon
     const approval = typeof toolApproval === 'string' && Object.hasOwn(approvalLabels, toolApproval) ? approvalLabels[toolApproval] : undefined;
     for (const item of projectAssistantContent(message, history.get(index), true)) {
       if (item.kind === 'text') {
-        entries.push({ id: 'message:' + index + ':' + block++, title: 'Ocean', text: sanitizeTerminalText(item.text), metadata: detail });
+        entries.push({ id: 'message:' + index + ':' + block++, title: 'Ocean', text: sanitizeTerminalText(item.text), metadata: detail, format: 'markdown' });
       } else if (item.kind === 'thinking') {
         entries.push({ id: 'thinking:' + index, title: 'Thinking', text: 'Model reasoning completed.', metadata: detail });
       } else {
@@ -68,7 +71,7 @@ export function transcriptEntries(view: MessageView): TranscriptEntry[] {
   };
   let block=0;
   const appendDraft = (text:string) => {
-    if(text.trim())entries.push({id:'message:'+view.messages.length+':'+block++,title:'Ocean · Incomplete',text:sanitizeTerminalText(text)});
+    if(text.trim())entries.push({id:'message:'+view.messages.length+':'+block++,title:'Ocean · Incomplete',text:sanitizeTerminalText(text),format:'markdown'});
   };
   const blocks = projectLiveAssistantContent(view.pendingAssistant, {calls:view.toolCalls,results:view.toolResults}, view.streamingText || view.uncommittedReply, true);
   for (const item of blocks) {
@@ -95,7 +98,9 @@ export function TranscriptPanel({ entries, inputRouter, active, onClose, initial
     return () => { stdout.off('resize', resize); };
   }, [stdout]);
 
-  const layout = useMemo(() => createHistoryLayoutCache(), []);
+  const highlight = useCliHighlight();
+  const layout = useMemo(() => createHistoryLayoutCache(8000,512000,(entry,width) =>
+    entry.format === 'markdown' ? formatHistoryMarkdown(entry.text,width,highlight) : entry.text), [highlight]);
   const width = Math.max(2, size.columns - 6);
   const page = Math.max(1, size.rows - 17);
   const [cursor, setCursor] = useState<HistoryAnchor>(() => {
@@ -115,7 +120,7 @@ export function TranscriptPanel({ entries, inputRouter, active, onClose, initial
     inputRouter, isActive: active, multiline: false, killRing: false, columns: Math.max(2, width - 8),
     onChange: query => {
       const filtered = matches(query);
-      select({entry:0,line:historyMatchLine(filtered[0],query,width,page)},filtered);
+      select({entry:0,line:historyMatchLine(filtered[0],query,width,page,layout)},filtered);
     },
     onKey: (input, key, query) => {
       if (key.escape || (key.ctrl && (input === 'o' || input === 'c'))) { onClose(); return true; }
@@ -132,13 +137,13 @@ export function TranscriptPanel({ entries, inputRouter, active, onClose, initial
         const line=tail && filtered[entry]?Math.max(0,layout(filtered[entry]!,width).rows.length-page):0;
         select({entry,line},filtered,tail && !query.trim());
       } else if (matchStep) {
-        select(nextHistoryMatch(current,filtered,query,width,page,input === 'p' ? -1 : 1),filtered);
+        select(nextHistoryMatch(current,filtered,query,width,page,input === 'p' ? -1 : 1,layout),filtered);
       } else if (navigate) {
         const step = key.leftArrow || input === '{' ? -1 : 1;
         const toPrompt = input === '{' || input === '}';
         for (let target = current.entry + step; target >= 0 && target < filtered.length; target += step) {
           if (!toPrompt || filtered[target]!.user) {
-            select({entry:target,line:historyMatchLine(filtered[target],query,width,page)},filtered);
+            select({entry:target,line:historyMatchLine(filtered[target],query,width,page,layout)},filtered);
             break;
           }
         }
@@ -169,7 +174,9 @@ export function TranscriptPanel({ entries, inputRouter, active, onClose, initial
     {entry ? <>
       <Text bold color={cliColors.accent} wrap="truncate-end">{entry.title}  ·  {index + 1}/{filtered.length}</Text>
       {entry.metadata && <Text dimColor wrap="truncate-end">{entry.metadata}</Text>}
-      {visible.map(row => <Text key={row.entry + ':' + row.line} bold={row.heading} dimColor={row.metadata} color={row.heading ? cliColors.accent : undefined} wrap="truncate-end">{row.text || ' '}</Text>)}
+      {visible.map(row => !row.heading && !row.metadata && filtered[row.entry]?.format === 'markdown'
+        ? <Ansi key={row.entry + ':' + row.line}>{row.text || ' '}</Ansi>
+        : <Text key={row.entry + ':' + row.line} bold={row.heading} dimColor={row.metadata} color={row.heading ? cliColors.accent : undefined} wrap="truncate-end">{row.text || ' '}</Text>)}
       {lines.length > page && <Text dimColor>Lines {start + 1}–{Math.min(start + page, lines.length)} of {lines.length}</Text>}
     </> : <Text dimColor>{value ? 'No matching entries' : 'No conversation entries yet'}</Text>}
     <Text dimColor>←/→ Entry  ·  ↑/↓ Scroll  ·  {'{ }'} User prompts  ·  Esc Close</Text>

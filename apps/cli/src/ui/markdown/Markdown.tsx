@@ -5,7 +5,7 @@ import type { CliHighlight } from '../../utils/cli-highlight.js';
 import { useCliHighlight } from '../../utils/cli-highlight.js';
 import { Ansi } from './Ansi.js';
 import { configureMarked, formatToken } from './format.js';
-import { MarkdownTable } from './MarkdownTable.js';
+import { MarkdownTable, formatMarkdownTable } from './MarkdownTable.js';
 
 // 与 restored-src/src/components/Markdown.tsx 同一套策略：
 // marked 词法分析 → token 树 → ANSI 字符串 → Ink <Text>；表格单独走 flex 布局组件。
@@ -130,4 +130,18 @@ export function StreamingMarkdown({ children }: { children: string }): React.Rea
       {unstableSuffix ? <MarkdownBody highlight={highlight}>{unstableSuffix}</MarkdownBody> : null}
     </Box>
   );
+}
+
+
+/** Render historical Markdown using the same lexer, token formatter, code
+ * highlighter and responsive table layout as the live conversation.
+ * OSC hyperlinks are intentionally flattened in the virtual viewport so a
+ * clipped row cannot leave a terminal hyperlink open across message rows. */
+export function formatHistoryMarkdown(content: string, columns: number, highlight: CliHighlight | null = null): string {
+  if (!hasMarkdownSyntax(content)) return content;
+  configureMarked();
+  const formatted = cachedLexer(content).map(token => token.type === 'table'
+    ? formatMarkdownTable(token as Tokens.Table, highlight, columns + 4) + '\n'
+    : formatToken(token, { highlight })).join('').replace(/\n+$/, '');
+  return (formatted || content).replace(/\x1b\]8;;[^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
 }

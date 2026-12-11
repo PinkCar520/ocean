@@ -1,6 +1,7 @@
 import wrapAnsi from 'wrap-ansi';
+import stripAnsi from 'strip-ansi';
 
-export type HistoryEntry = { id?: string; title: string; text: string; user?: boolean; metadata?: string };
+export type HistoryEntry = { id?: string; title: string; text: string; user?: boolean; metadata?: string; format?: 'markdown' };
 export type HistoryPosition = { entry: number; line: number };
 const searchCache = new WeakMap<HistoryEntry, string>();
 export function filterHistory<T extends HistoryEntry>(entries: readonly T[], query: string): readonly T[] {
@@ -22,9 +23,25 @@ export function historyLines(entry: HistoryEntry | undefined, width: number): st
 
 /** Search visible content, before wrapping; a match spanning two terminal
  * rows remains discoverable. Position the matching logical line in view. */
-export function historyMatchLine(entry: HistoryEntry | undefined, query: string, width: number, page: number): number {
+export function historyMatchLine(entry: HistoryEntry | undefined, query: string, width: number, page: number, layout?: LayoutReader): number {
   const needle = query.trim().toLowerCase();
   if (!entry || !needle) return 0;
+  if (entry.format === 'markdown' && layout) {
+    const rows = layout(entry,width).rows.map(row => stripAnsi(row).toLowerCase());
+    const direct = rows.findIndex(row => row.includes(needle));
+    let line = direct;
+    if (line < 0) {
+      const joined = rows.join('');
+      const offset = joined.indexOf(needle);
+      if (offset >= 0) {
+        let cursor = 0;
+        line = rows.findIndex(row => { cursor += row.length; return cursor > offset; });
+      }
+    }
+    if (line >= 0) return Math.min(Math.max(0,rows.length-page),Math.max(0,line-Math.max(0,page-1)));
+    // A match may exist only in raw Markdown markup; fall back to the
+    // source position, clamped to the actual rendered row count below.
+  }
   const raw = entry.text.toLowerCase();
   const match = raw.indexOf(needle);
   if (match < 0) return 0;
@@ -36,7 +53,7 @@ export function historyMatchLine(entry: HistoryEntry | undefined, query: string,
   const localBefore = before.slice(logicalStart).replace(/\t/g,'    ');
   const localRows = localBefore ? historyLines({title:'',text:localBefore},width).length - 1 : 0;
   const line = prior + localRows;
-  return Math.min(Math.max(0,historyLines(entry,width).length-page),Math.max(0,line-Math.max(0,page-1)));
+  return Math.min(Math.max(0,(layout ? layout(entry,width).rows.length : historyLines(entry,width).length)-page),Math.max(0,line-Math.max(0,page-1)));
 }
 
 export function clampHistoryPosition(position: HistoryPosition, entries: readonly HistoryEntry[], lineCount: (entry: HistoryEntry) => number, page: number): HistoryPosition {
@@ -57,17 +74,17 @@ export function moveHistory(position: HistoryPosition, entries: readonly History
   }
   return clampHistoryPosition({entry:current.entry,line:current.line+delta},entries,lineCount,page);
 }
-export function nextHistoryMatch(position: HistoryPosition, entries: readonly HistoryEntry[], query: string, width: number, page: number, direction: -1 | 1): HistoryPosition {
+export function nextHistoryMatch(position: HistoryPosition, entries: readonly HistoryEntry[], query: string, width: number, page: number, direction: -1 | 1, layout?: LayoutReader): HistoryPosition {
   if (!entries.length) return {entry:0,line:0};
   const entry = (Math.max(0,Math.min(position.entry,entries.length-1))+direction+entries.length)%entries.length;
-  return {entry,line:historyMatchLine(entries[entry],query,width,page)};
+  return {entry,line:historyMatchLine(entries[entry],query,width,page,layout)};
 }
 
 
 /** Width-sensitive, bounded layout cache for the active history panel.
  * Wrap only entries reached by navigation or the viewport, not the transcript. */
 export type HistoryLayout = { rows: string[]; starts: number[] };
-export function createHistoryLayoutCache(maxRows = 8000, maxChars = 512000) {
+export function createHistoryLayoutCache(maxRows = 8000, maxChars = 512000, formatText: (entry: HistoryEntry, width: number) => string = entry => entry.text) {
   const cache = new Map<HistoryEntry,{width:number;layout:HistoryLayout;chars:number}>();
   let rows = 0, chars = 0;
   return (entry: HistoryEntry, width: number): HistoryLayout => {
@@ -78,11 +95,12 @@ export function createHistoryLayoutCache(maxRows = 8000, maxChars = 512000) {
     }
     if (cached) { rows -= cached.layout.rows.length; chars -= cached.chars; cache.delete(entry); }
     const layout: HistoryLayout = {rows:[],starts:[]};
-    for (const line of entry.text.split('\n')) {
+    const formatted = formatText(entry,width);
+    for (const line of formatted.split('\n')) {
       layout.starts.push(layout.rows.length);
       for (const row of historyLines({title:'',text:line},width)) layout.rows.push(row);
     }
-    const size = entry.text.length;
+    const size = entry.text.length + (formatted === entry.text ? 0 : formatted.length);
     if (layout.rows.length <= maxRows && size <= maxChars) {
       while (cache.size && (rows+layout.rows.length>maxRows || chars+size>maxChars || cache.size>=12)) {
         const key=cache.keys().next().value!;

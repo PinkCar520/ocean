@@ -55,7 +55,14 @@ function wrapText(text: string, width: number, options?: { hard?: boolean }): st
 }
 
 export function MarkdownTable({ token, highlight, forceWidth }: Props): React.ReactNode {
-  const terminalWidth = forceWidth ?? useTerminalColumns();
+  const columns = useTerminalColumns();
+  return <Ansi>{formatMarkdownTable(token, highlight, forceWidth ?? columns)}</Ansi>;
+}
+
+/** Shared width-aware table layout for the interactive Markdown renderer and
+ * the virtual transcript. Returning terminal rows avoids mounting an entire
+ * table just to display a few lines of its history. */
+export function formatMarkdownTable(token: Tokens.Table, highlight: CliHighlight | null, terminalWidth: number): string {
 
   const formatCell = (tokens: Token[] | undefined): string =>
     (tokens ?? []).map((child) => formatToken(child, { highlight })).join('');
@@ -212,7 +219,7 @@ export function MarkdownTable({ token, highlight, forceWidth }: Props): React.Re
     return lines.join('\n');
   };
 
-  if (useVerticalFormat) return <Ansi>{renderVerticalFormat()}</Ansi>;
+  if (useVerticalFormat) return renderVerticalFormat();
 
   const tableLines: string[] = [];
   tableLines.push(renderBorderLine('top'));
@@ -225,7 +232,7 @@ export function MarkdownTable({ token, highlight, forceWidth }: Props): React.Re
   tableLines.push(renderBorderLine('bottom'));
 
   const maxLineWidth = Math.max(...tableLines.map((line) => stringWidth(line)));
-  if (maxLineWidth > terminalWidth - SAFETY_MARGIN) return <Ansi>{renderVerticalFormat()}</Ansi>;
+  if (maxLineWidth > terminalWidth - SAFETY_MARGIN) return renderVerticalFormat();
 
-  return <Ansi>{tableLines.join('\n')}</Ansi>;
+  return tableLines.join('\n');
 }

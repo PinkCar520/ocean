@@ -63,3 +63,13 @@ it('normalizes legacy replies consistently with the main conversation and keeps 
   expect(durable.map(item=>item.text)).toEqual(live.map(item=>item.text));
   expect(JSON.stringify(durable)).not.toContain('PRIVATE_PAYLOAD');
 });
+
+
+it('marks only assistant text as Markdown and preserves raw search and tool evidence',()=>{
+  const messages:ModelMessage[]=[{role:'user',content:'**literal prompt**'},{role:'assistant',content:'## Heading\n\n**answer**'}];
+  const entries=transcriptEntries(createMessageView(messages));
+  expect(entries[0]?.format).toBeUndefined();
+  expect(entries[0]?.text).toBe('**literal prompt**');
+  expect(entries[1]?.format).toBe('markdown');
+  expect(entries[1]?.text).toBe('## Heading\n\n**answer**');
+});

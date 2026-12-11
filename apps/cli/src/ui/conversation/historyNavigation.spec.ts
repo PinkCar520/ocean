@@ -78,3 +78,12 @@ it('pages by visible lines rather than skipping short entries with headings',()=
   expect(after.entry).toBeLessThanOrEqual(viewport.at(-1)!.entry+1);
   expect(after.entry).toBeGreaterThan(0);
 });
+
+
+it('uses the formatted line count and locates a match in the visible rich layout', () => {
+  const entry: HistoryEntry = {id:'md',title:'Ocean',text:'## Heading\n\n**target**',format:'markdown'};
+  const layout = createHistoryLayoutCache(100,10000,()=>'Heading\n\nrow 1\nrow 2\nrow 3\ntarget');
+  expect(layout(entry,40).rows).toHaveLength(6);
+  expect(historyMatchLine(entry,'target',40,2,layout)).toBe(4);
+  expect(historyViewport([entry],{entry:0,line:4},40,2,layout).map(row=>row.text)).toEqual(['row 3','target']);
+});
