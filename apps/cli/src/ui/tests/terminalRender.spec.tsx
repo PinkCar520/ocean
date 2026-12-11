@@ -55,6 +55,7 @@ function terminal(node: React.ReactElement, columns = 80) {
   });
   return {
     read: () => stripAnsi(output),
+    rerender: (next: React.ReactElement) => app.rerender(next),
     reset: () => { output = ''; },
     key: async (value: string) => {
       await vi.waitFor(() => expect(stdin.isRaw).toBe(true));
@@ -1180,5 +1181,51 @@ it('shows the trusted Bash prefix and persists only by explicit second-option co
     await vi.waitFor(()=>expect(terminal.read()).toContain("don't ask again for npm run fixture commands in this project"));
     await terminal.key('2');
     await vi.waitFor(()=>expect(decide).toHaveBeenCalledWith('bash-rule',{kind:'approved',scope:'permissionUpdates'}));
+  });
+});
+
+
+it.each([40, 80, 120])('renders streaming and completed text with identical spacing and no output cursor at %i columns', async columns => {
+  const content = 'Streaming fixture';
+  const common = { isThinking: true, toolCalls: [], toolResults: [], commandOutput: null, commandType: null, error: null };
+  let streamingGap: string | undefined;
+  await withTerminal(<><MessageList {...common} messages={[]} streamingText={content} /><Text>STREAM_END</Text></>, columns, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('STREAM_END'));
+    const output = terminal.read();
+    expect(output).not.toContain('▊');
+    const start = output.indexOf(content);
+    expect(start).toBeGreaterThanOrEqual(0);
+    streamingGap = output.slice(start + content.length, output.indexOf('STREAM_END', start)).replace(/[^\n]/g, '');
+  });
+  await withTerminal(<><MessageList {...common} messages={[]} streamingText="" pendingAssistant={{ role: 'assistant', content }} /><Text>COMMIT_END</Text></>, columns, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('COMMIT_END'));
+    const output = terminal.read();
+    const start = output.indexOf(content);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const committedGap = output.slice(start + content.length, output.indexOf('COMMIT_END', start)).replace(/[^\n]/g, '');
+    expect(streamingGap).toBe(committedGap);
+    expect(output).not.toContain('▊');
+  });
+});
+
+it('keeps the existing spinner for waiting and tools but suppresses it during visible text output', async () => {
+  await withTerminal(<><RunStatus active mode="requesting" /><Text>REQUEST_FRAME</Text></>, 80, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Working...'));
+    expect(terminal.read()).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Working\.\.\./);
+    terminal.reset();
+    terminal.rerender(<><RunStatus active mode="responding" streamingText="Streaming answer" /><Text>TEXT_FRAME</Text></>);
+    await vi.waitFor(() => expect(terminal.read()).toContain('TEXT_FRAME'));
+    expect(terminal.read()).not.toContain('Responding...');
+    expect(terminal.read()).not.toContain('Esc to interrupt');
+    terminal.reset();
+    terminal.rerender(<><RunStatus active mode="thinking" streamingText="Earlier completed block" /><Text>THINK_FRAME</Text></>);
+    await vi.waitFor(() => expect(terminal.read()).toContain('Thinking...'));
+    terminal.reset();
+    terminal.rerender(<><RunStatus active mode="tool-use" streamingText="Earlier completed block" /><Text>TOOL_FRAME</Text></>);
+    await vi.waitFor(() => expect(terminal.read()).toContain('Running tools...'));
+    terminal.reset();
+    terminal.rerender(<><RunStatus active={false} /><Text>IDLE_FRAME</Text></>);
+    await vi.waitFor(() => expect(terminal.read()).toContain('IDLE_FRAME'));
+    expect(terminal.read()).not.toContain('Esc to interrupt');
   });
 });

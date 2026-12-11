@@ -756,7 +756,8 @@ export function InkApp(props: InkAppProps) {
         error={error}
       />}
 
-      <RunStatus active={isThinking && !pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen} mode={messageView.streamMode} />
+      <RunStatus active={isThinking && !pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
+        mode={messageView.streamMode} streamingText={streamingText} />
 
       {pendingApproval && (
         <ApprovalPrompt

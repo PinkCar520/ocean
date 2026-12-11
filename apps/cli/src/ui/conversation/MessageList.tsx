@@ -12,9 +12,6 @@ import { Markdown, StreamingMarkdown } from '../markdown/Markdown.js';
 // Spinner animation frames for "thinking" state
 const SPINNERS = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
-// Blinking cursor for typing animation
-const CURSOR = cliSymbols.cursor;
-
 /** Extract readable text from string or AI SDK content parts. */
 function extractText(content: unknown): string {
   if (typeof content === 'string') {
@@ -66,17 +63,6 @@ export function MessageList({
   commandType,
   error,
 }: MessageListProps) {
-  const [cursorVisible, setCursorVisible] = useState(true);
-
-  // Cursor blink animation
-  useEffect(() => {
-    if (!streamingText && !isThinking) return;
-    const interval = setInterval(() => {
-      setCursorVisible(prev => !prev);
-    }, 530);
-    return () => clearInterval(interval);
-  }, [streamingText, isThinking]);
-
   const pendingText = visibleAssistantText(pendingAssistant);
   const history = React.useMemo(() => projectToolHistory(messages), [messages]);
   const maxMessages = Math.min(messages.length, 20);
@@ -143,14 +129,13 @@ export function MessageList({
       {!isThinking && !approvalCallId && (history.size > 0 || toolResults.length > 0) &&
         <Text dimColor>Ctrl+O for conversation details</Text>}
 
-      {/* Streaming text with typing cursor */}
+      {/* Streaming text itself is the output feedback; no separate cursor row. */}
       {streamingText && (
         <Box flexDirection="column" marginBottom={1}>
           <Box>
             <Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
             <Box flexDirection="column" flexShrink={1}>
               <StreamingMarkdown>{streamingText}</StreamingMarkdown>
-              <Text bold color={cliColors.accent}>{cursorVisible ? CURSOR : ' '}</Text>
             </Box>
           </Box>
         </Box>
@@ -193,13 +178,17 @@ export function MessageList({
 
 
 /** REPL-owned run status, independent of transcript and composer. */
-export function RunStatus({ active, mode }: { active: boolean; mode?: StreamMode }) {
+export function RunStatus({ active, mode, streamingText = '' }: { active: boolean; mode?: StreamMode; streamingText?: string }) {
+  // Reference REPL: visible streaming text is the feedback. Ocean retains
+  // earlier text across content blocks, so a later thinking/tool phase must
+  // still show the run status even when an earlier text block remains visible.
+  const visible = active && !(streamingText.trim() && (mode === 'responding' || mode === undefined));
   const [frame, setFrame] = useState(0);
   useEffect(() => {
-    if (!active) return;
+    if (!visible) return;
     const timer = setInterval(() => setFrame(value => (value + 1) % SPINNERS.length), 100);
     return () => clearInterval(timer);
-  }, [active]);
+  }, [visible]);
   const label = mode === 'thinking' ? 'Thinking...' : mode === 'responding' ? 'Responding...' : mode === 'tool-input' ? 'Preparing tool...' : mode === 'tool-use' ? 'Running tools...' : 'Working...';
-  return active ? <Box marginBottom={1}><Text color={cliColors.accent}>{SPINNERS[frame]} {label}</Text><Text dimColor> · Esc to interrupt</Text></Box> : null;
+  return visible ? <Box marginBottom={1}><Text color={cliColors.accent}>{SPINNERS[frame]} {label}</Text><Text dimColor> · Esc to interrupt</Text></Box> : null;
 }
