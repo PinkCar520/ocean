@@ -1,5 +1,5 @@
-import { parseForSecurityFromAst, checkSemantics, type SimpleCommand } from './ast.js';
-import { parseCommandRawSync } from './parser.js';
+import type { SimpleCommand } from './ast.js';
+import { analyzeBashSecurity } from './bashSecurity.js';
 import { PATH_EXTRACTORS, COMMAND_OPERATION_TYPE, stripWrappersFromArgv, type PathCommand } from './pathValidation.js';
 import { referenceReadOnlyCandidate } from './readOnlyValidation.js';
 import { referenceBashModeCandidate } from './modeValidation.js';
@@ -13,13 +13,8 @@ export type ReferenceBashEvidence = { kind: 'simple'; commands: ReferenceBashCom
  * literal executor contract is not widened on an unrecognized construct.
  * Path extractors are restriction evidence, not a blanket root grant. */
 export function analyzeReferenceBash(command: unknown): ReferenceBashEvidence {
-  if (typeof command !== 'string' || !command || command.length > 10000) return {kind:'review',reason:'Invalid Bash command'};
-  const root = parseCommandRawSync(command);
-  if (root === null) return {kind:'review',reason:'Reference parser unavailable'};
-  const result = parseForSecurityFromAst(command, root);
-  if (result.kind !== 'simple') return {kind:'review',reason:result.kind === 'too-complex' ? result.reason : 'Parser unavailable'};
-  const semantics = checkSemantics(result.commands);
-  if (!semantics.ok) return {kind:'review',reason:semantics.reason};
+  const result=analyzeBashSecurity(command);
+  if(result.kind!=='simple')return {kind:'review',reason:result.reason};
   const commands: ReferenceBashCommand[] = [];
   for (const item of result.commands) {
     const argv = stripWrappersFromArgv(item.argv);

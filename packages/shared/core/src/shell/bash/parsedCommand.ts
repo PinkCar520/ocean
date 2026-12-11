@@ -1,5 +1,6 @@
-import { parseCommandRawSync, PARSE_ABORTED, type Node } from './parser.js';
-import { checkSemantics, parseForSecurityFromAst, type SimpleCommand } from './ast.js';
+import type { Node } from './parser.js';
+import type { SimpleCommand } from './ast.js';
+import { analyzeBashSecurity } from './bashSecurity.js';
 import type { LiteralBashSegment } from './commands.js';
 
 export type CommandOperator = '&&' | '||' | ';' | '|';
@@ -21,10 +22,9 @@ export interface ParsedBashCommand {
 export function parseBashCommandStructure(source: unknown): ParsedBashCommand | undefined {
   if (typeof source !== 'string' || !source.trim() || source.length > 8192 ||
       /[\x00-\x1f\x7f]/.test(source)) return;
-  const root = parseCommandRawSync(source);
-  if (!root || root === PARSE_ABORTED) return;
-  const security = parseForSecurityFromAst(source,root);
-  if (security.kind !== 'simple' || !checkSemantics(security.commands).ok) return;
+  const security=analyzeBashSecurity(source);
+  if(security.kind!=='simple')return;
+  const root=security.root;
   const operators: {start:number;end:number;operator:CommandOperator}[]=[];
   let leaves=0;
   const walk=(node:Node):boolean=>{

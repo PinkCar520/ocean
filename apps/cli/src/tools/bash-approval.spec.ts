@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, scopedBashRead } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -266,4 +266,15 @@ it('classifies sed print and stdout substitution without granting file edits or 
   expect(literalBashReadOnly(p[0],true)).toEqual({paths:['AGENTS.md'],filesOnly:true});
   const edit=splitLiteralBash("sed -i 's/a/b/g' a.txt",true)!;
   expect(literalBashReadOnly(edit[0],true)).toBeUndefined();
+});
+
+it('shares deterministic security analysis between command structure and reference path evidence',()=>{
+  expect(analyzeBashSecurity('ls | head -5')).toMatchObject({kind:'simple'});
+  expect(analyzeBashSecurity(undefined)).toMatchObject({kind:'review',stage:'input'});
+  for(const command of ['ls\nwhoami','eval ls','trap ls EXIT']){
+    const security=analyzeBashSecurity(command);
+    expect(security.kind,command).toBe('review');
+    expect(analyzeReferenceBash(command).kind,command).toBe('review');
+    expect(parseBashCommandStructure(command),command).toBeUndefined();
+  }
 });
