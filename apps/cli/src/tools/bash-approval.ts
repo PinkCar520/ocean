@@ -159,3 +159,31 @@ export function hardenedBashCommand(input: {command: string; cwd?: string}): str
   }
   return result+input.command.slice(cursor);
 }
+
+
+/** Project the complete engine's rule proposals into the native approval
+ * transaction. Only keep a native rule when the reference proposal covers its
+ * entire scope. Never import a wider prefix, wildcard, path or mode update,
+ * and never offer a partial compound-command grant. */
+export function intersectReferenceBashSuggestions(
+  native:readonly FilesystemPermissionSuggestion[],
+  reference:readonly {type:string;behavior?:string;destination?:string;rules?:readonly {toolName:string;ruleContent?:string}[]}[]|undefined,
+):FilesystemPermissionSuggestion[]{
+  if(!native.length||!reference?.length)return [];
+  const candidates=reference.flatMap(update=>
+    update.type==='addRules'&&update.behavior==='allow'&&update.destination==='localSettings'
+      ? (update.rules??[]).filter(rule=>rule.toolName==='Bash').map(rule=>rule.ruleContent??'') : []);
+  const covers=(outer:string,inner:string)=>{
+    if(!outer||!inner)return false;
+    if(outer===inner)return true;
+    if(!outer.endsWith(':*'))return false;
+    const prefix=outer.slice(0,-2);
+    // Only compare plain word-bounded prefixes, not wildcard languages.
+    if(!/^[A-Za-z0-9_./ =-]+$/.test(prefix))return false;
+    const command=inner.endsWith(':*')?inner.slice(0,-2):inner;
+    return /^[A-Za-z0-9_./ =-]+$/.test(command)&&(command===prefix||command.startsWith(prefix+' '));
+  };
+  const valid=native.every(update=>update.type==='addRules'&&update.destination==='localSettings'&&
+    update.rules.length>0&&update.rules.every(rule=>rule.toolName==='Bash'&&candidates.some(candidate=>covers(candidate,rule.ruleContent))));
+  return valid?[...native]:[];
+}

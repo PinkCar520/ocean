@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { bashToolHasPermission, bashToolCheckExactMatchPermission, checkBashPermissionMode, getBashAutoAllowedCommands, checkBashPathConstraints, checkBashReadOnlyConstraints, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, checkSedConstraints, parseSedEditCommand, applySedSubstitution, sedCommandIsAllowedByAllowlist, ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
-import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, scopedBashRead } from './bash-approval.js';
+import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, intersectReferenceBashSuggestions, scopedBashRead } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 
@@ -376,4 +376,16 @@ it('exercises full reference permission engine with explicit host-owned rule and
   expect(bashToolCheckExactMatchPermission({command:'git push'},context).behavior).toBe('deny');
   const toolContext={getAppState:()=>({toolPermissionContext:context}),abortController:new AbortController(),options:{isNonInteractiveSession:false}};
   expect((await bashToolHasPermission({command:'pwd && git push'},toolContext)).behavior).toBe('deny');
+});
+
+it('uses complete engine suggestions without widening native permission scope or dropping compound operations',()=>{
+ const native=[{type:'addRules' as const,behavior:'allow' as const,destination:'localSettings' as const,rules:[{toolName:'Bash' as const,ruleContent:'npm run fixture:*'}]}];
+ const reference=(...patterns:string[])=>[{type:'addRules',behavior:'allow',destination:'localSettings',rules:patterns.map(ruleContent=>({toolName:'Bash',ruleContent}))}];
+ expect(intersectReferenceBashSuggestions(native,reference('npm run:*'))).toEqual(native);
+ expect(intersectReferenceBashSuggestions(native,reference('npm run other:*'))).toEqual([]);
+ expect(intersectReferenceBashSuggestions(native,reference('npm run fixture -- first'))).toEqual([]);
+ expect(intersectReferenceBashSuggestions(native,undefined)).toEqual([]);
+ const compound=[{...native[0],rules:[...native[0].rules,{toolName:'Bash' as const,ruleContent:'pnpm test:*'}]}];
+ expect(intersectReferenceBashSuggestions(compound,reference('npm run:*'))).toEqual([]);
+ expect(intersectReferenceBashSuggestions(compound,reference('npm run:*','pnpm test:*'))).toEqual(compound);
 });

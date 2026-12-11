@@ -1,5 +1,5 @@
 import { executeTool } from './base.js';
-import { bashPermissionDecision, bashPermissionSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from './bash-approval.js';
+import { bashPermissionDecision, bashPermissionSuggestions, intersectReferenceBashSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from './bash-approval.js';
 import { bashToolHasPermission, type ReferenceBashPermissionContext, checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
@@ -423,13 +423,13 @@ export async function toAgentToolSet(
   /** Reference engine consumes live host evidence. Its Allow cannot enlarge
    * native authority before independent joint acceptance. */
   const evaluateReferenceBash = async (input: Record<string, unknown>, cwd: string, signal?: AbortSignal) => {
-    if (typeof input.command !== 'string' || !input.command.trim()) return 'deny' as const;
+    if (typeof input.command !== 'string' || !input.command.trim()) return {behavior:'deny' as const,message:'Bash host validation failed'};
     const version = permissionPolicy.getPolicyVersion();
     const additionalWorkingDirectories = permissionPolicy.getAdditionalWorkingDirectories();
     const security = new SecurityEngine(cwd,[...additionalWorkingDirectories.keys()]);
-    if(input.cwd!==undefined&&typeof input.cwd!=='string')return 'deny' as const;
+    if(input.cwd!==undefined&&typeof input.cwd!=='string')return {behavior:'deny' as const,message:'Bash host validation failed'};
     const workDir = await security.resolveWorkspacePath(input.cwd || '.');
-    if (!security.auditCommand(input.command).allowed) return 'deny' as const;
+    if (!security.auditCommand(input.command).allowed) return {behavior:'deny' as const,message:'Bash host validation failed'};
     const sandboxPolicy = permissionPolicy.getSandboxPolicy(workDir);
     const sandboxEnabled = shouldUseSandbox({command:input.command,dangerouslyDisableSandbox:input.dangerouslyDisableSandbox===true},sandboxPolicy);
     const bareGitRepository = await isCurrentDirectoryBareGitRepo(workDir);
@@ -469,8 +469,8 @@ export async function toAgentToolSet(
       const decision = await bashToolHasPermission({command:input.command,cwd:workDir},{
         getAppState,abortController:controller,options:{isNonInteractiveSession:false},
       });
-      if(controller.signal.aborted||permissionPolicy.getPolicyVersion()!==version)return 'deny' as const;
-      return decision.behavior;
+      if(controller.signal.aborted||permissionPolicy.getPolicyVersion()!==version)return {behavior:'deny' as const,message:'Bash host validation failed'};
+      return decision;
     } finally {signal?.removeEventListener('abort',abort);}
   };
   const evaluateBash = async (input: Record<string, unknown>, signal?: AbortSignal) => {
@@ -480,8 +480,8 @@ export async function toAgentToolSet(
       const native=bashPermissionDecision(input, permissionPolicy, await verifiedDefaultBashCwd(input, execution.cwd), (await verifyScopedBashRead(input, execution.cwd))?.decision === 'allow');
       if(native==='deny')return native;
       const reference=await evaluateReferenceBash(input,execution.cwd,signal);
-      if(reference==='deny'||permissionPolicy.getPolicyVersion()!==version||signal?.aborted)return 'deny' as const;
-      if(reference==='ask'||native==='ask')return permissionPolicy.getMode()==='dontAsk'?'deny' as const:'ask' as const;
+      if(reference.behavior==='deny'||permissionPolicy.getPolicyVersion()!==version||signal?.aborted)return 'deny' as const;
+      if(reference.behavior==='ask'||native==='ask')return permissionPolicy.getMode()==='dontAsk'?'deny' as const:'ask' as const;
       return native;
     } catch { return 'deny' as const; }
   };
@@ -555,10 +555,15 @@ export async function toAgentToolSet(
             try {
               const execution = await executionContext();
               const security = new SecurityEngine(execution.cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
-              if (name === 'bash') return typeof input?.command === 'string' &&
-                parseShellCommand(input.command).type === 'command' &&
-                security.auditCommand(input.command).allowed &&
-                !!await security.resolveWorkspacePath(input.cwd || '.');
+              if (name === 'bash') {
+                if(typeof input?.command !== 'string' || parseShellCommand(input.command).type !== 'command' ||
+                    !security.auditCommand(input.command).allowed || !await security.resolveWorkspacePath(input.cwd || '.')) return false;
+                const decision=await evaluateReferenceBash(input,execution.cwd,execution.signal);
+                // A reference safety or explicit Ask must never be satisfied
+                // by a reusable command/skill grant. Only ordinary unmatched
+                // commands and Allows can reach the existing grant boundary.
+                return decision.behavior==='allow'||decision.behavior==='passthrough';
+              }
               if (name === 'powershell') {
                 const segments = await resolvePowerShellCommandSegments(input, execution.cwd, execution.signal, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
                 return !!segments && segments.every(segment => {
@@ -645,8 +650,14 @@ export async function toAgentToolSet(
           },
           permissionSuggestions: async (input: any) => {
             try {
-              if (!permissionPolicy.canPersistBashSuggestions() || await bashPathRestriction(input, (await executionContext()).cwd)) return [];
-              return bashPermissionSuggestions(input, permissionPolicy);
+              const execution=await executionContext();
+              const version=permissionPolicy.getPolicyVersion();
+              if (!permissionPolicy.canPersistBashSuggestions() || await bashPathRestriction(input, execution.cwd)) return [];
+              const native=bashPermissionSuggestions(input,permissionPolicy);
+              if(!native.length)return [];
+              const reference=await evaluateReferenceBash(input,execution.cwd,execution.signal);
+              if(permissionPolicy.getPolicyVersion()!==version || execution.signal?.aborted || reference.behavior==='deny' || reference.behavior==='allow')return [];
+              return intersectReferenceBashSuggestions(native,'suggestions' in reference ? reference.suggestions : undefined);
             } catch { return []; }
           },
         } : {}),
