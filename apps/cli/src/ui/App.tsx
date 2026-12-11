@@ -51,7 +51,7 @@ import { HelpPanel } from './panels/HelpPanel.js';
 import { MessageList, RunStatus } from './conversation/MessageList.js';
 import type { ScrollBoxHandle } from './terminal/ScrollBox.js';
 import { ScrollKeybindingHandler } from './terminal/ScrollKeybindingHandler.js';
-import { useWindowSize } from 'ink';
+import { useTerminalWindowSize } from './terminal/useTerminalStdout.js';
 import { startExecutionProgress, pauseExecutionProgress, markExecutionActivity, observeExecutionToolResult } from './conversation/executionProgress.js';
 import { TranscriptPanel, transcriptEntries } from './panels/TranscriptPanel.js';
 import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent, applyShellProgress, acceptToolResult } from './conversation/messageView.js';
@@ -129,7 +129,7 @@ export function InkApp(props: InkAppProps) {
   const [historySession,setHistorySession]=useState<string>();
   const browsingHistory=historySession===props.activeSession.session.id;
   const historyScroll=useRef<ScrollBoxHandle|null>(null);
-  const terminalSize=useWindowSize();
+  const terminalSize=useTerminalWindowSize();
   const historyHeight=Math.max(1,terminalSize.rows-14);
   const transcript = useMemo(() => transcriptOpen ? transcriptEntries(messageView) : null, [transcriptOpen, messageView]);
   const transcriptInput = useRef<OceanInputHandler | null>(null);
