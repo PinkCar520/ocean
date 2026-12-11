@@ -49,6 +49,7 @@ import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permi
 import { StatusBar } from './layout/StatusBar.js';
 import { HelpPanel } from './panels/HelpPanel.js';
 import { MessageList, RunStatus } from './conversation/MessageList.js';
+import { ConversationHistory } from './conversation/ConversationHistory.js';
 import { startExecutionProgress, pauseExecutionProgress, markExecutionActivity, observeExecutionToolResult } from './conversation/executionProgress.js';
 import { TranscriptPanel, transcriptEntries } from './panels/TranscriptPanel.js';
 import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent, applyShellProgress, acceptToolResult } from './conversation/messageView.js';
@@ -123,7 +124,10 @@ export function InkApp(props: InkAppProps) {
   const [isWaitingInput, setIsWaitingInput] = useState(true);
   const [selectedModel, setSelectedModel] = useState('');
   const [transcriptOpen, setTranscriptOpen] = useState(false);
-  const [historyFromPageUp, setHistoryFromPageUp] = useState(false);
+  const [historySession,setHistorySession]=useState<string>();
+  const browsingHistory=historySession===props.activeSession.session.id;
+  const historyInput=useRef<OceanInputHandler|null>(null);
+  const historyEntries=useMemo(()=>browsingHistory?transcriptEntries(messageView):[],[browsingHistory,messageView]);
   const transcript = useMemo(() => transcriptOpen ? transcriptEntries(messageView) : null, [transcriptOpen, messageView]);
   const transcriptInput = useRef<OceanInputHandler | null>(null);
   const permissionPolicy = useMemo(
@@ -822,10 +826,16 @@ export function InkApp(props: InkAppProps) {
     if (permissionsInput.current) { permissionsInput.current(input, key); return; }
     if (resumeInput.current) { resumeInput.current(input, key); return; }
     if (mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen) return;
-    if (key.ctrl && input === 'o') { setHistoryFromPageUp(false); setTranscriptOpen(true); return; }
-    if (key.pageUp && (messages.length > 0 || streamingText || currentToolCalls.length > 0 || pendingAssistant || uncommittedReply)) {
-      setHistoryFromPageUp(true); setTranscriptOpen(true); return;
+    if (key.ctrl && input === 'o') { setHistorySession(undefined); setTranscriptOpen(true); return; }
+    if (browsingHistory && (key.pageUp || key.pageDown || (key.ctrl&&(key.home||key.end)) || (key.shift&&(key.upArrow||key.downArrow)))) {
+      historyInput.current?.(input,key);return;
     }
+    if (key.pageUp && (messages.length > 0 || streamingText || currentToolCalls.length > 0 || pendingAssistant || uncommittedReply)) {
+      setHistorySession(props.activeSession.session.id);return;
+    }
+    // Ordinary composer input returns to live output without losing the key.
+    // Approval and modal routing above retain precedence.
+    if (browsingHistory) setHistorySession(undefined);
     if (key.shift && key.tab && !isThinking && !submissionGuard.isActive && props.setSessionMode) {
       const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
       try {
@@ -866,7 +876,7 @@ export function InkApp(props: InkAppProps) {
         skills={props.skills}
       />
 
-      {(!transcript || pendingApproval) && !helpOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <MessageList
+      {(!transcript || pendingApproval) && !helpOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && ((browsingHistory && !pendingApproval) ? <ConversationHistory key={props.activeSession.session.id} entries={historyEntries} inputRouter={historyInput} onLatest={()=>setHistorySession(undefined)} /> : <MessageList
         key={props.activeSession.session.id}
         messages={messages}
         streamingText={streamingText}
@@ -880,7 +890,7 @@ export function InkApp(props: InkAppProps) {
         commandOutput={commandOutput}
         commandType={commandType}
         error={error}
-      />}
+      />)}
 
       <RunStatus active={isThinking && !pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
         mode={messageView.streamMode} streamingText={streamingText} progress={messageView.executionProgress}
@@ -897,7 +907,7 @@ export function InkApp(props: InkAppProps) {
 
       {transcript && <Box display={pendingApproval ? 'none' : 'flex'}>
         <TranscriptPanel entries={transcript} inputRouter={transcriptInput}
-          active={!pendingApproval} initialPageUp={historyFromPageUp} onClose={() => setTranscriptOpen(false)} />
+          active={!pendingApproval} onClose={() => setTranscriptOpen(false)} />
       </Box>}
 
       {helpQuery !== null && <Box display={pendingApproval ? 'none' : 'flex'}>

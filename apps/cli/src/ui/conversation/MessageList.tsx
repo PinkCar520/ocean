@@ -1,7 +1,8 @@
 import { cliSymbols } from '../design/symbols.js';
 import { cliColors } from '../design/tokens.js';
 import React from 'react';
-import { Box, Text } from 'ink';
+import { Box, Text, useStdout, measureElement, type DOMElement } from 'ink';
+import { stringWidth } from '../markdown/format.js';
 import type { ModelMessage } from 'ai';
 import { resolveMessageWindow, type MessageWindowAnchor } from './messageWindow.js';
 import { referencePromptForHistory, referenceSummaries } from '../references/contextReferences.js';
@@ -43,7 +44,34 @@ export function MessageList({
 }: MessageListProps) {
   const history = React.useMemo(() => projectToolHistory(messages), [messages]);
   const anchor = React.useRef<MessageWindowAnchor | undefined>(undefined);
-  const window = resolveMessageWindow(messages, anchor.current);
+  const {stdout} = useStdout();
+  const [size,setSize] = React.useState(() => ({columns:stdout.columns || 80,rows:stdout.rows || 24}));
+  React.useEffect(() => {
+    const resize=()=>setSize({columns:stdout.columns || 80,rows:stdout.rows || 24});
+    stdout.on('resize',resize);return ()=>{stdout.off('resize',resize);};
+  },[stdout]);
+  const measurements=React.useMemo(()=>new WeakMap<ModelMessage,number>(),[size.columns]);
+  const mounted=React.useRef(new Map<ModelMessage,DOMElement>());
+  const [,refreshMeasurements]=React.useState(0);
+  const textHeight=(text:string)=>text.split('\n').reduce((sum,line)=>sum+Math.max(1,Math.ceil(stringWidth(line)/Math.max(2,size.columns-4))),0);
+  const height=(index:number):number=>{
+    const message=messages[index]!;
+    const actual=measurements.get(message);
+    if(actual!==undefined)return actual;
+    if(message.role==='user')return 1+textHeight(referencePromptForHistory(message.content))+referenceSummaries(message.content).length;
+    if(message.role!=='assistant')return 0;
+    const blocks=projectAssistantContent(message,history.get(index));
+    return blocks.length ? 1+blocks.reduce((sum,block)=>sum+(block.kind==='text'?textHeight(block.text):block.group.calls.length*3),0):0;
+  };
+  const window = resolveMessageWindow(messages, anchor.current, size.rows * 3 + 80, height, size.rows);
+  React.useEffect(()=>{
+    let changed=false;
+    for(const [message,element] of mounted.current){
+      const rows=measureElement(element).height+1;
+      if(rows>1 && measurements.get(message)!==rows){measurements.set(message,rows);changed=true;}
+    }
+    if(changed)refreshMeasurements(value=>value+1);
+  });
   React.useLayoutEffect(() => { anchor.current = window.anchor; }, [window.anchor]);
   const start = window.start;
   const grouped = React.useMemo(() => groupReadSearchHistory(messages, history, start), [messages, history, start]);
@@ -65,16 +93,16 @@ export function MessageList({
 
   return (
     <Box flexDirection="column" flexGrow={1}>
-      {start > 0 && <Text dimColor>PageUp / Ctrl+O for earlier conversation</Text>}
+      {start > 0 && <Text dimColor>PageUp for earlier conversation · Ctrl+O for details</Text>}
       {rows.map(row => row.message?.role === 'user'
-        ? <Box key={row.key} flexDirection="column" marginBottom={1}>
+        ? <Box key={row.key} ref={element=>{if(element)mounted.current.set(row.message!,element);else mounted.current.delete(row.message!);}} flexDirection="column" marginBottom={1}>
             <Box>
               <Text bold color={cliColors.success}>{cliSymbols.selection + ' '}</Text>
               <Text bold>{referencePromptForHistory(row.message.content)}</Text>
             </Box>
             {referenceSummaries(row.message.content).map((summary, index) => <Box key={index} paddingLeft={2}><Text dimColor>{'└ ' + summary}</Text></Box>)}
           </Box>
-        : <Box key={row.key} flexDirection="column" marginBottom={1}>
+        : <Box key={row.key} ref={row.historical ? element=>{const message=messages[row.key]!;if(element)mounted.current.set(message,element);else mounted.current.delete(message);} : undefined} flexDirection="column" marginBottom={1}>
             {row.blocks?.map((block, index) => block.kind === 'text'
               ? <Box key={'text:' + index}>
                   <Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>

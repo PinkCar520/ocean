@@ -27,6 +27,7 @@ import { describeRule, shadowingRule } from '../../utils/permissions/permissionR
 import { createModelRouter } from '../../llm/model-router.js';
 import { McpPanel, type McpPanelInput } from '../panels/McpPanel.js';
 import { MessageList, RunStatus } from '../conversation/MessageList.js';
+import { ConversationHistory } from '../conversation/ConversationHistory.js';
 import { startExecutionProgress } from '../conversation/executionProgress.js';
 import { attachReferences } from '../references/contextReferences.js';
 import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory } from '../conversation/ToolCallDisplay.js';
@@ -277,7 +278,7 @@ describe('real Ink terminal design regressions', () => {
       t.reset(); await t.key('\t');
       await vi.waitFor(() => expect(t.read()).toContain('Open help from an empty prompt'));
       t.reset(); await t.key('\t');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 22'));
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 23'));
       expect(t.read()).toContain(helpTabPresentation('Commands', true).label);
       expect(t.read()).toMatch(/│ {2}Built-in commands/);
       expect(t.read()).toMatch(/│ {2}\/help \[command\]\s*│/);
@@ -288,15 +289,15 @@ describe('real Ink terminal design regressions', () => {
       expect(t.read()).toMatch(/│\s+Built-in commands\s*│\r?\n│\s*│/);
       expect(t.read().split('\n').some(line => /^╭─+ Help ──╮$/.test(line))).toBe(true);
       expect(t.read()).toMatch(/│ {2}\/help \[command\]\s*│\r?\n│\s*│\r?\n│ {2}↑\/↓ Browse/);
-      expect(t.read()).toContain('Showing 1–14 of 22');
+      expect(t.read()).toContain('Showing 1–14 of 23');
       t.reset(); await t.key('\x1b[6~');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 8–21 of 22'));
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 8–21 of 23'));
       t.reset(); await t.key('\x1b[6~');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 9–22 of 22'));
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 10–23 of 23'));
       expect(t.read()).not.toContain('Type to filter');
       expect(t.read()).not.toMatch(/│\s+Search\s/);
       t.reset(); await t.key('\x1b[5~');
-      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 22'));
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 23'));
       t.reset(); await t.key('\x1b[C');
       await vi.waitFor(() => expect(t.read()).toContain('/review-code'));
       expect(t.read()).toContain(helpTabPresentation('Extensions', true).label);
@@ -1367,5 +1368,23 @@ it('opens the shared virtual history one page before the live tail when invoked 
     await vi.waitFor(()=>expect(t.read()).toContain('Conversation record'));
     expect(t.read()).toMatch(/HISTORY_ENTRY_9[0-8]/);
     expect(t.read()).not.toContain('HISTORY_ENTRY_0');
+  });
+});
+
+
+it('browses older conversation in the main viewport while keeping composer visible',async()=>{
+  const entries=Array.from({length:1000},(_,i)=>({id:'entry:'+i,title:'Ocean',text:'MAIN_HISTORY_'+i}));
+  const inputRouter={current:null as OceanInputHandler|null};
+  const onLatest=vi.fn();
+  function View(){useInput((input,key)=>inputRouter.current?.(input,key));return <><ConversationHistory entries={entries} inputRouter={inputRouter} onLatest={onLatest}/><Text>COMPOSER_VISIBLE</Text></>;}
+  await withTerminal(<View/>,80,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toContain('Earlier conversation'));
+    expect(t.read()).toContain('COMPOSER_VISIBLE');
+    expect(t.read()).not.toContain('Conversation record');
+    t.reset();await t.key('\x1b[5~');
+    await vi.waitFor(()=>expect(t.read()).toContain('Earlier conversation'));
+    expect(t.read()).not.toContain('MAIN_HISTORY_999');
+    t.reset();await t.key('\x1b[6~');await t.key('\x1b[6~');await t.key('\x1b[6~');
+    await vi.waitFor(()=>expect(onLatest).toHaveBeenCalled());
   });
 });
