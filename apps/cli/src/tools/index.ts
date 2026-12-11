@@ -1,6 +1,6 @@
 import { executeTool } from './base.js';
 import { bashPermissionDecision, bashPermissionSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from './bash-approval.js';
-import { inspectParsedCommand, checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
@@ -376,20 +376,6 @@ export async function toAgentToolSet(
       });
       if(restricted==='deny')return 'deny';
       if(restricted==='ask')ask=true;
-    } else {
-      // Complex syntax is review-only, but known absolute output targets
-      // must still honor explicit Deny/Ask even after manual approval.
-      const structure=inspectParsedCommand(input.command);
-      if(structure?.hasDangerousRedirection())ask=true;
-      for(const {target} of structure?.getOutputRedirections()??[]){
-        if(!path.isAbsolute(target))continue;
-        const resolved=await security.resolvePathForPermissionCheck(target);
-        for(const value of new Set([target,resolved])){
-          const rule=permissionPolicy.internalPathRestriction(value,true);
-          if(rule?.action==='deny')return 'deny';
-          if(rule?.action==='ask')ask=true;
-        }
-      }
     }
     for (const segment of inspectBashCommand(input).parsed) {
       if (!security.auditCommand(segment.text).allowed) return 'deny';

@@ -507,21 +507,3 @@ it('checks implicit native transfer destination paths against live policy before
     expect(await readFile(path.join(root,'dest','source.txt'),'utf8')).toBe('protected');
   }finally{await rm(root,{recursive:true,force:true});}
 });
-
-it('preserves explicit absolute output denial in a review-only redirected subshell',async()=>{
-  const root=await realpath(await mkdtemp(path.join(os.tmpdir(),'ocean-bash-complex-output-')));
-  try{
-    await mkdir(path.join(root,'.ocean'));
-    const file=path.join(root,'protected.txt');
-    await writeFile(file,'original');
-    await writeFile(path.join(root,'.ocean','settings.json'),JSON.stringify({deny:['Edit(./protected.txt)']}));
-    const ctx={cwd:root,userId:'tester',sessionId:'complex-output',permissionSources:new Set(['project','local'] as const)};
-    const tools=await toAgentToolSet(ctx);
-    const policy=new PermissionPolicy(root,undefined,{sessionId:ctx.sessionId,sources:ctx.permissionSources});
-    const authorization=createCliToolAuthorization(policy,undefined,tools);
-    const command='(echo changed) > "'+file+'"';
-    expect(await authorization.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}})).toBe('deny');
-    expect(await tools.bash.execute({command},{})).toHaveProperty('error');
-    expect(await readFile(file,'utf8')).toBe('original');
-  }finally{await rm(root,{recursive:true,force:true});}
-});

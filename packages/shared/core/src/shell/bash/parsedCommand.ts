@@ -1,8 +1,7 @@
 import type { Node } from './parser.js';
 import type { SimpleCommand } from './ast.js';
 import { analyzeBashSecurity } from './bashSecurity.js';
-import { inspectBashSyntax, collectBashSyntax, removeOutputRedirectSpans, type OutputRedirection, type BashSyntaxEvidence, type LiteralBashSegment } from './commands.js';
-import { analyzeCommandTree, type TreeSitterAnalysis } from './treeSitterAnalysis.js';
+import type { LiteralBashSegment } from './commands.js';
 
 export type CommandOperator = '&&' | '||' | ';' | '|';
 export interface ParsedCommandSegment {
@@ -84,64 +83,3 @@ export function agreesWithBashStructure(source: unknown, literal: readonly Liter
       JSON.stringify(redirects)===JSON.stringify(expected.redirects??[]);
   });
 }
-
-
-/** ParsedCommand contract: structural inspection is distinct from permission
- * certification. Complex commands retain original source and AST evidence,
- * even when the narrow authorization parser declines them. */
-export interface IParsedCommand{
-  readonly originalCommand:string;
-  toString():string;
-  getPipeSegments():string[];
-  withoutOutputRedirections():string;
-  getOutputRedirections():OutputRedirection[];
-  getTreeSitterAnalysis():TreeSitterAnalysis|null;
-  getRestrictionCommands():string[];
-  hasDangerousRedirection():boolean;
-}
-class StructuralParsedCommand implements IParsedCommand{
-  private readonly bytes:Buffer;
-  private readonly analysis:TreeSitterAnalysis|null;
-  constructor(readonly originalCommand:string,private readonly syntax:BashSyntaxEvidence|undefined){
-    this.bytes=Buffer.from(originalCommand,'utf8');
-    this.analysis=syntax&&!syntax.hasParseError?analyzeCommandTree(syntax.root,originalCommand):null;
-  }
-  toString(){return this.originalCommand;}
-  getPipeSegments(){
-    const positions=this.syntax?.pipePositions??[];
-    if(!positions.length||!this.analysis)return [this.originalCommand];
-    let cursor=0;const parts:string[]=[];
-    for(const position of positions){
-      const part=this.bytes.subarray(cursor,position).toString('utf8').trim();
-      if(part)parts.push(part);
-      cursor=position+1;
-    }
-    const tail=this.bytes.subarray(cursor).toString('utf8').trim();
-    if(tail)parts.push(tail);
-    return parts.length?parts:[this.originalCommand];
-  }
-  withoutOutputRedirections(){
-    if(!this.syntax||this.syntax.hasDangerousRedirection||!this.syntax.outputRedirections.length)return this.originalCommand;
-    return removeOutputRedirectSpans(this.originalCommand,this.syntax.outputRedirections);
-  }
-  getOutputRedirections(){
-    return (this.syntax?.outputRedirections??[]).map(({target,operator})=>({target,operator}));
-  }
-  getTreeSitterAnalysis(){return this.analysis?structuredClone(this.analysis):null;}
-  getRestrictionCommands(){return [...new Set(this.syntax?.commandNodes??[])];}
-  hasDangerousRedirection(){return !this.syntax||this.syntax.hasDangerousRedirection;}
-}
-export function buildParsedCommandFromRoot(source:string,root:Node):IParsedCommand{
-  return new StructuralParsedCommand(source,collectBashSyntax(source,root));
-}
-let last: {source:string;parsed:IParsedCommand}|undefined;
-export function inspectParsedCommand(source:unknown):IParsedCommand|null{
-  if(typeof source!=='string'||!source.trim()||source.length>10000||source.includes('\0'))return null;
-  if(last?.source===source)return last.parsed;
-  const parsed=new StructuralParsedCommand(source,inspectBashSyntax(source));
-  last={source,parsed};
-  return parsed;
-}
-export const ParsedCommand={
-  async parse(source:string):Promise<IParsedCommand|null>{return inspectParsedCommand(source);},
-};
