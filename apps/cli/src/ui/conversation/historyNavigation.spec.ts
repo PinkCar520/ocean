@@ -27,12 +27,12 @@ it('cycles matching entries and supports a match spanning a wrapped row', () => 
 });
 
 
-import { createHistoryLayoutCache, captureHistoryAnchor, resolveHistoryAnchor, historyViewport, scrollHistoryWindow } from './historyNavigation.js';
+import { createHistoryLayoutCache, captureHistoryAnchor, resolveHistoryAnchor, historyViewport, scrollHistoryWindow, type HistoryEntry } from './historyNavigation.js';
 it('mounts only the visible row budget even in a 10000-entry history',()=>{
   const entries=Array.from({length:10000},(_,i)=>({id:String(i),title:'Ocean',text:'entry '+i}));
   const layout=createHistoryLayoutCache();
   let measured=0;
-  const read=(entry:typeof entries[number],width:number)=>{measured++;return layout(entry,width);};
+  const read=(entry:HistoryEntry,width:number)=>{measured++;return layout(entry,width);};
   const rows=historyViewport(entries,{entry:5000,line:0},80,12,read);
   expect(rows).toHaveLength(12);
   expect(rows[0]?.text).toBe('entry 5000');

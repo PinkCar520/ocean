@@ -7,7 +7,7 @@ import { cliColors } from '../design/tokens.js';
 import { referencePromptForHistory } from '../references/contextReferences.js';
 import { visibleAssistantText } from '../../llm/messages.js';
 import type { MessageView } from '../conversation/messageView.js';
-import { detailedToolText, projectToolHistory, sanitizeTerminalText, toolTitle } from '../conversation/ToolCallDisplay.js';
+import { detailedToolText, projectToolHistory, sanitizeTerminalText, toolTitle, liveShellLines } from '../conversation/ToolCallDisplay.js';
 
 const approvalLabels: Record<string, string> = {
   once: 'Approved once', session: 'Approved for this session',
@@ -72,9 +72,14 @@ function recordedEntries(messages: readonly import('ai').ModelMessage[]): readon
 
 export function transcriptEntries(view: MessageView): TranscriptEntry[] {
   const entries = [...recordedEntries(view.messages)];
-  const turn = view.messages.findLastIndex(message => message.role === 'user');
+  let turn = view.messages.length - 1;
+  while (turn >= 0 && view.messages[turn]?.role !== 'user') turn--;
   for (const call of view.toolCalls) {
-    entries.push({ id: toolEntryId(turn,call), title: toolTitle(call.name), text: detailedToolText(call, view.toolResults.find(result => result.id === call.id && result.name === call.name), true) });
+    const receipt = view.toolResults.find(result => result.id === call.id && result.name === call.name);
+    const progress = !receipt ? view.shellProgress?.get(call.id) : undefined;
+    const text = detailedToolText(call,receipt,true);
+    const tail = progress?.name === call.name ? liveShellLines(progress.progress,true).map(line=>line.text).join('\n') : '';
+    entries.push({ id: toolEntryId(turn,call), title: toolTitle(call.name), text: tail ? text + '\n' + tail : text });
   }
   const draft = visibleAssistantText(view.pendingAssistant) || view.streamingText || view.uncommittedReply;
   if (draft.trim()) entries.push({ id: 'message:' + view.messages.length + ':0', title: 'Ocean · Incomplete', text: sanitizeTerminalText(draft) });
