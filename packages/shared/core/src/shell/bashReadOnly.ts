@@ -1,6 +1,7 @@
 import { GIT_READ_ONLY_COMMANDS, validateFlags } from './readOnlyValidation.js';
 import { literalSearchOperands, literalFindOperands, literalDirectorySearchOperands } from './searchOperands.js';
 import { referenceReadOnlyCandidate } from './bash/readOnlyValidation.js';
+import { analyzeSed } from './bash/sedValidation.js';
 
 export { splitLiteralBash } from './bash/commands.js';
 export type { LiteralBashSegment, LiteralBashRedirect } from './bash/commands.js';
@@ -47,6 +48,12 @@ export function literalBashReadOnly(segment: LiteralBashSegment, hostScopedPaths
   }
   // Existing reference flag table + bounded operand grammar, rather than
   // treating a known executable name as sufficient permission evidence.
+  if (hostScopedPaths && exe === 'sed') {
+    const sed = analyzeSed(segment.words);
+    if (!sed || sed.kind === 'edit' || !sed.paths.every(pathAllowed) ||
+        (!sed.paths.length && !pipelineInput)) return;
+    return {paths:sed.paths,filesOnly:true};
+  }
   if (hostScopedPaths && exe === 'sort') {
     const paths = fileOperands(args, /^(?:-[bdfghinrRMsuvVz]+|--(?:reverse|unique|numeric-sort|ignore-case|stable))$/, pathAllowed);
     if (paths && referenceReadOnlyCandidate(commandText, segment.words)) return { paths, filesOnly: true };

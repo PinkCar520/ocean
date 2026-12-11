@@ -3,6 +3,7 @@ import { parseCommandRawSync } from './parser.js';
 import { PATH_EXTRACTORS, COMMAND_OPERATION_TYPE, stripWrappersFromArgv, type PathCommand } from './pathValidation.js';
 import { referenceReadOnlyCandidate } from './readOnlyValidation.js';
 import { referenceBashModeCandidate } from './modeValidation.js';
+import { analyzeSed } from './sedValidation.js';
 
 export type ReferenceBashAccess = { path: string; operation: 'read' | 'write' | 'create' };
 export type ReferenceBashCommand = { command: SimpleCommand; argv: string[]; paths: ReferenceBashAccess[]; readOnlyCandidate: boolean };
@@ -24,7 +25,10 @@ export function analyzeReferenceBash(command: unknown): ReferenceBashEvidence {
     const argv = stripWrappersFromArgv(item.argv);
     const name = argv[0] as PathCommand;
     const paths: ReferenceBashAccess[] = [];
-    if (name && Object.hasOwn(PATH_EXTRACTORS,name)) {
+    const sed = argv[0] === 'sed' ? analyzeSed(argv) : undefined;
+    if (sed) {
+      for (const value of sed.paths) paths.push({path:value,operation:sed.kind==='edit'?'write':'read'});
+    } else if (name && Object.hasOwn(PATH_EXTRACTORS,name)) {
       for (const value of PATH_EXTRACTORS[name](argv.slice(1))) {
         if (value && value !== '-') paths.push({path:value,operation:COMMAND_OPERATION_TYPE[name]});
       }

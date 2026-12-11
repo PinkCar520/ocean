@@ -1,9 +1,6 @@
 import { GIT_READ_ONLY_COMMANDS, RIPGREP_READ_ONLY_COMMANDS, PYRIGHT_READ_ONLY_COMMANDS, DOCKER_READ_ONLY_COMMANDS, validateFlags, type FlagArgType } from '../readOnlyValidation.js';
 
-// The reference sed validator depends on shell-quote tokenization and
-// editing semantics. Do not promote sed to read-only until that boundary
-// is adapted. This is intentionally a rejecting callback.
-const sedCommandIsAllowedByAllowlist = (_raw: string): boolean => false;
+import { sedCommandIsAllowedByAllowlist } from './sedValidation.js';
 
 type CommandConfig = {
   // A Record mapping from the command (e.g. `xargs` or `git diff`) to its safe flags and the values they accept
@@ -215,7 +212,7 @@ const COMMAND_ALLOWLIST: Record<string, CommandConfig> = {
     additionalCommandIsDangerousCallback: (
       rawCommand: string,
       _args: string[],
-    ) => !sedCommandIsAllowedByAllowlist(rawCommand),
+    ) => !sedCommandIsAllowedByAllowlist(['sed', ..._args]),
   },
   sort: {
     safeFlags: {
@@ -1116,6 +1113,7 @@ const COMMAND_ALLOWLIST: Record<string, CommandConfig> = {
  * Dynamic argv and xargs require their own execution boundary. */
 export function referenceReadOnlyCandidate(text: string, argv: string[]): boolean {
   if (!argv.length || argv[0] === 'xargs' || argv.some(token => token.includes('$') || /[\x00-\x1f\x7f]/.test(token))) return false;
+  if (argv[0] === 'sed') return sedCommandIsAllowedByAllowlist(argv);
   for (const key of Object.keys(COMMAND_ALLOWLIST)) {
     const prefix = key.split(' ');
     if (!prefix.every((word, i) => argv[i] === word)) continue;

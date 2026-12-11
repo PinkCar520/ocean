@@ -165,6 +165,7 @@ export { parseShellCommand, collectShellRestrictionCommands } from './shell-ast.
 export { splitLiteralBash, literalBashReadOnly } from './shell/bashReadOnly.js';
 export { analyzeReferenceBash, referenceBashCreatePaths } from './shell/bash/evidence.js';
 export { parseBashCommandStructure, agreesWithBashStructure } from './shell/bash/parsedCommand.js';
+export { analyzeSed } from './shell/bash/sedValidation.js';
 export type { ReferenceBashEvidence, ReferenceBashCommand, ReferenceBashAccess } from './shell/bash/evidence.js';
 export type { LiteralBashSegment, BashReadOnly } from './shell/bashReadOnly.js';
 export { parsePermissionRule as parseShellPermissionRule, matchWildcardPattern as matchShellWildcardPattern } from './shell/ruleMatching.js';

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, scopedBashRead } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -252,4 +252,18 @@ it('preserves UTF-8 source spans, quoted operators and redirects in shared parse
 it('does not treat shell groups, background execution or substitutions as simple operator evidence',()=>{
   for(const command of ['(ls | head -5)','{ ls; }','ls & pwd','echo $(pwd)','ls |','ls &&','ls |& head -5'])
     expect(parseBashCommandStructure(command),command).toBeUndefined();
+});
+
+it('classifies sed print and stdout substitution without granting file edits or script execution',()=>{
+  expect(analyzeSed(['sed','-n','1,5p','AGENTS.md'])).toEqual({kind:'print',paths:['AGENTS.md'],scripts:['1,5p']});
+  expect(analyzeSed(['sed','-n','1p;3p','AGENTS.md'])?.kind).toBe('print');
+  expect(analyzeSed(['sed','s/old/new/g'])?.kind).toBe('substitution');
+  expect(analyzeSed(['sed','-i','s/old/new/g','a.txt'])?.kind).toBe('edit');
+  for(const argv of [['sed','-f','script.sed'],['sed','-n','1w output'],['sed','s/a/b/e'],['sed','s/a/b/w out'],['sed','s/a/b/g;w out'],['sed','-n','1p','a','-e','w out'],['sed','-n','1p','-']])
+    expect(analyzeSed(argv),argv.join(' ')).toBeUndefined();
+  const p=splitLiteralBash("sed -n '1,5p' AGENTS.md",true)!;
+  expect(literalBashReadOnly(p[0])).toBeUndefined();
+  expect(literalBashReadOnly(p[0],true)).toEqual({paths:['AGENTS.md'],filesOnly:true});
+  const edit=splitLiteralBash("sed -i 's/a/b/g' a.txt",true)!;
+  expect(literalBashReadOnly(edit[0],true)).toBeUndefined();
 });
