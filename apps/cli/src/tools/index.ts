@@ -427,6 +427,7 @@ export async function toAgentToolSet(
     const version = permissionPolicy.getPolicyVersion();
     const additionalWorkingDirectories = permissionPolicy.getAdditionalWorkingDirectories();
     const security = new SecurityEngine(cwd,[...additionalWorkingDirectories.keys()]);
+    if(input.cwd!==undefined&&typeof input.cwd!=='string')return 'deny' as const;
     const workDir = await security.resolveWorkspacePath(input.cwd || '.');
     if (!security.auditCommand(input.command).allowed) return 'deny' as const;
     const sandboxPolicy = permissionPolicy.getSandboxPolicy(workDir);
