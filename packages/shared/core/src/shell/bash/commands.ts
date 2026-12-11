@@ -1,4 +1,5 @@
 import { parseShellCommand } from '../../shell-ast.js';
+import { parseCommandRawSync, PARSE_ABORTED, type Node } from './parser.js';
 
 export type LiteralBashRedirect = { op: '>' | '<' | '>&'; target: string; fd: number };
 export type LiteralBashSegment = { text: string; words: string[]; operator?: '&&' | '||' | ';' | '|'; commandText?: string; redirects?: LiteralBashRedirect[] };
@@ -76,4 +77,91 @@ export function splitLiteralBash(command: unknown, allowSafeRedirects = false): 
   }
   if (quote || !add(command.length)) return;
   return segments;
+}
+
+
+export type OutputRedirection = {target:string;operator:'>'|'>>'};
+export type OutputRedirectionSpan = OutputRedirection & {startIndex:number;endIndex:number};
+export interface BashSyntaxEvidence {
+  root:Node;
+  pipePositions:number[];
+  commandNodes:string[];
+  outputRedirections:OutputRedirectionSpan[];
+  hasDangerousRedirection:boolean;
+  hasParseError:boolean;
+}
+
+/** Structural inspection deliberately runs even if semantic authorization
+ * declines a complex command. Results are restriction-only evidence.
+ * The parser already understands heredocs, escapes, quoted arguments and
+ * continuation lines, so no placeholder/token reconstruction is necessary. */
+export function collectBashSyntax(source:string,root:Node):BashSyntaxEvidence{
+  const pipePositions:number[]=[],commandNodes:string[]=[],outputRedirections:OutputRedirectionSpan[]=[];
+  let hasDangerousRedirection=false,hasParseError=false;
+  const pending=[root],seenRedirects=new Set<string>();
+  while(pending.length){
+    const node=pending.pop()!;
+    if(node.type==='ERROR'||node.type==='MISSING')hasParseError=true;
+    if(node.type==='pipeline')for(const child of node.children)if(child.type==='|')pipePositions.push(child.startIndex);
+    if(node.type==='command'&&node.text.trim())commandNodes.push(node.text);
+    if(node.type==='file_redirect'){
+      const op=node.children.find(c=>['>','>>','>|','&>','&>>','>&'].includes(c.type));
+      if(op&&op.type!=='>&'){
+        const value=node.children.find(c=>c.type==='word'||c.type==='raw_string'||c.type==='string'||c.type==='number');
+        let target:string|undefined;
+        if(value?.type==='raw_string'&&value.text.startsWith("'")&&value.text.endsWith("'"))target=value.text.slice(1,-1);
+        else if(value?.type==='string'&&value.text.startsWith('"')&&value.text.endsWith('"')&&
+            !/[$\x60\\]/.test(value.text.slice(1,-1)))target=value.text.slice(1,-1);
+        else if(value&&(value.type==='word'||value.type==='number')&&!value.children.length&&
+            !/[\s$*?\[\]{}~\x60\\'"]/.test(value.text)&&!/^[-#&!=]/.test(value.text))target=value.text;
+        if(!target||/[\x00-\x1f\x7f]/.test(target)){hasDangerousRedirection=true;}
+        else {
+          const key=node.startIndex+':'+node.endIndex;
+          if(!seenRedirects.has(key)){
+            seenRedirects.add(key);
+            outputRedirections.push({target,operator:op.type==='>>'||op.type==='&>>'?'>>':'>',startIndex:node.startIndex,endIndex:node.endIndex});
+          }
+        }
+      }else if(op?.type==='>&'&&!node.children.some(c=>/^[012]$/.test(c.text)&&c.type!=='file_descriptor')){
+        hasDangerousRedirection=true;
+      }
+    }
+    pending.push(...[...node.children].reverse());
+  }
+  return {root,pipePositions:[...new Set(pipePositions)].sort((a,b)=>a-b),commandNodes,
+    outputRedirections:outputRedirections.sort((a,b)=>a.startIndex-b.startIndex),
+    hasDangerousRedirection:hasDangerousRedirection||hasParseError,hasParseError};
+}
+
+export function inspectBashSyntax(source:string):BashSyntaxEvidence|undefined{
+  if(!source.trim()||source.length>10000||source.includes('\0'))return;
+  const root=parseCommandRawSync(source);
+  if(!root||root===PARSE_ABORTED)return;
+  return collectBashSyntax(source,root);
+}
+
+export function removeOutputRedirectSpans(source:string,spans:readonly OutputRedirectionSpan[]):string{
+  const bytes=Buffer.from(source,'utf8'),parts:Buffer[]=[];
+  let cursor=0;
+  for(const span of [...spans].sort((a,b)=>a.startIndex-b.startIndex)){
+    if(span.startIndex<cursor||span.endIndex<span.startIndex||span.endIndex>bytes.length)return source;
+    parts.push(bytes.subarray(cursor,span.startIndex));
+    cursor=span.endIndex;
+  }
+  parts.push(bytes.subarray(cursor));
+  return Buffer.concat(parts).toString('utf8').trim();
+}
+
+/** Full original-source output extraction contract. Unknown/dynamic
+ * redirects remain visible; callers may never treat failure as safety. */
+export function extractOutputRedirections(source:string):{
+  commandWithoutRedirections:string;redirections:OutputRedirection[];hasDangerousRedirection:boolean;
+}{
+  const syntax=inspectBashSyntax(source);
+  if(!syntax)return {commandWithoutRedirections:source,redirections:[],hasDangerousRedirection:true};
+  return {
+    commandWithoutRedirections:syntax.hasDangerousRedirection||!syntax.outputRedirections.length?source:removeOutputRedirectSpans(source,syntax.outputRedirections),
+    redirections:syntax.outputRedirections.map(({target,operator})=>({target,operator})),
+    hasDangerousRedirection:syntax.hasDangerousRedirection,
+  };
 }

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { inspectParsedCommand, ParsedCommand, extractOutputRedirections, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, scopedBashRead } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -317,4 +317,27 @@ it('distinguishes copy source reads from move and destination writes',()=>{
   const mv=analyzeReferenceBash('mv source.txt dest');
   expect(mv.kind==='simple'&&mv.commands[0].paths).toEqual([{path:'source.txt',operation:'write'},{path:'dest',operation:'write'}]);
   expect(referenceBashCreatePaths('acceptEdits',['cp','source.txt','dest'])).toBeUndefined();
+});
+
+
+it('provides reference ParsedCommand operations for raw UTF-8 source and nested pipeline evidence',async()=>{
+  const source="echo '中文 | quoted' | cat > result.txt";
+  const parsed=await ParsedCommand.parse(source);
+  expect(parsed?.toString()).toBe(source);
+  expect(parsed?.getPipeSegments()).toEqual(["echo '中文 | quoted'",'cat > result.txt']);
+  expect(parsed?.getOutputRedirections()).toEqual([{target:'result.txt',operator:'>'}]);
+  expect(parsed?.withoutOutputRedirections()).toBe("echo '中文 | quoted' | cat");
+  expect(parsed?.getTreeSitterAnalysis()?.quoteContext.fullyUnquoted).toBe('echo  | cat > result.txt');
+  expect(parsed?.getTreeSitterAnalysis()?.compoundStructure.hasPipeline).toBe(true);
+  expect(inspectParsedCommand(source)).toBe(parsed);
+});
+it('retains explicit output targets in complex syntax without making it a literal allow',()=>{
+  const command='(echo ok) > /workspace/protected.txt';
+  const parsed=inspectParsedCommand(command);
+  expect(parsed?.getOutputRedirections()).toEqual([{target:'/workspace/protected.txt',operator:'>'}]);
+  expect(parsed?.getTreeSitterAnalysis()?.compoundStructure.hasSubshell).toBe(true);
+  expect(parseBashCommandStructure(command)).toBeUndefined();
+  const dynamic='echo ok > "$OUTPUT"';
+  expect(extractOutputRedirections(dynamic)).toMatchObject({commandWithoutRedirections:dynamic,hasDangerousRedirection:true});
+  expect(extractOutputRedirections("echo 'a > b'")).toMatchObject({redirections:[],hasDangerousRedirection:false});
 });
