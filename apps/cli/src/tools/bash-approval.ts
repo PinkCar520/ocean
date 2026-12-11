@@ -3,6 +3,7 @@ import type { PermissionDecision } from '@ocean/core/permission-policy';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 import { bashRestrictionCandidates } from '../utils/sandbox/excludedCommands.js';
 import { gitReadGlobalArgs, gitReadDiffArgs } from './local/gitReadArgs.js';
+import { managedDirectorySearch } from './bash-search-traversal.js';
 
 /** Legacy Git rules remain restrictions on recognizable shell Git operations.
  * Reuse the existing AST/wrapper evidence; this is not a proof about arbitrary
@@ -48,13 +49,14 @@ export function scopedBashRead(input: Record<string, unknown>) {
   // Reference requires review when directory change and output redirection
   // are combined, even for otherwise read-only commands.
   if (cd && hasRedirects) return;
-  if (!cd && !hasRedirects && !segments.some(segment => !literalBashReadOnly(segment))) return;
+  const managed = managedDirectorySearch(segments);
+  if (!cd && !hasRedirects && !managed && !segments.some(segment => !literalBashReadOnly(segment))) return;
   const reference = analyzeReferenceBash(input.command);
   if (reference.kind !== 'simple' || reference.commands.length !== segments.length ||
       reference.commands.some((item, i) => item.command.envVars.length ||
         !redirectsAgree(segments[i].redirects, item.command.redirects) ||
         JSON.stringify(item.command.argv) !== JSON.stringify(segments[i].words))) return;
-  return { segments, reads: reads.map(read => read!), cd };
+  return { segments, reads: reads.map(read => read!), cd, managed };
 }
 
 export function inspectBashCommand(input: Record<string, unknown>) {

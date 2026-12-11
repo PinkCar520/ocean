@@ -191,3 +191,15 @@ it('requires independent AST agreement and Host evidence for literal safe redire
   }
   expect(scopedBashRead({command:"echo '2>/dev/null'"})).toBeUndefined();
 });
+
+it('separates search predicates and traversal roots across all native search commands',()=>{
+  const classify=(command:string)=>{const parts=splitLiteralBash(command);return parts?.length===1?literalBashReadOnly(parts[0],true):undefined;};
+  expect(classify("find . -maxdepth 2 -type d -not -path '*/node_modules*'")).toEqual({paths:['.'],filesOnly:true});
+  expect(classify('grep -r --include=*.ts needle src')).toBeUndefined(); // unquoted expansion
+  expect(classify("grep -r --include='*.ts' needle src")).toEqual({paths:['src'],filesOnly:true});
+  expect(classify('rg needle src')).toEqual({paths:['src'],filesOnly:true});
+  expect(classify('fd -t d -d 2 .')).toEqual({paths:['.'],requiresTraversal:true});
+  expect(classify('tree -L 2 -d .')).toEqual({paths:['.'],requiresTraversal:true});
+  for(const unsafe of ['find . -not','find . -delete','fd -x echo .','fd --follow .','tree -o out.txt .','tree -l .','rg --pre helper needle src','grep -R needle src'])
+    expect(classify(unsafe),unsafe).toBeUndefined();
+});

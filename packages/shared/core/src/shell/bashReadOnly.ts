@@ -1,6 +1,6 @@
 import { GIT_READ_ONLY_COMMANDS, validateFlags } from './readOnlyValidation.js';
 import { parseShellCommand } from '../shell-ast.js';
-import { literalSearchOperands, literalFindOperands } from './searchOperands.js';
+import { literalSearchOperands, literalFindOperands, literalDirectorySearchOperands } from './searchOperands.js';
 import { referenceReadOnlyCandidate } from './bash/readOnlyValidation.js';
 
 export type LiteralBashRedirect = { op: '>' | '<' | '>&'; target: string; fd: number };
@@ -59,7 +59,7 @@ export function splitLiteralBash(command: unknown, allowSafeRedirects = false): 
   if (quote || !add(command.length)) return;
   return segments;
 }
-export type BashReadOnly = { paths: string[]; filesOnly?: boolean; git?: boolean };
+export type BashReadOnly = { paths: string[]; filesOnly?: boolean; git?: boolean; requiresTraversal?: boolean };
 const safePath = (v: string) => !!v && !v.startsWith('-') && !v.startsWith('/') &&
   !v.includes(':') && !v.includes('~') && !v.split('/').includes('..') && !/[\x00-\x1f\x7f]/.test(v);
 const fileOperands = (values: string[], allowFlags: RegExp, pathAllowed = safePath): string[] | undefined => {
@@ -116,6 +116,10 @@ export function literalBashReadOnly(segment: LiteralBashSegment, hostScopedPaths
   if (hostScopedPaths && ['basename','dirname'].includes(exe) && args.length === 1 && pathAllowed(args[0])) return { paths: [] };
   if (exe === 'grep' || exe === 'rg') return literalSearchOperands(exe, args, pathAllowed);
   if (exe === 'find') return literalFindOperands(args, pathAllowed);
+  if (hostScopedPaths && ['fd','fdfind','tree'].includes(exe)) {
+    if (!referenceReadOnlyCandidate(commandText,segment.words)) return;
+    return literalDirectorySearchOperands(exe as 'fd'|'fdfind'|'tree',args,pathAllowed);
+  }
   if (exe !== 'git') return;
   const [sub, ...rest] = args;
   if (sub === 'remote' && rest.every(v => v === '-v' || v === '--verbose')) return { paths: [], git: true };

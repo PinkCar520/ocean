@@ -16,6 +16,7 @@ const GREP_FLAGS: Record<string, FlagArgType> = {
   '-b':'none','--byte-offset':'none','-H':'none','--with-filename':'none',
   '-h':'none','--no-filename':'none','-n':'none','--line-number':'none',
   '-r':'none','--recursive':'none',
+  '--include':'string','--exclude':'string','--exclude-dir':'string',
   '-A':'number','--after-context':'number','-B':'number','--before-context':'number',
   '-C':'number','--context':'number','--color':'string','--colour':'string',
 };
@@ -102,18 +103,55 @@ export function literalFindOperands(args: string[], safePath: (value: string) =>
   }
   if (!roots.length) return;
   let zeroDepth = false;
+  let negated = false;
   for (; i < args.length; i++) {
     const flag = args[i];
+    if (flag === '-not') { if (negated) return; negated = true; continue; }
+    if (negated && !['-type','-name','-iname','-path','-ipath'].includes(flag)) return;
+    negated = false;
     if (flag === '-print' || flag === '-print0') continue;
     if (flag === '-maxdepth' && /^\d{1,6}$/.test(args[i+1] ?? '')) {
       if (args.slice(0,i).includes('-maxdepth')) return;
       zeroDepth = args[i+1] === '0'; i++; continue;
     }
     if (flag === '-type' && /^[fdl]$/.test(args[i+1] ?? '')) { i++; continue; }
-    if (['-name','-iname'].includes(flag) && !!args[i+1] && !args[i+1].startsWith('-')) { i++; continue; }
+    if (['-name','-iname','-path','-ipath'].includes(flag) && !!args[i+1] && !args[i+1].startsWith('-')) { i++; continue; }
     // No -exec/-delete/-fprint, reference-file predicates, link-following,
     // alternate roots or arbitrary expressions in the automatically allowed subset.
     return;
   }
+  if (negated) return;
   return { paths: roots, filesOnly: !zeroDepth };
+}
+
+/** Directory-search operand evidence, not a recursive-read grant.
+ * Recognize portable bounded fd/tree options; path-taking auxiliary flags,
+ * symlink-following, execution and output-file flags are deliberately not
+ * included. Native recursive execution still requires a separate decision. */
+export function literalDirectorySearchOperands(exe: 'fd'|'fdfind'|'tree', args: string[],
+  safePath: (value: string) => boolean): { paths: string[]; requiresTraversal: true } | undefined {
+  const fd = exe !== 'tree';
+  const noValue = new Set(fd
+    ? ['-H','--hidden','-I','--no-ignore','-s','--case-sensitive','-i','--ignore-case','-g','--glob','--regex','-F','--fixed-strings','-p','--full-path','-a','--absolute-path','-0','--print0']
+    : ['-a','-d','-f','-x','--noreport','--prune','--dirsfirst','--filesfirst']);
+  const numeric = new Set(fd ? ['-d','--max-depth','--min-depth','--exact-depth','--max-results'] : ['-L','--filelimit']);
+  const valueFlags = new Set(fd ? ['-t','--type','-e','--extension','-E','--exclude'] : ['-P','-I']);
+  const positionals: string[] = [];
+  let options = true;
+  for (let i=0;i<args.length;i++) {
+    const arg = args[i];
+    if (options && arg === '--') { options=false; continue; }
+    if (!options || !arg.startsWith('-')) { positionals.push(arg); continue; }
+    if (positionals.length) return;
+    if (noValue.has(arg)) continue;
+    if (!numeric.has(arg) && !valueFlags.has(arg)) return;
+    const value = args[++i];
+    if (!value || value.startsWith('-')) return;
+    if (numeric.has(arg) && !/^\d{1,6}$/.test(value)) return;
+    if (fd && ['-t','--type'].includes(arg) && !['f','file','d','directory','l','symlink'].includes(value)) return;
+  }
+  const roots = fd ? positionals.slice(1) : positionals;
+  if (!roots.length) roots.push('.');
+  if (!roots.every(safePath)) return;
+  return {paths:roots,requiresTraversal:true};
 }

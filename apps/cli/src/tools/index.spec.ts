@@ -450,3 +450,32 @@ it('executes safe redirections and additional read-only commands through the nat
     expect(await evaluate('stat protected.txt')).toBe('deny');
   } finally { await rm(root,{recursive:true,force:true}); }
 });
+
+it('runs bounded directory discovery with per-descendant Read checks, never raw recursive find', async () => {
+  const root=await realpath(await mkdtemp(path.join(os.tmpdir(),'ocean-managed-search-')));
+  const outside=await mkdtemp(path.join(os.tmpdir(),'ocean-search-external-'));
+  try {
+    for(const name of ['src/commands','node_modules/pkg','.git/objects','private/child','review/child'])
+      await mkdir(path.join(root,name),{recursive:true});
+    await symlink(outside,path.join(root,'escape'),'dir');
+    await mkdir(path.join(root,'.ocean'));
+    await writeFile(path.join(root,'.ocean','settings.json'),JSON.stringify({deny:['Read(./private)','Read(./private/**)'],ask:['Read(./review)','Read(./review/**)']}));
+    await writeFile(path.join(root,'src','test.txt'),'needle');
+    const ctx={cwd:root,userId:'tester',sessionId:'managed-search-test',permissionSources:new Set(['project','local'] as const)};
+    const tools=await toAgentToolSet(ctx);
+    const policy=new PermissionPolicy(root,undefined,{sessionId:ctx.sessionId,sources:ctx.permissionSources});
+    const auth=createCliToolAuthorization(policy,undefined,tools);
+    const evaluate=(command:string)=>auth.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}});
+    const command="find . -maxdepth 2 -type d -not -path '*/node_modules*' -not -path '*/.git*' | head -50";
+    expect(await evaluate(command)).toBe('allow');
+    const result=await tools.bash.execute({command},{});
+    expect(result).toMatchObject({data:{managedSearch:true,exitCode:0,stdout:expect.stringContaining('./src/commands')}});
+    for(const denied of ['private','review','escape','node_modules','.git']) expect(result.data.stdout).not.toContain(denied);
+    for(const command of ['find . -delete','find . -maxdepth 2 -type f','grep -r needle src','rg needle src','fd -t d -d 2 .','tree -L 2 -d .'])
+      expect(await evaluate(command),command).not.toBe('allow');
+    expect(await evaluate('grep needle src/test.txt')).toBe('allow');
+    expect(await evaluate('rg needle src/test.txt')).toBe('allow');
+    expect(await evaluate('find private -maxdepth 2 -type d')).toBe('deny');
+    expect(await evaluate('find review -maxdepth 2 -type d')).toBe('ask');
+  }finally{await rm(root,{recursive:true,force:true});await rm(outside,{recursive:true,force:true});}
+});
