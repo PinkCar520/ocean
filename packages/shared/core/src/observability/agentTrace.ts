@@ -301,9 +301,33 @@ export function recordSkillBindings(ids: Identity, mode: 'selected' | 'preloaded
 }
 
 /** A host-owned retry attempt, distinct from the logical model call. No raw errors or payloads. */
-export function traceProviderAttempt<T>(host: 'cli' | 'worker', attempt: number, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
-  return withSpan('ocean.provider.attempt', { 'ocean.host': host, 'ocean.provider.attempt': attempt }, work,
-    span => outcome(span, signal?.aborted ? 'cancelled' : 'succeeded'), signal);
+export function traceProviderAttempt<T>(host: 'cli' | 'worker', attempt: number, signal: AbortSignal | undefined, work: () => Promise<T>,
+  observation?: { boundary: 'dispatch'; httpStatus?: (error: unknown) => number | undefined },
+): Promise<T> {
+  return withSpan('ocean.provider.attempt', {
+    'ocean.host': host, 'ocean.provider.attempt': attempt,
+    ...(observation?.boundary === 'dispatch' && { 'ocean.provider.boundary': 'dispatch' }),
+  }, async span => {
+    try { return await work(); }
+    catch (error) {
+      observe(() => {
+        const status = observation?.httpStatus?.(error);
+        if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599)
+          span?.setAttribute('http.response.status_code', status);
+      });
+      throw error;
+    }
+  }, span => outcome(span, signal?.aborted ? 'cancelled' : 'succeeded'), signal);
+}
+
+/** Actual retry dispatch, not a predicted backoff or scheduled attempt. */
+export function recordProviderRetryObserved(host: 'worker', attempt: number, elapsedMs: number): void {
+  observe(() => {
+    if (!Number.isSafeInteger(attempt) || attempt < 2 || !Number.isFinite(elapsedMs) || elapsedMs < 0) return;
+    trace.getActiveSpan()?.addEvent('ocean.provider.retry_observed', {
+      'ocean.host': host, 'ocean.provider.attempt': attempt, 'ocean.provider.retry_wait_ms': Math.round(elapsedMs),
+    });
+  });
 }
 
 /** A scheduled retry is not evidence that the next attempt actually started. */
