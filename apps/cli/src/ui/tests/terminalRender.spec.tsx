@@ -144,6 +144,35 @@ describe('real Ink terminal design regressions', () => {
     });
   });
 
+  it('keeps a browsed history entry anchored while new messages arrive and renders only the viewport', async () => {
+    const entries=Array.from({length:500},(_,i)=>({id:String(i),title:'Ocean',text:'history item '+i}));
+    const inputRouter={current:null as OceanInputHandler|null};
+    const onClose=vi.fn();
+    function RecordView({records}:{records:typeof entries}){
+      useInput((input,key)=>inputRouter.current?.(input,key));
+      return <TranscriptPanel inputRouter={inputRouter} active entries={records} onClose={onClose}/>;
+    }
+    await withTerminal(<RecordView records={entries}/>,80,async t=>{
+      await vi.waitFor(()=>expect(t.read()).toContain('history item 499'));
+      expect(t.read()).not.toContain('history item 0');
+      t.reset(); await t.key('\x1b[D');
+      await vi.waitFor(()=>expect(t.read()).toContain('499/500'));
+      t.reset();
+      t.rerender(<RecordView records={[...entries,{id:'500',title:'Ocean',text:'history item 500'}]}/>);
+      await vi.waitFor(()=>expect(t.read()).toContain('499/501'));
+      expect(t.read()).toContain('history item 498');
+      t.reset(); await t.key('\x1b[B');
+      await vi.waitFor(()=>expect(t.read()).toContain('500/501'));
+      expect(t.read()).toContain('history item 499');
+      t.reset(); await t.key('\x1b[B');
+      await vi.waitFor(()=>expect(t.read()).toContain('501/501'));
+      t.reset();
+      t.rerender(<RecordView records={[...entries,{id:'500',title:'Ocean',text:'history item 500'},{id:'501',title:'Ocean',text:'history item 501'}]}/>);
+      await vi.waitFor(()=>expect(t.read()).toContain('502/502'));
+      expect(t.read()).toContain('history item 501');
+    });
+  });
+
   it('summarizes Git status and leaves the permission panel as the single shell approval surface', async () => {
     await withTerminal(<ToolCallDisplay toolCalls={[
       { id: 'status', name: 'local_git', args: { action: 'status' } },

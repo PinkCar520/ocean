@@ -1,6 +1,6 @@
 import wrapAnsi from 'wrap-ansi';
 
-export type HistoryEntry = { title: string; text: string; user?: boolean; metadata?: string };
+export type HistoryEntry = { id?: string; title: string; text: string; user?: boolean; metadata?: string };
 export type HistoryPosition = { entry: number; line: number };
 const searchCache = new WeakMap<HistoryEntry, string>();
 export function filterHistory<T extends HistoryEntry>(entries: readonly T[], query: string): readonly T[] {
@@ -61,4 +61,107 @@ export function nextHistoryMatch(position: HistoryPosition, entries: readonly Hi
   if (!entries.length) return {entry:0,line:0};
   const entry = (Math.max(0,Math.min(position.entry,entries.length-1))+direction+entries.length)%entries.length;
   return {entry,line:historyMatchLine(entries[entry],query,width,page)};
+}
+
+
+/** Width-sensitive, bounded layout cache for the active history panel.
+ * Wrap only entries reached by navigation or the viewport, not the transcript. */
+export type HistoryLayout = { rows: string[]; starts: number[] };
+export function createHistoryLayoutCache(maxRows = 8000, maxChars = 512000) {
+  const cache = new Map<HistoryEntry,{width:number;layout:HistoryLayout;chars:number}>();
+  let rows = 0, chars = 0;
+  return (entry: HistoryEntry, width: number): HistoryLayout => {
+    const cached = cache.get(entry);
+    if (cached?.width === width) {
+      cache.delete(entry); cache.set(entry,cached);
+      return cached.layout;
+    }
+    if (cached) { rows -= cached.layout.rows.length; chars -= cached.chars; cache.delete(entry); }
+    const layout: HistoryLayout = {rows:[],starts:[]};
+    for (const line of entry.text.split('\n')) {
+      layout.starts.push(layout.rows.length);
+      for (const row of historyLines({title:'',text:line},width)) layout.rows.push(row);
+    }
+    const size = entry.text.length;
+    if (layout.rows.length <= maxRows && size <= maxChars) {
+      while (cache.size && (rows+layout.rows.length>maxRows || chars+size>maxChars || cache.size>=12)) {
+        const key=cache.keys().next().value!;
+        const old=cache.get(key)!;
+        rows-=old.layout.rows.length; chars-=old.chars; cache.delete(key);
+      }
+      cache.set(entry,{width,layout,chars:size});
+      rows+=layout.rows.length; chars+=size;
+    }
+    return layout;
+  };
+}
+export type HistoryAnchor = HistoryPosition & { id?:string; item?:HistoryEntry; logicalLine?:number; subrow?:number; width?:number; followLatest?:boolean };
+type LayoutReader = (entry:HistoryEntry,width:number)=>HistoryLayout;
+export function captureHistoryAnchor(position:HistoryPosition, entries:readonly HistoryEntry[], width:number, layout:LayoutReader, followLatest=false):HistoryAnchor {
+  const item=entries[position.entry];
+  if (!item) return {...position,followLatest};
+  const wrapped=layout(item,width);
+  const line=Math.max(0,Math.min(position.line,wrapped.rows.length-1));
+  let low=0, high=wrapped.starts.length;
+  while(low+1<high){const mid=(low+high)>>>1;if(wrapped.starts[mid]!<=line)low=mid;else high=mid;}
+  return {...position,line,id:item.id,item,logicalLine:low,subrow:line-(wrapped.starts[low]??0),width,followLatest};
+}
+export function resolveHistoryAnchor(anchor:HistoryAnchor, entries:readonly HistoryEntry[], width:number, page:number, layout:LayoutReader):HistoryPosition {
+  if(!entries.length)return {entry:0,line:0};
+  if(anchor.followLatest){
+    const entry=entries.length-1;
+    return {entry,line:Math.max(0,layout(entries[entry]!,width).rows.length-page)};
+  }
+  let entry=anchor.id===undefined ? entries.indexOf(anchor.item!) : entries.findIndex(item=>item.id===anchor.id);
+  if(entry<0)entry=Math.max(0,Math.min(anchor.entry,entries.length-1));
+  const item=entries[entry]!, wrapped=layout(item,width);
+  let line=anchor.line;
+  if(anchor.width!==width && anchor.logicalLine!==undefined){
+    const logical=Math.min(anchor.logicalLine,wrapped.starts.length-1);
+    const first=wrapped.starts[logical]??0, end=wrapped.starts[logical+1]??wrapped.rows.length;
+    line=first+Math.min(anchor.subrow??0,Math.max(0,end-first-1));
+  }
+  return {entry,line:Math.max(0,Math.min(line,Math.max(0,wrapped.rows.length-(entry===entries.length-1?page:1))))};
+}
+
+/** A bounded window across consecutive entries. The selected entry header
+ * lives above the window; subsequent headers consume a visible row. */
+export type HistoryViewportRow = { entry:number; line:number; text:string; heading?:boolean; metadata?:boolean };
+export function historyViewport(entries:readonly HistoryEntry[], position:HistoryPosition, width:number, page:number, layout:LayoutReader):HistoryViewportRow[]{
+  const rows:HistoryViewportRow[]=[];
+  for(let i=position.entry;i<entries.length && rows.length<page;i++){
+    const item=entries[i]!;
+    if(i!==position.entry){
+      rows.push({entry:i,line:-1,text:item.title,heading:true});
+      if(item.metadata && rows.length<page)rows.push({entry:i,line:-2,text:item.metadata,metadata:true});
+    }
+    if(rows.length>=page)break;
+    const lines=layout(item,width).rows;
+    const start=i===position.entry?position.line:0;
+    for(let j=start;j<lines.length && rows.length<page;j++)rows.push({entry:i,line:j,text:lines[j]!});
+  }
+  return rows;
+}
+export function scrollHistoryWindow(position:HistoryPosition, entries:readonly HistoryEntry[], width:number, page:number, delta:number, layout:LayoutReader):HistoryPosition{
+  if(!entries.length)return {entry:0,line:0};
+  let entry=Math.max(0,Math.min(position.entry,entries.length-1)), line=Math.max(0,position.line);
+  const last=entries.length-1;
+  const max=(i:number)=>Math.max(0,layout(entries[i]!,width).rows.length-(i===last?page:1));
+  line=Math.min(line,max(entry));
+  if(delta>0){
+    while(delta>0){
+      const remaining=max(entry)-line;
+      if(delta<=remaining){line+=delta;break;}
+      if(entry===last){line=max(entry);break;}
+      delta-=remaining+1;entry++;line=0;
+    }
+  }else if(delta<0){
+    let steps=-delta;
+    while(steps>0){
+      if(steps<=line){line-=steps;break;}
+      if(entry===0){line=0;break;}
+      steps-=line+1;entry--;line=max(entry);
+    }
+  }
+  return {entry,line};
 }

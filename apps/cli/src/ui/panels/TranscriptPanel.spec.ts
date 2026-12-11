@@ -16,5 +16,6 @@ it('reuses recorded entries during live updates and retires transient results af
   const saved:ModelMessage[]=[...messages,{role:'assistant',content:[{type:'tool-call',toolCallId:'a',toolName:'bash',input:{command:'echo hello'}}]},{role:'tool',content:[{type:'tool-result',toolCallId:'a',toolName:'bash',output:{type:'json',value:{data:{stdout:'hello',exitCode:0}}}}]}];
   const final=transcriptEntries(acceptTranscript(done,saved));
   expect(final.filter(entry=>entry.title==='Bash')).toHaveLength(1);
+  expect(final[1]?.id).toBe(live[1]?.id);
   expect(final[1]?.text).toContain('hello');
 });

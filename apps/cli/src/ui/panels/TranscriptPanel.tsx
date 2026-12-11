@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { Box, Text, useStdout } from 'ink';
-import { filterHistory, historyLines, historyMatchLine, clampHistoryPosition, moveHistory, nextHistoryMatch, type HistoryPosition } from '../conversation/historyNavigation.js';
+import { filterHistory, historyMatchLine, nextHistoryMatch, createHistoryLayoutCache, captureHistoryAnchor, resolveHistoryAnchor, historyViewport, scrollHistoryWindow, type HistoryAnchor, type HistoryPosition } from '../conversation/historyNavigation.js';
 import { useOceanInput, type OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { CursorText } from '../terminal/CursorText.js';
 import { cliColors } from '../design/tokens.js';
@@ -16,7 +16,8 @@ const approvalLabels: Record<string, string> = {
   rejected: 'Approval declined',
 };
 
-export type TranscriptEntry = { title: string; text: string; user?: boolean; metadata?: string };
+export type TranscriptEntry = { id?: string; title: string; text: string; user?: boolean; metadata?: string };
+const toolEntryId = (turn:number,call:{id:string;name:string}) => 'tool:' + turn + ':' + JSON.stringify([call.name,call.id]);
 
 const recordedEntryCache = new WeakMap<readonly import('ai').ModelMessage[], readonly TranscriptEntry[]>();
 function recordedEntries(messages: readonly import('ai').ModelMessage[]): readonly TranscriptEntry[] {
@@ -24,23 +25,26 @@ function recordedEntries(messages: readonly import('ai').ModelMessage[]): readon
   if (cached) return cached;
   const entries: TranscriptEntry[] = [];
   const history = projectToolHistory(messages);
+  let turn = -1;
   messages.forEach((message, index) => {
     if (message.role === 'user') {
-      entries.push({ title: 'You', text: sanitizeTerminalText(referencePromptForHistory(message.content)), user: true });
+      turn = index;
+      entries.push({ id: 'user:' + index, title: 'You', text: sanitizeTerminalText(referencePromptForHistory(message.content)), user: true });
     }
     if (message.role !== 'assistant') return;
     const { modelId, completedAt, toolApproval } = message.providerOptions?.ocean ?? {};
     const metadata = [modelId, completedAt].filter(value => typeof value === 'string').join(' · ');
     const detail = metadata ? sanitizeTerminalText(metadata) : undefined;
     if (typeof message.content === 'string') {
-      if (message.content.trim()) entries.push({ title: 'Ocean', text: sanitizeTerminalText(message.content), metadata: detail });
+      if (message.content.trim()) entries.push({ id: 'message:' + index + ':0', title: 'Ocean', text: sanitizeTerminalText(message.content), metadata: detail });
       return;
     }
     const group = history.get(index);
     let hasThinking = false;
     let text = '';
+    let block = 0;
     const flushText = () => {
-      if (text.trim()) entries.push({ title: 'Ocean', text: sanitizeTerminalText(text), metadata: detail });
+      if (text.trim()) entries.push({ id: 'message:' + index + ':' + block++, title: 'Ocean', text: sanitizeTerminalText(text), metadata: detail });
       text = '';
     };
     for (const part of message.content) {
@@ -48,7 +52,7 @@ function recordedEntries(messages: readonly import('ai').ModelMessage[]): readon
       if (part.type === 'reasoning' && !hasThinking) {
         flushText();
         hasThinking = true;
-        entries.push({ title: 'Thinking', text: 'Model reasoning completed.', metadata: detail });
+        entries.push({ id: 'thinking:' + index, title: 'Thinking', text: 'Model reasoning completed.', metadata: detail });
       }
       if (part.type === 'tool-call') {
         flushText();
@@ -56,7 +60,7 @@ function recordedEntries(messages: readonly import('ai').ModelMessage[]): readon
         if (call) {
           const output = detailedToolText(call, group?.results.find(result => result.id === call.id));
           const approval = typeof toolApproval === 'string' && Object.hasOwn(approvalLabels, toolApproval) ? approvalLabels[toolApproval] : undefined;
-          entries.push({ title: toolTitle(call.name), text: approval ? approval + '\n' + output : output, metadata: detail });
+          entries.push({ id: toolEntryId(turn,call), title: toolTitle(call.name), text: approval ? approval + '\n' + output : output, metadata: detail });
         }
       }
     }
@@ -68,11 +72,12 @@ function recordedEntries(messages: readonly import('ai').ModelMessage[]): readon
 
 export function transcriptEntries(view: MessageView): TranscriptEntry[] {
   const entries = [...recordedEntries(view.messages)];
+  const turn = view.messages.findLastIndex(message => message.role === 'user');
   for (const call of view.toolCalls) {
-    entries.push({ title: toolTitle(call.name), text: detailedToolText(call, view.toolResults.find(result => result.id === call.id), true) });
+    entries.push({ id: toolEntryId(turn,call), title: toolTitle(call.name), text: detailedToolText(call, view.toolResults.find(result => result.id === call.id && result.name === call.name), true) });
   }
   const draft = visibleAssistantText(view.pendingAssistant) || view.streamingText || view.uncommittedReply;
-  if (draft.trim()) entries.push({ title: 'Ocean · Incomplete', text: sanitizeTerminalText(draft) });
+  if (draft.trim()) entries.push({ id: 'message:' + view.messages.length + ':0', title: 'Ocean · Incomplete', text: sanitizeTerminalText(draft) });
   return entries;
 }
 
@@ -91,56 +96,65 @@ export function TranscriptPanel({ entries, inputRouter, active, onClose }: {
     return () => { stdout.off('resize', resize); };
   }, [stdout]);
 
-  const [cursor, setCursor] = useState({ entry: Math.max(0, entries.length - 1), line: 0 });
+  const layout = useMemo(() => createHistoryLayoutCache(), []);
+  const [cursor, setCursor] = useState<HistoryAnchor>({entry:Math.max(0,entries.length-1),line:0,followLatest:true});
   const position = useRef(cursor);
-  const setPosition = (entry: number, line: number) => {
-    position.current = { entry, line };
-    setCursor(position.current);
-  };
   const width = Math.max(2, size.columns - 6);
   const page = Math.max(1, size.rows - 17);
   const matches = (query: string) => filterHistory(entries,query);
-  const linesFor = (entry?: TranscriptEntry) => historyLines(entry,width);
-  const lineCount = (entry: TranscriptEntry) => linesFor(entry).length;
-  const select = (next: HistoryPosition) => setPosition(next.entry,next.line);
+  const select = (next: HistoryPosition, filtered:readonly TranscriptEntry[], followLatest=false) => {
+    const anchor = captureHistoryAnchor(next,filtered,width,layout,followLatest);
+    position.current=anchor;
+    setCursor(anchor);
+  };
   const { value, cursorOffset } = useOceanInput({
     inputRouter, isActive: active, multiline: false, killRing: false, columns: Math.max(2, width - 8),
     onChange: query => {
       const filtered = matches(query);
-      select({entry:0,line:historyMatchLine(filtered[0],query,width,page)});
+      select({entry:0,line:historyMatchLine(filtered[0],query,width,page)},filtered);
     },
     onKey: (input, key, query) => {
       if (key.escape || (key.ctrl && (input === 'o' || input === 'c'))) { onClose(); return true; }
       const matchStep = key.ctrl && (input === 'n' || input === 'p');
+      const jump = key.ctrl && (key.home || key.end);
       const navigate = key.leftArrow || key.rightArrow || input === '{' || input === '}';
       const scroll = key.upArrow || key.downArrow || key.pageUp || key.pageDown;
-      if (!navigate && !scroll && !matchStep) return false;
+      if (!navigate && !scroll && !matchStep && !jump) return false;
       const filtered = matches(query);
-      const current = clampHistoryPosition(position.current,filtered,lineCount,page);
-      if (matchStep) {
-        select(nextHistoryMatch(current,filtered,query,width,page,input === 'p' ? -1 : 1));
+      const current = resolveHistoryAnchor(position.current,filtered,width,page,layout);
+      if (jump) {
+        const tail=!!key.end;
+        const entry=tail?Math.max(0,filtered.length-1):0;
+        const line=tail && filtered[entry]?Math.max(0,layout(filtered[entry]!,width).rows.length-page):0;
+        select({entry,line},filtered,tail && !query.trim());
+      } else if (matchStep) {
+        select(nextHistoryMatch(current,filtered,query,width,page,input === 'p' ? -1 : 1),filtered);
       } else if (navigate) {
         const step = key.leftArrow || input === '{' ? -1 : 1;
         const toPrompt = input === '{' || input === '}';
         for (let target = current.entry + step; target >= 0 && target < filtered.length; target += step) {
           if (!toPrompt || filtered[target]!.user) {
-            select({entry:target,line:historyMatchLine(filtered[target],query,width,page)});
+            select({entry:target,line:historyMatchLine(filtered[target],query,width,page)},filtered);
             break;
           }
         }
       } else {
         const delta = key.pageUp ? -page : key.pageDown ? page : key.upArrow ? -1 : 1;
-        select(moveHistory(current,filtered,lineCount,page,delta));
+        const next=scrollHistoryWindow(current,filtered,width,page,delta,layout);
+        const tail=filtered.length>0 && next.entry===filtered.length-1 &&
+          next.line===Math.max(0,layout(filtered[next.entry]!,width).rows.length-page);
+        select(next,filtered,delta>0 && tail && !query.trim());
       }
       return true;
     },
     onEnter: () => true,
   });
   const filtered = useMemo(() => filterHistory(entries,value), [entries,value]);
-  const index = Math.max(0,Math.min(cursor.entry,filtered.length-1));
+  const resolved = resolveHistoryAnchor(cursor,filtered,width,page,layout);
+  const index = resolved.entry, start=resolved.line;
   const entry = filtered[index];
-  const lines = useMemo(() => historyLines(entry,width), [entry,width]);
-  const start = Math.min(cursor.line, Math.max(0, lines.length - page));
+  const lines = entry ? layout(entry,width).rows : [];
+  const visible=historyViewport(filtered,resolved,width,page,layout);
 
   return <Box flexDirection="column" width="100%" borderStyle="round" borderColor={cliColors.muted} paddingX={1}>
     <Text bold color={cliColors.brand}>Conversation record</Text>
@@ -149,10 +163,10 @@ export function TranscriptPanel({ entries, inputRouter, active, onClose }: {
     {entry ? <>
       <Text bold color={cliColors.accent} wrap="truncate-end">{entry.title}  ·  {index + 1}/{filtered.length}</Text>
       {entry.metadata && <Text dimColor wrap="truncate-end">{entry.metadata}</Text>}
-      {lines.slice(start, start + page).map((line, row) => <Text key={row} wrap="truncate-end">{line || ' '}</Text>)}
+      {visible.map(row => <Text key={row.entry + ':' + row.line} bold={row.heading} dimColor={row.metadata} color={row.heading ? cliColors.accent : undefined} wrap="truncate-end">{row.text || ' '}</Text>)}
       {lines.length > page && <Text dimColor>Lines {start + 1}–{Math.min(start + page, lines.length)} of {lines.length}</Text>}
     </> : <Text dimColor>{value ? 'No matching entries' : 'No conversation entries yet'}</Text>}
     <Text dimColor>←/→ Entry  ·  ↑/↓ Scroll  ·  {'{ }'} User prompts  ·  Esc Close</Text>
-    {value.trim() && <Text dimColor>Ctrl+N/P Next/previous matching entry</Text>}
+    {value.trim() ? <Text dimColor>Ctrl+N/P Next/previous matching entry</Text> : <Text dimColor>Ctrl+Home/End First/latest</Text>}
   </Box>;
 }

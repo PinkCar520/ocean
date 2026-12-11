@@ -25,3 +25,39 @@ it('cycles matching entries and supports a match spanning a wrapped row', () => 
   expect(nextHistoryMatch({entry:1,line:0},entries,'target',10,3,1).entry).toBe(0);
   expect(nextHistoryMatch({entry:0,line:0},entries,'target',10,3,-1).entry).toBe(1);
 });
+
+
+import { createHistoryLayoutCache, captureHistoryAnchor, resolveHistoryAnchor, historyViewport, scrollHistoryWindow } from './historyNavigation.js';
+it('mounts only the visible row budget even in a 10000-entry history',()=>{
+  const entries=Array.from({length:10000},(_,i)=>({id:String(i),title:'Ocean',text:'entry '+i}));
+  const layout=createHistoryLayoutCache();
+  let measured=0;
+  const read=(entry:typeof entries[number],width:number)=>{measured++;return layout(entry,width);};
+  const rows=historyViewport(entries,{entry:5000,line:0},80,12,read);
+  expect(rows).toHaveLength(12);
+  expect(rows[0]?.text).toBe('entry 5000');
+  expect(rows.some(r=>r.text==='entry 5004')).toBe(true);
+  expect(measured).toBeLessThan(12);
+  expect(scrollHistoryWindow({entry:5000,line:0},entries,80,12,4,layout)).toEqual({entry:5004,line:0});
+});
+it('retains logical text anchor on resize and an invocation identity after new history arrives',()=>{
+  const entries=[{id:'one',title:'You',text:'prompt'},{id:'tool',title:'Bash',text:'first\n'+ 'a'.repeat(100)+'\nanchor\nlast'},{id:'tail',title:'Ocean',text:'end'}];
+  const layout=createHistoryLayoutCache();
+  const index=layout(entries[1]!,20).starts[2]!;
+  const anchor=captureHistoryAnchor({entry:1,line:index},entries,20,layout);
+  const next=[{id:'inserted',title:'Ocean',text:'inserted'},...entries.map(e=>({...e})),{id:'new',title:'Ocean',text:'new'}];
+  const result=resolveHistoryAnchor(anchor,next,40,3,layout);
+  expect(next[result.entry]?.id).toBe('tool');
+  expect(layout(next[result.entry]!,40).rows[result.line]).toBe('anchor');
+  const follow=resolveHistoryAnchor({...anchor,followLatest:true},next,40,3,layout);
+  expect(next[follow.entry]?.id).toBe('new');
+});
+it('bounds layout caching and invalidates on a terminal width change',()=>{
+  const layout=createHistoryLayoutCache(10,100);
+  const first={title:'a',text:'a'.repeat(40)};
+  const original=layout(first,10);
+  expect(layout(first,10)).toBe(original);
+  expect(layout(first,20).rows).toHaveLength(2);
+  const huge={title:'huge',text:'x'.repeat(200)};
+  expect(layout(huge,10)).not.toBe(layout(huge,10));
+});
