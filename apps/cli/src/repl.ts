@@ -16,7 +16,7 @@ import type { ModelMessage } from 'ai';
 import type { CliConfig, LoadedSkill, ToolContext } from './types.js';
 import { createModelRouter } from './llm/model-router.js';
 import { preferencePath } from './llm/modelSelection.js';
-import { runOceanCoreLocal, runOceanCoreEphemeral } from './llm/core-local-runtime.js';
+import { INTERACTIVE_MODEL_TURN_LIMIT, runOceanCoreLocal, runOceanCoreEphemeral } from './llm/core-local-runtime.js';
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
 import { compactContext, type Compaction } from './llm/compaction.js';
 import { manualCompactSession } from './llm/manualCompact.js';
@@ -934,6 +934,7 @@ async function runReadlineRepl(options: ReplOptions) {
         );
         let stopFeedback: string | undefined;
         await runOceanCoreLocal({
+          maxSteps: INTERACTIVE_MODEL_TURN_LIMIT,
           sessionStore,
           sessionId: activeSession.session.id,
           prompt: trimmed,

@@ -115,7 +115,7 @@ it('uses non-thinking summaries and a bounded budget for native DeepSeek Flash o
   expect(bodies[1].thinking.type).toBe('disabled');
   expect(bodies[1].reasoning_effort).toBeUndefined();
   const custom = createModelRouter({ deepseekModel: 'deepseek-flash', deepseekBaseUrl: 'https://fixture.invalid/v1' });
-  expect(custom.getCompactionOptions().budget).toBeUndefined();
+  expect(custom.getCompactionOptions().budget).toBe(167000);
 });
 
 it('resolves exact configured model capabilities without GLM or provider-specific budget branches', () => {
@@ -126,10 +126,10 @@ it('resolves exact configured model capabilities without GLM or provider-specifi
     delete process.env.OCEAN_AUTO_COMPACT_WINDOW;
     const router = createModelRouter({ defaultAiProvider: 'openai', openaiModel: 'glm-5.4,other',
       openaiBaseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4', localModel: 'custom-local' });
-    expect(router.getCompactionOptions('glm-5.4').contextWindow).toBeUndefined();
+    expect(router.getCompactionOptions('glm-5.4').contextWindow).toBe(200000);
     process.env.OCEAN_MODEL_CONTEXT_WINDOWS = '{"openai/glm-5.4":{"contextWindow":200000,"maxOutputTokens":8192},"local/custom-local":80000}';
     expect(router.getCompactionOptions('glm-5.4')).toMatchObject({ contextWindow: 200000, budget: 178808, outputReserve: 8192, toolReserve: 0 });
-    expect(router.getCompactionOptions('other').contextWindow).toBeUndefined();
+    expect(router.getCompactionOptions('other').contextWindow).toBe(200000);
     router.selectModel('custom-local');
     expect(router.getCompactionOptions()).toMatchObject({ contextWindow: 80000, budget: 47000 });
     process.env.OCEAN_AUTO_COMPACT_WINDOW = '65000';
@@ -171,7 +171,7 @@ it('discovers and caches native model capabilities without model-name assumption
     expect(router.getCompactionOptions()).toMatchObject({ contextWindow: 128000, budget: 106808 });
     router.selectModel('proxy');
     await router.refreshModelCapabilities();
-    expect(router.getCompactionOptions().contextWindow).toBeUndefined();
+    expect(router.getCompactionOptions().contextWindow).toBe(200000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     process.env.OCEAN_MODEL_CONTEXT_WINDOWS = '{"anthropic/claude-fixture":64000}';
     expect(router.getCompactionOptions('claude-fixture').contextWindow).toBe(64000);
@@ -198,8 +198,8 @@ it('uses the documented Kimi K3.1 Pro window only for verified Model Studio endp
     });
     expect(create('https://workspace-id.cn-beijing.maas.aliyuncs.com/compatible-mode/v1')
       .getCompactionOptions().contextWindow).toBe(1048576);
-    expect(create('https://fixture.invalid/compatible-mode/v1').getCompactionOptions().contextWindow).toBeUndefined();
-    expect(create().getCompactionOptions('other').contextWindow).toBeUndefined();
+    expect(create('https://fixture.invalid/compatible-mode/v1').getCompactionOptions().contextWindow).toBe(200000);
+    expect(create().getCompactionOptions('other').contextWindow).toBe(200000);
     process.env.OCEAN_MODEL_CONTEXT_WINDOWS = '{"dashscope/kimi-k3.1-pro":128000}';
     expect(create().getCompactionOptions().contextWindow).toBe(128000);
   } finally {

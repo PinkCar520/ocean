@@ -102,6 +102,10 @@ type CoreLocalOptions = {
   resume?: boolean;
 };
 
+// Interactive turns continue until completion or interruption. The durable
+// runtime represents turn limits as positive, JSON-serializable safe integers.
+export const INTERACTIVE_MODEL_TURN_LIMIT = Number.MAX_SAFE_INTEGER;
+
 export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' | 'resume'> & (
   { runId: string; resume?: boolean } | { prompt: UserPrompt; followingPrompts?: readonly UserPrompt[] }
 )) {

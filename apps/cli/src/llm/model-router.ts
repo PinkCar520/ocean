@@ -203,8 +203,8 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
     const capabilities = resolveModelContextCapabilities(resolved, process.env.OCEAN_MODEL_CONTEXT_WINDOWS) ??
       (cached && cached.expiresAt > Date.now() ? cached.value : undefined);
     const summary = resolved.provider === 'deepseek' ? { summaryModel: getModel(resolved.id, 'summary') } : {};
-    if (!capabilities) return summary;
-    const budget = deriveModelContextBudget(capabilities, Number(process.env.OCEAN_AUTO_COMPACT_WINDOW));
+    // Match the reference client window when provider metadata is unavailable.
+    const budget = deriveModelContextBudget(capabilities ?? { contextWindow: 200_000 }, Number(process.env.OCEAN_AUTO_COMPACT_WINDOW));
     return { ...summary, ...budget, hardBudget: knownModelBlockingLimit(budget) };
   }
 

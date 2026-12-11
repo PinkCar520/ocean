@@ -18,7 +18,7 @@ import type { ModelMessage } from 'ai';
 import type { CliConfig, LoadedSkill, ModelProvider, ToolContext } from '../types.js';
 import { createModelRouter } from '../llm/model-router.js';
 import { buildSystemPrompt } from '../llm/chat.js';
-import { runOceanCoreLocal } from '../llm/core-local-runtime.js';
+import { INTERACTIVE_MODEL_TURN_LIMIT, runOceanCoreLocal } from '../llm/core-local-runtime.js';
 import { createCliToolAuthorization } from '../tools/core-tool-authorization.js';
 import { createInteractivePlanModeTools, isPlanModeTool } from '../tools/planMode.js';
 import { executePlanCommand } from './commands/planCommand.js';
@@ -439,6 +439,7 @@ export function InkApp(props: InkAppProps) {
       );
       let stopFeedback: string | undefined;
       await runOceanCoreLocal({
+        maxSteps: INTERACTIVE_MODEL_TURN_LIMIT,
         sessionStore: props.sessionStore,
         sessionId, prompt, followingPrompts, workspace: props.workspace,
         model, tools: runTools, skills: props.skills, systemPrompt,
