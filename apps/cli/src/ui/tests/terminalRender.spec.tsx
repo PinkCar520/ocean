@@ -1271,17 +1271,17 @@ it('transitions from streaming to pending to durable text without duplicate rows
   const user: ModelMessage = {role:'user',content:'inspect'};
   const assistant: ModelMessage = {role:'assistant',content:[{type:'text',text:'ONE_VISIBLE_REPLY'},{type:'reasoning',text:'PRIVATE_REASONING'},{type:'tool-call',toolCallId:'later',toolName:'bash',input:{command:'UNEXECUTED_PROPOSAL'}}]};
   const textOnly: ModelMessage = {role:'assistant',content:'ONE_VISIBLE_REPLY'};
-  await withTerminal(<MessageList {...common} messages={[user]} streamingText="ONE_VISIBLE_REPLY"/>,80,async t=>{
-    await vi.waitFor(()=>expect(t.read()).toContain('ONE_VISIBLE_REPLY'));
+  await withTerminal(<><MessageList {...common} messages={[user]} streamingText="ONE_VISIBLE_REPLY"/><Text>LIVE_FRAME</Text></>,80,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toContain('LIVE_FRAME'));
     expect(t.read().match(/ONE_VISIBLE_REPLY/g)).toHaveLength(1);
     t.reset();
-    t.rerender(<MessageList {...common} messages={[user]} streamingText="" pendingAssistant={assistant}/>);
-    await vi.waitFor(()=>expect(t.read()).toContain('ONE_VISIBLE_REPLY'));
+    t.rerender(<><MessageList {...common} messages={[user]} streamingText="" pendingAssistant={assistant}/><Text>PENDING_FRAME</Text></>);
+    await vi.waitFor(()=>expect(t.read()).toContain('PENDING_FRAME'));
     expect(t.read().match(/ONE_VISIBLE_REPLY/g)).toHaveLength(1);
     expect(t.read()).not.toMatch(/PRIVATE_REASONING|UNEXECUTED_PROPOSAL/);
     t.reset();
-    t.rerender(<MessageList {...common} messages={[user,textOnly]} streamingText=""/>);
-    await vi.waitFor(()=>expect(t.read()).toContain('ONE_VISIBLE_REPLY'));
+    t.rerender(<><MessageList {...common} messages={[user,textOnly]} streamingText=""/><Text>DURABLE_FRAME</Text></>);
+    await vi.waitFor(()=>expect(t.read()).toContain('DURABLE_FRAME'));
     expect(t.read().match(/ONE_VISIBLE_REPLY/g)).toHaveLength(1);
   });
 });
