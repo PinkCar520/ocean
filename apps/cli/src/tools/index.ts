@@ -1,6 +1,6 @@
 import { executeTool } from './base.js';
 import { bashHostAuthorizationEvidence, bashPermissionSuggestions, intersectReferenceBashSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from './bash-approval.js';
-import { bashToolHasPermission, resolveHostedBashPermission, agreesWithBashStructure, analyzeSed, type ReferenceBashPermissionContext, checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { bashToolHasPermission, resolveHostedBashPermission, agreesWithBashStructure, analyzeSed, referenceFiniteReadOperands, type ReferenceBashPermissionContext, checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
@@ -540,11 +540,49 @@ export async function toAgentToolSet(
     const target=await check(path.join(destination,path.basename(source)),'write','missing');
     return !!target&&target.lexical!==src.lexical;
   };
+  /** Reference-only Allow may authorize finite reads after every actual
+   * operand has passed native Read policy and regular-file checks. No raw
+   * recursive process, indirect file list, config lookup, shell state change,
+   * or unverified executable/flag is covered by this certification. */
+  const verifyReferenceFiniteRead = async (input:Record<string,unknown>,cwd:string):Promise<boolean>=>{
+    if(!await verifiedDefaultBashCwd(input,cwd))return false;
+    const segments=inspectBashCommand(input).parsed;
+    if(!segments.length||segments.some(s=>s.redirects?.length||s.operator&&s.operator!=='&&'&&s.operator!=='|')||
+      !agreesWithBashStructure(input.command,segments))return false;
+    const reference=analyzeReferenceBash(input.command);
+    if(reference.kind!=='simple'||reference.commands.length!==segments.length)return false;
+    let hasNew=false;
+    for(const [i,segment] of segments.entries()){
+      const command=reference.commands[i].command;
+      if(command.envVars.length||command.redirects.length||JSON.stringify(command.argv)!==JSON.stringify(segment.words))return false;
+      const finite=referenceFiniteReadOperands(command.argv);
+      if(finite)hasNew=true;
+      else if(!literalBashReadOnly(segment,true,i>0&&segments[i-1].operator==='|'))return false;
+    }
+    if(!hasNew)return false;
+    const root=await realpath(cwd);
+    const security=new SecurityEngine(root,[...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+    for(const [i,segment] of segments.entries()){
+      if(!security.auditCommand(segment.text).allowed)return false;
+      const read=referenceFiniteReadOperands(segment.words)??literalBashReadOnly(segment,true,i>0&&segments[i-1].operator==='|');
+      if(!read||('git' in read&&read.git)||('requiresTraversal' in read&&read.requiresTraversal)||segment.words[0]==='cd')return false;
+      for(const operand of read.paths){
+        const lexical=path.resolve(root,operand);
+        const resolved=await security.resolveReadablePath(operand);
+        if(lexical!==resolved||permissionPolicy.internalPathRestriction(lexical,false))return false;
+        const {result,outsideWorkingDirectory}=await checkFilePermission('file_read',{path:lexical},root,false);
+        if(outsideWorkingDirectory||result.behavior!=='allow'||result.requiresResolvedApproval)return false;
+        const info=await lstat(resolved);
+        if(read.filesOnly&&(!info.isFile()||info.nlink!==1))return false;
+      }
+    }
+    return true;
+  };
   const evaluateBash = async (input: Record<string, unknown>, signal?: AbortSignal) => {
     try {
       const execution = await executionContext();
       const version=permissionPolicy.getPolicyVersion();
-      const evidence=bashHostAuthorizationEvidence(input,permissionPolicy,await verifiedDefaultBashCwd(input,execution.cwd),(await verifyScopedBashRead(input,execution.cwd))?.decision==='allow',await verifyReferenceModeMutation(input,execution.cwd));
+      const evidence=bashHostAuthorizationEvidence(input,permissionPolicy,await verifiedDefaultBashCwd(input,execution.cwd),(await verifyScopedBashRead(input,execution.cwd))?.decision==='allow',await verifyReferenceModeMutation(input,execution.cwd),await verifyReferenceFiniteRead(input,execution.cwd));
       if(evidence.restriction==='deny')return 'deny' as const;
       const reference=await evaluateReferenceBash(input,execution.cwd,signal);
       if(permissionPolicy.getPolicyVersion()!==version||signal?.aborted)return 'deny' as const;

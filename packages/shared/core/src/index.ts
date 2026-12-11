@@ -173,7 +173,7 @@ export { isSedInPlaceEdit, parseSedEditCommand, applySedSubstitution } from './s
 export { analyzeBashSecurity, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, stripSafeHeredocSubstitutions, hasSafeHeredocSubstitution } from './shell/bash/bashSecurity.js';
 export { bashRestrictionCandidates, stripAllLeadingEnvVars, stripSafeWrappers, splitBashRestrictionCandidates } from './shell/bash/restrictionCandidates.js';
 export { checkBashCompoundPathRestrictions, checkPathConstraints as checkBashPathConstraints, createPathChecker as createBashPathChecker } from './shell/bash/pathValidation.js';
-export { checkReadOnlyConstraints as checkBashReadOnlyConstraints, isCommandSafeViaFlagParsing as isBashCommandSafeViaFlagParsing } from './shell/bash/readOnlyValidation.js';
+export { referenceFiniteReadOperands, checkReadOnlyConstraints as checkBashReadOnlyConstraints, isCommandSafeViaFlagParsing as isBashCommandSafeViaFlagParsing } from './shell/bash/readOnlyValidation.js';
 export { checkPermissionMode as checkBashPermissionMode, getAutoAllowedCommands as getBashAutoAllowedCommands } from './shell/bash/modeValidation.js';
 export type { ReferencePathPermissionContext, ReferenceReadOnlyHost } from './shell/bash/validationHost.js';
 export { evaluateBashPermissions, collectBashHostAuthorizationEvidence, resolveHostedBashPermission, bashToolHasPermission, bashToolCheckExactMatchPermission, bashToolCheckPermission, checkCommandAndSuggestRules } from './shell/bash/bashPermissions.js';

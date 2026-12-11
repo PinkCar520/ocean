@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { resolveHostedBashPermission, bashToolHasPermission, bashToolCheckExactMatchPermission, checkBashPermissionMode, getBashAutoAllowedCommands, checkBashPathConstraints, checkBashReadOnlyConstraints, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, checkSedConstraints, parseSedEditCommand, applySedSubstitution, sedCommandIsAllowedByAllowlist, ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { referenceFiniteReadOperands, resolveHostedBashPermission, bashToolHasPermission, bashToolCheckExactMatchPermission, checkBashPermissionMode, getBashAutoAllowedCommands, checkBashPathConstraints, checkBashReadOnlyConstraints, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, checkSedConstraints, parseSedEditCommand, applySedSubstitution, sedCommandIsAllowedByAllowlist, ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, intersectReferenceBashSuggestions, scopedBashRead } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -424,4 +424,13 @@ it('requires an explicit reference Allow for new Host-certified edit-mode operat
  expect(resolveHostedBashPermission({behavior:'passthrough'},evidence)).toBe('ask');
  expect(resolveHostedBashPermission({behavior:'ask'},evidence)).toBe('ask');
  expect(resolveHostedBashPermission({behavior:'deny'},evidence)).toBe('deny');
+});
+
+it('provides finite reference-read operand evidence without authorizing indirect file accesses',()=>{
+ expect(referenceFiniteReadOperands(['sha256sum','--binary','data.txt'])).toEqual({paths:['data.txt'],filesOnly:true});
+ expect(referenceFiniteReadOperands(['base64','data.txt'])).toEqual({paths:['data.txt'],filesOnly:true});
+ expect(referenceFiniteReadOperands(['rev','data.txt'])).toEqual({paths:['data.txt'],filesOnly:true});
+ for(const argv of [['sha256sum','--check','list.txt'],['sha256sum','-c','list.txt'],['base64','-o','out','data.txt'],['uniq','data.txt','out'],['od','-j','2','data.txt'],['rev','../private']])
+   expect(referenceFiniteReadOperands(argv),argv.join(' ')).toBeUndefined();
+ expect(analyzeReferenceBash('rev protected.txt')).toMatchObject({kind:'simple',commands:[{paths:[{path:'protected.txt',operation:'read'}]}]});
 });

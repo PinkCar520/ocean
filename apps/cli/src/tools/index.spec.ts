@@ -539,3 +539,27 @@ it('authorizes bounded acceptEdits mutations through the complete reference engi
    expect(await readFile(path.join(root,'protected.txt'),'utf8')).toBe('protected fixture');
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+it('lets the reference read-only engine authorize finite file operands without granting indirect reads',async()=>{
+ const root=await realpath(await mkdtemp(path.join(os.tmpdir(),'ocean-reference-read-')));
+ try{
+   await mkdir(path.join(root,'.ocean'));
+   await writeFile(path.join(root,'public.txt'),'public fixture');
+   await writeFile(path.join(root,'protected.txt'),'protected fixture');
+   await writeFile(path.join(root,'checksums.txt'),'0000000000000000000000000000000000000000000000000000000000000000  protected.txt\n');
+   await symlink(path.join(root,'protected.txt'),path.join(root,'alias.txt'));
+   await writeFile(path.join(root,'.ocean','settings.json'),JSON.stringify({deny:['Read(./protected.txt)']}));
+   const ctx={cwd:root,userId:'tester',sessionId:'reference-finite-read',permissionSources:new Set(['project','local'] as const)};
+   const tools=await toAgentToolSet(ctx);
+   const policy=new PermissionPolicy(root,undefined,{sessionId:ctx.sessionId,sources:ctx.permissionSources});
+   const auth=createCliToolAuthorization(policy,undefined,tools);
+   const evaluate=(command:string)=>auth.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}});
+   for(const command of ['sha256sum public.txt','base64 public.txt','nl public.txt','hexdump -C public.txt','rev public.txt','cat public.txt && sha256sum public.txt'])
+     expect(await evaluate(command),command).toBe('allow');
+   for(const command of ['sha256sum protected.txt','sha256sum alias.txt','rev protected.txt'])
+     expect(await evaluate(command),command).toBe('deny');
+   for(const command of ['sha256sum --check checksums.txt','base64 -o output.txt public.txt','uniq public.txt output.txt','sha256sum public.txt > output.txt'])
+     expect(await evaluate(command),command).not.toBe('allow');
+   expect(await tools.bash.execute({command:'nl public.txt'},{})).toMatchObject({data:{exitCode:0,stdout:expect.stringContaining('public fixture')}});
+ }finally{await rm(root,{recursive:true,force:true});}
+});

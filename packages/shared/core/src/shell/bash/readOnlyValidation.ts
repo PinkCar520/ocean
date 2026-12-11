@@ -2002,3 +2002,39 @@ export function referenceReadOnlyCandidate(text: string, argv: string[]): boolea
   }
   return false;
 }
+
+
+/** Finite file-operand evidence for reference read-only commands which were
+ * absent from Ocean's legacy literal classifier. This does not grant access:
+ * the full checkReadOnlyConstraints result and the Host filesystem check
+ * must both authorize the invocation. In particular checksum verification
+ * consumes filenames from its input, uniq can write a second operand, and
+ * base64 input/output flag meanings vary by platform. */
+export function referenceFiniteReadOperands(argv:readonly string[]):{paths:string[];filesOnly:true}|undefined {
+  const [exe,...args]=argv;
+  if(!exe||!args.length||args.length>32)return;
+  const validPath=(value:string)=>!!value&&!value.startsWith('-')&&!value.startsWith('//')&&
+    !/[\x00-\x1f\x7f\\:*?\[\]{}$~%]/.test(value)&&!value.split('/').includes('..');
+  let allowedFlag:RegExp|undefined;
+  let minimum=1,maximum=32;
+  if(['sha256sum','sha1sum','md5sum'].includes(exe))allowedFlag=/^(?:-[btz]|--(?:binary|text|tag|zero))$/;
+  else if(exe==='base64'){allowedFlag=/^(?:-[dD]|--decode)$/;maximum=1;}
+  else if(exe==='hexdump'){allowedFlag=/^-C$/;}
+  else if(exe==='od'){maximum=1;}
+  else if(['nl','strings','tac','rev','fold','expand','unexpand','fmt','paste'].includes(exe)){}
+  else if(['comm','cmp'].includes(exe)){minimum=2;maximum=2;}
+  else return;
+  const paths:string[]=[];
+  let options=true;
+  for(const arg of args){
+    if(options&&arg==='--'&&exe!=='base64'){options=false;continue;}
+    if(options&&arg.startsWith('-')){
+      if(!allowedFlag?.test(arg))return;
+      continue;
+    }
+    if(!validPath(arg))return;
+    paths.push(arg);
+  }
+  if(paths.length<minimum||paths.length>maximum)return;
+  return {paths,filesOnly:true};
+}
