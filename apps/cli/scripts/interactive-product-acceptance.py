@@ -78,6 +78,7 @@ def run():
         home, workspace = root / 'home', root / 'project'
         home.mkdir(mode=0o700)
         workspace.mkdir()
+        queue_release = threading.Event()
         (workspace / 'reference-fixture.txt').write_text('REFERENCE_CONTENT_UNIQUE_9182')
         (workspace / 'range.txt').write_text('RANGE_EXCLUDED_FIRST\nRANGE_SELECTED_MIDDLE\nRANGE_EXCLUDED_LAST')
         (workspace / 'space dir').mkdir()
@@ -239,6 +240,13 @@ def run():
                     delta, reason = {'role': 'assistant', 'content': 'DIAGNOSTICS_DIAGNOSE_COMPLETE'}, 'stop'
                 elif 'DIAGNOSTICS_SEED_CASE' in json.dumps(user):
                     delta, reason = {'role': 'assistant', 'content': 'DIAGNOSTICS_SEED_REPLY'}, 'stop'
+                elif 'QUEUE_HOLD_CASE' in json.dumps(user):
+                    assert queue_release.wait(30), 'queued-input fixture was not released'
+                    delta, reason = {'role': 'assistant', 'content': 'QUEUE_HOLD_REPLY'}, 'stop'
+                elif 'QUEUE_NEXT_CASE' in json.dumps(user):
+                    delta, reason = {'role': 'assistant', 'content': 'QUEUE_NEXT_REPLY'}, 'stop'
+                elif 'QUEUE_LAST_CASE' in json.dumps(user):
+                    delta, reason = {'role': 'assistant', 'content': 'QUEUE_LAST_REPLY'}, 'stop'
                 elif 'SLASH_SESSION_CASE' in json.dumps(user):
                     delta, reason = {'role': 'assistant', 'content': 'SLASH_SESSION_REPLY'}, 'stop'
                 elif tool_result:
@@ -838,6 +846,30 @@ def run():
                            and 'deepseek-approval-fixture' in json.dumps(session['messages'])
                            for session in saved)
                 print('PASS native DeepSeek fragmented SSE, real approval, tool receipt and final reply', flush=True)
+            # Exercise the actual compiled REPL while a real HTTP turn is
+            # held open. Local slash command must remain between user turns.
+            before = len(requests)
+            query('QUEUE_HOLD_CASE')
+            wait(lambda s: len(requests) == before + 1 and 'Type a follow-up to queue' in s, 'queue first active turn')
+            query('QUEUE_NEXT_CASE')
+            wait(lambda s: '1 pending' in s, 'queue first follow-up')
+            query('/whoami')
+            wait(lambda s: '2 pending' in s, 'queue local command')
+            query('QUEUE_LAST_CASE')
+            wait(lambda s: '3 pending' in s, 'queue last follow-up')
+            assert len(requests) == before + 1, 'queued input overtook active turn'
+            send(b'\x07')
+            wait(lambda s: 'Queue paused' in s, 'queue paused')
+            queue_release.set()
+            wait(lambda s: 'QUEUE_HOLD_REPLY' in s and 'Type your query' in s, 'first turn settled while queue paused')
+            assert len(requests) == before + 1, 'paused queue dispatched'
+            send(b'\x07')
+            wait(lambda s: 'QUEUE_LAST_REPLY' in s and 'Type your query' in s, 'queue drained')
+            assert len(requests) == before + 3, 'queue duplicated or lost a prompt'
+            for messages, marker in zip(requests[before:], ('QUEUE_HOLD_CASE','QUEUE_NEXT_CASE','QUEUE_LAST_CASE')):
+                user = next(m['content'] for m in reversed(messages) if m['role'] == 'user')
+                assert marker in json.dumps(user), 'queue ordering changed'
+            print('PASS compiled CLI guarded FIFO, pause/resume and slash isolation', flush=True)
             query('/exit')
             wait(lambda s: 'Resume this session with:' in s, 'session exit')
             deadline = time.monotonic() + 10
@@ -852,6 +884,7 @@ def run():
             sessions = list((home / '.ocean/sessions').glob('*.json'))
             persisted = [read_session(p) for p in sessions if not p.name.startswith('journal-')]
             assert any('ALLOW_CASE' in json.dumps(s.get('messages', [])) and 'DENY_CASE' in json.dumps(s.get('messages', [])) for s in persisted)
+            assert any(all(marker in json.dumps(s.get('messages', [])) for marker in ('QUEUE_HOLD_REPLY','QUEUE_NEXT_REPLY','QUEUE_LAST_REPLY')) for s in persisted), 'queue replies were not committed to one session'
             identity = command('whoami')
             assert 'Logged In' in identity
             if BROWSER:

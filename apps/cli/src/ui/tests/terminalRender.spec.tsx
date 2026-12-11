@@ -8,6 +8,10 @@ import { HelpPanel, helpTabPresentation } from '../panels/HelpPanel.js';
 import { TranscriptPanel, transcriptEntries } from '../panels/TranscriptPanel.js';
 import { createMessageView } from '../conversation/messageView.js';
 import { MessageInput } from '../composer/MessageInput.js';
+import { InputQueue } from '../composer/inputQueue.js';
+import { SubmissionGuard } from '../composer/submissionGuard.js';
+import { useQueueProcessor } from '../composer/useQueueProcessor.js';
+import { QueuedInputPreview } from '../composer/QueuedInputPreview.js';
 import { commandSuggestionColumns, commandSuggestionWindow, formatCommandSuggestion } from '../composer/PromptInputFooterSuggestions.js';
 import { AuthUI } from '../auth/AuthUI.js';
 import { ApprovalPrompt, permissionOptions, type ApprovalPromptInput } from '../permissions/ApprovalPrompt.js';
@@ -1312,5 +1316,45 @@ it('transitions from streaming to pending to durable text without duplicate rows
     t.rerender(<><MessageList {...common} messages={[user,textOnly]} streamingText=""/><Text>DURABLE_FRAME</Text></>);
     await vi.waitFor(()=>expect(t.read()).toContain('DURABLE_FRAME'));
     expect(t.read().match(/ONE_VISIBLE_REPLY/g)).toHaveLength(1);
+  });
+});
+
+
+it('queues real composer Enter presses while busy and drains once after ownership releases',async()=>{
+  const queue=new InputQueue(), guard=new SubmissionGuard();
+  const release=guard.tryAcquire()!;
+  const execute=vi.fn(async(item:import('../composer/inputQueue.js').QueuedInput)=>{
+    const done=guard.tryAcquire();
+    if(!done)return;
+    try { queue.remove(item); await Promise.resolve(); }
+    finally{done();}
+  });
+  function Harness(){
+    const entries=React.useSyncExternalStore(queue.subscribe,queue.getSnapshot);
+    const paused=React.useSyncExternalStore(queue.subscribe,queue.getPaused);
+    const busy=React.useSyncExternalStore(guard.subscribe,guard.getSnapshot);
+    useQueueProcessor({queue,guard,sessionId:'s',blocked:false,executeQueuedInput:execute});
+    return <><QueuedInputPreview entries={entries} paused={paused} sessionId="s"/>
+      <MessageInput isWaiting={!busy} isThinking={busy} queueWhileBusy
+        onSubmit={value=>queue.enqueue(value,'s')} onRecallQueuedInput={()=>queue.recall('s')?.value}/></>;
+  }
+  await withTerminal(<Harness/>,80,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toContain('Type a follow-up to queue'));
+    await t.key('first followup');
+    await vi.waitFor(()=>expect(t.read()).toContain('first followup'));
+    await t.key('\r');
+    await vi.waitFor(()=>expect(queue.getSnapshot().map(x=>x.value)).toEqual(['first followup']));
+    await t.key('second followup');
+    await vi.waitFor(()=>expect(t.read()).toContain('second followup'));
+    await t.key('\r');
+    await vi.waitFor(()=>expect(queue.getSnapshot().map(x=>x.value)).toEqual(['first followup','second followup']));
+    expect(execute).not.toHaveBeenCalled();
+    queue.setPaused(true);
+    release();
+    await vi.waitFor(()=>expect(t.read()).toContain('Queue paused'));
+    expect(execute).not.toHaveBeenCalled();
+    queue.setPaused(false);
+    await vi.waitFor(()=>expect(execute.mock.calls.map(([item])=>item.value)).toEqual(['first followup','second followup']));
+    expect(queue.getSnapshot()).toHaveLength(0);
   });
 });

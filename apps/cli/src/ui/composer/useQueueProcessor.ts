@@ -19,6 +19,10 @@ export function useQueueProcessor({queue,guard,sessionId,blocked,executeQueuedIn
   useEffect(()=>{
     if(active || blocked || paused || snapshot.length===0 || guard.isActive || queue.getPaused())return;
     const next=queue.peek(command=>command.sessionId===sessionId);
-    if(next)void executeQueuedInput(next);
+    if(next)void executeQueuedInput(next).catch(()=>{
+      // Unexpected host rejection must not trigger an automatic retry or
+      // unhandled promise rejection. The host reports the execution error.
+      queue.setPaused(true);
+    });
   },[active,blocked,paused,snapshot,guard,queue,sessionId,executeQueuedInput]);
 }

@@ -56,6 +56,7 @@ export class InputQueue {
     const index = this.commandQueue.indexOf(command);
     if (index < 0) return false;
     this.commandQueue.splice(index,1);
+    if (!this.commandQueue.length) this.paused = false;
     this.notifySubscribers();
     return true;
   }

@@ -12,10 +12,11 @@ export function QueuedInputPreview({entries,sessionId,paused}:{
   if(!entries.length)return null;
   const current=entries.filter(entry=>entry.sessionId===sessionId);
   const held=entries.length-current.length;
+  const ordered=[...current].sort((a,b)=>({now:0,next:1,later:2}[a.priority]-{now:0,next:1,later:2}[b.priority]));
   return <Box flexDirection="column" marginTop={1}>
     {current.length>0 && <>
       <Text dimColor>{paused?'Queue paused':'Queued'} · {current.length} pending</Text>
-      {current.map(entry=><Text key={entry.id} color={cliColors.muted}>{'  › '+sanitizeTerminalText(entry.value)}</Text>)}
+      {ordered.map(entry=><Text key={entry.id} color={cliColors.muted}>{'  › '+sanitizeTerminalText(entry.value)}</Text>)}
       <Text dimColor>↑ Recall queued input · Ctrl+G {paused?'Resume':'Pause'}</Text>
     </>}
     {held>0 && <Text dimColor>{held} queued in other sessions (not dispatched here)</Text>}

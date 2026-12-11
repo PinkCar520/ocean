@@ -59,3 +59,13 @@ describe('reference-derived input queue',()=>{
     expect(listener).toHaveBeenCalledTimes(2);
   });
 });
+
+
+it('clears a stale pause when the final pending command is recalled',()=>{
+  const queue=new InputQueue();
+  queue.enqueue('first','s');
+  queue.setPaused(true);
+  expect(queue.recall('s')?.value).toBe('first');
+  expect(queue.getPaused()).toBe(false);
+  expect(queue.getSnapshot()).toHaveLength(0);
+});

@@ -296,13 +296,19 @@ export function InkApp(props: InkAppProps) {
     const releaseSubmission = submissionGuard.tryAcquire();
     if (!releaseSubmission) return;
     try {
-    if (queued && !inputQueue.remove(queued)) return;
+    if (queued && (inputQueue.getPaused() || inputQueue.peek(item => item.sessionId === queued.sessionId) !== queued)) return;
     try {
       props.toolContext.verifyWorkspaceTrust?.();
       props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
       refreshSkills(n => n + 1);
     }
-    catch (error) { setError((error as Error).message); return; }
+    catch (error) {
+      if (queued) inputQueue.setPaused(true);
+      setError((error as Error).message); return;
+    }
+    // Only consume after synchronous trust validation. Once consumed,
+    // never retry automatically: a failed turn may have durable side effects.
+    if (queued && !inputQueue.remove(queued)) return;
 
     setCommandOutput(null);
     setCommandType(null);
@@ -320,7 +326,7 @@ export function InkApp(props: InkAppProps) {
     const mcpPrompt = !manualSkill && isMcpPromptCommand(trimmed);
     if (trimmed.startsWith('/') && !mcpPrompt && (builtinCommandName(trimmed) || !manualSkill)) {
       try { await handleCommand(trimmed); }
-      catch (err) { setCommandOutput(err instanceof Error ? err.message : String(err)); setCommandType('error'); }
+      catch (err) { if(inputQueue.getSnapshot().length)inputQueue.setPaused(true); setCommandOutput(err instanceof Error ? err.message : String(err)); setCommandType('error'); }
       return;
     }
 
@@ -476,6 +482,7 @@ export function InkApp(props: InkAppProps) {
         signal: abortController.signal, verifyTrust: props.toolContext.verifyWorkspaceTrust,
       });
     } catch (err: any) {
+      if(inputQueue.getSnapshot().length)inputQueue.setPaused(true);
       const saved = await props.sessionStore.loadPersisted(props.activeSession.session.id, props.workspace).catch(() => undefined);
       if (saved) props.activeSession.session = saved;
       setMessageView(previous => failMessageView(previous, saved?.messages));
@@ -485,6 +492,9 @@ export function InkApp(props: InkAppProps) {
       setIsThinking(false);
       setIsWaitingInput(true);
     }
+    } catch (err) {
+      if(inputQueue.getSnapshot().length)inputQueue.setPaused(true);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       releaseSubmission();
     }
@@ -778,7 +788,7 @@ export function InkApp(props: InkAppProps) {
       activeAbortController.current?.abort(new Error('Stopped by user'));
       return;
     }
-    if (input === 'g' && key.ctrl && inputQueue.getSnapshot().length) {
+    if (input === 'g' && key.ctrl && inputQueue.getSnapshot().some(item=>item.sessionId===props.activeSession.session.id)) {
       inputQueue.setPaused(!inputQueue.getPaused());
       return;
     }
@@ -854,7 +864,7 @@ export function InkApp(props: InkAppProps) {
         onCancel={() => { setCommandOutput('Kept model as ' + selectedModel); setCommandType('model'); setModelOpen(false); }} />}
       {permissionsOpen && <PermissionRuleList policy={permissionPolicy} workspace={props.workspace} sessionId={props.activeSession.session.id}
         inputRouter={permissionsInput} onClose={changes => { setPermissionsOpen(false); setCommandOutput(changes?.length ? changes.join('\n') : 'Permissions dialog dismissed'); setCommandType('help'); }} denials={recentDenials.list()}
-        onRetry={entries => { setPermissionsOpen(false); void handleSubmit('Please reconsider these previously denied tool operations only if still necessary. Re-evaluate all current permissions and ask for approval where required. Do not bypass any restriction. Operations: ' + JSON.stringify(entries.map(entry => ({ tool: entry.toolName, command: entry.retryCommand })))); }}
+        onRetry={entries => { setPermissionsOpen(false); submitPrompt('Please reconsider these previously denied tool operations only if still necessary. Re-evaluate all current permissions and ask for approval where required. Do not bypass any restriction. Operations: ' + JSON.stringify(entries.map(entry => ({ tool: entry.toolName, command: entry.retryCommand })))); }}
         onChange={() => { props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]); refreshSkills(n => n + 1); }} />}
       {resumeOpen && <ResumePicker store={props.sessionStore} workspace={props.workspace}
         currentId={props.activeSession.session.id} verifyTrust={props.toolContext.verifyWorkspaceTrust}
