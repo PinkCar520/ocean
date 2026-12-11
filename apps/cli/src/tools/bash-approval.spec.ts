@@ -310,3 +310,11 @@ it('shares search operand evidence and retains explicit pattern files during rev
   expect(access("grep -R -f patterns.txt src")).toContainEqual({path:'patterns.txt',operation:'read'});
   expect(access("find . -maxdepth 2 -type d -not -path '*/node_modules*'")).toEqual([{path:'.',operation:'read'}]);
 });
+
+it('distinguishes copy source reads from move and destination writes',()=>{
+  const cp=analyzeReferenceBash('cp source.txt dest');
+  expect(cp.kind==='simple'&&cp.commands[0].paths).toEqual([{path:'source.txt',operation:'read'},{path:'dest',operation:'write'}]);
+  const mv=analyzeReferenceBash('mv source.txt dest');
+  expect(mv.kind==='simple'&&mv.commands[0].paths).toEqual([{path:'source.txt',operation:'write'},{path:'dest',operation:'write'}]);
+  expect(referenceBashCreatePaths('acceptEdits',['cp','source.txt','dest'])).toBeUndefined();
+});

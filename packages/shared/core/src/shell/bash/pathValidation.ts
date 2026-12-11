@@ -1,4 +1,6 @@
 import { homedir } from 'node:os';
+import * as path from 'node:path';
+import { referenceBashTransferOperands } from './modeValidation.js';
 export type FileOperationType = 'read' | 'write' | 'create';
 
 export type PathCommand =
@@ -600,6 +602,7 @@ export interface BashPathRestrictionCommand {
 export interface BashPathRestrictionHost {
   check(cwd:string,access:{path:string;operation:FileOperationType}):Promise<'ask'|'deny'|undefined>;
   resolveDirectory(cwd:string,operand:string):Promise<string|undefined>;
+  isDirectory?(cwd:string,operand:string):Promise<boolean>;
 }
 
 /** Reference path constraints must inspect the effective cwd, not just the
@@ -618,6 +621,19 @@ export async function checkBashCompoundPathRestrictions(
         const decision=await host.check(cwd,access);
         if(decision==='deny')return 'deny';
         if(decision==='ask')ask=true;
+      }
+      const transfer=referenceBashTransferOperands(command.argv);
+      if(transfer&&host.isDirectory&&await host.isDirectory(cwd,transfer.destination)){
+        // Native cp/mv to an existing directory uses basename(source).
+        // The root directory rule alone cannot authorize that implicit child.
+        for(const source of transfer.sources){
+          const basename=path.basename(source);
+          if(!basename||basename==='.'||basename==='..'){ask=true;continue;}
+          const target=path.join(transfer.destination,basename);
+          const decision=await host.check(cwd,{path:target,operation:'write'});
+          if(decision==='deny')return 'deny';
+          if(decision==='ask')ask=true;
+        }
       }
       if(command.argv[0]==='cd' && i<commands.length-1){
         // Only a literal single operand can establish a possible cwd.

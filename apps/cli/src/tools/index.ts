@@ -356,6 +356,13 @@ export async function toAgentToolSet(
           }
           return review?'ask':undefined;
         },
+        isDirectory:async(effective,operand)=>{
+          const resolved=await new SecurityEngine(effective,roots).resolvePathForPermissionCheck(operand);
+          return lstat(resolved).then(info=>info.isDirectory()).catch(error=>{
+            if((error as NodeJS.ErrnoException).code==='ENOENT')return false;
+            throw error;
+          });
+        },
         resolveDirectory:async(effective,operand)=>{
           const lexical=path.resolve(effective,operand);
           // Keep the outer workspace as authority. Never grant a directory

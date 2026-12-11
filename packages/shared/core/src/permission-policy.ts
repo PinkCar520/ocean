@@ -487,6 +487,7 @@ export function isReadOnlyTool(toolName: string, args?: any): boolean {
     const segments=splitLiteralBash(args.command);
     if(segments?.length!==1||!agreesWithBashStructure(args.command,segments))return false;
     const exe=segments[0].words[0];
+    if(exe==='git'&&!['status','diff','log','branch','show'].includes(segments[0].words[1]))return false;
     return ['pwd','whoami','ls','git'].includes(exe)&&!!literalBashReadOnly(segments[0]);
   }
   return false;

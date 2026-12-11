@@ -34,3 +34,23 @@ export function referenceBashCreatePaths(mode: string, argv: readonly string[]):
   }
   return paths.length ? paths : undefined;
 }
+
+
+export interface BashTransferEvidence {
+  kind:'cp'|'mv';
+  sources:string[];
+  destination:string;
+}
+
+/** A portable, literal cp/mv operand subset. This is restriction evidence,
+ * not permission to copy, rename, overwrite or recursively traverse.
+ * Flags that alter target interpretation (including -t/-T) need their
+ * own validation and never inherit this evidence as an Allow. */
+export function referenceBashTransferOperands(argv:readonly string[]):BashTransferEvidence|undefined {
+  const kind=argv[0];
+  if(kind!=='cp'&&kind!=='mv')return;
+  const args=argv.slice(argv[1]==='--'?2:1);
+  if(args.length<2||args.some(arg=>!arg||arg.startsWith('-')||
+    /[\x00-\x1f\x7f\\*?\[\]{}$~]/.test(arg)))return;
+  return {kind,sources:args.slice(0,-1),destination:args[args.length-1]};
+}

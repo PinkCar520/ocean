@@ -3,6 +3,7 @@ import { analyzeBashSecurity } from './bashSecurity.js';
 import { PATH_EXTRACTORS, COMMAND_OPERATION_TYPE, stripWrappersFromArgv, type PathCommand } from './pathValidation.js';
 import { referenceReadOnlyCandidate } from './readOnlyValidation.js';
 export { referenceBashCreatePaths } from './modeValidation.js';
+import { referenceBashTransferOperands } from './modeValidation.js';
 import { analyzeSed } from './sedValidation.js';
 import { literalSearchOperands, literalFindOperands, literalDirectorySearchOperands } from '../searchOperands.js';
 
@@ -30,7 +31,11 @@ export function analyzeReferenceBash(command: unknown): ReferenceBashEvidence {
       : name==='find' ? literalFindOperands(argv.slice(1),operand)
       : argv[0]==='fd'||argv[0]==='fdfind'||argv[0]==='tree' ? literalDirectorySearchOperands(argv[0],argv.slice(1),operand)
       : undefined;
-    if(search){
+    const transfer=referenceBashTransferOperands(argv);
+    if(transfer){
+      for(const source of transfer.sources)paths.push({path:source,operation:transfer.kind==='cp'?'read':'write'});
+      paths.push({path:transfer.destination,operation:'write'});
+    } else if(search){
       for(const value of search.paths)paths.push({path:value,operation:'read'});
     } else if (sed) {
       for (const value of sed.paths) paths.push({path:value,operation:sed.kind==='edit'?'write':'read'});

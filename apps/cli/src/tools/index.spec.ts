@@ -484,3 +484,26 @@ it('runs bounded directory discovery with per-descendant Read checks, never raw 
     expect(await evaluate('find review -maxdepth 2 -type d')).toBe('ask');
   }finally{await rm(root,{recursive:true,force:true});await rm(outside,{recursive:true,force:true});}
 });
+
+it('checks implicit native transfer destination paths against live policy before approval and execution',async()=>{
+  const root=await realpath(await mkdtemp(path.join(os.tmpdir(),'ocean-bash-transfer-')));
+  try{
+    await mkdir(path.join(root,'.ocean'));
+    await mkdir(path.join(root,'dest'));
+    await writeFile(path.join(root,'source.txt'),'source');
+    await writeFile(path.join(root,'dest','source.txt'),'protected');
+    await writeFile(path.join(root,'.ocean','settings.json'),JSON.stringify({
+      deny:['Edit(./dest/source.txt)'],
+    }));
+    const ctx={cwd:root,userId:'tester',sessionId:'transfer-policy',permissionMode:'acceptEdits' as const,permissionSources:new Set(['project','local'] as const)};
+    const policy=new PermissionPolicy(root,undefined,{sessionId:ctx.sessionId,sources:ctx.permissionSources,mode:'acceptEdits'});
+    const tools=await toAgentToolSet(ctx);
+    const auth=createCliToolAuthorization(policy,undefined,tools);
+    for(const command of ['cp source.txt dest','mv source.txt dest']){
+      expect(await auth.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}}),command).toBe('deny');
+      expect(await tools.bash.execute({command},{})).toHaveProperty('error');
+    }
+    expect(await readFile(path.join(root,'source.txt'),'utf8')).toBe('source');
+    expect(await readFile(path.join(root,'dest','source.txt'),'utf8')).toBe('protected');
+  }finally{await rm(root,{recursive:true,force:true});}
+});
