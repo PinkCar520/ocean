@@ -9,6 +9,8 @@ import type { ToolContext, ToolResult } from '../types.js';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { exec } from 'node:child_process';
+import { observeShellProgress } from './shellProgress.js';
+import { buildStructuredToolDiff } from './structuredToolDiff.js';
 import { promisify } from 'node:util';
 import { glob as globFn } from 'glob';
 import ignore from 'ignore';
@@ -109,9 +111,10 @@ export function createBashTool() {
         // helpers. Keep those helpers disabled even in trusted workspaces.
         const command = hardenedBashCommand(input);
         const observeGit = beginGitObservation(input.command, 'bash');
+        const progress = ctx.onShellProgress && ctx.toolCallId ? (value: import('./shellProgress.js').ShellProgress) => ctx.onShellProgress!(ctx.toolCallId!, 'bash', value) : undefined;
         const { stdout, stderr } = shouldUseSandbox(input, sandbox)
-          ? await wrapWithSandbox(command, sandbox, options, verifySandbox)
-          : (verifySandbox(), await execAsync(command, options));
+          ? await wrapWithSandbox(command, sandbox, options, verifySandbox, progress)
+          : (verifySandbox(), await observeShellProgress(execAsync(command, options), progress));
         
         const gitOperation = observeGit(stdout, stderr);
         const output = stderr ? `${stdout}\n[stderr]\n${stderr}` : stdout;
@@ -390,7 +393,7 @@ export function createFileEditTool() {
 
         const newContent = input.replace_all
           ? content.split(input.old_string).join(input.new_string)
-          : content.replace(input.old_string, input.new_string);
+          : content.replace(input.old_string, () => input.new_string);
 
         throwIfAborted(ctx);
         const checkpointId = await new Checkpoints(ctx).change([{ path: filePath, content: newContent, expectedBefore: content }]);
@@ -404,6 +407,7 @@ export function createFileEditTool() {
               content: newContent,
               status: 'success' as const,
               action: 'edited' as const,
+              structuredDiff: buildStructuredToolDiff(content, newContent),
             },
           },
         };
@@ -481,6 +485,7 @@ export function createFilePatchTool() {
             uiType: 'diff_viewer',
             props: {
               path: filePath,
+              structuredDiff: buildStructuredToolDiff(original, updated),
               diff: input.edits.flatMap(({ old_string, new_string }) => [
                 { type: 'deletion', content: old_string },
                 { type: 'addition', content: new_string },

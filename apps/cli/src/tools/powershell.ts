@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { observeShellProgress } from './shellProgress.js';
 import { beginGitObservation } from './gitOperationTracking.js';
 import { promisify } from 'node:util';
 import { z } from 'zod';
@@ -150,9 +151,10 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
         };
         const executionOptions = { cwd, timeout: input.timeout_ms ?? DEFAULT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, signal: context.signal };
         const observeGit = beginGitObservation(input.command, 'powershell');
+        const progress = context.onShellProgress && context.toolCallId ? (value: import('./shellProgress.js').ShellProgress) => context.onShellProgress!(context.toolCallId!, 'powershell', value) : undefined;
         const result = shouldUseSandbox(input, sandbox)
-          ? await wrapWithSandbox([executable, ...args].map(shellQuote).join(' '), sandbox, executionOptions, verifySandbox)
-          : (verifySandbox(), await execFileAsync(executable, args, { ...executionOptions, windowsHide: true }));
+          ? await wrapWithSandbox([executable, ...args].map(shellQuote).join(' '), sandbox, executionOptions, verifySandbox, progress)
+          : (verifySandbox(), await observeShellProgress(execFileAsync(executable, args, { ...executionOptions, windowsHide: true }), progress));
         const gitOperation = observeGit(result.stdout, result.stderr);
         return {
           data: { stdout: result.stdout, stderr: result.stderr, exitCode: 0, ...(gitOperation ? { gitOperation } : {}) },

@@ -21,6 +21,7 @@ interface MessageListProps {
   isThinking: boolean;
   toolCalls: DisplayToolCall[];
   toolResults: DisplayToolResult[];
+  shellProgress?: import('./messageView.js').MessageView['shellProgress'];
   expandToolResults?: boolean;
   approvalCallId?: string;
   commandOutput: string | null;
@@ -36,6 +37,7 @@ export function MessageList({
   isThinking,
   toolCalls,
   toolResults,
+  shellProgress,
   expandToolResults = false,
   approvalCallId,
   commandOutput,
@@ -86,7 +88,7 @@ export function MessageList({
                   </Box>
                 </Box>
               : <ToolCallDisplay key={'tools:' + index} toolCalls={block.group.calls} toolResults={block.group.results}
-                  historical={row.historical} expanded={expandToolResults} approvalCallId={row.historical ? undefined : approvalCallId} />)}
+                  historical={row.historical} expanded={expandToolResults} approvalCallId={row.historical ? undefined : approvalCallId} shellProgress={row.historical ? undefined : shellProgress} />)}
           </Box>)}
 
       {!isThinking && !approvalCallId && (history.size > 0 || toolResults.length > 0) &&

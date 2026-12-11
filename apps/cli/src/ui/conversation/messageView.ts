@@ -1,4 +1,6 @@
 import type { ModelMessage } from 'ai';
+import type { ShellProgress } from '../../tools/shellProgress.js';
+import { markExecutionActivity } from './executionProgress.js';
 import { visibleAssistantText } from '../../llm/messages.js';
 import type { DisplayToolCall, DisplayToolResult } from './ToolCallDisplay.js';
 import type { ContentStreamEvent, ContentBlockKind, StreamMode } from '../../llm/contentStream.js';
@@ -15,6 +17,7 @@ export interface MessageView {
   pendingAssistant?: ModelMessage;
   toolCalls: DisplayToolCall[];
   toolResults: DisplayToolResult[];
+  shellProgress?: ReadonlyMap<string, { name: string; progress: ShellProgress }>;
   uncommittedReply: string;
   executionProgress?: ExecutionProgress;
 }
@@ -62,4 +65,12 @@ export function applyContentStreamEvent(view: MessageView, event: ContentStreamE
     }
     case 'block-stop': return { ...view, streamBlocks: view.streamBlocks.map(block => block.id === event.id && block.kind === event.kind ? { ...block, ended: true } : block) };
   }
+}
+
+/** Live data is invocation-scoped and never becomes a persisted message. */
+export function applyShellProgress(view: MessageView, id: string, name: string, progress: ShellProgress, now: number): MessageView {
+  if (!view.toolCalls.some(call => call.id === id && call.name === name) || view.toolResults.some(result => result.id === id && result.name === name)) return view;
+  const shellProgress = new Map(view.shellProgress);
+  shellProgress.set(id, { name, progress });
+  return { ...view, shellProgress, executionProgress: markExecutionActivity(view.executionProgress, now) };
 }

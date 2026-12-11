@@ -39,6 +39,8 @@ export interface ToolContext {
   getSessionId?: () => string;
   runId?: string;
   toolCallId?: string;
+  /** Transient Host-only progress, not a tool argument or durable receipt. */
+  onShellProgress?: (id: string, name: 'bash' | 'powershell', progress: import('./tools/shellProgress.js').ShellProgress) => void;
   /** Host-only invocation channel, never part of a tool input schema. */
   skillInvocation?: 'user';
   /** Host-only child execution channel; never a model input. */

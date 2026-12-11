@@ -45,7 +45,7 @@ import { HelpPanel } from './panels/HelpPanel.js';
 import { MessageList, RunStatus } from './conversation/MessageList.js';
 import { startExecutionProgress, pauseExecutionProgress, markExecutionActivity, observeExecutionToolResult } from './conversation/executionProgress.js';
 import { TranscriptPanel, transcriptEntries, type TranscriptEntry } from './panels/TranscriptPanel.js';
-import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent } from './conversation/messageView.js';
+import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent, applyShellProgress } from './conversation/messageView.js';
 import { MessageInput } from './composer/MessageInput.js';
 import { explicitShellCommand } from './composer/shellCompletion.js';
 import { PromptHistory } from '../history.js';
@@ -325,7 +325,11 @@ export function InkApp(props: InkAppProps) {
     activeAbortController.current = abortController;
 
     try {
-      const refreshed = await toAgentToolSet(props.toolContext, props.mcpManager, props.skills, props.sessionStore);
+      const refreshed = await toAgentToolSet({ ...props.toolContext, onShellProgress: (id, name, progress) => {
+        if (activeAbortController.current !== abortController || abortController.signal.aborted) return;
+        const now = performance.now();
+        setMessageView(previous => applyShellProgress(previous, id, name, progress, now));
+      } }, props.mcpManager, props.skills, props.sessionStore);
       for (const name of Object.keys(props.tools)) delete props.tools[name];
       Object.assign(props.tools, refreshed);
       const model = props.modelRouter.getModel();
@@ -775,6 +779,7 @@ export function InkApp(props: InkAppProps) {
         isThinking={isThinking && !pendingApproval}
         toolCalls={currentToolCalls}
         toolResults={currentToolResults}
+        shellProgress={messageView.shellProgress}
         approvalCallId={pendingApproval?.request.toolCallId}
         commandOutput={commandOutput}
         commandType={commandType}

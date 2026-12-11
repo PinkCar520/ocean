@@ -120,6 +120,8 @@ export function specializedToolResult(call: DisplayToolCall, result: unknown, ex
   }
   if (call.name === 'file_edit' && data.replaced === true) {
     const lines: ResultLine[] = [{ text: args.replace_all === true ? 'Replaced matching text (all occurrences)' : 'Replaced matching text' }];
+    const structured = structuredDiffLines(result, expanded);
+    if (structured) return [...lines, ...structured];
     if (typeof args.old_string === 'string' && typeof args.new_string === 'string') {
       lines.push(...previewLines(args.old_string, expanded ? 20 : 3).map(text => ({ text: '- ' + text, tone: 'danger' as const })));
       lines.push(...previewLines(args.new_string, expanded ? 20 : 3).map(text => ({ text: '+ ' + text, tone: 'success' as const })));
@@ -128,6 +130,8 @@ export function specializedToolResult(call: DisplayToolCall, result: unknown, ex
   }
   if (call.name === 'file_patch' && count(data.appliedEdits)) {
     const lines: ResultLine[] = [{ text: 'Applied ' + data.appliedEdits + (data.appliedEdits === 1 ? ' edit' : ' edits') }];
+    const structured = structuredDiffLines(result, expanded);
+    if (structured) return [...lines, ...structured];
     const diff = record(record(value.ui).props).diff;
     if (Array.isArray(diff)) {
       const max = expanded ? 20 : 4;
@@ -160,6 +164,48 @@ function ToolResultDetails({ call, result, failed, expanded }: { call: DisplayTo
     {lines.map((line, index) => <Text key={index} color={line.tone === 'danger' ? cliColors.danger : line.tone === 'success' ? cliColors.success : line.tone === 'warning' ? cliColors.warning : undefined}
       dimColor={!line.tone || line.tone === 'muted'}>{(index === 0 ? '└ ' : '  ') + sanitizeTerminalText(line.text)}</Text>)}
   </Box>;
+}
+
+/** Render actual line coordinates, context and gaps from confirmed receipts. */
+function structuredDiffLines(value: unknown, expanded: boolean): ResultLine[] | undefined {
+  const diff = record(record(record(value).ui).props).structuredDiff;
+  const patch = record(diff);
+  if (patch.status === 'unavailable') return [{ text: 'Diff preview unavailable: ' + bounded(String(patch.reason ?? 'unknown')) }];
+  if (patch.status !== 'ready' || !Array.isArray(patch.rows) || !count(patch.added) || !count(patch.removed)) return undefined;
+  const lines: ResultLine[] = [{ text: '+' + patch.added + ' / -' + patch.removed + ' lines' }];
+  const limit = expanded ? 100 : 12;
+  let lastOld: number | undefined, lastNew: number | undefined;
+  for (const row of patch.rows.slice(0, limit).map(record)) {
+    if (typeof row.text !== 'string') continue;
+    const old = count(row.oldLine) && row.oldLine > 0 ? row.oldLine : undefined;
+    const next = count(row.newLine) && row.newLine > 0 ? row.newLine : undefined;
+    if (row.kind !== 'context' && row.kind !== 'addition' && row.kind !== 'deletion') continue;
+    if ((old !== undefined && lastOld !== undefined && old > lastOld + 1) || (next !== undefined && lastNew !== undefined && next > lastNew + 1)) lines.push({ text: '…' });
+    if (old !== undefined) lastOld = old;
+    if (next !== undefined) lastNew = next;
+    const mark = row.kind === 'addition' ? '+' : row.kind === 'deletion' ? '-' : ' ';
+    const coordinates = String(old ?? '').padStart(4) + ' ' + String(next ?? '').padStart(4);
+    lines.push({ text: coordinates + ' ' + mark + ' ' + bounded(row.text, expanded ? 500 : 160),
+      tone: row.kind === 'addition' ? 'success' : row.kind === 'deletion' ? 'danger' : 'muted' });
+  }
+  const omitted = Math.max(0, patch.rows.length - limit) + (count(patch.omitted) ? patch.omitted : 0);
+  if (omitted) lines.push({ text: '… +' + omitted + ' diff rows (preview)' });
+  return lines;
+}
+export function liveShellLines(progress: import('../../tools/shellProgress.js').ShellProgress, expanded = false): ResultLine[] {
+  const lines: ResultLine[] = [{ text: 'Running… ' + Math.floor(progress.elapsedMs / 1000) + 's · ' + progress.bytes + ' bytes' }];
+  for (const [channel, output] of [['stdout', progress.stdout], ['stderr', progress.stderr]] as const) {
+    if (!output) continue;
+    if (channel === 'stderr') lines.push({ text: 'Stderr:', tone: 'warning' });
+    const tail = sanitizeTerminalText(output).replace(/\n$/, '').split('\n').slice(-(expanded ? 20 : 5));
+    lines.push(...tail.map(text => ({ text: bounded(text, expanded ? 500 : 160), tone: channel === 'stderr' ? 'warning' as const : 'muted' as const })));
+  }
+  if (progress.truncated) lines.push({ text: '… output tail (bounded)' });
+  return lines;
+}
+function ShellProgressDetails({ progress, expanded }: { progress: import('../../tools/shellProgress.js').ShellProgress; expanded: boolean }) {
+  return <Box paddingLeft={2} flexDirection="column">{liveShellLines(progress, expanded).map((line, i) =>
+    <Text key={i} color={line.tone === 'warning' ? cliColors.warning : undefined} dimColor={line.tone !== 'warning'}>{(i === 0 ? '└ ' : '  ') + line.text}</Text>)}</Box>;
 }
 
 function resultSummary(name: string, result: unknown, expanded: boolean): string {
@@ -261,8 +307,9 @@ function summarizeReadSearch(calls: readonly DisplayToolCall[]): string {
     searches ? 'Searched ' + searches + (searches === 1 ? ' time' : ' times') : ''].filter(Boolean).join(', ');
 }
 
-export function ToolCallDisplay({ toolCalls, toolResults, historical = false, expanded = false, approvalCallId }: {
+export function ToolCallDisplay({ toolCalls, toolResults, historical = false, expanded = false, approvalCallId, shellProgress }: {
   toolCalls: readonly DisplayToolCall[]; toolResults: readonly DisplayToolResult[]; historical?: boolean; expanded?: boolean; approvalCallId?: string;
+  shellProgress?: import('./messageView.js').MessageView['shellProgress'];
 }) {
   const receipts = new Map(toolResults.map(result => [result.id, result]));
   const collapsible = !expanded && toolCalls.length > 1 && toolCalls.every(call => successfulReadSearch(call, receipts.get(call.id)));
@@ -271,6 +318,7 @@ export function ToolCallDisplay({ toolCalls, toolResults, historical = false, ex
     {toolCalls.map((call, index) => {
       const candidate = receipts.get(call.id);
       const receipt = candidate?.name === call.name ? candidate : undefined;
+      const live = !historical && !receipt ? shellProgress?.get(call.id) : undefined;
       const failed = !!receipt && toolFailed(call.name, receipt.result);
       const color = failed ? cliColors.danger : receipt ? cliColors.success : historical ? cliColors.muted : cliColors.warning;
       if (!receipt && approvalCallId === call.id && (['bash', 'powershell'].includes(call.name) || (call.name === 'local_git' && record(call.args).action === 'pull'))) return null;
@@ -281,6 +329,7 @@ export function ToolCallDisplay({ toolCalls, toolResults, historical = false, ex
       return <Box key={call.id + ':' + index} flexDirection="column">
         <Text><Text color={color}>{failed ? cliSymbols.danger : receipt ? cliSymbols.success : historical ? cliSymbols.inactive : cliSymbols.working} </Text><Text bold>{toolTitle(call.name)}</Text>({toolArgument(call.name, call.args)})</Text>
         {receipt ? <ToolResultDetails call={call} result={receipt.result} failed={failed} expanded={expanded} />
+          : live?.name === call.name && shellNames.has(call.name) ? <ShellProgressDetails progress={live.progress} expanded={expanded} />
           : <Box paddingLeft={2}><Text dimColor>{historical ? '└ Result unavailable' : '└ Running…'}</Text></Box>}
       </Box>;
     })}
