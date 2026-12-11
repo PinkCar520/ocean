@@ -14,6 +14,8 @@ import { isProviderContextOverflow } from './providerRetry.js';
 import { microcompactMessages, type MicrocompactOptions } from './microcompact.js';
 import { hasClosedToolPairs, isValidCompaction, isValidSessionMemory, restoreCompactedContext } from '../utils/compactBoundary.js';
 import { splitsMessageGroup, projectToolResultsForModel } from './messageNormalization.js';
+import { ContextCompactionError, prepareCompactSummarySource, trimSummarySource, truncateHeadForPTLRetry } from './compactSummarySource.js';
+export { ContextCompactionError, trimSummarySource, truncateHeadForPTLRetry } from './compactSummarySource.js';
 
 export interface CompactionMetrics {
   strategy: 'none' | 'microcompact' | 'summary' | 'fallback';
@@ -37,27 +39,8 @@ export { contextBudget, type ContextBudgetOptions } from './autoCompact.js';
 const failures = new AutoCompactFailureTracker();
 const MAX_PTL_RETRIES = 3;
 
-/** Reference compact.ts truncateHeadForPTLRetry, adapted to strict Core
- * native message groups and closed durable tool receipts. */
-export function truncateHeadForPTLRetry(source: ModelMessage[]): ModelMessage[] | undefined {
-  const target = Math.max(1, Math.floor(contextTokens(source) * 0.2));
-  for (let cut = 1; cut < source.length; cut++) {
-    if (splitsMessageGroup(source, cut) || !hasClosedToolPairs(source.slice(0, cut)) || !hasClosedToolPairs(source.slice(cut))) continue;
-    if (contextTokens(source.slice(0, cut)) >= target) return source.slice(cut);
-  }
-  return undefined;
-}
-
 export function isPromptTooLongError(error: unknown): boolean {
   return isProviderContextOverflow(error);
-}
-
-/** A failed summary must not corrupt history or silently exceed the context budget. */
-export class ContextCompactionError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = 'ContextCompactionError';
-  }
 }
 
 /** Provider usage covers the full transcript; subtract the summarized slice. */
@@ -74,29 +57,6 @@ function effectiveTokensWithUsage(
   const summary = contextTokens([summaryMessage(previous.summary)]);
   const appended = contextTokens(messages.slice(usage.messageCount));
   return Math.max(0, usage.totalTokens - removed + summary + appended);
-}
-
-/**
- * Bound the summary prompt itself without breaking tool-call/result pairs.
- * Historical groups are removed only at fully closed boundaries.
- */
-export function trimSummarySource(source: ModelMessage[], budget: number): ModelMessage[] {
-  if (!Number.isSafeInteger(budget) || budget < 1) {
-    throw new ContextCompactionError('Insufficient budget for summary input.');
-  }
-  const requestTokens = (value: ModelMessage[]): number =>
-    contextTokens([{ role: 'user', content: JSON.stringify(value) }]);
-  if (requestTokens(source) < budget) return source;
-  // The first item may be an existing compacted summary; it can be dropped
-  // when it is too large, but only if a later complete boundary exists.
-  for (let start = 1; start < source.length; start++) {
-    const prefix = source.slice(0, start);
-    const suffix = source.slice(start);
-    if (splitsMessageGroup(source, prefix.length) || !hasClosedToolPairs(prefix)) continue;
-    if (!hasClosedToolPairs(suffix)) continue;
-    if (requestTokens(suffix) < budget) return suffix;
-  }
-  throw new ContextCompactionError('Summary request exceeds budget and no safe historical group can be removed.');
 }
 
 export async function compactContext(messages: ModelMessage[], options: {
@@ -216,7 +176,7 @@ export async function compactContext(messages: ModelMessage[], options: {
     throw new ContextCompactionError('Automatic compaction is disabled and the context has reached its blocking limit. Use /compact or reduce the request.');
   // The summary must see the actual evidence it replaces. An ephemeral
   // cache-maintenance projection must not feed placeholders into durable memory.
-  const summaryView = projectToolResultsForModel(effective);
+  const summaryView = prepareCompactSummarySource(projectToolResultsForModel(effective));
   const originalEstimate = contextTokens(effective) + systemTokens;
   // Proactive summary failures may safely continue until the separately
   // verified blocking limit, not until an invented larger provider window.

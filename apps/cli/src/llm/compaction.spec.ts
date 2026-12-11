@@ -714,3 +714,19 @@ it('retains richer summary fields, invalidates the request anchor only on commit
     scope: 'failed-anchor', onCommittedCompaction: invalidate })).rejects.toThrow(/stage: summary_validation/);
   expect(invalidate).not.toHaveBeenCalled();
 });
+
+it('prepares text-only summary input without rewriting the durable media transcript', async () => {
+  generate.mockReset();
+  generate.mockResolvedValue({ text: JSON.stringify(summary) });
+  const messages = history();
+  messages[0] = { role: 'user', content: [{ type: 'text', text: 'Inspect login source' }, { type: 'image', image: 'PRIVATE_MEDIA_FIXTURE_' + 'A'.repeat(12000) }] };
+  const original = JSON.stringify(messages);
+  const persist = vi.fn();
+  await compactContext(messages, { model: {}, systemPrompt: '', budget: 5000, scope: 'summary-media-projection', persist });
+  const input = generate.mock.calls[0][0].messages[0].content;
+  expect(input).not.toContain('PRIVATE_MEDIA_FIXTURE');
+  expect(input).toContain('Inspect login source');
+  expect(input).toContain('Image attachment omitted');
+  expect(JSON.stringify(messages)).toBe(original);
+  expect(persist).toHaveBeenCalledTimes(1);
+});
