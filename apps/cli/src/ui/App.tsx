@@ -122,6 +122,7 @@ export function InkApp(props: InkAppProps) {
   const [isWaitingInput, setIsWaitingInput] = useState(true);
   const [selectedModel, setSelectedModel] = useState('');
   const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [historyFromPageUp, setHistoryFromPageUp] = useState(false);
   const transcript = useMemo(() => transcriptOpen ? transcriptEntries(messageView) : null, [transcriptOpen, messageView]);
   const transcriptInput = useRef<OceanInputHandler | null>(null);
   const permissionPolicy = useMemo(
@@ -801,7 +802,10 @@ export function InkApp(props: InkAppProps) {
     if (permissionsInput.current) { permissionsInput.current(input, key); return; }
     if (resumeInput.current) { resumeInput.current(input, key); return; }
     if (mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen) return;
-    if (key.ctrl && input === 'o') { setTranscriptOpen(true); return; }
+    if (key.ctrl && input === 'o') { setHistoryFromPageUp(false); setTranscriptOpen(true); return; }
+    if (key.pageUp && (messages.length > 0 || streamingText || currentToolCalls.length > 0 || pendingAssistant || uncommittedReply)) {
+      setHistoryFromPageUp(true); setTranscriptOpen(true); return;
+    }
     if (key.shift && key.tab && !isThinking && !submissionGuard.isActive && props.setSessionMode) {
       const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
       try {
@@ -843,6 +847,7 @@ export function InkApp(props: InkAppProps) {
       />
 
       {(!transcript || pendingApproval) && !helpOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <MessageList
+        key={props.activeSession.session.id}
         messages={messages}
         streamingText={streamingText}
         pendingAssistant={pendingAssistant}
@@ -872,7 +877,7 @@ export function InkApp(props: InkAppProps) {
 
       {transcript && <Box display={pendingApproval ? 'none' : 'flex'}>
         <TranscriptPanel entries={transcript} inputRouter={transcriptInput}
-          active={!pendingApproval} onClose={() => setTranscriptOpen(false)} />
+          active={!pendingApproval} initialPageUp={historyFromPageUp} onClose={() => setTranscriptOpen(false)} />
       </Box>}
 
       {helpQuery !== null && <Box display={pendingApproval ? 'none' : 'flex'}>

@@ -3,7 +3,7 @@ import { cliColors } from '../design/tokens.js';
 import React from 'react';
 import { Box, Text } from 'ink';
 import type { ModelMessage } from 'ai';
-import type { StreamMode } from '../../llm/contentStream.js';
+import { resolveMessageWindow, type MessageWindowAnchor } from './messageWindow.js';
 import { referencePromptForHistory, referenceSummaries } from '../references/contextReferences.js';
 import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './ToolCallDisplay.js';
 import { Markdown, StreamingMarkdown } from '../markdown/Markdown.js';
@@ -42,12 +42,14 @@ export function MessageList({
   error,
 }: MessageListProps) {
   const history = React.useMemo(() => projectToolHistory(messages), [messages]);
-  const maxMessages = Math.min(messages.length, 20);
-  const start = messages.length - maxMessages;
+  const anchor = React.useRef<MessageWindowAnchor | undefined>(undefined);
+  const window = resolveMessageWindow(messages, anchor.current);
+  React.useLayoutEffect(() => { anchor.current = window.anchor; }, [window.anchor]);
+  const start = window.start;
   const grouped = React.useMemo(() => groupReadSearchHistory(messages, history, start), [messages, history, start]);
   // Use absolute transcript positions, rather than the shifting viewport
   // index. Pending, streaming and committed assistant rows share identity
-  // as the observed transcript grows. History window policy is unchanged.
+  // as the observed transcript grows. Advance the anchored fallback in batches.
   const rows: Array<{ key: number; message?: ModelMessage; blocks?: AssistantContentBlock[]; historical?: boolean; streaming?: boolean }> = [];
   for (let index = start; index < messages.length; index++) {
     const message = messages[index]!;
@@ -66,6 +68,7 @@ export function MessageList({
 
   return (
     <Box flexDirection="column" flexGrow={1}>
+      {start > 0 && <Text dimColor>PageUp / Ctrl+O for earlier conversation</Text>}
       {rows.map(row => row.message?.role === 'user'
         ? <Box key={row.key} flexDirection="column" marginBottom={1}>
             <Box>

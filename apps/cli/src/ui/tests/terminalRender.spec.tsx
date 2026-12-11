@@ -1358,3 +1358,14 @@ it('queues real composer Enter presses while busy and drains once after ownershi
     expect(queue.getSnapshot()).toHaveLength(0);
   });
 });
+
+
+it('opens the shared virtual history one page before the live tail when invoked by PageUp', async () => {
+  const entries = Array.from({length:100}, (_, i) => ({id:'entry:'+i,title:'Ocean',text:'HISTORY_ENTRY_'+i}));
+  const inputRouter = {current:null};
+  await withTerminal(<TranscriptPanel entries={entries} inputRouter={inputRouter} active initialPageUp onClose={()=>{}} />, 80, async t => {
+    await vi.waitFor(()=>expect(t.read()).toContain('Conversation record'));
+    expect(t.read()).toMatch(/HISTORY_ENTRY_9[0-8]/);
+    expect(t.read()).not.toContain('HISTORY_ENTRY_0');
+  });
+});

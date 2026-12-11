@@ -100,11 +100,12 @@ export function transcriptEntries(view: MessageView): TranscriptEntry[] {
   return entries;
 }
 
-export function TranscriptPanel({ entries, inputRouter, active, onClose }: {
+export function TranscriptPanel({ entries, inputRouter, active, onClose, initialPageUp = false }: {
   entries: readonly TranscriptEntry[];
   inputRouter: MutableRefObject<OceanInputHandler | null>;
   active: boolean;
   onClose: () => void;
+  initialPageUp?: boolean;
 }) {
   const { stdout } = useStdout();
   const readSize = () => ({ columns: stdout.columns || 80, rows: stdout.rows || 24 });
@@ -116,10 +117,15 @@ export function TranscriptPanel({ entries, inputRouter, active, onClose }: {
   }, [stdout]);
 
   const layout = useMemo(() => createHistoryLayoutCache(), []);
-  const [cursor, setCursor] = useState<HistoryAnchor>({entry:Math.max(0,entries.length-1),line:0,followLatest:true});
-  const position = useRef(cursor);
   const width = Math.max(2, size.columns - 6);
   const page = Math.max(1, size.rows - 17);
+  const [cursor, setCursor] = useState<HistoryAnchor>(() => {
+    const latest: HistoryAnchor = {entry:Math.max(0,entries.length-1),line:0,followLatest:true};
+    if (!initialPageUp || !entries.length) return latest;
+    const tail = resolveHistoryAnchor(latest,entries,width,page,layout);
+    return captureHistoryAnchor(pageHistoryWindow(tail,entries,width,page,-1,layout),entries,width,layout);
+  });
+  const position = useRef(cursor);
   const matches = (query: string) => filterHistory(entries,query);
   const select = (next: HistoryPosition, filtered:readonly TranscriptEntry[], followLatest=false) => {
     const anchor = captureHistoryAnchor(next,filtered,width,layout,followLatest);
