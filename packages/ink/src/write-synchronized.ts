@@ -1,7 +1,6 @@
 import isInCi from 'is-in-ci';
 
-export const bsu = '\u{1B}[?2026h';
-export const esu = '\u{1B}[?2026l';
+export {beginSynchronizedOutput as bsu, endSynchronizedOutput as esu} from './termio/dec.js';
 
 export function shouldSynchronize(
 	stream: NodeJS.WritableStream,

@@ -5,8 +5,7 @@ export type CursorPosition = {
 	y: number;
 };
 
-const showCursorEscape = '\u{1B}[?25h';
-const hideCursorEscape = '\u{1B}[?25l';
+import {showCursor as showCursorEscape, hideCursor as hideCursorEscape} from './termio/dec.js';
 
 export {showCursorEscape, hideCursorEscape};
 

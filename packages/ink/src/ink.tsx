@@ -2,6 +2,8 @@ import process from 'node:process';
 import React, {type ReactNode} from 'react';
 import {throttle, type DebouncedFunc} from 'es-toolkit/compat';
 import ansiEscapes from 'ansi-escapes';
+import {enterAlternateScreen, exitAlternateScreen} from './termio/dec.js';
+import {queryKittyKeyboard, pushKittyKeyboard, popKittyKeyboard} from './termio/keyboard.js';
 import isInCi from 'is-in-ci';
 import autoBind from 'auto-bind';
 import signalExit from 'signal-exit';
@@ -653,7 +655,7 @@ export default class Ink {
 
 		this.writeBestEffort(
 			this.options.stdout,
-			ansiEscapes.enterAlternativeScreen,
+			enterAlternateScreen,
 		);
 		this.writeBestEffort(this.options.stdout, hideCursorEscape);
 	}
@@ -879,11 +881,11 @@ export default class Ink {
 			finish(false);
 		}, 200);
 		this.finishKittyDetection = finish;
-		this.options.stdout.write('\u{1B}[?u');
+		this.options.stdout.write(queryKittyKeyboard);
 	}
 
 	private enableKittyProtocol(flags: KittyFlagName[]): void {
-		this.options.stdout.write(`\u{1B}[>${resolveFlags(flags)}u`);
+		this.options.stdout.write(pushKittyKeyboard(resolveFlags(flags)));
 		this.kittyProtocolEnabled = true;
 		// Remember the flags so suspendTerminal() can re-enable the same protocol
 		// after a child process has had the terminal.
@@ -923,14 +925,14 @@ export default class Ink {
 				this.log.done();
 
 				if (this.kittyProtocolEnabled) {
-					this.writeBestEffort(this.options.stdout, '\u{1B}[<u');
+					this.writeBestEffort(this.options.stdout, popKittyKeyboard);
 					this.kittyProtocolEnabled = false;
 				}
 
 				if (this.alternateScreen) {
 					this.writeBestEffort(
 						this.options.stdout,
-						ansiEscapes.exitAlternativeScreen,
+						exitAlternateScreen,
 					);
 				}
 			}
@@ -973,7 +975,7 @@ export default class Ink {
 				// Re-entering the alternate screen gives an empty buffer with no scrollback behind it, and the forced redraw below only carries new <Static> items. Replay the accumulated static output ahead of it, as the full-clear path does, so the rows the child process's turn erased come back. The debug redraw writes fullStaticOutput itself, so skip the replay there.
 				this.writeBestEffort(
 					this.options.stdout,
-					ansiEscapes.enterAlternativeScreen +
+					enterAlternateScreen +
 						(this.options.debug ? '' : this.fullStaticOutput),
 				);
 			}
@@ -981,7 +983,7 @@ export default class Ink {
 			if (this.kittyFlags) {
 				this.writeBestEffort(
 					this.options.stdout,
-					`\u{1B}[>${resolveFlags(this.kittyFlags)}u`,
+					pushKittyKeyboard(resolveFlags(this.kittyFlags)),
 				);
 				this.kittyProtocolEnabled = true;
 			}
@@ -1169,7 +1171,7 @@ export default class Ink {
 
 			if (canWriteToStdout) {
 				if (this.kittyProtocolEnabled) {
-					this.writeBestEffort(this.options.stdout, '\u{1B}[<u');
+					this.writeBestEffort(this.options.stdout, popKittyKeyboard);
 					this.kittyProtocolEnabled = false;
 				}
 
@@ -1186,7 +1188,7 @@ export default class Ink {
 				if (this.alternateScreen) {
 					this.writeBestEffort(
 						this.options.stdout,
-						ansiEscapes.exitAlternativeScreen,
+						exitAlternateScreen,
 					);
 					this.writeBestEffort(this.options.stdout, showCursorEscape);
 					this.alternateScreen = false;
