@@ -27,6 +27,8 @@ import { describeRule, shadowingRule } from '../../utils/permissions/permissionR
 import { createModelRouter } from '../../llm/model-router.js';
 import { McpPanel, type McpPanelInput } from '../panels/McpPanel.js';
 import { MessageList, RunStatus } from '../conversation/MessageList.js';
+import { useVirtualScroll } from '../conversation/useVirtualScroll.js';
+import { createNativeTailHandle } from '../conversation/virtualScrollHandle.js';
 import { ConversationHistory } from '../conversation/ConversationHistory.js';
 import { startExecutionProgress } from '../conversation/executionProgress.js';
 import { attachReferences } from '../references/contextReferences.js';
@@ -296,6 +298,8 @@ describe('real Ink terminal design regressions', () => {
       await vi.waitFor(() => expect(t.read()).toContain('Showing 10–23 of 23'));
       expect(t.read()).not.toContain('Type to filter');
       expect(t.read()).not.toMatch(/│\s+Search\s/);
+      t.reset(); await t.key('\x1b[5~');
+      await vi.waitFor(() => expect(t.read()).toContain('Showing 2–15 of 23'));
       t.reset(); await t.key('\x1b[5~');
       await vi.waitFor(() => expect(t.read()).toContain('Showing 1–14 of 23'));
       t.reset(); await t.key('\x1b[C');
@@ -1386,5 +1390,30 @@ it('browses older conversation in the main viewport while keeping composer visib
     expect(t.read()).not.toContain('MAIN_HISTORY_999');
     t.reset();await t.key('\x1b[6~');await t.key('\x1b[6~');await t.key('\x1b[6~');
     await vi.waitFor(()=>expect(onLatest).toHaveBeenCalled());
+  });
+});
+
+
+it('mounts a bounded sticky tail through the full reference virtual-scroll hook', async()=>{
+  const keys=Array.from({length:10000},(_,i)=>String(i));
+  function View(){
+    const handle=React.useRef(createNativeTailHandle(()=>40));
+    const result=useVirtualScroll(handle,keys,80);
+    return <Text>RANGE:{result.range[0]}:{result.range[1]} COUNT:{result.range[1]-result.range[0]}</Text>;
+  }
+  await withTerminal(<View/>,80,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toMatch(/RANGE:\d+:10000 COUNT:\d+/));
+    const count=Number(t.read().match(/COUNT:(\d+)/)?.[1]);
+    expect(count).toBeGreaterThan(0);
+    expect(count).toBeLessThanOrEqual(300);
+  });
+});
+
+it('keeps native-tail rendering bounded while preserving access to earlier messages',async()=>{
+  const messages:ModelMessage[]=Array.from({length:1000},(_,i)=>({role:'user',content:'VIRTUAL_MESSAGE_'+i}));
+  await withTerminal(<MessageList messages={messages} streamingText="" isThinking={false} toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null}/>,80,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toContain('VIRTUAL_MESSAGE_999'));
+    expect(t.read()).toContain('PageUp for earlier conversation');
+    expect(t.read()).not.toMatch(/VIRTUAL_MESSAGE_0\b/);
   });
 });
