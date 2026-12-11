@@ -417,3 +417,11 @@ it('resolves reference decisions against host restrictions and execution certifi
  expect(resolveHostedBashPermission({behavior:'passthrough'},evidence)).toBe('allow');
  expect(resolveHostedBashPermission({behavior:'ask'},{...evidence,mode:'dontAsk'})).toBe('deny');
 });
+
+it('requires an explicit reference Allow for new Host-certified edit-mode operations',()=>{
+ const evidence={mode:'acceptEdits',executionCertified:true,referenceAllowRequired:true};
+ expect(resolveHostedBashPermission({behavior:'allow'},evidence)).toBe('allow');
+ expect(resolveHostedBashPermission({behavior:'passthrough'},evidence)).toBe('ask');
+ expect(resolveHostedBashPermission({behavior:'ask'},evidence)).toBe('ask');
+ expect(resolveHostedBashPermission({behavior:'deny'},evidence)).toBe('deny');
+});

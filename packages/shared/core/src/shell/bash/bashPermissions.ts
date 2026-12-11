@@ -2628,6 +2628,7 @@ import { changesBashShellState, collectBashCommandDecisions, reduceBashCommandRe
 export interface BashPermissionHostEvidence {
   verifiedDefaultCwd:boolean;
   verifiedScopedRead:boolean;
+  verifiedModeMutation?:boolean;
   isScopedRead:()=>boolean;
   isPlanRead:()=>boolean;
   restrictionCandidates:readonly string[];
@@ -2641,6 +2642,7 @@ export interface BashPermissionHostEvidence {
 export interface BashHostAuthorizationEvidence {
   restriction?: 'deny'|'ask';
   executionCertified: boolean;
+  referenceAllowRequired?: boolean;
   mode: string;
 }
 export function collectBashHostAuthorizationEvidence(
@@ -2669,6 +2671,9 @@ export function collectBashHostAuthorizationEvidence(
     decisions.every(d=>!d.managedRulesOnly&&d.action!=='deny')?result(true):uncertified();
   if(segments.some(segment=>segment.redirects?.length)||
     segments.length>1&&segments.some(segment=>changesBashShellState(segment.words[0])))return uncertified();
+  if(mode==='acceptEdits'&&host.verifiedModeMutation&&cwdAllowed&&segments.length===1&&
+      decisions.every(d=>!d.managedRulesOnly&&d.action!=='deny'))
+    return {...result(true),referenceAllowRequired:true};
   if(current.action==='allow'&&current.source==='session')return result(true);
   const certified=segments.every((segment,i)=>{
     const part=parts[i];
@@ -2689,7 +2694,8 @@ export function resolveHostedBashPermission(
   evidence:BashHostAuthorizationEvidence,
 ):PermissionAction {
   if(evidence.restriction==='deny'||reference.behavior==='deny')return 'deny';
-  if(evidence.restriction==='ask'||reference.behavior==='ask'||!evidence.executionCertified)
+  if(evidence.restriction==='ask'||reference.behavior==='ask'||!evidence.executionCertified||
+      evidence.referenceAllowRequired&&reference.behavior!=='allow')
     return evidence.mode==='dontAsk'?'deny':'ask';
   return 'allow';
 }

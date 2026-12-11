@@ -1,6 +1,6 @@
 import { executeTool } from './base.js';
 import { bashHostAuthorizationEvidence, bashPermissionSuggestions, intersectReferenceBashSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from './bash-approval.js';
-import { bashToolHasPermission, resolveHostedBashPermission, type ReferenceBashPermissionContext, checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { bashToolHasPermission, resolveHostedBashPermission, agreesWithBashStructure, analyzeSed, type ReferenceBashPermissionContext, checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
@@ -473,11 +473,78 @@ export async function toAgentToolSet(
       return decision;
     } finally {signal?.removeEventListener('abort',abort);}
   };
+  /** Mode authorization is granted by checkPermissionMode in the migrated
+   * engine. This host check only certifies concrete, stateless operands.
+   * Unknown flags, recursion, aliases, links and overwrite semantics stay
+   * interactive rather than importing a reference Allow as a blanket grant. */
+  const verifyReferenceModeMutation = async (input:Record<string,unknown>,cwd:string):Promise<boolean> => {
+    if(permissionPolicy.getMode()!=='acceptEdits'||!await verifiedDefaultBashCwd(input,cwd))return false;
+    const segments=inspectBashCommand(input).parsed;
+    if(segments.length!==1||segments[0].redirects?.length||!agreesWithBashStructure(input.command,segments))return false;
+    const reference=analyzeReferenceBash(input.command);
+    if(reference.kind!=='simple'||reference.commands.length!==1)return false;
+    const command=reference.commands[0].command;
+    if(command.envVars.length||command.redirects.length||JSON.stringify(command.argv)!==JSON.stringify(segments[0].words))return false;
+    const [name,...args]=command.argv;
+    if(!['rm','rmdir','cp','mv','sed'].includes(name))return false;
+    const root=await realpath(cwd);
+    const security=new SecurityEngine(root,[...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+    if(!security.auditCommand(String(input.command)).allowed)return false;
+    const operand=(value:string)=>!!value&&!value.startsWith('-')&&!path.isAbsolute(value)&&
+      !/[\x00-\x1f\x7f\\:*?\[\]{}$~%]/.test(value)&&
+      value.split('/').every(part=>part!==''&&part!=='.'&&part!=='..');
+    const check=async(value:string,operation:'read'|'write',kind:'file'|'directory'|'missing'|'fileOrMissing'|'fileOrDirectory')=>{
+      if(!operand(value))return undefined;
+      const lexical=path.resolve(root,value);
+      const resolved=await security.resolvePathForPermissionCheck(lexical);
+      if(resolved!==lexical||!lexical.startsWith(root+path.sep))return undefined;
+      const restriction=permissionPolicy.internalPathRestriction(lexical,operation==='write');
+      if(restriction)return undefined;
+      // File mutations may reveal file content through process output. Apply
+      // the same credential restriction as native reads before granting.
+      security.assertReadablePath(lexical);
+      const {result,outsideWorkingDirectory}=await checkFilePermission(operation==='read'?'file_read':'file_write',{path:lexical},root,false);
+      if(outsideWorkingDirectory||result.behavior!=='allow'||result.requiresResolvedApproval)return undefined;
+      let info:Awaited<ReturnType<typeof lstat>>|undefined;
+      try{info=await lstat(lexical);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+      if(info?.isSymbolicLink())return undefined;
+      if(info?.isFile()&&info.nlink!==1)return undefined;
+      if(kind==='file'&&!info?.isFile()||kind==='directory'&&!info?.isDirectory()||
+        kind==='missing'&&info||kind==='fileOrMissing'&&info&&!info.isFile()||
+        kind==='fileOrDirectory'&&!info?.isFile()&&!info?.isDirectory())return undefined;
+      return {lexical,info};
+    };
+    if(name==='rm'||name==='rmdir'){
+      if(!args.length||args.length>32||!args.every(operand))return false;
+      for(const arg of args)if(!await check(arg,'write',name==='rm'?'file':'directory'))return false;
+      return true;
+    }
+    if(name==='sed'){
+      // GNU long option has no optional backup operand ambiguity. BSD
+      // -i suffix forms and multi-expression/backup edits remain review-only.
+      if(args.length!==3||args[0]!=='--in-place')return false;
+      const edit=analyzeSed(command.argv);
+      return edit?.kind==='edit'&&edit.paths.length===1&&!!await check(edit.paths[0],'write','file');
+    }
+    // A single regular source and a new destination only. For a directory
+    // target certify the implicit basename path, not just the directory.
+    if(args.length!==2||!args.every(operand))return false;
+    const [source,destination]=args;
+    const src=await check(source,name==='cp'?'read':'write','file');
+    if(!src)return false;
+    if(name==='mv'&&!await check(source,'read','file'))return false;
+    const dst=await check(destination,'write','fileOrMissing');
+    if(dst)return !dst.info&&dst.lexical!==src.lexical;
+    const dir=await check(destination,'write','directory');
+    if(!dir)return false;
+    const target=await check(path.join(destination,path.basename(source)),'write','missing');
+    return !!target&&target.lexical!==src.lexical;
+  };
   const evaluateBash = async (input: Record<string, unknown>, signal?: AbortSignal) => {
     try {
       const execution = await executionContext();
       const version=permissionPolicy.getPolicyVersion();
-      const evidence=bashHostAuthorizationEvidence(input,permissionPolicy,await verifiedDefaultBashCwd(input,execution.cwd),(await verifyScopedBashRead(input,execution.cwd))?.decision==='allow');
+      const evidence=bashHostAuthorizationEvidence(input,permissionPolicy,await verifiedDefaultBashCwd(input,execution.cwd),(await verifyScopedBashRead(input,execution.cwd))?.decision==='allow',await verifyReferenceModeMutation(input,execution.cwd));
       if(evidence.restriction==='deny')return 'deny' as const;
       const reference=await evaluateReferenceBash(input,execution.cwd,signal);
       if(permissionPolicy.getPolicyVersion()!==version||signal?.aborted)return 'deny' as const;

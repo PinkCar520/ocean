@@ -222,7 +222,7 @@ it('native Bash authorization follows actual rules and resolved file boundaries'
     const editsTools = await toAgentToolSet(editsContext);
     const edits = createCliToolAuthorization(editsPolicy,undefined,editsTools);
     expect(await edits.evaluate({runId:'edits',invocationId:'mkdir',toolName:'bash',input:{command:'mkdir -p generated'}})).toBe('allow');
-    expect(await edits.evaluate({runId:'edits',invocationId:'rm',toolName:'bash',input:{command:'rm README.md'}})).toBe('ask');
+    expect(await edits.evaluate({runId:'edits',invocationId:'rm',toolName:'bash',input:{command:'rm README.md'}})).toBe('allow');
     expect(await evaluate('cat protected.txt')).toBe('deny');
     await mkdir(path.join(root,'src'));
     await writeFile(path.join(root,'src','public.txt'),'fixture');
@@ -506,4 +506,36 @@ it('checks implicit native transfer destination paths against live policy before
     expect(await readFile(path.join(root,'source.txt'),'utf8')).toBe('source');
     expect(await readFile(path.join(root,'dest','source.txt'),'utf8')).toBe('protected');
   }finally{await rm(root,{recursive:true,force:true});}
+});
+
+it('authorizes bounded acceptEdits mutations through the complete reference engine and actual host paths',async()=>{
+ const root=await realpath(await mkdtemp(path.join(os.tmpdir(),'ocean-reference-mode-')));
+ try{
+   await mkdir(path.join(root,'.ocean'));
+   await mkdir(path.join(root,'dest'));
+   await mkdir(path.join(root,'empty'));
+   await writeFile(path.join(root,'source.txt'),'original');
+   await writeFile(path.join(root,'remove.txt'),'delete fixture');
+   await writeFile(path.join(root,'protected.txt'),'protected fixture');
+   await symlink(path.join(root,'protected.txt'),path.join(root,'alias.txt'));
+   await writeFile(path.join(root,'.ocean','settings.json'),JSON.stringify({deny:['Edit(./protected.txt)','Edit(./dest/source.txt)']}));
+   const ctx={cwd:root,userId:'tester',sessionId:'reference-mode',permissionMode:'acceptEdits' as const,permissionSources:new Set(['project','local'] as const)};
+   const tools=await toAgentToolSet(ctx);
+   const policy=new PermissionPolicy(root,undefined,{sessionId:ctx.sessionId,sources:ctx.permissionSources,mode:'acceptEdits'});
+   const auth=createCliToolAuthorization(policy,undefined,tools);
+   const evaluate=(command:string)=>auth.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}});
+   for(const command of ['cp source.txt copy.txt','mv source.txt moved.txt','rm remove.txt','rmdir empty'])
+     expect(await evaluate(command),command).toBe('allow');
+   for(const command of ['rm protected.txt','cp source.txt dest','mv source.txt dest'])
+     expect(await evaluate(command),command).toBe('deny');
+   for(const command of ['rm alias.txt','rm -r empty','cp -R dest copydir','cp source.txt remove.txt','mv source.txt remove.txt','sed -i.bak s/a/b/g source.txt'])
+     expect(await evaluate(command),command).not.toBe('allow');
+   expect(await tools.bash.execute({command:'cp source.txt copy.txt'},{})).toMatchObject({data:{exitCode:0}});
+   expect(await readFile(path.join(root,'copy.txt'),'utf8')).toBe('original');
+   expect(await tools.bash.execute({command:'mv copy.txt moved.txt'},{})).toMatchObject({data:{exitCode:0}});
+   expect(await readFile(path.join(root,'moved.txt'),'utf8')).toBe('original');
+   expect(await tools.bash.execute({command:'rm remove.txt'},{})).toMatchObject({data:{exitCode:0}});
+   expect(await tools.bash.execute({command:'rmdir empty'},{})).toMatchObject({data:{exitCode:0}});
+   expect(await readFile(path.join(root,'protected.txt'),'utf8')).toBe('protected fixture');
+ }finally{await rm(root,{recursive:true,force:true});}
 });

@@ -70,9 +70,9 @@ export function inspectBashCommand(input: Record<string, unknown>) {
 }
 
 /** Host policy and execution evidence for the complete migrated engine. */
-export function bashHostAuthorizationEvidence(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getMode'>>, verifiedDefaultCwd = false, verifiedScopedRead = false) {
+export function bashHostAuthorizationEvidence(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getMode'>>, verifiedDefaultCwd = false, verifiedScopedRead = false, verifiedModeMutation = false) {
   return collectBashHostAuthorizationEvidence(input,inspectBashCommand(input).parsed,policy,{
-    verifiedDefaultCwd,verifiedScopedRead,
+    verifiedDefaultCwd,verifiedScopedRead,verifiedModeMutation,
     isScopedRead:()=>!!scopedBashRead(input),
     isPlanRead:()=>isPlanReadOnlyGit(input,verifiedDefaultCwd),
     restrictionCandidates:bashRestrictionCandidates(input.command),
