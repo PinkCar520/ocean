@@ -1,3 +1,4 @@
+import { buildMessagePipeline } from './messagePipeline.js';
 import { cliSymbols } from '../design/symbols.js';
 import { cliColors } from '../design/tokens.js';
 import React from 'react';
@@ -13,35 +14,7 @@ export interface ToolGroup { calls: DisplayToolCall[]; results: DisplayToolResul
  * invocation: clear unresolved pairs at the next user message and never
  * associate a receipt with a different tool name. */
 export function projectToolHistory(messages: readonly ModelMessage[]): Map<number, ToolGroup> {
-  const groups = new Map<number, ToolGroup>();
-  const pending = new Map<string, { name: string; group: ToolGroup }>();
-  messages.forEach((message, index) => {
-    if (message.role === 'user') pending.clear();
-    if (!Array.isArray(message.content)) return;
-    if (message.role === 'assistant') {
-      const group: ToolGroup = { calls: [], results: [] };
-      for (const part of message.content) {
-        if (part.type !== 'tool-call') continue;
-        group.calls.push({ id: part.toolCallId, name: part.toolName, args: part.input });
-        pending.set(part.toolCallId, { name: part.toolName, group });
-      }
-      if (group.calls.length) groups.set(index, group);
-    } else if (message.role === 'tool') {
-      for (const part of message.content) {
-        if (part.type !== 'tool-result') continue;
-        const owner = pending.get(part.toolCallId);
-        if (!owner || owner.name !== part.toolName) continue;
-        const output = part.output;
-        const result = output.type === 'json' ? output.value
-          : output.type === 'text' ? output.value
-          : output.type === 'error-text' || output.type === 'error-json' ? { error: output.value }
-          : { summary: 'Structured tool output' };
-        owner.group.results.push({ id: part.toolCallId, name: part.toolName, result });
-        pending.delete(part.toolCallId);
-      }
-    }
-  });
-  return groups;
+  return buildMessagePipeline(messages).history;
 }
 
 const names: Record<string, string> = { bash: 'Bash', powershell: 'PowerShell', file_read: 'Read',

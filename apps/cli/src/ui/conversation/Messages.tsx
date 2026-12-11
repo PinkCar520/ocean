@@ -17,10 +17,11 @@ import { FullscreenLayout, useUnseenDivider, computeUnseenDivider } from './Full
 import { VirtualMessageList, type JumpHandle } from './VirtualMessageList.js';
 import type { ScrollBoxHandle } from '../terminal/ScrollBox.js';
 import { referencePromptForHistory } from '../references/contextReferences.js';
-import { projectToolHistory, groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './ToolCallDisplay.js';
+import { groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './ToolCallDisplay.js';
 import { Markdown } from '../markdown/Markdown.js';
 export { RunStatus } from './RunStatus.js';
 import { projectAssistantContent, projectLiveAssistantContent } from './assistantContent.js';
+import { buildMessagePipeline } from './messagePipeline.js';
 
 
 /**
@@ -260,7 +261,10 @@ const MessagesImpl = ({
   disableRenderCap = false, renderRange, jumpRef, onSearchMatchesChange,
 }: MessagesProps): React.ReactNode => {
   const {columns} = useTerminalWindowSize();
-  const history = React.useMemo(() => projectToolHistory(messages), [messages]);
+  const [identify] = React.useState(() => createMessageIdentity<ModelMessage>());
+  const sourceIds = React.useMemo(() => identify(messages), [identify,messages]);
+  const pipeline = React.useMemo(() => buildMessagePipeline(messages,sourceIds),[messages,sourceIds]);
+  const history = pipeline.history;
   // Normalize/group BEFORE slicing, as in the reference Messages component.
   // Grouping over the complete transcript avoids splitting read/search groups
   // at the edge of the mounted window.
@@ -272,17 +276,21 @@ const MessagesImpl = ({
       const message=messages[index]!;
       if(message.role==='user')result.push({key:index,message});
       if(message.role==='assistant'&&(expandToolResults||!grouped.hidden.has(index))){
-        const blocks=projectAssistantContent(message,expandToolResults?history.get(index):grouped.groups.get(index));
+        const group=grouped.groups.get(index);
+        // Use normalized/reordered content directly except when the existing
+        // read/search collapse combines multiple source messages.
+        const blocks=expandToolResults || !group || group===history.get(index)
+          ? pipeline.blocksBySource.get(index)??[]
+          : projectAssistantContent(message,group);
         if(blocks.length)result.push({key:index,blocks,historical:true});
       }
     }
     return result;
-  },[messages,history,grouped,expandToolResults]);
+  },[messages,history,grouped,expandToolResults,pipeline]);
   // Object identity changes on compaction/reload. Preserve keys for actual
   // immutable message objects, rather than reusing measured heights for
   // unrelated rows at the same array index.
-  const [identify] = React.useState(() => createMessageIdentity<ModelMessage>());
-  const keys = React.useMemo(() => identify(historicalRows.map(row => messages[row.key]!)), [identify, historicalRows, messages]);
+  const keys = React.useMemo(() => historicalRows.map(row=>sourceIds[row.key]!), [historicalRows,sourceIds]);
 
   const liveBlocks = React.useMemo(() => projectLiveAssistantContent(
     pendingAssistant, {calls:toolCalls,results:toolResults}, streamingText
