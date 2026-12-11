@@ -3,7 +3,7 @@ import type { PermissionRule, PermissionRuleValue, ReferenceDecisionReason } fro
 
 export type BashInput={command:string;cwd?:string};
 /** Reference engine inputs are host-owned; production authorization remains
- * with the native versioned policy until BP05 binds these interfaces. */
+ * with the native versioned policy and Host execution safety boundary. */
 export interface ReferenceBashPermissionContext extends ReferencePathPermissionContext {
   readOnlyHost:ReferenceReadOnlyHost;
   getRules(behavior:'allow'|'ask'|'deny'):ReadonlyMap<string,PermissionRule>;

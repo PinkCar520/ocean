@@ -9,6 +9,8 @@ export interface CliToolGate {
   /** Native root Plan File binding. undefined is ordinary tool dispatch. */
   planFilePermission?: (input:unknown)=>'allow'|'deny'|undefined;
   beforeApproval?: (input: unknown) => Promise<string | undefined> | string | undefined;
+  /** Full reference engine bound to the live CLI host. */
+  evaluateBashPermission?: (input: Record<string, unknown>) => Promise<'allow' | 'ask' | 'deny'>;
   /** Host-resolved cwd evidence; model input cannot assert this authority. */
   verifyBashDefaultCwd?: (input: Record<string, unknown>) => Promise<boolean>;
   verifyBashScopedRead?: (input: Record<string, unknown>) => Promise<boolean>;
@@ -42,7 +44,10 @@ export function createCliToolAuthorization(
       const tool = tools[context.toolName];
       const capture=debugCaptureToken();
       const policyDecision = context.toolName === 'bash' && typeof policy.evaluateDecision === 'function'
-        ? bashPermissionDecision(input, policy, await tool?.verifyBashDefaultCwd?.(input).catch(() => false), await tool?.verifyBashScopedRead?.(input).catch(() => false)) : policy.evaluate(context.toolName, input, tool?.permissionServer);
+        ? tool?.evaluateBashPermission
+          ? await tool.evaluateBashPermission(input).catch(()=>'deny' as const)
+          : bashPermissionDecision(input, policy, await tool?.verifyBashDefaultCwd?.(input).catch(() => false), await tool?.verifyBashScopedRead?.(input).catch(() => false))
+        : policy.evaluate(context.toolName, input, tool?.permissionServer);
       const denied = (reason: string, stage:PermissionDenialStage) => {
         try { recordPermissionDenial(capture,context.invocationId,context.toolName,stage); } catch { /* diagnostics cannot change authorization */ }
         try { onDenied?.({ invocationId: context.invocationId, toolName: context.toolName, input, reason }); } catch { /* telemetry cannot change authorization */ }

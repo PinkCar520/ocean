@@ -20,7 +20,7 @@ import {
   applyPermissionSettingsUpdate,
 } from '@ocean/core/permission-policy';
 import { SessionPermissionGrants } from '@ocean/core/session-permission-grants';
-import { checkPathSafetyForAutoEdit } from '@ocean/core';
+import { checkPathSafetyForAutoEdit, type ReferenceBashPermissionContext } from '@ocean/core';
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
 import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, getSandboxExcludedCommands, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
@@ -242,6 +242,26 @@ export class PermissionPolicy {
 
   getMode(): PermissionMode {
     return this.load().settings.mode ?? 'default';
+  }
+
+  /** Active Bash-scoped rules from the actual merged policy. Native policy
+   * still enforces whole-tool, managed-only, session and skill restrictions. */
+  getReferenceBashRules(action: PermissionAction): ReturnType<ReferenceBashPermissionContext['getRules']> {
+    const p = this.load(true);
+    if (p.invalid) throw new Error('Invalid permission settings.');
+    const result = new Map<string, ReturnType<ReferenceBashPermissionContext['getRules']> extends ReadonlyMap<string,infer R> ? R : never>();
+    for (const rule of p.rules) {
+      if (rule.action !== action || rule.skill) continue;
+      let value: ReturnType<typeof permissionRuleValueFromString>;
+      try { value = permissionRuleValueFromString(rule.pattern); }
+      catch { continue; }
+      if (!['bash','local_bash'].includes(value.toolName.toLowerCase()) || !value.ruleContent) continue;
+      if (!result.has(value.ruleContent)) result.set(value.ruleContent,{
+        source: rule.id ?? 'active-policy',
+        ruleBehavior: action, ruleValue: {toolName:'Bash',ruleContent:value.ruleContent},
+      });
+    }
+    return result;
   }
 
   /** User-facing projection of the live policy, with exact source provenance. */

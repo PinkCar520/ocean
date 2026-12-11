@@ -1,6 +1,6 @@
 import { executeTool } from './base.js';
 import { bashPermissionDecision, bashPermissionSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from './bash-approval.js';
-import { checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { bashToolHasPermission, type ReferenceBashPermissionContext, checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
@@ -420,10 +420,68 @@ export async function toAgentToolSet(
     const resolved = await security.resolveWorkspacePath(input.cwd);
     return resolved === await security.resolveWorkspacePath('.');
   };
-  const evaluateBash = async (input: Record<string, unknown>) => {
+  /** Reference engine consumes live host evidence. Its Allow cannot enlarge
+   * native authority before independent joint acceptance. */
+  const evaluateReferenceBash = async (input: Record<string, unknown>, cwd: string, signal?: AbortSignal) => {
+    if (typeof input.command !== 'string' || !input.command.trim()) return 'deny' as const;
+    const version = permissionPolicy.getPolicyVersion();
+    const additionalWorkingDirectories = permissionPolicy.getAdditionalWorkingDirectories();
+    const security = new SecurityEngine(cwd,[...additionalWorkingDirectories.keys()]);
+    const workDir = await security.resolveWorkspacePath(input.cwd || '.');
+    if (!security.auditCommand(input.command).allowed) return 'deny' as const;
+    const sandboxPolicy = permissionPolicy.getSandboxPolicy(workDir);
+    const sandboxEnabled = shouldUseSandbox({command:input.command,dangerouslyDisableSandbox:input.dangerouslyDisableSandbox===true},sandboxPolicy);
+    const bareGitRepository = await isCurrentDirectoryBareGitRepo(workDir);
+    const controller = new AbortController();
+    const abort = () => controller.abort(signal?.reason);
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort',abort,{once:true});
+    try {
+      const getAppState = () => {
+        if (permissionPolicy.getPolicyVersion() !== version || controller.signal.aborted)
+          throw new Error('Bash permission context changed during evaluation.');
+        const toolPermissionContext: ReferenceBashPermissionContext = {
+          workspace:cwd, additionalWorkingDirectories, mode:permissionPolicy.getMode(),
+          readOnlyHost:{cwd:workDir,originalCwd:cwd,bareGitRepository,sandboxEnabled},
+          getRules: action => permissionPolicy.getReferenceBashRules(action),
+          shouldUseSandbox: candidate => shouldUseSandbox(candidate,sandboxPolicy),
+          validatePath: async (operand,effective,operation) => {
+            if (controller.signal.aborted || permissionPolicy.getPolicyVersion() !== version)
+              throw new Error('Bash permission context changed during path validation.');
+            if (!operand || /[\x00-\x1f\x7f*?\[\]{}$%]/.test(operand) || operand.startsWith('~') || operand.startsWith('=') ||
+                operand.startsWith('\\\\') || operand.startsWith('//'))
+              return {allowed:false,resolvedPath:operand,decisionReason:{type:'other',reason:'Unresolved shell path requires approval'}};
+            const lexical=path.resolve(effective,operand);
+            const resolved=await security.resolvePathForPermissionCheck(lexical);
+            const restrictions=[...new Set([lexical,resolved])].map(target=>permissionPolicy.internalPathRestriction(target,operation!=='read'));
+            const denied=restrictions.find(d=>d?.action==='deny');
+            if(denied)return {allowed:false,resolvedPath:resolved,decisionReason:{type:'rule',reason:denied.reason}};
+            const asked=restrictions.find(d=>d?.action==='ask');
+            if(asked)return {allowed:false,resolvedPath:resolved,decisionReason:{type:'other',reason:asked.reason}};
+            const {result}=await checkFilePermission(operation==='read'?'file_read':'file_write',{path:lexical},cwd,false);
+            return {allowed:result.behavior==='allow'&&!result.requiresResolvedApproval,resolvedPath:resolved,
+              decisionReason:result.behavior==='deny'?{type:'rule',reason:result.reason}:result.behavior==='ask'||result.requiresResolvedApproval?{type:'other',reason:result.reason}:undefined};
+          },
+        };
+        return {toolPermissionContext};
+      };
+      const decision = await bashToolHasPermission({command:input.command,cwd:workDir},{
+        getAppState,abortController:controller,options:{isNonInteractiveSession:false},
+      });
+      if(controller.signal.aborted||permissionPolicy.getPolicyVersion()!==version)return 'deny' as const;
+      return decision.behavior;
+    } finally {signal?.removeEventListener('abort',abort);}
+  };
+  const evaluateBash = async (input: Record<string, unknown>, signal?: AbortSignal) => {
     try {
       const execution = await executionContext();
-      return bashPermissionDecision(input, permissionPolicy, await verifiedDefaultBashCwd(input, execution.cwd), (await verifyScopedBashRead(input, execution.cwd))?.decision === 'allow');
+      const version=permissionPolicy.getPolicyVersion();
+      const native=bashPermissionDecision(input, permissionPolicy, await verifiedDefaultBashCwd(input, execution.cwd), (await verifyScopedBashRead(input, execution.cwd))?.decision === 'allow');
+      if(native==='deny')return native;
+      const reference=await evaluateReferenceBash(input,execution.cwd,signal);
+      if(reference==='deny'||permissionPolicy.getPolicyVersion()!==version||signal?.aborted)return 'deny' as const;
+      if(reference==='ask'||native==='ask')return permissionPolicy.getMode()==='dontAsk'?'deny' as const:'ask' as const;
+      return native;
     } catch { return 'deny' as const; }
   };
   const planBashBlocked = async (input: any, cwd: string) => {
@@ -571,6 +629,7 @@ export async function toAgentToolSet(
           additionalPermission: async (input: any) => structuredGitRestriction(input, permissionPolicy),
         } : {}),
         ...(name === 'bash' ? {
+          evaluateBashPermission: evaluateBash,
           verifyBashDefaultCwd: async input => {
             try { return await verifiedDefaultBashCwd(input, (await executionContext()).cwd); }
             catch { return false; }
@@ -649,7 +708,7 @@ export async function toAgentToolSet(
           if (name !== 'task_plan' && name !== 'bash' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return { error: `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.` };
           }
-          if ((name === 'bash' ? await evaluateBash(input) : permissionPolicy.evaluate(name, input)) === 'deny') {
+          if ((name === 'bash' ? await evaluateBash(input,options?.abortSignal) : permissionPolicy.evaluate(name, input)) === 'deny') {
             return { error: `Permission policy denied ${name}. Check the active Ocean settings.` };
           }
           const policyVersion = permissionPolicy.getPolicyVersion();
