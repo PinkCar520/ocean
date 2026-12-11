@@ -17,11 +17,12 @@ import { FullscreenLayout, useUnseenDivider, computeUnseenDivider } from './Full
 import { VirtualMessageList, type JumpHandle } from './VirtualMessageList.js';
 import type { ScrollBoxHandle } from '../terminal/ScrollBox.js';
 import { referencePromptForHistory } from '../references/contextReferences.js';
-import { groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './ToolCallDisplay.js';
+import { type DisplayToolCall, type DisplayToolResult } from './ToolCallDisplay.js';
 import { Markdown } from '../markdown/Markdown.js';
 export { RunStatus } from './RunStatus.js';
-import { projectAssistantContent, projectLiveAssistantContent } from './assistantContent.js';
+import { projectLiveAssistantContent } from './assistantContent.js';
 import { buildMessagePipeline } from './messagePipeline.js';
+import { projectGroupedBlocks } from './collapseReadSearch.js';
 
 
 /**
@@ -268,25 +269,20 @@ const MessagesImpl = ({
   // Normalize/group BEFORE slicing, as in the reference Messages component.
   // Grouping over the complete transcript avoids splitting read/search groups
   // at the edge of the mounted window.
-  const grouped = React.useMemo(() => groupReadSearchHistory(messages, history, 0), [messages, history]);
+  const grouped = React.useMemo(() => projectGroupedBlocks(pipeline.orderedMessages,pipeline.lookups,expandToolResults), [pipeline,expandToolResults]);
   type ProjectedRow = Omit<Row,'uuid'|'type'|'searchText'>;
   const historicalRows = React.useMemo(() => {
     const result:ProjectedRow[]=[];
     for (let index=0;index<messages.length;index++) {
       const message=messages[index]!;
       if(message.role==='user')result.push({key:index,message});
-      if(message.role==='assistant'&&(expandToolResults||!grouped.hidden.has(index))){
-        const group=grouped.groups.get(index);
-        // Use normalized/reordered content directly except when the existing
-        // read/search collapse combines multiple source messages.
-        const blocks=expandToolResults || !group || group===history.get(index)
-          ? pipeline.blocksBySource.get(index)??[]
-          : projectAssistantContent(message,group);
+      if(message.role==='assistant'){
+        const blocks=grouped.blocksBySource.get(index)??[];
         if(blocks.length)result.push({key:index,blocks,historical:true});
       }
     }
     return result;
-  },[messages,history,grouped,expandToolResults,pipeline]);
+  },[messages,grouped]);
   // Object identity changes on compaction/reload. Preserve keys for actual
   // immutable message objects, rather than reusing measured heights for
   // unrelated rows at the same array index.

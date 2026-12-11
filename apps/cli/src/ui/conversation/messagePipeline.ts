@@ -20,7 +20,7 @@ export type MessageLookups = {
   erroredToolUseIDs:Set<string>;
   normalizedMessageCount:number;
 };
-const isToolUseRequestMessage = (message:NormalizedMessage):message is ToolUseMessage =>
+export const isToolUseRequestMessage = (message:NormalizedMessage):message is ToolUseMessage =>
   message.type==='assistant' && message.block.type==='tool_use';
 function toolReceipt(part:Extract<Extract<ModelMessage,{role:'tool'}>['content'][number],{type:'tool-result'}>):DisplayToolResult {
   const output=part.output;

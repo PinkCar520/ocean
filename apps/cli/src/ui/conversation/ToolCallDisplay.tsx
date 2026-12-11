@@ -1,4 +1,5 @@
 import { buildMessagePipeline } from './messagePipeline.js';
+import { successfulReadSearch } from './collapseReadSearch.js';
 import { cliSymbols } from '../design/symbols.js';
 import { cliColors } from '../design/tokens.js';
 import React from 'react';
@@ -222,16 +223,6 @@ function resultSummary(name: string, result: unknown, expanded: boolean): string
 
 /** Only successful, completed native read/search calls may be collapsed.
  * Failed, missing, unrecognized and permission-pending calls stay visible. */
-function successfulReadSearch(call: DisplayToolCall, receipt?: DisplayToolResult): boolean {
-  if (!receipt || receipt.name !== call.name) return false;
-  const result = record(receipt.result);
-  if (result.error || result.success === false) return false;
-  const data = record(result.data);
-  return call.name === 'file_read'
-    ? typeof data.linesRead === 'number' || data.kind === 'image' || data.kind === 'notebook'
-    : call.name === 'grep' ? Array.isArray(data.matches)
-    : call.name === 'glob' && Array.isArray(data.files);
-}
 function isReadSearchGroup(group: ToolGroup): boolean {
   return group.calls.length > 0 && group.calls.every(call =>
     successfulReadSearch(call, group.results.find(result => result.id === call.id)));
