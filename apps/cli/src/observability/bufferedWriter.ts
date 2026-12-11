@@ -86,7 +86,7 @@ export function createBufferedWriter({
         return
       }
       buffer.push(content)
-      bufferBytes += content.length
+      bufferBytes += Buffer.byteLength(content, 'utf8')
       scheduleFlush()
       if (buffer.length >= maxBufferSize || bufferBytes >= maxBufferBytes) {
         flushDeferred()
