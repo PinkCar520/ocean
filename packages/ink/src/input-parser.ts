@@ -1,5 +1,6 @@
-import {escape} from './termio/ansi.js';
-import {bracketedPasteStart as pasteStart, bracketedPasteEnd as pasteEnd} from './termio/keyboard.js';
+const escape = '\u{1B}';
+const pasteStart = '\u{1B}[200~';
+const pasteEnd = '\u{1B}[201~';
 
 export type InputEvent = string | {readonly paste: string};
 

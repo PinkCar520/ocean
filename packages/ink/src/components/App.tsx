@@ -10,7 +10,6 @@ import React, {
 	useInsertionEffect,
 } from 'react';
 import cliCursor from 'cli-cursor';
-import {enableBracketedPaste, disableBracketedPaste} from '../termio/dec.js';
 import {type CursorPosition} from '../log-update.js';
 import {
 	createInputParser,
@@ -462,7 +461,7 @@ function App({
 					bracketedPasteModeEnabledCountRef.current === 0 &&
 					!isInputPausedRef.current
 				) {
-					stdout.write(enableBracketedPaste);
+					stdout.write('\u{1B}[?2004h');
 				}
 
 				bracketedPasteModeEnabledCountRef.current++;
@@ -477,7 +476,7 @@ function App({
 				--bracketedPasteModeEnabledCountRef.current === 0 &&
 				!isInputPausedRef.current
 			) {
-				stdout.write(disableBracketedPaste);
+				stdout.write('\u{1B}[?2004l');
 			}
 		},
 		[stdout],
@@ -490,7 +489,7 @@ function App({
 
 		if (bracketedPasteModeEnabledCountRef.current > 0 && stdout.isTTY) {
 			try {
-				stdout.write(disableBracketedPaste);
+				stdout.write('\u{1B}[?2004l');
 			} catch {}
 		}
 
@@ -521,7 +520,7 @@ function App({
 
 		if (bracketedPasteModeEnabledCountRef.current > 0 && stdout.isTTY) {
 			try {
-				stdout.write(enableBracketedPaste);
+				stdout.write('\u{1B}[?2004h');
 			} catch {}
 		}
 	}, [isRawModeSupported, rawModeStdin, stdout, attachReadableListener]);
@@ -724,7 +723,7 @@ function App({
 			}
 
 			if (canWriteToStdout && stdout.isTTY) {
-				stdout.write(disableBracketedPaste);
+				stdout.write('\u{1B}[?2004l');
 			}
 
 			bracketedPasteModeEnabledCountRef.current = 0;
