@@ -48,7 +48,8 @@ import { formatTaskPlan } from '../utils/task-manager.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
 import { StatusBar } from './layout/StatusBar.js';
 import { HelpPanel } from './panels/HelpPanel.js';
-import { MessageList, RunStatus } from './conversation/MessageList.js';
+import { Messages } from './conversation/Messages.js';
+import { RunStatus } from './conversation/RunStatus.js';
 import type { ScrollBoxHandle } from './terminal/ScrollBox.js';
 import { ScrollKeybindingHandler } from './terminal/ScrollKeybindingHandler.js';
 import { useTerminalWindowSize } from './terminal/useTerminalStdout.js';
@@ -881,7 +882,7 @@ export function InkApp(props: InkAppProps) {
         skills={props.skills}
       />
 
-      {(!transcript || pendingApproval) && !helpOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <MessageList
+      {(!transcript || pendingApproval) && !helpOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <Messages
         key={props.activeSession.session.id}
         messages={messages}
         streamingText={streamingText}

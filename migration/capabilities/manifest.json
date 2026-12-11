@@ -1039,6 +1039,38 @@
         "Actual network-denial, cancellation/process-tree, Windows and other Host containment not comprehensively certified."
       ],
       "notes": "Scoped CD02 development closed with explicit owner-approved Ubuntu compatibility deferral; manifest status remains partial (DEFERRED is a tracked disposition, not a new status enum). No global AppArmor relaxation, privilege escalation, seccomp bypass, unsandboxed fallback or gate weakening. PR #178 remains unmerged."
+    },
+    {
+      "id": "CAP-CLI-MESSAGE-RENDERING",
+      "title": "CLI message rendering and viewport composition",
+      "priority": "P1",
+      "status": "partial",
+      "aEvidence": [
+        "restored-src/src/components/FullscreenLayout.tsx",
+        "restored-src/src/components/ScrollKeybindingHandler.tsx",
+        "restored-src/src/components/Messages.tsx",
+        "restored-src/src/components/VirtualMessageList.tsx"
+      ],
+      "bEvidence": [
+        "apps/cli/src/ui/conversation/Messages.tsx",
+        "apps/cli/src/ui/conversation/MessageList.tsx",
+        "apps/cli/src/ui/conversation/messageIdentity.ts",
+        "apps/cli/src/ui/conversation/FullscreenLayout.tsx",
+        "apps/cli/src/ui/conversation/VirtualMessageList.tsx",
+        "apps/cli/src/ui/terminal/ScrollKeybindingHandler.tsx",
+        "apps/cli/src/ui/App.tsx"
+      ],
+      "contractTests": [
+        "apps/cli/src/ui/conversation/messageIdentity.spec.ts",
+        "apps/cli/src/ui/conversation/nativeMessageWindow.spec.ts"
+      ],
+      "testResult": "2026-12-12: existing Ocean message implementation relocated as a complete file into the Messages entry point; session-local row identity regression tests authored, not executed. Exact-head build and PTY acceptance pending.",
+      "gaps": [
+        "Reference redistribution license not verified; no raw reference file copying in this change.",
+        "Fullscreen, selection, keybinding and virtual rendering behavior not established as equivalent; ordinary REPL uses native scrollback.",
+        "Streaming, terminal resizing and native interactive acceptance pending."
+      ],
+      "notes": "Keep Ocean visuals and standard Ink 6.8.0; compatibility export only, no duplicate message rendering implementation."
     }
   ]
 }
