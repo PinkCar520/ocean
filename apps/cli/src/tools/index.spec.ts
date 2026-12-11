@@ -7,6 +7,7 @@ import { toAgentToolSet } from './index.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
 import { SessionStore } from '../utils/session-store.js';
+import { SessionTaskManager } from '../utils/task-manager.js';
 
 describe('CLI Agent tool adapter', () => {
   let tempRoot = '';
@@ -166,6 +167,9 @@ describe('CLI Agent tool adapter', () => {
     } as any;
     const tools = await toAgentToolSet(context, manager, [], sessions);
 
+    // Exercise an existing legacy persisted restriction independently of
+    // normal task creation, which must no longer enter Plan mode.
+    await sessions.savePlan(session.id,workspace,new SessionTaskManager().start(['Legacy planning']));
     const started = await tools.task_plan.execute({ action: 'start', subjects: ['Inspect before editing'] }, {});
     expect(started).toMatchObject({ mode: 'plan', tasks: [{ subject: 'Inspect before editing', status: 'todo' }] });
     const reopened = new SessionStore(directory);
@@ -302,9 +306,9 @@ it('permits reference-validated Git reads in a persisted plan without allowing s
     const session = await sessions.create(workspace);
     const ctx = { cwd: workspace, userId: 'tester', sessionId: session.id };
     const tools = await toAgentToolSet(ctx, undefined, [], sessions);
-    await tools.task_plan.execute({ action: 'start', subjects: ['inspect'] }, {});
+    await sessions.savePlan(session.id,workspace,new SessionTaskManager().start(['inspect']));
     const resumed = await toAgentToolSet(ctx, undefined, [], new SessionStore(path.join(root, 'sessions')));
-    const read = { command: 'git status --short' };
+    const read = { command: 'git status --short', cwd: workspace };
     expect(await resumed.bash.beforeApproval(read)).toBeUndefined();
     expect(await resumed.bash.execute(read, {})).toMatchObject({ data: { stdout: expect.stringContaining('source.ts') } });
     for (const command of ['git add -- source.ts', 'git branch new-branch', 'git commit -m test', 'git status > output.txt', 'git status && echo done', 'echo changed > source.ts']) {
@@ -348,4 +352,33 @@ it('uses verified Git discovery in native permission Plan mode while retaining e
     expect(await readFile(path.join(workspace, 'source.ts'), 'utf8')).toBe('original');
     expect(execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: workspace, encoding: 'utf8' })).toBe('');
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+it('tracks normal engineering tasks without changing default permissions, including the real model absolute cwd form',async()=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'ocean-task-permission-'));
+  try{
+    const workspace=path.join(root,'repo');
+    await mkdir(workspace);
+    execFileSync('git',['init','-q'],{cwd:workspace});
+    await writeFile(path.join(workspace,'source.ts'),'original');
+    const sessions=new SessionStore(path.join(root,'sessions'));
+    const session=await sessions.create(workspace);
+    const ctx={cwd:workspace,userId:'tester',sessionId:session.id,permissionMode:'default' as const,permissionSources:new Set(['project'] as const)};
+    const tools=await toAgentToolSet(ctx,undefined,[],sessions);
+    const policy=new PermissionPolicy(workspace,undefined,{mode:'default',sessionId:session.id,sources:ctx.permissionSources});
+    const auth=createCliToolAuthorization(policy,undefined,tools);
+    const evaluate=(toolName:string,input:Record<string,unknown>)=>auth.evaluate({runId:'run',invocationId:'call',toolName,input});
+    expect(await tools.task_plan.execute({action:'start',subjects:['inspect','implement','verify']},{})).toMatchObject({mode:'auto'});
+    expect(policy.getMode()).toBe('default');
+    const read={command:'git status --short',cwd:workspace};
+    expect(await evaluate('bash',read)).toBe('allow');
+    expect(await tools.bash.execute(read,{})).toMatchObject({data:{stdout:expect.stringContaining('source.ts')}});
+    expect(await evaluate('file_edit',{path:'source.ts',old_string:'original',new_string:'changed'})).toBe('ask');
+    const sub=path.join(workspace,'sub');await mkdir(sub);
+    expect(await evaluate('bash',{command:'git status --short',cwd:sub})).toBe('ask');
+    expect(await tools.task_plan.execute({action:'update',id:'1',status:'done'},{})).toMatchObject({tasks:[{id:'1',status:'done'},{id:'2',status:'todo'},{id:'3',status:'todo'}]});
+    expect((await sessions.load(session.id,workspace)).plan?.tasks).toHaveLength(3);
+    expect(await readFile(path.join(workspace,'source.ts'),'utf8')).toBe('original');
+  }finally{await rm(root,{recursive:true,force:true});}
 });

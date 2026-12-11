@@ -212,7 +212,7 @@ def run():
                 elif any(marker in json.dumps(user) for marker in ('STATE_UPDATE_CASE', 'STATE_EXIT_PLAN_CASE', 'STATE_SKILL_CALL_CASE', 'STATE_MCP_CALL_CASE')):
                     marker, tool_name, arguments, expected, reply = next(row for row in [
                         ('STATE_UPDATE_CASE', 'task_plan', {'action': 'update', 'id': '1', 'status': 'done'}, 'done', 'STATE_UPDATE_COMPLETE'),
-                        ('STATE_EXIT_PLAN_CASE', 'task_plan', {'action': 'exit'}, 'Plan mode ended', 'STATE_EXIT_PLAN_COMPLETE'),
+                        ('STATE_EXIT_PLAN_CASE', 'task_plan', {'action': 'exit'}, 'Task list cleared', 'STATE_EXIT_PLAN_COMPLETE'),
                         ('STATE_SKILL_CALL_CASE', 'activate_skill', {'skill_name': 'acceptance-fixture'}, 'Fixture guidance.', 'STATE_SKILL_CALL_COMPLETE'),
                         ('STATE_MCP_CALL_CASE', 'mcp__fixture__echo', {'text': 'ACCEPTANCE_ECHO_UNIQUE_73'}, 'ACCEPTANCE_ECHO_UNIQUE_73', 'STATE_MCP_CALL_COMPLETE'),
                     ] if row[0] in json.dumps(user))
@@ -467,7 +467,7 @@ def run():
                 assert [task['subject'] for task in plan['tasks']] == ['ACCEPTANCE_TASK_ALPHA', 'ACCEPTANCE_TASK_BETA']
                 assert all(task['status'] == 'todo' for task in plan['tasks'])
                 query('/tasks')
-                wait(lambda s: 'Plan mode: plan' in s and 'ACCEPTANCE_TASK_ALPHA' in s and 'ACCEPTANCE_TASK_BETA' in s and 'Type your query' in s, 'persisted task list displayed')
+                wait(lambda s: 'Task list' in s and 'ACCEPTANCE_TASK_ALPHA' in s and 'ACCEPTANCE_TASK_BETA' in s and 'Type your query' in s, 'persisted task list displayed')
                 def real_turn(prompt, reply):
                     before = len(requests)
                     query(prompt)

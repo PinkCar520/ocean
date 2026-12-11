@@ -339,10 +339,25 @@ export async function toAgentToolSet(
   };
   const taskPlan = localToolSet.task_plan;
   const inPlan = async () => permissionPolicy.getMode() === 'plan' || await taskPlan.isPlanMode();
+  // Normalize only the active execution root, not arbitrary directories or
+  // model-supplied claims. Keep original input for exact grants and rules.
+  const verifiedDefaultBashCwd = async (input: any, cwd: string): Promise<boolean> => {
+    if (!input?.cwd || input.cwd === '.') return true;
+    if (typeof input.cwd !== 'string' || !path.isAbsolute(input.cwd)) return false;
+    const security = new SecurityEngine(cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+    const resolved = await security.resolveWorkspacePath(input.cwd);
+    return resolved === await security.resolveWorkspacePath('.');
+  };
+  const evaluateBash = async (input: Record<string, unknown>) => {
+    try {
+      const execution = await executionContext();
+      return bashPermissionDecision(input, permissionPolicy, await verifiedDefaultBashCwd(input, execution.cwd));
+    } catch { return 'deny' as const; }
+  };
   const planBashBlocked = async (input: any, cwd: string) => {
-    if (!isPlanReadOnlyGit(input)) return true;
-    try { return (await bashPathRestriction(input, cwd)) !== undefined; }
-    catch { return true; }
+    try {
+      return !isPlanReadOnlyGit(input, await verifiedDefaultBashCwd(input,cwd)) || (await bashPathRestriction(input, cwd)) !== undefined;
+    } catch { return true; }
   };
   const skillHasRules = (input: any) => !!skills.find(skill => skill.manifest.name === input?.skill_name)?.manifest['allowed-tools']?.length;
   const tools: Record<string, AgentTool> = Object.fromEntries(
@@ -484,6 +499,7 @@ export async function toAgentToolSet(
           additionalPermission: async (input: any) => structuredGitRestriction(input, permissionPolicy),
         } : {}),
         ...(name === 'bash' ? {
+          bashDecision: evaluateBash,
           additionalPermission: async (input: any) => {
             try { return await bashPathRestriction(input, (await executionContext()).cwd); }
             catch { return 'deny' as const; }
@@ -519,7 +535,7 @@ export async function toAgentToolSet(
           }
           if (name === 'activate_skill' && skillHasRules(input) && permissionPolicy.getMode() === 'dontAsk' && !permissionPolicy.skillCommandPolicyVersion(input.skill_name))
             return 'dontAsk mode blocks Skill activation without an explicit allow rule.';
-          if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
+          if (name !== 'task_plan' && name !== 'bash' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.`;
           }
           if (name === 'task_plan') {
@@ -541,7 +557,7 @@ export async function toAgentToolSet(
               if (result.requiresResolvedApproval) return 'Resolved filesystem path requires approval; retry with the canonical target path.';
             } catch (error) { return (error as Error).message; }
           }
-          return (name === 'bash' ? bashPermissionDecision(input, permissionPolicy) : permissionPolicy.evaluate(name, input)) === 'deny'
+          return (name === 'bash' ? await evaluateBash(input) : permissionPolicy.evaluate(name, input)) === 'deny'
             ? `Permission policy denied ${name}. Check the active Ocean settings.`
             : undefined;
         },
@@ -551,10 +567,10 @@ export async function toAgentToolSet(
               (input?.action === 'pull' && permissionPolicy.evaluate('bash', { command: gitPullCommand }) === 'deny'))) {
             return { error: 'Permission policy denied the corresponding Git shell command.' };
           }
-          if (name !== 'task_plan' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
+          if (name !== 'task_plan' && name !== 'bash' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return { error: `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.` };
           }
-          if ((name === 'bash' ? bashPermissionDecision(input, permissionPolicy) : permissionPolicy.evaluate(name, input)) === 'deny') {
+          if ((name === 'bash' ? await evaluateBash(input) : permissionPolicy.evaluate(name, input)) === 'deny') {
             return { error: `Permission policy denied ${name}. Check the active Ocean settings.` };
           }
           const policyVersion = permissionPolicy.getPolicyVersion();

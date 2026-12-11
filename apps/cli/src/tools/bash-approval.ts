@@ -36,7 +36,7 @@ export function inspectBashCommand(input: Record<string, unknown>) {
 
 /** Whole-command restrictions and every subcommand are checked first.
  * Only independently allowed or proven read-only segments may proceed. */
-export function bashPermissionDecision(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getMode'>>): 'allow' | 'ask' | 'deny' {
+export function bashPermissionDecision(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getMode'>>, verifiedDefaultCwd = false): 'allow' | 'ask' | 'deny' {
   const review = inspectBashCommand(input);
   const current = policy.evaluateDecision('bash', input);
   const parts = review.parsed.map(segment => policy.evaluateDecision('bash', { ...input, command: segment.text }));
@@ -49,7 +49,7 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
   // policy decisions retain precedence. Path and sandbox checks are
   // still performed by the Host before approval and execution.
   const nativePlan = policy.getMode?.() === 'plan';
-  const planRead = nativePlan && isPlanReadOnlyGit(input);
+  const planRead = nativePlan && isPlanReadOnlyGit(input, verifiedDefaultCwd);
   if (nativePlan && !planRead) return 'deny';
   const explicitDeny = (d: PermissionDecision) => d.action === 'deny' && d.source !== 'default' &&
     !(planRead && d.source === 'plan' && !d.managedRulesOnly);
@@ -71,7 +71,7 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
   const authorized = review.parsed.every((segment,i) => {
     const part = parts[i];
     if (part.action === 'allow' && ['rule','session','mode'].includes(part.source)) return true;
-    return !current.managedRulesOnly && (!input.cwd || input.cwd === '.') && part.action !== 'deny' &&
+    return !current.managedRulesOnly && (!input.cwd || input.cwd === '.' || verifiedDefaultCwd) && part.action !== 'deny' &&
       (!!literalBashReadOnly(segment) || !!referenceBashCreatePaths(policy.getMode?.() ?? 'default',segment.words));
   });
   if (authorized) return 'allow';
@@ -81,8 +81,8 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
 /** Plan-mode Git discovery reuses the reference-derived literal flag and
  * AST evidence. Never allow a sequence, redirect, env assignment or shell
  * state change merely because its last command is a Git read. */
-export function isPlanReadOnlyGit(input: Record<string, unknown>): boolean {
-  if (!input || (input.cwd && input.cwd !== '.')) return false;
+export function isPlanReadOnlyGit(input: Record<string, unknown>, verifiedDefaultCwd = false): boolean {
+  if (!input || (input.cwd && input.cwd !== '.' && !verifiedDefaultCwd)) return false;
   const review = inspectBashCommand(input);
   if (review.parsed.length !== 1 || !literalBashReadOnly(review.parsed[0])?.git) return false;
   const reference = analyzeReferenceBash(input.command);

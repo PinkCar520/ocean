@@ -6,6 +6,8 @@ import type { DenialEvent } from '../utils/permissions/recentDenials.js';
 export interface CliToolGate {
   requiresApproval?: boolean | ((input: unknown) => boolean);
   beforeApproval?: (input: unknown) => Promise<string | undefined> | string | undefined;
+  /** Host-resolved cwd evidence; model input cannot assert this authority. */
+  bashDecision?: (input: Record<string, unknown>) => Promise<'allow' | 'ask' | 'deny'>;
   commandGrantEligible?: (input: unknown) => boolean | Promise<boolean>;
   commandRulesMatch?: (input: unknown, scopes: readonly (readonly string[] | null)[]) => boolean | Promise<boolean>;
   permissionServer?: string;
@@ -35,7 +37,7 @@ export function createCliToolAuthorization(
       const input = context.input as Record<string, unknown>;
       const tool = tools[context.toolName];
       const policyDecision = context.toolName === 'bash' && typeof policy.evaluateDecision === 'function'
-        ? bashPermissionDecision(input, policy) : policy.evaluate(context.toolName, input, tool?.permissionServer);
+        ? await (tool?.bashDecision?.(input) ?? bashPermissionDecision(input, policy)) : policy.evaluate(context.toolName, input, tool?.permissionServer);
       const denied = (reason: string) => {
         try { onDenied?.({ invocationId: context.invocationId, toolName: context.toolName, input, reason }); } catch { /* telemetry cannot change authorization */ }
         return 'deny' as const;
