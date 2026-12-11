@@ -499,7 +499,10 @@ export async function toAgentToolSet(
           additionalPermission: async (input: any) => structuredGitRestriction(input, permissionPolicy),
         } : {}),
         ...(name === 'bash' ? {
-          bashDecision: evaluateBash,
+          verifyBashDefaultCwd: async input => {
+            try { return await verifiedDefaultBashCwd(input, (await executionContext()).cwd); }
+            catch { return false; }
+          },
           additionalPermission: async (input: any) => {
             try { return await bashPathRestriction(input, (await executionContext()).cwd); }
             catch { return 'deny' as const; }

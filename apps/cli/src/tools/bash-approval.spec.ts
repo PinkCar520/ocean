@@ -141,3 +141,17 @@ it('adapts the complete reference parser and its path/semantic analysis at the l
   expect(referenceBashCreatePaths('acceptEdits',['touch','../other'])).toBeUndefined();
   expect(referenceBashCreatePaths('acceptEdits',['rm','README.md'])).toBeUndefined();
 });
+
+
+it('uses host cwd evidence without replacing the caller permission policy or explicit rules',async()=>{
+  const input={command:'git status --short',cwd:'/trusted/workspace'};
+  const context={runId:'run',invocationId:'call',toolName:'bash',input};
+  const makePolicy=(action:'allow'|'ask'|'deny',source:string)=>({
+    evaluate:()=>action,evaluateDecision:()=>({action,source}),getMode:()=> 'default',
+  }) as unknown as PermissionPolicy;
+  const tools={bash:{verifyBashDefaultCwd:async()=>true}};
+  expect(await createCliToolAuthorization(makePolicy('ask','default'),undefined,tools).evaluate(context)).toBe('allow');
+  expect(await createCliToolAuthorization(makePolicy('deny','deny-rule'),undefined,tools).evaluate(context)).toBe('deny');
+  expect(await createCliToolAuthorization(makePolicy('ask','rule'),undefined,tools).evaluate(context)).toBe('ask');
+  expect(await createCliToolAuthorization(makePolicy('ask','default'),undefined,{bash:{verifyBashDefaultCwd:async()=>{throw new Error('cwd unavailable');}}}).evaluate(context)).toBe('ask');
+});
