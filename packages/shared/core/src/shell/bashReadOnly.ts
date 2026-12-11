@@ -41,13 +41,13 @@ export function splitLiteralBash(command: unknown): LiteralBashSegment[] | undef
 export type BashReadOnly = { paths: string[]; filesOnly?: boolean; git?: boolean };
 const safePath = (v: string) => !!v && !v.startsWith('-') && !v.startsWith('/') &&
   !v.includes(':') && !v.includes('~') && !v.split('/').includes('..') && !/[\x00-\x1f\x7f]/.test(v);
-const fileOperands = (values: string[], allowFlags: RegExp): string[] | undefined => {
+const fileOperands = (values: string[], allowFlags: RegExp, pathAllowed = safePath): string[] | undefined => {
   const paths: string[] = [];
   let options = true;
   for (const v of values) {
     if (options && v === '--') { options = false; continue; }
     if (options && v.startsWith('-')) { if (!allowFlags.test(v)) return; continue; }
-    if (!safePath(v)) return;
+    if (!pathAllowed(v)) return;
     paths.push(v);
   }
   return paths;
@@ -55,20 +55,25 @@ const fileOperands = (values: string[], allowFlags: RegExp): string[] | undefine
 
 /** Reference shared Git flag map, with a bounded Host path-checked subset.
  * Recursive search and unsupported options remain interactive. */
-export function literalBashReadOnly(segment: LiteralBashSegment): BashReadOnly | undefined {
+export function literalBashReadOnly(segment: LiteralBashSegment, hostScopedPaths = false): BashReadOnly | undefined {
   const [exe, ...args] = segment.words;
   if (!/^[a-z]+$/.test(exe) || !(segment.text === exe || segment.text.startsWith(exe + ' '))) return;
+  // Absolute operands and cd are only candidates when a trusted Host
+  // validates every effective path. Do not confer authority in the parser.
+  const pathAllowed = (value: string) => safePath(value) || (hostScopedPaths &&
+    value.startsWith('/') && !value.startsWith('//') && safePath(value.slice(1)));
+  if (exe === 'cd' && hostScopedPaths && args.length === 1 && pathAllowed(args[0])) return { paths: args };
   if (['pwd', 'whoami'].includes(exe) && !args.length) return { paths: [] };
   if (exe === 'echo' && args.every(v => /^[a-zA-Z0-9 _=.-]*$/.test(v))) return { paths: [] };
   if (exe === 'ls') {
-    const paths = fileOperands(args, /^-[alh1trSFiud]+$/);
+    const paths = fileOperands(args, /^-[alh1trSFiud]+$/, pathAllowed);
     return paths ? { paths: paths.length ? paths : ['.'] } : undefined;
   }
   if (['cat','wc','head','tail'].includes(exe)) {
     const rest = [...args];
     if (['head','tail'].includes(exe) && rest[0] === '-n' && /^\d{1,7}$/.test(rest[1] ?? '')) rest.splice(0,2);
     const flags = exe === 'cat' ? /^-[nbEsTuv]+$/ : exe === 'wc' ? /^-[clmwL]+$/ : /^-(?:n\d{1,7}|\d{1,7})$/;
-    const paths = fileOperands(rest, flags);
+    const paths = fileOperands(rest, flags, pathAllowed);
     return paths ? { paths, filesOnly: true } : undefined;
   }
   if (exe === 'grep' || exe === 'rg') return literalSearchOperands(exe, args, safePath);

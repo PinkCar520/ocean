@@ -25,6 +25,25 @@ function gitRuleRestrictions(command: unknown, policy: Pick<PermissionPolicy, 'e
   return decisions.filter(d => (d.source === 'rule' || d.source === 'deny-rule') && d.action !== 'allow');
 }
 
+/** A separate, bounded path-aware read candidate. The decision requires
+ * Host evidence and independent AST agreement, not merely this classifier.
+ * A leading cd must succeed before subsequent reads execute. */
+export function scopedBashRead(input: Record<string, unknown>) {
+  const segments = splitLiteralBash(input.command);
+  if (!segments?.length || segments.some(s => s.operator && s.operator !== '&&' && s.operator !== '|')) return;
+  const reads = segments.map(segment => literalBashReadOnly(segment, true));
+  if (reads.some(read => !read || read.git)) return;
+  const cd = segments[0].words[0] === 'cd';
+  if (segments.some((segment, i) => segment.words[0] === 'cd' && i !== 0) ||
+      (cd && segments.length > 1 && segments[0].operator !== '&&')) return;
+  if (!cd && !segments.some(segment => !literalBashReadOnly(segment))) return;
+  const reference = analyzeReferenceBash(input.command);
+  if (reference.kind !== 'simple' || reference.commands.length !== segments.length ||
+      reference.commands.some((item, i) => item.command.envVars.length || item.command.redirects.length ||
+        JSON.stringify(item.command.argv) !== JSON.stringify(segments[i].words))) return;
+  return { segments, reads: reads.map(read => read!), cd };
+}
+
 export function inspectBashCommand(input: Record<string, unknown>) {
   const parsed = splitLiteralBash(input.command);
   if (!parsed) return { segments: [] as string[], parsed: [], reason: 'Shell syntax requires review' };
@@ -36,7 +55,7 @@ export function inspectBashCommand(input: Record<string, unknown>) {
 
 /** Whole-command restrictions and every subcommand are checked first.
  * Only independently allowed or proven read-only segments may proceed. */
-export function bashPermissionDecision(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getMode'>>, verifiedDefaultCwd = false): 'allow' | 'ask' | 'deny' {
+export function bashPermissionDecision(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getMode'>>, verifiedDefaultCwd = false, verifiedScopedRead = false): 'allow' | 'ask' | 'deny' {
   const review = inspectBashCommand(input);
   const current = policy.evaluateDecision('bash', input);
   const parts = review.parsed.map(segment => policy.evaluateDecision('bash', { ...input, command: segment.text }));
@@ -64,6 +83,12 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
   if (reference.commands.length !== review.parsed.length ||
       reference.commands.some((item,i) => item.command.envVars.length || item.command.redirects.length ||
         JSON.stringify(item.command.argv) !== JSON.stringify(review.parsed[i].words))) return 'ask';
+  if (scopedBashRead(input)) {
+    const decisions = [current, ...parts, ...normalizedRestrictions];
+    if (verifiedScopedRead && (!input.cwd || input.cwd === '.' || verifiedDefaultCwd) &&
+        decisions.every(d => !d.managedRulesOnly && d.action !== 'deny')) return 'allow';
+    return current.action === 'deny' ? 'deny' : 'ask';
+  }
   // Relative operands after a shell state/cwd change cannot inherit checks
   // performed against the original working directory.
   if (review.parsed.length > 1 && review.parsed.some(segment => changesShellState(segment.words[0]))) return 'ask';

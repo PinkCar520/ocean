@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
-import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions } from './bash-approval.js';
+import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, scopedBashRead } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 
@@ -154,4 +154,18 @@ it('uses host cwd evidence without replacing the caller permission policy or exp
   expect(await createCliToolAuthorization(makePolicy('deny','deny-rule'),undefined,tools).evaluate(context)).toBe('deny');
   expect(await createCliToolAuthorization(makePolicy('ask','rule'),undefined,tools).evaluate(context)).toBe('ask');
   expect(await createCliToolAuthorization(makePolicy('ask','default'),undefined,{bash:{verifyBashDefaultCwd:async()=>{throw new Error('cwd unavailable');}}}).evaluate(context)).toBe('ask');
+});
+
+it('requires Host proof for cwd-changing reads and preserves explicit restrictions', async () => {
+  const command = 'cd src && ls | head -60 && wc -l index.ts';
+  expect(scopedBashRead({command})?.cd).toBe(true);
+  const context={runId:'r',invocationId:'c',toolName:'bash',input:{command}};
+  const policy=(source:string,action:string)=>({evaluate:()=>action,evaluateDecision:()=>({source,action}),getMode:()=> 'default'}) as unknown as PermissionPolicy;
+  expect(await createCliToolAuthorization(policy('default','ask'),undefined,{bash:{}}).evaluate(context)).toBe('ask');
+  const tools={bash:{verifyBashScopedRead:async()=>true}};
+  expect(await createCliToolAuthorization(policy('default','ask'),undefined,tools).evaluate(context)).toBe('allow');
+  expect(await createCliToolAuthorization(policy('rule','ask'),undefined,tools).evaluate(context)).toBe('ask');
+  expect(await createCliToolAuthorization(policy('deny-rule','deny'),undefined,tools).evaluate(context)).toBe('deny');
+  for(const unsafe of ['cd src && git status','cd src && touch x','cd src && cd sub && ls','cd src | ls','cd src; ls'])
+    expect(scopedBashRead({command:unsafe}),unsafe).toBeUndefined();
 });

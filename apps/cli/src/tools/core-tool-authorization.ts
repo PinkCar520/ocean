@@ -11,6 +11,7 @@ export interface CliToolGate {
   beforeApproval?: (input: unknown) => Promise<string | undefined> | string | undefined;
   /** Host-resolved cwd evidence; model input cannot assert this authority. */
   verifyBashDefaultCwd?: (input: Record<string, unknown>) => Promise<boolean>;
+  verifyBashScopedRead?: (input: Record<string, unknown>) => Promise<boolean>;
   commandGrantEligible?: (input: unknown) => boolean | Promise<boolean>;
   commandRulesMatch?: (input: unknown, scopes: readonly (readonly string[] | null)[]) => boolean | Promise<boolean>;
   permissionServer?: string;
@@ -41,7 +42,7 @@ export function createCliToolAuthorization(
       const tool = tools[context.toolName];
       const capture=debugCaptureToken();
       const policyDecision = context.toolName === 'bash' && typeof policy.evaluateDecision === 'function'
-        ? bashPermissionDecision(input, policy, await tool?.verifyBashDefaultCwd?.(input).catch(() => false)) : policy.evaluate(context.toolName, input, tool?.permissionServer);
+        ? bashPermissionDecision(input, policy, await tool?.verifyBashDefaultCwd?.(input).catch(() => false), await tool?.verifyBashScopedRead?.(input).catch(() => false)) : policy.evaluate(context.toolName, input, tool?.permissionServer);
       const denied = (reason: string, stage:PermissionDenialStage) => {
         try { recordPermissionDenial(capture,context.invocationId,context.toolName,stage); } catch { /* diagnostics cannot change authorization */ }
         try { onDenied?.({ invocationId: context.invocationId, toolName: context.toolName, input, reason }); } catch { /* telemetry cannot change authorization */ }

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, readFile, realpath, symlink } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -381,4 +381,42 @@ it('tracks normal engineering tasks without changing default permissions, includ
     expect((await sessions.load(session.id,workspace)).plan?.tasks).toHaveLength(3);
     expect(await readFile(path.join(workspace,'source.ts'),'utf8')).toBe('original');
   }finally{await rm(root,{recursive:true,force:true});}
+});
+
+it('validates a leading literal cd and read pipeline against the effective workspace directory', async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'ocean-bash-cd-'));
+  const root = await realpath(temp);
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'ocean-bash-outside-'));
+  try {
+    const sub = path.join(root, 'restored-src', 'src');
+    await mkdir(path.join(sub, 'commands'), {recursive:true});
+    await writeFile(path.join(sub, 'commands', 'help.ts'), 'fixture');
+    await writeFile(path.join(sub, 'commands.ts'), 'one\\ntwo\\n'.replaceAll('\\n','\n'));
+    await writeFile(path.join(sub, 'protected.txt'), 'private');
+    await writeFile(path.join(sub, 'ask.txt'), 'ask');
+    await mkdir(path.join(root, '.ocean'));
+    await writeFile(path.join(root, '.ocean', 'settings.json'), JSON.stringify({
+      deny: ['Read(./restored-src/src/protected.txt)'], ask: ['Read(./restored-src/src/ask.txt)'],
+    }));
+    await symlink(outside, path.join(root, 'escape'), 'dir');
+    const ctx = {cwd:root,userId:'tester',sessionId:'cd-test',permissionSources:new Set(['project','local'] as const)};
+    const tools = await toAgentToolSet(ctx);
+    const policy = new PermissionPolicy(root,undefined,{sessionId:'cd-test',sources:ctx.permissionSources});
+    const auth = createCliToolAuthorization(policy,undefined,tools);
+    const evaluate = (command:string) => auth.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}});
+    const command = 'cd "' + sub + '" && ls commands/ | head -60 && wc -l commands.ts';
+    expect(await evaluate(command)).toBe('allow');
+    expect(await evaluate('cd restored-src/src')).toBe('allow');
+    expect(await evaluate('cd restored-src/src && cat commands.ts')).toBe('allow');
+    expect(await evaluate('wc -l "' + path.join(sub,'commands.ts') + '"')).toBe('allow');
+    expect(await tools.bash.execute({command},{})).toMatchObject({data:{stdout:expect.stringContaining('help.ts')}});
+    expect(await evaluate('cd restored-src/src && cat protected.txt')).toBe('deny');
+    expect(await evaluate('cd restored-src/src && cat ask.txt')).toBe('ask');
+    expect(await evaluate('cd escape && ls')).toBe('deny');
+    expect(await evaluate('cd "' + outside + '" && ls')).toBe('deny');
+    for (const unsafe of ['cd restored-src/src && git status','cd restored-src/src && touch new.txt','cd restored-src && cd src && ls',
+      'cd restored-src/src | ls','cd restored-src/src || ls','cd restored-src/src; ls','cd "$HOME" && ls']) {
+      expect(await evaluate(unsafe), unsafe).not.toBe('allow');
+    }
+  } finally { await rm(temp,{recursive:true,force:true}); await rm(outside,{recursive:true,force:true}); }
 });

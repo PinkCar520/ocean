@@ -1,5 +1,5 @@
 import { executeTool } from './base.js';
-import { bashPermissionDecision, bashPermissionSuggestions, inspectBashCommand, isPlanReadOnlyGit } from './bash-approval.js';
+import { bashPermissionDecision, bashPermissionSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from './bash-approval.js';
 import { literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
@@ -278,9 +278,45 @@ export async function toAgentToolSet(
     const decisions = [...candidates].map(candidate => permissionPolicy.internalPathRestriction(candidate, input?.action !== 'list'));
     return decisions.find(decision => decision?.action === 'deny') ?? decisions.find(decision => decision?.action === 'ask');
   };
+  const verifyScopedBashRead = async (input: Record<string, unknown>, cwd: string): Promise<{
+    decision: 'deny' | 'ask' | 'allow'; directory?: string;
+  } | undefined> => {
+    const candidate = scopedBashRead(input);
+    if (!candidate) return;
+    const security = new SecurityEngine(cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
+    let effective = await security.resolveWorkspacePath(String(input.cwd || '.'));
+    let ask = false;
+    if (!security.auditCommand(String(input.command)).allowed) return { decision: 'deny' };
+    for (const [i, read] of candidate.reads.entries()) {
+      const segment = candidate.segments[i];
+      if (!security.auditCommand(segment.text).allowed) return { decision: 'deny' };
+      for (const operand of read.paths) {
+        const lexical = path.resolve(effective, operand);
+        const resolved = await security.resolveReadablePath(lexical);
+        security.assertReadablePath(lexical);
+        for (const target of new Set([lexical, resolved])) {
+          const rule = permissionPolicy.internalPathRestriction(target, false);
+          const decision = permissionPolicy.evaluateDecision('file_read', {path: target});
+          if (rule?.action === 'deny' || decision.action === 'deny') return { decision: 'deny' };
+          if (rule?.action === 'ask' || decision.action === 'ask') ask = true;
+        }
+        const info = await lstat(resolved).catch(() => undefined);
+        if (segment.words[0] === 'cd') {
+          // Reject aliases: shell logical cwd and canonical cwd could differ.
+          // The verified directory is later passed directly to the executor,
+          // avoiding CDPATH and shell-dependent directory lookup.
+          if (lexical !== resolved || !info?.isDirectory()) return { decision: 'deny' };
+          effective = resolved;
+        } else if (read.filesOnly && !info?.isFile()) ask = true;
+      }
+    }
+    return { decision: ask ? 'ask' : 'allow', ...(candidate.cd && { directory: effective }) };
+  };
   // Every newly auto-approved literal read path shares the existing
   // resolved workspace and credential boundaries of the native read tools.
   const bashPathRestriction = async (input: any, cwd: string): Promise<'deny' | 'ask' | undefined> => {
+    const scoped = await verifyScopedBashRead(input, cwd);
+    if (scoped) return scoped.decision === 'allow' ? undefined : scoped.decision;
     const roots = [...permissionPolicy.getAdditionalWorkingDirectories().keys()];
     const workDir = await new SecurityEngine(cwd, roots).resolveWorkspacePath(input.cwd || '.');
     const security = new SecurityEngine(workDir, roots);
@@ -351,7 +387,7 @@ export async function toAgentToolSet(
   const evaluateBash = async (input: Record<string, unknown>) => {
     try {
       const execution = await executionContext();
-      return bashPermissionDecision(input, permissionPolicy, await verifiedDefaultBashCwd(input, execution.cwd));
+      return bashPermissionDecision(input, permissionPolicy, await verifiedDefaultBashCwd(input, execution.cwd), (await verifyScopedBashRead(input, execution.cwd))?.decision === 'allow');
     } catch { return 'deny' as const; }
   };
   const planBashBlocked = async (input: any, cwd: string) => {
@@ -503,6 +539,10 @@ export async function toAgentToolSet(
             try { return await verifiedDefaultBashCwd(input, (await executionContext()).cwd); }
             catch { return false; }
           },
+          verifyBashScopedRead: async input => {
+            try { return (await verifyScopedBashRead(input, (await executionContext()).cwd))?.decision === 'allow'; }
+            catch { return false; }
+          },
           additionalPermission: async (input: any) => {
             try { return await bashPathRestriction(input, (await executionContext()).cwd); }
             catch { return 'deny' as const; }
@@ -631,7 +671,17 @@ export async function toAgentToolSet(
           if (name === 'bash') {
             try {
               if (await inPlan() && await planBashBlocked(input, execution.cwd)) return { error: 'Plan mode permits only verified read-only Git commands through Bash.' };
-              if (await bashPathRestriction(input, execution.cwd) === 'deny') return { error: 'Bash path or command denied by active policy.' };
+              const scoped = await verifyScopedBashRead(input, execution.cwd);
+              if (scoped?.decision === 'deny' || await bashPathRestriction(input, execution.cwd) === 'deny')
+                return { error: 'Bash path or command denied by active policy.' };
+              if (scoped?.directory) {
+                const candidate = scopedBashRead(input)!;
+                // Bash calls are stateless. Run the read-only suffix directly
+                // in the verified canonical directory, not via shell CDPATH.
+                // A lone cd validates the directory without changing Host cwd.
+                const command = candidate.segments.slice(1).map(s => s.text + (s.operator ? ' ' + s.operator + ' ' : '')).join('') || 'cd .';
+                executionInput = { ...input, cwd: scoped.directory, command };
+              }
             } catch (error) { return { error: (error as Error).message }; }
           }
           if (name === 'powershell' && await checkPowerShellSubcommandPolicy(input, execution.cwd,
