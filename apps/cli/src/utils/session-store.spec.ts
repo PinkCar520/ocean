@@ -46,6 +46,22 @@ describe('CLI local session store', () => {
     expect((await store.openPlanFile(blankFork.id, tempRoot)).read()).toBeUndefined();
   });
 
+  it('rotates plan document identity on clear and preserves it across resume', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-session-plan-clear-'));
+    const root = path.join(tempRoot, 'sessions');
+    const store = new SessionStore(root);
+    const session = await store.create(tempRoot);
+    const before = await store.openPlanFile(session.id, tempRoot);
+    await before.write('Previous plan', undefined, () => {});
+    await store.save(session.id, tempRoot, [], { resetPlanFile: true });
+    const after = await new SessionStore(root).openPlanFile(session.id, tempRoot);
+    expect(after.path).not.toBe(before.path);
+    expect(after.read()).toBeUndefined();
+    expect(before.read()?.content).toBe('Previous plan');
+    const fork = await store.fork(session.id, tempRoot);
+    expect((await store.openPlanFile(fork.id, tempRoot)).read()).toBeUndefined();
+  });
+
   it('binds a private plan to the root session and rejects child and foreign session access', async () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-session-plan-'));
     const root = path.join(tempRoot, 'sessions');

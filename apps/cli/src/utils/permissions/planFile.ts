@@ -12,14 +12,15 @@ export class PlanFile {
   readonly path:string;
   private readonly directory:string;
   private readonly directoryIdentity:{dev:number;ino:number};
-  constructor(rootDir:string,id:string,workspace:string){
+  constructor(rootDir:string,id:string,workspace:string,generation?:string){
     const root=storageRoot(rootDir);
     const directory=path.join(root,'plans');
     try{mkdirSync(directory,{mode:0o700});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
     if(!privateDirectory(directory))throw new Error('Unsafe private plan directory.');
     const info=lstatSync(directory);
     this.directory=directory;this.directoryIdentity={dev:info.dev,ino:info.ino};
-    this.path=path.join(directory,internalDigest(JSON.stringify([realpathSync(workspace),id]))+'.md');
+    const identity = generation === undefined ? [realpathSync(workspace),id] : [realpathSync(workspace),id,generation];
+    this.path=path.join(directory,internalDigest(JSON.stringify(identity))+'.md');
   }
   verify():void{
     if(!privateDirectory(this.directory))throw new Error('Plan directory is no longer private.');

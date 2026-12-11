@@ -21,6 +21,7 @@ import { buildSystemPrompt } from '../llm/chat.js';
 import { runOceanCoreLocal } from '../llm/core-local-runtime.js';
 import { createCliToolAuthorization } from '../tools/core-tool-authorization.js';
 import { createInteractivePlanModeTools, isPlanModeTool } from '../tools/planMode.js';
+import { executePlanCommand } from './commands/planCommand.js';
 import { bindPlanFileTools } from '../tools/planFileTools.js';
 import { inspectBashCommand } from '../tools/bash-approval.js';
 import { compactContext, type CompactionMetrics } from '../llm/compaction.js';
@@ -330,9 +331,12 @@ export function InkApp(props: InkAppProps) {
     const manualSkill = manualSkillInput(trimmed,props.skills);
     const mcpPrompt = !manualSkill && isMcpPromptCommand(trimmed);
     if (trimmed.startsWith('/') && !mcpPrompt && (builtinCommandName(trimmed) || !manualSkill)) {
-      try { await handleCommand(trimmed); }
-      catch (err) { inputQueue.setPaused(props.activeSession.session.id,true); setCommandOutput(err instanceof Error ? err.message : String(err)); setCommandType('error'); }
-      return;
+      try {
+        const prompt = await handleCommand(trimmed);
+        if (!prompt) return;
+        trimmed = prompt;
+      }
+      catch (err) { inputQueue.setPaused(props.activeSession.session.id,true); setCommandOutput(err instanceof Error ? err.message : String(err)); setCommandType('error'); return; }
     }
 
     const userMsg: ModelMessage = { role: 'user', content: trimmed };
@@ -637,7 +641,7 @@ export function InkApp(props: InkAppProps) {
         setContextMetrics(undefined);
         const id = props.activeSession.session.id;
         await props.sessionLifecycle?.end(id, 'clear');
-        props.activeSession.session = await props.sessionStore.save(id, props.workspace, []);
+        props.activeSession.session = await props.sessionStore.save(id, props.workspace, [], { resetPlanFile: true });
         setMessages([]);
         await props.sessionLifecycle?.start(id, 'clear');
         setCommandOutput('Conversation cleared');
@@ -687,6 +691,22 @@ export function InkApp(props: InkAppProps) {
         if (!args) setResumeOpen(true);
         else await resumeSession(args);
         break;
+      }
+
+      case 'plan': {
+        if (!props.setSessionMode) throw new Error('Plan mode is unavailable in this host.');
+        const id = props.activeSession.session.id;
+        const file = await props.sessionStore.openPlanFile(id, props.workspace);
+        const result = await executePlanCommand({
+          args, file, policy: permissionPolicy, sessionId: id,
+          verify: () => {
+            props.toolContext.verifyWorkspaceTrust?.();
+            if (props.activeSession.session.id !== id) throw new Error('Planning session changed.');
+          },
+        });
+        setCommandOutput(result.message);
+        setCommandType('help');
+        return result.prompt;
       }
 
       case 'tasks': {

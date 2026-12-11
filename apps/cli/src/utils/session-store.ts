@@ -103,6 +103,8 @@ export interface StoredSession {
   coreTurn?: { runId: string; ownerPid?: number; promptIndex?: number; promptCount?: number; finalText?: CoreFinalTextReceipt; stopFeedback?: CoreStopFeedbackReceipt };
   subagent?: { ownerPid?: number; updatedAt?: string; parentSessionId: string; toolCallId: string; agent: string; inputDigest: string; status: 'prepared' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'; result?: unknown; error?: string };
   plan?: TaskPlanSnapshot;
+  /** Private document generation; /clear rotates identity without deleting history files. */
+  planGeneration?: string;
   compaction?: Compaction;
   /** Validated proactive summary candidate; not an active transcript boundary. */
   sessionMemory?: Compaction;
@@ -135,7 +137,7 @@ export class SessionStore {
     const session=await this.loadPersisted(id,workspace);
     if(session.subagent)throw new Error('Root plan files are unavailable to child sessions.');
     await this.ensureDirectory();
-    return new PlanFile(this.rootDir,id,workspace);
+    return new PlanFile(this.rootDir,id,workspace,session.planGeneration);
   }
 
   /** Expose only the current validated summary, never the raw session record. */
@@ -646,8 +648,13 @@ export class SessionStore {
     }
   }
 
-  async save(id: string, workspace: string, messages: ModelMessage[]): Promise<StoredSession> {
+  async save(id: string, workspace: string, messages: ModelMessage[], options: { resetPlanFile?: boolean } = {}): Promise<StoredSession> {
     const session = await this.load(id, workspace);
+    if (options.resetPlanFile) {
+      if (messages.length || session.subagent || session.coreTurn?.ownerPid !== undefined)
+        throw new Error('Cannot reset plan identity for an active, child or nonempty session.');
+      session.planGeneration = randomUUID();
+    }
     validateTranscript(messages);
     const serialized = JSON.stringify(messages);
     if (Buffer.byteLength(serialized, 'utf-8') > MAX_SESSION_BYTES) {
@@ -663,7 +670,7 @@ export class SessionStore {
     session.updatedAt = new Date().toISOString();
     if (session.title === 'New session') session.title = firstUserText(messages) || session.title;
     // An untouched empty draft stays in memory instead of creating an empty session file.
-    if (messages.length === 0 && this.drafts.has(id)) return session;
+    if (messages.length === 0 && this.drafts.has(id) && !options.resetPlanFile) return session;
     await this.write(session);
     return session;
   }
@@ -780,6 +787,9 @@ export class SessionStore {
     }
     validateTranscript(session.messages);
     if (session.messageChain !== undefined) assertMessageChain(session.id, session.messages, session.messageChain);
+    if (session.planGeneration !== undefined && (typeof session.planGeneration !== 'string' ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(session.planGeneration)))
+      throw new Error('Invalid plan file generation.');
     if (session.plan !== undefined && !isTaskPlanSnapshot(session.plan)) {
       throw new Error('Invalid session task plan.');
     }

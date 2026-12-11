@@ -7,7 +7,8 @@ it('keeps help, completion and the actual native dispatch names in sync', () => 
   const dispatch = source.slice(source.indexOf('switch (command)'), source.indexOf('  useInput((input, key)'));
   const names = [...dispatch.matchAll(/case '([a-z-]+)':/g)].map(match => '/' + match[1]).sort();
   expect(COMMANDS.map(command => command.name).sort()).toEqual(names);
-  expect(new Set(names).size).toBe(22);
+  expect(new Set(names).size).toBe(23);
+  expect(names).toContain('/plan');
   expect(names).toContain('/debug');
   expect(names).toContain('/export');
   for (const command of COMMANDS) {
