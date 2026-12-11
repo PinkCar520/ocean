@@ -1,6 +1,6 @@
 import React from 'react';
 import { PassThrough, Writable } from 'node:stream';
-import { render, useInput, Text } from 'ink';
+import { render, useInput, Text, Box } from 'ink';
 import { describe, expect, it, vi } from 'vitest';
 import stripAnsi from 'strip-ansi';
 import { StatusBar } from '../layout/StatusBar.js';
@@ -1423,7 +1423,7 @@ it('keeps native-tail rendering bounded while preserving access to earlier messa
 
 it('clips the ScrollBox to its visible rows and scrolls into a multiline message',async()=>{
   function View(){
-    const scroll=useRef<ScrollBoxHandle>(null);
+    const scroll=React.useRef<ScrollBoxHandle>(null);
     useInput((_input,key)=>{
       if(key.pageDown)scroll.current?.scrollBy(3);
       if(key.end)scroll.current?.scrollToBottom();
