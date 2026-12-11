@@ -3,11 +3,14 @@ import { sessionDiagnosticKey } from '../observability/sessionScope.js';
 import { buildDebugPrompt } from '../skills/bundled/debug.js';
 import { manualSkillInput, userSkillCommands } from '../skills/manualInvocation.js';
 import { SubmissionGuard } from './composer/submissionGuard.js';
+import { InputQueue, type QueuedInput } from './composer/inputQueue.js';
+import { useQueueProcessor } from './composer/useQueueProcessor.js';
+import { QueuedInputPreview } from './composer/QueuedInputPreview.js';
 import { cliColors } from './design/tokens.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
 import { LifecycleHooks, runSessionLifecycle, type SessionStartSource, type SessionEndReason } from '../utils/lifecycle-hooks.js';
 import { ensureWorkspaceTrust, confirmWorkspaceTrust } from '../utils/permissions/workspaceTrust.js';
-import React, { useState, useCallback, useEffect, useRef, useMemo, useLayoutEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef, useMemo, useLayoutEffect, useSyncExternalStore } from 'react';
 import { Box, Text, useInput, useApp, useStdin, measureElement, type DOMElement } from 'ink';
 import { renderTerminal } from './terminal/renderTerminal.js';
 import TextInput from 'ink-text-input';
@@ -165,6 +168,10 @@ export function InkApp(props: InkAppProps) {
   const showExitHint = exitConfirmation.pending !== null;
   const activeAbortController = useRef<AbortController | null>(null);
   const submissionGuard = useRef(new SubmissionGuard()).current;
+  const inputQueue = useRef(new InputQueue()).current;
+  const queuedInputs = useSyncExternalStore(inputQueue.subscribe,inputQueue.getSnapshot);
+  const queuePaused = useSyncExternalStore(inputQueue.subscribe,inputQueue.getPaused);
+  const sessionId = props.activeSession.session.id;
   const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([]);
 
   // Subscribe to the approval coordinator so the UI re-renders when a tool
@@ -283,12 +290,13 @@ export function InkApp(props: InkAppProps) {
     return discoverMcpPromptCommands(servers,createMcpPromptReader(props.mcpManager,permissionPolicy,hooks,signal));
   },[props.workspace,props.mcpManager,props.toolContext.verifyWorkspaceTrust,permissionPolicy]);
 
-  const handleSubmit = useCallback(async (input: string) => {
+  const handleSubmit = useCallback(async (input: string, queued?: QueuedInput) => {
     let trimmed = input.trim();
-    if (!trimmed || isThinking) return;
+    if (!trimmed || isThinking || (queued && queued.sessionId !== props.activeSession.session.id)) return;
     const releaseSubmission = submissionGuard.tryAcquire();
     if (!releaseSubmission) return;
     try {
+    if (queued && !inputQueue.remove(queued)) return;
     try {
       props.toolContext.verifyWorkspaceTrust?.();
       props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
@@ -480,7 +488,23 @@ export function InkApp(props: InkAppProps) {
     } finally {
       releaseSubmission();
     }
-  }, [isThinking, messages, selectedModel, props, userId, promptHistory, recentDenials, submissionGuard]);
+  }, [isThinking, messages, selectedModel, props, userId, promptHistory, recentDenials, submissionGuard, inputQueue]);
+
+  const submitPrompt = useCallback((input: string) => {
+    if (!input.trim()) return;
+    // Always enter through the same queue so an idle submission cannot
+    // overtake an earlier item or be lost in the React render gap.
+    inputQueue.enqueue(input,props.activeSession.session.id);
+  },[inputQueue,props.activeSession]);
+  const executeQueuedInput=useCallback(async (item:QueuedInput)=>{
+    // Recheck synchronous UI/approval owners, not just rendered state.
+    if(helpOpening.current || approvalInput.current || props.approvalCoordinator.getPending().length ||
+      mcpInput.current || skillsInput.current || modelInput.current || permissionsInput.current || resumeInput.current)return;
+    await handleSubmit(item.value,item);
+  },[handleSubmit,props.approvalCoordinator]);
+  useQueueProcessor({queue:inputQueue,guard:submissionGuard,sessionId,
+    blocked:isThinking || !!pendingApproval || transcriptOpen || helpOpen || mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen,
+    executeQueuedInput});
 
   const resumeSession = async (argument: string) => {
     props.toolContext.verifyWorkspaceTrust?.();
@@ -726,7 +750,10 @@ export function InkApp(props: InkAppProps) {
 
   const handleAppInput: OceanInputHandler = (input, key) => {
     if (approvalInput.current || props.approvalCoordinator.getPending().length) {
-      if (key.ctrl && input === 'c') activeAbortController.current?.abort(new Error('Stopped by user'));
+      if (key.ctrl && input === 'c') {
+        inputQueue.setPaused(inputQueue.getSnapshot().length>0);
+        activeAbortController.current?.abort(new Error('Stopped by user'));
+      }
       else approvalInput.current?.(input, key);
       return;
     }
@@ -747,7 +774,12 @@ export function InkApp(props: InkAppProps) {
       return;
     }
     if (key.escape && isThinking) {
+      inputQueue.setPaused(inputQueue.getSnapshot().length>0);
       activeAbortController.current?.abort(new Error('Stopped by user'));
+      return;
+    }
+    if (input === 'g' && key.ctrl && inputQueue.getSnapshot().length) {
+      inputQueue.setPaused(!inputQueue.getPaused());
       return;
     }
     if (input === 'c' && key.ctrl && composerVoiceCancel.current?.()) return;
@@ -847,6 +879,7 @@ export function InkApp(props: InkAppProps) {
         }} />}
       <Box display={pendingApproval || transcript || helpOpen || skillsOpen || mcpOpen || modelOpen || permissionsOpen || resumeOpen ? 'none' : 'flex'} flexDirection="column">
       {!isThinking && contextMetrics?.sessionId === props.activeSession.session.id && contextMetrics.modelId === selectedModel && <ContextWarning metrics={contextMetrics.metrics} />}
+      <QueuedInputPreview entries={queuedInputs} sessionId={sessionId} paused={queuePaused} />
       <MessageInput
         key={userId + ':' + props.activeSession.session.id}
         loadHistory={() => promptHistory.forSession(props.activeSession.session.id, messages.flatMap(message => {
@@ -860,7 +893,9 @@ export function InkApp(props: InkAppProps) {
         ].filter(Boolean)}
         isWaiting={isWaitingInput}
         isThinking={isThinking}
-        onSubmit={handleSubmit}
+        onSubmit={submitPrompt}
+        onRecallQueuedInput={() => inputQueue.recall(props.activeSession.session.id)?.value}
+        queueWhileBusy
         onEmptyCtrlD={exit}
         listReferenceFiles={listReferenceFiles}
         listReferenceExtras={listReferenceExtras}

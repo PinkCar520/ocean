@@ -26,6 +26,8 @@ interface MessageInputProps {
   isWaiting: boolean;
   isThinking: boolean;
   onSubmit: (input: string) => void;
+  queueWhileBusy?: boolean;
+  onRecallQueuedInput?: () => string | undefined;
   onEmptyCtrlD?: () => void;
   history?: string[];
   loadHistory?: () => readonly string[];
@@ -58,6 +60,8 @@ export function MessageInput({
   isWaiting,
   isThinking,
   onSubmit,
+  queueWhileBusy = false,
+  onRecallQueuedInput,
   onEmptyCtrlD,
   history = [],
   loadHistory,
@@ -365,9 +369,8 @@ export function MessageInput({
     onEnter: (val, offset) => {
       if (!isWaiting) {
         const help = /^\/help(?:\s+(.*))?$/i.exec(val.trim());
-        if (!onOpenHelp || !help) return true;
-        onOpenHelp(help[1]);
-        return;
+        if (onOpenHelp && help) { onOpenHelp(help[1]); return; }
+        if (!queueWhileBusy) return true;
       }
       const matches = getMatches(val, offset);
       const selected = matches[selectedFor(matches)] ?? matches[0];
@@ -449,6 +452,10 @@ export function MessageInput({
         const nextIndex = index > 0 ? index - 1 : ms.length - 1;
         updateScroll(nextIndex, ms);
         return;
+      }
+      if (!currentValue && onRecallQueuedInput) {
+        const queued=onRecallQueuedInput();
+        if(queued!==undefined){historyNav.reset();setValue(queued);setCursorOffset(queued.length);dismissFor(queued);return;}
       }
       if (!isWaiting) return;
       const moved = verticalOffset(currentValue, offset, inputWidth, -1);
@@ -586,8 +593,8 @@ export function MessageInput({
         <Box marginRight={1}>
           <Text bold color={isWaiting ? cliColors.accent : cliColors.muted}>{cliSymbols.selection + ' '}</Text>
         </Box>
-        <CursorText value={value} offset={cursorOffset} columns={inputWidth} active={isActive && !isThinking}
-          maxLines={maxLines} ghost={ghost} highlightEnd={highlightEnd} placeholder={!isThinking ? 'Type your query or /help for commands' : undefined} />
+        <CursorText value={value} offset={cursorOffset} columns={inputWidth} active={isActive && (!isThinking || queueWhileBusy)}
+          maxLines={maxLines} ghost={ghost} highlightEnd={highlightEnd} placeholder={!isThinking ? 'Type your query or /help for commands' : queueWhileBusy ? 'Type a follow-up to queue' : undefined} />
       </Box>
       <Box>
         <Text color={cliColors.muted}>{rule}</Text>

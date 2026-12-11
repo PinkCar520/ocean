@@ -2,8 +2,13 @@
  * Keep ownership until the actual asynchronous handler settles, including
  * cancellation cleanup. A stale release must never unlock a newer submission.
  * Adapted from the reference QueryGuard lifecycle; no forced early release. */
+import { createSignal } from './signal.js';
+
 export class SubmissionGuard {
   private owner?: symbol;
+  private changed = createSignal();
+  subscribe = this.changed.subscribe;
+  getSnapshot = (): boolean => this.isActive;
 
   get isActive(): boolean { return this.owner !== undefined; }
 
@@ -11,6 +16,11 @@ export class SubmissionGuard {
     if (this.owner !== undefined) return undefined;
     const owner = Symbol('submission');
     this.owner = owner;
-    return () => { if (this.owner === owner) this.owner = undefined; };
+    this.changed.emit();
+    return () => {
+      if (this.owner !== owner) return;
+      this.owner = undefined;
+      this.changed.emit();
+    };
   }
 }
