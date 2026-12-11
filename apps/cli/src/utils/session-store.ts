@@ -381,6 +381,10 @@ export class SessionStore {
 
   async fork(id: string, workspace: string, newId: string = randomUUID()): Promise<StoredSession> {
     const original = await this.load(id, workspace);
+    if (original.subagent) throw new Error('Cannot fork a child session.');
+    // Reference copyPlanForFork: copy the document, never the source identity
+    // or any permission context/approval. Missing local plans stay missing.
+    const plan = (await this.openPlanFile(id, workspace)).read();
     const now = new Date().toISOString();
     const fork: StoredSession = {
       version: SESSION_VERSION,
@@ -395,7 +399,7 @@ export class SessionStore {
       gitBranch: original.gitBranch,
       tag: original.tag,
     };
-    await this.write(fork, true);
+    await this.write(fork, true, plan?.content);
     return fork;
   }
 
@@ -796,7 +800,7 @@ export class SessionStore {
     await atomicWriteFile(file, JSON.stringify(manifest), { defaultMode: 0o600 });
   }
 
-  private async write(session: StoredSession, createOnly = false): Promise<void> {
+  private async write(session: StoredSession, createOnly = false, initialPlan?: string): Promise<void> {
     await this.ensureDirectory();
     const filePath = this.filePath(session.id);
     const lock = `${filePath}.lock`;
@@ -817,7 +821,27 @@ export class SessionStore {
       };
       const serialized = JSON.stringify(next);
       if (Buffer.byteLength(serialized, 'utf-8') > MAX_SESSION_BYTES) throw new Error('Session exceeds local storage limit.');
-      await this.commitTranscript(filePath, current, next);
+      // Publish a fork only after its independent document has been copied.
+      // The existing session writer lock fences competing target identities.
+      let copied: PlanFile | undefined;
+      let copiedDigest: string | undefined;
+      if (initialPlan !== undefined) {
+        if (!createOnly || current || session.subagent) throw new Error('Invalid fork plan copy.');
+        copied = new PlanFile(this.rootDir, session.id, session.workspace);
+        copiedDigest = (await copied.write(initialPlan, undefined, () => {})).digest;
+      }
+      try {
+        await this.commitTranscript(filePath, current, next);
+      } catch (error) {
+        // Only discard the exact copy when no manifest was published.
+        // An interrupted process may leave an inaccessible orphan; never
+        // overwrite a pre-existing destination plan on a retry.
+        if (copied && copiedDigest) {
+          const missing = await fs.lstat(filePath).then(() => false, err => (err as NodeJS.ErrnoException).code === 'ENOENT');
+          if (missing) await copied.discardUnpublished(copiedDigest);
+        }
+        throw error;
+      }
       session.gitBranch = next.gitBranch;
       session.revision = next.revision;
       session.transcript = next.transcript;

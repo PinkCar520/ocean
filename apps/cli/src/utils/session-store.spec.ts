@@ -26,6 +26,26 @@ describe('CLI local session store', () => {
     expect((await store.load(original.id, tempRoot)).messages).toEqual(fork.messages);
   });
 
+  it('forks a private plan by value and never overwrites another session plan', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-session-plan-fork-'));
+    const root = path.join(tempRoot, 'sessions');
+    const store = new SessionStore(root);
+    const original = await store.create(tempRoot);
+    const source = await store.openPlanFile(original.id, tempRoot);
+    await source.write('Inspect source first.', undefined, () => {});
+    const fork = await store.fork(original.id, tempRoot, 'forked-plan');
+    const destination = await new SessionStore(root).openPlanFile(fork.id, tempRoot);
+    expect(destination.path).not.toBe(source.path);
+    expect(destination.read()?.content).toBe('Inspect source first.');
+    await destination.write('Fork only.', destination.read()?.digest, () => {});
+    expect(source.read()?.content).toBe('Inspect source first.');
+    await expect(store.fork(original.id, tempRoot, fork.id)).rejects.toThrow('already in use');
+    expect(destination.read()?.content).toBe('Fork only.');
+    const blank = await store.create(tempRoot);
+    const blankFork = await store.fork(blank.id, tempRoot);
+    expect((await store.openPlanFile(blankFork.id, tempRoot)).read()).toBeUndefined();
+  });
+
   it('binds a private plan to the root session and rejects child and foreign session access', async () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-session-plan-'));
     const root = path.join(tempRoot, 'sessions');

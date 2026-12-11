@@ -1,4 +1,4 @@
-import { constants,lstatSync,mkdirSync,openSync,closeSync,fstatSync,readSync,realpathSync } from 'node:fs';
+import { constants,lstatSync,mkdirSync,openSync,closeSync,fstatSync,readSync,realpathSync,unlinkSync } from 'node:fs';
 import * as path from 'node:path';
 import { privateDirectory,privateFile,storageRoot,internalDigest } from './internalStorage.js';
 import { acquireProcessLock, atomicWriteFile } from '../file-system.js';
@@ -49,6 +49,16 @@ export class PlanFile {
       if(content.includes('\0'))throw new Error('Plan must be UTF-8 text.');
       return {path:this.path,content,digest:internalDigest(content)};
     }finally{closeSync(fd);}
+  }
+  /** SessionStore rollback only: discard an exact, unpublished fork copy.
+   * Never exposed through model tools or used to clear a published plan. */
+  async discardUnpublished(expectedDigest:string):Promise<void>{
+    this.verify();
+    const release=await acquireProcessLock(this.path+'.lock');
+    try{
+      if(this.read()?.digest!==expectedDigest)throw new Error('Unpublished plan changed before rollback.');
+      unlinkSync(this.path);
+    }finally{await release();}
   }
   async write(content:string,expectedDigest:string|undefined,authorize:()=>void):Promise<PlanReview>{
     if(typeof content!=='string'||content.includes('\0')||Buffer.byteLength(content)>MAX_PLAN_BYTES)throw new Error('Plan must be UTF-8 text of at most 16000 bytes.');
