@@ -597,6 +597,7 @@ it('budgets summary input against the summary prompt rather than unrelated agent
 
 
 it('compacts historical consecutive user messages but preserves the explicitly reserved active batch',async()=>{
+  generate.mockClear();
   generate.mockResolvedValue({text:JSON.stringify(summary)});
   const messages:ModelMessage[]=[
     {role:'user',content:'old first '+ 'x'.repeat(9000)},
@@ -607,7 +608,19 @@ it('compacts historical consecutive user messages but preserves the explicitly r
   const persist=vi.fn();
   const projected=await compactContext(messages,{model:{},systemPrompt:'',budget:1500,persist,activePromptBatch:{start:2,count:2}});
   expect(persist).toHaveBeenCalledOnce();
-  expect(persist.mock.calls[0]![0].covered).toBe(2);
+  // Reference sessionMemoryCompact chooses a retained suffix by token
+  // budget and API invariants, not by a prescribed number of messages.
+  const covered=persist.mock.calls[0]![0].covered;
+  expect(covered).toBeGreaterThan(0);
+  expect(covered).toBeLessThanOrEqual(2);
+  expect(projected.slice(1)).toEqual(messages.slice(covered));
   expect(projected.slice(-2)).toEqual(messages.slice(2));
-  await expect(compactContext(messages,{model:{},systemPrompt:'',budget:1500,persist:vi.fn(),activePromptBatch:{start:0,count:4}})).rejects.toThrow(/no safe compaction boundary/i);
+  expect(contextTokens(projected)).toBeLessThan(1500);
+  for(const [request] of generate.mock.calls){
+    expect(JSON.stringify(request.messages)).not.toContain('batch first');
+    expect(JSON.stringify(request.messages)).not.toContain('batch second');
+  }
+  const refusedPersist=vi.fn();
+  await expect(compactContext(messages,{model:{},systemPrompt:'',budget:1500,persist:refusedPersist,activePromptBatch:{start:0,count:4}})).rejects.toThrow(/no safe compaction boundary/i);
+  expect(refusedPersist).not.toHaveBeenCalled();
 });

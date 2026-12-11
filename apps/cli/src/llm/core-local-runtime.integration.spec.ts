@@ -644,3 +644,36 @@ it('reserves separate queued user messages in one durable Core run and sends bot
   expect(saved.coreTurn).toMatchObject({promptIndex:0,promptCount:2});
   expect(saved.messages.slice(0,2)).toEqual([{role:'user',content:'first queued prompt'},{role:'user',content:'second queued prompt'}]);
 });
+
+
+it('recovers a reserved prompt batch after restart without accepting a partial retry or duplicating input',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ocean-queue-batch-recovery-'));roots.push(root);
+  const directory=join(root,'sessions');
+  const sessions=new SessionStore(directory);
+  const session=await sessions.create(root);
+  const original=[{role:'user',content:'first reserved prompt'},{role:'user',content:'second reserved prompt'}];
+  // Simulate a process that committed its input reservation but exited
+  // before the first runtime event. Reopen the store rather than reusing
+  // the previous in-memory Session object.
+  await sessions.claimCoreTurn(session,'reserved-batch','first reserved prompt',['second reserved prompt']);
+  await sessions.releaseCoreTurn(session.id,root,'reserved-batch');
+  const fresh=new SessionStore(directory);
+  const options={sessionStore:fresh,sessionId:session.id,workspace:root,
+    runtimeDirectory:join(root,'events'),model:{} as any,systemPrompt:'fixture',tools:{},
+    authorization:{evaluate:async()=> 'allow' as const},
+    completion:{verify:async()=>['host validated']}};
+  await expect(runOceanCoreLocal({...options,prompt:'first reserved prompt'})).rejects.toThrow('unfinished turn');
+  await expect(runOceanCoreLocal({...options,prompt:'first reserved prompt',followingPrompts:['different second prompt']})).rejects.toThrow('unfinished turn');
+  expect(next).not.toHaveBeenCalled();
+  expect((await fresh.loadPersisted(session.id,root)).messages).toEqual(original);
+  next.mockImplementationOnce(async messages=>{
+    expect(messages.slice(-2)).toEqual(original);
+    return {kind:'complete',text:'recovered batch'};
+  });
+  const result=await runOceanCoreLocal({...options,prompt:''});
+  expect(result.snapshot).toMatchObject({runId:'reserved-batch',state:'completed'});
+  expect(next).toHaveBeenCalledOnce();
+  const saved=await fresh.loadPersisted(session.id,root);
+  expect(saved.coreTurn).toMatchObject({runId:'reserved-batch',promptIndex:0,promptCount:2});
+  expect(saved.messages.filter(message=>message.role==='user')).toEqual(original);
+});
