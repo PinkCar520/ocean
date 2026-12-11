@@ -13,6 +13,8 @@ export function createAiSdkModelPort(options: {
   model: Parameters<typeof generateText>[0]['model'];
   systemPrompt: string;
   tools: Record<string, any>;
+  /** Actual successful response usage and the normalized messages it saw. */
+  onUsage?: (usage: unknown, messages: readonly ModelMessage[]) => void;
 }): AgentModelPort<ModelMessage> {
   const { definitions, hostName, validateModelCall } = modelToolDefinitions(options.tools);
   return {
@@ -42,6 +44,8 @@ export function createAiSdkModelPort(options: {
         return response;
       }, canRetryInitialRequest(messages), signal, { messageCount: requestMessages.length, streaming: false });
       try { recordAgentUsage(result.totalUsage); } catch { /* usage observation only */ }
+      if (!policy?.skillToolScopes.some(scope => scope !== null))
+        options.onUsage?.(result.totalUsage, requestMessages);
       const continuation = { ...providerMessageIdentity(result.response?.id), ...anthropicContinuation(options.model, result.content),
         ...(isNativeDeepSeek(options.model) && result.reasoningText ? { deepseekReasoning: result.reasoningText } : {}) };
       if (result.toolCalls.length) {

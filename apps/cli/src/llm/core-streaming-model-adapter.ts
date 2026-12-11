@@ -12,6 +12,8 @@ export function createAiSdkStreamingModelPort(options: {
   model: Parameters<typeof streamText>[0]['model'];
   systemPrompt: string;
   tools: Record<string, any>;
+  /** Actual successful response usage and the normalized messages it saw. */
+  onUsage?: (usage: unknown, messages: readonly ModelMessage[]) => void;
   onText?: (delta: string) => void;
   onStreamEvent?: (event: ContentStreamEvent) => void;
 }): AgentModelPort<ModelMessage> {
@@ -114,6 +116,8 @@ export function createAiSdkStreamingModelPort(options: {
       const text = [...blocks.values()].filter(block => block.kind === 'text').map(block => block.text).join('');
       const reasoning = [...blocks.values()].filter(block => block.kind === 'thinking').map(block => block.text).join('');
       recordAgentUsage(reportedUsage);
+      if (!policy?.skillToolScopes.some(scope => scope !== null))
+        options.onUsage?.(reportedUsage, requestMessages);
       observeApiResponse({ usage: reportedUsage, finishReason, textLength: text.length, thinkingLength: reasoning.length, toolCount: calls.length });
       emit({ type: 'request-end', ...(typeof reportedUsage?.outputTokens === 'number' && { outputTokens: reportedUsage.outputTokens }) });
       const continuation = {

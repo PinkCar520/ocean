@@ -35,6 +35,9 @@ import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
 import type { AnyApprovalHandler } from './chat.js';
 import { recoveryStatePrompt } from './recovery-state.js';
 import { contextBudget, contextTokens, ContextCompactionError, isPromptTooLongError } from './compaction.js';
+import { captureProviderContext, estimateProviderContext, type ProviderContextAnchor, type ProviderContextEstimator } from './tokens.js';
+import { providerMessages } from './provider-continuation.js';
+import { projectModelToolNames } from './model-tool-names.js';
 import { createAiSdkModelPort } from './core-model-adapter.js';
 import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js';
 import { assistantMessageFromDecision, messagesFromDecision } from './messages.js';
@@ -56,6 +59,7 @@ type CoreContextReservation = {
   historicalData: readonly ModelMessage[];
   reactive?: boolean;
   projectToolBatches?: (messages: ModelMessage[]) => Promise<ModelMessage[]>;
+  providerContextEstimate?: ProviderContextEstimator;
 };
 
 type CoreLocalOptions = {
@@ -477,6 +481,14 @@ async function executeCoreLocal(
     },
   };
   let modelRecord: { modelId: string; completedAt: string } | undefined;
+  let providerContextAnchor: ProviderContextAnchor | undefined;
+  const providerContextEstimate: ProviderContextEstimator = (messages, prompt) => {
+    if (!providerContextAnchor) return undefined;
+    try {
+      return estimateProviderContext(providerContextAnchor,
+        projectModelToolNames(providerMessages(options.model, messages)), prompt);
+    } catch { return undefined; } // Unsettled or changed wire projection: local estimate.
+  };
   const engine = new AgentExecutionEngine<ModelMessage>({
     events,
     host,
@@ -567,12 +579,25 @@ async function executeCoreLocal(
         // only before visible/content-block output or tool dispatch. Work
         // from the full durable transcript, not a previously compacted view.
         let contentStarted = false;
+        // Reset on every real invocation. No observation from a failed,
+        // cancelled, scoped or synthetic call may anchor the next request.
+        let observed: ProviderContextAnchor | undefined;
+        const onUsage = (usage: unknown, request: readonly ModelMessage[]) => {
+          observed = captureProviderContext(usage, request, requestSystemPrompt);
+        };
         const modelPort = options.streaming
-          ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools,
+          ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onUsage,
               onText: delta => { if (delta) contentStarted = true; options.onText?.(delta); },
               onStreamEvent: event => { if (event.type.startsWith('block-')) contentStarted = true; options.onStreamEvent?.(event); } })
-          : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools });
-        const invoke = (request: readonly ModelMessage[]) => traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next([...request], signal, policy));
+          : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onUsage });
+        const invoke = async (request: readonly ModelMessage[]) => {
+          observed = undefined;
+          providerContextAnchor = undefined;
+          const decision = await traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next([...request], signal, policy));
+          signal?.throwIfAborted();
+          providerContextAnchor = observed;
+          return decision;
+        };
         let decision;
         try { decision = await invoke(modelMessages); }
         catch (error) {
@@ -621,7 +646,7 @@ async function executeCoreLocal(
       }
       const projectToolBatches = batchProjection(signal);
       const transcript = options.prepareContext
-        ? await options.prepareContext(messages, signal, { systemPrompt: requestSystemPrompt, historicalData, projectToolBatches, activePromptBatch })
+        ? await options.prepareContext(messages, signal, { systemPrompt: requestSystemPrompt, historicalData, projectToolBatches, activePromptBatch, providerContextEstimate })
         : projectToolBatches ? await projectToolBatches([...messages]) : messages;
       if (!historicalData.length && !conditionalSkills.length) return transcript;
       // Keep metadata outside transcript, compaction fingerprints and summaries.

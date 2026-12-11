@@ -717,6 +717,7 @@ async function runSingleQuery(
           reservedMessages: reservation?.historicalData, projectToolBatches: reservation?.projectToolBatches, scope: executionId,
           previous: session?.compaction ?? ephemeralCompaction,
           usage: session?.usage,
+          providerContextEstimate: reservation?.providerContextEstimate,
           sessionMemory: sessionMemoryEnabled() ? session?.sessionMemory : undefined,
           persist: async snapshot => {
             if (sessionStore && sessionId) session = await sessionStore.saveCompaction(sessionId, options.workspace, snapshot);
@@ -963,6 +964,7 @@ async function runReadlineRepl(options: ReplOptions) {
             reservedMessages: reservation?.historicalData, projectToolBatches: reservation?.projectToolBatches,
             previous: activeSession.session.compaction,
             usage: activeSession.session.usage,
+            providerContextEstimate: reservation?.providerContextEstimate,
             sessionMemory: sessionMemoryEnabled() ? activeSession.session.sessionMemory : undefined,
             persist: async snapshot => {
               activeSession.session = await sessionStore.saveCompaction(activeSession.session.id, options.workspace, snapshot);

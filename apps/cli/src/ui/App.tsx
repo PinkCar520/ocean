@@ -469,6 +469,7 @@ export function InkApp(props: InkAppProps) {
           model, ...props.modelRouter.getCompactionOptions(), systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal: abortController.signal,
           reservedMessages: reservation?.historicalData, projectToolBatches: reservation?.projectToolBatches, scope: sessionId, previous: props.activeSession.session.compaction,
           usage: props.activeSession.session.usage,
+          providerContextEstimate: reservation?.providerContextEstimate,
           sessionMemory: sessionMemoryEnabled() ? props.activeSession.session.sessionMemory : undefined,
           onMetrics: metrics => setContextMetrics({ sessionId, modelId: props.modelRouter.resolveModel(props.modelRouter.getSelection().model ?? undefined).id, metrics }),
           persist: async snapshot => {
