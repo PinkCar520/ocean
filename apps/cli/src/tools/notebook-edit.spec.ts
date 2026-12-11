@@ -62,8 +62,12 @@ describe('notebook_edit', () => {
     const controller = new AbortController();
     controller.abort(new Error('cancelled'));
     expect((await tools.notebook_edit.execute(input, { abortSignal: controller.signal })).error).toBe('cancelled');
-    await tools.task_plan.execute({ action: 'start', subjects: ['Review notebook'] }, {});
-    expect((await tools.notebook_edit.execute(input, {})).error).toContain('Plan mode is active');
+    expect(await tools.task_plan.execute({ action: 'start', subjects: ['Review notebook'] }, {})).toMatchObject({mode:'auto'});
+    expect((await tools.notebook_edit.execute(input, {})).error).toContain('ambiguous');
+    const planTools=await toAgentToolSet({cwd:dir,userId:'tester',sessionId:'explicit-plan',permissionMode:'plan'});
+    expect((await planTools.notebook_edit.execute(input,{})).error).toContain('Permission policy denied');
+    await planTools.task_plan.execute({action:'exit'},{});
+    expect((await planTools.notebook_edit.execute(input,{})).error).toContain('Permission policy denied');
     await mkdir(path.join(dir, '.ocean'));
     await writeFile(path.join(dir, '.ocean', 'settings.local.json'), JSON.stringify({ deny: ['Edit(analysis.ipynb)'] }));
     const deniedTools = await toAgentToolSet({ cwd: dir, userId: 'tester', sessionId: 'one' });

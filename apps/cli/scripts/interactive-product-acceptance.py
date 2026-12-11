@@ -205,8 +205,14 @@ def run():
                 elif 'STATE_PLAN_CASE' in json.dumps(user):
                     assert body['model'] == 'pty-alternate', 'selected model did not reach provider'
                     if tool_result:
-                        assert 'ACCEPTANCE_TASK_ALPHA' in json.dumps(messages[user_index + 1:]), 'task tool result missing'
-                        delta, reason = {'role': 'assistant', 'content': 'STATE_PLAN_COMPLETE'}, 'stop'
+                        receipts = [m for m in messages[user_index + 1:] if m['role'] == 'tool']
+                        assert 'ACCEPTANCE_TASK_ALPHA' in json.dumps(receipts), 'task tool result missing'
+                        assert json.loads(receipts[0]['content'])['mode'] == 'auto', 'task tracking changed permission mode'
+                        if len(receipts) == 1:
+                            delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'plan-git-status', 'type': 'function', 'function': {'name': 'Bash', 'arguments': json.dumps({'command': 'git status --short', 'cwd': str(workspace)})}}]}, 'tool_calls'
+                        else:
+                            assert len(receipts) == 2 and 'reference-fixture.txt' in json.dumps(receipts[1]), 'absolute cwd Git discovery was not executed'
+                            delta, reason = {'role': 'assistant', 'content': 'STATE_PLAN_COMPLETE'}, 'stop'
                     else:
                         delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'plan-fixture', 'type': 'function', 'function': {'name': 'task_plan', 'arguments': json.dumps({'action': 'start', 'subjects': ['ACCEPTANCE_TASK_ALPHA', 'ACCEPTANCE_TASK_BETA']})}}]}, 'tool_calls'
                 elif any(marker in json.dumps(user) for marker in ('STATE_UPDATE_CASE', 'STATE_EXIT_PLAN_CASE', 'STATE_SKILL_CALL_CASE', 'STATE_MCP_CALL_CASE')):
@@ -459,9 +465,10 @@ def run():
                 query('STATE_PLAN_CASE')
                 outcome = wait(lambda s: 'approval' if 'Do you want to proceed?' in s else 'done' if 'STATE_PLAN_COMPLETE' in s else None, 'plan tool execution')
                 if outcome == 'approval':
+                    assert len(requests) == 1, 'read-only Git discovery unexpectedly required approval'
                     send(b'1')
-                wait(lambda s: 'STATE_PLAN_COMPLETE' in s and 'Type your query' in s, 'plan tool settled')
-                assert model_ids == ['pty-alternate', 'pty-alternate']
+                wait(lambda s: 'STATE_PLAN_COMPLETE' in s and 'Type your query' in s, 'task list and absolute cwd Git discovery settled')
+                assert model_ids == ['pty-alternate'] * 3
                 sessions = [read_session(file) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
                 plan = next(session['plan'] for session in sessions if 'STATE_PLAN_CASE' in json.dumps(session.get('messages', [])))
                 assert [task['subject'] for task in plan['tasks']] == ['ACCEPTANCE_TASK_ALPHA', 'ACCEPTANCE_TASK_BETA']
@@ -543,7 +550,7 @@ def run():
                 wait(lambda s: 'Manage MCP servers' in s and '1 tools' in s, 'MCP list restored')
                 close_panel('populated MCP panel closed')
                 real_turn('STATE_MCP_CALL_CASE', 'STATE_MCP_CALL_COMPLETE')
-                assert len(requests) == 11 and model_ids == ['pty-alternate'] * 11, 'local state commands dispatched extra model requests or selected model drifted'
+                assert len(requests) == 12 and model_ids == ['pty-alternate'] * 12, 'local state commands dispatched extra model requests or selected model drifted'
                 query('/exit')
                 wait(lambda s: 'Resume this session with:' in s, 'state suite session exit')
                 deadline = time.monotonic() + 10

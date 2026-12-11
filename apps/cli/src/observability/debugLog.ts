@@ -5,7 +5,7 @@ import { extractConnectionErrorDetails } from './errorUtils.js';
 import { closeSync, mkdtempSync, openSync, writeSync, readSync, fstatSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { trace, isSpanContextValid, type Attributes } from '@opentelemetry/api';
 import { createBufferedWriter, type BufferedWriter } from './bufferedWriter.js';
 import { parseDebugFilter, shouldShowDebugCategories, type DebugFilter } from './debugFilter.js';
@@ -139,6 +139,21 @@ export function recordGitOperation(token: object | undefined, operation: string,
   if (!['commit', 'amend', 'cherry_pick', 'push', 'pull', 'merge', 'rebase', 'pr_create', 'pr_edit', 'pr_merge', 'pr_comment', 'pr_close', 'pr_ready'].includes(operation) ||
       !['bash', 'powershell'].includes(shell)) return;
   appendEvidence(current, 'info', { event: 'git.operation', operation, shell, evidence: 'command_output', ...correlation() });
+}
+
+/** Local opt-in permission evidence: bounded reason codes and opaque correlation.
+ * Never emit model arguments, rule text, paths, or custom MCP names. */
+export type PermissionDenialStage = 'policy' | 'plan_guard' | 'tool_guard' | 'additional_permission' | 'internal_resource';
+export function recordPermissionDenial(token: object | undefined, invocationId: string, toolName: string, stage: PermissionDenialStage): void {
+  const current=sink;
+  if (!current || token!==current || !shouldShowDebugCategories(['permission','tool','lifecycle'],current.filter)) return;
+  if (LEVEL_ORDER.warn < LEVEL_ORDER[getMinDebugLogLevel()]) return;
+  if (!['policy','plan_guard','tool_guard','additional_permission','internal_resource'].includes(stage)) return;
+  const tool=['bash','powershell','file_read','file_write','file_edit','file_patch','grep','glob','task_plan','local_git','notebook_edit','activate_skill','delegate_task','checkpoint','lsp','project_memory'].includes(toolName)
+    ? toolName : toolName.startsWith('mcp__') ? 'mcp' : 'other';
+  const invocationDigest=typeof invocationId==='string' && invocationId.length>0 && invocationId.length<=1024
+    ? createHash('sha256').update(invocationId).digest('hex') : undefined;
+  appendEvidence(current,'warn',{event:'permission.denied',tool,stage,invocationDigest,...correlation()});
 }
 
 function correlation(): Correlation {

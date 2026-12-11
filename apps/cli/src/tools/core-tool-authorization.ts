@@ -1,4 +1,5 @@
 import { bashPermissionDecision } from './bash-approval.js';
+import { debugCaptureToken, recordPermissionDenial, type PermissionDenialStage } from '../observability/debugLog.js';
 import type { ToolAuthorization, SkillActivationApproval, SkillBinding } from '@ocean/core';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 import type { DenialEvent } from '../utils/permissions/recentDenials.js';
@@ -36,22 +37,24 @@ export function createCliToolAuthorization(
     evaluate: async context => {
       const input = context.input as Record<string, unknown>;
       const tool = tools[context.toolName];
+      const capture=debugCaptureToken();
       const policyDecision = context.toolName === 'bash' && typeof policy.evaluateDecision === 'function'
         ? bashPermissionDecision(input, policy, await tool?.verifyBashDefaultCwd?.(input).catch(() => false)) : policy.evaluate(context.toolName, input, tool?.permissionServer);
-      const denied = (reason: string) => {
+      const denied = (reason: string, stage:PermissionDenialStage) => {
+        try { recordPermissionDenial(capture,context.invocationId,context.toolName,stage); } catch { /* diagnostics cannot change authorization */ }
         try { onDenied?.({ invocationId: context.invocationId, toolName: context.toolName, input, reason }); } catch { /* telemetry cannot change authorization */ }
         return 'deny' as const;
       };
-      if (policyDecision === 'deny') return denied('Denied by active permission policy');
+      if (policyDecision === 'deny') return denied('Denied by active permission policy','policy');
       const blocked = await tool?.beforeApproval?.(input);
-      if (blocked) return denied(blocked);
+      if (blocked) return denied(blocked,blocked.startsWith('Plan mode ') ? 'plan_guard':'tool_guard');
       const additional = await tool?.additionalPermission?.(input);
-      if (additional === 'deny') return denied('Denied by tool-specific permission checks');
+      if (additional === 'deny') return denied('Denied by tool-specific permission checks','additional_permission');
       if (additional === 'ask') return 'ask';
       if (context.toolName === 'bash' && typeof policy.evaluateDecision === 'function') return policyDecision;
       if (tool?.internalResourcePermission) {
         const decision = policy.evaluateDecision(context.toolName, input, tool.permissionServer);
-        if (decision.action === 'deny') return denied(decision.reason);
+        if (decision.action === 'deny') return denied(decision.reason,'internal_resource');
         if (!decision.managedRulesOnly && (decision.action === 'allow' || decision.source === 'default') &&
             await tool.internalResourcePermission(input)) return 'allow';
       }

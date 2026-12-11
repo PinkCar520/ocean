@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeDebugLogging, diagnosticProviderFetch, enableDebugLogging, flushDebugLogs, getDebugLogPath, getMinDebugLogLevel, isDebugMode, enableSessionDebugLogging } from './debugLog.js';
+import { closeDebugLogging, diagnosticProviderFetch, enableDebugLogging, flushDebugLogs, getDebugLogPath, getMinDebugLogLevel, isDebugMode, enableSessionDebugLogging, debugCaptureToken, recordPermissionDenial } from './debugLog.js';
 
 let dir: string | undefined;
 function file() {
@@ -127,4 +127,22 @@ it('registers a synchronous exit drain and removes it on close', async () => {
   added[0]!(0);
   expect(readFileSync(path, 'utf8')).toContain('provider.headers');
   expect(process.listeners('exit')).not.toContain(added[0]);
+});
+
+
+it('records bounded permission denial evidence without exposing model arguments or custom tool identities',()=>{
+  const path=file();
+  const stale=debugCaptureToken();
+  enableDebugLogging(path);
+  const token=debugCaptureToken();
+  recordPermissionDenial(stale,'not-recorded','bash','policy');
+  recordPermissionDenial(token,'provider-private-call-id','bash','plan_guard');
+  recordPermissionDenial(token,'provider-private-mcp-call','mcp__private-server__private-tool','additional_permission');
+  flushDebugLogs();
+  const raw=readFileSync(path,'utf8');
+  const entries=raw.trim().split('\n').map(line=>JSON.parse(line));
+  expect(entries).toHaveLength(2);
+  expect(entries[0]).toMatchObject({event:'permission.denied',tool:'bash',stage:'plan_guard',invocationDigest:expect.stringMatching(/^[a-f0-9]{64}$/)});
+  expect(entries[1]).toMatchObject({event:'permission.denied',tool:'mcp',stage:'additional_permission'});
+  expect(raw).not.toMatch(/provider-private|private-server|private-tool|not-recorded/);
 });
