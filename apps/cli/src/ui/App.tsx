@@ -46,8 +46,10 @@ import { McpClientManager } from '../mcp/client.js';
 import { SessionStore, type StoredSession } from '../utils/session-store.js';
 import { formatTaskPlan } from '../utils/task-manager.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
-import { StatusBar } from './layout/StatusBar.js';
+import { StatusBar, CLI_VERSION } from './layout/StatusBar.js';
 import { HelpPanel } from './panels/HelpPanel.js';
+import { StatusPanel } from './panels/StatusPanel.js';
+import { buildStatusReport, type StatusReport } from './commands/statusReport.js';
 import { Messages } from './conversation/Messages.js';
 import { RunStatus } from './conversation/RunStatus.js';
 import type { ScrollBoxHandle } from './terminal/ScrollBox.js';
@@ -163,6 +165,16 @@ export function InkApp(props: InkAppProps) {
   const closeHelp = () => {
     helpOpening.current = false;
     setHelpQuery(null);
+  };
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [statusReport, setStatusReport] = useState<StatusReport>([]);
+  const statusInput = useRef<OceanInputHandler | null>(null);
+  // Only the newest /status request may publish a report; closing or reopening
+  // drops any in-flight credential lookup.
+  const statusRequest = useRef(0);
+  const closeStatus = () => {
+    statusRequest.current++;
+    setStatusOpen(false);
   };
   const [mcpOpen, setMcpOpen] = useState(false);
   const mcpInput = useRef<McpPanelInput | null>(null);
@@ -554,11 +566,11 @@ export function InkApp(props: InkAppProps) {
   const executeQueuedInput=useCallback(async (items:readonly QueuedInput[])=>{
     // Recheck synchronous UI/approval owners, not just rendered state.
     if(helpOpening.current || approvalInput.current || props.approvalCoordinator.getPending().length ||
-      mcpInput.current || skillsInput.current || modelInput.current || permissionsInput.current || resumeInput.current)return;
+      statusInput.current || mcpInput.current || skillsInput.current || modelInput.current || permissionsInput.current || resumeInput.current)return;
     if(items[0])await handleSubmit(items[0].value,items);
   },[handleSubmit,props.approvalCoordinator]);
   useQueueProcessor({queue:inputQueue,guard:submissionGuard,sessionId,
-    blocked:isThinking || !!pendingApproval || transcriptOpen || helpOpen || mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen,
+    blocked:isThinking || !!pendingApproval || transcriptOpen || helpOpen || statusOpen || mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen,
     executeQueuedInput});
 
   const resumeSession = async (argument: string) => {
@@ -585,6 +597,28 @@ export function InkApp(props: InkAppProps) {
     setCommandOutput('Resumed ' + safeSessionText(next.title));
     setCommandType('help');
   };
+
+  // Live values the /status panel reports. The memo keeps the memoized command
+  // handler reading current state instead of the render that created it.
+  const statusBase = useMemo(() => ({
+    userId,
+    identity: displayName,
+    workspace: props.workspace,
+    model: selectedModel,
+    effort: props.modelRouter.getSelection().effort,
+    permissionMode,
+    sessionId: props.activeSession.session.id,
+    sessionTitle: props.activeSession.session.title,
+    messageCount: messages.length,
+    queuedInputs: queuedInputs.filter(item => item.sessionId === props.activeSession.session.id).length,
+    skillsCount: props.skills.length,
+    voiceEnabled,
+    mcp: mcpServerSummary(props.mcpManager),
+    version: CLI_VERSION,
+    node: process.version,
+    platform: `${process.platform} ${process.arch}`,
+  }), [userId, displayName, props.workspace, props.activeSession.session, props.skills, props.mcpManager,
+    selectedModel, permissionMode, messages.length, queuedInputs, voiceEnabled]);
 
   const handleCommand = useCallback(async (cmd: string) => {
     const parts = cmd.slice(1).trim().split(/\s+/);
@@ -641,15 +675,24 @@ export function InkApp(props: InkAppProps) {
         }
         break;
 
-      case 'status':
+      case 'status': {
+        const request = ++statusRequest.current;
+        // Publish immediately so the panel opens while the account facts resolve.
+        const pending = { ...statusBase, login: 'checking' as const };
+        setStatusReport(buildStatusReport(pending));
+        setStatusOpen(true);
         const key = await resolveApiKey();
+        if (request !== statusRequest.current) break;
         if (!key) {
-          setCommandOutput('Status: Not Logged In');
-        } else {
-          const id = displayName || await getAutoUserId();
-          setCommandOutput(`Status: Logged In\nIdentity: ${id}`);
+          setStatusReport(buildStatusReport({ ...pending, login: 'logged-out' }));
+          break;
         }
+        const identity = displayName || await getAutoUserId();
+        if (request !== statusRequest.current) break;
+        setStatusReport(buildStatusReport({ ...pending, login: 'logged-in', identity,
+          credential: process.env.OCEAN_API_KEY ? 'OCEAN_API_KEY' : 'Saved credentials' }));
         break;
+      }
 
       case 'clear': {
         setContextMetrics(undefined);
@@ -847,12 +890,13 @@ export function InkApp(props: InkAppProps) {
     }
     if (transcript) { transcriptInput.current?.(input, key); return; }
     if (helpOpen || helpOpening.current) { helpInput.current?.(input, key); return; }
+    if (statusInput.current) { statusInput.current(input, key); return; }
     if (mcpInput.current) { mcpInput.current(input, key); return; }
     if (skillsInput.current) { skillsInput.current(input, key); return; }
     if (modelInput.current) { modelInput.current(input, key); return; }
     if (permissionsInput.current) { permissionsInput.current(input, key); return; }
     if (resumeInput.current) { resumeInput.current(input, key); return; }
-    if (mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen) return;
+    if (statusOpen || mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen) return;
     if (key.ctrl && input === 'o') { setHistorySession(undefined); setTranscriptOpen(true); return; }
     if ((fixed || browsingHistory) && handleHistoryScroll(input,key)) return;
     if (fixed && key.return) historyScroll.current?.scrollToBottom();
@@ -904,7 +948,7 @@ export function InkApp(props: InkAppProps) {
       />
       </Box>
 
-      {(!transcript || pendingApproval) && !helpOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <Messages
+      {(!transcript || pendingApproval) && !helpOpen && !statusOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <Messages
         key={props.activeSession.session.id}
         messages={messages}
         streamingText={streamingText}
@@ -922,7 +966,7 @@ export function InkApp(props: InkAppProps) {
       />}
 
       <Box flexShrink={0} flexDirection="column">
-      <RunStatus active={isThinking && !pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
+      <RunStatus active={isThinking && !pendingApproval && !transcript && !helpOpen && !statusOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
         mode={messageView.streamMode} streamingText={streamingText} progress={messageView.executionProgress}
         hasActiveTools={currentToolCalls.some(call => !currentToolResults.some(result => result.id === call.id && result.name === call.name))} />
 
@@ -944,6 +988,9 @@ export function InkApp(props: InkAppProps) {
         <HelpPanel initialQuery={helpQuery} skills={userSkillCommands(props.skills)} listMcpCommands={listMcpCommands}
           usage={commandUsage} active={!pendingApproval} inputRouter={helpInput} onClose={closeHelp}
           onSelect={command => { stageCommand.current?.(command); closeHelp(); }} />
+      </Box>}
+      {statusOpen && <Box display={pendingApproval ? 'none' : 'flex'}>
+        <StatusPanel report={statusReport} active={!pendingApproval} inputRouter={statusInput} onClose={closeStatus} />
       </Box>}
       {mcpOpen && <McpPanel manager={props.mcpManager} inputRouter={mcpInput} onClose={() => setMcpOpen(false)} />}
       {skillsOpen && <SkillsPanel inputRouter={skillsInput} skills={props.skillAvailability?.catalog ?? props.skills}
@@ -980,7 +1027,7 @@ export function InkApp(props: InkAppProps) {
           try { await resumeSession(id); setResumeOpen(false); }
           finally { release(); }
         }} />}
-      <Box display={pendingApproval || transcript || helpOpen || skillsOpen || mcpOpen || modelOpen || permissionsOpen || resumeOpen ? 'none' : 'flex'} flexDirection="column">
+      <Box display={pendingApproval || transcript || helpOpen || statusOpen || skillsOpen || mcpOpen || modelOpen || permissionsOpen || resumeOpen ? 'none' : 'flex'} flexDirection="column">
       {!isThinking && contextMetrics?.sessionId === props.activeSession.session.id && contextMetrics.modelId === selectedModel && <ContextWarning metrics={contextMetrics.metrics} />}
       <QueuedInputPreview entries={queuedInputs} sessionId={sessionId} paused={queuePaused} />
       <MessageInput
@@ -1008,7 +1055,7 @@ export function InkApp(props: InkAppProps) {
         listCommandArguments={listCommandArguments}
         frameHeight={frameHeight}
         rowsBelowInput={showExitHint ? 1 : 0}
-        isActive={!pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
+        isActive={!pendingApproval && !transcript && !helpOpen && !statusOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
         inputRouter={composerInput}
         stageCommandRef={stageCommand}
         onOpenHelp={openHelp}
@@ -1025,6 +1072,14 @@ export function InkApp(props: InkAppProps) {
       </Box>
     </Box>
   );
+}
+
+/** MCP availability for /status; a broken configuration must not break the panel. */
+function mcpServerSummary(manager: McpClientManager) {
+  try {
+    const servers = manager.getServerStatuses();
+    return { connected: servers.filter(server => server.status === 'connected').length, total: servers.length };
+  } catch { return { connected: 0, total: 0 }; }
 }
 
 /**

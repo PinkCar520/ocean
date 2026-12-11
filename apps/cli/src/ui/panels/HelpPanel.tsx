@@ -6,8 +6,10 @@ import { useOceanInput, type OceanInputHandler } from '../../hooks/useOceanInput
 import { builtinCommandName, commandCatalog, commandSuggestions, type CommandDescriptor } from '../commands/slashCommands.js';
 import { commandSuggestionColumns, formatCommandSuggestion, truncateToWidth } from '../composer/PromptInputFooterSuggestions.js';
 import { selectionMarker } from '../design/symbols.js';
-import { cliColors, resolveCliColors } from '../design/tokens.js';
+import { cliColors } from '../design/tokens.js';
 import { resolveCliTheme } from '../design/theme.js';
+import { panelTabPresentation } from '../design/panelTab.js';
+import { PanelFrame } from './PanelFrame.js';
 
 const sections = ['Overview', 'Keyboard shortcuts', 'Commands', 'Extensions'] as const;
 type HelpSection = typeof sections[number];
@@ -20,23 +22,8 @@ const gettingStarted = [
   ['/resume', 'Resume work', 'Return to an existing conversation.'],
 ] as const;
 
-// Help navigation has its own contrasting foreground, without changing
-// the shared selection/caret tokens used by other CLI components.
-export function helpTabPresentation(label: string, selected: boolean, env: NodeJS.ProcessEnv = process.env) {
-  const colors = resolveCliColors(env);
-  if (!selected) return { label: ' ' + label + ' ', bold: false, color: undefined, backgroundColor: undefined };
-  if (colors.monochrome) return { label: '[' + label + ']', bold: true, color: undefined, backgroundColor: undefined };
-  // A terminal without a reliable background hint is not necessarily dark
-  // (e.g. macOS Terminal). Use the light-safe, high-contrast pair unless
-  // dark mode is explicitly resolved. RGB avoids ANSI palette remapping.
-  const dark = resolveCliTheme(env) === 'dark';
-  return {
-    label: ' ' + label + ' ',
-    bold: true,
-    color: dark ? '#000000' : '#FFFFFF',
-    backgroundColor: dark ? colors.accent : resolveCliColors({ ...env, OCEAN_CLI_THEME: 'light' }).accent,
-  };
-}
+/** Every panel shares one tab presentation so navigation reads the same. */
+export const helpTabPresentation = panelTabPresentation;
 const shortcuts = [
   ['?', 'Open help from an empty prompt'],
   ['/', 'Find a command'],
@@ -188,14 +175,10 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
     : [];
   const dark = resolveCliTheme(process.env) === 'dark';
 
-  const showBorderTitle = size.columns >= 10;
-  return <Box flexDirection="column" width="100%" marginBottom={1}>
-    {showBorderTitle && <Text wrap="truncate-end">
-      <Text color={cliColors.muted}>{'╭' + '─'.repeat(size.columns - 10)}</Text>
-      <Text color={cliColors.info}>{' Help '}</Text>
-      <Text color={cliColors.muted}>{'──╮'}</Text>
-    </Text>}
-    <Box flexDirection="column" width="100%" borderStyle="round" borderTop={!showBorderTitle} borderColor={cliColors.muted} paddingRight={1}>
+  const footer = <Box paddingLeft={textInset} paddingRight={1} marginTop={section !== 'Overview' ? 1 : 0}>
+    <Text dimColor>{section !== 'Overview' ? '↑/↓ Browse  ·  ' : ''}{isCommandSection(section) ? 'Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
+  </Box>;
+  return <PanelFrame title="Help" columns={size.columns} footer={footer}>
     <Box paddingLeft={1} paddingRight={1} gap={1} flexWrap="wrap" marginBottom={1}>
       {sections.map(label => {
         const tab = helpTabPresentation(label, label === section);
@@ -257,9 +240,5 @@ export function HelpPanel({ initialQuery = '', skills, listMcpCommands, usage, a
       </Box>}
       </Box>
     </>}
-    <Box paddingLeft={textInset} paddingRight={1} marginTop={section !== 'Overview' ? 1 : 0}>
-      <Text dimColor>{section !== 'Overview' ? '↑/↓ Browse  ·  ' : ''}{isCommandSection(section) ? 'Enter Insert  ·  ' : ''}Tab Switch  ·  Esc Close</Text>
-    </Box>
-    </Box>
-  </Box>;
+  </PanelFrame>;
 }

@@ -6,6 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 import stripAnsi from 'strip-ansi';
 import { StatusBar } from '../layout/StatusBar.js';
 import { HelpPanel, helpTabPresentation } from '../panels/HelpPanel.js';
+import { StatusPanel } from '../panels/StatusPanel.js';
+import { buildStatusReport, type StatusReport } from '../commands/statusReport.js';
 import { TranscriptPanel, transcriptEntries } from '../panels/TranscriptPanel.js';
 import { createMessageView } from '../conversation/messageView.js';
 import { MessageInput } from '../composer/MessageInput.js';
@@ -356,6 +358,82 @@ describe('real Ink terminal design regressions', () => {
       for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(40);
       await t.key('\r');
       await vi.waitFor(() => expect(select).toHaveBeenCalledWith('/resume'));
+    });
+  });
+
+  it('renders the /status snapshot in the shared panel frame', async () => {
+    const close = vi.fn();
+    const inputRouter = { current: null as OceanInputHandler | null };
+    const report = buildStatusReport({
+      login: 'logged-in', identity: 'Wine', userId: 'developer', credential: 'OCEAN_API_KEY',
+      workspace: '/Users/wine/workspace/ocean', model: 'deepseek-flash', effort: 'high', permissionMode: 'default',
+      sessionId: '5c1d0d2e-9f3a-4c5b-8e7f-0a1b2c3d4e5f', sessionTitle: 'Fix the parser',
+      messageCount: 3, queuedInputs: 0, skillsCount: 2, voiceEnabled: false, mcp: { connected: 1, total: 2 },
+      version: '1.0.0', node: 'v22.0.0', platform: 'darwin arm64',
+    });
+    function RoutedStatus() {
+      useInput((input, key) => inputRouter.current?.(input, key));
+      return <StatusPanel report={report} inputRouter={inputRouter} onClose={close} />;
+    }
+    await withTerminal(<RoutedStatus />, 80, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('Logged in'));
+      const statusLines = t.read().split('\n');
+      const header = statusLines.find(line => /^╭─+ Status ──╮$/.test(line));
+      expect(header).toBeDefined();
+      expect(stringWidth(header!)).toBe(80);
+      // Tabs stay visible on every section; the heading names the open one.
+      expect(t.read()).toContain('Account');
+      expect(t.read()).toContain('Runtime');
+      expect(t.read()).toMatch(/│ {2}Account\s*│/);
+      expect(t.read()).toMatch(/│ {2}Login\s+Logged in\s*│/);
+      expect(t.read()).toMatch(/│ {2}Identity\s+Wine\s*│/);
+      expect(t.read()).toMatch(/│ {2}Credential\s+OCEAN_API_KEY\s*│/);
+      expect(t.read()).toMatch(/│ {2}Tab Switch  ·  Esc Close\s*│/);
+      expect(t.read()).not.toContain('Show account');
+      for (const line of statusLines) expect(stringWidth(line)).toBeLessThanOrEqual(80);
+      t.reset(); await t.key('\t');
+      await vi.waitFor(() => expect(t.read()).toContain('Fix the parser'));
+      expect(t.read()).toMatch(/│ {2}Session\s*│/);
+      expect(t.read()).toMatch(/│ {2}Workspace\s+\/Users\/wine\/workspace\/ocean\s*│/);
+      expect(t.read()).toMatch(/│ {2}Messages\s+3\s*│/);
+      expect(t.read()).toMatch(/│ {2}Voice\s+Off\s*│/);
+      for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(80);
+      t.reset(); await t.key('\x1b[C');
+      await vi.waitFor(() => expect(t.read()).toContain('Platform'));
+      expect(t.read()).toMatch(/│ {2}Runtime\s*│/);
+      expect(t.read()).toMatch(/│ {2}Model\s+deepseek-flash · high\s*│/);
+      expect(t.read()).toMatch(/│ {2}MCP\s+1\/2 connected\s*│/);
+      expect(t.read()).toMatch(/│ {2}CLI\s+v1\.0\.0\s*│/);
+      t.reset(); await t.key('\x1b[D');
+      await vi.waitFor(() => expect(t.read()).toMatch(/│ {2}Session\s*│/));
+      t.reset(); await t.key('\x1b[Z');
+      await vi.waitFor(() => expect(t.read()).toMatch(/│ {2}Account\s*│/));
+      expect(t.read()).not.toContain('darwin arm64');
+      t.reset(); await t.key('\x1b[Z');
+      await vi.waitFor(() => expect(t.read()).toMatch(/│ {2}Runtime\s*│/));
+      expect(t.read()).toContain('darwin arm64');
+      for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(80);
+      await t.key('\x1b');
+      await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+    });
+  });
+
+  it('keeps the /status panel inside a narrow terminal', async () => {
+    const inputRouter = { current: null as OceanInputHandler | null };
+    const report: StatusReport = buildStatusReport({
+      login: 'checking', userId: 'developer', workspace: '/workspace', model: 'deepseek', permissionMode: 'plan',
+      sessionId: '5c1d0d2e-9f3a-4c5b-8e7f-0a1b2c3d4e5f', messageCount: 0, queuedInputs: 0, skillsCount: 0,
+      voiceEnabled: false, version: '1.0.0', node: 'v22.0.0', platform: 'darwin arm64',
+    });
+    function RoutedStatus() {
+      useInput((input, key) => inputRouter.current?.(input, key));
+      return <StatusPanel report={report} inputRouter={inputRouter} onClose={() => {}} />;
+    }
+    await withTerminal(<RoutedStatus />, 40, async t => {
+      await vi.waitFor(() => expect(t.read()).toContain('Checking sign-in…'));
+      expect(t.read().split('\n').some(line => /^╭─+ Status ──╮$/.test(line))).toBe(true);
+      expect(t.read()).toMatch(/│ {2}Account\s*│/);
+      for (const line of t.read().split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(40);
     });
   });
 

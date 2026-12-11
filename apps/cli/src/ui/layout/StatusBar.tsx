@@ -6,11 +6,11 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import type { LoadedSkill } from '../../types.js';
 
-const { version: CLI_VERSION } = createRequire(import.meta.url)('../../../package.json') as { version: string };
+export const CLI_VERSION = (createRequire(import.meta.url)('../../../package.json') as { version: string }).version;
 
 
 /** Collapse the home directory to `~` for display. */
-function displayWorkspace(workspace: string): string {
+export function displayWorkspace(workspace: string): string {
   const home = homedir();
   if (workspace === home) return '~';
   if (workspace.startsWith(`${home}/`)) return `~${workspace.slice(home.length)}`;
