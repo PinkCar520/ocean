@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, scopedBashRead } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -277,4 +277,13 @@ it('shares deterministic security analysis between command structure and referen
     expect(analyzeReferenceBash(command).kind,command).toBe('review');
     expect(parseBashCommandStructure(command),command).toBeUndefined();
   }
+});
+
+it('reduces the full Bash restriction set without converting a normalized allow into authority',()=>{
+  const decision=(action:'allow'|'ask'|'deny',source:import('@ocean/core/permission-policy').PermissionDecision['source'],managedRulesOnly=false)=>({action,source,managedRulesOnly,reason:'fixture',policyVersion:'fixture'});
+  expect(reduceBashCommandRestrictions([decision('allow','rule'),decision('ask','rule'),decision('deny','deny-rule')],false)).toBe('deny');
+  expect(reduceBashCommandRestrictions([decision('allow','rule'),decision('ask','rule')],false)).toBe('ask');
+  expect(reduceBashCommandRestrictions([decision('deny','plan')],true)).toBeUndefined();
+  expect(reduceBashCommandRestrictions([decision('deny','plan',true)],true)).toBe('deny');
+  expect(reduceBashCommandRestrictions([decision('ask','default'),decision('allow','rule')],false)).toBeUndefined();
 });

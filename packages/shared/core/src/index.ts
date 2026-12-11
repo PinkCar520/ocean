@@ -167,6 +167,8 @@ export { analyzeReferenceBash, referenceBashCreatePaths } from './shell/bash/evi
 export { parseBashCommandStructure, agreesWithBashStructure } from './shell/bash/parsedCommand.js';
 export { analyzeSed } from './shell/bash/sedValidation.js';
 export { analyzeBashSecurity } from './shell/bash/bashSecurity.js';
+export { evaluateBashPermissions } from './shell/bash/bashPermissions.js';
+export { changesBashShellState, reduceBashCommandRestrictions } from './shell/bash/bashCommandHelpers.js';
 export type { ReferenceBashEvidence, ReferenceBashCommand, ReferenceBashAccess } from './shell/bash/evidence.js';
 export type { LiteralBashSegment, BashReadOnly } from './shell/bashReadOnly.js';
 export { parsePermissionRule as parseShellPermissionRule, matchWildcardPattern as matchShellWildcardPattern } from './shell/ruleMatching.js';
