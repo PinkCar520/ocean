@@ -2,6 +2,7 @@ import { homedir } from 'os'
 import { isAbsolute, resolve } from 'path'
 import * as path from 'node:path'
 import { referenceBashTransferOperands } from './modeValidation.js'
+import { literalFindOperands } from '../searchOperands.js'
 export type { FileOperationType } from './validationHost.js'
 import type { ReferencePathPermissionContext as ToolPermissionContext } from './validationHost.js'
 import type { Redirect, SimpleCommand } from './ast.js'
@@ -611,7 +612,13 @@ async function validateCommandPaths(
   operationTypeOverride?: FileOperationType,
 ): Promise<PermissionResult> {
   const extractor = PATH_EXTRACTORS[command]
-  const paths = extractor(args)
+  // In the independently proven literal find grammar, -name/-path predicates
+  // compare strings, not filesystem operands. Keep the full reference extractor
+  // for all unrecognized forms (including file-taking -newer/-samefile).
+  const findOperands = command === 'find'
+    ? literalFindOperands(args, value => !!value && value !== '-')
+    : undefined
+  const paths = findOperands?.paths ?? extractor(args)
   const operationType = operationTypeOverride ?? COMMAND_OPERATION_TYPE[command]
 
   // SECURITY: Check command-specific validators (e.g., to block flags that could bypass path validation)

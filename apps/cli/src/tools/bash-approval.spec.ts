@@ -389,3 +389,18 @@ it('uses complete engine suggestions without widening native permission scope or
  expect(intersectReferenceBashSuggestions(compound,reference('npm run:*'))).toEqual([]);
  expect(intersectReferenceBashSuggestions(compound,reference('npm run:*','pnpm test:*'))).toEqual(compound);
 });
+
+
+it('distinguishes proven find predicates from actual file access operands in the migrated path checker',async()=>{
+ const visited:string[]=[];
+ const context={workspace:'/workspace',mode:'default',validatePath:async(value:string)=>{
+   visited.push(value);
+   return {allowed:!value.includes('protected'),resolvedPath:value,decisionReason:value.includes('protected')?{type:'rule' as const}:undefined};
+ }};
+ const command="find . -maxdepth 2 -type d -not -path '*/node_modules*'";
+ expect((await checkBashPathConstraints({command},'/workspace',context)).behavior).toBe('passthrough');
+ expect(visited).toEqual(['.']);
+ visited.length=0;
+ expect((await checkBashPathConstraints({command:'find . -newer protected.txt'},'/workspace',context)).behavior).toBe('deny');
+ expect(visited).toContain('protected.txt');
+});
