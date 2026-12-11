@@ -1058,20 +1058,23 @@
         "apps/cli/src/ui/conversation/FullscreenLayout.tsx",
         "apps/cli/src/ui/conversation/VirtualMessageList.tsx",
         "apps/cli/src/ui/terminal/ScrollKeybindingHandler.tsx",
-        "apps/cli/src/ui/App.tsx"
+        "apps/cli/src/ui/App.tsx",
+        "apps/cli/src/ui/conversation/nativeMessageWindow.ts"
       ],
       "contractTests": [
         "apps/cli/src/ui/conversation/messageIdentity.spec.ts",
         "apps/cli/src/ui/conversation/nativeMessageWindow.spec.ts",
         "apps/cli/src/ui/conversation/FullscreenLayout.spec.ts",
         "apps/cli/src/ui/terminal/ScrollKeybindingHandler.spec.ts",
-        "apps/cli/src/ui/tests/terminalRender.spec.tsx"
+        "apps/cli/src/ui/tests/terminalRender.spec.tsx",
+        "apps/cli/src/ui/conversation/Messages.spec.ts"
       ],
-      "testResult": "2026-12-12: existing Ocean message implementation relocated as a complete file into the Messages entry point; session-local row identity regression tests authored, not executed. Exact-head build and PTY acceptance pending. FullscreenLayout source-map whole-file candidate integrates both native and history paths; unseen-divider regression authored, not executed. Standard Ink 6.8.0 cannot render private mouse, opaque overlay, or click dispatch interfaces. ScrollKeybindingHandler whole-file candidate wired into App's central input dispatcher; reference wheel/drag/pager algorithms retained; no active selection service or mouse parser supplied by standard Ink. Tests authored, exact-head execution pending.",
+      "testResult": "2026-12-12: existing Ocean message implementation relocated as a complete file into the Messages entry point; session-local row identity regression tests authored, not executed. Exact-head build and PTY acceptance pending. FullscreenLayout source-map whole-file candidate integrates both native and history paths; unseen-divider regression authored, not executed. Standard Ink 6.8.0 cannot render private mouse, opaque overlay, or click dispatch interfaces. ScrollKeybindingHandler whole-file candidate wired into App's central input dispatcher; reference wheel/drag/pager algorithms retained; no active selection service or mouse parser supplied by standard Ink. Tests authored, exact-head execution pending. Messages original source-map migration candidate: preserve reference brief filters, UUID window cap, post-group range and search-cache layout; adapt message normalization and actual row rendering to Ocean AI SDK/observed receipts. Native cap now has one implementation. New unit cases authored, not executed.",
       "gaps": [
-        "Owner authorized repository source migration; upstream redistribution rights have not been independently verified. FullscreenLayout recovered from embedded sourcesContent and host-adapted. ScrollKeybindingHandler also recovered from embedded sourcesContent and host-adapted; Messages and VirtualMessageList remain open.",
+        "Owner authorized repository source migration; upstream redistribution rights have not been independently verified. FullscreenLayout recovered from embedded sourcesContent and host-adapted. ScrollKeybindingHandler also recovered from embedded sourcesContent and host-adapted; Messages host adaptation now submitted; VirtualMessageList original-source migration remains open.",
         "Fullscreen, selection, keybinding and virtual rendering behavior not established as equivalent; ordinary REPL uses native scrollback.",
-        "Streaming, terminal resizing and native interactive acceptance pending."
+        "Streaming, terminal resizing and native interactive acceptance pending.",
+        "Vendor-only Brief/Kairos mode, provider thinking content, terminal progress notification, private message selection/expansion and screen scanning are not enabled by the Ocean Messages host; raw source equivalence not established."
       ],
       "notes": "Keep Ocean visuals and standard Ink 6.8.0; compatibility export only, no duplicate message rendering implementation."
     }
