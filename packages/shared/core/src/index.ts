@@ -178,7 +178,7 @@ export { RUNTIME_STATES, canTransition, replayRuntime, countInlineModelTurns, ha
 export type { RuntimeIdentity, RuntimeState, RuntimeEvent, RuntimeSnapshot, RuntimeEventStore, RuntimeHost, ToolInvocation, ToolExecutionRecord } from './runtime-contract.js';
 export { MemoryRuntimeEventStore } from './runtime-memory-store.js';
 export { AgentRuntime } from './agent-runtime.js';
-export { ToolRuntime, normalizeToolOutput, InvalidToolInput } from './tool-runtime.js';
+export { ToolRuntime, normalizeToolOutput, InvalidToolInput, POLICY_TOOL_DENIAL_MESSAGE } from './tool-runtime.js';
 export type { ToolDescriptor, ToolAuthorization, ToolPolicyContext, SkillActivationApproval } from './tool-runtime.js';
 export { assembleContext, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError, deriveModelContextBudget } from './context-engine.js';
 export type { ContextLayers, ContextBudgetEvidence } from './context-engine.js';

@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { SessionStore } from '../utils/session-store.js';
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
-import { AgentRuntime, countInlineModelTurns, replayRuntime } from '@ocean/core';
+import { AgentRuntime, countInlineModelTurns, replayRuntime, POLICY_TOOL_DENIAL_MESSAGE } from '@ocean/core';
+import { createCliRuntimeRecovery } from '../utils/core-runtime-recovery.js';
 
 const next = vi.hoisted(() => vi.fn());
 const prompts = vi.hoisted(() => [] as string[]);
@@ -676,4 +677,47 @@ it('recovers a reserved prompt batch after restart without accepting a partial r
   const saved=await fresh.loadPersisted(session.id,root);
   expect(saved.coreTurn).toMatchObject({runId:'reserved-batch',promptIndex:0,promptCount:2});
   expect(saved.messages.filter(message=>message.role==='user')).toEqual(original);
+});
+
+
+it('reports a policy-denied model proposal as an exact durable no-effect receipt and continues permitted work',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ocean-policy-denial-receipt-'));roots.push(root);
+  const sessions=new SessionStore(join(root,'sessions'));
+  const session=await sessions.create(root);
+  const runtimeDirectory=join(root,'events');
+  const denied=vi.fn(async()=>({data:'must not execute'}));
+  const allowed=vi.fn(async()=>({data:'allowed inspection'}));
+  next.mockResolvedValueOnce({kind:'tools',calls:[
+    {id:'denied-proposal',name:'denied_tool',input:{target:'restricted'}},
+    {id:'allowed-proposal',name:'allowed_tool',input:{}},
+  ]}).mockImplementationOnce(async messages=>{
+    expect(JSON.stringify(messages)).toContain(POLICY_TOOL_DENIAL_MESSAGE);
+    expect(JSON.stringify(messages)).toContain('allowed inspection');
+    return {kind:'complete',text:'completed permitted work'};
+  });
+  const result=await runOceanCoreLocal({
+    sessionStore:sessions,sessionId:session.id,workspace:root,prompt:'Inspect within the policy',
+    runtimeDirectory,model:{} as any,systemPrompt:'fixture',reportPolicyDenials:true,
+    tools:{denied_tool:{inputSchema:z.object({target:z.string()}),execute:denied},allowed_tool:{inputSchema:z.object({}),execute:allowed}},
+    authorization:{evaluate:async ctx=>ctx.toolName==='denied_tool'?'deny':'allow'},
+    completion:{verify:async()=>['host validated']},
+  });
+  expect(result.snapshot.state).toBe('completed');
+  expect(denied).not.toHaveBeenCalled();expect(allowed).toHaveBeenCalledOnce();
+  expect(next).toHaveBeenCalledTimes(2);
+  const events=new FileRuntimeEventStore(runtimeDirectory);
+  const history=await events.read(result.snapshot.runId);
+  expect(history).toContainEqual(expect.objectContaining({type:'tool.rejected',invocationId:'denied-proposal',reason:'policy',transcriptRecorded:true}));
+  expect(history.some(event=>event.type==='tool.prepared'&&event.invocation.id==='denied-proposal')).toBe(false);
+  const fresh=new SessionStore(join(root,'sessions'));
+  const recovery=createCliRuntimeRecovery(fresh,root,events);
+  expect(await recovery.verifyTranscript(session.id,history)).toBe(true);
+  expect(await recovery.verifyToolJournal(session.id,result.snapshot.runId,history,false)).toBe(true);
+  const persisted=await fresh.loadPersisted(session.id,root);
+  const tampered=structuredClone(persisted);
+  for(const message of tampered.messages)if(message.role==='tool')for(const part of message.content)
+    if(part.type==='tool-result'&&part.toolCallId==='denied-proposal')part.output={type:'json',value:{data:'fabricated success'}};
+  vi.spyOn(fresh,'loadPersisted').mockResolvedValue(tampered);
+  expect(await recovery.verifyTranscript(session.id,history)).toBe(false);
+  expect(await recovery.verifyToolJournal(session.id,result.snapshot.runId,history,false)).toBe(false);
 });

@@ -1,7 +1,7 @@
 import { recordSkillActivation } from './observability/agentTrace.js';
 import { AgentRuntime } from './agent-runtime.js';
 import { skillScopesAllowTool, skillRequiresToolApproval, skillPermissionContextDigest, skillCommandRulesMatch } from './skills-runtime.js';
-import { ExplicitToolDenial, InvalidToolInput, ToolRuntime, type ToolAuthorization, type ToolDescriptor, type SkillActivationApproval } from './tool-runtime.js';
+import { ExplicitToolDenial, InvalidToolInput, PolicyToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor, type SkillActivationApproval } from './tool-runtime.js';
 import { countInlineModelTurns, hasModelTurnBudget, type RuntimeEventStore, type RuntimeHost, type RuntimeSnapshot, type ToolInvocation } from './runtime-contract.js';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -55,6 +55,8 @@ export interface AgentExecutionPorts<Message> {
   /** Hosts must certify transcript consistency before a model-only recovery. */
   verifyTranscript?(sessionId: string, runId: string, events: readonly import('./runtime-contract.js').RuntimeEvent[]): Promise<boolean>;
   authorization: ToolAuthorization;
+  /** Host opt-in for durable, model-visible no-effect policy refusals. */
+  reportPolicyDenials?: boolean;
   resolveTool(name: string): ToolDescriptor | undefined;
   /** Observational callbacks never authorize or execute tools. */
   onToolCall?(name: string, input: unknown, toolCallId: string): void;
@@ -638,7 +640,7 @@ export class AgentExecutionEngine<Message> {
         const snapshot = await runtime.snapshot(runId);
         return JSON.stringify({ host, skills: snapshot.skillToolConstraints, skillApprovals: snapshot.skillApprovalTools ?? {}, skillContext: await skillApprovalContext() });
       },
-    });
+    }, ports.reportPolicyDenials);
     if (resume) {
       const events = await ports.events.read(runId);
       const snapshot = await runtime.snapshot(runId);
@@ -838,13 +840,14 @@ export class AgentExecutionEngine<Message> {
             ? (call.input as { skill_name: string }).skill_name : undefined;
           const commandVersion = requestedSkill && await baseAuthorization.skillCommandPolicyVersion?.(requestedSkill);
           let result: unknown;
-          let rejection: 'approval' | 'input' | undefined;
+          let rejection: 'policy' | 'approval' | 'input' | undefined;
           try {
             result = await tools.invoke(runId, call.id, descriptor, call.input);
           } catch (error) {
             signal?.throwIfAborted();
             if (error instanceof InvalidToolInput) rejection = 'input';
             else if (error instanceof ExplicitToolDenial) rejection = 'approval';
+            else if (error instanceof PolicyToolDenial) rejection = 'policy';
             else throw error;
             result = { error: error.message };
           }

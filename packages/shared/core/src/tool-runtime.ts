@@ -60,6 +60,12 @@ export function normalizeToolOutput(result: unknown): unknown {
 /** A rejected input can be corrected by the model without starting a new turn. */
 export class InvalidToolInput extends Error {}
 
+/** A policy refusal before host execution is a known no-effect result. */
+export const POLICY_TOOL_DENIAL_MESSAGE = 'Tool invocation denied by policy. Respect this restriction; do not retry or bypass the denied operation.';
+export class PolicyToolDenial extends Error {
+  constructor() { super(POLICY_TOOL_DENIAL_MESSAGE); }
+}
+
 /** A confirmed denial from the approval host may be recorded as a tool result. */
 export class ExplicitToolDenial extends Error {
   constructor() { super('Permission denied by host.'); }
@@ -71,7 +77,8 @@ export class ExplicitToolDenial extends Error {
  */
 export class ToolRuntime {
   private readonly agent: AgentRuntime;
-  constructor(private readonly store: RuntimeEventStore, host: RuntimeHost, private readonly authorization: ToolAuthorization) {
+  constructor(private readonly store: RuntimeEventStore, host: RuntimeHost, private readonly authorization: ToolAuthorization,
+    private readonly reportPolicyDenials = false) {
     const guardedHost: RuntimeHost = {
       execute: async invocation => {
         return normalizeToolOutput(await host.execute(invocation));
@@ -97,6 +104,9 @@ export class ToolRuntime {
     const decision = await this.authorization.evaluate(context);
     recordPermissionDecision('core', { runId, invocationId }, decision);
     if (decision === 'deny') {
+      // An interactive host with a durable transcript may settle a known
+      // refusal as a tool error. Never prepare/execute this invocation.
+      if (this.reportPolicyDenials) throw new PolicyToolDenial();
       await this.rejected(runId, invocationId, descriptor.name, 'policy');
       throw new Error('Tool invocation denied by policy');
     }

@@ -418,7 +418,7 @@ export function InkApp(props: InkAppProps) {
         sessionStore: props.sessionStore,
         sessionId, prompt, followingPrompts, workspace: props.workspace,
         model, tools: props.tools, skills: props.skills, systemPrompt,
-        authorization, streaming: true, signal: abortController.signal,
+        authorization, reportPolicyDenials: true, streaming: true, signal: abortController.signal,
         recordedToolApproval: id => toolApprovals.get(id),
         delegation: { approvalHandler: props.approvalHandler }, agentMcpHost: createAgentMcpHost(props.toolContext, props.sessionStore),
         completion: {

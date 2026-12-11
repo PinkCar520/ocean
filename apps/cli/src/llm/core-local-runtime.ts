@@ -70,6 +70,7 @@ type CoreLocalOptions = {
   /** The discovery catalog is the authority for Skill allowed-tools. */
   skills?: readonly LoadedSkill[];
   authorization: ToolAuthorization;
+  reportPolicyDenials?: boolean;
   completion: AgentCompletionPort<ModelMessage>;
   reconcileRecovery?: import('@ocean/core').AgentExecutionPorts<ModelMessage>['reconcileRecovery'];
   verifyTranscript?: import('@ocean/core').AgentExecutionPorts<ModelMessage>['verifyTranscript'];
@@ -175,7 +176,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         const valid = history.some(event => event.type === 'tool.prepared')
           ? (await recovery.verifyToolJournal(sessionId, runId, history, false)) &&
             (!options.verifyToolJournal || await options.verifyToolJournal(sessionId, runId, history))
-          : (await recovery.verifyTranscript(sessionId)) &&
+          : (await recovery.verifyTranscript(sessionId, history)) &&
             (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history));
         const checked = readCoreFinalText(await sessionStore.loadPersisted(sessionId, workspace), runId);
         if (!valid || !checked || checked.text !== final.text ||
@@ -208,7 +209,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
           const valid = history.some(event => event.type === 'tool.prepared')
             ? (await recovery.verifyToolJournal(sessionId, runId, history, false)) &&
               (!options.verifyToolJournal || await options.verifyToolJournal(sessionId, runId, history))
-            : (await recovery.verifyTranscript(sessionId)) &&
+            : (await recovery.verifyTranscript(sessionId, history)) &&
               (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history));
           const checkedSession = await sessionStore.loadPersisted(sessionId, workspace);
           const checked = readCoreStopFeedback(checkedSession, runId, true);
@@ -607,7 +608,7 @@ async function executeCoreLocal(
       await recovery.verifyToolJournal(sessionId, runId, history) &&
       (!options.verifyToolJournal || await options.verifyToolJournal(sessionId, runId, await events.read(runId))),
     verifyTranscript: async (sessionId, runId, history) =>
-      await recovery.verifyTranscript(sessionId) &&
+      await recovery.verifyTranscript(sessionId, history) &&
       (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history)),
     }),
     prepareContext: async (messages, signal) => {
@@ -628,6 +629,7 @@ async function executeCoreLocal(
       return request;
     },
     authorization: options.authorization,
+    reportPolicyDenials: !!sessions && !!options.reportPolicyDenials && !directShell && !manual,
     restoreSkills: async sessionId => {
       return [...(options.inheritedSkills ?? []), ...skillPort.restoreSkills(await transcript.load(sessionId))];
     },
