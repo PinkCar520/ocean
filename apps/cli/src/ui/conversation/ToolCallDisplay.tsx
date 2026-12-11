@@ -69,6 +69,99 @@ export function toolArgument(name: string, args: unknown): string {
     : data.path;
   return bounded(typeof value === 'string' && value ? value : json(args));
 }
+const shellNames = new Set(['bash', 'powershell']);
+const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+function toolFailed(name: string, result: unknown): boolean {
+  const value = record(result);
+  const data = record(value.data);
+  return Boolean(value.error) || value.success === false || (shellNames.has(name) && typeof data.exitCode === 'number' && data.exitCode !== 0);
+}
+type ResultLine = { text: string; tone?: 'muted' | 'warning' | 'danger' | 'success' };
+function previewLines(value: string, limit: number, chars = 160): string[] {
+  if (!value) return [];
+  const lines = sanitizeTerminalText(value).replace(/\n$/, '').split('\n');
+  const visible = lines.slice(0, limit).map(line => bounded(line, chars));
+  if (lines.length > limit) visible.push('… +' + (lines.length - limit) + ' lines');
+  return visible;
+}
+/** Reference tool-specific UI adapted to recorded Ocean receipts.
+ * No new tool effects, no fabricated progress or full-file diff. */
+export function specializedToolResult(call: DisplayToolCall, result: unknown, expanded = false): ResultLine[] | undefined {
+  const value = record(result);
+  const data = record(value.data);
+  const args = record(call.args);
+  const failed = toolFailed(call.name, result);
+  if (shellNames.has(call.name)) {
+    const stdout = typeof data.stdout === 'string' ? data.stdout : '';
+    const stderr = typeof data.stderr === 'string' ? data.stderr : '';
+    if (!stdout && !stderr && typeof data.exitCode !== 'number') return undefined;
+    const lines: ResultLine[] = [];
+    const max = expanded ? 20 : 5;
+    if (typeof data.exitCode === 'number') lines.push({ text: 'Exit code ' + data.exitCode, tone: failed ? 'danger' : 'muted' });
+    if (value.error) lines.push({ text: cliSymbols.danger + ' ' + bounded(typeof value.error === 'string' ? value.error : json(value.error), expanded ? 2000 : 320), tone: 'danger' });
+    lines.push(...previewLines(stdout, max, expanded ? 500 : 160).map(text => ({ text, tone: 'muted' as const })));
+    if (stderr) {
+      lines.push({ text: 'Stderr:', tone: failed ? 'danger' : 'warning' });
+      lines.push(...previewLines(stderr, max, expanded ? 500 : 160).map(text => ({ text, tone: failed ? 'danger' as const : 'warning' as const })));
+    }
+    if (!stdout && !stderr && !failed) lines.push({ text: 'Completed (no output)' });
+    return lines;
+  }
+  if (failed) return undefined;
+  if (call.name === 'file_write' && typeof data.path === 'string' && count(data.bytesWritten)) {
+    // bytesWritten in the current executor is UTF-16 length, not bytes.
+    // Do not claim creation when the operation may have overwritten.
+    const content = record(record(value.ui).props).content;
+    if (typeof content === 'string' && content === args.content) {
+      const n = content ? content.split('\n').length - Number(content.endsWith('\n')) : 0;
+      return [{ text: 'Wrote ' + n + (n === 1 ? ' line' : ' lines') }];
+    }
+    return [{ text: 'File written' }];
+  }
+  if (call.name === 'file_edit' && data.replaced === true) {
+    const lines: ResultLine[] = [{ text: args.replace_all === true ? 'Replaced matching text (all occurrences)' : 'Replaced matching text' }];
+    if (typeof args.old_string === 'string' && typeof args.new_string === 'string') {
+      lines.push(...previewLines(args.old_string, expanded ? 20 : 3).map(text => ({ text: '- ' + text, tone: 'danger' as const })));
+      lines.push(...previewLines(args.new_string, expanded ? 20 : 3).map(text => ({ text: '+ ' + text, tone: 'success' as const })));
+    }
+    return lines;
+  }
+  if (call.name === 'file_patch' && count(data.appliedEdits)) {
+    const lines: ResultLine[] = [{ text: 'Applied ' + data.appliedEdits + (data.appliedEdits === 1 ? ' edit' : ' edits') }];
+    const diff = record(record(value.ui).props).diff;
+    if (Array.isArray(diff)) {
+      const max = expanded ? 20 : 4;
+      for (const item of diff.slice(0, max).map(record)) {
+        if (typeof item.content !== 'string' || (item.type !== 'addition' && item.type !== 'deletion')) continue;
+        const added = item.type === 'addition';
+        lines.push(...previewLines(item.content, expanded ? 10 : 2).map(text => ({ text: (added ? '+ ' : '- ') + text, tone: added ? 'success' as const : 'danger' as const })));
+      }
+      if (diff.length > max) lines.push({ text: '… more edits' });
+    }
+    return lines;
+  }
+  if (call.name === 'notebook_edit' && count(data.cellCount)) return [{ text: 'Notebook updated · ' + data.cellCount + ' cells' }];
+  if (call.name === 'grep' && Array.isArray(data.matches) && typeof data.mode === 'string') {
+    const n = data.matches.length;
+    const label = data.mode === 'files_with_matches' || data.mode === 'count' ? (n === 1 ? 'file' : 'files')
+      : data.mode === 'content' ? (n === 1 ? 'matching line' : 'matching lines') : 'matches';
+    return [{ text: 'Found ' + n + (data.truncated ? '+' : '') + ' ' + label },
+      ...(expanded ? previewLines(data.matches.map(String).join('\n'), 20).map(text => ({ text })) : [])];
+  }
+  if (call.name === 'glob' && Array.isArray(data.files)) return [
+    { text: 'Found ' + data.files.length + (data.truncated ? '+' : '') + (data.files.length === 1 ? ' file' : ' files') },
+    ...(expanded ? previewLines(data.files.map(String).join('\n'), 20).map(text => ({ text })) : [])];
+  return undefined;
+}
+function ToolResultDetails({ call, result, failed, expanded }: { call: DisplayToolCall; result: unknown; failed: boolean; expanded: boolean }) {
+  const lines = specializedToolResult(call, result, expanded);
+  if (!lines) return <Box paddingLeft={2}><Text color={failed ? cliColors.danger : undefined} dimColor={!failed}>{'└ ' + resultSummary(call.name, result, expanded)}</Text></Box>;
+  return <Box paddingLeft={2} flexDirection="column">
+    {lines.map((line, index) => <Text key={index} color={line.tone === 'danger' ? cliColors.danger : line.tone === 'success' ? cliColors.success : line.tone === 'warning' ? cliColors.warning : undefined}
+      dimColor={!line.tone || line.tone === 'muted'}>{(index === 0 ? '└ ' : '  ') + sanitizeTerminalText(line.text)}</Text>)}
+  </Box>;
+}
+
 function resultSummary(name: string, result: unknown, expanded: boolean): string {
   const value = record(result);
   const data = record(value.data);
@@ -178,8 +271,7 @@ export function ToolCallDisplay({ toolCalls, toolResults, historical = false, ex
     {toolCalls.map((call, index) => {
       const candidate = receipts.get(call.id);
       const receipt = candidate?.name === call.name ? candidate : undefined;
-      const result = record(receipt?.result);
-      const failed = !!receipt && (Boolean(result.error) || result.success === false);
+      const failed = !!receipt && toolFailed(call.name, receipt.result);
       const color = failed ? cliColors.danger : receipt ? cliColors.success : historical ? cliColors.muted : cliColors.warning;
       if (!receipt && approvalCallId === call.id && (['bash', 'powershell'].includes(call.name) || (call.name === 'local_git' && record(call.args).action === 'pull'))) return null;
       if (!receipt && approvalCallId === call.id) return <Box key={call.id + ':' + index} flexDirection="column">
@@ -188,7 +280,7 @@ export function ToolCallDisplay({ toolCalls, toolResults, historical = false, ex
       </Box>;
       return <Box key={call.id + ':' + index} flexDirection="column">
         <Text><Text color={color}>{failed ? cliSymbols.danger : receipt ? cliSymbols.success : historical ? cliSymbols.inactive : cliSymbols.working} </Text><Text bold>{toolTitle(call.name)}</Text>({toolArgument(call.name, call.args)})</Text>
-        {receipt ? <Box paddingLeft={2}><Text color={failed ? cliColors.danger : undefined} dimColor={!failed}>{'└ ' + resultSummary(call.name, receipt.result, expanded)}</Text></Box>
+        {receipt ? <ToolResultDetails call={call} result={receipt.result} failed={failed} expanded={expanded} />
           : <Box paddingLeft={2}><Text dimColor>{historical ? '└ Result unavailable' : '└ Running…'}</Text></Box>}
       </Box>;
     })}
