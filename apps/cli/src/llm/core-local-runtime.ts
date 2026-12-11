@@ -60,6 +60,7 @@ type CoreContextReservation = {
   reactive?: boolean;
   projectToolBatches?: (messages: ModelMessage[]) => Promise<ModelMessage[]>;
   providerContextEstimate?: ProviderContextEstimator;
+  onCommittedCompaction?: () => void;
 };
 
 type CoreLocalOptions = {
@@ -482,6 +483,7 @@ async function executeCoreLocal(
   };
   let modelRecord: { modelId: string; completedAt: string } | undefined;
   let providerContextAnchor: ProviderContextAnchor | undefined;
+  const onCommittedCompaction = () => { providerContextAnchor = undefined; };
   const providerContextEstimate: ProviderContextEstimator = (messages, prompt) => {
     if (!providerContextAnchor) return undefined;
     try {
@@ -583,7 +585,8 @@ async function executeCoreLocal(
         // cancelled, scoped or synthetic call may anchor the next request.
         let observed: ProviderContextAnchor | undefined;
         const onUsage = (usage: unknown, request: readonly ModelMessage[]) => {
-          observed = captureProviderContext(usage, request, requestSystemPrompt);
+          try { observed = captureProviderContext(usage, request, requestSystemPrompt); }
+          catch { observed = undefined; } // Usage accounting cannot invalidate a completed response.
         };
         const modelPort = options.streaming
           ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onUsage,
@@ -604,7 +607,7 @@ async function executeCoreLocal(
           signal?.throwIfAborted();
           if (contentStarted || modelMessages !== messages || !options.prepareContext || !isPromptTooLongError(error)) throw error;
           const full = await transcript.load(options.sessionId);
-          const projected = await options.prepareContext(full, signal, { systemPrompt: requestSystemPrompt, historicalData, reactive: true, projectToolBatches: batchProjection(signal), activePromptBatch });
+          const projected = await options.prepareContext(full, signal, { systemPrompt: requestSystemPrompt, historicalData, reactive: true, projectToolBatches: batchProjection(signal), activePromptBatch, onCommittedCompaction });
           const reduced = [...historicalData, ...projected];
           if (contextTokens(reduced) >= contextTokens([...modelMessages])) throw error;
           signal?.throwIfAborted();
@@ -646,7 +649,7 @@ async function executeCoreLocal(
       }
       const projectToolBatches = batchProjection(signal);
       const transcript = options.prepareContext
-        ? await options.prepareContext(messages, signal, { systemPrompt: requestSystemPrompt, historicalData, projectToolBatches, activePromptBatch, providerContextEstimate })
+        ? await options.prepareContext(messages, signal, { systemPrompt: requestSystemPrompt, historicalData, projectToolBatches, activePromptBatch, providerContextEstimate, onCommittedCompaction })
         : projectToolBatches ? await projectToolBatches([...messages]) : messages;
       if (!historicalData.length && !conditionalSkills.length) return transcript;
       // Keep metadata outside transcript, compaction fingerprints and summaries.

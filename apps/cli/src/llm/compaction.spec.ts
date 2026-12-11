@@ -667,3 +667,50 @@ it('summarizes intact evidence instead of repeatedly clearing active tool output
   expect(contextTokens(projected)).toBeLessThan(10000);
   expect(JSON.stringify(messages)).toBe(original);
 });
+
+it('uses the verified blocking limit after failed proactive compaction but not after reaching that limit', async () => {
+  const messages: ModelMessage[] = history();
+  generate.mockReset();
+  generate.mockRejectedValue(new Error('summary fixture failure'));
+  const persist = vi.fn();
+  const local = contextTokens(messages);
+  const budget = local - 1000;
+  const hardBudget = local + 1000;
+  const options = { model: {}, systemPrompt: '', budget, hardBudget, contextWindow: hardBudget + 10000,
+    outputReserve: 4096, toolReserve: 0, scope: 'verified-headroom', persist };
+  const original = await compactContext(messages, options);
+  expect(original).toEqual(messages);
+  expect(generate).toHaveBeenCalled();
+  expect(persist).not.toHaveBeenCalled();
+  await expect(compactContext(messages, {
+    ...options, scope: 'verified-blocking',
+    providerContextEstimate: () => ({ totalTokens: hardBudget + 1, additionalOverheadTokens: 0 }),
+  })).rejects.toThrow(/stage: summary_request/);
+});
+it('supports disabling proactive compaction while preserving manual recovery and hard bounds', async () => {
+  const messages = history();
+  const local = contextTokens(messages);
+  generate.mockClear();
+  const options = { model: {}, systemPrompt: '', budget: local - 1000, hardBudget: local + 1000,
+    contextWindow: local + 10000, outputReserve: 4096, toolReserve: 0, autoCompactEnabled: false, persist: vi.fn() };
+  expect(await compactContext(messages, options)).toEqual(messages);
+  expect(generate).not.toHaveBeenCalled();
+  await expect(compactContext(messages, {
+    ...options, providerContextEstimate: () => ({ totalTokens: local + 1001, additionalOverheadTokens: 0 }),
+  })).rejects.toThrow('Automatic compaction is disabled');
+});
+it('retains richer summary fields, invalidates the request anchor only on commit, and reports safe failure stages', async () => {
+  const messages = history();
+  const invalidate = vi.fn(), persist = vi.fn();
+  generate.mockReset();
+  generate.mockResolvedValueOnce({ text: JSON.stringify({ ...summary, fileEvidence: ['slashCommands.ts exports commandCatalog'] }) });
+  await compactContext(messages, { model: {}, systemPrompt: '', budget: 5000, persist,
+    scope: 'committed-anchor', onCommittedCompaction: invalidate });
+  expect(invalidate).toHaveBeenCalledOnce();
+  expect(JSON.parse(persist.mock.calls[0][0].summary).fileEvidence).toEqual(['slashCommands.ts exports commandCatalog']);
+  generate.mockResolvedValue({ text: '{"goal":' });
+  invalidate.mockClear();
+  await expect(compactContext(messages, { model: {}, systemPrompt: '', budget: 5000, persist: vi.fn(),
+    scope: 'failed-anchor', onCommittedCompaction: invalidate })).rejects.toThrow(/stage: summary_validation/);
+  expect(invalidate).not.toHaveBeenCalled();
+});

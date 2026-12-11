@@ -7,11 +7,12 @@ import { diagnosticProviderFetch } from '../observability/debugLog.js';
 import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel, resolveModelContextCapabilities, deriveModelContextBudget, type ModelContextCapabilities } from '@ocean/core';
 import type { ModelConfig, ModelProvider, CliConfig } from '../types.js';
 import type { LanguageModel } from 'ai';
+import { knownModelBlockingLimit } from './autoCompact.js';
 import { type ModelSelection, type ModelEffort, effortLevels, readModelSelection, writeModelSelection } from './modelSelection.js';
 
 interface ModelRouter {
   getModel(modelId?: string, purpose?: 'agent' | 'summary'): LanguageModel;
-  getCompactionOptions(modelId?: string): { contextWindow?: number; budget?: number; outputReserve?: number; toolReserve?: number; summaryModel?: LanguageModel };
+  getCompactionOptions(modelId?: string): { contextWindow?: number; budget?: number; outputReserve?: number; toolReserve?: number; hardBudget?: number; summaryModel?: LanguageModel };
   refreshModelCapabilities(modelId?: string): Promise<void>;
   resolveModel(modelId?: string): ModelConfig;
   listModels(): Array<{ id: string; provider: ModelProvider }>;
@@ -202,10 +203,9 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
     const capabilities = resolveModelContextCapabilities(resolved, process.env.OCEAN_MODEL_CONTEXT_WINDOWS) ??
       (cached && cached.expiresAt > Date.now() ? cached.value : undefined);
     const summary = resolved.provider === 'deepseek' ? { summaryModel: getModel(resolved.id, 'summary') } : {};
-    return capabilities ? {
-      ...summary,
-      ...deriveModelContextBudget(capabilities, Number(process.env.OCEAN_AUTO_COMPACT_WINDOW)),
-    } : summary;
+    if (!capabilities) return summary;
+    const budget = deriveModelContextBudget(capabilities, Number(process.env.OCEAN_AUTO_COMPACT_WINDOW));
+    return { ...summary, ...budget, hardBudget: knownModelBlockingLimit(budget) };
   }
 
   return {
