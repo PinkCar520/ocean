@@ -97,7 +97,7 @@ export function formatExecutionDuration(ms: number): string {
   return Math.floor(minutes / 60) + 'h ' + minutes % 60 + 'm';
 }
 
-export function executionStatusDetails(progress: ExecutionProgress | undefined, mode: StreamMode | undefined, now: number, hasActiveTools: boolean) {
+export function executionStatusDetails(progress: ExecutionProgress | undefined, mode: StreamMode | undefined, now: number, hasActiveTools: boolean, displayedRequestTokens?: number) {
   if (!progress) return { stalled: false, details: [] as string[] };
   const elapsed = activeElapsed(progress, now);
   const waiting = mode === 'requesting' || mode === 'thinking' || mode === 'responding' || mode === 'tool-input';
@@ -109,7 +109,7 @@ export function executionStatusDetails(progress: ExecutionProgress | undefined, 
   else if (progress.thought && elapsed - progress.thought.endedAt < 2000) details.push('thought for ' + Math.max(1, Math.round(progress.thought.duration / 1000)) + 's');
   if (elapsed >= 30_000) {
     details.push(formatExecutionDuration(elapsed));
-    const tokens = progress.completedTokens + estimate(progress.requestChars);
+    const tokens = progress.completedTokens + Math.min(estimate(progress.requestChars), displayedRequestTokens ?? estimate(progress.requestChars));
     if (tokens > 0) details.push('↓ ' + (progress.estimatedCompleted || progress.requestChars > 0 ? '~' : '') + tokens.toLocaleString('en-US') + ' tokens');
   }
   if (stalled) details.push('waiting for model');
