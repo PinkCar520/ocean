@@ -30,7 +30,7 @@ const FILE_FLAGS = new Set(['-f','--file']);
 const COLOR_FLAGS = new Set(['--color','--colour']);
 
 export type SearchOperandEvidence = { paths: string[]; filesOnly: true };
-export function literalSearchOperands(exe: 'rg'|'grep', args: string[], safePath: (value: string) => boolean): SearchOperandEvidence | undefined {
+export function literalSearchOperands(exe: 'rg'|'grep', args: string[], safePath: (value: string) => boolean, pipelineInput = false): SearchOperandEvidence | undefined {
   const flags = exe === 'rg' ? RG_FLAGS : GREP_FLAGS;
   let options = true, explicitPattern = false, recursive = false;
   const positionals: string[] = [], patternFiles: string[] = [];
@@ -86,7 +86,7 @@ export function literalSearchOperands(exe: 'rg'|'grep', args: string[], safePath
   // Implicit root is path evidence, not traversal authority. The Host
   // still checks filesOnly and asks before raw directory traversal.
   if (!files.length && (exe === 'rg' || recursive)) files.push('.');
-  if (!files.length || files.some(value => !safePath(value))) return;
+  if ((!files.length && !(exe === 'grep' && pipelineInput && !recursive)) || files.some(value => !safePath(value))) return;
   return { paths: [...new Set([...patternFiles,...files])], filesOnly: true };
 }
 
@@ -97,31 +97,57 @@ export function literalFindOperands(args: string[], safePath: (value: string) =>
   let i = 0;
   if (args[i] === '-P') i++;
   const roots: string[] = [];
-  while (i < args.length && !args[i].startsWith('-')) {
+  while (i < args.length && !args[i].startsWith('-') && !['(',')','!'].includes(args[i])) {
     if (!safePath(args[i])) return;
     roots.push(args[i++]);
   }
   if (!roots.length) return;
-  let zeroDepth = false;
-  let negated = false;
-  for (; i < args.length; i++) {
-    const flag = args[i];
-    if (flag === '-not') { if (negated) return; negated = true; continue; }
-    if (negated && !['-type','-name','-iname','-path','-ipath'].includes(flag)) return;
-    negated = false;
-    if (flag === '-print' || flag === '-print0') continue;
-    if (flag === '-maxdepth' && /^\d{1,6}$/.test(args[i+1] ?? '')) {
-      if (args.slice(0,i).includes('-maxdepth')) return;
-      zeroDepth = args[i+1] === '0'; i++; continue;
+  let maxDepth: number | undefined;
+  let complex = false;
+  // Reference search predicates are argv tokens, not shell operators.
+  // Parse a bounded read-only expression grammar; do not run or simulate it.
+  // Reject file-taking predicates, side-effecting actions and link-following.
+  const orOps = new Set(['-o','-or']);
+  const andOps = new Set(['-a','-and']);
+  function primary(depth: number): boolean {
+    if (depth > 32) return false;
+    const flag = args[i++];
+    if (flag === '(') {
+      complex = true;
+      if (!expression(depth+1) || args[i] !== ')') return false;
+      i++;
+      return true;
     }
-    if (flag === '-type' && /^[fdl]$/.test(args[i+1] ?? '')) { i++; continue; }
-    if (['-name','-iname','-path','-ipath'].includes(flag) && !!args[i+1] && !args[i+1].startsWith('-')) { i++; continue; }
-    // No -exec/-delete/-fprint, reference-file predicates, link-following,
-    // alternate roots or arbitrary expressions in the automatically allowed subset.
-    return;
+    if (flag === '-not' || flag === '!') { complex = true; return primary(depth+1); }
+    if (flag === '-prune') { complex = true; return true; }
+    if (flag === '-print' || flag === '-print0') return true;
+    if (flag === '-maxdepth' && maxDepth === undefined && /^\d{1,6}$/.test(args[i] ?? '')) {
+      maxDepth = Number(args[i++]);
+      return true;
+    }
+    if (flag === '-type' && /^[fdl]$/.test(args[i] ?? '')) { i++; return true; }
+    if (['-name','-iname','-path','-ipath'].includes(flag) && args[i] && !args[i].startsWith('-')) { i++; return true; }
+    return false;
   }
-  if (negated) return;
-  return { paths: roots, filesOnly: !zeroDepth };
+  function conjunction(depth: number): boolean {
+    if (!primary(depth)) return false;
+    while (i < args.length && args[i] !== ')' && !orOps.has(args[i])) {
+      if (andOps.has(args[i])) { complex = true; i++; }
+      if (!primary(depth)) return false;
+    }
+    return true;
+  }
+  function expression(depth: number): boolean {
+    if (!conjunction(depth)) return false;
+    while (orOps.has(args[i])) {
+      complex = true;
+      i++;
+      if (!conjunction(depth)) return false;
+    }
+    return true;
+  }
+  if (i < args.length && (!expression(0) || i !== args.length)) return;
+  return { paths: roots, filesOnly: complex || maxDepth !== 0 };
 }
 
 /** Directory-search operand evidence, not a recursive-read grant.

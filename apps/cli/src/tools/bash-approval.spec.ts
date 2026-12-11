@@ -203,3 +203,35 @@ it('separates search predicates and traversal roots across all native search com
   for(const unsafe of ['find . -not','find . -delete','fd -x echo .','fd --follow .','tree -o out.txt .','tree -l .','rg --pre helper needle src','grep -R needle src'])
     expect(classify(unsafe),unsafe).toBeUndefined();
 });
+
+it('classifies escaped find expression groups separately from shell compound syntax',()=>{
+  const command=String.raw`find /workspace/ocean -path '*/node_modules' -prune -o -type d \( -name 'commands' -o -name 'cli' \) -print 2>/dev/null | grep -v node_modules | head -30`;
+  const parts=splitLiteralBash(command,true);
+  expect(parts).toHaveLength(3);
+  expect(parts?.[0].words).toContain('(');
+  expect(parts?.[0].words).toContain(')');
+  expect(parts?.[0].text).toContain('\\(');
+  expect(literalBashReadOnly(parts![0],true)).toEqual({paths:['/workspace/ocean'],filesOnly:true});
+  expect(literalBashReadOnly(parts![1],true,true)).toEqual({paths:[],filesOnly:true});
+  expect(literalBashReadOnly(parts![1],true)).toBeUndefined();
+  expect(hardenedBashCommand({command})).toBe(command);
+  for(const bad of [
+    String.raw`find . \( -name x -o -delete \)`,
+    String.raw`find . \( -name x -o \)`,
+    String.raw`find . \( -name x`,
+    'find . -name x -o',
+    'find . -prune -o -exec echo x',
+  ]){
+    const p=splitLiteralBash(bad,true);
+    expect(p && literalBashReadOnly(p[0],true),bad).toBeUndefined();
+  }
+  for(const bad of [String.raw`echo \( x \)`,'find . ( -name x )',String.raw`find . -name \x`])
+    expect(splitLiteralBash(bad,true),bad).toBeUndefined();
+});
+
+it('does not grant recursive find solely because expression and pipe syntax is understood',async()=>{
+  const command=String.raw`find . -path '*/node_modules' -prune -o -type d \( -name 'commands' -o -name 'cli' \) -print 2>/dev/null | grep -v node_modules | head -30`;
+  const policy={evaluate:()=> 'ask',evaluateDecision:()=>({action:'ask',source:'default'})} as unknown as PermissionPolicy;
+  const auth=createCliToolAuthorization(policy,undefined,{bash:{requiresApproval:true}});
+  expect(await auth.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}})).toBe('ask');
+});

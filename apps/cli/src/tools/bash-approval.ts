@@ -40,7 +40,7 @@ function redirectsAgree(
 export function scopedBashRead(input: Record<string, unknown>) {
   const segments = splitLiteralBash(input.command, true);
   if (!segments?.length || segments.some(s => s.operator && s.operator !== '&&' && s.operator !== '|')) return;
-  const reads = segments.map(segment => literalBashReadOnly(segment, true));
+  const reads = segments.map((segment,i) => literalBashReadOnly(segment, true, i>0 && segments[i-1].operator === '|'));
   if (reads.some(read => !read || read.git)) return;
   const cd = segments[0].words[0] === 'cd';
   if (segments.some((segment, i) => segment.words[0] === 'cd' && i !== 0) ||
