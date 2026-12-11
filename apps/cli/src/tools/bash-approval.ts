@@ -1,4 +1,4 @@
-import { literalBashReadOnly, splitLiteralBash, analyzeReferenceBash, referenceBashCreatePaths, parseShellCommand, type FilesystemPermissionSuggestion } from '@ocean/core';
+import { agreesWithBashStructure, literalBashReadOnly, splitLiteralBash, analyzeReferenceBash, referenceBashCreatePaths, parseShellCommand, type FilesystemPermissionSuggestion } from '@ocean/core';
 import type { PermissionDecision } from '@ocean/core/permission-policy';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 import { bashRestrictionCandidates } from '../utils/sandbox/excludedCommands.js';
@@ -56,6 +56,7 @@ export function scopedBashRead(input: Record<string, unknown>) {
       reference.commands.some((item, i) => item.command.envVars.length ||
         !redirectsAgree(segments[i].redirects, item.command.redirects) ||
         JSON.stringify(item.command.argv) !== JSON.stringify(segments[i].words))) return;
+  if (!agreesWithBashStructure(input.command,segments)) return;
   return { segments, reads: reads.map(read => read!), cd, managed };
 }
 
@@ -100,6 +101,7 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
       reference.commands.some((item,i) => item.command.envVars.length ||
         !redirectsAgree(review.parsed[i].redirects, item.command.redirects) ||
         JSON.stringify(item.command.argv) !== JSON.stringify(review.parsed[i].words))) return 'ask';
+  if (!agreesWithBashStructure(input.command,review.parsed)) return 'ask';
   if (scopedBashRead(input)) {
     const decisions = [current, ...parts, ...normalizedRestrictions];
     if (verifiedScopedRead && (!input.cwd || input.cwd === '.' || verifiedDefaultCwd) &&
@@ -131,7 +133,7 @@ export function isPlanReadOnlyGit(input: Record<string, unknown>, verifiedDefaul
   const reference = analyzeReferenceBash(input.command);
   if (reference.kind !== 'simple' || reference.commands.length !== 1) return false;
   const command = reference.commands[0].command;
-  return command.envVars.length === 0 && command.redirects.length === 0 &&
+  return agreesWithBashStructure(input.command,review.parsed) && command.envVars.length === 0 && command.redirects.length === 0 &&
     JSON.stringify(command.argv) === JSON.stringify(review.parsed[0].words);
 }
 
@@ -145,7 +147,7 @@ export function bashPermissionSuggestions(input: Record<string, unknown>, policy
   const review = inspectBashCommand(input);
   if (analyzeReferenceBash(input.command).kind !== 'simple' || !review.parsed.length || (input.cwd && input.cwd !== '.') ||
       review.parsed.some(segment => segment.redirects?.length || changesShellState(segment.words[0]))) return [];
-  if (gitRuleRestrictions(input.command, policy).length) return [];
+  if (!agreesWithBashStructure(input.command,review.parsed) || gitRuleRestrictions(input.command, policy).length) return [];
   const current = policy.evaluateDecision('bash', input);
   if (current.managedRulesOnly || current.action === 'deny' ||
       (current.action === 'ask' && current.source !== 'default')) return [];

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, scopedBashRead } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -234,4 +234,22 @@ it('does not grant recursive find solely because expression and pipe syntax is u
   const policy={evaluate:()=> 'ask',evaluateDecision:()=>({action:'ask',source:'default'})} as unknown as PermissionPolicy;
   const auth=createCliToolAuthorization(policy,undefined,{bash:{requiresApproval:true}});
   expect(await auth.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}})).toBe('ask');
+});
+
+it('preserves UTF-8 source spans, quoted operators and redirects in shared parsed command evidence',()=>{
+  const command="echo '中文 | text' && cat AGENTS.md 2>/dev/null | head -30";
+  const parsed=parseBashCommandStructure(command);
+  expect(parsed?.segments.map(s=>[s.text,s.operator])).toEqual([
+    ["echo '中文 | text'",'&&'],['cat AGENTS.md 2>/dev/null','|'],['head -30',undefined],
+  ]);
+  expect(parsed?.pipeSegments).toEqual(["echo '中文 | text' && cat AGENTS.md 2>/dev/null",'head -30']);
+  expect(parsed?.outputRedirections).toEqual([{target:'/dev/null',operator:'>'}]);
+  const literal=splitLiteralBash(command,true)!;
+  expect(agreesWithBashStructure(command,literal)).toBe(true);
+  expect(agreesWithBashStructure(command,[{...literal[0],operator:'||'},...literal.slice(1)])).toBe(false);
+  expect(agreesWithBashStructure(command,[literal[0],{...literal[1],redirects:[]},literal[2]])).toBe(false);
+});
+it('does not treat shell groups, background execution or substitutions as simple operator evidence',()=>{
+  for(const command of ['(ls | head -5)','{ ls; }','ls & pwd','echo $(pwd)','ls |','ls &&','ls |& head -5'])
+    expect(parseBashCommandStructure(command),command).toBeUndefined();
 });
