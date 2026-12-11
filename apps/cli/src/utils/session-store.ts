@@ -132,7 +132,8 @@ export class SessionStore {
 
   /** Bind a separate plan file to the verified session and workspace. */
   async openPlanFile(id:string,workspace:string):Promise<PlanFile>{
-    await this.loadPersisted(id,workspace);
+    const session=await this.loadPersisted(id,workspace);
+    if(session.subagent)throw new Error('Root plan files are unavailable to child sessions.');
     await this.ensureDirectory();
     return new PlanFile(this.rootDir,id,workspace);
   }

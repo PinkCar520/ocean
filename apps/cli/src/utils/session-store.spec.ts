@@ -26,6 +26,25 @@ describe('CLI local session store', () => {
     expect((await store.load(original.id, tempRoot)).messages).toEqual(fork.messages);
   });
 
+  it('binds a private plan to the root session and rejects child and foreign session access', async () => {
+    tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-session-plan-'));
+    const root = path.join(tempRoot, 'sessions');
+    const store = new SessionStore(root);
+    const original = await store.create(tempRoot);
+    const plan = await store.openPlanFile(original.id, tempRoot);
+    await plan.write('Root plan', undefined, () => {});
+    const resumed = await new SessionStore(root).openPlanFile(original.id, tempRoot);
+    expect(resumed.path).toBe(plan.path);
+    expect(resumed.read()?.content).toBe('Root plan');
+    const child = await store.create(tempRoot);
+    await store.saveSubagent(child.id, tempRoot, {
+      parentSessionId: original.id, toolCallId: 'call', agent: 'explore',
+      inputDigest: 'fixture', status: 'prepared',
+    });
+    await expect(store.openPlanFile(child.id, tempRoot)).rejects.toThrow('child sessions');
+    await expect(store.openPlanFile(original.id, path.join(tempRoot, 'other'))).rejects.toThrow('different workspace');
+  });
+
   it('rejects duplicate creation of an existing legacy session without changing its workspace or history', async () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-session-identity-'));
     const root = path.join(tempRoot, 'sessions');

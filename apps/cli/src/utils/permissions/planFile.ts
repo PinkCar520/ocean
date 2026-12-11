@@ -1,7 +1,7 @@
 import { constants,lstatSync,mkdirSync,openSync,closeSync,fstatSync,readSync,realpathSync } from 'node:fs';
 import * as path from 'node:path';
 import { privateDirectory,privateFile,storageRoot,internalDigest } from './internalStorage.js';
-import { atomicWriteFile } from '../file-system.js';
+import { acquireProcessLock, atomicWriteFile } from '../file-system.js';
 
 const MAX_PLAN_BYTES=16000;
 export type PlanReview={path:string;content:string;digest:string};
@@ -53,10 +53,16 @@ export class PlanFile {
   async write(content:string,expectedDigest:string|undefined,authorize:()=>void):Promise<PlanReview>{
     if(typeof content!=='string'||content.includes('\0')||Buffer.byteLength(content)>MAX_PLAN_BYTES)throw new Error('Plan must be UTF-8 text of at most 16000 bytes.');
     const verify=()=>{authorize();if(this.read()?.digest!==expectedDigest)throw new Error('Plan changed before write.');};
+    // Atomic replacement alone cannot serialize two existing-file writers.
+    // Reuse the native private-storage ownership lock; hold it through readback.
     verify();
-    await atomicWriteFile(this.path,content,{defaultMode:0o600,beforeCommit:async()=>verify()});
-    const result=this.read();
-    if(!result||result.digest!==internalDigest(content))throw new Error('Plan write could not be verified.');
-    return result;
+    const release=await acquireProcessLock(this.path+'.lock');
+    try{
+      verify();
+      await atomicWriteFile(this.path,content,{defaultMode:0o600,beforeCommit:async()=>verify()});
+      const result=this.read();
+      if(!result||result.digest!==internalDigest(content))throw new Error('Plan write could not be verified.');
+      return result;
+    }finally{await release();}
   }
 }

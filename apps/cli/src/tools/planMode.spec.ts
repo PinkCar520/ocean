@@ -8,6 +8,7 @@ import { createInteractivePlanModeTools } from './planMode.js';
 import { PlanFile } from '../utils/permissions/planFile.js';
 import { bindPlanFileTools } from './planFileTools.js';
 import { createFileReadTool,createFileWriteTool,createFileEditTool } from './core-tools.js';
+import { acquireProcessLock } from '../utils/file-system.js';
 import { permissionOptions } from '../ui/permissions/ApprovalPrompt.js';
 
 it('requires exact one-time consent, isolates session state and restores the pre-plan mode',async()=>{
@@ -107,5 +108,27 @@ it('opens a durable, exact plan file through existing Read/Write/Edit schemas wi
   await symlink(target,file.path);
   expect(await tools.file_write.execute(write,{})).toHaveProperty('error');
   expect(()=>file.read()).toThrow();
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+it('serializes competing plan writers using the existing process lock and releases it on rejection',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'ocean-plan-writers-'));
+ try{
+  const first=new PlanFile(root,'s',root),second=new PlanFile(root,'s',root);
+  const initial=await first.write('Initial plan',undefined,()=>{});
+  const release=await acquireProcessLock(first.path+'.lock');
+  try{
+   await expect(second.write('Blocked',initial.digest,()=>{})).rejects.toThrow('Writer lock exists');
+   expect(first.read()?.content).toBe('Initial plan');
+  }finally{await release();}
+  const writes=await Promise.allSettled([
+   first.write('First update',initial.digest,()=>{}),
+   second.write('Second update',initial.digest,()=>{}),
+  ]);
+  expect(writes.filter(result=>result.status==='fulfilled')).toHaveLength(1);
+  const winner=first.read();
+  expect(['First update','Second update']).toContain(winner?.content);
+  await expect(second.write('Stale update',initial.digest,()=>{})).rejects.toThrow('Plan changed');
+  await expect(second.write('Final update',winner?.digest,()=>{})).resolves.toMatchObject({content:'Final update'});
  }finally{await rm(root,{recursive:true,force:true});}
 });
