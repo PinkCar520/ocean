@@ -2,7 +2,7 @@ import { createToolAliases } from './tool-aliases';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { APICallError, asSchema, streamText, type FlexibleSchema, type LanguageModelMiddleware } from 'ai';
-import { assertModelResponseComplete, countTextTokens, traceProviderAttempt } from '@ocean/core';
+import { assertModelResponseComplete, countTextTokens, traceProviderAttempt, recordProviderRetryObserved } from '@ocean/core';
 import {
   createChatModel,
   createChatProviderOptions,
@@ -100,10 +100,22 @@ export class AiSdkModelGateway implements ModelGateway {
     // guessed retry count or an outer delivery replay. A successful dispatch
     // means the stream opened; the enclosing model span owns completion.
     let attempts = 0;
+    let failedAt: number | undefined;
     const observation: LanguageModelMiddleware = {
       specificationVersion: 'v4',
       async wrapStream({ doStream, params }) {
-        return traceProviderAttempt('worker', ++attempts, params.abortSignal ?? req.signal, async () => doStream());
+        const attempt = ++attempts;
+        if (failedAt !== undefined) recordProviderRetryObserved('worker', attempt, performance.now() - failedAt);
+        failedAt = undefined;
+        try {
+          return await traceProviderAttempt('worker', attempt, params.abortSignal ?? req.signal, async () => doStream(), {
+            boundary: 'dispatch',
+            httpStatus: error => APICallError.isInstance(error) ? error.statusCode : undefined,
+          });
+        } catch (error) {
+          failedAt = performance.now();
+          throw error;
+        }
       },
     };
     const options: Record<string, unknown> = {
