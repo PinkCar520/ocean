@@ -812,6 +812,33 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    providerContract.requests.splice(initialRequests);
   }
  }, 20000);
+ it('observes actual SDK retries inside one persisted Worker model call without exposing provider content', async () => {
+  const capture = startProductTraceCapture();
+  const marker = 'OCEAN_PROVIDER_RETRY_PROBE:' + randomUUID();
+  const before = providerContract.requests.length;
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: marker,
+     metadata: { modelId: providerModelId, nonInteractive: true, toolNames: [] } }).expect(201);
+   const runId = response.body.run?.id ?? response.body.id;
+   worker.start(); await waitFor(runId, 'succeeded');
+   worker.stop(); await capture.finish();
+   const calls = providerContract.requests.slice(before).filter(req => req.messages.some(m => m.role === 'user' && m.content === marker));
+   expect(calls).toHaveLength(2);
+   expect(calls[0]).toEqual(calls[1]);
+   const modelSpans = capture.spans.filter(span => span.name === 'ocean.model.call' && span.attrs['ocean.run.id'] === runId);
+   expect(modelSpans).toHaveLength(1);
+   const attempts = capture.spans.filter(span => span.name === 'ocean.provider.attempt' && span.traceId === modelSpans[0].traceId);
+   expect(attempts.map(span => span.attrs['ocean.provider.attempt'])).toEqual([1, 2]);
+   expect(attempts.map(span => span.attrs['ocean.operation.outcome'])).toEqual(['failed', 'succeeded']);
+   expect(attempts.every(span => span.attrs['ocean.host'] === 'worker')).toBe(true);
+   const serialized = JSON.stringify(attempts);
+   expect(serialized).not.toContain(marker);
+   expect(serialized).not.toContain('PRIVATE_RETRY_RESPONSE_CANARY');
+   expect(serialized).not.toContain('OCEAN_PROVIDER_OK');
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(1);
+  } finally { worker.stop(); await capture.close(); }
+ }, 20000);
  it('completes three provider tool rounds through HTTP, persisted Worker and final model response', async () => {
   const initialRequests = providerContract.requests.length;
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
