@@ -15,14 +15,14 @@ export function useQueueProcessor({queue,guard,sessionId,blocked,executeQueuedIn
 }):void {
   const active=useSyncExternalStore(guard.subscribe,guard.getSnapshot);
   const snapshot=useSyncExternalStore(queue.subscribe,queue.getSnapshot);
-  const paused=useSyncExternalStore(queue.subscribe,queue.getPaused);
+  const paused=queue.getPaused(sessionId);
   useEffect(()=>{
-    if(active || blocked || paused || snapshot.length===0 || guard.isActive || queue.getPaused())return;
+    if(active || blocked || paused || snapshot.length===0 || guard.isActive || queue.getPaused(sessionId))return;
     const next=queue.peek(command=>command.sessionId===sessionId);
     if(next)void executeQueuedInput(next).catch(()=>{
       // Unexpected host rejection must not trigger an automatic retry or
       // unhandled promise rejection. The host reports the execution error.
-      queue.setPaused(true);
+      queue.setPaused(next.sessionId,true);
     });
   },[active,blocked,paused,snapshot,guard,queue,sessionId,executeQueuedInput]);
 }

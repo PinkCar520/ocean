@@ -53,9 +53,9 @@ describe('reference-derived input queue',()=>{
     const queue=new InputQueue();
     const item=queue.enqueue('next','s');
     const listener=vi.fn();queue.subscribe(listener);
-    queue.setPaused(true);expect(queue.getPaused()).toBe(true);
+    queue.setPaused('s',true);expect(queue.getPaused('s')).toBe(true);
     expect(queue.peek()).toBe(item);
-    queue.setPaused(false);expect(queue.getPaused()).toBe(false);
+    queue.setPaused('s',false);expect(queue.getPaused('s')).toBe(false);
     expect(listener).toHaveBeenCalledTimes(2);
   });
 });
@@ -64,8 +64,27 @@ describe('reference-derived input queue',()=>{
 it('clears a stale pause when the final pending command is recalled',()=>{
   const queue=new InputQueue();
   queue.enqueue('first','s');
-  queue.setPaused(true);
+  queue.setPaused('s',true);
   expect(queue.recall('s')?.value).toBe('first');
-  expect(queue.getPaused()).toBe(false);
+  expect(queue.getPaused('s')).toBe(false);
   expect(queue.getSnapshot()).toHaveLength(0);
+});
+
+
+it('scopes pause and recall to the owning session, including a switch back',()=>{
+  const queue=new InputQueue();
+  const first=queue.enqueue('first session','a');
+  const second=queue.enqueue('second session','b');
+  queue.setPaused('a',true);
+  expect(queue.getPaused('a')).toBe(true);
+  expect(queue.getPaused('b')).toBe(false);
+  expect(queue.peek(item=>item.sessionId==='b')).toBe(second);
+  queue.remove(second);
+  expect(queue.getPaused('a')).toBe(true);
+  expect(queue.peek(item=>item.sessionId==='a')).toBe(first);
+  queue.recall('a');
+  expect(queue.getPaused('a')).toBe(false);
+  queue.setPaused('a',true);
+  queue.enqueue('fresh','a');
+  expect(queue.getPaused('a')).toBe(false);
 });

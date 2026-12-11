@@ -1331,7 +1331,7 @@ it('queues real composer Enter presses while busy and drains once after ownershi
   });
   function Harness(){
     const entries=React.useSyncExternalStore(queue.subscribe,queue.getSnapshot);
-    const paused=React.useSyncExternalStore(queue.subscribe,queue.getPaused);
+    const paused=queue.getPaused('s');
     const busy=React.useSyncExternalStore(guard.subscribe,guard.getSnapshot);
     useQueueProcessor({queue,guard,sessionId:'s',blocked:false,executeQueuedInput:execute});
     return <><QueuedInputPreview entries={entries} paused={paused} sessionId="s"/>
@@ -1349,11 +1349,11 @@ it('queues real composer Enter presses while busy and drains once after ownershi
     await t.key('\r');
     await vi.waitFor(()=>expect(queue.getSnapshot().map(x=>x.value)).toEqual(['first followup','second followup']));
     expect(execute).not.toHaveBeenCalled();
-    queue.setPaused(true);
+    queue.setPaused('s',true);
     release();
     await vi.waitFor(()=>expect(t.read()).toContain('Queue paused'));
     expect(execute).not.toHaveBeenCalled();
-    queue.setPaused(false);
+    queue.setPaused('s',false);
     await vi.waitFor(()=>expect(execute.mock.calls.map(([item])=>item.value)).toEqual(['first followup','second followup']));
     expect(queue.getSnapshot()).toHaveLength(0);
   });

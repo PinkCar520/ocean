@@ -16,11 +16,11 @@ export class InputQueue {
   private snapshot: readonly QueuedInput[] = Object.freeze([]);
   private changed = createSignal();
   private nextId = 0;
-  private paused = false;
+  private pausedSessions = new Set<string>();
 
   subscribe = this.changed.subscribe;
   getSnapshot = (): readonly QueuedInput[] => this.snapshot;
-  getPaused = (): boolean => this.paused;
+  getPaused = (sessionId: string): boolean => this.pausedSessions.has(sessionId);
 
   private notifySubscribers(): void {
     this.snapshot = Object.freeze([...this.commandQueue]);
@@ -56,7 +56,7 @@ export class InputQueue {
     const index = this.commandQueue.indexOf(command);
     if (index < 0) return false;
     this.commandQueue.splice(index,1);
-    if (!this.commandQueue.length) this.paused = false;
+    if (!this.commandQueue.some(item=>item.sessionId===command.sessionId)) this.pausedSessions.delete(command.sessionId);
     this.notifySubscribers();
     return true;
   }
@@ -66,9 +66,11 @@ export class InputQueue {
     if (next && this.remove(next)) return next;
   }
 
-  setPaused(paused: boolean): void {
-    if (paused === this.paused) return;
-    this.paused = paused;
+  setPaused(sessionId: string, paused: boolean): void {
+    if (paused && !this.commandQueue.some(item=>item.sessionId===sessionId)) return;
+    if (paused === this.pausedSessions.has(sessionId)) return;
+    if (paused) this.pausedSessions.add(sessionId);
+    else this.pausedSessions.delete(sessionId);
     this.notifySubscribers();
   }
 }

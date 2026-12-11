@@ -170,8 +170,8 @@ export function InkApp(props: InkAppProps) {
   const submissionGuard = useRef(new SubmissionGuard()).current;
   const inputQueue = useRef(new InputQueue()).current;
   const queuedInputs = useSyncExternalStore(inputQueue.subscribe,inputQueue.getSnapshot);
-  const queuePaused = useSyncExternalStore(inputQueue.subscribe,inputQueue.getPaused);
   const sessionId = props.activeSession.session.id;
+  const queuePaused = inputQueue.getPaused(sessionId);
   const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([]);
 
   // Subscribe to the approval coordinator so the UI re-renders when a tool
@@ -296,14 +296,14 @@ export function InkApp(props: InkAppProps) {
     const releaseSubmission = submissionGuard.tryAcquire();
     if (!releaseSubmission) return;
     try {
-    if (queued && (inputQueue.getPaused() || inputQueue.peek(item => item.sessionId === queued.sessionId) !== queued)) return;
+    if (queued && (inputQueue.getPaused(queued.sessionId) || inputQueue.peek(item => item.sessionId === queued.sessionId) !== queued)) return;
     try {
       props.toolContext.verifyWorkspaceTrust?.();
       props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
       refreshSkills(n => n + 1);
     }
     catch (error) {
-      if (queued) inputQueue.setPaused(true);
+      if (queued) inputQueue.setPaused(queued.sessionId,true);
       setError((error as Error).message); return;
     }
     // Only consume after synchronous trust validation. Once consumed,
@@ -326,7 +326,7 @@ export function InkApp(props: InkAppProps) {
     const mcpPrompt = !manualSkill && isMcpPromptCommand(trimmed);
     if (trimmed.startsWith('/') && !mcpPrompt && (builtinCommandName(trimmed) || !manualSkill)) {
       try { await handleCommand(trimmed); }
-      catch (err) { if(inputQueue.getSnapshot().length)inputQueue.setPaused(true); setCommandOutput(err instanceof Error ? err.message : String(err)); setCommandType('error'); }
+      catch (err) { inputQueue.setPaused(props.activeSession.session.id,true); setCommandOutput(err instanceof Error ? err.message : String(err)); setCommandType('error'); }
       return;
     }
 
@@ -482,7 +482,7 @@ export function InkApp(props: InkAppProps) {
         signal: abortController.signal, verifyTrust: props.toolContext.verifyWorkspaceTrust,
       });
     } catch (err: any) {
-      if(inputQueue.getSnapshot().length)inputQueue.setPaused(true);
+      inputQueue.setPaused(props.activeSession.session.id,true);
       const saved = await props.sessionStore.loadPersisted(props.activeSession.session.id, props.workspace).catch(() => undefined);
       if (saved) props.activeSession.session = saved;
       setMessageView(previous => failMessageView(previous, saved?.messages));
@@ -493,7 +493,7 @@ export function InkApp(props: InkAppProps) {
       setIsWaitingInput(true);
     }
     } catch (err) {
-      if(inputQueue.getSnapshot().length)inputQueue.setPaused(true);
+      inputQueue.setPaused(props.activeSession.session.id,true);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       releaseSubmission();
@@ -761,7 +761,7 @@ export function InkApp(props: InkAppProps) {
   const handleAppInput: OceanInputHandler = (input, key) => {
     if (approvalInput.current || props.approvalCoordinator.getPending().length) {
       if (key.ctrl && input === 'c') {
-        inputQueue.setPaused(inputQueue.getSnapshot().length>0);
+        inputQueue.setPaused(props.activeSession.session.id,true);
         activeAbortController.current?.abort(new Error('Stopped by user'));
       }
       else approvalInput.current?.(input, key);
@@ -784,12 +784,12 @@ export function InkApp(props: InkAppProps) {
       return;
     }
     if (key.escape && isThinking) {
-      inputQueue.setPaused(inputQueue.getSnapshot().length>0);
+      inputQueue.setPaused(props.activeSession.session.id,true);
       activeAbortController.current?.abort(new Error('Stopped by user'));
       return;
     }
     if (input === 'g' && key.ctrl && inputQueue.getSnapshot().some(item=>item.sessionId===props.activeSession.session.id)) {
-      inputQueue.setPaused(!inputQueue.getPaused());
+      inputQueue.setPaused(props.activeSession.session.id,!inputQueue.getPaused(props.activeSession.session.id));
       return;
     }
     if (input === 'c' && key.ctrl && composerVoiceCancel.current?.()) return;
