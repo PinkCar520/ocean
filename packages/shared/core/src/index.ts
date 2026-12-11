@@ -237,4 +237,4 @@ export { PERSISTED_EMBEDDING_DIMENSIONS, validatePersistedEmbedding, validatePer
 export type { EmbeddingProviderPort, BatchEmbeddingProviderPort } from './embeddingContract.js';
 export type { SpeechAudioInput, SpeechTextSource, SpeechProviderPort } from './speechContract.js';
 
-export { traceProviderAttempt, recordProviderRetryScheduled } from './observability/agentTrace.js';
+export { traceProviderAttempt, recordProviderRetryScheduled, recordProviderRetryObserved } from './observability/agentTrace.js';
