@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { checkBashPermissionMode, getBashAutoAllowedCommands, checkBashPathConstraints, checkBashReadOnlyConstraints, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, checkSedConstraints, parseSedEditCommand, applySedSubstitution, sedCommandIsAllowedByAllowlist, ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { bashToolHasPermission, bashToolCheckExactMatchPermission, checkBashPermissionMode, getBashAutoAllowedCommands, checkBashPathConstraints, checkBashReadOnlyConstraints, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, checkSedConstraints, parseSedEditCommand, applySedSubstitution, sedCommandIsAllowedByAllowlist, ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, scopedBashRead } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -362,4 +362,18 @@ it('exercises migrated BP03 validators with explicit host evidence',async()=>{
     validatePath:async()=>({allowed:false,resolvedPath:'/workspace/protected.txt',decisionReason:{type:'rule'}}),
   });
   expect(result.behavior).toBe('deny');
+});
+
+it('exercises full reference permission engine with explicit host-owned rule and path evidence',async()=>{
+  const rules=new Map([['git push:*',{source:'projectSettings',ruleBehavior:'deny' as const,ruleValue:{toolName:'Bash',ruleContent:'git push:*'}}]]);
+  const context={
+    workspace:'/workspace',mode:'default',
+    readOnlyHost:{cwd:'/workspace',originalCwd:'/workspace',bareGitRepository:false,sandboxEnabled:false},
+    validatePath:async(value:string)=>({allowed:true,resolvedPath:value}),
+    getRules:(behavior:'allow'|'ask'|'deny')=>behavior==='deny'?rules:new Map(),
+    shouldUseSandbox:()=>false,
+  };
+  expect(bashToolCheckExactMatchPermission({command:'git push'},context).behavior).toBe('deny');
+  const toolContext={getAppState:()=>({toolPermissionContext:context}),abortController:new AbortController(),options:{isNonInteractiveSession:false}};
+  expect((await bashToolHasPermission({command:'pwd && git push'},toolContext)).behavior).toBe('deny');
 });
