@@ -3,7 +3,7 @@ import type { PermissionDecision } from '@ocean/core/permission-policy';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
 import { bashRestrictionCandidates } from '../utils/sandbox/excludedCommands.js';
 import { gitReadGlobalArgs, gitReadDiffArgs } from './local/gitReadArgs.js';
-import { managedDirectorySearch } from './bash-search-traversal.js';
+import { managedDirectorySearch } from './bashSearchTraversal.js';
 
 /** Legacy Git rules remain restrictions on recognizable shell Git operations.
  * Reuse the existing AST/wrapper evidence; this is not a proof about arbitrary

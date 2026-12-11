@@ -5,7 +5,7 @@ import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
 import { lstat, realpath } from 'node:fs/promises';
-import { executeManagedDirectorySearch, type ManagedDirectorySearch } from './bash-search-traversal.js';
+import { executeManagedDirectorySearch, type ManagedDirectorySearch } from './bashSearchTraversal.js';
 import { GitTool, buildGitArgs, type GitParams } from './local/git.js';
 import * as path from 'node:path';
 import { createCheckpointTool } from './checkpoint.js';
