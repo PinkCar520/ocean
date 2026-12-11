@@ -228,7 +228,26 @@ export function VirtualMessageList({
   // the full string array on every commit allocates O(n) per message (~1MB
   // churn at 27k messages). Append-only delta push when the prefix matches;
   // fall back to full rebuild on compaction, /clear, or itemKey change.
-  const keys=React.useMemo(()=>messages.map(itemKey),[messages,itemKey]);
+  // Reference key-array stability matters during streaming: a changing live
+  // tail object must not invalidate every measured historical row's offsets.
+  // Retain the previous key array for an identical ordered key sequence,
+  // including same-length immutable replacements; never mutate old arrays.
+  const keyState=useRef<{messages:RenderableMessage[];itemKey:Props['itemKey'];keys:string[]}|null>(null);
+  const previousKeys=keyState.current;
+  if(!previousKeys||previousKeys.messages!==messages||previousKeys.itemKey!==itemKey){
+    let nextKeys=previousKeys?.keys;
+    if(!previousKeys||!nextKeys||previousKeys.itemKey!==itemKey||nextKeys.length!==messages.length){
+      nextKeys=messages.map(itemKey);
+    }else{
+      for(let i=0;i<messages.length;i++){
+        if(previousKeys.messages[i]!==messages[i]&&nextKeys[i]!==itemKey(messages[i]!)){
+          nextKeys=messages.map(itemKey);break;
+        }
+      }
+    }
+    keyState.current={messages,itemKey,keys:nextKeys};
+  }
+  const keys=keyState.current!.keys;
   const {
     range,
     topSpacer,

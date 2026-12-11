@@ -28,6 +28,7 @@ import { createModelRouter } from '../../llm/model-router.js';
 import { McpPanel, type McpPanelInput } from '../panels/McpPanel.js';
 import { MessageList, RunStatus } from '../conversation/MessageList.js';
 import ScrollBox, { type ScrollBoxHandle } from '../terminal/ScrollBox.js';
+import { ScrollKeybindingHandler } from '../terminal/ScrollKeybindingHandler.js';
 import type { DOMElement } from 'ink';
 import { startExecutionProgress } from '../conversation/executionProgress.js';
 import { attachReferences } from '../references/contextReferences.js';
@@ -1428,16 +1429,33 @@ it('pins ScrollBox to the tail as content grows and supports element anchoring',
 });
 
 
-it('uses real rich message rows in the main history viewport and seeks the first message',async()=>{
+it('uses real rich message rows, routes paging keys and preserves the reading position during new output',async()=>{
   const scroll=React.createRef<ScrollBoxHandle>();
+  const onLatest=vi.fn();
   const messages:ModelMessage[]=Array.from({length:1000},(_,i)=>({role:'user',content:'FULL_HISTORY_'+String(i).padStart(4,'0')}));
-  await withTerminal(<><MessageList messages={messages} streamingText="" isThinking={false} toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} historyViewport={{height:12,scrollRef:scroll}}/><Text>HISTORY_COMPOSER</Text></>,80,async t=>{
+  function View({items}:{items:ModelMessage[]}){
+    useInput((input,key)=>{ScrollKeybindingHandler(input,key,scroll.current,onLatest);});
+    return <><MessageList messages={items} streamingText="" isThinking={false} toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} historyViewport={{height:12,scrollRef:scroll}}/><Text>HISTORY_COMPOSER</Text></>;
+  }
+  await withTerminal(<View items={messages}/>,80,async t=>{
     await vi.waitFor(()=>expect(t.read()).toContain('Earlier conversation'));
     await vi.waitFor(()=>expect(scroll.current?.getScrollHeight()).toBeGreaterThan(1000));
+    await vi.waitFor(()=>expect(scroll.current?.isSticky()).toBe(false));
     t.reset();scroll.current?.scrollTo(0);
     await vi.waitFor(()=>expect(t.read()).toContain('FULL_HISTORY_0000'),{timeout:4000});
     expect(t.read()).toContain('HISTORY_COMPOSER');
+    const appended:ModelMessage[]=[...messages,{role:'assistant',content:'FULL_HISTORY_NEW_REPLY'}];
+    t.reset();t.rerender(<View items={appended}/>);
+    await vi.waitFor(()=>expect(t.read()).toContain('FULL_HISTORY_0000'));
+    expect(scroll.current?.isSticky()).toBe(false);
+    expect(scroll.current?.getScrollTop()).toBe(0);
+    expect(t.read()).not.toContain('FULL_HISTORY_NEW_REPLY');
+    t.reset();await t.key('\x1b[6~');
+    await vi.waitFor(()=>expect(scroll.current?.getScrollTop()).toBeGreaterThan(0));
+    expect(onLatest).not.toHaveBeenCalled();
     t.reset();scroll.current?.scrollToBottom();
-    await vi.waitFor(()=>expect(t.read()).toContain('FULL_HISTORY_0999'),{timeout:4000});
+    await vi.waitFor(()=>expect(t.read()).toContain('FULL_HISTORY_NEW_REPLY'),{timeout:4000});
+    t.reset();await t.key('\x1b[6~');
+    await vi.waitFor(()=>expect(onLatest).toHaveBeenCalledTimes(1));
   });
 });

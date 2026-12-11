@@ -681,6 +681,18 @@ def run():
                 query('SLASH_SESSION_CASE')
                 wait(lambda s: 'SLASH_SESSION_REPLY' in s and 'Type your query' in s, 'real session seed')
                 assert len(requests) == 1
+                # Exercise the actual App input router in the compiled native
+                # terminal, not just the imperative ScrollBox handle.
+                send(b'RS02_HISTORY_DRAFT')
+                wait(lambda s: re.search(r'❯\s+RS02_HISTORY_DRAFT', s), 'draft before history browsing')
+                send(b'\x1b[5~')
+                wait(lambda s: 'Earlier conversation' in s and 'SLASH_SESSION_CASE' in s and 'RS02_HISTORY_DRAFT' in s, 'PageUp opens rich history with draft preserved')
+                send(b'\x1b[6~')
+                wait(lambda s: 'SLASH_SESSION_REPLY' in s and re.search(r'❯\s+RS02_HISTORY_DRAFT', s), 'PageDown returns to live composer')
+                send(b'\x15')
+                wait(lambda s: 'Type your query' in s, 'clear preserved draft')
+                assert len(requests) == 1, 'history browsing dispatched a model request'
+                print('PASS native PageUp/PageDown conversation history and composer draft preservation', flush=True)
                 send(b'\x0f')
                 wait(lambda s: 'Conversation record' in s and 'SLASH_SESSION_REPLY' in s and 'pty-fixture' in s, 'open detailed conversation record')
                 send(b'\x1b[D')
