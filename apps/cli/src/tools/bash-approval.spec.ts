@@ -271,7 +271,12 @@ it('classifies sed print and stdout substitution without granting file edits or 
 it('shares deterministic security analysis between command structure and reference path evidence',()=>{
   expect(analyzeBashSecurity('ls | head -5')).toMatchObject({kind:'simple'});
   expect(analyzeBashSecurity(undefined)).toMatchObject({kind:'review',stage:'input'});
-  for(const command of ['ls\nwhoami','eval ls','trap ls EXIT']){
+  const multiline='ls\nwhoami';
+  expect(analyzeBashSecurity(multiline)).toMatchObject({kind:'simple',commands:[{argv:['ls']},{argv:['whoami']}]});
+  expect(analyzeReferenceBash(multiline).kind).toBe('simple');
+  expect(parseBashCommandStructure(multiline)).toBeUndefined();
+  expect(splitLiteralBash(multiline,true)).toBeUndefined();
+  for(const command of ['eval ls','trap ls EXIT']){
     const security=analyzeBashSecurity(command);
     expect(security.kind,command).toBe('review');
     expect(analyzeReferenceBash(command).kind,command).toBe('review');
@@ -286,4 +291,10 @@ it('reduces the full Bash restriction set without converting a normalized allow 
   expect(reduceBashCommandRestrictions([decision('deny','plan')],true)).toBeUndefined();
   expect(reduceBashCommandRestrictions([decision('deny','plan',true)],true)).toBe('deny');
   expect(reduceBashCommandRestrictions([decision('ask','default'),decision('allow','rule')],false)).toBeUndefined();
+});
+
+it('preserves original command spacing while hardening path-verified ripgrep candidates',()=>{
+  expect(hardenedBashCommand({command:'  pwd  &&  ls  |  head -3  '})).toBe('  pwd  &&  ls  |  head -3  ');
+  expect(hardenedBashCommand({command:"rg needle '/workspace/a.txt'  |  head -3"})).toBe("rg --no-config needle '/workspace/a.txt'  |  head -3");
+  expect(hardenedBashCommand({command:'rg --pre helper needle src'})).toBe('rg --pre helper needle src');
 });

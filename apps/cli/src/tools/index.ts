@@ -1,6 +1,6 @@
 import { executeTool } from './base.js';
 import { bashPermissionDecision, bashPermissionSuggestions, inspectBashCommand, isPlanReadOnlyGit, scopedBashRead } from './bash-approval.js';
-import { literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { checkBashCompoundPathRestrictions, literalBashReadOnly, isCurrentDirectoryBareGitRepo, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import type { CliToolGate } from './core-tool-authorization.js';
 import { SecurityEngine } from '../utils/security.js';
 import { parseShellCommand, skillCommandRulesMatch, checkReadPermissionForTool, checkWritePermissionForTool, type SkillBinding } from '@ocean/core';
@@ -341,24 +341,34 @@ export async function toAgentToolSet(
     let ask = false;
     const reference = analyzeReferenceBash(input.command);
     if (reference.kind === 'simple') {
-      // Apply reference read/write path evidence to explicit restrictions.
-      // It is not an exhaustive grant for arbitrary flags or descendants.
-      for (const item of reference.commands) {
-        for (const access of item.paths) {
-          if (/[*?\[\]{}$]/.test(access.path) || access.path.startsWith('~')) { ask = true; continue; }
-          const lexical = path.resolve(workDir,access.path);
-          // A reference default root is exactly "."; resolve it against
-          // the already canonical working directory, not as a filename
-          // ending in a dot. Do not normalize other suspicious operands.
-          const resolved = await security.resolvePathForPermissionCheck(access.path === '.' ? workDir : access.path);
-          for (const target of new Set([lexical,resolved])) {
-            if (access.operation === 'read') security.assertReadablePath(target);
-            const restriction = permissionPolicy.internalPathRestriction(target,access.operation !== 'read');
-            if (restriction?.action === 'deny') return 'deny';
-            if (restriction?.action === 'ask') ask = true;
+      const restricted=await checkBashCompoundPathRestrictions(reference.commands,workDir,{
+        check:async(effective,access)=>{
+          if(/[*?\[\]{}$]/.test(access.path)||access.path.startsWith('~'))return 'ask';
+          const lexical=path.resolve(effective,access.path);
+          const scopedSecurity=new SecurityEngine(effective,roots);
+          const resolved=await scopedSecurity.resolvePathForPermissionCheck(access.path==='.'?effective:access.path);
+          let review=false;
+          for(const target of new Set([lexical,resolved])){
+            if(access.operation==='read')security.assertReadablePath(target);
+            const restriction=permissionPolicy.internalPathRestriction(target,access.operation!=='read');
+            if(restriction?.action==='deny')return 'deny';
+            if(restriction?.action==='ask')review=true;
           }
-        }
-      }
+          return review?'ask':undefined;
+        },
+        resolveDirectory:async(effective,operand)=>{
+          const lexical=path.resolve(effective,operand);
+          // Keep the outer workspace as authority. Never grant a directory
+          // merely because it is the cwd of a later command.
+          const candidate=await security.resolvePathForPermissionCheck(lexical);
+          if(candidate!==lexical)throw new Error('Shell directory alias requires explicit path validation.');
+          const info=await lstat(candidate).catch(()=>undefined);
+          if(!info?.isDirectory())return;
+          return new SecurityEngine(cwd,roots).resolveWorkspacePath(candidate);
+        },
+      });
+      if(restricted==='deny')return 'deny';
+      if(restricted==='ask')ask=true;
     }
     for (const segment of inspectBashCommand(input).parsed) {
       if (!security.auditCommand(segment.text).allowed) return 'deny';

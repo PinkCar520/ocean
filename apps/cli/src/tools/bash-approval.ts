@@ -138,16 +138,24 @@ export function bashPermissionSuggestions(input: Record<string, unknown>, policy
 /** Rewrite only verified, literal Git read commands; quoted text and
  * mutation commands are never accidentally rewritten by a global regex. */
 export function hardenedBashCommand(input: {command: string; cwd?: string}): string {
-  const review = inspectBashCommand(input);
-  if (!review.parsed.length) return input.command;
-  return review.parsed.map(segment => {
-    const read = literalBashReadOnly(segment);
-    let text = segment.text;
-    if (read && segment.words[0] === 'rg') text = text.replace(/^rg +/, 'rg --no-config ');
-    if (read?.git) {
-      text = text.replace(/^git +/, 'git ' + gitReadGlobalArgs.join(' ') + ' ');
-      if (['diff','log','show'].includes(segment.words[1])) text = text.replace(/ (diff|log|show)(?= |$)/, ' $1 ' + gitReadDiffArgs.join(' '));
+  const review=inspectBashCommand(input);
+  if(!review.parsed.length || !agreesWithBashStructure(input.command,review.parsed))return input.command;
+  // Keep every byte outside the explicitly hardened segment. In particular,
+  // do not reserialize quoting, inter-command whitespace or operators.
+  let cursor=0,result='';
+  for(const [i,segment] of review.parsed.entries()){
+    const at=input.command.indexOf(segment.text,cursor);
+    if(at<0)return input.command;
+    const read=literalBashReadOnly(segment);
+    const scopedRead=read??literalBashReadOnly(segment,true,i>0&&review.parsed[i-1].operator==='|');
+    let text=segment.text;
+    if(scopedRead&&segment.words[0]==='rg')text=text.replace(/^rg +/,'rg --no-config ');
+    if(read?.git){
+      text=text.replace(/^git +/,'git '+gitReadGlobalArgs.join(' ')+' ');
+      if(['diff','log','show'].includes(segment.words[1]))text=text.replace(/ (diff|log|show)(?= |$)/,' $1 '+gitReadDiffArgs.join(' '));
     }
-    return text + (segment.operator ? ' ' + segment.operator + ' ' : '');
-  }).join('');
+    result+=input.command.slice(cursor,at)+text;
+    cursor=at+segment.text.length;
+  }
+  return result+input.command.slice(cursor);
 }

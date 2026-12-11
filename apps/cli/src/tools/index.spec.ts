@@ -412,6 +412,11 @@ it('validates a leading literal cd and read pipeline against the effective works
     expect(await tools.bash.execute({command},{})).toMatchObject({data:{stdout:expect.stringContaining('help.ts')}});
     expect(await evaluate('cd restored-src/src && cat protected.txt')).toBe('deny');
     expect(await evaluate('cd restored-src/src && cat ask.txt')).toBe('ask');
+    // This is not a scoped read candidate; the reference restriction pass
+    // must still evaluate the post-cd file, including after approval.
+    expect(await evaluate('cd restored-src/src && cat protected.txt && touch new.txt')).toBe('deny');
+    expect(await tools.bash.execute({command:'cd restored-src/src && cat protected.txt && touch new.txt'},{})).toHaveProperty('error',expect.stringContaining('denied'));
+    expect(await evaluate('cd restored-src/src; cat protected.txt')).toBe('deny');
     expect(await evaluate('cd escape && ls')).toBe('deny');
     expect(await evaluate('cd "' + outside + '" && ls')).toBe('deny');
     for (const unsafe of ['cd restored-src/src && git status','cd restored-src/src && touch new.txt','cd restored-src && cd src && ls',

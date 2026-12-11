@@ -590,3 +590,46 @@ export function stripWrappersFromArgv(argv: string[]): string[] {
     }
   }
 }
+
+
+export interface BashPathRestrictionCommand {
+  argv: readonly string[];
+  paths: readonly {path:string;operation:FileOperationType}[];
+}
+export interface BashPathRestrictionHost {
+  check(cwd:string,access:{path:string;operation:FileOperationType}):Promise<'ask'|'deny'|undefined>;
+  resolveDirectory(cwd:string,operand:string):Promise<string|undefined>;
+}
+
+/** Reference path constraints must inspect the effective cwd, not just the
+ * initial root. For review-only compounds conservatively retain all possible
+ * cwd values (a cd may fail, run in a pipe, or be conditional). This is
+ * restriction evidence only; it does not establish native execution authority.
+ * Unknown directory changes cannot prove subsequent relative path safety. */
+export async function checkBashCompoundPathRestrictions(
+  commands:readonly BashPathRestrictionCommand[], initialCwd:string, host:BashPathRestrictionHost,
+):Promise<'ask'|'deny'|undefined>{
+  let directories=new Set([initialCwd]),ask=false;
+  for(const [i,command] of commands.entries()){
+    const next=new Set(directories);
+    for(const cwd of directories){
+      for(const access of command.paths){
+        const decision=await host.check(cwd,access);
+        if(decision==='deny')return 'deny';
+        if(decision==='ask')ask=true;
+      }
+      if(command.argv[0]==='cd' && i<commands.length-1){
+        // Only a literal single operand can establish a possible cwd.
+        const operand=command.argv[1];
+        if(command.argv.length!==2||!operand||operand.startsWith('-')||
+            /[*?\[\]{}$~\\]/.test(operand))return 'ask';
+        const directory=await host.resolveDirectory(cwd,operand);
+        if(directory)next.add(directory);
+        ask=true;
+      }
+    }
+    if(next.size>16)return 'deny';
+    directories=next;
+  }
+  return ask?'ask':undefined;
+}
