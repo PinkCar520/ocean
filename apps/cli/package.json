@@ -43,7 +43,7 @@
     "fuse.js": "7.1.0",
     "glob": "^10.3.10",
     "ignore": "7.0.5",
-    "ink": "8.0.0",
+    "ink": "workspace:@ocean/ink@*",
     "ink-text-input": "^6.0.0",
     "inquirer": "^9.2.0",
     "marked": "^18.2.1",
