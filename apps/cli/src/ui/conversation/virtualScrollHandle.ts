@@ -2,15 +2,8 @@
  * A scrollable host must implement actual viewport clipping and clamp bounds.
  * The native terminal tail adapter below is sticky-only; it does not simulate
  * scrolling or claim to implement the reference renderer. */
-export interface VirtualScrollHandle {
-  scrollTo(y: number): void;
-  getScrollTop(): number;
-  getPendingDelta(): number;
-  getViewportHeight(): number;
-  isSticky(): boolean;
-  subscribe(listener: () => void): () => void;
-  setClampBounds(min: number | undefined, max: number | undefined): void;
-}
+import type { ScrollBoxHandle } from '../terminal/ScrollBox.js';
+export type VirtualScrollHandle = Pick<ScrollBoxHandle,'scrollTo'|'getScrollTop'|'getPendingDelta'|'getViewportHeight'|'isSticky'|'subscribe'|'setClampBounds'>;
 export function createNativeTailHandle(readViewportHeight:()=>number):VirtualScrollHandle {
   return {
     scrollTo:()=>{}, getScrollTop:()=>0, getPendingDelta:()=>0,

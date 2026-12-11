@@ -28,6 +28,8 @@ import { createModelRouter } from '../../llm/model-router.js';
 import { McpPanel, type McpPanelInput } from '../panels/McpPanel.js';
 import { MessageList, RunStatus } from '../conversation/MessageList.js';
 import { useVirtualScroll } from '../conversation/useVirtualScroll.js';
+import ScrollBox, { type ScrollBoxHandle } from '../terminal/ScrollBox.js';
+import type { DOMElement } from 'ink';
 import { createNativeTailHandle } from '../conversation/virtualScrollHandle.js';
 import { ConversationHistory } from '../conversation/ConversationHistory.js';
 import { startExecutionProgress } from '../conversation/executionProgress.js';
@@ -1415,5 +1417,48 @@ it('keeps native-tail rendering bounded while preserving access to earlier messa
     await vi.waitFor(()=>expect(t.read()).toContain('VIRTUAL_MESSAGE_999'));
     expect(t.read()).toContain('PageUp for earlier conversation');
     expect(t.read()).not.toMatch(/VIRTUAL_MESSAGE_0\b/);
+  });
+});
+
+
+it('clips the ScrollBox to its visible rows and scrolls into a multiline message',async()=>{
+  function View(){
+    const scroll=useRef<ScrollBoxHandle>(null);
+    useInput((_input,key)=>{
+      if(key.pageDown)scroll.current?.scrollBy(3);
+      if(key.end)scroll.current?.scrollToBottom();
+      if(key.home)scroll.current?.scrollTo(0);
+    });
+    return <><ScrollBox ref={scroll} height={3}><Text>{Array.from({length:12},(_,i)=>'SCROLL_ROW_'+String(i).padStart(2,'0')).join('\n')}</Text></ScrollBox><Text>FIXED_FOOTER</Text></>;
+  }
+  await withTerminal(<View/>,80,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toContain('SCROLL_ROW_00'));
+    expect(t.read()).not.toContain('SCROLL_ROW_03');
+    t.reset();await t.key('\x1b[6~');
+    await vi.waitFor(()=>expect(t.read()).toContain('SCROLL_ROW_03'));
+    expect(t.read()).toContain('SCROLL_ROW_05');
+    expect(t.read()).not.toContain('SCROLL_ROW_06');
+    expect(t.read()).toContain('FIXED_FOOTER');
+  });
+});
+
+it('pins ScrollBox to the tail as content grows and supports element anchoring',async()=>{
+  const scroll=React.createRef<ScrollBoxHandle>();
+  const target=React.createRef<DOMElement>();
+  function View({count}:{count:number}){
+    return <ScrollBox ref={scroll} height={3} stickyScroll>
+      {Array.from({length:count},(_,i)=><Box key={i} ref={i===2?target:undefined}><Text>{'ANCHOR_ROW_'+String(i).padStart(2,'0')}</Text></Box>)}
+    </ScrollBox>;
+  }
+  await withTerminal(<View count={8}/>,80,async t=>{
+    await vi.waitFor(()=>expect(t.read()).toContain('ANCHOR_ROW_07'));
+    expect(scroll.current?.isSticky()).toBe(true);
+    t.reset();t.rerender(<View count={12}/>);
+    await vi.waitFor(()=>expect(t.read()).toContain('ANCHOR_ROW_11'));
+    t.reset();scroll.current?.scrollToElement(target.current!);
+    await vi.waitFor(()=>expect(t.read()).toContain('ANCHOR_ROW_02'));
+    expect(scroll.current?.isSticky()).toBe(false);
+    expect(scroll.current?.getScrollTop()).toBe(2);
+    expect(scroll.current?.getViewportHeight()).toBe(3);
   });
 });
