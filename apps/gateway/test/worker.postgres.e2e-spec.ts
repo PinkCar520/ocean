@@ -828,10 +828,17 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(calls[0]).toEqual(calls[1]);
    const modelSpans = capture.spans.filter(span => span.name === 'ocean.model.call' && span.attrs['ocean.run.id'] === runId);
    expect(modelSpans).toHaveLength(1);
-   const attempts = capture.spans.filter(span => span.name === 'ocean.provider.attempt' && span.traceId === modelSpans[0].traceId);
+   const attempts = capture.spans.filter(span => span.name === 'ocean.provider.attempt' && span.parentId === modelSpans[0].spanId)
+    .sort((a, b) => Number(a.attrs['ocean.provider.attempt']) - Number(b.attrs['ocean.provider.attempt']));
    expect(attempts.map(span => span.attrs['ocean.provider.attempt'])).toEqual([1, 2]);
    expect(attempts.map(span => span.attrs['ocean.operation.outcome'])).toEqual(['failed', 'succeeded']);
-   expect(attempts.every(span => span.attrs['ocean.host'] === 'worker')).toBe(true);
+   expect(attempts.every(span => span.attrs['ocean.host'] === 'worker' && span.attrs['ocean.provider.boundary'] === 'dispatch')).toBe(true);
+   expect(attempts[0].attrs['http.response.status_code']).toBe(503);
+   const retryEvents = modelSpans[0].events.filter(event => event.name === 'ocean.provider.retry_observed');
+   expect(retryEvents).toEqual([expect.objectContaining({ attributes: expect.objectContaining({
+    'ocean.provider.attempt': 2, 'ocean.provider.retry_wait_ms': expect.any(Number),
+   }) })]);
+   expect(Number(retryEvents[0].attributes?.['ocean.provider.retry_wait_ms'])).toBeGreaterThanOrEqual(0);
    const serialized = JSON.stringify(attempts);
    expect(serialized).not.toContain(marker);
    expect(serialized).not.toContain('PRIVATE_RETRY_RESPONSE_CANARY');
@@ -4536,12 +4543,12 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
 
 // Capture actual host SDK exports, not synthetic calls to telemetry helpers.
 function startProductTraceCapture() {
- const spans: Array<{ name: string; traceId: string; spanId: string; links: Array<{ traceId: string; spanId: string }>; attrs: Record<string, unknown>; events: Array<{ name: string; attributes?: Record<string, unknown> }> }> = [];
+ const spans: Array<{ name: string; traceId: string; spanId: string; parentId?: string; links: Array<{ traceId: string; spanId: string }>; attrs: Record<string, unknown>; events: Array<{ name: string; attributes?: Record<string, unknown> }> }> = [];
  const sdk = new NodeSDK({
   autoDetectResources: false, instrumentations: [], metricReaders: [], logRecordProcessors: [],
   traceExporter: {
    export(batch, callback) {
-    for (const span of batch) spans.push({ name: span.name, traceId: span.spanContext().traceId, spanId: span.spanContext().spanId, links: span.links.map(link => ({ traceId: link.context.traceId, spanId: link.context.spanId })), attrs: { ...span.attributes }, events: span.events.map(event => ({ name: event.name, attributes: event.attributes })) });
+    for (const span of batch) spans.push({ name: span.name, traceId: span.spanContext().traceId, spanId: span.spanContext().spanId, parentId: span.parentSpanContext?.spanId, links: span.links.map(link => ({ traceId: link.context.traceId, spanId: link.context.spanId })), attrs: { ...span.attributes }, events: span.events.map(event => ({ name: event.name, attributes: event.attributes })) });
     callback({ code: 0 });
    },
    async shutdown() {},
