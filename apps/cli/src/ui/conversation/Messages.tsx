@@ -156,11 +156,11 @@ export function Messages({
   // The full-screen-compatible list is mounted only when the user browses.
   // Keep the same row renderer and live content on both paths.
   return historyViewport ? <HistoryMessageViewport height={historyViewport.height} scrollRef={historyViewport.scrollRef} columns={size.columns} messages={scrollRows} itemKey={itemKey} renderItem={row=>renderRow(row,row.uuid)} footer={footer}/>:
-    <Box flexDirection="column" flexGrow={1}>
+    <FullscreenLayout fullscreen={false} scrollable={<Box flexDirection="column" flexGrow={1}>
       {start > 0 && <Text dimColor>PageUp for earlier conversation · Ctrl+O for details</Text>}
       {rows.map((row,index)=>renderRow(row,keys[start+index]??'live:'+messages.length))}
       {footer}
-    </Box>;
+    </Box>}/>;
 }
 
 function HistoryMessageViewport({height,scrollRef,columns,messages,itemKey,renderItem,footer}:{

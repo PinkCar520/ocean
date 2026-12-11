@@ -1062,11 +1062,12 @@
       ],
       "contractTests": [
         "apps/cli/src/ui/conversation/messageIdentity.spec.ts",
-        "apps/cli/src/ui/conversation/nativeMessageWindow.spec.ts"
+        "apps/cli/src/ui/conversation/nativeMessageWindow.spec.ts",
+        "apps/cli/src/ui/conversation/FullscreenLayout.spec.ts"
       ],
-      "testResult": "2026-12-12: existing Ocean message implementation relocated as a complete file into the Messages entry point; session-local row identity regression tests authored, not executed. Exact-head build and PTY acceptance pending.",
+      "testResult": "2026-12-12: existing Ocean message implementation relocated as a complete file into the Messages entry point; session-local row identity regression tests authored, not executed. Exact-head build and PTY acceptance pending. FullscreenLayout source-map whole-file candidate integrates both native and history paths; unseen-divider regression authored, not executed. Standard Ink 6.8.0 cannot render private mouse, opaque overlay, or click dispatch interfaces.",
       "gaps": [
-        "Reference redistribution license not verified; no raw reference file copying in this change.",
+        "Owner authorized repository source migration; upstream redistribution rights have not been independently verified. FullscreenLayout recovered from embedded sourcesContent and host-adapted. Remaining reference files not fully migrated.",
         "Fullscreen, selection, keybinding and virtual rendering behavior not established as equivalent; ordinary REPL uses native scrollback.",
         "Streaming, terminal resizing and native interactive acceptance pending."
       ],
