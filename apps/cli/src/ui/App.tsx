@@ -51,7 +51,7 @@ import { HelpPanel } from './panels/HelpPanel.js';
 import { Messages } from './conversation/Messages.js';
 import { RunStatus } from './conversation/RunStatus.js';
 import type { ScrollBoxHandle } from './terminal/ScrollBox.js';
-import { ScrollKeybindingHandler } from './terminal/ScrollKeybindingHandler.js';
+import { useScrollKeybindingHandler } from './terminal/ScrollKeybindingHandler.js';
 import { useTerminalWindowSize } from './terminal/useTerminalStdout.js';
 import { startExecutionProgress, pauseExecutionProgress, markExecutionActivity, observeExecutionToolResult } from './conversation/executionProgress.js';
 import { TranscriptPanel, transcriptEntries } from './panels/TranscriptPanel.js';
@@ -130,6 +130,7 @@ export function InkApp(props: InkAppProps) {
   const [historySession,setHistorySession]=useState<string>();
   const browsingHistory=historySession===props.activeSession.session.id;
   const historyScroll=useRef<ScrollBoxHandle|null>(null);
+  const handleHistoryScroll=useScrollKeybindingHandler({scrollRef:historyScroll,isActive:browsingHistory,onLatest:()=>setHistorySession(undefined)});
   const terminalSize=useTerminalWindowSize();
   const historyHeight=Math.max(1,terminalSize.rows-14);
   const transcript = useMemo(() => transcriptOpen ? transcriptEntries(messageView) : null, [transcriptOpen, messageView]);
@@ -835,7 +836,7 @@ export function InkApp(props: InkAppProps) {
     if (resumeInput.current) { resumeInput.current(input, key); return; }
     if (mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen) return;
     if (key.ctrl && input === 'o') { setHistorySession(undefined); setTranscriptOpen(true); return; }
-    if (browsingHistory && ScrollKeybindingHandler(input,key,historyScroll.current,()=>setHistorySession(undefined))) return;
+    if (handleHistoryScroll(input,key)) return;
     if (key.pageUp && (messages.length > 0 || streamingText || currentToolCalls.length > 0 || pendingAssistant || uncommittedReply)) {
       setHistorySession(props.activeSession.session.id);return;
     }

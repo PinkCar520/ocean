@@ -28,7 +28,7 @@ import { createModelRouter } from '../../llm/model-router.js';
 import { McpPanel, type McpPanelInput } from '../panels/McpPanel.js';
 import { MessageList, RunStatus } from '../conversation/MessageList.js';
 import ScrollBox, { type ScrollBoxHandle } from '../terminal/ScrollBox.js';
-import { ScrollKeybindingHandler } from '../terminal/ScrollKeybindingHandler.js';
+import { useScrollKeybindingHandler } from '../terminal/ScrollKeybindingHandler.js';
 import type { DOMElement } from 'ink';
 import { startExecutionProgress } from '../conversation/executionProgress.js';
 import { attachReferences } from '../references/contextReferences.js';
@@ -1434,7 +1434,8 @@ it('uses real rich message rows, routes paging keys and preserves the reading po
   const onLatest=vi.fn();
   const messages:ModelMessage[]=Array.from({length:1000},(_,i)=>({role:'user',content:'FULL_HISTORY_'+String(i).padStart(4,'0')}));
   function View({items}:{items:ModelMessage[]}){
-    useInput((input,key)=>{ScrollKeybindingHandler(input,key,scroll.current,onLatest);});
+    const handleScroll=useScrollKeybindingHandler({scrollRef:scroll,isActive:true,onLatest});
+    useInput((input,key)=>{handleScroll(input,key);});
     return <><MessageList messages={items} streamingText="" isThinking={false} toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} historyViewport={{height:12,scrollRef:scroll}}/><Text>HISTORY_COMPOSER</Text></>;
   }
   await withTerminal(<View items={messages}/>,80,async t=>{
