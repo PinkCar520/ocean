@@ -1,0 +1,758 @@
+{
+  "referenceCommit": "370d92afada2fbdea8a164c7deb5761e158a649c",
+  "scope": "Messages and core first-level dependency roots; direct edges from each inspected file; not an exhaustive transitive closure",
+  "status": "partial",
+  "roots": [
+    {
+      "path": "restored-src/src/components/Messages.tsx",
+      "lines": 1159,
+      "dependencies": [
+        {
+          "specifier": "src/utils/set.js",
+          "path": "restored-src/src/utils/set.ts"
+        },
+        {
+          "specifier": "../bootstrap/state.js",
+          "path": "restored-src/src/bootstrap/state.ts"
+        },
+        {
+          "specifier": "../commands.js",
+          "path": "restored-src/src/commands.ts"
+        },
+        {
+          "specifier": "../constants/figures.js",
+          "path": "restored-src/src/constants/figures.ts"
+        },
+        {
+          "specifier": "../hooks/useTerminalSize.js",
+          "path": "restored-src/src/hooks/useTerminalSize.ts"
+        },
+        {
+          "specifier": "../ink/components/ScrollBox.js",
+          "path": "restored-src/src/ink/components/ScrollBox.tsx"
+        },
+        {
+          "specifier": "../ink/useTerminalNotification.js",
+          "path": "restored-src/src/ink/useTerminalNotification.ts"
+        },
+        {
+          "specifier": "../ink.js",
+          "path": "restored-src/src/ink.ts"
+        },
+        {
+          "specifier": "../keybindings/useShortcutDisplay.js",
+          "path": "restored-src/src/keybindings/useShortcutDisplay.ts"
+        },
+        {
+          "specifier": "../screens/REPL.js",
+          "path": "restored-src/src/screens/REPL.tsx"
+        },
+        {
+          "specifier": "../Tool.js",
+          "path": "restored-src/src/Tool.ts"
+        },
+        {
+          "specifier": "../tools/AgentTool/loadAgentsDir.js",
+          "path": "restored-src/src/tools/AgentTool/loadAgentsDir.ts"
+        },
+        {
+          "specifier": "../types/message.js",
+          "path": null
+        },
+        {
+          "specifier": "../utils/advisor.js",
+          "path": "restored-src/src/utils/advisor.ts"
+        },
+        {
+          "specifier": "../utils/collapseBackgroundBashNotifications.js",
+          "path": "restored-src/src/utils/collapseBackgroundBashNotifications.ts"
+        },
+        {
+          "specifier": "../utils/collapseHookSummaries.js",
+          "path": "restored-src/src/utils/collapseHookSummaries.ts"
+        },
+        {
+          "specifier": "../utils/collapseReadSearch.js",
+          "path": "restored-src/src/utils/collapseReadSearch.ts"
+        },
+        {
+          "specifier": "../utils/collapseTeammateShutdowns.js",
+          "path": "restored-src/src/utils/collapseTeammateShutdowns.ts"
+        },
+        {
+          "specifier": "../utils/config.js",
+          "path": "restored-src/src/utils/config.ts"
+        },
+        {
+          "specifier": "../utils/envUtils.js",
+          "path": "restored-src/src/utils/envUtils.ts"
+        },
+        {
+          "specifier": "../utils/fullscreen.js",
+          "path": "restored-src/src/utils/fullscreen.ts"
+        },
+        {
+          "specifier": "../utils/groupToolUses.js",
+          "path": "restored-src/src/utils/groupToolUses.ts"
+        },
+        {
+          "specifier": "../utils/messages.js",
+          "path": "restored-src/src/utils/messages.ts"
+        },
+        {
+          "specifier": "../utils/stringUtils.js",
+          "path": "restored-src/src/utils/stringUtils.ts"
+        },
+        {
+          "specifier": "../utils/transcriptSearch.js",
+          "path": "restored-src/src/utils/transcriptSearch.ts"
+        },
+        {
+          "specifier": "./design-system/Divider.js",
+          "path": "restored-src/src/components/design-system/Divider.tsx"
+        },
+        {
+          "specifier": "./FullscreenLayout.js",
+          "path": "restored-src/src/components/FullscreenLayout.tsx"
+        },
+        {
+          "specifier": "./LogoV2/LogoV2.js",
+          "path": "restored-src/src/components/LogoV2/LogoV2.tsx"
+        },
+        {
+          "specifier": "./Markdown.js",
+          "path": "restored-src/src/components/Markdown.tsx"
+        },
+        {
+          "specifier": "./MessageRow.js",
+          "path": "restored-src/src/components/MessageRow.tsx"
+        },
+        {
+          "specifier": "./messageActions.js",
+          "path": "restored-src/src/components/messageActions.tsx"
+        },
+        {
+          "specifier": "./messages/AssistantThinkingMessage.js",
+          "path": "restored-src/src/components/messages/AssistantThinkingMessage.tsx"
+        },
+        {
+          "specifier": "./messages/nullRenderingAttachments.js",
+          "path": "restored-src/src/components/messages/nullRenderingAttachments.ts"
+        },
+        {
+          "specifier": "./OffscreenFreeze.js",
+          "path": "restored-src/src/components/OffscreenFreeze.tsx"
+        },
+        {
+          "specifier": "./permissions/PermissionRequest.js",
+          "path": "restored-src/src/components/permissions/PermissionRequest.tsx"
+        },
+        {
+          "specifier": "./StatusNotices.js",
+          "path": "restored-src/src/components/StatusNotices.tsx"
+        },
+        {
+          "specifier": "./VirtualMessageList.js",
+          "path": "restored-src/src/components/VirtualMessageList.tsx"
+        },
+        {
+          "specifier": "../proactive/index.js",
+          "path": null
+        },
+        {
+          "specifier": "../tools/BriefTool/prompt.js",
+          "path": "restored-src/src/tools/BriefTool/prompt.ts"
+        },
+        {
+          "specifier": "../tools/SendUserFileTool/prompt.js",
+          "path": null
+        },
+        {
+          "specifier": "../ink/dom.js",
+          "path": "restored-src/src/ink/dom.ts"
+        },
+        {
+          "specifier": "../ink/render-to-screen.js",
+          "path": "restored-src/src/ink/render-to-screen.ts"
+        }
+      ]
+    },
+    {
+      "path": "restored-src/src/components/MessageRow.tsx",
+      "lines": 358,
+      "dependencies": [
+        {
+          "specifier": "../commands.js",
+          "path": "restored-src/src/commands.ts"
+        },
+        {
+          "specifier": "../ink.js",
+          "path": "restored-src/src/ink.ts"
+        },
+        {
+          "specifier": "../screens/REPL.js",
+          "path": "restored-src/src/screens/REPL.tsx"
+        },
+        {
+          "specifier": "../Tool.js",
+          "path": "restored-src/src/Tool.ts"
+        },
+        {
+          "specifier": "../types/message.js",
+          "path": null
+        },
+        {
+          "specifier": "../utils/collapseReadSearch.js",
+          "path": "restored-src/src/utils/collapseReadSearch.ts"
+        },
+        {
+          "specifier": "../utils/messages.js",
+          "path": "restored-src/src/utils/messages.ts"
+        },
+        {
+          "specifier": "./Message.js",
+          "path": "restored-src/src/components/Message.tsx"
+        },
+        {
+          "specifier": "./MessageModel.js",
+          "path": "restored-src/src/components/MessageModel.tsx"
+        },
+        {
+          "specifier": "./Messages.js",
+          "path": "restored-src/src/components/Messages.tsx"
+        },
+        {
+          "specifier": "./MessageTimestamp.js",
+          "path": "restored-src/src/components/MessageTimestamp.tsx"
+        },
+        {
+          "specifier": "./OffscreenFreeze.js",
+          "path": "restored-src/src/components/OffscreenFreeze.tsx"
+        }
+      ]
+    },
+    {
+      "path": "restored-src/src/components/Message.tsx",
+      "lines": 527,
+      "dependencies": [
+        {
+          "specifier": "../commands.js",
+          "path": "restored-src/src/commands.ts"
+        },
+        {
+          "specifier": "../hooks/useTerminalSize.js",
+          "path": "restored-src/src/hooks/useTerminalSize.ts"
+        },
+        {
+          "specifier": "../ink.js",
+          "path": "restored-src/src/ink.ts"
+        },
+        {
+          "specifier": "../Tool.js",
+          "path": "restored-src/src/Tool.ts"
+        },
+        {
+          "specifier": "../types/connectorText.js",
+          "path": null
+        },
+        {
+          "specifier": "../types/message.js",
+          "path": null
+        },
+        {
+          "specifier": "../utils/advisor.js",
+          "path": "restored-src/src/utils/advisor.ts"
+        },
+        {
+          "specifier": "../utils/fullscreen.js",
+          "path": "restored-src/src/utils/fullscreen.ts"
+        },
+        {
+          "specifier": "../utils/log.js",
+          "path": "restored-src/src/utils/log.ts"
+        },
+        {
+          "specifier": "../utils/messages.js",
+          "path": "restored-src/src/utils/messages.ts"
+        },
+        {
+          "specifier": "./CompactSummary.js",
+          "path": "restored-src/src/components/CompactSummary.tsx"
+        },
+        {
+          "specifier": "./messages/AdvisorMessage.js",
+          "path": "restored-src/src/components/messages/AdvisorMessage.tsx"
+        },
+        {
+          "specifier": "./messages/AssistantRedactedThinkingMessage.js",
+          "path": "restored-src/src/components/messages/AssistantRedactedThinkingMessage.tsx"
+        },
+        {
+          "specifier": "./messages/AssistantTextMessage.js",
+          "path": "restored-src/src/components/messages/AssistantTextMessage.tsx"
+        },
+        {
+          "specifier": "./messages/AssistantThinkingMessage.js",
+          "path": "restored-src/src/components/messages/AssistantThinkingMessage.tsx"
+        },
+        {
+          "specifier": "./messages/AssistantToolUseMessage.js",
+          "path": "restored-src/src/components/messages/AssistantToolUseMessage.tsx"
+        },
+        {
+          "specifier": "./messages/AttachmentMessage.js",
+          "path": "restored-src/src/components/messages/AttachmentMessage.tsx"
+        },
+        {
+          "specifier": "./messages/CollapsedReadSearchContent.js",
+          "path": "restored-src/src/components/messages/CollapsedReadSearchContent.tsx"
+        },
+        {
+          "specifier": "./messages/CompactBoundaryMessage.js",
+          "path": "restored-src/src/components/messages/CompactBoundaryMessage.tsx"
+        },
+        {
+          "specifier": "./messages/GroupedToolUseContent.js",
+          "path": "restored-src/src/components/messages/GroupedToolUseContent.tsx"
+        },
+        {
+          "specifier": "./messages/SystemTextMessage.js",
+          "path": "restored-src/src/components/messages/SystemTextMessage.tsx"
+        },
+        {
+          "specifier": "./messages/UserImageMessage.js",
+          "path": "restored-src/src/components/messages/UserImageMessage.tsx"
+        },
+        {
+          "specifier": "./messages/UserTextMessage.js",
+          "path": "restored-src/src/components/messages/UserTextMessage.tsx"
+        },
+        {
+          "specifier": "./messages/UserToolResultMessage/UserToolResultMessage.js",
+          "path": "restored-src/src/components/messages/UserToolResultMessage/UserToolResultMessage.tsx"
+        },
+        {
+          "specifier": "./OffscreenFreeze.js",
+          "path": "restored-src/src/components/OffscreenFreeze.tsx"
+        },
+        {
+          "specifier": "./shell/ExpandShellOutputContext.js",
+          "path": "restored-src/src/components/shell/ExpandShellOutputContext.tsx"
+        },
+        {
+          "specifier": "../services/compact/snipProjection.js",
+          "path": null
+        },
+        {
+          "specifier": "../services/compact/snipCompact.js",
+          "path": null
+        },
+        {
+          "specifier": "./messages/SnipBoundaryMessage.js",
+          "path": null
+        }
+      ]
+    },
+    {
+      "path": "restored-src/src/utils/messages.ts",
+      "lines": 5513,
+      "dependencies": [
+        {
+          "specifier": "src/services/analytics/index.js",
+          "path": "restored-src/src/services/analytics/index.ts"
+        },
+        {
+          "specifier": "src/services/analytics/metadata.js",
+          "path": "restored-src/src/services/analytics/metadata.ts"
+        },
+        {
+          "specifier": "src/types/ids.js",
+          "path": "restored-src/src/types/ids.ts"
+        },
+        {
+          "specifier": "../buddy/prompt.js",
+          "path": "restored-src/src/buddy/prompt.ts"
+        },
+        {
+          "specifier": "../constants/messages.js",
+          "path": "restored-src/src/constants/messages.ts"
+        },
+        {
+          "specifier": "../constants/outputStyles.js",
+          "path": "restored-src/src/constants/outputStyles.ts"
+        },
+        {
+          "specifier": "../memdir/paths.js",
+          "path": "restored-src/src/memdir/paths.ts"
+        },
+        {
+          "specifier": "../services/analytics/growthbook.js",
+          "path": "restored-src/src/services/analytics/growthbook.ts"
+        },
+        {
+          "specifier": "../services/api/errors.js",
+          "path": "restored-src/src/services/api/errors.ts"
+        },
+        {
+          "specifier": "../Tool.js",
+          "path": "restored-src/src/Tool.ts"
+        },
+        {
+          "specifier": "../types/connectorText.js",
+          "path": null
+        },
+        {
+          "specifier": "../types/message.js",
+          "path": null
+        },
+        {
+          "specifier": "./advisor.js",
+          "path": "restored-src/src/utils/advisor.ts"
+        },
+        {
+          "specifier": "./agentSwarmsEnabled.js",
+          "path": "restored-src/src/utils/agentSwarmsEnabled.ts"
+        },
+        {
+          "specifier": "./array.js",
+          "path": "restored-src/src/utils/array.ts"
+        },
+        {
+          "specifier": "./attachments.js",
+          "path": "restored-src/src/utils/attachments.ts"
+        },
+        {
+          "specifier": "./bash/shellQuote.js",
+          "path": "restored-src/src/utils/bash/shellQuote.ts"
+        },
+        {
+          "specifier": "./format.js",
+          "path": "restored-src/src/utils/format.ts"
+        },
+        {
+          "specifier": "./planModeV2.js",
+          "path": "restored-src/src/utils/planModeV2.ts"
+        },
+        {
+          "specifier": "./slowOperations.js",
+          "path": "restored-src/src/utils/slowOperations.ts"
+        },
+        {
+          "specifier": "src/entrypoints/agentSdkTypes.js",
+          "path": "restored-src/src/entrypoints/agentSdkTypes.ts"
+        },
+        {
+          "specifier": "src/tools/AgentTool/built-in/exploreAgent.js",
+          "path": "restored-src/src/tools/AgentTool/built-in/exploreAgent.ts"
+        },
+        {
+          "specifier": "src/tools/AgentTool/built-in/planAgent.js",
+          "path": "restored-src/src/tools/AgentTool/built-in/planAgent.ts"
+        },
+        {
+          "specifier": "src/tools/AgentTool/builtInAgents.js",
+          "path": "restored-src/src/tools/AgentTool/builtInAgents.ts"
+        },
+        {
+          "specifier": "src/tools/AgentTool/constants.js",
+          "path": "restored-src/src/tools/AgentTool/constants.ts"
+        },
+        {
+          "specifier": "src/tools/AskUserQuestionTool/prompt.js",
+          "path": "restored-src/src/tools/AskUserQuestionTool/prompt.ts"
+        },
+        {
+          "specifier": "src/tools/BashTool/BashTool.js",
+          "path": "restored-src/src/tools/BashTool/BashTool.tsx"
+        },
+        {
+          "specifier": "src/tools/ExitPlanModeTool/ExitPlanModeV2Tool.js",
+          "path": "restored-src/src/tools/ExitPlanModeTool/ExitPlanModeV2Tool.ts"
+        },
+        {
+          "specifier": "src/tools/FileEditTool/FileEditTool.js",
+          "path": "restored-src/src/tools/FileEditTool/FileEditTool.ts"
+        },
+        {
+          "specifier": "src/tools/FileReadTool/prompt.js",
+          "path": "restored-src/src/tools/FileReadTool/prompt.ts"
+        },
+        {
+          "specifier": "src/tools/FileWriteTool/FileWriteTool.js",
+          "path": "restored-src/src/tools/FileWriteTool/FileWriteTool.ts"
+        },
+        {
+          "specifier": "src/tools/GlobTool/prompt.js",
+          "path": "restored-src/src/tools/GlobTool/prompt.ts"
+        },
+        {
+          "specifier": "src/tools/GrepTool/prompt.js",
+          "path": "restored-src/src/tools/GrepTool/prompt.ts"
+        },
+        {
+          "specifier": "src/types/utils.js",
+          "path": null
+        },
+        {
+          "specifier": "../bootstrap/state.js",
+          "path": "restored-src/src/bootstrap/state.ts"
+        },
+        {
+          "specifier": "../components/Spinner.js",
+          "path": "restored-src/src/components/Spinner.tsx"
+        },
+        {
+          "specifier": "../constants/xml.js",
+          "path": "restored-src/src/constants/xml.ts"
+        },
+        {
+          "specifier": "../services/diagnosticTracking.js",
+          "path": "restored-src/src/services/diagnosticTracking.ts"
+        },
+        {
+          "specifier": "../tools/FileReadTool/FileReadTool.js",
+          "path": "restored-src/src/tools/FileReadTool/FileReadTool.ts"
+        },
+        {
+          "specifier": "../tools/SendMessageTool/constants.js",
+          "path": "restored-src/src/tools/SendMessageTool/constants.ts"
+        },
+        {
+          "specifier": "../tools/TaskCreateTool/constants.js",
+          "path": "restored-src/src/tools/TaskCreateTool/constants.ts"
+        },
+        {
+          "specifier": "../tools/TaskOutputTool/constants.js",
+          "path": "restored-src/src/tools/TaskOutputTool/constants.ts"
+        },
+        {
+          "specifier": "../tools/TaskUpdateTool/constants.js",
+          "path": "restored-src/src/tools/TaskUpdateTool/constants.ts"
+        },
+        {
+          "specifier": "../types/permissions.js",
+          "path": "restored-src/src/types/permissions.ts"
+        },
+        {
+          "specifier": "./api.js",
+          "path": "restored-src/src/utils/api.ts"
+        },
+        {
+          "specifier": "./config.js",
+          "path": "restored-src/src/utils/config.ts"
+        },
+        {
+          "specifier": "./debug.js",
+          "path": "restored-src/src/utils/debug.ts"
+        },
+        {
+          "specifier": "./displayTags.js",
+          "path": "restored-src/src/utils/displayTags.ts"
+        },
+        {
+          "specifier": "./embeddedTools.js",
+          "path": "restored-src/src/utils/embeddedTools.ts"
+        },
+        {
+          "specifier": "./imageValidation.js",
+          "path": "restored-src/src/utils/imageValidation.ts"
+        },
+        {
+          "specifier": "./json.js",
+          "path": "restored-src/src/utils/json.ts"
+        },
+        {
+          "specifier": "./log.js",
+          "path": "restored-src/src/utils/log.ts"
+        },
+        {
+          "specifier": "./permissions/permissionRuleParser.js",
+          "path": "restored-src/src/utils/permissions/permissionRuleParser.ts"
+        },
+        {
+          "specifier": "./stringUtils.js",
+          "path": "restored-src/src/utils/stringUtils.ts"
+        },
+        {
+          "specifier": "./tasks.js",
+          "path": "restored-src/src/utils/tasks.ts"
+        },
+        {
+          "specifier": "./teammateMailbox.js",
+          "path": "restored-src/src/utils/teammateMailbox.ts"
+        },
+        {
+          "specifier": "./toolSearch.js",
+          "path": "restored-src/src/utils/toolSearch.ts"
+        },
+        {
+          "specifier": "../services/compact/snipCompact.js",
+          "path": null
+        },
+        {
+          "specifier": "../services/compact/snipProjection.js",
+          "path": null
+        }
+      ]
+    },
+    {
+      "path": "restored-src/src/utils/groupToolUses.ts",
+      "lines": 183,
+      "dependencies": [
+        {
+          "specifier": "../Tool.js",
+          "path": "restored-src/src/Tool.ts"
+        },
+        {
+          "specifier": "../types/message.js",
+          "path": null
+        }
+      ]
+    },
+    {
+      "path": "restored-src/src/utils/collapseReadSearch.ts",
+      "lines": 1110,
+      "dependencies": [
+        {
+          "specifier": "../Tool.js",
+          "path": "restored-src/src/Tool.ts"
+        },
+        {
+          "specifier": "../tools/BashTool/commentLabel.js",
+          "path": "restored-src/src/tools/BashTool/commentLabel.ts"
+        },
+        {
+          "specifier": "../tools/BashTool/toolName.js",
+          "path": "restored-src/src/tools/BashTool/toolName.ts"
+        },
+        {
+          "specifier": "../tools/FileEditTool/constants.js",
+          "path": "restored-src/src/tools/FileEditTool/constants.ts"
+        },
+        {
+          "specifier": "../tools/FileWriteTool/prompt.js",
+          "path": "restored-src/src/tools/FileWriteTool/prompt.ts"
+        },
+        {
+          "specifier": "../tools/REPLTool/constants.js",
+          "path": "restored-src/src/tools/REPLTool/constants.ts"
+        },
+        {
+          "specifier": "../tools/REPLTool/primitiveTools.js",
+          "path": "restored-src/src/tools/REPLTool/primitiveTools.ts"
+        },
+        {
+          "specifier": "../tools/shared/gitOperationTracking.js",
+          "path": "restored-src/src/tools/shared/gitOperationTracking.ts"
+        },
+        {
+          "specifier": "../tools/ToolSearchTool/prompt.js",
+          "path": "restored-src/src/tools/ToolSearchTool/prompt.ts"
+        },
+        {
+          "specifier": "../types/message.js",
+          "path": null
+        },
+        {
+          "specifier": "./file.js",
+          "path": "restored-src/src/utils/file.ts"
+        },
+        {
+          "specifier": "./fullscreen.js",
+          "path": "restored-src/src/utils/fullscreen.ts"
+        },
+        {
+          "specifier": "./memoryFileDetection.js",
+          "path": "restored-src/src/utils/memoryFileDetection.ts"
+        },
+        {
+          "specifier": "./teamMemoryOps.js",
+          "path": "restored-src/src/utils/teamMemoryOps.ts"
+        },
+        {
+          "specifier": "../tools/SnipTool/prompt.js",
+          "path": null
+        }
+      ]
+    },
+    {
+      "path": "restored-src/src/utils/collapseHookSummaries.ts",
+      "lines": 60,
+      "dependencies": [
+        {
+          "specifier": "../types/message.js",
+          "path": null
+        }
+      ]
+    },
+    {
+      "path": "restored-src/src/utils/collapseTeammateShutdowns.ts",
+      "lines": 56,
+      "dependencies": [
+        {
+          "specifier": "../types/message.js",
+          "path": null
+        }
+      ]
+    },
+    {
+      "path": "restored-src/src/utils/collapseBackgroundBashNotifications.ts",
+      "lines": 85,
+      "dependencies": [
+        {
+          "specifier": "../constants/xml.js",
+          "path": "restored-src/src/constants/xml.ts"
+        },
+        {
+          "specifier": "../tasks/LocalShellTask/LocalShellTask.js",
+          "path": "restored-src/src/tasks/LocalShellTask/LocalShellTask.tsx"
+        },
+        {
+          "specifier": "../types/message.js",
+          "path": null
+        },
+        {
+          "specifier": "./fullscreen.js",
+          "path": "restored-src/src/utils/fullscreen.ts"
+        },
+        {
+          "specifier": "./messages.js",
+          "path": "restored-src/src/utils/messages.ts"
+        }
+      ]
+    },
+    {
+      "path": "restored-src/src/components/OffscreenFreeze.tsx",
+      "lines": 40,
+      "dependencies": [
+        {
+          "specifier": "../ink/hooks/use-terminal-viewport.js",
+          "path": "restored-src/src/ink/hooks/use-terminal-viewport.ts"
+        },
+        {
+          "specifier": "../ink.js",
+          "path": "restored-src/src/ink.ts"
+        },
+        {
+          "specifier": "./messageActions.js",
+          "path": "restored-src/src/components/messageActions.tsx"
+        }
+      ]
+    }
+  ],
+  "unresolvedSpecifiers": [
+    "../types/message.js",
+    "../proactive/index.js",
+    "../tools/SendUserFileTool/prompt.js",
+    "../types/connectorText.js",
+    "../services/compact/snipProjection.js",
+    "../services/compact/snipCompact.js",
+    "./messages/SnipBoundaryMessage.js",
+    "src/types/utils.js",
+    "../tools/SnipTool/prompt.js"
+  ],
+  "notes": [
+    "Missing upstream types/message.ts prevents a literal runnable copy. No fake feature modules introduced.",
+    "Ocean display boundary uses observed tool receipts; vendor-only types and runtime dependencies must be reconciled before full migration."
+  ]
+}

@@ -8,14 +8,9 @@ import { useCallback, useContext, useEffect, useImperativeHandle, useRef, useSta
 import { Box, type DOMElement } from 'ink';
 import { useVirtualScroll } from './useVirtualScroll.js';
 import type { ScrollBoxHandle } from '../terminal/ScrollBox.js';
-import type { ModelMessage } from 'ai';
-import type { AssistantContentBlock } from './assistantContent.js';
 
-export type RenderableMessage = {
-  uuid:string; type:'user'|'assistant'; key:number;
-  message?:ModelMessage; blocks?:AssistantContentBlock[];
-  historical?:boolean; streaming?:boolean; prompt?:string; searchText:string;
-};
+import type { RenderableMessage } from './renderableMessage.js';
+export type { RenderableMessage } from './renderableMessage.js';
 type NavigableMessage = RenderableMessage;
 type MessageActionsState = {uuid:string;msgType:RenderableMessage['type'];expanded:boolean;toolName?:string};
 type MessageActionsNav = {

@@ -11,12 +11,14 @@ import { Box, Text } from 'ink';
 import { useTerminalWindowSize } from '../terminal/useTerminalStdout.js';
 import type { ModelMessage } from 'ai';
 import { createMessageIdentity } from './messageIdentity.js';
+import type { RenderableMessage } from './renderableMessage.js';
+import { MessageRow } from './MessageRow.js';
 import { FullscreenLayout, useUnseenDivider, computeUnseenDivider } from './FullscreenLayout.js';
-import { VirtualMessageList, type RenderableMessage, type JumpHandle } from './VirtualMessageList.js';
+import { VirtualMessageList, type JumpHandle } from './VirtualMessageList.js';
 import type { ScrollBoxHandle } from '../terminal/ScrollBox.js';
-import { referencePromptForHistory, referenceSummaries } from '../references/contextReferences.js';
-import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './ToolCallDisplay.js';
-import { Markdown, StreamingMarkdown } from '../markdown/Markdown.js';
+import { referencePromptForHistory } from '../references/contextReferences.js';
+import { projectToolHistory, groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './ToolCallDisplay.js';
+import { Markdown } from '../markdown/Markdown.js';
 export { RunStatus } from './RunStatus.js';
 import { projectAssistantContent, projectLiveAssistantContent } from './assistantContent.js';
 
@@ -310,28 +312,6 @@ const MessagesImpl = ({
     };
   },[fullRows,scrollRows,renderRange,virtualScrollRuntimeGate,disableRenderCap]);
   const messageKey = React.useCallback((msg:RenderableMessage)=>msg.uuid,[]);
-  const renderRow=(row:Row, identity:string)=>row.message?.role === 'user'
-        ? <Box key={identity} flexDirection="column" marginBottom={1}>
-            <Box>
-              <Text bold color={cliColors.success}>{cliSymbols.selection + ' '}</Text>
-              <Text bold>{referencePromptForHistory(row.message.content)}</Text>
-            </Box>
-            {referenceSummaries(row.message.content).map((summary, index) => <Box key={index} paddingLeft={2}><Text dimColor>{'└ ' + summary}</Text></Box>)}
-          </Box>
-        : <Box key={identity} flexDirection="column" marginBottom={1}>
-            {row.blocks?.map((block, index) => block.kind === 'text'
-              ? <Box key={'text:' + index}>
-                  <Text bold color={cliColors.accent}>{cliSymbols.assistant + ' '}</Text>
-                  <Box flexDirection="column" flexShrink={1}>
-                    {row.streaming && index === row.blocks!.length - 1
-                      ? <StreamingMarkdown>{block.text}</StreamingMarkdown>
-                      : <Markdown>{block.text}</Markdown>}
-                  </Box>
-                </Box>
-              : <ToolCallDisplay key={'tools:' + index} toolCalls={block.group.calls} toolResults={block.group.results}
-                  historical={row.historical} expanded={expandToolResults} approvalCallId={row.historical ? undefined : approvalCallId} shellProgress={row.historical ? undefined : shellProgress} />)}
-          </Box>;
-
   const footer=(<>
 
 
@@ -381,7 +361,7 @@ const MessagesImpl = ({
     searchTextCache.current.set(msg,lowered);
     return lowered;
   },[]);
-  const renderMessageRow = (msg:RenderableMessage) => renderRow(msg,messageKey(msg));
+  const renderMessageRow = (msg:RenderableMessage) => <MessageRow key={messageKey(msg)} message={msg} verbose={expandToolResults} columns={columns} approvalCallId={msg.historical?undefined:approvalCallId} shellProgress={msg.historical?undefined:shellProgress}/>;
   return virtualScrollRuntimeGate && historyViewport
     ? <HistoryMessageViewport height={historyViewport.height} scrollRef={historyViewport.scrollRef}
         columns={columns} messages={renderableMessages} itemKey={messageKey}
