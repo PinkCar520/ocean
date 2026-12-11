@@ -18,7 +18,7 @@ export const COMMANDS = [
   { name: '/help', desc: 'Show commands and keyboard shortcuts', argumentHint: '[command]' },
   { name: '/login', desc: 'Sign in to Ocean Gateway' },
   { name: '/logout', desc: 'Remove local credentials' },
-  { name: '/whoami', desc: 'Show current identity' },
+  { name: '/status', desc: 'Show current identity' },
   { name: '/clear', desc: 'Clear conversation history' },
   { name: '/new', desc: 'Start a new persistent session' },
   { name: '/compact', desc: 'Compact conversation context', argumentHint: '[optional summary focus]' },

@@ -375,9 +375,9 @@ program
     process.exit(0);
   });
 
-// ─── Whoami Command ──────────────────────────────────────────────────
+// ─── Status Command ───────────────────────────────────────────────────
 program
-  .command('whoami')
+  .command('status')
   .description('Display current login status and identity')
   .action(async () => {
     const key = await resolveApiKey();

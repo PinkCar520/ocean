@@ -46,7 +46,7 @@ it('reports the stored OAuth identity only when the corresponding credential is 
     const env = { ...process.env, HOME: home, USERPROFILE: home, NO_COLOR: '1',
       OCEAN_API_KEY: '', OCEAN_USER_ID: '', OCEAN_WORK_ID: '',
       OCEAN_GATEWAY_URL: 'http://127.0.0.1:1' };
-    const who = async (overrides: Record<string,string> = {}) => (await exec(process.execPath, [...cliTestArgs(), 'whoami'],
+    const who = async (overrides: Record<string,string> = {}) => (await exec(process.execPath, [...cliTestArgs(), 'status'],
       { cwd, env: { ...env, ...overrides }, encoding: 'utf8', timeout: 10000 })).stdout;
     expect(await who()).toContain('GATEWAY_IDENTITY_FIXTURE');
     expect(await who({ OCEAN_API_KEY: 'oauth-fixture' })).toContain('GATEWAY_IDENTITY_FIXTURE');

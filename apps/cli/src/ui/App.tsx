@@ -627,7 +627,7 @@ export function InkApp(props: InkAppProps) {
         }
         break;
 
-      case 'whoami':
+      case 'status':
         const key = await resolveApiKey();
         if (!key) {
           setCommandOutput('Status: Not Logged In');

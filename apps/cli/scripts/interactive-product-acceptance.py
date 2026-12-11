@@ -422,8 +422,8 @@ def run():
             wait(lambda s: re.search(r'❯\s+/logout', s), 'help inserts without running')
             send(b'\x15')
             wait(lambda s: 'Type your query' in s, 'composer after dismissing staged command')
-            query('/whoami')
-            wait(lambda s: 'Status: Logged In' in s and 'Identity:' in s, 'slash whoami')
+            query('/status')
+            wait(lambda s: 'Status: Logged In' in s and 'Identity:' in s, 'slash status')
             if MCP_ONLY:
                 # Independent provider/tool path: no panel navigation or other
                 # state-suite prerequisites can prevent an MCP call from being tested.
@@ -790,7 +790,7 @@ def run():
                         assert os.waitstatus_to_exitcode(status) == 0
                         break
                 assert reaped, 'slash logout did not exit'
-                assert 'Not logged in' in command('whoami')
+                assert 'Not logged in' in command('status')
                 print('PASS compiled CLI slash command and session state acceptance', flush=True)
                 return
 
@@ -865,7 +865,7 @@ def run():
             wait(lambda s: '1 pending' in s, 'queue first follow-up')
             query('QUEUE_BATCH_CASE')
             wait(lambda s: '2 pending' in s, 'queue second same-mode prompt')
-            query('/whoami')
+            query('/status')
             wait(lambda s: '3 pending' in s, 'queue local command')
             query('QUEUE_LAST_CASE')
             wait(lambda s: '4 pending' in s, 'queue last follow-up')
@@ -897,13 +897,13 @@ def run():
             persisted = [read_session(p) for p in sessions if not p.name.startswith('journal-')]
             assert any('ALLOW_CASE' in json.dumps(s.get('messages', [])) and 'DENY_CASE' in json.dumps(s.get('messages', [])) for s in persisted)
             assert any(all(marker in json.dumps(s.get('messages', [])) for marker in ('QUEUE_HOLD_REPLY','QUEUE_NEXT_REPLY','QUEUE_LAST_REPLY')) for s in persisted), 'queue replies were not committed to one session'
-            identity = command('whoami')
+            identity = command('status')
             assert 'Logged In' in identity
             if BROWSER:
                 assert os.environ['OCEAN_BROWSER_AUTH_WORK_ID'] in identity
             command('logout')
             assert not creds.exists()
-            assert 'Not logged in' in command('whoami')
+            assert 'Not logged in' in command('status')
             print('PASS compiled CLI ' + ('Chromium and real Gateway OAuth' if BROWSER else 'fixture OAuth') + ', trust, approval/denial, tool effects, session exit and logout')
         finally:
             evidence = 'mcp-product' if MCP_ONLY else 'state-product' if STATE_ONLY else 'slash-product' if SLASH_ONLY else 'interactive-product'

@@ -94,7 +94,7 @@ it('batches contiguous ordinary prompts without overtaking commands or crossing 
   const queue=new InputQueue();
   const a=queue.enqueue('one','s'), b=queue.enqueue('two','s');
   queue.enqueue('other','other');
-  const command=queue.enqueue('/whoami','s');
+  const command=queue.enqueue('/status','s');
   const c=queue.enqueue('three','s');
   expect(queue.peekBatch('s')).toEqual([a,b]);
   expect(queue.removeBatch([a,b])).toBe(true);
