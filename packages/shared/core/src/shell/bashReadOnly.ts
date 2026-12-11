@@ -1,21 +1,28 @@
 import { GIT_READ_ONLY_COMMANDS, validateFlags } from './readOnlyValidation.js';
 import { parseShellCommand } from '../shell-ast.js';
 import { literalSearchOperands, literalFindOperands } from './searchOperands.js';
+import { referenceReadOnlyCandidate } from './bash/readOnlyValidation.js';
 
-export type LiteralBashSegment = { text: string; words: string[]; operator?: '&&' | '||' | ';' | '|' };
+export type LiteralBashRedirect = { op: '>' | '<' | '>&'; target: string; fd: number };
+export type LiteralBashSegment = { text: string; words: string[]; operator?: '&&' | '||' | ';' | '|'; commandText?: string; redirects?: LiteralBashRedirect[] };
 
 /** Reference per-subcommand permission model, bounded to literal AST nodes.
  * Preserve original quoting. Unsupported constructs never inherit a grant. */
-export function splitLiteralBash(command: unknown): LiteralBashSegment[] | undefined {
+export function splitLiteralBash(command: unknown, allowSafeRedirects = false): LiteralBashSegment[] | undefined {
   if (typeof command !== 'string' || !command.trim() || command.length > 8192 ||
       /[\x00-\x1f\x7f\\]/.test(command) || /[^\S ]/u.test(command) || /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u.test(command)) return;
   const segments: LiteralBashSegment[] = [];
-  let start = 0, quote = '';
+  let start = 0, quote = '', redirectStart = -1, redirectEnd = -1;
+  let redirects: LiteralBashRedirect[] = [];
   const add = (end: number, operator?: LiteralBashSegment['operator']) => {
     const text = command.slice(start, end).trim();
-    const node = parseShellCommand(text, { quotedPatterns: true });
+    if (redirects.length && command.slice(redirectEnd, end).trim()) return false;
+    const commandText = redirects.length ? command.slice(start, redirectStart).trim() : text;
+    const node = parseShellCommand(commandText, { quotedPatterns: true });
     if (node.type !== 'command' || !node.words.length || segments.length >= 32) return false;
-    segments.push({ text, words: node.words, operator });
+    segments.push({ text, words: node.words, operator, ...(redirects.length ? { commandText, redirects } : {}) });
+    redirectStart = redirectEnd = -1;
+    redirects = [];
     return true;
   };
   for (let i = 0; i < command.length; i++) {
@@ -24,6 +31,20 @@ export function splitLiteralBash(command: unknown): LiteralBashSegment[] | undef
       if (ch === quote) quote = '';
       else if (quote === '"' && (ch === '$' || ch === '\x60')) return;
       continue;
+    }
+    // Only unquoted, token-boundary suffix redirections. Preserve the raw
+    // command for execution and require independent AST equality at the Host.
+    if (allowSafeRedirects && (i === start || command[i - 1] === ' ')) {
+      const match = /^(?:(?:([12]?)>[ ]*\/dev\/null)|(<[ ]*\/dev\/null)|(2>&1))(?= |$|[|;&])/.exec(command.slice(i));
+      if (match) {
+        if (redirects.length && command.slice(redirectEnd, i).trim()) return;
+        if (redirectStart < 0) redirectStart = i;
+        redirects.push(match[3] ? {op:'>&',target:'1',fd:2} :
+          match[2] ? {op:'<',target:'/dev/null',fd:0} : {op:'>',target:'/dev/null',fd:match[1] ? Number(match[1]) : 1});
+        redirectEnd = i + match[0].length;
+        i = redirectEnd - 1;
+        continue;
+      }
     }
     if (ch === "'" || ch === '"') { quote = ch; continue; }
     if (/[$\x60<>(){}\[\]*?!#~]/.test(ch)) return;
@@ -57,7 +78,8 @@ const fileOperands = (values: string[], allowFlags: RegExp, pathAllowed = safePa
  * Recursive search and unsupported options remain interactive. */
 export function literalBashReadOnly(segment: LiteralBashSegment, hostScopedPaths = false): BashReadOnly | undefined {
   const [exe, ...args] = segment.words;
-  if (!/^[a-z]+$/.test(exe) || !(segment.text === exe || segment.text.startsWith(exe + ' '))) return;
+  const commandText = segment.commandText ?? segment.text;
+  if (!/^[a-z]+$/.test(exe) || !(commandText === exe || commandText.startsWith(exe + ' '))) return;
   // Absolute operands and cd are only candidates when a trusted Host
   // validates every effective path. Do not confer authority in the parser.
   const pathAllowed = (value: string) => safePath(value) || (hostScopedPaths &&
@@ -76,8 +98,24 @@ export function literalBashReadOnly(segment: LiteralBashSegment, hostScopedPaths
     const paths = fileOperands(rest, flags, pathAllowed);
     return paths ? { paths, filesOnly: true } : undefined;
   }
-  if (exe === 'grep' || exe === 'rg') return literalSearchOperands(exe, args, safePath);
-  if (exe === 'find') return literalFindOperands(args, safePath);
+  // Existing reference flag table + bounded operand grammar, rather than
+  // treating a known executable name as sufficient permission evidence.
+  if (hostScopedPaths && exe === 'sort') {
+    const paths = fileOperands(args, /^(?:-[bdfghinrRMsuvVz]+|--(?:reverse|unique|numeric-sort|ignore-case|stable))$/, pathAllowed);
+    if (paths && referenceReadOnlyCandidate(commandText, segment.words)) return { paths, filesOnly: true };
+    return;
+  }
+  if (hostScopedPaths && ['stat','realpath','readlink'].includes(exe)) {
+    const paths = fileOperands(args, /^(?!)$/, pathAllowed);
+    return paths?.length ? { paths } : undefined;
+  }
+  if (hostScopedPaths && exe === 'diff') {
+    const paths = fileOperands(args, /^-[uicqbBw]+$/, pathAllowed);
+    return paths?.length === 2 ? { paths, filesOnly: true } : undefined;
+  }
+  if (hostScopedPaths && ['basename','dirname'].includes(exe) && args.length === 1 && pathAllowed(args[0])) return { paths: [] };
+  if (exe === 'grep' || exe === 'rg') return literalSearchOperands(exe, args, pathAllowed);
+  if (exe === 'find') return literalFindOperands(args, pathAllowed);
   if (exe !== 'git') return;
   const [sub, ...rest] = args;
   if (sub === 'remote' && rest.every(v => v === '-v' || v === '--verbose')) return { paths: [], git: true };

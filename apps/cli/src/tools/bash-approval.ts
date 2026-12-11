@@ -28,24 +28,37 @@ function gitRuleRestrictions(command: unknown, policy: Pick<PermissionPolicy, 'e
 /** A separate, bounded path-aware read candidate. The decision requires
  * Host evidence and independent AST agreement, not merely this classifier.
  * A leading cd must succeed before subsequent reads execute. */
+function redirectsAgree(
+  expected: NonNullable<ReturnType<typeof splitLiteralBash>>[number]['redirects'],
+  actual: {op: string; target: string; fd?: number}[],
+): boolean {
+  const normalized = actual.map(r => ({op:r.op,target:r.target,fd:r.fd ?? (r.op === '<' ? 0 : 1)}));
+  return JSON.stringify(expected ?? []) === JSON.stringify(normalized);
+}
+
 export function scopedBashRead(input: Record<string, unknown>) {
-  const segments = splitLiteralBash(input.command);
+  const segments = splitLiteralBash(input.command, true);
   if (!segments?.length || segments.some(s => s.operator && s.operator !== '&&' && s.operator !== '|')) return;
   const reads = segments.map(segment => literalBashReadOnly(segment, true));
   if (reads.some(read => !read || read.git)) return;
   const cd = segments[0].words[0] === 'cd';
   if (segments.some((segment, i) => segment.words[0] === 'cd' && i !== 0) ||
       (cd && segments.length > 1 && segments[0].operator !== '&&')) return;
-  if (!cd && !segments.some(segment => !literalBashReadOnly(segment))) return;
+  const hasRedirects = segments.some(segment => segment.redirects?.length);
+  // Reference requires review when directory change and output redirection
+  // are combined, even for otherwise read-only commands.
+  if (cd && hasRedirects) return;
+  if (!cd && !hasRedirects && !segments.some(segment => !literalBashReadOnly(segment))) return;
   const reference = analyzeReferenceBash(input.command);
   if (reference.kind !== 'simple' || reference.commands.length !== segments.length ||
-      reference.commands.some((item, i) => item.command.envVars.length || item.command.redirects.length ||
+      reference.commands.some((item, i) => item.command.envVars.length ||
+        !redirectsAgree(segments[i].redirects, item.command.redirects) ||
         JSON.stringify(item.command.argv) !== JSON.stringify(segments[i].words))) return;
   return { segments, reads: reads.map(read => read!), cd };
 }
 
 export function inspectBashCommand(input: Record<string, unknown>) {
-  const parsed = splitLiteralBash(input.command);
+  const parsed = splitLiteralBash(input.command, true);
   if (!parsed) return { segments: [] as string[], parsed: [], reason: 'Shell syntax requires review' };
   const unclassified = parsed.find(segment => !literalBashReadOnly(segment));
   return { segments: parsed.map(segment => segment.text), parsed,
@@ -59,7 +72,8 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
   const review = inspectBashCommand(input);
   const current = policy.evaluateDecision('bash', input);
   const parts = review.parsed.map(segment => policy.evaluateDecision('bash', { ...input, command: segment.text }));
-  const normalizedRestrictions = bashRestrictionCandidates(input.command)
+  const normalizedRestrictions = [...new Set([...bashRestrictionCandidates(input.command),
+    ...review.parsed.flatMap(segment => segment.commandText ? [segment.commandText] : [])])]
     .filter(command => command !== input.command && !review.segments.includes(command))
     .map(command => policy.evaluateDecision('bash', { ...input, command }));
   // The shared policy has a deliberately narrow generic Plan allowlist.
@@ -81,7 +95,8 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
   const reference = analyzeReferenceBash(input.command);
   if (reference.kind !== 'simple') return current.action === 'deny' ? 'deny' : 'ask';
   if (reference.commands.length !== review.parsed.length ||
-      reference.commands.some((item,i) => item.command.envVars.length || item.command.redirects.length ||
+      reference.commands.some((item,i) => item.command.envVars.length ||
+        !redirectsAgree(review.parsed[i].redirects, item.command.redirects) ||
         JSON.stringify(item.command.argv) !== JSON.stringify(review.parsed[i].words))) return 'ask';
   if (scopedBashRead(input)) {
     const decisions = [current, ...parts, ...normalizedRestrictions];
@@ -89,6 +104,7 @@ export function bashPermissionDecision(input: Record<string, unknown>, policy: P
         decisions.every(d => !d.managedRulesOnly && d.action !== 'deny')) return 'allow';
     return current.action === 'deny' ? 'deny' : 'ask';
   }
+  if (review.parsed.some(segment => segment.redirects?.length)) return 'ask';
   // Relative operands after a shell state/cwd change cannot inherit checks
   // performed against the original working directory.
   if (review.parsed.length > 1 && review.parsed.some(segment => changesShellState(segment.words[0]))) return 'ask';
@@ -126,7 +142,7 @@ const changesShellState = (exe: string) =>
 export function bashPermissionSuggestions(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'>): FilesystemPermissionSuggestion[] {
   const review = inspectBashCommand(input);
   if (analyzeReferenceBash(input.command).kind !== 'simple' || !review.parsed.length || (input.cwd && input.cwd !== '.') ||
-      review.parsed.some(segment => changesShellState(segment.words[0]))) return [];
+      review.parsed.some(segment => segment.redirects?.length || changesShellState(segment.words[0]))) return [];
   if (gitRuleRestrictions(input.command, policy).length) return [];
   const current = policy.evaluateDecision('bash', input);
   if (current.managedRulesOnly || current.action === 'deny' ||

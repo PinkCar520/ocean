@@ -290,6 +290,16 @@ export async function toAgentToolSet(
     for (const [i, read] of candidate.reads.entries()) {
       const segment = candidate.segments[i];
       if (!security.auditCommand(segment.text).allowed) return { decision: 'deny' };
+      for (const redirect of segment.redirects ?? []) {
+        if (redirect.op === '>&') continue; // exact 2>&1, proved by both parsers
+        // /dev/null is the sole special target. Do not grant its parent or
+        // arbitrary device paths; verify it is the real character device.
+        if (redirect.target !== '/dev/null' || await realpath('/dev/null') !== '/dev/null' ||
+            !(await lstat('/dev/null')).isCharacterDevice()) return { decision: 'deny' };
+        const restriction = permissionPolicy.internalPathRestriction('/dev/null', redirect.op !== '<');
+        if (restriction?.action === 'deny') return { decision: 'deny' };
+        if (restriction?.action === 'ask') ask = true;
+      }
       for (const operand of read.paths) {
         const lexical = path.resolve(effective, operand);
         const resolved = await security.resolveReadablePath(lexical);
@@ -671,6 +681,10 @@ export async function toAgentToolSet(
           if (name === 'bash') {
             try {
               if (await inPlan() && await planBashBlocked(input, execution.cwd)) return { error: 'Plan mode permits only verified read-only Git commands through Bash.' };
+              // Validate the original command's sandbox exception rules before
+              // normalizing an approved leading cd for execution.
+              const originalCwd = await new SecurityEngine(execution.cwd, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]).resolveWorkspacePath(input.cwd || '.');
+              shouldUseSandbox(input, permissionPolicy.getSandboxPolicy(originalCwd));
               const scoped = await verifyScopedBashRead(input, execution.cwd);
               if (scoped?.decision === 'deny' || await bashPathRestriction(input, execution.cwd) === 'deny')
                 return { error: 'Bash path or command denied by active policy.' };

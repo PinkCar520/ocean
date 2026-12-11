@@ -420,3 +420,33 @@ it('validates a leading literal cd and read pipeline against the effective works
     }
   } finally { await rm(temp,{recursive:true,force:true}); await rm(outside,{recursive:true,force:true}); }
 });
+
+it('executes safe redirections and additional read-only commands through the native permission gate', async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'ocean-bash-redirection-')));
+  try {
+    await writeFile(path.join(root,'AGENTS.md'),'z\na\n');
+    await writeFile(path.join(root,'protected.txt'),'secret');
+    await writeFile(path.join(root,'other.txt'),'other');
+    await mkdir(path.join(root,'.ocean'));
+    await writeFile(path.join(root,'.ocean','settings.json'),JSON.stringify({deny:['Read(./protected.txt)']}));
+    const ctx={cwd:root,userId:'tester',sessionId:'redir-test',permissionSources:new Set(['project','local'] as const)};
+    const tools=await toAgentToolSet(ctx);
+    const policy=new PermissionPolicy(root,undefined,{sessionId:'redir-test',sources:ctx.permissionSources});
+    const auth=createCliToolAuthorization(policy,undefined,tools);
+    const evaluate=(command:string)=>auth.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}});
+    if (process.platform !== 'win32') {
+      const command='cat AGENTS.md 2>/dev/null | head -100';
+      expect(await evaluate(command)).toBe('allow');
+      expect(await tools.bash.execute({command},{})).toMatchObject({data:{stdout:'z\na\n'}});
+      expect(await evaluate('cat AGENTS.md 2>&1')).toBe('allow');
+      expect(await evaluate('cat protected.txt 2>/dev/null')).toBe('deny');
+    }
+    for (const command of ['stat AGENTS.md','realpath AGENTS.md','basename AGENTS.md','dirname AGENTS.md',
+      'diff -u AGENTS.md other.txt','sort -n AGENTS.md'])
+      expect(await evaluate(command),command).toBe('allow');
+    expect(await evaluate('sort -o output.txt AGENTS.md')).not.toBe('allow');
+    expect(await evaluate('diff -r . .')).not.toBe('allow');
+    expect(await evaluate('cat AGENTS.md > output.txt')).not.toBe('allow');
+    expect(await evaluate('stat protected.txt')).toBe('deny');
+  } finally { await rm(root,{recursive:true,force:true}); }
+});

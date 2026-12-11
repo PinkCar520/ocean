@@ -169,3 +169,25 @@ it('requires Host proof for cwd-changing reads and preserves explicit restrictio
   for(const unsafe of ['cd src && git status','cd src && touch x','cd src && cd sub && ls','cd src | ls','cd src; ls'])
     expect(scopedBashRead({command:unsafe}),unsafe).toBeUndefined();
 });
+
+it('requires independent AST agreement and Host evidence for literal safe redirections', async () => {
+  const policy = {evaluate:()=> 'ask', evaluateDecision:(_:string,input:{command:string}) =>
+    input.command === 'cat protected.txt' ? {action:'deny',source:'rule'} : {action:'ask',source:'default'},
+    getMode:()=> 'default'} as unknown as PermissionPolicy;
+  const auth = createCliToolAuthorization(policy,undefined,{bash:{verifyBashScopedRead:async()=>true}});
+  const evaluate=(command:string)=>auth.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}});
+  for (const command of ['cat AGENTS.md 2>/dev/null | head -100','cat AGENTS.md 2>&1','ls >/dev/null','cat < /dev/null']) {
+    expect(scopedBashRead({command}),command).toBeDefined();
+    expect(await evaluate(command),command).toBe('allow');
+    expect(hardenedBashCommand({command}),command).toBe(command);
+  }
+  expect(await evaluate('cat protected.txt 2>/dev/null')).toBe('deny');
+  for (const command of ['cat AGENTS.md > output.txt','cat AGENTS.md 2>/dev/nullo','cat AGENTS.md 2>/dev/nullsuffix',
+    'cat AGENTS.md 2>&3','cat AGENTS.md 2> /dev/null > output.txt','cat AGENTS.md 2>/dev/null extra',
+    'cat AGENTS.md 2>$(pwd)','cd src && cat AGENTS.md 2>/dev/null','git status 2>/dev/null',
+    'cat AGENTS.md 2>/dev/null; touch output.txt','cat AGENTS.md 2>/dev/null | python script.py']) {
+    expect(scopedBashRead({command}),command).toBeUndefined();
+    expect(await evaluate(command),command).not.toBe('allow');
+  }
+  expect(scopedBashRead({command:"echo '2>/dev/null'"})).toBeUndefined();
+});
