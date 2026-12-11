@@ -624,3 +624,23 @@ describe('CLI Skill additional approval enforcement', () => {
   }
  });
 });
+
+
+it('reserves separate queued user messages in one durable Core run and sends both to the model',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ocean-queue-batch-'));roots.push(root);
+  const sessions=new SessionStore(join(root,'sessions'));
+  const session=await sessions.create(root);
+  next.mockImplementationOnce(async messages=>{
+    expect(messages.slice(-2)).toEqual([{role:'user',content:'first queued prompt'},{role:'user',content:'second queued prompt'}]);
+    return {kind:'complete',text:'batch complete'};
+  });
+  const result=await runOceanCoreLocal({sessionStore:sessions,sessionId:session.id,workspace:root,
+    prompt:'first queued prompt',followingPrompts:['second queued prompt'],runtimeDirectory:join(root,'events'),
+    model:{} as any,systemPrompt:'fixture',tools:{},authorization:{evaluate:async()=> 'allow' as const},
+    completion:{verify:async()=>['host validated']}});
+  expect(result.snapshot.state).toBe('completed');
+  expect(next).toHaveBeenCalledOnce();
+  const saved=await sessions.loadPersisted(session.id,root);
+  expect(saved.coreTurn).toMatchObject({promptIndex:0,promptCount:2});
+  expect(saved.messages.slice(0,2)).toEqual([{role:'user',content:'first queued prompt'},{role:'user',content:'second queued prompt'}]);
+});

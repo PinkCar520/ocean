@@ -88,3 +88,18 @@ it('scopes pause and recall to the owning session, including a switch back',()=>
   queue.enqueue('fresh','a');
   expect(queue.getPaused('a')).toBe(false);
 });
+
+
+it('batches contiguous ordinary prompts without overtaking commands or crossing sessions',()=>{
+  const queue=new InputQueue();
+  const a=queue.enqueue('one','s'), b=queue.enqueue('two','s');
+  queue.enqueue('other','other');
+  const command=queue.enqueue('/whoami','s');
+  const c=queue.enqueue('three','s');
+  expect(queue.peekBatch('s')).toEqual([a,b]);
+  expect(queue.removeBatch([a,b])).toBe(true);
+  expect(queue.removeBatch([a,b])).toBe(false);
+  expect(queue.peekBatch('s')).toEqual([command]);
+  queue.remove(command);
+  expect(queue.peekBatch('s')).toEqual([c]);
+});

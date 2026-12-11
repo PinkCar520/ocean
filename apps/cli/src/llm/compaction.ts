@@ -235,9 +235,11 @@ export async function compactContext(messages: ModelMessage[], options: {
   const boundary = options.manual ? 'any' : options.boundary ?? 'user';
   const safe = (cut: number) => cut > floor &&
     (boundary !== 'user' || messages[cut]?.role === 'user') &&
+    !(messages[cut-1]?.role==='user' && messages[cut]?.role==='user') &&
     !splitsMessageGroup(messages, cut) && hasClosedToolPairs(messages.slice(0, cut));
   let latestUser = messages.length - 1;
   while (latestUser >= 0 && messages[latestUser]?.role !== 'user') latestUser--;
+  while (latestUser>0 && messages[latestUser-1]?.role==='user') latestUser--;
   const maxCut = options.manual ? messages.length
     : boundary === 'user' ? latestUser : messages.length - 1;
   // Adapt reference sessionMemoryCompact's token-driven retained segment.

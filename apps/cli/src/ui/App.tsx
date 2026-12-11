@@ -290,30 +290,32 @@ export function InkApp(props: InkAppProps) {
     return discoverMcpPromptCommands(servers,createMcpPromptReader(props.mcpManager,permissionPolicy,hooks,signal));
   },[props.workspace,props.mcpManager,props.toolContext.verifyWorkspaceTrust,permissionPolicy]);
 
-  const handleSubmit = useCallback(async (input: string, queued?: QueuedInput) => {
+  const handleSubmit = useCallback(async (input: string, queued?: readonly QueuedInput[]) => {
+    const first=queued?.[0];
+    const following=queued?.slice(1).map(item=>item.value.trim())??[];
     let trimmed = input.trim();
-    if (!trimmed || isThinking || (queued && queued.sessionId !== props.activeSession.session.id)) return;
+    if (!trimmed || isThinking || (first && first.sessionId !== props.activeSession.session.id)) return;
     const releaseSubmission = submissionGuard.tryAcquire();
     if (!releaseSubmission) return;
     try {
-    if (queued && (inputQueue.getPaused(queued.sessionId) || inputQueue.peek(item => item.sessionId === queued.sessionId) !== queued)) return;
+    if (first && (inputQueue.getPaused(first.sessionId) || inputQueue.peek(item => item.sessionId === first.sessionId) !== first)) return;
     try {
       props.toolContext.verifyWorkspaceTrust?.();
       props.skillAvailability?.refresh(props.workspace, [...permissionPolicy.getAdditionalWorkingDirectories().keys()]);
       refreshSkills(n => n + 1);
     }
     catch (error) {
-      if (queued) inputQueue.setPaused(queued.sessionId,true);
+      if (first) inputQueue.setPaused(first.sessionId,true);
       setError((error as Error).message); return;
     }
     // Only consume after synchronous trust validation. Once consumed,
     // never retry automatically: a failed turn may have durable side effects.
-    if (queued && !inputQueue.remove(queued)) return;
+    if (queued && !inputQueue.removeBatch(queued)) return;
 
     setCommandOutput(null);
     setCommandType(null);
     setError(null);
-    try { promptHistory.append(input, props.activeSession.session.id); }
+    try { for(const item of queued??[{value:input}])promptHistory.append(item.value, props.activeSession.session.id); }
     catch { /* history is optional; do not block the submitted command */ }
     setMessageView(previous => createMessageView(previous.messages));
 
@@ -331,8 +333,9 @@ export function InkApp(props: InkAppProps) {
     }
 
     const userMsg: ModelMessage = { role: 'user', content: trimmed };
+    const followingMessages: ModelMessage[] = following.map(content=>({role:'user',content}));
     const startedAt = performance.now();
-    setMessageView(previous => ({ ...previous, messages: [...previous.messages, userMsg],
+    setMessageView(previous => ({ ...previous, messages: [...previous.messages, userMsg,...followingMessages],
       executionProgress: startExecutionProgress(startedAt, props.activeSession.session.plan) }));
     setIsThinking(true);
     setIsWaitingInput(false);
@@ -350,9 +353,11 @@ export function InkApp(props: InkAppProps) {
       const model = props.modelRouter.getModel();
       const hooks = LifecycleHooks.load(props.workspace, undefined, props.toolContext.verifyWorkspaceTrust, () => props.modelRouter.getModel());
       // Check the submitted prompt before resolving references or dispatching Core.
-      const submitted = await hooks.run('UserPromptSubmit', { prompt: trimmed }, abortController.signal);
-      abortController.signal.throwIfAborted();
-      if (submitted.blocked) throw new Error(submitted.reason || 'UserPromptSubmit hook blocked submission.');
+      for(const text of [trimmed,...following]){
+        const submitted = await hooks.run('UserPromptSubmit', { prompt: text }, abortController.signal);
+        abortController.signal.throwIfAborted();
+        if (submitted.blocked) throw new Error(submitted.reason || 'UserPromptSubmit hook blocked submission.');
+      }
       const sessionId = props.activeSession.session.id;
       const referencePolicyVersion = permissionPolicy.getPolicyVersion();
       const readReference: import('./references/contextReferences.js').ReferenceReader = async (name, args) => {
@@ -363,11 +368,20 @@ export function InkApp(props: InkAppProps) {
         ? await resolveMcpPromptCommand(trimmed,props.mcpManager.listPromptServers?.() ?? [],createMcpPromptReader(props.mcpManager,permissionPolicy,hooks,abortController.signal))
         : await attachReferences(trimmed, readReference,
         path => resolveExtraReference(path, () => loadSubagents(props.workspace), (props.mcpManager.listResourceServers?.() ?? []), readReference));
+      const followingPrompts: (typeof prompt)[]=[];
+      for(const text of following){
+        followingPrompts.push(await attachReferences(text,readReference,path=>resolveExtraReference(path,()=>loadSubagents(props.workspace),(props.mcpManager.listResourceServers?.()??[]),readReference)));
+        abortController.signal.throwIfAborted();
+      }
       if (permissionPolicy.getPolicyVersion() !== referencePolicyVersion) throw Error('Permission policy changed during reference resolution.');
       const systemPrompt = props.skillAvailability ? buildSystemPrompt(userId, props.skills, props.workspace, undefined, permissionPolicy) : props.systemPrompt;
       // Show only the resolved attachment summaries. The actual content is
       // retained in the same prompt sent to Core and its durable transcript.
-      setMessages(prev => prev.map(message => message === userMsg ? { role: 'user', content: prompt } : message));
+      setMessages(prev => prev.map(message => {
+        if(message===userMsg)return {role:'user',content:prompt};
+        const index=followingMessages.indexOf(message);
+        return index>=0?{role:'user',content:followingPrompts[index]!}:message;
+      }));
       const toolApprovals = new Map<string, string>();
       const authorization = createCliToolAuthorization(
         permissionPolicy,
@@ -402,7 +416,7 @@ export function InkApp(props: InkAppProps) {
       let stopFeedback: string | undefined;
       await runOceanCoreLocal({
         sessionStore: props.sessionStore,
-        sessionId, prompt, workspace: props.workspace,
+        sessionId, prompt, followingPrompts, workspace: props.workspace,
         model, tools: props.tools, skills: props.skills, systemPrompt,
         authorization, streaming: true, signal: abortController.signal,
         recordedToolApproval: id => toolApprovals.get(id),
@@ -506,11 +520,11 @@ export function InkApp(props: InkAppProps) {
     // overtake an earlier item or be lost in the React render gap.
     inputQueue.enqueue(input,props.activeSession.session.id);
   },[inputQueue,props.activeSession]);
-  const executeQueuedInput=useCallback(async (item:QueuedInput)=>{
+  const executeQueuedInput=useCallback(async (items:readonly QueuedInput[])=>{
     // Recheck synchronous UI/approval owners, not just rendered state.
     if(helpOpening.current || approvalInput.current || props.approvalCoordinator.getPending().length ||
       mcpInput.current || skillsInput.current || modelInput.current || permissionsInput.current || resumeInput.current)return;
-    await handleSubmit(item.value,item);
+    if(items[0])await handleSubmit(items[0].value,items);
   },[handleSubmit,props.approvalCoordinator]);
   useQueueProcessor({queue:inputQueue,guard:submissionGuard,sessionId,
     blocked:isThinking || !!pendingApproval || transcriptOpen || helpOpen || mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen,

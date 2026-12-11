@@ -95,12 +95,15 @@ type CoreLocalOptions = {
 };
 
 export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' | 'resume'> & (
-  { runId: string; resume?: boolean } | { prompt: UserPrompt }
+  { runId: string; resume?: boolean } | { prompt: UserPrompt; followingPrompts?: readonly UserPrompt[] }
 )) {
   const events = new FileRuntimeEventStore(options.runtimeDirectory ?? join(homedir(), '.ocean', 'runtime'));
   if ('runId' in options) return executeCoreLocal(options, events);
 
-  const { sessionStore, sessionId, workspace, prompt } = options;
+  const { sessionStore, sessionId, workspace, prompt, followingPrompts = [] } = options;
+  if(followingPrompts.length && (!hasPrompt(prompt) || followingPrompts.some(item=>!hasPrompt(item)) ||
+    [prompt,...followingPrompts].some(item=>manualSkillInput(item,options.skills??[]) || explicitShellCommand(item))))
+    throw new Error('Only nonempty ordinary prompts may share a Core turn.');
   const session = await sessionStore.loadPersisted(sessionId, workspace);
   const candidates = session.coreTurn ? [session.coreTurn.runId]
     : session.messages.length ? await events.findSessionRuns(sessionId) : [];
@@ -134,14 +137,17 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
     const previous = promptIndex === undefined
       ? [...session.messages].reverse().find(message => message.role === 'user')
       : session.messages[promptIndex];
-    if (hasPrompt(prompt) && !samePrompt(prompt, previous?.content)) {
+    const count=session.coreTurn?.promptCount??1;
+    const matches=count===1 ? followingPrompts.length===0 && samePrompt(prompt,previous?.content)
+      : promptIndex!==undefined && JSON.stringify([prompt,...followingPrompts])===JSON.stringify(session.messages.slice(promptIndex,promptIndex+count).map(message=>message.content));
+    if (hasPrompt(prompt) && !matches) {
       throw new Error('An unfinished turn is pending. Run ocean -p --resume <session-id> without a prompt, or retry the saved prompt.');
     }
   } else if (!hasPrompt(prompt)) {
     throw new Error('No unfinished turn is available. Provide a new prompt.');
   }
   const runId = pending?.id ?? randomUUID();
-  await sessionStore.claimCoreTurn(session, runId, pending ? undefined : prompt);
+  await sessionStore.claimCoreTurn(session, runId, pending ? undefined : prompt, pending ? [] : followingPrompts);
   try {
     const resume = Boolean(pending?.revision);
     if (resume) {
@@ -367,7 +373,7 @@ async function executeCoreLocal(
     ? { ...options.tools, delegate_task: delegationTool } : options.tools;
   // The reserved user prompt (or the explicit ephemeral user message) is
   // the only manual command authority. A model cannot supply this channel.
-  const promptMessage = reserved && saved?.coreTurn?.promptIndex !== undefined
+  const promptMessage = reserved && saved?.coreTurn?.promptIndex !== undefined && (saved.coreTurn.promptCount??1)===1
     ? saved.messages[saved.coreTurn.promptIndex]
     : !sessions ? options.initialMessages?.[0] : undefined;
   const manual = !options.forkShell && promptMessage?.role === 'user' ? manualSkillInput(promptMessage.content, options.skills ?? []) : undefined;

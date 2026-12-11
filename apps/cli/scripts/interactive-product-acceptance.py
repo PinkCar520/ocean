@@ -243,6 +243,9 @@ def run():
                 elif 'QUEUE_HOLD_CASE' in json.dumps(user):
                     assert queue_release.wait(30), 'queued-input fixture was not released'
                     delta, reason = {'role': 'assistant', 'content': 'QUEUE_HOLD_REPLY'}, 'stop'
+                elif 'QUEUE_BATCH_CASE' in json.dumps(user):
+                    assert 'QUEUE_NEXT_CASE' in json.dumps(messages), 'first batched prompt missing'
+                    delta, reason = {'role': 'assistant', 'content': 'QUEUE_NEXT_REPLY'}, 'stop'
                 elif 'QUEUE_NEXT_CASE' in json.dumps(user):
                     delta, reason = {'role': 'assistant', 'content': 'QUEUE_NEXT_REPLY'}, 'stop'
                 elif 'QUEUE_LAST_CASE' in json.dumps(user):
@@ -853,10 +856,12 @@ def run():
             wait(lambda s: len(requests) == before + 1 and 'Type a follow-up to queue' in s, 'queue first active turn')
             query('QUEUE_NEXT_CASE')
             wait(lambda s: '1 pending' in s, 'queue first follow-up')
+            query('QUEUE_BATCH_CASE')
+            wait(lambda s: '2 pending' in s, 'queue second same-mode prompt')
             query('/whoami')
-            wait(lambda s: '2 pending' in s, 'queue local command')
+            wait(lambda s: '3 pending' in s, 'queue local command')
             query('QUEUE_LAST_CASE')
-            wait(lambda s: '3 pending' in s, 'queue last follow-up')
+            wait(lambda s: '4 pending' in s, 'queue last follow-up')
             assert len(requests) == before + 1, 'queued input overtook active turn'
             send(b'\x07')
             wait(lambda s: 'Queue paused' in s, 'queue paused')
@@ -866,7 +871,7 @@ def run():
             send(b'\x07')
             wait(lambda s: 'QUEUE_LAST_REPLY' in s and 'Type your query' in s, 'queue drained')
             assert len(requests) == before + 3, 'queue duplicated or lost a prompt'
-            for messages, marker in zip(requests[before:], ('QUEUE_HOLD_CASE','QUEUE_NEXT_CASE','QUEUE_LAST_CASE')):
+            for messages, marker in zip(requests[before:], ('QUEUE_HOLD_CASE','QUEUE_BATCH_CASE','QUEUE_LAST_CASE')):
                 user = next(m['content'] for m in reversed(messages) if m['role'] == 'user')
                 assert marker in json.dumps(user), 'queue ordering changed'
             print('PASS compiled CLI guarded FIFO, pause/resume and slash isolation', flush=True)

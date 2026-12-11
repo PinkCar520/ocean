@@ -50,6 +50,26 @@ export class InputQueue {
     return bestIdx === -1 ? undefined : this.commandQueue[bestIdx];
   }
 
+  /** Reference queueProcessor batches ordinary prompts; keep command boundaries
+   * in FIFO order so a local slash or shell action cannot be overtaken. */
+  peekBatch(sessionId:string): readonly QueuedInput[] {
+    const ordered=this.commandQueue.filter(item=>item.sessionId===sessionId).sort((a,b)=>PRIORITY_ORDER[a.priority]-PRIORITY_ORDER[b.priority]);
+    const first=ordered[0];
+    if(!first)return [];
+    const command=(item:QueuedInput)=>/^[!/]/.test(item.value.trim());
+    if(command(first))return [first];
+    const boundary=ordered.findIndex(item=>command(item)||item.priority!==first.priority);
+    return boundary<0?ordered:ordered.slice(0,boundary);
+  }
+
+  removeBatch(items:readonly QueuedInput[]):boolean {
+    if(!items.length || new Set(items).size!==items.length || items.some(item=>!this.commandQueue.includes(item)))return false;
+    const removed=new Set(items);
+    this.commandQueue=this.commandQueue.filter(item=>!removed.has(item));
+    for(const item of items)if(!this.commandQueue.some(other=>other.sessionId===item.sessionId))this.pausedSessions.delete(item.sessionId);
+    this.notifySubscribers();return true;
+  }
+
   /** Remove only the exact reserved item; never silently dequeue a new
    * command if the user recalled or removed the previous one. */
   remove(command: QueuedInput): boolean {

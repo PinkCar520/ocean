@@ -1323,10 +1323,10 @@ it('transitions from streaming to pending to durable text without duplicate rows
 it('queues real composer Enter presses while busy and drains once after ownership releases',async()=>{
   const queue=new InputQueue(), guard=new SubmissionGuard();
   const release=guard.tryAcquire()!;
-  const execute=vi.fn(async(item:import('../composer/inputQueue.js').QueuedInput)=>{
+  const execute=vi.fn(async(items:readonly import('../composer/inputQueue.js').QueuedInput[])=>{
     const done=guard.tryAcquire();
     if(!done)return;
-    try { queue.remove(item); await Promise.resolve(); }
+    try { queue.removeBatch(items); await Promise.resolve(); }
     finally{done();}
   });
   function Harness(){
@@ -1354,7 +1354,7 @@ it('queues real composer Enter presses while busy and drains once after ownershi
     await vi.waitFor(()=>expect(t.read()).toContain('Queue paused'));
     expect(execute).not.toHaveBeenCalled();
     queue.setPaused('s',false);
-    await vi.waitFor(()=>expect(execute.mock.calls.map(([item])=>item.value)).toEqual(['first followup','second followup']));
+    await vi.waitFor(()=>expect(execute.mock.calls.map(([items])=>items.map(item=>item.value))).toEqual([['first followup','second followup']]));
     expect(queue.getSnapshot()).toHaveLength(0);
   });
 });
