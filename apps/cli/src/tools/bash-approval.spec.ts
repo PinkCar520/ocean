@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
+import { ParsedCommand, splitCommandWithOperators, extractOutputRedirections, tryQuoteShellArgs, containsHeredoc, reduceBashCommandRestrictions, analyzeBashSecurity, analyzeSed, agreesWithBashStructure, parseBashCommandStructure, literalBashReadOnly, splitLiteralBash, collectShellRestrictionCommands, analyzeReferenceBash, referenceBashCreatePaths } from '@ocean/core';
 import { inspectBashCommand, hardenedBashCommand, bashPermissionSuggestions, scopedBashRead } from './bash-approval.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import type { PermissionPolicy } from '../utils/permission-policy.js';
@@ -317,4 +317,18 @@ it('distinguishes copy source reads from move and destination writes',()=>{
   const mv=analyzeReferenceBash('mv source.txt dest');
   expect(mv.kind==='simple'&&mv.commands[0].paths).toEqual([{path:'source.txt',operation:'write'},{path:'dest',operation:'write'}]);
   expect(referenceBashCreatePaths('acceptEdits',['cp','source.txt','dest'])).toBeUndefined();
+});
+
+it('exercises migrated reference ParsedCommand, shell quoting and command splitting',async()=>{
+  const source="echo '中文 | data' | cat > output.txt";
+  const parsed=await ParsedCommand.parse(source);
+  expect(parsed?.toString()).toBe(source);
+  expect(parsed?.getPipeSegments()).toEqual(["echo '中文 | data'",'cat > output.txt']);
+  expect(parsed?.getOutputRedirections()).toEqual([{target:'output.txt',operator:'>'}]);
+  expect(parsed?.getTreeSitterAnalysis()?.quoteContext.fullyUnquoted).toBe('echo  | cat > output.txt');
+  expect(splitCommandWithOperators('pwd && ls')).toEqual(['pwd','&&','ls']);
+  expect(extractOutputRedirections('echo ok > output.txt').redirections).toEqual([{target:'output.txt',operator:'>'}]);
+  expect(tryQuoteShellArgs(['echo','a b']).success).toBe(true);
+  expect(tryQuoteShellArgs([{}]).success).toBe(false);
+  expect(containsHeredoc("cat <<'EOF'\nhello\nEOF")).toBe(true);
 });

@@ -1,5 +1,6 @@
 import { parseShellCommand, collectShellRestrictionCommands } from '../../shell-ast.js';
 import { analyzeReferenceBash } from './evidence.js';
+import { splitCommand_DEPRECATED } from './commands.js';
 
 function stripCommentLines(command: string): string {
   const lines = command.split('\n')
@@ -130,7 +131,8 @@ export function bashRestrictionCandidates(command: unknown): string[] {
   const reference = analyzeReferenceBash(command);
   const referenceCommands = reference.kind === 'simple'
     ? reference.commands.flatMap(item => [item.command.text, item.argv.join(' '), item.command.argv.join(' ')]) : [];
-  const pending = [...splitBashRestrictionCandidates(command), ...collectShellRestrictionCommands(command), ...referenceCommands];
+  const referenceParts=reference.kind==='simple'?splitCommand_DEPRECATED(command):[];
+  const pending = [...splitBashRestrictionCandidates(command), ...collectShellRestrictionCommands(command), ...referenceCommands,...referenceParts];
   for (let i = 0; i < pending.length; i++) {
     if (seen.size >= 128) break;
     const cmd = pending[i].trim();

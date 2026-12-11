@@ -1056,6 +1056,9 @@ importers:
       ignore:
         specifier: 7.0.5
         version: 7.0.5
+      shell-quote:
+        specifier: 1.12.0
+        version: 1.12.0
       tiktoken:
         specifier: ^1.0.22
         version: 1.0.22
