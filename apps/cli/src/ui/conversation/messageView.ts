@@ -2,6 +2,7 @@ import type { ModelMessage } from 'ai';
 import { visibleAssistantText } from '../../llm/messages.js';
 import type { DisplayToolCall, DisplayToolResult } from './ToolCallDisplay.js';
 import type { ContentStreamEvent, ContentBlockKind, StreamMode } from '../../llm/contentStream.js';
+import { observeExecutionProgress, type ExecutionProgress } from './executionProgress.js';
 
 /** Reference handleMessageFromStream: retire transient text and publish the
  * completed message in one state change. A pending message is display-only;
@@ -15,6 +16,7 @@ export interface MessageView {
   toolCalls: DisplayToolCall[];
   toolResults: DisplayToolResult[];
   uncommittedReply: string;
+  executionProgress?: ExecutionProgress;
 }
 export function createMessageView(messages: readonly ModelMessage[]): MessageView {
   return { messages: [...messages], streamingText: '', streamBlocks: [], toolCalls: [], toolResults: [], uncommittedReply: '' };
@@ -22,8 +24,8 @@ export function createMessageView(messages: readonly ModelMessage[]): MessageVie
 export function acceptAssistantMessage(view: MessageView, message: ModelMessage): MessageView {
   return { ...view, streamingText: '', streamBlocks: [], streamMode: undefined, pendingAssistant: message };
 }
-export function acceptTranscript(_view: MessageView, messages: readonly ModelMessage[]): MessageView {
-  return createMessageView(messages);
+export function acceptTranscript(view: MessageView, messages: readonly ModelMessage[]): MessageView {
+  return { ...createMessageView(messages), executionProgress: view.executionProgress };
 }
 export function failMessageView(view: MessageView, persisted?: readonly ModelMessage[]): MessageView {
   const text = visibleAssistantText(view.pendingAssistant) || view.streamingText;
@@ -38,7 +40,11 @@ export function failMessageView(view: MessageView, persisted?: readonly ModelMes
 /** Adapt the reference REPL stream handler to immutable state. Keep completed
  * text blocks until the validated assistant arrives, never clear earlier text
  * just because a thinking or tool-input block starts. */
-export function applyContentStreamEvent(view: MessageView, event: ContentStreamEvent): MessageView {
+export function applyContentStreamEvent(view: MessageView, event: ContentStreamEvent, now = performance.now()): MessageView {
+  // Ignore duplicate block starts and deltas that do not belong to an open block.
+  if (event.type === 'block-start' && view.streamBlocks.some(block => block.id === event.id)) return view;
+  if (event.type === 'block-delta' && !view.streamBlocks.some(block => block.id === event.id && !block.ended && block.kind === event.kind)) return view;
+  view = { ...view, executionProgress: observeExecutionProgress(view.executionProgress, event, now) };
   switch (event.type) {
     case 'request-start': return { ...view, streamMode: 'requesting', streamingText: '', streamBlocks: [] };
     case 'request-end': return { ...view, streamMode: undefined };

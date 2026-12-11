@@ -1,13 +1,14 @@
 import { cliSymbols } from '../design/symbols.js';
 import { cliColors } from '../design/tokens.js';
 import React, { useState, useEffect } from 'react';
-import { Box, Text } from 'ink';
+import { Box, Text, useStdout } from 'ink';
 import type { ModelMessage } from 'ai';
 import { visibleAssistantText } from '../../llm/messages.js';
 import type { StreamMode } from '../../llm/contentStream.js';
 import { referencePromptForHistory, referenceSummaries } from '../references/contextReferences.js';
 import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory, type DisplayToolCall, type DisplayToolResult } from './ToolCallDisplay.js';
 import { Markdown, StreamingMarkdown } from '../markdown/Markdown.js';
+import { executionStatusDetails, fitExecutionStatus, type ExecutionProgress } from './executionProgress.js';
 
 // Spinner animation frames for "thinking" state
 const SPINNERS = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -178,11 +179,14 @@ export function MessageList({
 
 
 /** REPL-owned run status, independent of transcript and composer. */
-export function RunStatus({ active, mode, streamingText = '' }: { active: boolean; mode?: StreamMode; streamingText?: string }) {
+export function RunStatus({ active, mode, streamingText = '', progress, hasActiveTools = false }: {
+  active: boolean; mode?: StreamMode; streamingText?: string; progress?: ExecutionProgress; hasActiveTools?: boolean;
+}) {
   // Reference REPL: visible streaming text is the feedback. Ocean retains
   // earlier text across content blocks, so a later thinking/tool phase must
   // still show the run status even when an earlier text block remains visible.
   const visible = active && !(streamingText.trim() && (mode === 'responding' || mode === undefined));
+  const { stdout } = useStdout();
   const [frame, setFrame] = useState(0);
   useEffect(() => {
     if (!visible) return;
@@ -190,5 +194,7 @@ export function RunStatus({ active, mode, streamingText = '' }: { active: boolea
     return () => clearInterval(timer);
   }, [visible]);
   const label = mode === 'thinking' ? 'Thinking...' : mode === 'responding' ? 'Responding...' : mode === 'tool-input' ? 'Preparing tool...' : mode === 'tool-use' ? 'Running tools...' : 'Working...';
-  return visible ? <Box marginBottom={1}><Text color={cliColors.accent}>{SPINNERS[frame]} {label}</Text><Text dimColor> · Esc to interrupt</Text></Box> : null;
+  const { stalled, details, task } = executionStatusDetails(progress, mode, performance.now(), hasActiveTools);
+  const presentation = fitExecutionStatus(label, details, task, stdout.columns || 80);
+  return visible ? <Box marginBottom={1}><Text color={stalled ? cliColors.warning : cliColors.accent}>{SPINNERS[frame]} {presentation.label}</Text><Text dimColor>{presentation.suffix}</Text></Box> : null;
 }

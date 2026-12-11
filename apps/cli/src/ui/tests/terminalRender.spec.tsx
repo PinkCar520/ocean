@@ -23,6 +23,7 @@ import { describeRule, shadowingRule } from '../../utils/permissions/permissionR
 import { createModelRouter } from '../../llm/model-router.js';
 import { McpPanel, type McpPanelInput } from '../panels/McpPanel.js';
 import { MessageList, RunStatus } from '../conversation/MessageList.js';
+import { startExecutionProgress } from '../conversation/executionProgress.js';
 import { attachReferences } from '../references/contextReferences.js';
 import { ToolCallDisplay, projectToolHistory, groupReadSearchHistory } from '../conversation/ToolCallDisplay.js';
 import type { ModelMessage } from 'ai';
@@ -1227,5 +1228,22 @@ it('keeps the existing spinner for waiting and tools but suppresses it during vi
     terminal.rerender(<><RunStatus active={false} /><Text>IDLE_FRAME</Text></>);
     await vi.waitFor(() => expect(terminal.read()).toContain('IDLE_FRAME'));
     expect(terminal.read()).not.toContain('Esc to interrupt');
+  });
+});
+
+
+it.each([40, 80, 120])('fits execution status, elapsed time and token evidence within %i columns', async columns => {
+  const now = performance.now();
+  const progress = { ...startExecutionProgress(now - 42_000, { tasks: [{ status: 'doing', subject: '检查用户项目中较长的任务描述' }] }),
+    completedTokens: 1024, requestChars: 80, lastActivityAt: 42_000 };
+  await withTerminal(<RunStatus active mode="tool-use" progress={progress} hasActiveTools />, columns, async terminal => {
+    await vi.waitFor(() => expect(terminal.read()).toContain('Running tools...'));
+    const output = terminal.read();
+    expect(output).not.toContain('waiting for model');
+    if (columns >= 80) {
+      expect(output).toContain('42s');
+      expect(output).toContain('~1,044 tokens');
+    }
+    for (const line of output.split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
   });
 });

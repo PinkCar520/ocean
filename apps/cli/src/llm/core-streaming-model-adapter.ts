@@ -48,7 +48,7 @@ export function createAiSdkStreamingModelPort(options: {
         if (kind === 'text') captureProviderContent('response.text', value, id);
         if (kind === 'tool-input') captureProviderContent('response.tool_input', value, id);
         if (kind !== 'tool-input') block.text += value;
-        emit({ type: 'block-delta', id: k, kind, ...(kind === 'text' && { text: value }) });
+        emit({ type: 'block-delta', id: k, kind, length: value.length, ...(kind === 'text' && { text: value }) });
         if (kind === 'text') { try { options.onText?.(value); } catch { /* observer only */ } }
       };
       const stop = (kind: ContentBlockKind, id: string) => {
@@ -115,7 +115,7 @@ export function createAiSdkStreamingModelPort(options: {
       const reasoning = [...blocks.values()].filter(block => block.kind === 'thinking').map(block => block.text).join('');
       recordAgentUsage(reportedUsage);
       observeApiResponse({ usage: reportedUsage, finishReason, textLength: text.length, thinkingLength: reasoning.length, toolCount: calls.length });
-      emit({ type: 'request-end' });
+      emit({ type: 'request-end', ...(typeof reportedUsage?.outputTokens === 'number' && { outputTokens: reportedUsage.outputTokens }) });
       const continuation = {
         ...providerMessageIdentity(responseId),
         ...(deepseek && reasoning ? { deepseekReasoning: reasoning } : {}),

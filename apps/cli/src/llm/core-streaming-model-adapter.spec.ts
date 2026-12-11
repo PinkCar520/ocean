@@ -90,6 +90,7 @@ it('publishes ordered content block events, with no reasoning or partial tool ar
   const port = createAiSdkStreamingModelPort({ model: { provider: 'deepseek.chat' } as any, systemPrompt: '', tools: { echo: { execute } }, onText, onStreamEvent: event => seen.push(event) });
   expect(await port.next([])).toMatchObject({ kind: 'tools', text: 'First second', deepseekReasoning: 'OPAQUE' });
   expect(seen.map(event => event.type)).toEqual(['request-start', 'block-start', 'block-delta', 'block-stop', 'block-start', 'block-delta', 'block-stop', 'block-start', 'block-delta', 'block-stop', 'block-start', 'block-delta', 'block-stop', 'request-end']);
+  expect(seen.filter(event => event.type === 'block-delta').map(event => event.length)).toEqual([5, 6, 16, 7]);
   expect(JSON.stringify(seen)).not.toContain('OPAQUE');
   expect(JSON.stringify(seen)).not.toContain('private');
   expect(onText.mock.calls.flat()).toEqual(['First', ' second']);

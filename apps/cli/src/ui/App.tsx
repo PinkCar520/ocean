@@ -43,6 +43,7 @@ import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permi
 import { StatusBar } from './layout/StatusBar.js';
 import { HelpPanel } from './panels/HelpPanel.js';
 import { MessageList, RunStatus } from './conversation/MessageList.js';
+import { startExecutionProgress, pauseExecutionProgress, markExecutionActivity, observeExecutionToolResult } from './conversation/executionProgress.js';
 import { TranscriptPanel, transcriptEntries, type TranscriptEntry } from './panels/TranscriptPanel.js';
 import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent } from './conversation/messageView.js';
 import { MessageInput } from './composer/MessageInput.js';
@@ -168,7 +169,16 @@ export function InkApp(props: InkAppProps) {
   // Subscribe to the approval coordinator so the UI re-renders when a tool
   // needs approval or a decision is made.
   useEffect(() => {
-    const sync = () => setPendingApprovals(props.approvalCoordinator.getPending());
+    const sync = () => {
+      const pending = props.approvalCoordinator.getPending();
+      const now = performance.now();
+      setPendingApprovals(pending);
+      setMessageView(previous => {
+        if (!previous.executionProgress) return previous;
+        const executionProgress = pauseExecutionProgress(previous.executionProgress, pending.length > 0, now);
+        return executionProgress === previous.executionProgress ? previous : { ...previous, executionProgress };
+      });
+    };
     sync();
     return props.approvalCoordinator.subscribe(sync);
   }, [props.approvalCoordinator]);
@@ -306,7 +316,9 @@ export function InkApp(props: InkAppProps) {
     }
 
     const userMsg: ModelMessage = { role: 'user', content: trimmed };
-    setMessages(prev => [...prev, userMsg]);
+    const startedAt = performance.now();
+    setMessageView(previous => ({ ...previous, messages: [...previous.messages, userMsg],
+      executionProgress: startExecutionProgress(startedAt, props.activeSession.session.plan) }));
     setIsThinking(true);
     setIsWaitingInput(false);
     const abortController = new AbortController();
@@ -423,13 +435,24 @@ export function InkApp(props: InkAppProps) {
             tool_name: name, tool_input: input, tool_use_id: callId, error: String(error),
           }, abortController.signal);
         },
-        onStreamEvent: event => setMessageView(previous => applyContentStreamEvent(previous, event)),
+        onStreamEvent: event => {
+          const now = performance.now();
+          setMessageView(previous => applyContentStreamEvent(previous, event, now));
+        },
         onAssistantMessage: message => setMessageView(previous => acceptAssistantMessage(previous, message)),
         onTranscript: transcript => setMessageView(previous => acceptTranscript(previous, transcript)),
-        onToolCall: (toolName, args, id) => setMessageView(previous => ({
-          ...previous, streamMode: 'tool-use', toolCalls: [...previous.toolCalls, { id, name: toolName, args }],
-        })),
-        onToolResult: (toolName, toolResult, id) => setMessageView(previous => ({ ...previous, toolResults: [...previous.toolResults, { id, name: toolName, result: toolResult }] })),
+        onToolCall: (toolName, args, id) => {
+          const now = performance.now();
+          setMessageView(previous => ({
+            ...previous, streamMode: 'tool-use', toolCalls: [...previous.toolCalls, { id, name: toolName, args }],
+            executionProgress: markExecutionActivity(previous.executionProgress, now),
+          }));
+        },
+        onToolResult: (toolName, toolResult, id) => {
+          const now = performance.now();
+          setMessageView(previous => ({ ...previous, toolResults: [...previous.toolResults, { id, name: toolName, result: toolResult }],
+            executionProgress: observeExecutionToolResult(previous.executionProgress, toolName, toolResult, now) }));
+        },
       });
       const persisted = await props.sessionStore.load(sessionId, props.workspace);
       if (!persisted) throw new Error('Shared Agent Core completed without a persisted session');
@@ -573,6 +596,8 @@ export function InkApp(props: InkAppProps) {
       case 'compact': {
         const controller = new AbortController();
         activeAbortController.current = controller;
+        const startedAt = performance.now();
+        setMessageView(previous => ({ ...previous, executionProgress: startExecutionProgress(startedAt) }));
         setIsThinking(true); setIsWaitingInput(false);
         try {
           await props.modelRouter.refreshModelCapabilities();
@@ -757,7 +782,8 @@ export function InkApp(props: InkAppProps) {
       />}
 
       <RunStatus active={isThinking && !pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
-        mode={messageView.streamMode} streamingText={streamingText} />
+        mode={messageView.streamMode} streamingText={streamingText} progress={messageView.executionProgress}
+        hasActiveTools={currentToolCalls.some(call => !currentToolResults.some(result => result.id === call.id && result.name === call.name))} />
 
       {pendingApproval && (
         <ApprovalPrompt
