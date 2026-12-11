@@ -45,7 +45,7 @@ import { HelpPanel } from './panels/HelpPanel.js';
 import { MessageList, RunStatus } from './conversation/MessageList.js';
 import { startExecutionProgress, pauseExecutionProgress, markExecutionActivity, observeExecutionToolResult } from './conversation/executionProgress.js';
 import { TranscriptPanel, transcriptEntries, type TranscriptEntry } from './panels/TranscriptPanel.js';
-import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent, applyShellProgress } from './conversation/messageView.js';
+import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent, applyShellProgress, acceptToolResult } from './conversation/messageView.js';
 import { MessageInput } from './composer/MessageInput.js';
 import { explicitShellCommand } from './composer/shellCompletion.js';
 import { PromptHistory } from '../history.js';
@@ -454,7 +454,7 @@ export function InkApp(props: InkAppProps) {
         },
         onToolResult: (toolName, toolResult, id) => {
           const now = performance.now();
-          setMessageView(previous => ({ ...previous, toolResults: [...previous.toolResults, { id, name: toolName, result: toolResult }],
+          setMessageView(previous => ({ ...acceptToolResult(previous, { id, name: toolName, result: toolResult }),
             executionProgress: observeExecutionToolResult(previous.executionProgress, toolName, toolResult, now) }));
         },
       });

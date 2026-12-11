@@ -74,3 +74,11 @@ export function applyShellProgress(view: MessageView, id: string, name: string, 
   shellProgress.set(id, { name, progress });
   return { ...view, shellProgress, executionProgress: markExecutionActivity(view.executionProgress, now) };
 }
+
+/** The final receipt supersedes any transient tail immediately, even before
+ * the durable transcript observer retires the whole batch. */
+export function acceptToolResult(view: MessageView, receipt: DisplayToolResult): MessageView {
+  const shellProgress = view.shellProgress && new Map(view.shellProgress);
+  if (shellProgress?.get(receipt.id)?.name === receipt.name) shellProgress.delete(receipt.id);
+  return { ...view, shellProgress, toolResults: [...view.toolResults, receipt] };
+}

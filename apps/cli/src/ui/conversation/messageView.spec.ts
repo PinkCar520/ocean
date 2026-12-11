@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { ModelMessage } from 'ai';
-import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent } from './messageView.js';
+import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent, applyShellProgress, acceptToolResult } from './messageView.js';
 import { assistantMessageFromDecision, visibleAssistantText } from '../../llm/messages.js';
 
 it('replaces streaming text atomically with the structured assistant message, then the durable receipt', () => {
@@ -61,4 +61,21 @@ it('keeps completed text visible across subsequent content blocks and clears it 
   expect(view.streamingText).toBe('');
   expect(view.streamBlocks).toEqual([]);
   expect(visibleAssistantText(view.pendingAssistant)).toBe('first second');
+});
+
+it('scopes shell progress to current invocation and retires it on result or transcript commit', () => {
+  const view = { ...createMessageView([]), toolCalls: [{id:'a',name:'bash',args:{}},{id:'b',name:'powershell',args:{}}] };
+  const progress = {stdout:'hello',stderr:'',bytes:5,elapsedMs:100,truncated:false};
+  expect(applyShellProgress(view,'unknown','bash',progress,1)).toBe(view);
+  expect(applyShellProgress(view,'a','powershell',progress,1)).toBe(view);
+  const first = applyShellProgress(view,'a','bash',progress,1);
+  const second = applyShellProgress(first,'b','powershell',{...progress,stdout:'other'},2);
+  expect(second.shellProgress?.get('a')?.progress.stdout).toBe('hello');
+  expect(second.shellProgress?.get('b')?.progress.stdout).toBe('other');
+  const done = acceptToolResult(second,{id:'a',name:'bash',result:{data:{exitCode:0}}});
+  expect(done.shellProgress?.has('a')).toBe(false);
+  expect(done.shellProgress?.has('b')).toBe(true);
+  expect(applyShellProgress(done,'a','bash',progress,3)).toBe(done);
+  expect(acceptTranscript(done,[]).shellProgress).toBeUndefined();
+  expect(failMessageView(second).shellProgress).toBeUndefined();
 });

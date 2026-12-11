@@ -342,13 +342,15 @@ export function detailedToolText(call: DisplayToolCall, receipt?: DisplayToolRes
   const payload = receipt?.name === call.name ? receipt.result : undefined;
   const result = record(payload);
   const status = !receipt || receipt.name !== call.name ? (live ? 'Awaiting result' : 'Result unavailable')
-    : result.error || result.success === false ? 'Failed' : 'Completed';
+    : toolFailed(call.name, payload) ? 'Failed' : 'Completed';
   const format = (value: unknown) => {
     if (typeof value === 'string') return value;
     try { return JSON.stringify(value, null, 2) ?? ''; } catch { return '[unavailable]'; }
   };
   const shellResult = record(result.data);
-  const output = typeof shell === 'string' && (typeof shellResult.stdout === 'string' || typeof shellResult.stderr === 'string')
+  const diff = !toolFailed(call.name, payload) && ['file_edit','file_patch'].includes(call.name) ? structuredDiffLines(payload, true) : undefined;
+  const output = diff ? diff.map(line => line.text)
+    : typeof shell === 'string' && (typeof shellResult.stdout === 'string' || typeof shellResult.stderr === 'string')
     ? [
       ...(typeof shellResult.exitCode === 'number' ? ['Exit code ' + shellResult.exitCode] : []),
       ...(shellResult.stdout ? ['Stdout', String(shellResult.stdout)] : []),
