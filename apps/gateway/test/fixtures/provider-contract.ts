@@ -33,7 +33,15 @@ export async function startProviderContract() {
       const holdBudgetContinuation = budgetRounds && user?.includes('resume') && budgetTool === 'file_read' &&
         budgetResults === 1 && !requests.some(previous => previous.messages.some(message => message.role === 'user' && message.content === user) &&
           previous.messages.some(message => message.tool_call_id === 'budget-round-1'));
+      const retryProbe = user?.startsWith('OCEAN_PROVIDER_RETRY_PROBE:');
+      const firstRetryProbe = retryProbe && !requests.some(previous => previous.messages.some(message => message.role === 'user' && message.content === user));
       requests.push(request);
+      if (firstRetryProbe) {
+        res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '0' }).end(JSON.stringify({
+          error: { type: 'server_error', message: 'PRIVATE_RETRY_RESPONSE_CANARY' },
+        }));
+        return;
+      }
       const parityStart = user?.includes('OCEAN_PARITY_START');
       const parityDeny = user?.includes('OCEAN_PARITY_DENY');
       const parity = parityStart || parityDeny;
