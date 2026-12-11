@@ -1,9 +1,13 @@
 {
 	"name": "@ocean/ink",
 	"version": "8.0.0",
-	"description": "React for CLI",
+	"description": "Ocean workspace terminal renderer based on Ink",
 	"license": "MIT",
-	"repository": "vadimdemedes/ink",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/PinkCar520/ocean.git",
+		"directory": "packages/ink"
+	},
 	"author": "Vadim Demedes <vadimdemedes@hey.com> (https://github.com/vadimdemedes)",
 	"type": "module",
 	"exports": {
@@ -28,20 +32,6 @@
 	},
 	"files": [
 		"build"
-	],
-	"keywords": [
-		"react",
-		"cli",
-		"jsx",
-		"stdout",
-		"components",
-		"command-line",
-		"preact",
-		"redux",
-		"print",
-		"render",
-		"colors",
-		"text"
 	],
 	"dependencies": {
 		"@alcalzone/ansi-tokenize": "^0.3.1",
