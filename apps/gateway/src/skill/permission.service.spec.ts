@@ -111,6 +111,11 @@ describe('Permission Logic (Claude Code Style)', () => {
       expect(isReadOnlyTool('local_bash', { command: 'lsanything' })).toBe(false);
       expect(isReadOnlyTool('local_bash', { command: 'ls /etc' })).toBe(false);
       expect(isReadOnlyTool('local_bash', { command: 'git status-fake' })).toBe(false);
+      for(const command of ['git branch new-branch','git branch -d old-branch','git branch -m old new','git branch --edit-description','ls --dereference','ls -R','git -c alias.status=bad status','LS','pwd && pwd']){
+        expect(isReadOnlyTool('local_bash',{command})).toBe(false);
+      }
+      expect(isReadOnlyTool('local_bash',{command:'git branch --list'})).toBe(true);
+      expect(isReadOnlyTool('local_bash',{command:'git status --short'})).toBe(true);
       expect(isReadOnlyTool('local_bash', { command: 'git diff --output=/tmp/out' })).toBe(false);
       expect(isReadOnlyTool('local_bash', { command: 'cat /etc/passwd' })).toBe(false);
     });

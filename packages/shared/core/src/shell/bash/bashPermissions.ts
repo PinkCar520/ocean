@@ -33,14 +33,14 @@ export function evaluateBashPermissions(
   const fallback=()=>current.action==='deny'?'deny' as const:'ask' as const;
   if(!segments.length)return fallback();
   if(analyzeReferenceBash(input.command).kind!=='simple')return fallback();
-  if(!agreesWithBashStructure(input.command,segments))return 'ask';
+  if(!agreesWithBashStructure(input.command,segments))return fallback();
   const cwdAllowed=!input.cwd||input.cwd==='.'||host.verifiedDefaultCwd;
   if(host.isScopedRead()){
     if(host.verifiedScopedRead&&cwdAllowed&&decisions.every(d=>!d.managedRulesOnly&&d.action!=='deny'))return 'allow';
     return fallback();
   }
-  if(segments.some(segment=>segment.redirects?.length))return 'ask';
-  if(segments.length>1&&segments.some(segment=>changesBashShellState(segment.words[0])))return 'ask';
+  if(segments.some(segment=>segment.redirects?.length))return fallback();
+  if(segments.length>1&&segments.some(segment=>changesBashShellState(segment.words[0])))return fallback();
   if(current.action==='allow'&&current.source==='session')return 'allow';
   const authorized=segments.every((segment,i)=>{
     const part=parts[i];

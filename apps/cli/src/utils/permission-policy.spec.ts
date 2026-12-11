@@ -442,6 +442,9 @@ describe('shell syntax and rule identities', () => {
   expect(isReadOnlyTool('local_bash', { command: `ls '../outside path'` })).toBe(false);
   expect(isReadOnlyTool('local_bash', { command: 'pwd unexpected' })).toBe(false);
   expect(isReadOnlyTool('local_bash', { command: 'ls $(touch bad)' })).toBe(false);
+  expect(isReadOnlyTool('local_bash', { command: 'git branch new-branch' })).toBe(false);
+  expect(isReadOnlyTool('bash', { command: 'ls -R' })).toBe(false);
+  expect(isReadOnlyTool('bash', { command: 'git branch --list' })).toBe(true);
   const rules = normalizeRules({ allow: ['ls', 'ls', 'ls#2', 'ls'] });
   expect(new Set(rules.map(rule => rule.id)).size).toBe(4);
  });

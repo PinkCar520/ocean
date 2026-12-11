@@ -1,6 +1,8 @@
 import { matchesFileRule, getFileReadIgnorePatterns as groupFileReadIgnorePatterns, internalResourceToolGrant } from './permissions/filesystem.js';
 export { getManagedPermissionPaths } from './managed-permission-settings.js';
 import { parseShellCommand } from './shell-ast.js';
+import { literalBashReadOnly, splitLiteralBash } from './shell/bashReadOnly.js';
+import { agreesWithBashStructure } from './shell/bash/parsedCommand.js';
 import { bashRestrictionCandidates } from './shell/bash/restrictionCandidates.js';
 import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
 /** Shared permission policy contract used by the Gateway and local CLI. */
@@ -479,34 +481,15 @@ export function isReadOnlyTool(toolName: string, args?: any): boolean {
   }
 
   if (['bash', 'local_bash'].includes(toolName) && typeof args?.command === 'string') {
-    const tree = parseShellCommand(args.command);
-    if (tree.type !== 'command') return false;
-    const tokens = tree.words;
-    const executable = tokens[0].toLowerCase();
-    if (['pwd', 'whoami'].includes(executable)) return tokens.length === 1;
-    if (executable === 'ls') {
-      return tokens.slice(1).filter((token) => !token.startsWith('-')).every((operand) => !isExternalPath(operand));
-    }
-    if (executable === 'git') {
-      const subcommand = tokens[1]?.toLowerCase();
-      const safeSubcommands = new Set(['status', 'diff', 'log', 'branch', 'show']);
-      const safeFlags = new Set([
-        '--short', '--porcelain', '--porcelain=v1', '--porcelain=v2', '--stat', '--name-only', '--name-status',
-        '--oneline', '--cached', '--staged', '--no-ext-diff', '--no-textconv', '--decorate', '--max-count', '-n',
-      ]);
-      if (!subcommand || !safeSubcommands.has(subcommand)) return false;
-      const rest = tokens.slice(2);
-      if (rest.some((token) => token.startsWith('-') && !safeFlags.has(token) && !/^--max-count=\d+$/.test(token))) return false;
-      return rest.filter((token) => !token.startsWith('-')).every((token) => !isExternalPath(token));
-    }
+    // Preserve the generic policy's narrow command scope. Use the same
+    // literal grammar and independent structural proof as native Bash;
+    // arbitrary Git operands and flags are not read-only merely by verb.
+    const segments=splitLiteralBash(args.command);
+    if(segments?.length!==1||!agreesWithBashStructure(args.command,segments))return false;
+    const exe=segments[0].words[0];
+    return ['pwd','whoami','ls','git'].includes(exe)&&!!literalBashReadOnly(segments[0]);
   }
   return false;
-}
-
-function isExternalPath(value: string): boolean {
-  const normalized = value.replace(/\\/g, '/');
-  return normalized.startsWith('/') || normalized.startsWith('~') || /^[a-z]:/i.test(normalized)
-    || normalized.split('/').some((segment) => segment === '..');
 }
 
 export interface PermissionHookOutcome {
