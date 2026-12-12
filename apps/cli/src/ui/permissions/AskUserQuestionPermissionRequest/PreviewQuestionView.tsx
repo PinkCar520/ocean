@@ -7,11 +7,12 @@ import { QuestionNavigationBar } from './QuestionNavigationBar.js'
 import type { QuestionViewProps } from './QuestionView.js'
 import { useTerminalSize } from './useTerminalSize.js'
 import { safeQuestionText as safe } from './questionLayout.js'
+import { SelectInputOption } from '../../components/CustomSelect/select-input-option.js'
 
 /** Reference side-by-side preview layout; the existing approval router owns
  * all keyboard input. Notes/attachments require a separate trusted contract. */
 export function PreviewQuestionView({
-  question, questions, currentQuestionIndex, answers, questionState, focusedIndex, isInTextInput,
+  question, questions, currentQuestionIndex, answers, questionState, focusedIndex, isInTextInput, editor, single,
 }: QuestionViewProps): React.ReactNode {
   const allOptions = question.options
   const focusedOption = allOptions[focusedIndex]
@@ -44,10 +45,13 @@ export function PreviewQuestionView({
               </Box>
             )
           })}
-          <Text color={focusedIndex === allOptions.length ? cliColors.permission : undefined}>
-            {focusedIndex === allOptions.length ? cliSymbols.selection : ' '} {allOptions.length + 1}. Other
-          </Text>
-          {isInTextInput && <Text>{safe(questionState?.textInputValue ?? '')}<Text color={cliColors.permission}>▏</Text></Text>}
+          {single.options.filter(option => option.type === 'input').map(option =>
+            option.type === 'input' && <SelectInputOption key={option.value} option={option}
+              isFocused={focusedIndex === allOptions.length} isSelected={false}
+              shouldShowDownArrow={false} shouldShowUpArrow={false}
+              maxIndexWidth={1} index={allOptions.length + 1} layout="compact"
+              editor={{ ...editor, columns: sideBySide ? Math.max(2, LEFT_PANEL_WIDTH - 8) : editor.columns }} />
+          )}
         </Box>
         <Box flexDirection="column" flexGrow={1}>
           <PreviewBox content={previewContent || 'No preview available'} maxLines={previewMaxLines}

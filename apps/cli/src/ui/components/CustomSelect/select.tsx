@@ -5,6 +5,8 @@ import { cursorWidth as stringWidth } from '../../../utils/input/cursorWidth.js'
 import { cliColors } from '../../design/tokens.js'
 import { cliSymbols } from '../../design/symbols.js'
 import { SelectOption } from './select-option.js'
+import { SelectInputOption } from './select-input-option.js'
+import type { SelectInputEditor } from './input-editor.js'
 import type { SelectState } from './use-select-state.js'
 export type { OptionWithDescription } from './option-types.js'
 
@@ -24,6 +26,7 @@ function getTextContent(node: ReactNode): string {
 
 export type SelectProps<T> = {
   state: SelectState<T>
+  editor?: SelectInputEditor<T>
   isDisabled?: boolean
   hideIndexes?: boolean
   highlightText?: string
@@ -32,14 +35,21 @@ export type SelectProps<T> = {
 }
 
 /** Reference text-option rendering, driven by the enclosing input owner.
- * Input-type options require the separate SelectInputOption migration. */
+ * Input options render through the same controlled editor port. */
 export function Select<T>({
-  state, isDisabled = false, hideIndexes = false, highlightText,
+  state, editor, isDisabled = false, hideIndexes = false, highlightText,
   layout = 'compact', inlineDescriptions = false,
 }: SelectProps<T>): React.ReactNode {
   const options = state.options
-  if (options.some(option => option.type === 'input'))
-    throw new Error('Select input options require an active input editor adapter.')
+  const renderInput = (option: Extract<(typeof options)[number], { type: 'input' }> & { index: number }, layout: 'compact' | 'expanded') => (
+    <SelectInputOption key={String(option.value)} option={option}
+      isFocused={!isDisabled && state.focusedValue === option.value}
+      isSelected={state.value === option.value}
+      shouldShowDownArrow={state.visibleToIndex < options.length && option.index === state.visibleToIndex - 1}
+      shouldShowUpArrow={state.visibleFromIndex > 0 && option.index === state.visibleFromIndex}
+      maxIndexWidth={options.length.toString().length} index={option.index + 1}
+      editor={editor} layout={layout} showLabel={inlineDescriptions} />
+  )
   const styles = {
     container: () => ({ flexDirection: 'column' as const }),
     highlightedText: () => ({ bold: true }),
@@ -61,7 +71,7 @@ export function Select<T>({
           const isFocused = !isDisabled && state.focusedValue === option.value
           const isSelected = state.value === option.value
 
-          // Input options must be routed by the owning input editor.
+          if (option.type === 'input') return renderInput(option, 'expanded')
           // Handle text type options
           let label: ReactNode = option.label
 
@@ -146,7 +156,7 @@ export function Select<T>({
           const isFocused = !isDisabled && state.focusedValue === option.value
           const isSelected = state.value === option.value
 
-          // Input options must be routed by the owning input editor.
+          if (option.type === 'input') return renderInput(option, 'compact')
           // Handle text type options
           let label: ReactNode = option.label
 
@@ -380,7 +390,7 @@ export function Select<T>({
   return (
     <Box {...styles.container()}>
       {state.visibleOptions.map((option, index) => {
-        // Input options must be routed by the owning input editor.
+        if (option.type === 'input') return renderInput(option, 'compact')
         // Handle text type options
         let label: ReactNode = option.label
 

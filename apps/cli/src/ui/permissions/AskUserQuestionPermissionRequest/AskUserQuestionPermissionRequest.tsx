@@ -15,6 +15,8 @@ import { useSelectInput } from '../../components/CustomSelect/use-select-input.j
 import { useMultiSelectState } from '../../components/CustomSelect/use-multi-select-state.js';
 import { normalizeFullWidthDigits, normalizeFullWidthSpace } from '../../components/CustomSelect/input-routing.js';
 import type { OptionWithDescription } from '../../components/CustomSelect/option-types.js';
+import { editSelectInput } from '../../components/CustomSelect/input-editor.js';
+import { useTerminalSize } from './useTerminalSize.js';
 
 interface Props {
   pending: PendingApproval;
@@ -29,6 +31,9 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
   const questions: AskUserQuestion[] = parsed.success ? parsed.data.questions : [];
   const state = useMultipleChoiceState();
   const [reviewCursor, setReviewCursor] = useState(0);
+  const [inputOffset, setInputOffset] = useState(0);
+  const { columns } = useTerminalSize();
+  const inputColumns = Math.max(2, columns - 14);
   const consumed = useRef(false);
   const question = questions[state.currentQuestionIndex];
   const current = question && Object.hasOwn(state.questionStates, question.question) ? state.questionStates[question.question] : undefined;
@@ -39,8 +44,9 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
   const options = useMemo<OptionWithDescription<string>[]>(() => question
     ? [...question.options.map((option, i) => ({
       type: 'text' as const, value: optionPrefix + i, label: safe(option.label), description: safe(option.description),
-    })), { type: 'text', value: otherValue, label: 'Other' }]
-    : [], [question, optionPrefix, otherValue]);
+    })), { type: 'input', value: otherValue, label: 'Other', placeholder: 'Type something',
+      onChange: (value: string) => state.updateQuestionState(question.question, { textInputValue: value }, question.multiSelect) }]
+    : [], [question, optionPrefix, otherValue, state.updateQuestionState]);
   const labelsFor = (values: string[]) => values.flatMap(value => {
     const i = options.findIndex(option => option.value === value);
     const label = question?.options[i]?.label;
@@ -61,6 +67,7 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
   const chooseSingle = (value: string) => {
     if (value === otherValue) {
       single.focusOption(value);
+      setInputOffset((current?.textInputValue ?? '').length);
       state.setTextInputMode(true);
       return;
     }
@@ -101,12 +108,19 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
     }
     if (state.isInTextInput) {
       const value = current?.textInputValue ?? '';
-      if (key.return && value.trim()) advance(value.trim());
-      else if (key.backspace || key.delete) state.updateQuestionState(question.question, { textInputValue: Array.from(value).slice(0,-1).join('') }, question.multiSelect);
-      else if (key.leftArrow && !value) state.setTextInputMode(false);
-      else if (!key.ctrl && !key.meta && !key.return && !key.tab && !key.upArrow && !key.downArrow && !key.rightArrow && !key.leftArrow && input) {
-        const next = (value + input.replace(/[\x00-\x1f\x7f-\x9f]/g, '')).slice(0,2000);
-        state.updateQuestionState(question.question, { textInputValue: next }, question.multiSelect);
+      if (key.return) {
+        if (value.trim()) advance(value.trim());
+      } else if (key.tab) {
+        state.setTextInputMode(false);
+      } else if (key.leftArrow && !value) {
+        state.setTextInputMode(false);
+      } else if (!key.upArrow && !key.downArrow) {
+        const next = editSelectInput(value, inputOffset, inputColumns, input, key);
+        if (next) {
+          const other = options.find(option => option.value === otherValue);
+          if (other?.type === 'input') other.onChange(next.text);
+          setInputOffset(next.offset);
+        }
       }
       return;
     }
@@ -120,6 +134,7 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
         (navigation.focusedValue === otherValue && (key.return || normalizeFullWidthSpace(input) === ' '))) &&
         !key.ctrl && !key.meta) {
       navigation.focusOption(otherValue);
+      setInputOffset((current?.textInputValue ?? '').length);
       state.setTextInputMode(true);
       return;
     }
@@ -142,6 +157,6 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
   </PermissionDialog>;
   return <PermissionDialog title={safe(question.header) + ' · ' + (state.currentQuestionIndex + 1) + '/' + questions.length}>
     <QuestionView question={question} questions={questions} currentQuestionIndex={state.currentQuestionIndex}
-      answers={state.answers} questionState={current} focusedIndex={cursor} isInTextInput={state.isInTextInput} selected={selected} single={{ ...single, value: question.options.some(o => o.label === current?.selectedValue) ? optionPrefix + question.options.findIndex(o => o.label === current?.selectedValue) : undefined }} multi={multi} />
+      answers={state.answers} questionState={current} focusedIndex={cursor} isInTextInput={state.isInTextInput} selected={selected} editor={{ value: otherValue, text: current?.textInputValue ?? '', offset: inputOffset, active: state.isInTextInput, columns: inputColumns }} single={{ ...single, value: question.options.some(o => o.label === current?.selectedValue) ? optionPrefix + question.options.findIndex(o => o.label === current?.selectedValue) : undefined }} multi={multi} />
   </PermissionDialog>;
 }

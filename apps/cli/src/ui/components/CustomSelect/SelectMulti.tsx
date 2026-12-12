@@ -3,12 +3,15 @@ import { Box, Text } from 'ink'
 import { cliColors } from '../../design/tokens.js'
 import { cliSymbols } from '../../design/symbols.js'
 import { SelectOption } from './select-option.js'
+import { SelectInputOption } from './select-input-option.js'
+import type { SelectInputEditor } from './input-editor.js'
 import type { MultiSelectState } from './use-multi-select-state.js'
 
 const figures = { pointer: cliSymbols.selection, tick: cliSymbols.success }
 
 export type SelectMultiProps<T> = {
   state: MultiSelectState<T>
+  editor?: SelectInputEditor<T>
   isDisabled?: boolean
   hideIndexes?: boolean
   submitButtonText?: string
@@ -17,11 +20,9 @@ export type SelectMultiProps<T> = {
 
 /** Original multi-select text row and submit rendering with host-owned state. */
 export function SelectMulti<T>({
-  state, isDisabled = false, hideIndexes = false, submitButtonText, onSubmit,
+  state, editor, isDisabled = false, hideIndexes = false, submitButtonText, onSubmit,
 }: SelectMultiProps<T>): React.ReactNode {
   const options = state.options
-  if (options.some(option => option.type === 'input'))
-    throw new Error('SelectMulti input options require an active input editor adapter.')
   const maxIndexWidth = options.length.toString().length
 
   return (
@@ -40,6 +41,19 @@ export function SelectMulti<T>({
           const areMoreOptionsAbove = state.visibleFromIndex > 0
 
           const i = state.visibleFromIndex + index + 1
+
+          if (option.type === 'input') {
+            return (
+              <Box key={String(option.value)} gap={1}>
+                <SelectInputOption option={option} isFocused={isOptionFocused}
+                  isSelected={false} shouldShowDownArrow={areMoreOptionsBelow && isLastVisibleOption}
+                  shouldShowUpArrow={areMoreOptionsAbove && isFirstVisibleOption}
+                  maxIndexWidth={maxIndexWidth} index={i} editor={editor} layout="compact">
+                  <Text color={isSelected ? cliColors.success : undefined}>[{isSelected ? figures.tick : ' '}] </Text>
+                </SelectInputOption>
+              </Box>
+            )
+          }
 
 
           return (
