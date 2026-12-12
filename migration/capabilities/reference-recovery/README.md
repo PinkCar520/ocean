@@ -7,11 +7,13 @@ Run `pnpm audit:reference` to enumerate tracked snapshot files, explicit type-on
 | Missing module | Status | Evidence |
 | --- | --- | --- |
 | types/notebook | draft type reconstruction | utils/notebook.ts; tools/NotebookEditTool/NotebookEditTool.ts; components/permissions/NotebookEditPermissionRequest/NotebookEditToolDiff.tsx |
-| types/message | pending | Tool.ts, utils/messages.ts and message consumers |
-| types/tools | pending | Tool.ts and progress consumers |
+| types/message | partial constructor-backed declarations | utils/messages.ts; queryHelpers.ts; AgentTool/UI.tsx |
+| types/tools | partial producer-backed declarations | BashTool; PowerShellTool; MCP client; AgentTool; SkillTool; WebSearchTool; TaskOutputTool |
 | constants/querySource | draft type reconstruction (observed tags only) | utils/promptCategory.ts; services/api/withRetry.ts; querySource call sites |
 | types/utils | draft type reconstruction | state/AppStateStore.ts; utils/messages.ts; utils/messageQueueManager.ts |
 
 Notebook types reflect observed read/edit fields and processed output, not recovered original declarations. No full snapshot typecheck or integration evidence yet. Before moving any recovered or reconstructed module into the product, validate its complete dependency closure, license/provenance, host permissions, model output, and real execution. P03 remains incomplete.
 
 Run `pnpm exec tsc -p migration/capabilities/reference-recovery/tsconfig.json` for isolated declaration contract tests. This checks the reconstruction's own positive and negative examples, not all restored-src consumers. QuerySource coverage remains partial pending a full AST audit of the literal and computed producers. The snapshot is unchanged.
+
+Message and Tool progress candidate files deliberately do not declare exhaustive Message, SystemMessage or ToolProgressData aliases. The upstream REPLToolProgress and SdkWorkflowProgress shapes, normalization/streaming/attachment types, provider payloads and full consumer coverage remain open. Generic payloads are explicit evidence boundaries, not runtime shims. No production migration is claimed.

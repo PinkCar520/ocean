@@ -26,6 +26,7 @@
     "clean": "turbo run clean",
     "audit:source": "node scripts/engineering/source-intelligence.mjs",
     "audit:reference": "node scripts/engineering/reference-dependencies.mjs",
+    "audit:reference:types": "tsc -p migration/capabilities/reference-recovery/tsconfig.json",
     "audit:test": "node --test scripts/engineering/source-intelligence.test.mjs scripts/engineering/ui-primitive-audit.test.mjs scripts/engineering/reference-dependencies.test.mjs",
     "audit:dead": "knip --reporter json --no-exit-code",
     "audit:duplicates": "jscpd apps packages agents scripts --config .jscpd.json",
