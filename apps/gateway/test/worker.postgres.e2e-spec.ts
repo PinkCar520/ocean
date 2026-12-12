@@ -1,7 +1,7 @@
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { trace, context } from '@opentelemetry/api';
 import { claimRun, verifyRun } from '../src/worker/run-ownership';
-import { countTextTokens, replayRuntime } from '@ocean/core';
+import { countTextTokens, replayRuntime, taskAnalysisInstructions } from '@ocean/core';
 import { SkillController as RegistrySkillController } from '../src/skill-registry/skill.controller';
 import { SkillService } from '../src/skill-registry/skill.service';
 import { SkillImportService } from '../src/skill-registry/skill-import.service';
@@ -4536,7 +4536,11 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect.objectContaining({ request_id: 'interrupt', subtype: 'success' }),
    ]);
    expect(providerContract.requests.slice(firstRequest)).toHaveLength(2);
-   expect(providerContract.requests.at(-1)?.messages).toContainEqual(expect.objectContaining({ role: 'system', content: 'Control fixture' }));
+   // The custom prompt must survive interruption, together with the exact
+   // shared planning guidance. Neither may be lost or replaced on resume.
+   expect(providerContract.requests.at(-1)?.messages).toContainEqual(expect.objectContaining({
+    role: 'system', content: ['Control fixture', taskAnalysisInstructions].join('\n\n'),
+   }));
   } finally {
    child.kill();
    lines.close();
