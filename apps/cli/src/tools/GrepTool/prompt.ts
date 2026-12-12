@@ -3,7 +3,7 @@
 // Upstream redistribution rights have not been independently verified.
 import { BASH_TOOL_NAME } from '../BashTool/toolName.js'
 
-export const GREP_TOOL_NAME = 'grep'
+export const GREP_TOOL_NAME = 'Grep'
 
 export function getDescription(agentName?: string): string {
   return `Search authorized file contents with regular expressions.

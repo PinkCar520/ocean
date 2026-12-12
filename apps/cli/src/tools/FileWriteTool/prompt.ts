@@ -3,7 +3,7 @@
 // Upstream redistribution rights have not been independently verified.
 import { FILE_READ_TOOL_NAME } from '../FileReadTool/prompt.js'
 
-export const FILE_WRITE_TOOL_NAME = 'file_write'
+export const FILE_WRITE_TOOL_NAME = 'Write'
 export const DESCRIPTION = 'Write a file to the local filesystem.'
 
 function getPreReadInstruction(): string {
@@ -15,7 +15,7 @@ export function getWriteToolDescription(): string {
 
 Usage:
 - This tool will overwrite the existing file if there is one at the provided path.${getPreReadInstruction()}
-- Prefer the file_edit tool when exposed for modifying existing files \u2014 it only sends the diff. Only use this tool to create new files or for complete rewrites.
+- Prefer the Edit tool when exposed for modifying existing files \u2014 it only sends the diff. Only use this tool to create new files or for complete rewrites.
 - Create documentation only when requested or necessary for the task.
 - Only use emojis if the user explicitly requests it. Avoid writing emojis to files unless asked.`
 }

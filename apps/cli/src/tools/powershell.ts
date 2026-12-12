@@ -113,7 +113,7 @@ export async function checkPowerShellSubcommandPolicy(
 export function createPowerShellTool(options: { executable?: string } = {}) {
   return {
     name: 'powershell',
-    description: 'Run a PowerShell command in the workspace. Every command requires approval; use file_read/file_write/file_edit/grep/glob for direct file operations.',
+    description: 'Run a PowerShell command in the workspace. Every command requires approval; use Read/Write/Edit/Grep/Glob for direct file operations when exposed.',
     requiresApproval: true,
     inputSchema: z.object({
       command: z.string().min(1).max(100_000),

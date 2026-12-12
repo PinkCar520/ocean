@@ -162,7 +162,7 @@ def run():
                         frames = [event({'role': 'assistant', 'reasoning_content': 'fixture reasoning '}),
                                   event({'reasoning_content': 'before tool 推理'}),
                                   event({'tool_calls': [{'index': 0, 'id': call_id, 'type': 'function',
-                                      'function': {'name': 'file_write', 'arguments': args[:9]}}]}),
+                                      'function': {'name': 'Write', 'arguments': args[:9]}}]}),
                                   event({'tool_calls': [{'index': 0, 'function': {'arguments': args[9:]}}]}),
                                   event({}, 'tool_calls')]
                     data = (''.join(frames) + 'data: [DONE]\n\n').encode('utf-8')
@@ -265,7 +265,7 @@ def run():
                     name = 'denied.txt' if denied else 'allowed.txt'
                     delta = {'role': 'assistant', 'tool_calls': [{
                         'index': 0, 'id': 'call-deny' if denied else 'call-allow', 'type': 'function',
-                        'function': {'name': 'file_write', 'arguments': json.dumps({'path': name, 'content': 'fixture content'})}
+                        'function': {'name': 'Write', 'arguments': json.dumps({'path': name, 'content': 'fixture content'})}
                     }]}
                     reason = 'tool_calls'
                 def chunk(d, finish):

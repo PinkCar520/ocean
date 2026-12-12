@@ -3,6 +3,8 @@
 // Upstream redistribution rights have not been independently verified.
 import { FILE_READ_TOOL_NAME } from '../FileReadTool/prompt.js'
 
+export const FILE_EDIT_TOOL_NAME = 'Edit'
+
 function getPreReadInstruction(): string {
   return `\n- Prefer inspecting the relevant existing file using \`${FILE_READ_TOOL_NAME}\` when that tool is exposed, before editing. `
 }

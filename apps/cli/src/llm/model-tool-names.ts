@@ -1,3 +1,9 @@
+import { FILE_READ_TOOL_NAME } from '../tools/FileReadTool/prompt.js';
+import { FILE_EDIT_TOOL_NAME } from '../tools/FileEditTool/prompt.js';
+import { FILE_WRITE_TOOL_NAME } from '../tools/FileWriteTool/prompt.js';
+import { GREP_TOOL_NAME } from '../tools/GrepTool/prompt.js';
+import { GLOB_TOOL_NAME } from '../tools/GlobTool/prompt.js';
+import { BASH_TOOL_NAME } from '../tools/BashTool/toolName.js';
 import { toolUsageGuidance } from './tool-usage-guidance.js';
 import type { ModelMessage } from 'ai';
 /** Claude Code reference tool names at the provider boundary only.
@@ -5,7 +11,12 @@ import type { ModelMessage } from 'ai';
  * Do not expose two names for the same host executor. */
 export function modelToolName(hostName: string): string {
   switch (hostName) {
-    case 'bash': return 'Bash';
+    case 'bash': return BASH_TOOL_NAME;
+    case 'file_read': return FILE_READ_TOOL_NAME;
+    case 'file_edit': return FILE_EDIT_TOOL_NAME;
+    case 'file_write': return FILE_WRITE_TOOL_NAME;
+    case 'grep': return GREP_TOOL_NAME;
+    case 'glob': return GLOB_TOOL_NAME;
     case 'powershell': return 'PowerShell';
     default: return hostName;
   }
@@ -25,7 +36,7 @@ export function modelToolDefinitions(tools: Record<string, any>) {
       id !== 'local_git' && Object.hasOwn(tools, id) ? modelToolName(id) : undefined);
     definitions[name] = guidance ? {
       ...definition,
-      description: [definition.description, guidance].filter(Boolean).join('\n\n'),
+      description: guidance,
     } : definition;
   }
   return {
@@ -41,6 +52,9 @@ export function modelToolDefinitions(tools: Record<string, any>) {
       }
       if (!names.has(name) && (name === 'bash' || name === 'powershell')) {
         throw new Error('Internal shell tool alias is not a model tool. Use the advertised Bash or PowerShell name.');
+      }
+      if (!names.has(name) && modelToolName(name) !== name) {
+        throw new Error('Internal tool alias is not a model tool. Use the advertised ' + modelToolName(name) + ' name.');
       }
     },
   };

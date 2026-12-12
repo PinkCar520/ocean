@@ -99,8 +99,8 @@ it('uses the delegated child on the default Core CLI path without privilege esca
     const { stdout } = await invoke('--tools', 'delegate_task,file_read,bash');
     expect(JSON.parse(stdout)).toMatchObject({ status: 'succeeded', text: 'parent-proof' });
     expect(requests).toHaveLength(3);
-    expect(requests[0].tools?.map(tool => tool.function.name)).toEqual(expect.arrayContaining(['delegate_task', 'file_read', 'Bash']));
-    expect(requests[1].tools?.map(tool => tool.function.name)).toEqual(['file_read']);
+    expect(requests[0].tools?.map(tool => tool.function.name)).toEqual(expect.arrayContaining(['delegate_task', 'Read', 'Bash']));
+    expect(requests[1].tools?.map(tool => tool.function.name)).toEqual(['Read']);
     expect(requests[2].messages.some(message => message.role === 'tool' && message.content?.includes('child-proof'))).toBe(true);
     const session = await new SessionStore(join(root, '.ocean', 'sessions')).list(root);
     expect(session.filter(record => record.subagent)).toMatchObject([

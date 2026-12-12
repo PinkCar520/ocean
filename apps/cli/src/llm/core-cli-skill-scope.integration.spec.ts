@@ -35,7 +35,7 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
       const names = (Array.isArray(tools) ? tools : []).map((tool: { function: { name: string } }) => tool.function.name);
       visibleTools.push(names);
       const results = messages.filter((message: { role: string }) => message.role === 'tool').length;
-      const requested = ['activate_skill', 'file_read'][results];
+      const requested = ['activate_skill', 'Read'][results];
       // One scenario obeys the projected scope; another deliberately returns
       // a hidden tool to exercise the independent execution fence.
       const name = obeyEmptyScope && requested && !names.includes(requested) ? undefined : requested;
@@ -104,8 +104,8 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
       expect(calls.length, JSON.stringify(result)).toBeGreaterThanOrEqual(2);
       expect(JSON.stringify(calls[0])).not.toContain('SCOPE_ACTIVATION_GUIDANCE');
       expect(JSON.stringify(calls[1])).toContain('SCOPE_ACTIVATION_GUIDANCE');
-      expect(visibleTools[start]).toEqual(expect.arrayContaining(['activate_skill', 'file_read']));
-      expect(visibleTools[start + 1]).toEqual(empty ? [] : expect.arrayContaining(['activate_skill', 'file_read']));
+      expect(visibleTools[start]).toEqual(expect.arrayContaining(['activate_skill', 'Read']));
+      expect(visibleTools[start + 1]).toEqual(empty ? [] : expect.arrayContaining(['activate_skill', 'Read']));
       const adversarial = scenario === 'empty-adversarial' || scenario === 'reserved-name-adversarial';
       expect(outcome.ok).toBe(!adversarial);
       if (adversarial) {
@@ -180,7 +180,7 @@ it('executes a fork Skill in the compiled CLI child context and returns only the
     expect(requests[1].tools).toEqual([]);
     expect(JSON.stringify(requests[2].messages)).not.toContain('FORK_PRIVATE_INSTRUCTIONS');
     expect(JSON.stringify(requests[2].messages)).toContain('FORK_CHILD_RESULT');
-    expect(requests[2].tools).toEqual(expect.arrayContaining(['activate_skill', 'file_read']));
+    expect(requests[2].tools).toEqual(expect.arrayContaining(['activate_skill', 'Read']));
   } finally {
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });

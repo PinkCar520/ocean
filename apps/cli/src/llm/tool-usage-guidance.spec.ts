@@ -14,8 +14,9 @@ describe('provider tool usage guidance', () => {
       file_write: { inputSchema: schema, execute },
     };
     const { definitions, hostName } = modelToolDefinitions(tools);
-    expect(definitions.Bash.description).toContain('Do not skip hooks.');
-    for (const id of ['file_read', 'grep', 'glob', 'file_edit', 'file_write']) {
+    expect(definitions.Bash.description).toContain('Never skip hooks');
+    expect(definitions.Bash.description).not.toContain('Do not skip hooks.');
+    for (const id of ['Read', 'Grep', 'Glob', 'Edit', 'Write']) {
       expect(definitions.Bash.description).toContain(id);
       expect(definitions[id].description).toBeTruthy();
     }
@@ -32,7 +33,7 @@ describe('provider tool usage guidance', () => {
       bash: { inputSchema: {} },
       mcp__demo__read: { description: 'Original', inputSchema: {} },
     });
-    expect(definitions.Bash.description).not.toMatch(/choose (file_read|grep|glob|file_edit|file_write)/);
+    expect(definitions.Bash.description).not.toMatch(/use (Read|Grep|Glob|Edit|Write) when exposed/);
     expect(definitions.mcp__demo__read.description).toBe('Original');
   });
 
@@ -41,7 +42,7 @@ describe('provider tool usage guidance', () => {
     const { tools } = legacyModelToolSet({ bash: { inputSchema: {}, execute }, file_read: { inputSchema: {} } });
     const input = { command: 'git status' };
     const options = { toolCallId: 'call' };
-    expect(tools.Bash.description).toContain('file_read');
+    expect(tools.Bash.description).toContain('Read');
     await expect(tools.Bash.execute(input, options)).resolves.toEqual({ ok: true });
     expect(execute).toHaveBeenCalledWith(input, options);
   });
@@ -59,10 +60,21 @@ it('does not advertise unsupported prompt capabilities ahead of tool migration',
   expect(definitions.Bash.description).toContain('cwd parameter')
   expect(definitions.Bash.description).not.toContain('run_in_background')
   expect(definitions.Bash.description).not.toContain('dangerouslyDisableSandbox')
-  expect(definitions.file_read.description).toContain('offset starts at 0')
-  expect(definitions.file_read.description).not.toContain('PDF')
-  expect(definitions.grep.description).toContain('JavaScript RegExp')
-  expect(definitions.grep.description).not.toContain('multiline: true')
-  expect(definitions.glob.description).toContain('lexicographically')
-  expect(definitions.file_edit.description).not.toContain('error if you attempt an edit without reading')
+  expect(definitions.Read.description).toContain('offset starts at 0')
+  expect(definitions.Read.description).not.toContain('PDF')
+  expect(definitions.Grep.description).toContain('JavaScript RegExp')
+  expect(definitions.Grep.description).not.toContain('multiline: true')
+  expect(definitions.Glob.description).toContain('lexicographically')
+  expect(definitions.Edit.description).not.toContain('error if you attempt an edit without reading')
+})
+
+it('exposes one canonical model name for each internal tool and rejects old model aliases', () => {
+  const tools = Object.fromEntries(['file_read', 'file_edit', 'file_write', 'grep', 'glob'].map(id => [id, { inputSchema: {} }]))
+  const catalog = modelToolDefinitions(tools)
+  expect(Object.keys(catalog.definitions)).toEqual(['Read', 'Edit', 'Write', 'Grep', 'Glob'])
+  for (const [id, name] of [['file_read','Read'],['file_edit','Edit'],['file_write','Write'],['grep','Grep'],['glob','Glob']]) {
+    expect(catalog.hostName(name)).toBe(id)
+    expect(() => catalog.validateModelCall(name, {})).not.toThrow()
+    expect(() => catalog.validateModelCall(id, {})).toThrow('Internal tool alias')
+  }
 })

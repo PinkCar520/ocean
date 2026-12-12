@@ -40,7 +40,7 @@ it.each([
         role: 'assistant',
         tool_calls: [{
           index: 0, id: callId, type: 'function',
-          function: { name: 'file_write', arguments: JSON.stringify({ path: 'effect.txt', content: 'fixture write' }) },
+          function: { name: 'Write', arguments: JSON.stringify({ path: 'effect.txt', content: 'fixture write' }) },
         }],
       };
       res.writeHead(200, { 'content-type': 'text/event-stream' });

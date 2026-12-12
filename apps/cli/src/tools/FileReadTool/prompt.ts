@@ -4,7 +4,7 @@
 import { BASH_TOOL_NAME } from '../BashTool/toolName.js'
 
 // Use a string constant for tool names to avoid circular dependencies
-export const FILE_READ_TOOL_NAME = 'file_read'
+export const FILE_READ_TOOL_NAME = 'Read'
 
 export const FILE_UNCHANGED_STUB =
   'File unchanged since last read. The content from the earlier Read tool_result in this conversation is still current — refer to that instead of re-reading.'
@@ -34,7 +34,7 @@ export function renderPromptTemplate(
   return `Reads a file from the local filesystem within the active Ocean read policy. A user-provided path does not override permissions. Missing or inaccessible files return an error.
 
 Usage:
-- The path parameter accepts an absolute or workspace-relative path; offset starts at 0.
+- The path parameter accepts an absolute or workspace-relative path; offset starts at 0. Text reads are limited to 1000 lines and 100000 characters. For text files larger than 2 MiB specify a limit; images and notebooks are limited to 2 MiB.
 - By default, it reads up to ${MAX_LINES_TO_READ} lines starting from the beginning of the file${maxSizeInstruction}
 ${offsetInstruction}
 ${lineFormat}
