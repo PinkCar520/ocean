@@ -463,7 +463,7 @@ async function verifyDesignContracts(page,testInfo){
  const region=page.getByRole('region',{name:'Design contract fixture'});
  const picker=region.getByRole('group',{name:'Permission mode fixture'});
  const tiers=picker.locator('button[aria-pressed]');
- await expect(tiers).toHaveCount(3);
+ await expect(tiers).toHaveCount(2);
  const originalDark=await page.evaluate(()=>document.documentElement.classList.contains('dark'));
  try{
   for(const dark of [false,true]){
@@ -484,19 +484,17 @@ async function verifyDesignContracts(page,testInfo){
    },dark);
    expect(expected.neutral).not.toBe(expected.warning);
    expect(expected.danger).not.toBe(expected.neutral);
-   for(let index=0;index<3;index++){
+   for(let index=0;index<2;index++){
     const tier=tiers.nth(index);
     await tier.click();
     await expect(picker.locator('button[aria-pressed="true"]')).toHaveCount(1);
     await expect(tier).toHaveAttribute('aria-pressed','true');
     const check=tier.locator(':scope > span:last-child svg');
-    await expect(check).toHaveCSS('color',index===2?expected.warning:expected.neutral);
+    await expect(check).toHaveCSS('color',expected.neutral);
     await expect(check).toHaveCSS('width','16px');
-   }
-   // Validate the actual warning text on card and hovered row backgrounds.
-   const warning = tiers.nth(2);
-   await warning.hover();
-   const contrast = await warning.evaluate(button => {
+    // Both public policies must retain readable labels on card and hover backgrounds.
+    await tier.hover();
+    const contrast = await tier.evaluate(button => {
     const labels = button.querySelectorAll(':scope > span.min-w-0 > span');
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 1;
@@ -521,7 +519,8 @@ async function verifyDesignContracts(page,testInfo){
     });
    });
    expect(contrast).toHaveLength(4);
-   for(const ratio of contrast) expect(ratio).toBeGreaterThanOrEqual(4.5);
+    for(const ratio of contrast) expect(ratio).toBeGreaterThanOrEqual(4.5);
+   }
    await expect(region.getByTestId('design-danger')).toHaveCSS('color',expected.danger);
    await page.screenshot({path:testInfo.outputPath((dark?'dark':'light')+'-design-contracts.png'),animations:'disabled'});
   }

@@ -20,7 +20,22 @@ export const askUserQuestionQuestionSchema = z.object({
 export const askUserQuestionInputSchema = z.object({
   questions: z.array(askUserQuestionQuestionSchema).min(1).max(4),
 }).strict().refine(v => new Set(v.questions.map(q => q.question)).size === v.questions.length, 'Question texts must be unique');
-export type AskUserQuestionInput = z.infer<typeof askUserQuestionInputSchema>;
+// Explicit public types keep the UI boundary typed even when a consumer
+// resolves Zod through a different workspace declaration path.
+export interface AskUserQuestionOption {
+  label: string;
+  description: string;
+  preview?: string;
+}
+export interface AskUserQuestion {
+  question: string;
+  header: string;
+  options: AskUserQuestionOption[];
+  multiSelect: boolean;
+}
+export interface AskUserQuestionInput {
+  questions: AskUserQuestion[];
+}
 
 /** Durable host-only document. Never accept this as model input or a create-Run option. */
 export const hostedPlanStateSchema = z.object({
