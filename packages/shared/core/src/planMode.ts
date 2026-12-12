@@ -2,6 +2,8 @@ import { planModeInputSchema } from '@ocean/contracts';
 import type { PermissionAction, PermissionMode } from './permission-policy.js';
 import type { ToolPolicyContext } from './tool-runtime.js';
 import { EXIT_PLAN_MODE_V2_TOOL_PROMPT } from './planning/ExitPlanModeTool/prompt.js';
+import { EnterPlanModeTool, enterPlanModeResultMessage } from './planning/EnterPlanModeTool/EnterPlanModeTool.js';
+import { EXIT_PLAN_MODE_TOOL_NAME } from './planning/ExitPlanModeTool/constants.js';
 
 /** Host adapters provide storage, current policy and session identity; Core owns the tool lifecycle and approval receipts. */
 export interface PlanningPermissionPort {
@@ -18,8 +20,8 @@ export interface PlanningFilePort {
   read(): PlanningFileReview | undefined;
 }
 
-export const isPlanModeTool=(name:string):boolean=>name==='EnterPlanMode'||name==='ExitPlanMode';
-const enterInput=planModeInputSchema;
+export const isPlanModeTool=(name:string):boolean=>name===EnterPlanModeTool.name||name===EXIT_PLAN_MODE_TOOL_NAME;
+const enterInput=EnterPlanModeTool.inputSchema;
 const exitInput=planModeInputSchema;
 type ApprovedTransition={name:string; input:string; version:string; planDigest?:string};
 
@@ -47,7 +49,7 @@ export function createInteractivePlanModeTools(options:{
     const inputSchema=direction==='enter'?enterInput:exitInput;
     return {
       description:direction==='enter'
-        ?'Request a read-only planning phase before implementation when the user asks to review the approach or when competing designs would materially change scope, risk or rework. Consider what you have learned from inspection. Ask a focused question instead if only a fact is missing. Skip formal planning when the approach is clear, regardless of file count. For chat-only proposals, respond without writing a plan file. Wait for consent and use only the private path returned by this tool. Re-enter if new evidence invalidates the approved approach.'
+        ?EnterPlanModeTool.description
         :EXIT_PLAN_MODE_V2_TOOL_PROMPT + '\nPlan approval restores the prior permission policy; it does not grant new tool permissions.',
       inputSchema, requiresApproval:true,
       beforeApproval:async(input:unknown)=>{
@@ -75,7 +77,7 @@ export function createInteractivePlanModeTools(options:{
           if(direction==='exit'&&(!reviewed||reviewed.digest!==receipt.planDigest))return {error:'Plan changed since approval; request a fresh review.'};
           const mode=options.policy.applyPlanModeTransition(direction,{sessionId:options.sessionId,policyVersion:receipt.version});
           return {data:{mode,filePath:options.planFile.path,...(reviewed&&{plan:reviewed.content}),message:direction==='enter'
-            ?'Entered Plan mode. Explore read-only. Write or edit only the plan file at '+options.planFile.path+' and call ExitPlanMode when ready.'
+            ?enterPlanModeResultMessage(options.planFile.path)
             :'Plan approved. Restored permission mode: '+mode+'. Continue under all active permissions.'}};
         }catch(error){return {error:error instanceof Error?error.message:String(error)};}
       },

@@ -24,7 +24,7 @@ import { checkPathSafetyForAutoEdit, type ReferenceBashPermissionContext } from 
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
 import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, getSandboxExcludedCommands, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
-import { permissionRuleValueFromString, permissionRuleValueToString } from '@ocean/core';
+import { permissionRuleValueFromString, permissionRuleValueToString, planningTransitionBlock } from '@ocean/core';
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory, transitionSessionPlanMode } from './permissions/sessionContext.js';
 import { getWorktreeSandboxProtectedPaths } from './sandbox/worktreeSandbox.js';
 
@@ -364,15 +364,14 @@ export class PermissionPolicy {
   /** Use the live authority, never the task list, to enter or leave Plan mode. */
   planModeTransitionBlock(direction:'enter'|'exit'):string|undefined {
     const live=this.load(true);
-    if(!this.activeSessionId()||live.invalid||live.settings.allowManagedPermissionRulesOnly||
-        live.sandboxLayers?.some(layer=>layer.source==='managed' && layer.settings.mode!==undefined))
-      return 'Plan mode transitions are unavailable under the active permission policy.';
-    const mode=live.settings.mode??'default';
-    if(direction==='enter' && mode==='plan')return 'Already in Plan mode.';
-    if(direction==='enter' && mode==='dontAsk')return 'Plan mode entry requires interactive approval.';
-    if (direction === 'exit' && !readSessionPermissionContext(this.workspacePath, this.activeSessionId()).planning && mode === 'plan') return 'A configured read-only policy cannot be ended by plan approval.';
-    if(direction==='exit' && mode!=='plan')return 'You are not in Plan mode.';
-    return undefined;
+    const sessionId=this.activeSessionId();
+    return planningTransitionBlock({
+      direction, mode:live.settings.mode??'default',
+      activeSession:Boolean(sessionId), invalidPolicy:live.invalid,
+      managedRulesOnly:Boolean(live.settings.allowManagedPermissionRulesOnly),
+      managedMode:Boolean(live.sandboxLayers?.some(layer=>layer.source==='managed' && layer.settings.mode!==undefined)),
+      sessionPlanning:Boolean(readSessionPermissionContext(this.workspacePath,sessionId).planning),
+    });
   }
 
   /** Exact Host-bound plan file, not a working directory grant. */

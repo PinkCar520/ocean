@@ -267,4 +267,5 @@ export { createInteractivePlanModeTools, isPlanModeTool } from './planMode.js';
 export type { PlanningPermissionPort, PlanningFilePort, PlanningFileReview } from './planMode.js';
 export { reviewDigest, resolvePlanReview } from './planReview.js';
 export type { PlanReviewResponse, PlanReviewDecision, PlanReviewResolution } from './planReview.js';
-export { transitionPlanningRestriction } from './permissions/permissionUpdate.js';
+export { transitionPlanningRestriction, planningTransitionBlock } from './permissions/permissionUpdate.js';
+export { EnterPlanModeTool } from './planning/EnterPlanModeTool/EnterPlanModeTool.js';

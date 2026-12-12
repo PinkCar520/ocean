@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { EnterPlanModeTool, enterPlanModeResultMessage } from './planning/EnterPlanModeTool/EnterPlanModeTool.js';
 import { resolvePlanReview, reviewDigest } from './planReview.js';
-import { transitionPlanningRestriction, type SessionPermissionContext } from './permissions/permissionUpdate.js';
+import { planningTransitionBlock, transitionPlanningRestriction, type SessionPermissionContext } from './permissions/permissionUpdate.js';
 
 const text = 'Inspect and implement the approved changes.';
 const digest = reviewDigest('run', 'review', text);
@@ -38,4 +39,32 @@ describe('Core planning review', () => {
     expect(exited.settings).toBe(state.settings);
     expect(() => transitionPlanningRestriction(exited, 'exit')).toThrow();
   });
+});
+
+describe('EnterPlanMode tool and transition guard', () => {
+  const input = { direction: 'enter' as const, mode: 'auto' as const, activeSession: true,
+    invalidPolicy: false, managedRulesOnly: false, managedMode: false, sessionPlanning: false };
+  it('rejects unavailable, noninteractive and duplicate transitions', () => {
+    expect(planningTransitionBlock(input)).toBeUndefined();
+    for (const patch of [{ activeSession: false }, { invalidPolicy: true }, { managedRulesOnly: true },
+      { managedMode: true }, { mode: 'dontAsk' as const }, { mode: 'plan' as const }])
+      expect(planningTransitionBlock({ ...input, ...patch })).toBeDefined();
+  });
+  it('cannot end a configured read-only policy with a plan approval', () => {
+    const exiting = { ...input, direction: 'exit' as const, mode: 'plan' as const };
+    expect(planningTransitionBlock(exiting)).toBeDefined();
+    expect(planningTransitionBlock({ ...exiting, sessionPlanning: true })).toBeUndefined();
+    expect(planningTransitionBlock({ ...exiting, mode: 'auto' })).toBeDefined();
+  });
+});
+
+it('uses the reference ambiguity guidance and accepts no model-supplied authority', () => {
+  expect(EnterPlanModeTool.description).toContain('genuine ambiguity');
+  expect(EnterPlanModeTool.description).toContain('straightforward even if it touches multiple files');
+  expect(EnterPlanModeTool.inputSchema.safeParse({}).success).toBe(true);
+  expect(EnterPlanModeTool.inputSchema.safeParse({ approved: true }).success).toBe(false);
+  expect(EnterPlanModeTool.requiresApproval).toBe(true);
+  const message = enterPlanModeResultMessage('/private/plan.md');
+  expect(message).toContain('/private/plan.md');
+  expect(message).toContain('Do not write or edit any other file');
 });

@@ -109,3 +109,24 @@ export function transitionPlanningRestriction(
   if (Boolean(state.planning) === (direction === 'enter')) throw new Error('Invalid Plan transition.');
   return { ...state, planning: direction === 'enter' };
 }
+
+/** Host supplies authoritative policy evidence, Core owns transition rules. */
+export function planningTransitionBlock(input: {
+  direction: 'enter' | 'exit';
+  mode: PermissionMode;
+  activeSession: boolean;
+  invalidPolicy: boolean;
+  managedRulesOnly: boolean;
+  managedMode: boolean;
+  sessionPlanning: boolean;
+}): string | undefined {
+  const { direction, mode } = input;
+  if (!input.activeSession || input.invalidPolicy || input.managedRulesOnly || input.managedMode)
+    return 'Plan mode transitions are unavailable under the active permission policy.';
+  if (direction === 'enter' && mode === 'plan') return 'Already in Plan mode.';
+  if (direction === 'enter' && mode === 'dontAsk') return 'Plan mode entry requires interactive approval.';
+  if (direction === 'exit' && !input.sessionPlanning && mode === 'plan')
+    return 'A configured read-only policy cannot be ended by plan approval.';
+  if (direction === 'exit' && mode !== 'plan') return 'You are not in Plan mode.';
+  return undefined;
+}
