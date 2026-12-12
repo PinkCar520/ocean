@@ -24,13 +24,24 @@ describe('offline tool identity settings migration', () => {
     expect(input).toEqual(before);
   });
 
-  it.each(['Read', 'Edit(src/**)', 'file_read', 'local_file_read', 'file_write', 'local_file_write', 'file_patch', 'local_notebook_read', 'NotebookEdit'])(
+  it.each(['Read', 'Edit', 'Edit(*)', 'Read()', 'file_read', 'local_file_read', 'file_write', 'local_file_write', 'file_patch', 'local_notebook_read', 'NotebookEdit'])(
     'blocks overlapping file permission identity %s', pattern => {
       expect(prepareToolIdentitySettings({ deny: [pattern], allow: ['bash'] })).toEqual({
         status: 'blocked', blockers: [{ location: 'deny[0]', reason: 'ambiguous-tool-scope' }],
       });
     },
   );
+
+  it('keeps canonical filesystem operation rules unchanged, independently of tool identity', () => {
+    const settings = {
+      allow: ['Edit(/src/**)'],
+      deny: ['Read(//etc/**)', 'Edit(/secrets/**)'],
+      permissions: { ask: ['Read(/private/**)'] },
+    };
+    expect(prepareToolIdentitySettings(settings)).toEqual({
+      status: 'ready', changed: false, settings,
+    });
+  });
 
   it('blocks wildcard and previously inactive canonical search rules rather than silently dropping restrictions or broadening grants', () => {
     expect(prepareToolIdentitySettings({

@@ -27,9 +27,10 @@ const exactRenames = new Map<string, string>([
   ['glob', BUILTIN_TOOL_NAMES.Glob],
 ]);
 
-// The current rule matcher has overlapping file identities, including
-// Read/notebook and Edit/write/patch/notebook. Device file write is not
-// equivalent to the CLI write rule. Do not merge these scopes automatically.
+// Legacy file identities and whole-tool rules need review before replacement.
+// Reference Read(path) and Edit(path) are canonical filesystem rules, not aliases;
+// the name preflight preserves them unchanged below. Do not infer a broader
+// permission grant from an old concrete tool name or transport-prefixed name.
 const ambiguousFileNames = new Set([
   'Read', 'Edit', 'Write', 'NotebookEdit', 'file_read', 'file_edit',
   'file_write', 'file_patch', 'notebook_edit', 'notebook_read',
@@ -58,6 +59,15 @@ export function prepareToolIdentitySettings(input: unknown): ToolIdentitySetting
     // narrower wildcards from a partial list of built-in tools.
     if (name === '*' && !scoped) return pattern;
     if (/[*?]/.test(name)) return block('wildcard-tool-scope');
+    // Reference filesystem.ts:getPatternsByRoot uses Read/Edit as operation
+    // rule categories, independently of the concrete tool name. Preserve a
+    // canonical path-scoped rule exactly, rather than treating it as an alias.
+    // Whole-tool rules (including empty or '*' content) need a distinct review.
+    // This is a name preflight only, not a proof of old/new authorization parity.
+    if (scoped && (name === BUILTIN_TOOL_NAMES.Read || name === BUILTIN_TOOL_NAMES.Edit)) {
+      const content = pattern.slice(open + 1, -1);
+      if (content !== '' && content !== '*') return pattern;
+    }
     if (ambiguousFileNames.has(name)) return block('ambiguous-tool-scope');
     // Previously these canonical search names were not the actual runtime
     // IDs. Existing rules might become active for the first time.
