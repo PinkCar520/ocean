@@ -190,8 +190,8 @@ export class ToolExecutor {
       const toolScope = runToolNamesSchema.safeParse((runCheck.metadata as { toolNames?: unknown } | null)?.toolNames);
       if (!toolScope.success) throw new TerminalToolError('Invalid Run tool scope.');
       let effectiveTools: string[] | undefined;
-      const interaction = runCheck.metadata as { planOnly?: unknown; interactionMode?: unknown } | null;
-      try { effectiveTools = planningToolScope(intersectGatewayToolNames(toolScope.data), interaction?.planOnly); }
+      const interaction = runCheck.metadata as { planOnly?: unknown; reviewBeforeExecution?: unknown; interactionMode?: unknown } | null;
+      try { effectiveTools = planningToolScope(intersectGatewayToolNames(toolScope.data), interaction?.planOnly || interaction?.reviewBeforeExecution); }
       catch { throw new TerminalToolError('Invalid Gateway product tool scope.'); }
       let activationVerified: boolean;
       try {

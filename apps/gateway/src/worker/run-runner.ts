@@ -4,7 +4,8 @@ import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assert
 import { taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
-import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
+import { createPlanReview } from '../run/plan-review';
+import { PROPOSE_PLAN, proposalSchema, RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
 import { policyForRun, permitsSubagentTool, subagentToolInputSchema, type SubagentPolicy } from '../run/subagent-policy';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { acknowledgeTerminalModelDelivery, claimRun, verifyRun, LostRunOwnership } from './run-ownership';
@@ -239,7 +240,7 @@ export class RunRunner {
           selectedSkillGuidance: metadata?.selectedSkillGuidance,
           verifiedSkillCount: Array.isArray(metadata?.selectedSkillBindings) ? metadata.selectedSkillBindings.length : 0,
           skillBindingMode: run.parentRunId ? 'preloaded' as const : 'selected' as const,
-          toolNames: planningToolScope(intersectGatewayToolNames(toolScope.data), metadata?.planOnly),
+          toolNames: planningToolScope(intersectGatewayToolNames(toolScope.data), metadata?.planOnly || metadata?.reviewBeforeExecution),
         };
       });
 
@@ -362,7 +363,9 @@ export class RunRunner {
 
         modelPhaseStarted = true;
         const system = [takeover.settings?.systemPrompt, takeover.settings?.appendSystemPrompt,
-          takeover.settings?.interactionMode && taskAnalysisInstructions,
+          (takeover.settings?.interactionMode || takeover.settings?.chatUserMessageId) && taskAnalysisInstructions,
+          takeover.settings?.reviewBeforeExecution === true && 'Explore read-only. Return the complete proposed plan for human review. Do not implement, request approval or call ask_user. The host handles review.',
+          takeover.settings?.approvedPlanDigest && 'The user approved the last reviewed plan. Implement only that scope and verify the result. All tool permissions remain in force.',
           takeover.settings?.planOnly === true && 'Read-only planning. Return the proposal in chat and stop. Do not implement it.',
         ]
           .filter((part): part is string => typeof part === 'string' && part.length > 0 && part.length <= 256 * 1024)
@@ -404,6 +407,19 @@ export class RunRunner {
       if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
       if (buffer.length > 0) {
         await this.flushDelta(runId, buffer);
+      }
+
+      // A proposal is a host transition, never an executable tool or an approval.
+      const proposal = toolCalls.find(call => call.name === PROPOSE_PLAN);
+      if (proposal && (toolCalls.length !== 1 || !tools.some(tool => tool.name === PROPOSE_PLAN)))
+        throw new Error('A plan must be submitted alone in an interactive session.');
+      if (proposal || (takeover.settings?.reviewBeforeExecution === true && !takeover.settings.planOnly && !toolCalls.length)) {
+        const review = createPlanReview(runId, proposal ? proposalSchema.parse(proposal.input).text : fullText);
+        await this.submitToolCall(runId, userId, takeover.priority, step, review, {
+          text: proposal ? fullText : review.input.planReview.text, toolCalls: [{ id: review.id, name: review.name, input: review.input }],
+          ...(providerUsage && { usage: providerUsage }), ...(contextBreakdown && { contextBreakdown }),
+        }, reasoning, !!proposal);
+        return { jobId: job.id, runId, status: 'succeeded' };
       }
 
       // Gateway's durable worker and CLI share the Core's model decision
@@ -1012,6 +1028,11 @@ export class RunRunner {
       inputSchema: runInquirySchema,
       description: 'Ask the user for missing goals, preferences or choices when the answer is needed to continue. Use short questions and distinct options. Do not use this tool to request permission to execute another tool.',
     });
+    if (allowInquiry && !policy && toolNames === undefined) tools.push({
+      name: PROPOSE_PLAN,
+      inputSchema: proposalSchema,
+      description: 'Submit a complete proposal for human review when requested or when an unresolved design choice could cause significant rework. Inspect read-only first. Include scope, trade-offs and verification. Call alone before implementation or when approved scope changes. For a simple clarification use ask_user. For plan-only requests return text and stop.',
+    });
     return { messages, tools };
   }
 
@@ -1121,6 +1142,7 @@ export class RunRunner {
     toolCall: ToolCall,
     output: { text: string; toolCalls: ModelToolCall[]; usage?: ModelGenerateResult['usage']; contextBreakdown?: ModelGenerateResult['contextBreakdown'] },
     reasoning?: string,
+    beginReview = false,
   ): Promise<void> {
     const message = toolRequestedMessageSchema.parse({
       version: 1,
@@ -1205,9 +1227,19 @@ export class RunRunner {
           checkpoint: { inquiry: true },
         } });
       }
+      // Read after locking the run to preserve compaction and concurrent settings.
+      let reviewMetadata: Prisma.InputJsonObject | undefined;
+      if (beginReview) {
+        const current = await tx.agentRun.findUnique({ where: { id: runId }, select: { metadata: true } });
+        const metadata = current?.metadata as Prisma.JsonObject | null;
+        if (!metadata?.chatUserMessageId || metadata.nonInteractive || metadata.planOnly || status !== 'waiting_for_input')
+          throw new Error('This run cannot accept plan reviews.');
+        const { approvedPlanDigest: _prior, ...retained } = metadata;
+        reviewMetadata = { ...retained, reviewBeforeExecution: true };
+      }
       await tx.agentRun.update({
         where: { id: runId },
-        data: { status },
+        data: { status, ...(reviewMetadata && { metadata: reviewMetadata }) },
       });
       await this.appendEvent(tx, runId, {
         id: randomUUID(),

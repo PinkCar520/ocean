@@ -87,6 +87,7 @@
   "chat": {
     "add_context": "添加上下文",
     "project_created": "已创建项目：{{name}}",
+    "plan_review": {"title": "请审阅计划", "scope": "批准后将按此版本继续。需要授权的操作仍会单独询问。", "feedback": "填写修改意见，重新生成计划", "approve": "批准计划", "revise": "要求修改", "cancel": "取消任务"},
     "run_inquiry": { "title": "需要你补充信息", "error": "无法提交答案，请重试。" },
     "run_approval": {
       "preview": "预览拟写入的内容",

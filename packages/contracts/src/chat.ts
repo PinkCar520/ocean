@@ -33,6 +33,7 @@ export const chatRequestSchema = z
     reasoningEffort: reasoningEffortSchema.optional(),
     interactionMode: z.enum(['manual', 'auto']).optional(),
     planOnly: z.boolean().optional(),
+    reviewBeforeExecution: z.boolean().optional(),
     model: z.string().min(1).optional(),
     sessionId: z.string().min(1).nullable().optional(),
     parentId: z.string().min(1).nullable().optional(),

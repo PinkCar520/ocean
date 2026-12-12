@@ -32,7 +32,7 @@ export function createInteractivePlanModeTools(options:{
     const inputSchema=direction==='enter'?enterInput:exitInput;
     return {
       description:direction==='enter'
-        ?'Ask the user to enter read-only Plan mode for exploration and design. Use only when a distinct planning phase is warranted; ordinary task tracking does not need this tool.'
+        ?'Request a read-only planning phase before implementation when the user asks to review the approach or when competing designs would materially change scope, risk or rework. Consider what you have learned from inspection. Ask a focused question instead if only a fact is missing. Skip formal planning when the approach is clear, regardless of file count. For chat-only proposals, respond without writing a plan file. Wait for consent and use only the private path returned by this tool. Re-enter if new evidence invalidates the approved approach.'
         :'Present the current saved plan file to the user for approval and leave Plan mode. No arguments. Write the complete plan before calling. Restores prior permissions, not blanket permission for changes.',
       inputSchema, requiresApproval:true,
       beforeApproval:async(input:unknown)=>{

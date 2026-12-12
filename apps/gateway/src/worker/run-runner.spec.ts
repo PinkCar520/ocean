@@ -1001,3 +1001,45 @@ describe('RunRunner', () => {
     expect(stepUpdate).toBeDefined();
   });
 });
+
+it('holds the exact final proposal for host review and never enqueues ask_user as an executable tool', async () => {
+  const text = '1. Read the configuration.\n2. Update tests.';
+  const { runner, tx, gateway, outbox } = createRunner({
+    id: 'run_1', userId: 'user_1', status: 'queued', input: 'review first',
+    metadata: { sessionId: 's', chatUserMessageId: 'm', interactionMode: 'auto', reviewBeforeExecution: true },
+  }, { generateResult: { text, toolCalls: [] } });
+  await expect(runner.execute(job)).resolves.toMatchObject({status:'succeeded'});
+  expect(gateway.generate).toHaveBeenCalledWith(expect.objectContaining({ tools: [], system: expect.stringContaining('human review') }));
+  expect(tx.runStep.create).toHaveBeenCalledWith(expect.objectContaining({data: expect.objectContaining({
+    status: 'started', checkpoint: { inquiry: true },
+    input: expect.objectContaining({name:'ask_user', input: {inquiries: [], planReview: { text, digest: expect.stringMatching(/^[a-f0-9]{64}$/) }}}),
+  })}));
+  expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({data:{status:'waiting_for_input'}}));
+  expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
+});
+
+it.each(['manual','auto'])('lets the model request fresh review in %s without a separate planner pass', async interactionMode => {
+  const call = { id:'p', name:'propose_plan', input:{text:'Inspect dependencies, update the caller and verify.'} };
+  const { runner, tx, gateway, outbox } = createRunner({
+    id:'run_1', userId:'user_1', status:'queued', input:'继续处理',
+    metadata:{interactionMode, chatUserMessageId:'m', sessionId:'s', approvedPlanDigest:'old'},
+  }, { generateResult:{text:'',toolCalls:[call]} });
+  await expect(runner.execute(job)).resolves.toMatchObject({status:'succeeded'});
+  expect(gateway.generate).toHaveBeenCalledTimes(1);
+  expect(gateway.generate.mock.calls[0][0].tools).toContainEqual(expect.objectContaining({name:'propose_plan'}));
+  expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({data:{
+    status:'waiting_for_input',metadata:{interactionMode,chatUserMessageId:'m',sessionId:'s',reviewBeforeExecution:true},
+  }}));
+  expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
+});
+
+it.each(['mixed','unattended','only'])('rejects %s plan proposals before dispatch', async scenario => {
+  const calls = [{id:'p',name:'propose_plan',input:{text:'plan'}}];
+  if (scenario === 'mixed') calls.push({id:'p2',name:'file_edit',input:{text:'write'}});
+  const {runner,outbox} = createRunner({
+    id:'run_1',userId:'user_1',status:'queued',input:'跨三端改造权限并验证恢复',
+    metadata:{chatUserMessageId:'m',nonInteractive:scenario==='unattended',planOnly:scenario==='only'},
+  },{generateResult:{text:'',toolCalls:calls}});
+  await expect(runner.execute(job)).resolves.toMatchObject({status:'failed'});
+  expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
+});
