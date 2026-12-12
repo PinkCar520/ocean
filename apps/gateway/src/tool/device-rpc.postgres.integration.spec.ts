@@ -67,7 +67,7 @@ integration('device RPC against PostgreSQL', () => {
     const first = new DeviceRpcDispatcher(prisma, rpc as never);
     const second = new DeviceRpcDispatcher(prisma, rpc as never);
     const context = { runId: 'r', userId: 'u', toolCallId: 'call' };
-    const request = broker.request('notebook_read', { path: 'note.ipynb' }, context);
+    const request = broker.request('NotebookRead', { path: 'note.ipynb' }, context);
     const deadline = Date.now() + 5000;
     while (!(await prisma.outboxEvent.findFirst({ where: { topic: 'device.rpc' } }))) {
       if (Date.now() > deadline) throw new Error('Device request was not persisted.');
@@ -77,10 +77,10 @@ integration('device RPC against PostgreSQL', () => {
     await Promise.all([first.poll(), second.poll()]);
     expect(await request).toMatchObject({ kind: 'notebook' });
     expect(rpc.sendToHost).toHaveBeenCalledTimes(1);
-    expect(rpc.sendToHost).toHaveBeenCalledWith(workspaceSnapshot.hostId, 'notebook_read', {
+    expect(rpc.sendToHost).toHaveBeenCalledWith(workspaceSnapshot.hostId, 'NotebookRead', {
       path: 'note.ipynb', sessionId: 's', workspaceSnapshot,
     });
-    expect(await broker.request('notebook_read', { path: 'note.ipynb' }, context)).toMatchObject({ kind: 'notebook' });
+    expect(await broker.request('NotebookRead', { path: 'note.ipynb' }, context)).toMatchObject({ kind: 'notebook' });
     expect(rpc.sendToHost).toHaveBeenCalledTimes(1);
   }, 15_000);
 });

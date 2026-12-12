@@ -23,8 +23,8 @@ describe('PolicyEvaluator (Agent Runtime 拆分)', () => {
     expect(evaluator.shouldWrap('local_file_edit', false)).toBe(true);
     expect(evaluator.shouldWrap('local_bash', false)).toBe(true);
     expect(evaluator.shouldWrap('local_powershell', false)).toBe(true);
-    expect(evaluator.shouldWrap('local_notebook_edit', false)).toBe(true);
-    expect(evaluator.shouldWrap('local_notebook_read', false)).toBe(true);
+    expect(evaluator.shouldWrap('NotebookEdit', false)).toBe(true);
+    expect(evaluator.shouldWrap('NotebookRead', false)).toBe(true);
   });
 
   it('MCP 工具默认全部拦截（保守策略）', () => {

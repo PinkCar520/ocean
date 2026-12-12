@@ -12,7 +12,7 @@ import { createCheckpointTool } from './checkpoint.js';
 import { jsonSchema } from 'ai';
 import { z } from 'zod';
 import { McpClientManager, type McpServerEntry } from '../mcp/client.js';
-import { createBashTool, createFileReadTool, createFileWriteTool, createFileEditTool, createFilePatchTool, createGrepTool, createGlobTool } from './core-tools.js';
+import { createBashTool, createFileReadTool, createNotebookReadTool, createFileWriteTool, createFileEditTool, createFilePatchTool, createGrepTool, createGlobTool } from './core-tools.js';
 import type { LoadedSkill, ToolContext } from '../types.js';
 import { createSkillActivationTool } from './skill-tool.js';
 import { skillRevision } from '../skills/skill-revision.js';
@@ -75,10 +75,11 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
     bash: createBashTool(),
     powershell: createPowerShellTool(),
     file_read: createFileReadTool(notebookSnapshots),
+    NotebookRead: createNotebookReadTool(notebookSnapshots),
     file_write: createFileWriteTool(),
     file_edit: createFileEditTool(),
     file_patch: createFilePatchTool(),
-    notebook_edit: createNotebookEditTool(notebookSnapshots),
+    NotebookEdit: createNotebookEditTool(notebookSnapshots),
     lsp: createLspTool(),
     project_memory: createMemoryTool(),
     grep: createGrepTool(canRead),
@@ -163,7 +164,8 @@ export async function toAgentToolSet(
     return { ...context, sessionId, cwd: target };
   };
 
-  const fileTools = new Set(['file_read', 'file_write', 'file_edit', 'file_patch', 'notebook_edit']);
+  const readFileTools = new Set(['file_read', 'NotebookRead']);
+  const fileTools = new Set([...readFileTools, 'file_write', 'file_edit', 'file_patch', 'NotebookEdit']);
   const searchTools = new Set(['grep', 'glob']);
   const pathPermissionTools = new Set([...fileTools, ...searchTools]);
   const currentSessionId = () => context.getSessionId?.() ?? context.sessionId;
@@ -195,7 +197,7 @@ export async function toAgentToolSet(
   };
   const scratchpadDir = () => ensureScratchpadDir(context.cwd, context.userId, currentSessionId());
   const scratchpadResource = (name: string, lexical: string, resolved: string) =>
-    scratchpadResourceForPath(context.cwd, context.userId, currentSessionId(), lexical, resolved, name !== 'file_read');
+    scratchpadResourceForPath(context.cwd, context.userId, currentSessionId(), lexical, resolved, !readFileTools.has(name));
   const internalResource = (name: string, lexical: string, resolved: string) =>
     scratchpadResource(name, lexical, resolved) ?? (name === 'file_read'
       ? planStorage?.toolResultResource?.(currentSessionId(), context.cwd, lexical, resolved) ??
@@ -211,7 +213,7 @@ export async function toAgentToolSet(
     const additionalWorkingDirectories = permissionPolicy.getAdditionalWorkingDirectories();
     const security = new SecurityEngine(workspace, [...additionalWorkingDirectories.keys()]);
     const resolved = await security.resolvePathForPermissionCheck(input.path);
-    const readable = ['file_read', 'file_edit', 'file_patch', 'notebook_edit'].includes(name);
+    const readable = readFileTools.has(name) || ['file_edit', 'file_patch', 'NotebookEdit'].includes(name);
     if (readable) {
       security.assertReadablePath(lexical);
       security.assertReadablePath(resolved);
@@ -225,13 +227,13 @@ export async function toAgentToolSet(
     if (outsideWorkingDirectory && lexical !== resolved) throw new Error('Path resolves outside workspace; use the canonical target.');
     // Ocean's edit tools return a full-content preview. An external Edit
     // rule must not expose content restricted by a separate Read rule.
-    if (outsideWorkingDirectory && ['file_edit', 'file_patch', 'notebook_edit'].includes(name) &&
+    if (outsideWorkingDirectory && ['file_edit', 'file_patch', 'NotebookEdit'].includes(name) &&
         [lexical, resolved].some(candidate => permissionPolicy.internalPathRestriction(candidate, false))) {
       throw new Error('External edit requires Read permission for its content preview.');
     }
-    const explicitReadAllowed = name === 'file_read' && [lexical, resolved].every(candidate => permissionPolicy.allowsExternalRead(candidate, workspace));
-    const explicitEditAllowed = name !== 'file_read' && outsideWorkingDirectory && [lexical, resolved].every(candidate => permissionPolicy.allowsExternalEdit(name, candidate, workspace));
-    const check = name === 'file_read' ? checkReadPermissionForTool : checkWritePermissionForTool;
+    const explicitReadAllowed = readFileTools.has(name) && [lexical, resolved].every(candidate => permissionPolicy.allowsExternalRead(candidate, workspace));
+    const explicitEditAllowed = !readFileTools.has(name) && outsideWorkingDirectory && [lexical, resolved].every(candidate => permissionPolicy.allowsExternalEdit(name, candidate, workspace));
+    const check = readFileTools.has(name) ? checkReadPermissionForTool : checkWritePermissionForTool;
     const original = permissionPolicy.evaluateDecision(name, input);
     const resource = allowInternalResource && !original.managedRulesOnly &&
       original.action !== 'deny' && !(original.action === 'ask' && original.source !== 'default')
@@ -655,7 +657,7 @@ export async function toAgentToolSet(
         } : {}),
         // Command permissions are checked against the same resolved execution
         // context as the tool. Protected configuration stays interactive.
-        ...(['file_write', 'file_edit', 'file_patch', 'notebook_edit', 'bash', 'powershell'].includes(name) ? {
+        ...(['file_write', 'file_edit', 'file_patch', 'NotebookEdit', 'bash', 'powershell'].includes(name) ? {
           commandGrantEligible: async (input: any) => {
             if (!permissionPolicy.allowsCommandGrant(name, input)) return false;
             try {
@@ -872,7 +874,7 @@ export async function toAgentToolSet(
                   const allowedInternal = (lexical: string, canonical: string) =>
                     result.internalResource === true && currentSessionId() === execution.sessionId &&
                     !!internalResource(name, lexical, canonical);
-                  if (name === 'file_read') authorizeExternalRead = (lexical, canonical) =>
+                  if (readFileTools.has(name)) authorizeExternalRead = (lexical, canonical) =>
                     bound(lexical, canonical) && (allowedInternal(lexical, canonical) || permissionPolicy.allowsExternalRead(canonical, execution.cwd));
                   else authorizeExternalEdit = (lexical, canonical) =>
                     bound(lexical, canonical) && (allowedInternal(lexical, canonical) || permissionPolicy.allowsExternalEdit(name, canonical, execution.cwd));
@@ -1051,7 +1053,7 @@ export async function toAgentToolSet(
 }
 
 function isAllowedDuringPlan(name: string, input: any): boolean {
-  if (['file_read', 'grep', 'glob', 'activate_skill', 'lsp'].includes(name)) return true;
+  if (['file_read', 'NotebookRead', 'grep', 'glob', 'activate_skill', 'lsp'].includes(name)) return true;
   if (name === 'project_memory') return input?.action === 'list';
   if (name === 'bash') return isPlanReadOnlyGit(input);
   if (name !== 'local_git') return false;

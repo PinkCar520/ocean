@@ -157,7 +157,7 @@ export function createBashTool() {
 
 // ─── File Read Tool ───────────────────────────────────────────
 
-export function createFileReadTool(notebookSnapshots?: NotebookSnapshots) {
+export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebookOnly = false) {
   return {
     name: 'file_read',
     description: `Read a workspace UTF-8 text file, Jupyter notebook, or PNG, JPEG, GIF, or WebP image. offset is a 0-based text line number; limit is at most ${MAX_READ_LINES} lines. For text files over ${MAX_READ_BYTES / 1024 / 1024} MB, supply an explicit limit. Images and notebooks have a ${MAX_READ_BYTES / 1024 / 1024} MB limit. Text output is capped at ${MAX_READ_CHARS} characters.`,
@@ -197,6 +197,9 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots) {
           security.assertReadablePath(lexical);
           security.assertReadablePath(resolved);
           filePath = resolved;
+        }
+        if (notebookOnly && (path.extname(input.path).toLowerCase() !== '.ipynb' || path.extname(filePath).toLowerCase() !== '.ipynb')) {
+          throw new Error('Notebook path must end in .ipynb.');
         }
         ctx.verifyCheckpointPolicy?.();
         const handle = await fs.open(filePath, 'r');
@@ -781,5 +784,15 @@ export function createGlobTool(canRead?: (file: string) => boolean) {
         };
       }
     },
+  };
+}
+
+/** Explicit notebook tool sharing the bounded Read executor and session snapshot. */
+export function createNotebookReadTool(snapshots: NotebookSnapshots) {
+  return {
+    ...createFileReadTool(snapshots, true),
+    name: 'NotebookRead',
+    description: 'Read a Jupyter notebook (.ipynb), including bounded cell content and outputs. Use this before NotebookEdit in the same session.',
+    inputSchema: z.object({ path: z.string().min(1).max(4096).refine(value => /\.ipynb$/i.test(value), 'Notebook path must end in .ipynb.') }).strict(),
   };
 }

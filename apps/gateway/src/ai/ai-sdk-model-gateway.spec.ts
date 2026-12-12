@@ -8,7 +8,7 @@ jest.mock('./model.factory', () => ({
 import { toUiMessage } from './ai-sdk-model-gateway';
 
 it('feeds notebook text and images back as multimodal tool content', () => {
-  const message = toUiMessage({ role: 'tool', toolCallId: 'call', toolName: 'local_notebook_read', result: {
+  const message = toUiMessage({ role: 'tool', toolCallId: 'call', toolName: 'NotebookRead', result: {
     kind: 'notebook', parts: [{ type: 'text', text: 'cell' }, { type: 'image', mediaType: 'image/png', base64: 'aGVsbG8=' }],
   } });
   expect(message.content[0]).toMatchObject({ output: { type: 'content', value: [

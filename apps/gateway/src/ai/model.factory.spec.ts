@@ -54,7 +54,7 @@ it('routes chat-completions notebook images into a model-visible user message', 
   expect(model.middleware).toBe(chatImageMiddleware);
   const result = await model.middleware.transformParams({ params: { prompt: [
     { role: 'assistant', content: [] },
-    { role: 'tool', content: [{ type: 'tool-result', toolCallId: '1', toolName: 'local_notebook_read', output: { type: 'content', value: [
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: '1', toolName: 'NotebookRead', output: { type: 'content', value: [
       { type: 'text', text: 'cell output' },
       { type: 'file', mediaType: 'image/png', data: { type: 'data', data: 'aGVsbG8=' } },
     ] } }] },

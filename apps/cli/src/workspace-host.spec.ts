@@ -24,9 +24,9 @@ test('requires authenticated Host identity and keeps legacy execution off the De
   const request = handler('rpc_request');
   const params = { sessionId: 'session', path: 'note.ipynb' };
 
-  await request({ id: 'before-auth', method: 'notebook_read', params });
+  await request({ id: 'before-auth', method: 'NotebookRead', params });
   handler('rpc_identity')({ hostId: 'other', workId: 'alice' });
-  await request({ id: 'wrong-host', method: 'notebook_read', params });
+  await request({ id: 'wrong-host', method: 'NotebookRead', params });
   expect(run).not.toHaveBeenCalled();
 
   handler('rpc_identity')({ hostId: 'desktop', workId: 'alice' });
@@ -38,8 +38,8 @@ test('requires authenticated Host identity and keeps legacy execution off the De
     });
   }
   expect(run).not.toHaveBeenCalled();
-  await request({ id: 'read', method: 'notebook_read', params });
-  expect(run).toHaveBeenCalledWith('notebook_read', params, 'alice', 'read');
+  await request({ id: 'read', method: 'NotebookRead', params });
+  expect(run).toHaveBeenCalledWith('NotebookRead', params, 'alice', 'read');
 
   handler('disconnect')('transport close');
   expect(parent.postMessage).toHaveBeenLastCalledWith('reconnecting');

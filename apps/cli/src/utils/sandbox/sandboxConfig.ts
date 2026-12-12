@@ -174,8 +174,8 @@ export interface SandboxPolicy {
   enabledPlatforms?: readonly SandboxPlatform[];
   config?: SandboxRuntimeConfig;
 }
-const READ = ['Read', 'file_read', 'local_file_read', 'local_notebook_read'];
-const WRITE = ['Edit', 'Write', 'file_edit', 'file_write', 'local_file_edit', 'file_patch', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit'];
+const READ = ['Read', 'file_read', 'local_file_read', 'NotebookRead'];
+const WRITE = ['Edit', 'Write', 'file_edit', 'file_write', 'local_file_edit', 'file_patch', 'NotebookEdit'];
 /** Reference rule paths have different semantics from sandbox settings.
  * Accept only rooted literal paths or a recursive suffix. Fail closed for
  * unsupported patterns rather than silently weakening OS-level restrictions. */

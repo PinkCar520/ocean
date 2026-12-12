@@ -150,7 +150,7 @@ describe('workspace snapshot contract', () => {
 
 describe('restricted Workspace Host method profile', () => {
   it('keeps the existing file, notebook and language tooling methods', () => {
-    for (const method of ['notebook_read', 'notebook_edit', 'file_read', 'file_write', 'file_edit', 'file_patch', 'lsp']) {
+    for (const method of ['NotebookRead', 'NotebookEdit', 'file_read', 'file_write', 'file_edit', 'file_patch', 'lsp']) {
       expect(workspaceHostMethodSchema.parse(method)).toBe(method);
     }
   });
@@ -160,4 +160,10 @@ describe('restricted Workspace Host method profile', () => {
       expect(workspaceHostMethodSchema.safeParse(method).success).toBe(false);
     }
   });
+});
+
+it('rejects retired notebook RPC methods rather than routing them through aliases', () => {
+  for (const method of ['notebook_read', 'notebook_edit', 'local_notebook_read', 'local_notebook_edit']) {
+    expect(workspaceHostMethodSchema.safeParse(method).success).toBe(false);
+  }
 });

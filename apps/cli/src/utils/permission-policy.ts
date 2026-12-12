@@ -162,7 +162,7 @@ export class PermissionPolicy {
     const decision = evaluateToolDecision(toolName, policy.rules, { path: target }, policy.settings.mode, policy.policyVersion);
     if (decision.action !== 'allow' || decision.source !== 'rule') return false;
     const rules = policy.rules.filter(rule => rule.action === 'allow' &&
-      /^(?:Edit|Write|file_edit|file_write|file_patch|notebook_edit|NotebookEdit|local_file_edit|local_notebook_edit)\(.+\)$/.test(rule.pattern) &&
+      /^(?:Edit|Write|file_edit|file_write|file_patch|NotebookEdit|local_file_edit)\(.+\)$/.test(rule.pattern) &&
       !/\(\*\)$/.test(rule.pattern));
     const explicit = evaluateToolDecision(toolName, rules, { path: target }, 'default', policy.policyVersion);
     return explicit.action === 'allow' && explicit.source === 'rule' &&
@@ -176,7 +176,7 @@ export class PermissionPolicy {
     if (policy.invalid || this.internalPathRestriction(target, false)) return false;
     if (this.allowsExternalEdit('file_edit', target, workspace)) return true;
     const rules = policy.rules.filter(rule => rule.action === 'allow' &&
-      /^(?:Read|file_read|local_file_read|local_notebook_read)\(.+\)$/.test(rule.pattern) &&
+      /^(?:Read|file_read|local_file_read|NotebookRead)\(.+\)$/.test(rule.pattern) &&
       !/\(\*\)$/.test(rule.pattern));
     const result = evaluateToolDecision('file_read', rules, { path: target }, 'default', policy.policyVersion);
     return result.action === 'allow' && result.source === 'rule';

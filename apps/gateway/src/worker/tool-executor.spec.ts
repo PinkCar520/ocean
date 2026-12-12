@@ -548,14 +548,14 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
     const broker = { request: jest.fn().mockResolvedValue({ path: 'n.ipynb', mode: 'replace' }) };
     const pending = createExecutor();
     for (const tool of createDeviceTools(broker as never)) pending.registry.register(tool);
-    const job = toolJob({ name: 'local_notebook_edit', idempotencyKey: 'notebook-1', input: { path: 'n.ipynb', cell_id: 'c1', new_source: 'x' } });
+    const job = toolJob({ name: 'NotebookEdit', idempotencyKey: 'notebook-1', input: { path: 'n.ipynb', cell_id: 'c1', new_source: 'x' } });
     await pending.executor.execute(job);
     expect(pending.tx.runApproval.create).toHaveBeenCalled();
     expect(broker.request).not.toHaveBeenCalled();
-    const approved = createExecutor({ approval: { status: 'approved', toolName: 'local_notebook_edit', args: { path: 'n.ipynb', cell_id: 'c1', new_source: 'x' } } });
+    const approved = createExecutor({ approval: { status: 'approved', toolName: 'NotebookEdit', args: { path: 'n.ipynb', cell_id: 'c1', new_source: 'x' } } });
     for (const tool of createDeviceTools(broker as never)) approved.registry.register(tool);
     await approved.executor.execute(job);
-    expect(broker.request).toHaveBeenCalledWith('notebook_edit', { path: 'n.ipynb', mode: 'replace', cell_id: 'c1', new_source: 'x' }, { runId: 'run_1', userId: 'user_1', toolCallId: 'tc_1' });
+    expect(broker.request).toHaveBeenCalledWith('NotebookEdit', { path: 'n.ipynb', mode: 'replace', cell_id: 'c1', new_source: 'x' }, { runId: 'run_1', userId: 'user_1', toolCallId: 'tc_1' });
   });
 
   it.each([

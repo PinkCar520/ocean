@@ -345,7 +345,7 @@ describe('RunService', () => {
     const snapshot = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'edit notebook' });
     const runId = snapshot.run.id;
     runs.get(runId).status = 'waiting_for_approval';
-    const toolCall = { id: 'tc_1', name: 'local_notebook_edit', input: { path: 'n.ipynb', cell_id: 'c', new_source: 'x' }, idempotencyKey: 'tc_1' };
+    const toolCall = { id: 'tc_1', name: 'NotebookEdit', input: { path: 'n.ipynb', cell_id: 'c', new_source: 'x' }, idempotencyKey: 'tc_1' };
     const approvalId = seedApproval({ runId, status: 'pending', stepInput: toolCall });
     const result = await service.decideExternalApproval(approvalId, 'user_1', 'approved');
     expect(result.status).toBe('approved');
@@ -357,9 +357,9 @@ describe('RunService', () => {
     const snapshot = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'edit notebook' });
     const runId = snapshot.run.id;
     runs.get(runId).status = 'waiting_for_approval';
-    const noSession = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'local_notebook_edit', input: { path: 'n.ipynb' } } });
+    const noSession = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'NotebookEdit', input: { path: 'n.ipynb' } } });
     await expect(service.decideApproval(runId, noSession, 'user_1', 'approved', 'session')).rejects.toThrow('session-scoped');
-    const withSession = seedApproval({ runId, status: 'pending', sessionId: 'session_1', stepInput: { id: 'tc_2', name: 'local_notebook_edit', input: { path: 'n.ipynb' } } });
+    const withSession = seedApproval({ runId, status: 'pending', sessionId: 'session_1', stepInput: { id: 'tc_2', name: 'NotebookEdit', input: { path: 'n.ipynb' } } });
     await service.decideApproval(runId, withSession, 'user_1', 'approved', 'session');
     expect(approvals.get(withSession).scope).toBe('session');
   });
@@ -381,7 +381,7 @@ describe('RunService', () => {
     const snapshot = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'edit notebook' });
     const runId = snapshot.run.id;
     runs.get(runId).status = 'waiting_for_approval';
-    const approvalId = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'local_notebook_edit', input: { path: 'n.ipynb' } } });
+    const approvalId = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'NotebookEdit', input: { path: 'n.ipynb' } } });
     await expect(service.decideExternalApproval(approvalId, 'other', 'approved')).rejects.toThrow('not found');
     const result = await service.decideExternalApproval(approvalId, 'user_1', 'rejected');
     expect(result.status).toBe('rejected');
@@ -392,7 +392,7 @@ describe('RunService', () => {
   it('allows only one concurrent Run approval decision and never resumes a cancelled Run', async () => {
     const snapshot = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'edit notebook' });
     const runId = snapshot.run.id;
-    const approvalId = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'local_notebook_edit', input: { path: 'n.ipynb' } } });
+    const approvalId = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'NotebookEdit', input: { path: 'n.ipynb' } } });
     await Promise.all([
       service.decideApproval(runId, approvalId, 'user_1', 'approved'),
       service.decideApproval(runId, approvalId, 'user_1', 'rejected'),

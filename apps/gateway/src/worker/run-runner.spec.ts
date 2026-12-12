@@ -174,8 +174,8 @@ describe('RunRunner', () => {
     tx.runStep.findFirst.mockImplementation(async ({ where }: any) => {
       if (where?.kind === 'model_call') return {
         seq: 1, output: { toolCalls: [
-          { id: 'first', name: 'local_notebook_edit', input: {} },
-          { id: 'second', name: 'local_notebook_edit', input: {} },
+          { id: 'first', name: 'NotebookEdit', input: {} },
+          { id: 'second', name: 'NotebookEdit', input: {} },
         ] },
       };
       if (where?.kind === 'tool_call' && where?.status === 'started') return null;
@@ -232,8 +232,8 @@ describe('RunRunner', () => {
     const { runner, tx, outbox, gateway } = createRunner({ id: 'run_1', userId: 'user_1', status: 'running' });
     tx.runStep.findFirst.mockImplementation(async ({ where }: any) => {
       if (where?.kind === 'model_call') return { seq: 1, output: { toolCalls: [
-        { id: 'first', name: 'local_notebook_edit', input: {} },
-        { id: 'second', name: 'local_notebook_edit', input: {} },
+        { id: 'first', name: 'NotebookEdit', input: {} },
+        { id: 'second', name: 'NotebookEdit', input: {} },
       ] } };
       return null;
     });
@@ -247,8 +247,8 @@ describe('RunRunner', () => {
     const { runner, tx, outbox } = createRunner({ id: 'run_1', userId: 'user_1', status: 'running' });
     tx.runStep.findFirst.mockImplementation(async ({ where }: any) => {
       if (where?.kind === 'model_call') return { seq: 3, output: { toolCalls: [
-        { id: 'current-first', name: 'local_notebook_edit', input: {} },
-        { id: 'current-second', name: 'local_notebook_edit', input: {} },
+        { id: 'current-first', name: 'NotebookEdit', input: {} },
+        { id: 'current-second', name: 'NotebookEdit', input: {} },
       ] } };
       return null;
     });
@@ -262,8 +262,8 @@ describe('RunRunner', () => {
     tx.runStep.findFirst.mockImplementation(async ({ where }: any) => {
       if (where?.kind === 'model_call') return {
         seq: 1, output: { toolCalls: [
-          { id: 'first', name: 'local_notebook_edit', input: {} },
-          { id: 'second', name: 'local_notebook_edit', input: {} },
+          { id: 'first', name: 'NotebookEdit', input: {} },
+          { id: 'second', name: 'NotebookEdit', input: {} },
         ] },
       };
       return null;
@@ -283,8 +283,8 @@ describe('RunRunner', () => {
     tx.runStep.findFirst.mockImplementation(async ({ where }: any) => {
       if (where?.kind === 'model_call') return {
         seq: 1, output: { toolCalls: [
-          { id: 'first', name: 'local_notebook_edit', input: {} },
-          { id: 'second', name: 'local_notebook_edit', input: {} },
+          { id: 'first', name: 'NotebookEdit', input: {} },
+          { id: 'second', name: 'NotebookEdit', input: {} },
         ] },
       };
       return null;
@@ -320,8 +320,8 @@ describe('RunRunner', () => {
 
   it('rejects duplicate tool IDs using the shared Core decision contract', async () => {
     const calls = [
-      { id: 'duplicate', name: 'local_notebook_edit', input: {} },
-      { id: 'duplicate', name: 'local_notebook_edit', input: {} },
+      { id: 'duplicate', name: 'NotebookEdit', input: {} },
+      { id: 'duplicate', name: 'NotebookEdit', input: {} },
     ];
     const { runner, outbox } = createRunner(
       { id: 'run_1', userId: 'user_1', status: 'queued', input: 'work' },
@@ -390,7 +390,7 @@ describe('RunRunner', () => {
     gateway.generate.mockImplementation(async ({ onDelta }: any) => {
       tx.agentRun.updateMany.mockResolvedValue({ count: 0 });
       await onDelta('x'.repeat(100));
-      return { text: 'late', toolCalls: [{ id: 'call', name: 'local_notebook_edit', input: {} }] };
+      return { text: 'late', toolCalls: [{ id: 'call', name: 'NotebookEdit', input: {} }] };
     });
     expect(await runner.execute(job)).toMatchObject({ status: 'succeeded' });
     expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();

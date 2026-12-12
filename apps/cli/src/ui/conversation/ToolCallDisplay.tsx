@@ -19,7 +19,7 @@ export function projectToolHistory(messages: readonly ModelMessage[]): Map<numbe
 }
 
 const names: Record<string, string> = { bash: 'Bash', powershell: 'PowerShell', file_read: 'Read',
-  file_write: 'Write', file_edit: 'Edit', file_patch: 'Patch', notebook_edit: 'Edit notebook',
+  file_write: 'Write', file_edit: 'Edit', file_patch: 'Patch', NotebookEdit: 'Edit notebook', NotebookRead: 'Read notebook',
   grep: 'Search', glob: 'Find files', task_plan: 'Plan', activate_skill: 'Skill', local_git: 'Git' };
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 // Tool output is untrusted. Never write terminal control sequences to Ink.
@@ -118,7 +118,7 @@ export function specializedToolResult(call: DisplayToolCall, result: unknown, ex
     }
     return lines;
   }
-  if (call.name === 'notebook_edit' && count(data.cellCount)) return [{ text: 'Notebook updated · ' + data.cellCount + ' cells' }];
+  if (call.name === 'NotebookEdit' && count(data.cellCount)) return [{ text: 'Notebook updated · ' + data.cellCount + ' cells' }];
   if (call.name === 'grep' && Array.isArray(data.matches) && typeof data.mode === 'string') {
     const n = data.matches.length;
     const label = data.mode === 'files_with_matches' || data.mode === 'count' ? (n === 1 ? 'file' : 'files')

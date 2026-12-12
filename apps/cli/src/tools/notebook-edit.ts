@@ -38,7 +38,7 @@ async function readBounded(pathname: string, signal?: AbortSignal): Promise<Buff
 
 export function createNotebookEditTool(snapshots: NotebookSnapshots) {
   return {
-    name: 'notebook_edit',
+    name: 'NotebookEdit',
     description: 'Replace, insert, or delete a Jupyter notebook cell. Read the notebook first. Insert without cell_id prepends; changing code clears its execution outputs.',
     requiresApproval: true,
     inputSchema,

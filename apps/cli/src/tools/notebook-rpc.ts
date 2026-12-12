@@ -1,6 +1,6 @@
 import { executeTool } from './base.js';
 import * as path from 'node:path';
-import { createFileReadTool, createFileWriteTool, createFileEditTool, createFilePatchTool } from './core-tools.js';
+import { createFileReadTool, createNotebookReadTool, createFileWriteTool, createFileEditTool, createFilePatchTool } from './core-tools.js';
 import { createLspTool } from './lsp.js';
 import { createNotebookEditTool } from './notebook-edit.js';
 import { NotebookSnapshots } from '../utils/notebook-snapshots.js';
@@ -16,6 +16,7 @@ function isWithinRoot(rootPath: string, targetPath: string): boolean {
 export function createNotebookRpc(workspace?: string, hostId?: string) {
   const snapshots = new NotebookSnapshots();
   const read = createFileReadTool(snapshots);
+  const notebookRead = createNotebookReadTool(snapshots);
   const edit = createNotebookEditTool(snapshots);
   const write = createFileWriteTool();
   const fileEdit = createFileEditTool();
@@ -25,9 +26,9 @@ export function createNotebookRpc(workspace?: string, hostId?: string) {
     if (!workspaceHostMethodSchema.safeParse(method).success) throw new Error('Method is unavailable on Workspace Host.');
     if (typeof params.sessionId !== 'string' || !params.sessionId) throw new Error('Device RPC requires a session.');
     if (typeof params.path !== 'string') throw new Error('File path is required.');
-    if ((method === 'notebook_read' || method === 'notebook_edit') && path.extname(params.path).toLowerCase() !== '.ipynb') throw new Error('Notebook path must end in .ipynb.');
+    if ((method === 'NotebookRead' || method === 'NotebookEdit') && path.extname(params.path).toLowerCase() !== '.ipynb') throw new Error('Notebook path must end in .ipynb.');
     const { sessionId, ...input } = params;
-    const isRead = method === 'file_read' || method === 'notebook_read' || method === 'lsp';
+    const isRead = method === 'file_read' || method === 'NotebookRead' || method === 'lsp';
     let activeWorkspace: string;
     if (hostId) {
       const parsed = workspaceSnapshotSchema.safeParse(params.workspaceSnapshot);
@@ -55,11 +56,11 @@ export function createNotebookRpc(workspace?: string, hostId?: string) {
       activeWorkspace = workspace;
       delete input.workspaceSnapshot;
     }
-    const { action, source } = new PermissionPolicy(activeWorkspace).evaluateDecision(method === 'notebook_read' ? 'file_read' : method, input);
+    const { action, source } = new PermissionPolicy(activeWorkspace).evaluateDecision(method, input);
     if (source === 'invalid') throw new Error('Local permission settings are invalid or unsafe; check the workspace and user settings.');
     if (action === 'deny' || (isRead && action !== 'allow')) throw new Error('Local permission policy denied this device operation.');
     const context = { cwd: activeWorkspace, userId, sessionId, toolCallId };
-    const registry = { file_read: read, notebook_read: read, file_write: write, file_edit: fileEdit, file_patch: patch, notebook_edit: edit, lsp };
+    const registry = { file_read: read, NotebookRead: notebookRead, file_write: write, file_edit: fileEdit, file_patch: patch, NotebookEdit: edit, lsp };
     const result = await executeTool(registry[method], input, context);
     if (result.errorCode === 'validation') throw new Error(`Invalid ${method.replace('_', ' ')}: ${result.error}`);
     if (result.error) throw new Error(result.error);

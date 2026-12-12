@@ -87,7 +87,7 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
 
 /** Resolve a settings file's permission mode while retaining its rule lists. */
 export function parsePermissionSettings(value: unknown): PermissionSettings | null {
-  if (!isPermissionSettings(value)) return null;
+  if (!isPermissionSettings(value) || hasRetiredNotebookSettings(value)) return null;
   const mode = value.mode ?? value.permissions?.defaultMode;
   return mode === undefined ? value : { ...value, mode };
 }
@@ -111,6 +111,21 @@ export function wildcardToRegex(pattern: string): RegExp {
 
 export function matchRule(pattern: string, toolName: string): boolean {
   return wildcardToRegex(pattern).test(toolName);
+}
+
+const retiredNotebookNames = ['notebook_read', 'notebook_edit', 'local_notebook_read', 'local_notebook_edit'] as const;
+function retiredNotebookRule(pattern: string): boolean {
+  const { toolName } = permissionRuleValueFromString(pattern);
+  const matches = wildcardToRegex(toolName);
+  return retiredNotebookNames.some(name => matches.test(name) &&
+    !matches.test(name.endsWith('_read') ? 'NotebookRead' : 'NotebookEdit'));
+}
+function hasRetiredNotebookSettings(settings: PermissionSettings): boolean {
+  const patterns = [...(settings.rules ?? []).map(rule => rule.pattern),
+    ...(['allow', 'ask', 'deny'] as const).flatMap(action => [
+      ...(settings[action] ?? []), ...(settings.permissions?.[action] ?? []),
+    ])];
+  return patterns.some(retiredNotebookRule);
 }
 
 export function normalizeRules(settings: PermissionSettings, origin?: PermissionRuleOrigin): NormalizedRule[] {
@@ -192,6 +207,9 @@ export function evaluateToolDecision(
   policyVersion = 'unversioned',
   mcpServer?: string,
 ): PermissionDecision {
+  if (retiredNotebookNames.some(name => name === toolName) || rules.some(rule => retiredNotebookRule(rule.pattern))) {
+    return decision('deny', 'Retired notebook tool identity in active policy; migrate settings before execution.', policyVersion, 'invalid');
+  }
   // Both Hosts enforce recognized subcommand restrictions. Normalized
   // candidates are strictly deny/ask evidence, never additional Allow inputs.
   let shellRestrictions:string[]|undefined;
@@ -262,8 +280,8 @@ export function evaluatePermissionDecision(
   mcpServer?: string,
   options: { sessionGrant?: boolean; policyVersion?: string; internalResources?: boolean } = {},
 ): PermissionDecision {
-  if (!isPermissionSettings(settings)) {
-    return decision('deny', 'Invalid permission settings; denying by default.', 'invalid', 'invalid');
+  if (!parsePermissionSettings(settings) || retiredNotebookNames.some(name => name === toolName) || rules.some(rule => retiredNotebookRule(rule.pattern))) {
+    return decision('deny', 'Invalid permission settings or retired notebook identity; denying by default.', 'invalid', 'invalid');
   }
   const policyVersion = options.policyVersion ?? permissionPolicyVersion(settings, rules);
   const servers = settings.mcp?.servers;
@@ -326,15 +344,21 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
     file_edit: ['local_file_edit', 'file_edit', 'Edit'],
     file_write: ['file_write', 'Write', 'Edit'],
     file_patch: ['file_patch', 'Edit'],
-    notebook_edit: ['notebook_edit', 'NotebookEdit', 'Edit'],
-    local_notebook_edit: ['local_notebook_edit', 'notebook_edit', 'NotebookEdit', 'Edit'],
-    local_notebook_read: ['local_notebook_read', 'file_read', 'Read'],
     local_git: ['local_git', 'Git'],
     activate_skill: ['activate_skill', 'Skill'],
     lsp: ['lsp', 'local_lsp', 'LSP'],
     local_lsp: ['lsp', 'local_lsp', 'LSP'],
   };
   const names = [...(Object.hasOwn(aliases, toolName) ? aliases[toolName] : [toolName])];
+  // Reference filesystem operation rules are distinct from tool identities.
+  // Scoped Read/Edit rules apply to notebook filesystem operations.
+  // Preserve restrictions, never inherit whole-tool allows.
+  if (toolName === 'NotebookRead' || toolName === 'NotebookEdit') {
+    if (parsed.ruleContent !== undefined || rule.action !== 'allow') {
+      names.push(toolName === 'NotebookRead' ? 'Read' : 'Edit');
+    }
+    if (toolName === 'NotebookRead' && rule.action !== 'allow') names.push('file_read', 'local_file_read');
+  }
   const server = mcpServer ?? /^mcp__(.+?):/.exec(toolName)?.[1]
     ?? /^mcp__(.+?)__/.exec(toolName)?.[1];
   if (server) {
@@ -373,7 +397,7 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
         matchesPowerShellRestriction(content.trim(), candidate, rule.action);
     });
   }
-  if (['Edit', 'Write', 'Read', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit', 'local_notebook_read',
+  if (['Edit', 'Write', 'Read', 'NotebookEdit', 'NotebookRead',
     'file_edit', 'file_write', 'file_read', 'file_patch', 'local_file_edit', 'local_file_read', 'lsp', 'local_lsp', 'LSP'].includes(parsed.toolName)) {
     if (typeof args?.path === 'string') candidates.push(args.path);
     return candidates.some((candidate: string) => matchesFileRule(content, candidate, rule.origin));
@@ -452,14 +476,14 @@ export function getFileReadIgnorePatterns(rules: readonly NormalizedRule[], targ
 }
 
 function isFileEditTool(toolName: string): boolean {
-  return ['local_file_edit', 'local_file_write', 'local_file_patch', 'file_edit', 'file_write', 'file_patch', 'edit', 'write', 'notebook_edit', 'local_notebook_edit']
+  return ['local_file_edit', 'local_file_write', 'local_file_patch', 'file_edit', 'file_write', 'file_patch', 'edit', 'write', 'notebookedit']
     .includes(toolName.toLowerCase());
 }
 
 export function isReadOnlyTool(toolName: string, args?: any): boolean {
   if ([
     'echo', 'web.get', 'artifact.load', 'rag_search', 'getBugInfo', 'searchBugs',
-    'local_file_read', 'file_read', 'local_notebook_read', 'grep', 'glob', 'ls', 'cat', 'task_plan', 'activate_skill', 'delegate_task', 'lsp', 'local_lsp', 'cron_list', 'list_team_members',
+    'local_file_read', 'file_read', 'NotebookRead', 'grep', 'glob', 'ls', 'cat', 'task_plan', 'activate_skill', 'delegate_task', 'lsp', 'local_lsp', 'cron_list', 'list_team_members',
     'mcp__zentao:getBugInfo', 'mcp__zentao:searchBugs', 'mcp__zentao:getStoryInfo',
   ].includes(toolName)) return true;
 
@@ -611,7 +635,7 @@ export function skillCommandRuleMatches(pattern: string, toolName: string, input
   // grammar; fail closed instead of falling back to arbitrary string prefixes.
   if (parsed.ruleContent !== undefined && ![
     'Bash', 'bash', 'local_bash', 'PowerShell', 'powershell', 'local_powershell',
-    'Edit', 'Write', 'Read', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit', 'local_notebook_read',
+    'Edit', 'Write', 'Read', 'NotebookEdit', 'NotebookRead',
     'file_edit', 'file_write', 'file_read', 'file_patch', 'local_file_edit', 'local_file_read',
     'lsp', 'local_lsp', 'LSP', 'Git', 'local_git',
   ].includes(name)) return false;

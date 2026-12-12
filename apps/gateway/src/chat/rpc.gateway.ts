@@ -216,7 +216,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   // 下发指令到特定用户的 CLI 并等待返回结果
   async sendToCli(userId: string, method: string, params: any): Promise<any> {
-    if (method === 'notebook_read' || method === 'notebook_edit') {
+    if (method === 'NotebookRead' || method === 'NotebookEdit') {
       if (typeof params?.sessionId !== 'string' || !params.sessionId) throw new Error('Notebook RPC requires a session.');
       const session = await this.prisma.session.findFirst({
         where: { id: params.sessionId, user: { workId: userId } }, select: { id: true },
@@ -249,7 +249,7 @@ export class RpcGateway implements OnGatewayConnection, OnGatewayDisconnect {
   async sendWorkspaceTool(
     workId: string,
     sessionId: string | undefined,
-    method: 'file_read' | 'notebook_read' | 'notebook_edit',
+    method: 'file_read' | 'NotebookRead' | 'NotebookEdit',
     input: Record<string, unknown>,
   ): Promise<any> {
     if (sessionId) {

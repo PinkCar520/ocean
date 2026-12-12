@@ -1211,7 +1211,7 @@ async function handleCommand(
       break;
     case 'tools':
       console.log(chalk.bold('\n⚙ Available Tools:'));
-      console.log('  bash, powershell, file_read, file_write, file_edit, file_patch, notebook_edit, grep, glob, local_git, task_plan, Skills, MCP tools');
+      console.log('  bash, powershell, file_read, file_write, file_edit, file_patch, NotebookEdit, grep, glob, local_git, task_plan, Skills, MCP tools');
       break;
     case 'mcp':
       if (mcpTools.length === 0) console.log(chalk.yellow('No MCP tools available'));
