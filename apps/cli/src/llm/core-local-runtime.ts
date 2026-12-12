@@ -6,6 +6,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import type { AgentMcpHost } from '../tools/index.js';
 import type { ModelMessage } from 'ai';
 import {
+  planningIntent,
   AgentExecutionEngine,
   traceCliRun, traceCliModel, traceCliTool,
   AgentRuntime,
@@ -65,6 +66,7 @@ type CoreContextReservation = {
 };
 
 type CoreLocalOptions = {
+  planning?: 'only' | 'review';
   sessionStore: SessionStore;
   sessionId: string;
   runId: string;
@@ -160,7 +162,10 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
     throw new Error('No unfinished turn is available. Provide a new prompt.');
   }
   const runId = pending?.id ?? randomUUID();
-  await sessionStore.claimCoreTurn(session, runId, pending ? undefined : prompt, pending ? [] : followingPrompts);
+  const planning = options.planning ?? ([prompt, ...followingPrompts].some(value =>
+    typeof value === 'string' && planningIntent(value) !== 'execute') ? 'only' : undefined);
+  const recoveringPlan = !!pending && session.coreTurn?.restrictedPlanning === true;
+  await sessionStore.claimCoreTurn(session, runId, pending ? undefined : prompt, pending ? [] : followingPrompts, !!planning);
   try {
     const resume = Boolean(pending?.revision);
     if (resume) {
@@ -245,7 +250,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         throw new Error('Previous final reply has no matching Run receipt; manual recovery is required.');
       await runtime.markInterrupted(runId);
     }
-    return await executeCoreLocal({ ...options, runId, resume }, events, true);
+    return await executeCoreLocal({ ...options, runId, resume, planning: recoveringPlan ? 'only' : planning }, events, true);
   } finally {
     await sessionStore.releaseCoreTurn(sessionId, workspace, runId);
   }
@@ -257,7 +262,7 @@ export async function runOceanCoreEphemeral(
 ) {
   const { prompt, ...execution } = options;
   if (!prompt.trim()) throw new Error('An ephemeral turn requires a prompt.');
-  return executeCoreLocal({ ...execution, runId: randomUUID(),
+  return executeCoreLocal({ ...execution, runId: randomUUID(), planning: planningIntent(prompt) !== 'execute' ? 'only' : execution.planning,
     initialMessages: [{ role: 'user', content: prompt }],
   }, new MemoryRuntimeEventStore());
 }
@@ -274,6 +279,16 @@ async function executeCoreLocal(
   events: RuntimeEventStore,
   reserved = false,
 ): Promise<AgentExecutionResult> {
+  if (options.planning === 'only') {
+    const reads = new Set(['file_read', 'NotebookRead', 'grep', 'glob', 'ls']);
+    options = { ...options, delegation: undefined, agentMcpHost: undefined, skills: [],
+      tools: Object.fromEntries(Object.entries(options.tools).filter(([name]) => reads.has(name))),
+      systemPrompt: options.systemPrompt + '\nRead-only planning. Return a proposal in chat and stop. Do not implement or request execution.' };
+  } else if (options.planning === 'review') {
+    options = { ...options, delegation: undefined, agentMcpHost: undefined,
+      tools: Object.fromEntries(Object.entries(options.tools).filter(([name]) => !['delegate_task','activate_skill'].includes(name))),
+      systemPrompt: options.systemPrompt + '\nReview required. Write the proposed plan to the private plan file and use ExitPlanMode for explicit approval before implementation.' };
+  }
   const sessions = options.sessionStore;
   const serializeSessionWrite = options.serializeSessionWrite ?? (async <T>(write: () => Promise<T>) => write());
   if (!sessions && (reserved || options.resume)) throw new Error('Ephemeral turns cannot resume.');

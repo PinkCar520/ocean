@@ -1001,3 +1001,19 @@ describe('RunRunner', () => {
     expect(stepUpdate).toBeDefined();
   });
 });
+
+it('holds the exact final proposal for host review and never enqueues ask_user as an executable tool', async () => {
+  const text = '1. Read the configuration.\n2. Update tests.';
+  const { runner, tx, gateway, outbox } = createRunner({
+    id: 'run_1', userId: 'user_1', status: 'queued', input: 'review first',
+    metadata: { sessionId: 's', chatUserMessageId: 'm', interactionMode: 'auto', reviewBeforeExecution: true },
+  }, { generateResult: { text, toolCalls: [] } });
+  await expect(runner.execute(job)).resolves.toMatchObject({status:'succeeded'});
+  expect(gateway.generate).toHaveBeenCalledWith(expect.objectContaining({ tools: [], system: expect.stringContaining('human review') }));
+  expect(tx.runStep.create).toHaveBeenCalledWith(expect.objectContaining({data: expect.objectContaining({
+    status: 'started', checkpoint: { inquiry: true },
+    input: expect.objectContaining({name:'ask_user', input: {inquiries: [], planReview: { text, digest: expect.stringMatching(/^[a-f0-9]{64}$/) }}}),
+  })}));
+  expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({data:{status:'waiting_for_input'}}));
+  expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
+});

@@ -4,6 +4,7 @@ import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assert
 import { taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
+import { createPlanReview } from '../run/plan-review';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
 import { policyForRun, permitsSubagentTool, subagentToolInputSchema, type SubagentPolicy } from '../run/subagent-policy';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -239,7 +240,7 @@ export class RunRunner {
           selectedSkillGuidance: metadata?.selectedSkillGuidance,
           verifiedSkillCount: Array.isArray(metadata?.selectedSkillBindings) ? metadata.selectedSkillBindings.length : 0,
           skillBindingMode: run.parentRunId ? 'preloaded' as const : 'selected' as const,
-          toolNames: planningToolScope(intersectGatewayToolNames(toolScope.data), metadata?.planOnly),
+          toolNames: planningToolScope(intersectGatewayToolNames(toolScope.data), metadata?.planOnly || metadata?.reviewBeforeExecution),
         };
       });
 
@@ -363,6 +364,8 @@ export class RunRunner {
         modelPhaseStarted = true;
         const system = [takeover.settings?.systemPrompt, takeover.settings?.appendSystemPrompt,
           takeover.settings?.interactionMode && taskAnalysisInstructions,
+          takeover.settings?.reviewBeforeExecution === true && 'Explore read-only. Return the complete proposed plan for human review. Do not implement, request approval or call ask_user. The host handles review.',
+          takeover.settings?.approvedPlanDigest && 'The user approved the last reviewed plan. Implement only that scope and verify the result. All tool permissions remain in force.',
           takeover.settings?.planOnly === true && 'Read-only planning. Return the proposal in chat and stop. Do not implement it.',
         ]
           .filter((part): part is string => typeof part === 'string' && part.length > 0 && part.length <= 256 * 1024)
@@ -404,6 +407,15 @@ export class RunRunner {
       if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
       if (buffer.length > 0) {
         await this.flushDelta(runId, buffer);
+      }
+
+      if (takeover.settings?.reviewBeforeExecution === true && !takeover.settings.planOnly && !toolCalls.length) {
+        const review = createPlanReview(runId, fullText);
+        await this.submitToolCall(runId, userId, takeover.priority, step, review, {
+          text: fullText, toolCalls: [{ id: review.id, name: review.name, input: review.input }],
+          ...(providerUsage && { usage: providerUsage }), ...(contextBreakdown && { contextBreakdown }),
+        }, reasoning);
+        return { jobId: job.id, runId, status: 'succeeded' };
       }
 
       // Gateway's durable worker and CLI share the Core's model decision
