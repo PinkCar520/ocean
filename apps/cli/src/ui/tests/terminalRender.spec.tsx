@@ -1,4 +1,4 @@
-import { routeMouseReport } from '../terminal/liveViewport.js';
+import { routeMouseReport, useMouseReports } from '../terminal/liveViewport.js';
 import React from 'react';
 import { PassThrough, Writable } from 'node:stream';
 import { render, useInput, Text, Box } from 'ink';
@@ -1573,7 +1573,8 @@ it('keeps logo and composer outside the wheel viewport as the composer grows',as
   const items:ModelMessage[]=Array.from({length:60},(_,i)=>({role:'user',content:'WHEEL_ROW_'+i}));
   function Chat({lines}:{lines:number}){
     const route=useScrollKeybindingHandler({scrollRef:scroll,isActive:true});
-    useInput((input,key)=>{routeMouseReport(input,up=>route('',{...key,wheelUp:up,wheelDown:!up}));});
+    useMouseReports(true,up=>route('',{wheelUp:up,wheelDown:!up} as Parameters<typeof route>[1]));
+    useInput(input=>{routeMouseReport(input,()=>{});});
     return <Box height={18} flexDirection="column">
       <Box flexShrink={0}><Text>OCEAN_LOGO</Text></Box>
       <MessageList messages={items} streamingText="" isThinking={false} toolCalls={[]} toolResults={[]}

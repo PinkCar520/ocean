@@ -54,7 +54,7 @@ import { Messages } from './conversation/Messages.js';
 import { RunStatus } from './conversation/RunStatus.js';
 import type { ScrollBoxHandle } from './terminal/ScrollBox.js';
 import { useScrollKeybindingHandler } from './terminal/ScrollKeybindingHandler.js';
-import { routeMouseReport } from './terminal/liveViewport.js';
+import { routeMouseReport, useMouseReports } from './terminal/liveViewport.js';
 import { useTerminalStdout, useTerminalWindowSize } from './terminal/useTerminalStdout.js';
 import { startExecutionProgress, pauseExecutionProgress, markExecutionActivity, observeExecutionToolResult } from './conversation/executionProgress.js';
 import { TranscriptPanel, transcriptEntries } from './panels/TranscriptPanel.js';
@@ -880,10 +880,11 @@ export function InkApp(props: InkAppProps) {
     return () => { process.off('exit', restore); restore(); };
   }, [wheel, stdout]);
 
+  useMouseReports(wheel, up => {
+    handleHistoryScroll('', {wheelUp:up, wheelDown:!up} as Parameters<typeof handleHistoryScroll>[1]);
+  });
   const handleAppInput: OceanInputHandler = (input, key) => {
-    if (routeMouseReport(input, up => {
-      if (wheel) handleHistoryScroll('', {...key, wheelUp:up, wheelDown:!up});
-    })) return;
+    if (routeMouseReport(input, () => {})) return;
     if (approvalInput.current || props.approvalCoordinator.getPending().length) {
       if (key.ctrl && input === 'c') {
         inputQueue.setPaused(props.activeSession.session.id,true);

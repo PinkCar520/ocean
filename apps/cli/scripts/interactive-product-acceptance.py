@@ -423,7 +423,9 @@ def run():
             send(b'\x15')
             wait(lambda s: 'Type your query' in s, 'composer after dismissing staged command')
             query('/status')
-            wait(lambda s: 'Status: Logged In' in s and 'Identity:' in s, 'slash status')
+            wait(lambda s: re.search(r'Login\s+Logged in\b', s) and re.search(r'Identity\s+\S+', s) and 'Esc Close' in s, 'slash status account panel')
+            send(b'\x1b')
+            wait(lambda s: 'Type your query' in s, 'composer after status panel closes')
             if MCP_ONLY:
                 # Independent provider/tool path: no panel navigation or other
                 # state-suite prerequisites can prevent an MCP call from being tested.

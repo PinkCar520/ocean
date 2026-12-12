@@ -77,6 +77,9 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
     const args = [...cliTestArgs(), '-p', '--output-format', 'json', '--workspace', workspace,
       '--user', 'compaction-test', '--model', 'compaction-fixture', '--tools', 'file_read', '--setting-sources', ''];
     const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
+      // Pin the previous 24K proactive threshold in the fixture, not production.
+      // The current 200K fallback window would never compact these three steps.
+      OCEAN_AUTO_COMPACT_WINDOW: '57000', OCEAN_DISABLE_AUTO_COMPACT: '',
       OCEAN_DEBUG_LOG_LEVEL: 'debug', OCEAN_ENABLE_TELEMETRY: 'true', OTEL_SDK_DISABLED: 'false', OTEL_TRACES_EXPORTER: 'otlp',
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `http://127.0.0.1:${address.port}/v1/traces`,
       OTEL_EXPORTER_OTLP_COMPRESSION: 'none', OTEL_EXPORTER_OTLP_TRACES_COMPRESSION: 'none',

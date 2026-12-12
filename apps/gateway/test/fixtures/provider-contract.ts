@@ -27,10 +27,11 @@ export async function startProviderContract() {
       const holdFirst = user?.includes('OCEAN_RESUME_FIRST_REQUEST') &&
         !requests.some(previous => previous.messages.some(message => message.role === 'user' && message.content === user));
       const budgetRounds = user?.startsWith('OCEAN_BUDGET_ROUNDS:');
-      const budgetTool = request.tools?.some(tool => tool.function.name === 'file_read') ? 'file_read' : 'echo';
+      const advertised = new Set(request.tools?.map(tool => tool.function.name));
+      const budgetTool = advertised.has('Read') ? 'Read' : advertised.has('file_read') ? 'file_read' : 'echo';
       const budgetResults = request.messages.filter(message => message.role === 'tool' &&
         /^budget-round-[12]$/.test(message.tool_call_id ?? '')).length;
-      const holdBudgetContinuation = budgetRounds && user?.includes('resume') && budgetTool === 'file_read' &&
+      const holdBudgetContinuation = budgetRounds && user?.includes('resume') && (budgetTool === 'Read' || budgetTool === 'file_read') &&
         budgetResults === 1 && !requests.some(previous => previous.messages.some(message => message.role === 'user' && message.content === user) &&
           previous.messages.some(message => message.tool_call_id === 'budget-round-1'));
       const retryProbe = user?.startsWith('OCEAN_PROVIDER_RETRY_PROBE:');
@@ -47,7 +48,7 @@ export async function startProviderContract() {
       const parity = parityStart || parityDeny;
       const hasParityResult = request.messages.some(message => message.role === 'tool' && message.tool_call_id === 'parity-write');
       const parityResume = user?.includes('OCEAN_PARITY_RESUME');
-      const parityTool = request.tools?.some(tool => tool.function.name === 'file_write') ? 'file_write' : 'echo';
+      const parityTool = advertised.has('Write') ? 'Write' : advertised.has('file_write') ? 'file_write' : 'echo';
       if (holdFirst || holdBudgetContinuation || user?.includes('Hold provider until interrupted') ||
           (parityStart && hasParityResult)) {
         res.once('close', () => interruptedRequests.push(request));
@@ -96,12 +97,12 @@ export async function startProviderContract() {
         }] }]
         : budgetRounds ? [{ role: 'assistant', tool_calls: [{
           index: 0, id: 'budget-round-' + (budgetResults + 1), type: 'function',
-          function: { name: budgetTool, arguments: JSON.stringify(budgetTool === 'file_read'
+          function: { name: budgetTool, arguments: JSON.stringify(budgetTool === 'Read' ? { file_path: 'note.txt' } : budgetTool === 'file_read'
             ? { path: 'note.txt' } : { text: 'budget-receipt' }) },
         }] }]
         : parity ? [{ role: 'assistant', tool_calls: [{
           index: 0, id: 'parity-write', type: 'function',
-          function: { name: parityTool, arguments: JSON.stringify(parityTool === 'file_write'
+          function: { name: parityTool, arguments: JSON.stringify(parityTool === 'Write' || parityTool === 'file_write'
             ? { path: 'parity.txt', content: 'approved' } : { text: 'approved' }) },
         }] }]
         : batch ? [{ role: 'assistant', tool_calls: ['one', 'two'].map((text, index) => ({
