@@ -10,6 +10,11 @@ import type { ApprovalPromptInput } from '../ApprovalPrompt.js';
 import type { PendingApproval } from '../../../approval/ink-approval.js';
 import type { ApprovalDecision } from '../../../approval/types.js';
 import { useMultipleChoiceState } from './use-multiple-choice-state.js';
+import { useSelectState } from '../../components/CustomSelect/use-select-state.js';
+import { useSelectInput } from '../../components/CustomSelect/use-select-input.js';
+import { useMultiSelectState } from '../../components/CustomSelect/use-multi-select-state.js';
+import { normalizeFullWidthDigits, normalizeFullWidthSpace } from '../../components/CustomSelect/input-routing.js';
+import type { OptionWithDescription } from '../../components/CustomSelect/option-types.js';
 
 interface Props {
   pending: PendingApproval;
@@ -23,12 +28,24 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
   const parsed = useMemo(() => askUserQuestionInputSchema.safeParse(pending.request.args), [pending.request.args]);
   const questions: AskUserQuestion[] = parsed.success ? parsed.data.questions : [];
   const state = useMultipleChoiceState();
-  const [cursor, setCursor] = useState(0);
+  const [reviewCursor, setReviewCursor] = useState(0);
   const consumed = useRef(false);
   const question = questions[state.currentQuestionIndex];
-  const current = question ? state.questionStates[question.question] : undefined;
-  const selected = Array.isArray(current?.selectedValue) ? current.selectedValue : [];
-  const rowCount = (question?.options.length ?? 0) + 1;
+  const current = question && Object.hasOwn(state.questionStates, question.question) ? state.questionStates[question.question] : undefined;
+  // Use question-specific stable option identities; user-provided labels
+  // never collide with the Other sentinel or another question's focus.
+  const optionPrefix = String(state.currentQuestionIndex) + ':';
+  const otherValue = optionPrefix + 'other';
+  const options = useMemo<OptionWithDescription<string>[]>(() => question
+    ? [...question.options.map((option, i) => ({
+      type: 'text' as const, value: optionPrefix + i, label: option.label, description: option.description,
+    })), { type: 'text', value: otherValue, label: 'Other' }]
+    : [], [question, optionPrefix, otherValue]);
+  const labelsFor = (values: string[]) => values.flatMap(value => {
+    const i = options.findIndex(option => option.value === value);
+    const label = question?.options[i]?.label;
+    return label === undefined ? [] : [label];
+  });
   const finish = (response: unknown) => {
     const validated = resolveUserQuestions(pending.request.args, response);
     if (!validated || consumed.current) return;
@@ -39,8 +56,34 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
     if (!question) return;
     state.updateQuestionState(question.question, { selectedValue: answer }, question.multiSelect);
     state.setAnswer(question.question, answer);
-    setCursor(0);
+    setReviewCursor(0);
   };
+  const chooseSingle = (value: string) => {
+    if (value === otherValue) {
+      single.focusOption(value);
+      state.setTextInputMode(true);
+      return;
+    }
+    const [label] = labelsFor([value]);
+    if (label !== undefined) advance(label);
+  };
+  const single = useSelectState({ options, visibleOptionCount: 5, onChange: chooseSingle });
+  const singleInput = useSelectInput({ options, state: single, isDisabled: !question || question.multiSelect || state.isInTextInput });
+  const multi = useMultiSelectState({
+    options, visibleOptionCount: 5,
+    isDisabled: !question?.multiSelect || state.isInTextInput,
+    defaultValue: question?.options.flatMap((option, i) =>
+      Array.isArray(current?.selectedValue) && current.selectedValue.includes(option.label) ? [optionPrefix + i] : []) ?? [],
+    onCancel: () => finish({ status: 'dismissed' }),
+    onChange: values => {
+      if (!question) return;
+      state.updateQuestionState(question.question, { selectedValue: labelsFor(values) }, true);
+    },
+    onSubmit: values => { const labels = labelsFor(values); if (labels.length) advance(labels); },
+  });
+  const navigation = question?.multiSelect ? multi : single;
+  const cursor = question ? Math.max(0, navigation.focusedIndex - 1) : reviewCursor;
+  const selected = question?.multiSelect ? labelsFor(multi.selectedValues) : [];
   const handleInput: ApprovalPromptInput = (input, key) => {
     if (consumed.current) return;
     if (key.escape) {
@@ -49,8 +92,8 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
       return;
     }
     if (!question) {
-      if (key.leftArrow || key.backspace) { state.prevQuestion(); setCursor(0); }
-      else if (key.upArrow || key.downArrow) setCursor(previous => previous === 0 ? 1 : 0);
+      if (key.leftArrow || key.backspace) { state.prevQuestion(); setReviewCursor(0); }
+      else if (key.upArrow || key.downArrow) setReviewCursor(previous => previous === 0 ? 1 : 0);
       else if (input === '1') finish({ status: 'answered', answers: state.answers });
       else if (input === '2') finish({ status: 'dismissed' });
       else if (key.return) finish(cursor === 1 ? { status: 'dismissed' } : { status: 'answered', answers: state.answers });
@@ -67,22 +110,24 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
       }
       return;
     }
-    if ((key.leftArrow || (key.tab && key.shift)) && state.currentQuestionIndex > 0) { state.prevQuestion(); setCursor(0); return; }
-    if ((key.rightArrow || key.tab) && Object.hasOwn(state.answers, question.question)) { state.nextQuestion(); setCursor(0); return; }
-    if (key.upArrow || key.downArrow) {
-      setCursor(previous => (previous + (key.upArrow ? -1 : 1) + rowCount) % rowCount);
+    if ((key.leftArrow || (key.tab && key.shift)) && state.currentQuestionIndex > 0) { state.prevQuestion(); setReviewCursor(0); return; }
+    if ((key.rightArrow || key.tab) && Object.hasOwn(state.answers, question.question)) { state.nextQuestion(); setReviewCursor(0); return; }
+    const normalized = normalizeFullWidthDigits(input);
+    const otherIndex = question.options.length + 1;
+    // Custom text is an exclusive response under the shared answer schema;
+    // do not put the Other sentinel into a multi-select result.
+    if ((normalized === String(otherIndex) ||
+        (navigation.focusedValue === otherValue && (key.return || normalizeFullWidthSpace(input) === ' '))) &&
+        !key.ctrl && !key.meta) {
+      navigation.focusOption(otherValue);
+      state.setTextInputMode(true);
       return;
     }
-    const choice = /^[1-9]$/.test(input) && Number(input) <= rowCount ? Number(input) - 1 : cursor;
-    const numeric = /^[1-9]$/.test(input) && Number(input) <= rowCount;
-    if (!key.return && input !== ' ' && !numeric) return;
-    if (question.multiSelect && key.return && selected.length && choice !== question.options.length) { advance(selected); return; }
-    setCursor(choice);
-    if (choice === question.options.length) { state.setTextInputMode(true); return; }
-    const label = question.options[choice]?.label;
-    if (!label) return;
-    if (!question.multiSelect) { advance(label); return; }
-    state.updateQuestionState(question.question, { selectedValue: selected.includes(label) ? selected.filter(v => v !== label) : [...selected, label] }, true);
+    if (question.multiSelect) {
+      multi.handleInput(input, key);
+    } else {
+      singleInput(input, key);
+    }
   };
   useLayoutEffect(() => {
     if (!inputRouter) return;
