@@ -419,8 +419,25 @@ describe('CLI file_read tool', () => {
     await expect(tool.execute({ path: 'binary.bin' }, context)).resolves.toMatchObject({ error: 'Binary files cannot be read as text.' });
     await expect(tool.execute({ path: 'archive.zip' }, context)).resolves.toMatchObject({ error: 'Binary files cannot be read as text.' });
     await expect(tool.execute({ path: 'invalid.txt' }, context)).resolves.toMatchObject({ error: 'File is not valid UTF-8 text.' });
-    await expect(tool.execute({ path: 'large.txt' }, context)).resolves.toMatchObject({ error: expect.stringContaining('2 MB text read limit') });
+    await expect(tool.execute({ path: 'large.txt' }, context)).resolves.toMatchObject({ error: expect.stringContaining('maximum allowed size') });
     await expect(tool.execute({ path: 'directory' }, context)).resolves.toMatchObject({ error: 'Path is not a regular file.' });
+  });
+
+  it('enforces the reference whole-file byte limit unless an explicit line range is supplied', async () => {
+    const workspace = await createWorkspace();
+    const file = path.join(workspace, 'range.txt');
+    await writeFile(file, 'first\n' + 'x'.repeat(256 * 1024));
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'read-test' };
+    const tool = createFileReadTool();
+    await expect(tool.execute({ path: 'range.txt' }, context)).resolves.toMatchObject({ error: expect.stringContaining('maximum allowed size') });
+    await expect(tool.execute({ path: 'range.txt', limit: 1 }, context)).resolves.toMatchObject({ data: { content: 'first', linesRead: 1, totalLines: 2 } });
+  });
+
+  it('rejects selected output exceeding the reference token budget', async () => {
+    const workspace = await createWorkspace();
+    await writeFile(path.join(workspace, 'dense.txt'), 'a b c d '.repeat(10_000));
+    const result = await createFileReadTool().execute({ path: 'dense.txt', limit: 1 }, { cwd: workspace, userId: 'tester', sessionId: 'read-test' });
+    expect(result.error).toContain('maximum allowed tokens');
   });
 
   it('caps returned UTF-8 bytes at complete line boundaries and reports an empty range past EOF', async () => {

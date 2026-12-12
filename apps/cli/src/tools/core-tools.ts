@@ -17,7 +17,9 @@ import { SecurityEngine } from '../utils/security.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
 import { wrapWithSandbox } from '../utils/sandbox/sandboxAdapter.js';
 import { shouldUseSandbox } from '../utils/sandbox/shouldUseSandbox.js';
-import { readFileInRange } from '../utils/readFileInRange.js';
+import { FileTooLargeError, readFileInRange } from '../utils/readFileInRange.js';
+import { getDefaultFileReadingLimits, validateContentTokens } from './FileReadTool/limits.js';
+import { formatFileSize } from '../utils/format.js';
 import { hasBinaryExtension } from '../constants/files.js';
 import { semanticNumber } from '../utils/semanticNumber.js';
 import { imageMediaType } from '../utils/image-formats.js';
@@ -156,9 +158,10 @@ export function createBashTool() {
 // ─── File Read Tool ───────────────────────────────────────────
 
 export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebookOnly = false) {
+  const limits = getDefaultFileReadingLimits();
   return {
     name: 'file_read',
-    description: `Read a workspace UTF-8 text file, Jupyter notebook, or PNG, JPEG, GIF, or WebP image. offset is a 0-based text line number; limit is at most ${MAX_READ_LINES} lines. For text files over ${MAX_READ_BYTES / 1024 / 1024} MB, supply an explicit limit. Images and notebooks have a ${MAX_READ_BYTES / 1024 / 1024} MB limit. Text output is capped at ${MAX_READ_CHARS} UTF-8 bytes on complete line boundaries.`,
+    description: `Read a workspace UTF-8 text file, Jupyter notebook, or PNG, JPEG, GIF, or WebP image. offset is a 0-based text line number; limit is at most ${MAX_READ_LINES} lines. For text files over ${formatFileSize(limits.maxSizeBytes)}, supply an explicit limit. Images and notebooks have a ${MAX_READ_BYTES / 1024 / 1024} MB limit. Text output is capped at ${MAX_READ_CHARS} UTF-8 bytes on complete line boundaries and ${limits.maxTokens} estimated tokens.`,
     inputSchema: z.object({
       path: z.string().describe('Absolute or relative path to the file'),
       offset: semanticNumber(z.number().int().min(0).max(1_000_000).optional()).describe('Starting line number (0-based)'),
@@ -208,11 +211,13 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
           const ext = path.extname(filePath).toLowerCase();
           if (!IMAGE_EXTENSIONS.has(ext) && ext !== '.ipynb') {
             if (hasBinaryExtension(filePath)) throw new Error('Binary files cannot be read as text.');
-            if (info.size > MAX_READ_BYTES && input.limit === undefined) {
-              throw new Error(`File exceeds the ${MAX_READ_BYTES / 1024 / 1024} MB text read limit; split or narrow the file before reading.`);
+            if (info.size > limits.maxSizeBytes && input.limit === undefined) {
+              throw new FileTooLargeError(info.size, limits.maxSizeBytes);
             }
             const start = input.offset ?? 0;
             const range = await readFileInRange(handle, start, input.limit ?? MAX_READ_LINES, MAX_READ_CHARS, ctx.signal, { truncateOnByteLimit: true });
+            if (input.limit === undefined && range.totalBytes > limits.maxSizeBytes) throw new FileTooLargeError(range.totalBytes, limits.maxSizeBytes);
+            validateContentTokens(range.content, limits.maxTokens);
             const data = { content: range.content, path: filePath, offset: start, linesRead: range.lineCount, totalLines: range.totalLines, truncated: start > 0 || start + range.lineCount < range.totalLines || !!range.truncatedByBytes };
             return { data, ui: { uiType: 'file_preview', props: { path: filePath, content: data.content, status: 'success' } } };
           }
@@ -257,6 +262,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
         if (path.extname(filePath).toLowerCase() === '.ipynb') {
           if (input.offset !== undefined || input.limit !== undefined) throw new Error('Line ranges cannot be used with notebooks.');
           const data = { ...readNotebookForHost(decoded, MAX_READ_CHARS), path: filePath };
+          validateContentTokens(data.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'), limits.maxTokens);
           notebookSnapshots?.set(ctx.sessionId, filePath, notebookDigest(bytes));
           return { data, ui: { uiType: 'file_preview', props: { path: filePath, content: `[Notebook: ${data.cellCount} cells]`, status: 'success' } } };
         }
