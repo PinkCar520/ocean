@@ -1,7 +1,7 @@
 'use client';
 
 import { TokenUsageIndicators, type SessionTokenUsage } from './TokenUsageIndicators';
-import type { ReasoningEffort } from '@ocean/contracts';
+import { policyLabel, type ReasoningEffort } from '@ocean/contracts';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus, FileText, X as CloseIcon, Search,
@@ -171,24 +171,37 @@ export const ChatInput = React.memo(({
 
   const [isPermissionOpen, setIsPermissionOpen] = useState(false);
   const [permissionMode, setPermissionMode] = useState<string>(initialPermissionMode);
-  // plan 在 UI 上归入 acceptEdits 展示
-  const permissionTier =
-    PERMISSION_TIERS.find((m) => m.mode === permissionMode || (m.mode === 'acceptEdits' && permissionMode === 'plan')) ?? PERMISSION_TIERS[1];
-  const PermissionIcon = permissionTier.icon;
+  const [savingMode, setSavingMode] = useState(false);
+  const permissionTier = PERMISSION_TIERS.find(tier => tier.mode === permissionMode);
+  const PermissionIcon = permissionTier?.icon ?? PERMISSION_TIERS[0].icon;
+  useEffect(() => {
+    if (savingMode) return;
+    const controller = new AbortController();
+    fetch('/api/permissions/mode', { signal: controller.signal, cache: 'no-store' })
+      .then(response => response.ok ? response.json() : null)
+      .then(value => {
+        if (!controller.signal.aborted && typeof value?.mode === 'string') setPermissionMode(value.mode);
+      })
+      .catch(() => { /* Keep the last known selection when offline. */ });
+    return () => controller.abort();
+  }, [savingMode]);
+
   const handlePermissionModeChange = async (mode: string) => {
-    setPermissionMode(mode);
-    // 写 cookie 供下次 SSR 读取，刷新即保持（前端选择的真相源）
-    document.cookie = 'ocean_permission_mode=' + mode + '; path=/; max-age=31536000; samesite=lax';
-    // 同步后端，失败仅提示不回滚——前端选择已记入 cookie，不应因后端瞬时不可用而“消失”
+    if (savingMode || permissionMode === 'plan') return;
+    setSavingMode(true);
     try {
       const res = await fetch('/api/permissions/settings', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ mode }),
       });
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok || (await res.json()).effectiveMode !== mode) throw new Error('Mode was not applied');
+      setPermissionMode(mode);
+      document.cookie = 'ocean_permission_mode=' + mode + '; path=/; max-age=31536000; samesite=lax';
     } catch {
       globalToast(t('approval_center.save_failed'));
+    } finally {
+      setSavingMode(false);
     }
   };
   const voiceEditorRef = useRef<Editor | null>(null);
@@ -860,16 +873,17 @@ export const ChatInput = React.memo(({
                 <DropdownMenuTrigger asChild>
                   <button
                     className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0"
+                    disabled={savingMode}
                     title={t('chat.approval_center')}
                   >
                     <PermissionIcon
                       className={cn(
                         'size-4',
-                        permissionTier.warn && 'text-orange-500',
+                        (!permissionTier || permissionTier.warn) && 'text-orange-500',
                       )}
                     />
                     <span className="hidden sm:inline text-[11px] font-bold whitespace-nowrap">
-                      {t(`approval_center.mode_${permissionTier.key}_title`)}
+                      {policyLabel(permissionMode)}
                     </span>
                   </button>
                 </DropdownMenuTrigger>

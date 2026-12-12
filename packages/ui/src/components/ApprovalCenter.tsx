@@ -1,8 +1,9 @@
 'use client';
 
+import { policyLabel } from '@ocean/contracts';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, ExternalLink, Hand, Radar, AlertCircle } from 'lucide-react';
+import { Check, Hand, Radar } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { CHAT_OVERLAY_ROW, OVERLAY_TITLE } from './ui/overlay-styles';
 
@@ -20,7 +21,6 @@ export interface PermissionTier {
 export const PERMISSION_TIERS: PermissionTier[] = [
   { mode: 'default', key: 'ask', icon: Hand },
   { mode: 'acceptEdits', key: 'ondemand', icon: Radar },
-  { mode: 'bypassPermissions', key: 'allow', warn: true, icon: AlertCircle },
 ];
 
 export function ApprovalCenter({
@@ -33,37 +33,24 @@ export function ApprovalCenter({
   onClose?: () => void;
 }) {
   const { t } = useTranslation();
-  // plan 在 UI 上归入 acceptEdits 展示
-  const displayMode = mode === 'plan' ? 'acceptEdits' : mode;
-  const activeTier =
-    PERMISSION_TIERS.find((m) => m.mode === displayMode) ?? PERMISSION_TIERS[1];
-
   return (
     <div className="flex flex-col gap-3">
-      {/* 标题 + 了解更多 */}
       <div className="flex items-start justify-between gap-3">
         <h3 className={OVERLAY_TITLE}>
           {t('approval_center.mode_title')}
         </h3>
-        <a
-          href="https://docs.anthropic.com/en/docs/claude-code/settings"
-          target="_blank"
-          rel="noreferrer"
-          className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-        >
-          {t('approval_center.know_more')}
-          <ExternalLink className="h-3 w-3" />
-        </a>
       </div>
-
-      {/* 三档单选卡片 */}
+      {!PERMISSION_TIERS.some(tier => tier.mode === mode) && (
+        <p role="status" className="text-sm text-permission-warning">{policyLabel(mode)}</p>
+      )}
       <div className="flex flex-col gap-1">
         {PERMISSION_TIERS.map((m) => {
-          const active = activeTier.mode === m.mode;
+          const active = mode === m.mode;
           return (
             <button
               key={m.mode}
               type="button"
+              disabled={mode === 'plan'}
               aria-pressed={active}
               onClick={() => {
                 onSelectMode(m.mode);

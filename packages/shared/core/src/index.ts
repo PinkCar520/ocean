@@ -259,3 +259,4 @@ export { prepareToolIdentitySettings } from './tool-identity-settings-migration.
 export type { ToolIdentitySettingsBlocker, ToolIdentitySettingsPreparation } from './tool-identity-settings-migration.js';
 export { permissionRuleValueFromString, permissionRuleValueToString, escapeRuleContent, unescapeRuleContent, isValidPermissionRuleText } from './permissions/permissionRuleParser.js';
 export type { PermissionRuleValue } from './permissions/permissionRuleParser.js';
+export { taskAnalysisInstructions } from './taskAnalysis.js';

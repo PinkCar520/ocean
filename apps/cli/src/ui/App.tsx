@@ -1,3 +1,4 @@
+import { interactionModes, policyLabel, selectedPolicy } from '@ocean/contracts';
 import { exportConversation } from '../commands/export.js';
 import { sessionDiagnosticKey } from '../observability/sessionScope.js';
 import { buildDebugPrompt } from '../skills/bundled/debug.js';
@@ -155,7 +156,8 @@ export function InkApp(props: InkAppProps) {
     try { return commandUsageScores(promptHistory.recent()); }
     catch { return new Map<string,number>(); }
   },[promptHistory,isThinking]);
-  const permissionMode = permissionPolicy.getMode();
+  const permissionMode = policyLabel(permissionPolicy.getSelectedMode()) +
+    (permissionPolicy.getMode() === 'plan' && permissionPolicy.getSelectedMode() !== 'plan' ? ' · Planning' : '');
   const [helpQuery, setHelpQuery] = useState<string | null>(null);
   const helpOpen = helpQuery !== null;
   const helpOpening = useRef(false);
@@ -802,19 +804,20 @@ export function InkApp(props: InkAppProps) {
         // Keep existing explicit /permissions <mode> compatibility.
         if (command === 'permissions' && !args) { setPermissionsOpen(true); break; }
         const policy = permissionPolicy;
-        const modes = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'] as const;
+        const modes = interactionModes;
+        const choice = selectedPolicy(args ?? '');
         if (!args) {
-          setCommandOutput(`Permission mode: ${policy.getMode()}\nAvailable: ${modes.join(', ')}`);
+          setCommandOutput(`Permission mode: ${policyLabel(policy.getSelectedMode())}\nAvailable: ${modes.join(', ')}`);
           setCommandType('help');
-        } else if (!modes.includes(args as typeof modes[number])) {
+        } else if (!choice) {
           setCommandOutput(`Unknown mode: ${args}. Available: ${modes.join(', ')}`);
           setCommandType('error');
         } else {
           try {
-            const next = args as typeof modes[number];
+            const next = choice;
             if (props.setSessionMode) props.setSessionMode(next);
             else await policy.setWorkspaceMode(next);
-            setCommandOutput(`Permission mode: ${policy.getMode()}`);
+            setCommandOutput(`Permission mode: ${policyLabel(policy.getSelectedMode())}`);
             setCommandType('help');
           } catch (err: any) {
             setCommandOutput(`Could not change permission mode: ${err.message}`);
@@ -899,10 +902,10 @@ export function InkApp(props: InkAppProps) {
     // Approval and modal routing above retain precedence.
     if (browsingHistory) setHistorySession(undefined);
     if (key.shift && key.tab && !isThinking && !submissionGuard.isActive && props.setSessionMode) {
-      const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];
+      const next = permissionPolicy.getSelectedMode() === 'default' ? 'acceptEdits' : 'default';
       try {
-        props.setSessionMode(cycle[(cycle.indexOf(permissionMode) + 1) % cycle.length]);
-        setCommandOutput(`Permission mode: ${permissionPolicy.getMode()}`);
+        props.setSessionMode(next);
+        setCommandOutput(`Permission mode: ${policyLabel(permissionPolicy.getSelectedMode())}`);
         setCommandType('help');
       }catch(error){setCommandOutput(String(error));setCommandType('error');}
       return;

@@ -1,6 +1,5 @@
 import { realpathSync, statSync } from 'node:fs';
 import * as path from 'node:path';
-import type { PermissionMode } from '@ocean/core/permission-policy';
 import { applyPermissionUpdates, parseSessionPermissionUpdate, hasSuspiciousWindowsPathPattern, type SessionPermissionContext } from '@ocean/core';
 
 /** In-memory permission context, isolated by canonical workspace and session.
@@ -40,17 +39,15 @@ export function updateSessionPermissionContext(workspace: string, sessionId: str
   return next;
 }
 
-/** Trusted Host transition; reuse the existing session reducer. No model
- * arguments may choose the restoration mode. */
-export function transitionSessionPlanMode(workspace:string, sessionId:string, current:PermissionMode, direction:'enter'|'exit'):PermissionMode {
-  const state=readSessionPermissionContext(workspace,sessionId);
-  if(direction==='enter' && current==='plan' || direction==='exit' && current!=='plan')throw new Error('Invalid Plan mode transition.');
-  const next:PermissionMode=direction==='enter'?'plan':state.prePlanMode??'default';
-  const updated=applyPermissionUpdates(state,[{type:'setMode',mode:next,destination:'session'}]);
-  contexts.set(key(workspace,sessionId),{...updated,prePlanMode:direction==='enter' && current!=='plan'?current:undefined});
-  return next;
+// Keep selection independent of the temporary read-only restriction.
+export function transitionSessionPlanMode(workspace: string, sessionId: string, direction: 'enter' | 'exit'): void {
+  const state = readSessionPermissionContext(workspace, sessionId);
+  if (Boolean(state.planning) === (direction === 'enter')) throw new Error('Invalid Plan transition.');
+  contexts.set(key(workspace, sessionId), { ...state, planning: direction === 'enter' });
 }
 
 export function clearSessionPermissionContext(workspace: string, sessionId: string): void {
-  contexts.delete(key(workspace, sessionId));
+  const id = key(workspace, sessionId);
+  if (contexts.get(id)?.planning) contexts.set(id, { ...empty(), planning: true });
+  else contexts.delete(id);
 }

@@ -7,6 +7,7 @@ describe('buildEffectiveSystemPrompt', () => {
   it('identifies Ocean as a coding agent and asks for concise answers', () => {
     const prompt = buildEffectiveSystemPrompt(base);
     expect(prompt).toContain('You are Ocean Code');
+    expect(prompt).toContain('In both Manual and Auto');
     expect(prompt).toContain('Be concise, direct, and task-focused');
     expect(prompt).toContain('Do not list all tools');
     expect(prompt).not.toContain('银行内网 AI 助手');

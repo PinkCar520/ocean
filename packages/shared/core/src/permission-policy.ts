@@ -223,6 +223,10 @@ export function evaluateToolDecision(
   const deny = matchingRules.find((rule) => rule.action === 'deny');
   if (deny) return matchingRuleDecision(deny, policyVersion);
 
+  // A user prompt must not convert a planning restriction into a writable grant.
+  if (mode === 'plan' && toolName !== 'EnterPlanMode' && toolName !== 'ExitPlanMode' && !isReadOnlyTool(toolName, args)) {
+    return decision('deny', `Plan mode blocks ${toolName} until planning ends.`, policyVersion, 'plan', 'mode:plan');
+  }
   const ask = matchingRules.find((rule) => rule.action === 'ask');
   if (ask) {
     if (mode === 'dontAsk') {

@@ -132,3 +132,38 @@ it('serializes competing plan writers using the existing process lock and releas
   await expect(second.write('Final update',winner?.digest,()=>{})).resolves.toMatchObject({content:'Final update'});
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+it('keeps planning read-only across selection changes, reset and stale approval', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-selection-'));
+  try {
+    const policy = new PermissionPolicy(root, root, { sessionId: 's' });
+    const transition = (direction: 'enter' | 'exit', policyVersion = policy.getPolicyVersion()) =>
+      policy.applyPlanModeTransition(direction, { sessionId: 's', policyVersion });
+    const auto = () => policy.applySessionUpdates([{ type: 'setMode', destination: 'session', mode: 'acceptEdits' }]);
+    transition('enter');
+    const stale = policy.getPolicyVersion();
+    auto();
+    expect(policy.getSelectedMode()).toBe('acceptEdits');
+    expect(policy.evaluate('file_edit', { path: 'src.ts' })).toBe('deny');
+    expect(() => transition('exit', stale)).toThrow();
+    policy.clearSessionUpdates();
+    expect(policy.getMode()).toBe('plan');
+    expect(policy.getSelectedMode()).toBe('default');
+    auto();
+    expect(transition('exit')).toBe('acceptEdits');
+    expect(policy.evaluate('file_edit', { path: 'src.ts' })).toBe('allow');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('does not prompt for or grant a project write during planning even with an ask rule', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-plan-ask-'));
+  try {
+    await mkdir(join(root, '.ocean'));
+    await writeFile(join(root, '.ocean/settings.json'), JSON.stringify({ ask: ['file_edit'] }));
+    const policy = new PermissionPolicy(root, root, { sessionId: 's' });
+    expect(policy.evaluate('file_edit', { path: 'src.ts' })).toBe('ask');
+    policy.applyPlanModeTransition('enter', {sessionId: 's', policyVersion: policy.getPolicyVersion()});
+    expect(policy.evaluate('file_edit', { path: 'src.ts' })).toBe('deny');
+    expect(policy.allowsPlanFile('file_edit', join(root, 'plan.md'), 's')).toBe(false);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

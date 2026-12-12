@@ -47,6 +47,7 @@ export interface PermissionPanelSnapshot {
 }
 
 interface ResolvedPolicy {
+  selectedMode?: PermissionMode;
   settings: PermissionSettings;
   rules: ReturnType<typeof normalizeRules>;
   invalid: boolean;
@@ -240,6 +241,11 @@ export class PermissionPolicy {
     return evaluateTool(toolName, policy.rules, args, 'default') === 'ask';
   }
 
+  getSelectedMode(): PermissionMode {
+    return this.load().selectedMode ?? 'default';
+  }
+
+  /** Enforcement projection for tools that consume the legacy policy API. */
   getMode(): PermissionMode {
     return this.load().settings.mode ?? 'default';
   }
@@ -346,6 +352,9 @@ export class PermissionPolicy {
     const policy = this.load(true);
     if (!sessionId || policy.invalid || policy.settings.allowManagedPermissionRulesOnly) throw new Error('Session permission updates are unavailable.');
     if (expected && (expected.sessionId !== sessionId || expected.policyVersion !== policy.policyVersion)) throw new Error('Session or policy changed during approval.');
+    if (policy.selectedMode === 'plan' && updates.some(update => (update as {type?:string} | null)?.type === 'setMode')) {
+      throw new Error('Cannot override a configured read-only policy.');
+    }
     updateSessionPermissionContext(this.workspacePath, sessionId, updates);
     PermissionPolicy.revision++;
     this.cached = undefined;
@@ -360,6 +369,7 @@ export class PermissionPolicy {
     const mode=live.settings.mode??'default';
     if(direction==='enter' && mode==='plan')return 'Already in Plan mode.';
     if(direction==='enter' && mode==='dontAsk')return 'Plan mode entry requires interactive approval.';
+    if (direction === 'exit' && !readSessionPermissionContext(this.workspacePath, this.activeSessionId()).planning && mode === 'plan') return 'A configured read-only policy cannot be ended by plan approval.';
     if(direction==='exit' && mode!=='plan')return 'You are not in Plan mode.';
     return undefined;
   }
@@ -369,8 +379,8 @@ export class PermissionPolicy {
     const live=this.load(true);
     if(this.activeSessionId()!==sessionId||live.invalid||live.settings.mode!=='plan'||
         live.settings.allowManagedPermissionRulesOnly||!['file_read','file_write','file_edit'].includes(name))return false;
-    const original=evaluateToolDecision(name,live.rules,{path:file},'plan',live.policyVersion);
-    if(original.action==='ask'||original.action==='deny'&&original.source!=='plan')return false;
+    const original=evaluateToolDecision(name,live.rules,{path:file},'default',live.policyVersion);
+    if(original.action==='deny'||original.action==='ask'&&original.source==='rule')return false;
     return !this.internalPathRestriction(file,name!=='file_read');
   }
 
@@ -380,10 +390,10 @@ export class PermissionPolicy {
     if(blocked)throw new Error(blocked);
     if(this.activeSessionId()!==expected.sessionId||this.getPolicyVersion()!==expected.policyVersion)
       throw new Error('Session or policy changed during plan approval.');
-    const mode=transitionSessionPlanMode(this.workspacePath,expected.sessionId,this.getMode(),direction);
+    transitionSessionPlanMode(this.workspacePath, expected.sessionId, direction);
     PermissionPolicy.revision++;
     this.cached=undefined;
-    return mode;
+    return this.getMode();
   }
 
   canPersistBashSuggestions(): boolean {
@@ -433,6 +443,7 @@ export class PermissionPolicy {
   }
 
   async setWorkspaceMode(mode: PermissionMode): Promise<void> {
+    if (this.load(true).selectedMode === 'plan' && mode !== 'plan') throw new Error('Cannot override a configured read-only policy.');
     await this.updateSettings('localSettings', settings => ({ ...settings, mode }));
   }
 
@@ -587,6 +598,8 @@ export class PermissionPolicy {
       };
     }
     settings.mode = managed.mode ?? (!managed.allowManagedPermissionRulesOnly ? session.settings.mode : undefined) ?? sessionMode ?? settings.mode;
+    const selectedMode = settings.mode;
+    if (session.planning) settings.mode = 'plan';
     settings.allowManagedPermissionRulesOnly = managed.allowManagedPermissionRulesOnly === true;
     if (invalid) {
       settings = {
@@ -596,6 +609,7 @@ export class PermissionPolicy {
     }
 
     this.cached = {
+      selectedMode: invalid ? 'default' : selectedMode,
       settings,
       rules: uniquePermissionRuleIds((managed.allowManagedPermissionRulesOnly ? managedLayers : layers).slice().reverse().flatMap(({ settings: layer, sourceRoot }) => normalizeRules(layer, { settingsRoot: sourceRoot, workspaceRoot, homeRoot }))),
       invalid,
@@ -607,7 +621,7 @@ export class PermissionPolicy {
       sandboxEnabled: layers.some(layer => layer.settings.sandbox?.enabled === true),
       sandboxLayers: layers,
       sandboxProtectedSettings: [...paths, ...managedPaths].map(item => item.file),
-      policyVersion: invalid ? 'invalid' : this.computePolicyVersion([...paths, ...managedPaths], sessionMode, JSON.stringify([managed.allowManagedPermissionRulesOnly ? {} : session.settings, [...additionalWorkingDirectories.keys()].sort(), managed.allowManagedPermissionRulesOnly ? null : session.prePlanMode??null])),
+      policyVersion: invalid ? 'invalid' : this.computePolicyVersion([...paths, ...managedPaths], sessionMode, JSON.stringify([managed.allowManagedPermissionRulesOnly ? {} : session.settings, [...additionalWorkingDirectories.keys()].sort(), Boolean(session.planning)])),
     };
     return this.cached;
   }

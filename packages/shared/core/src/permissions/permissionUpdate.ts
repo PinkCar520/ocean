@@ -12,8 +12,8 @@ export type SessionPermissionUpdate =
 
 export interface SessionPermissionContext {
   settings: PermissionSettings;
-  /** Host-derived previous mode, never supplied by a permission update. */
-  prePlanMode?: Exclude<PermissionMode,'plan'>;
+  /** Only the host may clear this restriction after plan review. */
+  planning?: boolean;
   additionalWorkingDirectories: ReadonlyMap<string, { path: string; source: 'session' }>;
 }
 
@@ -57,7 +57,8 @@ export function applyPermissionUpdate(
       return { ...context, additionalWorkingDirectories: directories };
     }
     case 'setMode':
-      return { ...context, prePlanMode: update.mode==='plan' ? context.prePlanMode : undefined, settings: applyPermissionSettingsUpdate(context.settings, { ...update, destination: 'localSettings' }) };
+      if (update.mode === 'plan') return { ...context, planning: true };
+      return { ...context, settings: applyPermissionSettingsUpdate(context.settings, { ...update, destination: 'localSettings' }) };
     case 'addRules':
     case 'replaceRules':
     case 'removeRules':

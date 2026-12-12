@@ -23,7 +23,7 @@ export const COMMANDS = [
   { name: '/new', desc: 'Start a new persistent session' },
   { name: '/compact', desc: 'Compact conversation context', argumentHint: '[optional summary focus]' },
   { name: '/resume', desc: 'Resume a previous conversation', aliases: ['/continue'], argumentHint: '[session id or title]' },
-  { name: '/plan', desc: 'Enter Plan mode, view or edit the current plan', argumentHint: '[open|task description]' },
+  { name: '/plan', desc: 'Plan a task, view or edit the current plan', argumentHint: '[open|task description]' },
   { name: '/tasks', desc: 'Show the current task list and status' },
   { name: '/permissions', desc: 'Manage allow, ask and deny tool permission rules', argumentHint: '[mode]', aliases: ['/allowed-tools'] },
   { name: '/model', desc: 'Select or switch models', argumentHint: '[name]' },
@@ -35,7 +35,7 @@ export const COMMANDS = [
   { name: '/voice', desc: 'Toggle hold-to-talk voice mode' },
   { name: '/add-dir', desc: 'Add a session working directory', argumentHint: '<path>' },
   { name: '/remove-dir', desc: 'Remove a session working directory', argumentHint: '<path>' },
-  { name: '/mode', desc: 'Show or set the permission mode', argumentHint: '[mode]' },
+  { name: '/mode', desc: 'Show or set the permission mode', argumentHint: '[manual|auto]' },
   { name: '/exit', desc: 'Quit the application' },
   { name: '/quit', desc: 'Alias for /exit' },
 ] as const satisfies readonly CommandDescriptor[];

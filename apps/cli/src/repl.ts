@@ -1,3 +1,4 @@
+import { interactionModes, policyLabel, selectedPolicy } from '@ocean/contracts';
 import { exportConversation } from './commands/export.js';
 import { sessionDiagnosticKey } from './observability/sessionScope.js';
 import { buildDebugPrompt } from './skills/bundled/debug.js';
@@ -1163,7 +1164,8 @@ async function handleCommand(
         sessionId: sessions.activeSession.session.id,
         additionalDirectories: sessions.commandAdditionalDirectories,
       });
-      const modes = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'] as const;
+      const modes = interactionModes;
+      const choice = selectedPolicy(args ?? '');
       const allow = args.match(/^allow\s+(\S+)(?:\s+([\s\S]+))?$/);
       if (allow) {
         try {
@@ -1189,17 +1191,17 @@ async function handleCommand(
         console.log(chalk.bold('Workspace'));
         console.log('  ' + JSON.stringify(sessions.workspace) + ' (Original working directory)');
         for (const directory of snapshot.directories) console.log('  ' + JSON.stringify(directory.path));
-        console.log(chalk.gray('Permission mode: ' + snapshot.mode));
+        console.log(chalk.gray('Permission mode: ' + policyLabel(snapshot.mode)));
         console.log(chalk.gray('Open the interactive terminal UI to edit permission rules.'));
       } else if (!args) {
-        console.log(chalk.bold('\n▤ Permission mode: ') + chalk.cyan(policy.getMode()));
+        console.log(chalk.bold('\n▤ Permission mode: ') + chalk.cyan(policyLabel(policy.getSelectedMode())));
         console.log(chalk.gray(`Available: ${modes.join(', ')}`));
-      } else if (!modes.includes(args as typeof modes[number])) {
+      } else if (!choice) {
         console.log(chalk.yellow(`Unknown mode: ${args}. Available: ${modes.join(', ')}`));
       } else {
         try {
-          await policy.setWorkspaceMode(args as typeof modes[number]);
-          console.log(chalk.green(`Permission mode set to ${args}`));
+          await policy.setWorkspaceMode(choice);
+          console.log(chalk.green(`Permission mode set to ${policyLabel(policy.getSelectedMode())}`));
         } catch (error) {
           console.log(chalk.red(`Could not change permission mode: ${(error as Error).message}`));
         }

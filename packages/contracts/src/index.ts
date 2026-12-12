@@ -6,3 +6,4 @@ export * from './ui.js';
 export * from './workspace.js';
 export * from './lsp.js';
 export * from './tool-names.js';
+export * from './interactionMode.js';
