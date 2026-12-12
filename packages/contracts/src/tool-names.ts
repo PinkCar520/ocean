@@ -12,6 +12,8 @@ export const BUILTIN_TOOL_NAMES = Object.freeze({
   Glob: 'Glob',
   Bash: 'Bash',
   PowerShell: 'PowerShell',
+  NotebookRead: 'NotebookRead',
+  NotebookEdit: 'NotebookEdit',
 } as const);
 
 export type BuiltinToolName = typeof BUILTIN_TOOL_NAMES[keyof typeof BUILTIN_TOOL_NAMES];

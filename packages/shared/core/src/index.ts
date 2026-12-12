@@ -257,3 +257,5 @@ export type { SpeechAudioInput, SpeechTextSource, SpeechProviderPort } from './s
 export { traceProviderAttempt, recordProviderRetryScheduled, recordProviderRetryObserved } from './observability/agentTrace.js';
 export { prepareToolIdentitySettings } from './tool-identity-settings-migration.js';
 export type { ToolIdentitySettingsBlocker, ToolIdentitySettingsPreparation } from './tool-identity-settings-migration.js';
+export { permissionRuleValueFromString, permissionRuleValueToString, escapeRuleContent, unescapeRuleContent, isValidPermissionRuleText } from './permissions/permissionRuleParser.js';
+export type { PermissionRuleValue } from './permissions/permissionRuleParser.js';

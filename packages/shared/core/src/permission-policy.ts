@@ -1,3 +1,4 @@
+import { permissionRuleValueFromString, permissionRuleValueToString, isValidPermissionRuleText } from './permissions/permissionRuleParser.js';
 import { matchesFileRule, getFileReadIgnorePatterns as groupFileReadIgnorePatterns, internalResourceToolGrant } from './permissions/filesystem.js';
 export { getManagedPermissionPaths } from './managed-permission-settings.js';
 import { parseShellCommand } from './shell-ast.js';
@@ -53,7 +54,7 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
   const validActions = ['allow', 'deny', 'ask'];
   const validModes = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'];
   const validPatterns = (items: unknown) => items === undefined
-    || (Array.isArray(items) && items.every((item) => typeof item === 'string' && item.length > 0 && item.length <= 512));
+    || (Array.isArray(items) && items.every(isValidPermissionRuleText));
   const validMcp = settings.mcp === undefined || (!!settings.mcp && typeof settings.mcp === 'object' && !Array.isArray(settings.mcp)
     && (settings.mcp.servers === undefined || (!!settings.mcp.servers && typeof settings.mcp.servers === 'object'
       && !Array.isArray(settings.mcp.servers) && Object.values(settings.mcp.servers).every((server: any) =>
@@ -75,7 +76,7 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
     && validPatterns(settings.allow) && validPatterns(settings.deny) && validPatterns(settings.ask)
     && (settings.rules === undefined || (Array.isArray(settings.rules) && settings.rules.every((rule: any) =>
       rule && typeof rule === 'object' && validActions.includes(rule.action)
-      && typeof rule.pattern === 'string' && rule.pattern.length > 0 && rule.pattern.length <= 512
+      && isValidPermissionRuleText(rule.pattern)
       && (rule.skill === undefined || (typeof rule.skill === 'string' && rule.skill.length <= 128))
       && (rule.comment === undefined || (typeof rule.comment === 'string' && rule.comment.length <= 1_000)))))
     && validMcp
@@ -313,7 +314,7 @@ export function evaluatePermissionDecision(
 }
 
 function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: any, mcpServer?: string): boolean {
-  const parsed = parseToolPattern(rule.pattern);
+  const parsed = permissionRuleValueFromString(rule.pattern);
   const aliases: Record<string, string[]> = {
     bash: ['bash', 'local_bash', 'Bash'],
     local_bash: ['bash', 'local_bash', 'Bash'],
@@ -342,11 +343,11 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
       : toolName.startsWith(`${prefix}__`) ? toolName.slice(prefix.length + 2) : undefined;
     if (remoteName) names.push(prefix, `${prefix}:${remoteName}`, `${prefix}__${remoteName}`);
   }
-  if (!parsed) return names.some((name) => rule.regex.test(name));
+  if (parsed.toolName === rule.pattern) return names.some((name) => rule.regex.test(name));
   if (!names.includes(parsed.toolName)) return false;
-  if (parsed.content === undefined) return true;
+  if (parsed.ruleContent === undefined) return true;
 
-  const content = parsed.content;
+  const content = parsed.ruleContent;
   // Skill rules match the catalog identity, not arbitrary tool argument paths.
   // Reference behavior: exact name or explicit :* prefix; slash on rule is optional.
   if (toolName === 'activate_skill') {
@@ -436,18 +437,6 @@ function shellRuleMatches(pattern: string, command: string, caseInsensitive: boo
   return new RegExp(`^${regexPattern}$`, flags).test(command);
 }
 
-function parseToolPattern(pattern: string): { toolName: string; content?: string } | null {
-  const open = pattern.indexOf('(');
-  if (open <= 0 || !pattern.endsWith(')')) return null;
-  const toolName = pattern.slice(0, open);
-  const content = pattern.slice(open + 1, -1)
-    .replace(/\\\(/g, '(')
-    .replace(/\\\)/g, ')')
-    .replace(/\\\\/g, '\\');
-  if (!toolName || content === '' || content === '*') return { toolName };
-  return { toolName, content };
-}
-
 /** Collect the path-scoped Read denies from the actual layered rule set.
  * Whole-tool denies and non-file rules remain enforced by the live evaluator,
  * not represented as a misleading glob. Projection is advisory only.
@@ -455,9 +444,9 @@ function parseToolPattern(pattern: string): { toolName: string; content?: string
 export function getFileReadIgnorePatterns(rules: readonly NormalizedRule[], target: string): Map<string | null, string[]> {
   const pathRules = rules.flatMap(rule => {
     if (rule.action !== 'deny') return [];
-    const parsed = parseToolPattern(rule.pattern);
-    if (!parsed?.content || !['Read', 'file_read', 'local_file_read'].includes(parsed.toolName)) return [];
-    return [{ pattern: parsed.content, origin: rule.origin }];
+    const parsed = permissionRuleValueFromString(rule.pattern);
+    if (!parsed.ruleContent || !['Read', 'file_read', 'local_file_read'].includes(parsed.toolName)) return [];
+    return [{ pattern: parsed.ruleContent, origin: rule.origin }];
   });
   return groupFileReadIgnorePatterns(pathRules, target);
 }
@@ -535,8 +524,8 @@ export type PermissionSettingsUpdate =
   | { destination: PermissionSettingsDestination; type: 'addRules' | 'replaceRules' | 'removeRules'; behavior: PermissionAction; patterns: readonly string[] };
 
 function ruleIdentity(pattern: string): string {
-  const parsed = parseToolPattern(pattern);
-  return JSON.stringify(parsed ? [parsed.toolName, parsed.content ?? null] : [pattern, null]);
+  const parsed = permissionRuleValueFromString(pattern);
+  return JSON.stringify([parsed.toolName, parsed.ruleContent ?? null]);
 }
 
 /** Parse the whole request before any Host writes; unsupported destinations fail closed. */
@@ -564,9 +553,7 @@ export function parsePermissionSettingsUpdate(value: unknown): PermissionSetting
     const { toolName, ruleContent } = rule as Record<string, unknown>;
     if (typeof toolName !== 'string' || !toolName.trim() || /[()\u0000-\u001f\u007f]/.test(toolName) ||
         (ruleContent !== undefined && typeof ruleContent !== 'string')) throw new Error('Invalid hook permission rule.');
-    if (!ruleContent || ruleContent === '*') return toolName;
-    const escaped = ruleContent.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
-    return toolName + '(' + escaped + ')';
+    return permissionRuleValueToString({ toolName, ruleContent: ruleContent === '*' ? undefined : ruleContent as string | undefined });
   });
   if (!parsePermissionSettings({ [behavior]: patterns })) throw new Error('Invalid hook permission rule.');
   return { destination, type, behavior, patterns };
@@ -611,8 +598,8 @@ export function applyPermissionSettingsUpdate(settings: PermissionSettings, upda
 /** Command-origin grants reuse the permission grammar, but shell auto-allow is
  * limited to literal, single commands. Never match a compound script by prefix. */
 export function skillCommandRuleMatches(pattern: string, toolName: string, input: unknown, origin?: PermissionRuleOrigin, mcpServer?: string, nativePowerShellVerified = false): boolean {
-  const parsed = parseToolPattern(pattern);
-  const name = parsed?.toolName ?? pattern;
+  const parsed = permissionRuleValueFromString(pattern);
+  const name = parsed.toolName;
   if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(name)) return false;
   const args = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {};
   if (['bash', 'local_bash', 'Bash'].includes(toolName)) {
@@ -622,7 +609,7 @@ export function skillCommandRuleMatches(pattern: string, toolName: string, input
       !isPowerShellCommandGrantEligible(args.command) && !nativePowerShellVerified) return false;
   // Parameterized rules for unknown tool families have no trustworthy input
   // grammar; fail closed instead of falling back to arbitrary string prefixes.
-  if (parsed?.content !== undefined && ![
+  if (parsed.ruleContent !== undefined && ![
     'Bash', 'bash', 'local_bash', 'PowerShell', 'powershell', 'local_powershell',
     'Edit', 'Write', 'Read', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit', 'local_notebook_read',
     'file_edit', 'file_write', 'file_read', 'file_patch', 'local_file_edit', 'local_file_read',
