@@ -421,7 +421,7 @@ describe('CLI file_read tool', () => {
     await expect(tool.execute({ path: 'directory' }, context)).resolves.toMatchObject({ error: 'Path is not a regular file.' });
   });
 
-  it('caps returned characters and reports an empty range past EOF', async () => {
+  it('caps returned UTF-8 bytes at complete line boundaries and reports an empty range past EOF', async () => {
     const workspace = await createWorkspace();
     await writeFile(path.join(workspace, 'long.txt'), 'x'.repeat(100_001), 'utf8');
     await writeFile(path.join(workspace, 'short.txt'), 'one\ntwo', 'utf8');
@@ -429,7 +429,8 @@ describe('CLI file_read tool', () => {
     const context = { cwd: workspace, userId: 'tester', sessionId: 'read-test' };
 
     const capped = await tool.execute({ path: 'long.txt' }, context);
-    expect(capped.data.content).toHaveLength(100_000);
+    expect(capped.data.content).toBe('');
+    expect(capped.data.linesRead).toBe(0);
     expect(capped.data.truncated).toBe(true);
 
     await expect(tool.execute({ path: 'short.txt', offset: 10, limit: 2 }, context)).resolves.toMatchObject({
@@ -444,15 +445,15 @@ describe('CLI file_read tool', () => {
     const context = { cwd: workspace, userId: 'tester', sessionId: 'read-test' };
     const tool = createFileReadTool();
     await expect(tool.execute({ path: 'large.txt', offset: 500_000, limit: 1 }, context)).resolves.toMatchObject({
-      data: { content: '你好 🌊', linesRead: 1, totalLines: null, truncated: true },
+      data: { content: '你好 🌊', linesRead: 1, totalLines: 500_002, truncated: true },
     });
     await expect(tool.execute({ path: 'large.txt', offset: 500_001, limit: 2 }, context)).resolves.toMatchObject({
       data: { content: 'last', linesRead: 1, totalLines: 500_002, truncated: true },
     });
     await writeFile(file, `${'x'.repeat(2 * 1024 * 1024)}\nlast`);
     const capped = await tool.execute({ path: 'large.txt', limit: 1 }, context);
-    expect(capped.data.content).toHaveLength(100_000);
-    expect(capped.data).toMatchObject({ partialLine: true, linesRead: 1, totalLines: null, truncated: true });
+    expect(capped.data.content).toBe('');
+    expect(capped.data).toMatchObject({ linesRead: 0, totalLines: 2, truncated: true });
     await expect(tool.execute({ path: 'large.txt', offset: 1, limit: 1 }, context)).resolves.toMatchObject({
       data: { content: 'last', linesRead: 1, totalLines: 2 },
     });

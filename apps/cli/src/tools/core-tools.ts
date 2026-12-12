@@ -17,7 +17,7 @@ import { SecurityEngine } from '../utils/security.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
 import { wrapWithSandbox } from '../utils/sandbox/sandboxAdapter.js';
 import { shouldUseSandbox } from '../utils/sandbox/shouldUseSandbox.js';
-import { readLargeTextRange } from '../utils/read-large-text.js';
+import { readFileInRange } from '../utils/readFileInRange.js';
 import { imageMediaType } from '../utils/image-formats.js';
 import { readNotebook } from '../utils/read-notebook.js';
 import { notebookDigest, type NotebookSnapshots } from '../utils/notebook-snapshots.js';
@@ -156,7 +156,7 @@ export function createBashTool() {
 export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebookOnly = false) {
   return {
     name: 'file_read',
-    description: `Read a workspace UTF-8 text file, Jupyter notebook, or PNG, JPEG, GIF, or WebP image. offset is a 0-based text line number; limit is at most ${MAX_READ_LINES} lines. For text files over ${MAX_READ_BYTES / 1024 / 1024} MB, supply an explicit limit. Images and notebooks have a ${MAX_READ_BYTES / 1024 / 1024} MB limit. Text output is capped at ${MAX_READ_CHARS} characters.`,
+    description: `Read a workspace UTF-8 text file, Jupyter notebook, or PNG, JPEG, GIF, or WebP image. offset is a 0-based text line number; limit is at most ${MAX_READ_LINES} lines. For text files over ${MAX_READ_BYTES / 1024 / 1024} MB, supply an explicit limit. Images and notebooks have a ${MAX_READ_BYTES / 1024 / 1024} MB limit. Text output is capped at ${MAX_READ_CHARS} UTF-8 bytes on complete line boundaries.`,
     inputSchema: z.object({
       path: z.string().describe('Absolute or relative path to the file'),
       offset: z.number().int().min(0).max(1_000_000).optional().describe('Starting line number (0-based)'),
@@ -203,14 +203,17 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
         try {
           const info = await handle.stat();
           if (!info.isFile()) throw new Error('Path is not a regular file.');
-          if (info.size > MAX_READ_BYTES) {
-            if (!IMAGE_EXTENSIONS.has(path.extname(filePath).toLowerCase()) && path.extname(filePath).toLowerCase() !== '.ipynb' && input.limit !== undefined) {
-              const data = await readLargeTextRange(handle, input.offset ?? 0, input.limit, MAX_READ_CHARS, ctx.signal);
-              return {
-                data: { ...data, path: filePath },
-                ui: { uiType: 'file_preview', props: { path: filePath, content: data.content, status: 'success' } },
-              };
+          const ext = path.extname(filePath).toLowerCase();
+          if (!IMAGE_EXTENSIONS.has(ext) && ext !== '.ipynb') {
+            if (info.size > MAX_READ_BYTES && input.limit === undefined) {
+              throw new Error(`File exceeds the ${MAX_READ_BYTES / 1024 / 1024} MB text read limit; split or narrow the file before reading.`);
             }
+            const start = input.offset ?? 0;
+            const range = await readFileInRange(handle, start, input.limit ?? MAX_READ_LINES, MAX_READ_CHARS, ctx.signal, { truncateOnByteLimit: true });
+            const data = { content: range.content, path: filePath, offset: start, linesRead: range.lineCount, totalLines: range.totalLines, truncated: start > 0 || start + range.lineCount < range.totalLines || !!range.truncatedByBytes };
+            return { data, ui: { uiType: 'file_preview', props: { path: filePath, content: data.content, status: 'success' } } };
+          }
+          if (info.size > MAX_READ_BYTES) {
             throw new Error(`File exceeds the ${MAX_READ_BYTES / 1024 / 1024} MB text read limit; split or narrow the file before reading.`);
           }
 
@@ -254,26 +257,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
           notebookSnapshots?.set(ctx.sessionId, filePath, notebookDigest(bytes));
           return { data, ui: { uiType: 'file_preview', props: { path: filePath, content: `[Notebook: ${data.cellCount} cells]`, status: 'success' } } };
         }
-        const allLines = decoded.split(/\r?\n/);
-        const start = input.offset ?? 0;
-        const requestedCount = input.limit ?? MAX_READ_LINES;
-        const end = Math.min(start + requestedCount, allLines.length);
-        let content = allLines.slice(start, end).join('\n');
-        const characterTruncated = content.length > MAX_READ_CHARS;
-        if (characterTruncated) content = content.slice(0, MAX_READ_CHARS);
-        const truncated = end < allLines.length || characterTruncated;
-
-        return {
-          data: { content, path: filePath, offset: start, linesRead: Math.max(0, Math.min(end - start, requestedCount)), totalLines: allLines.length, truncated: start > 0 || truncated },
-          ui: {
-            uiType: 'file_preview',
-            props: {
-              path: filePath,
-              content,
-              status: 'success' as const,
-            },
-          },
-        };
+        throw new Error('Unexpected non-notebook file type.');
       } catch (err: any) {
         return {
           data: null,
