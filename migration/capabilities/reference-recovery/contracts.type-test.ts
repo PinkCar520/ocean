@@ -1,6 +1,6 @@
-import type { DeepImmutable, Permutations } from './types/utils.js';
-import type { QuerySource } from './constants/querySource.js';
-import type { NotebookCell, NotebookContent, NotebookCellSource } from './types/notebook.js';
+import type { DeepImmutable, Permutations } from '../../../apps/cli/src/types/utils.js';
+import type { QuerySource } from '../../../apps/cli/src/constants/querySource.js';
+import type { NotebookCell, NotebookContent, NotebookCellSource } from '../../../apps/cli/src/types/notebook.js';
 
 declare const state: DeepImmutable<{
   nested: { values: string[] };
@@ -36,8 +36,8 @@ const notebook: NotebookContent = { cells:[cell], metadata:{language_info:{name:
 const result: NotebookCellSource = { cellType:'code', cell_id:'cell-0', source:'print(1)', outputs:[{output_type:'stream',text:'1'}] };
 void [callable,a,b,empty,sources,notebook,result];
 
-import type { ObservedToolProgressData, ShellProgress, MCPProgress } from './types/tools.js';
-import type { ProgressMessage, SystemCompactBoundaryMessage, UserMessage } from './types/message.js';
+import type { ObservedToolProgressData, ShellProgress, MCPProgress } from '../../../apps/cli/src/types/tools.js';
+import type { ProgressMessage, SystemCompactBoundaryMessage, UserMessage } from '../../../apps/cli/src/types/message.js';
 const shell: ShellProgress = { type: 'bash_progress', output: 'ok', fullOutput: 'ok', elapsedTimeSeconds: 1, totalLines: 1 };
 const mcp: MCPProgress = { type: 'mcp_progress', status: 'progress', serverName: 'test', toolName: 'tool', progress: 1, total: 3 };
 const progress: ProgressMessage<ObservedToolProgressData> = { type: 'progress', uuid: 'message-id', timestamp: '2026-12-12T00:00:00Z', toolUseID: 'child', parentToolUseID: 'parent', data: shell };

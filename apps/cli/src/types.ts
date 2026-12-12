@@ -3,6 +3,15 @@
 import type { UIMessage, ModelMessage } from 'ai';
 import type { SecurityAuditResult } from './utils/security.js';
 
+// Canonical, evidence-backed reference declaration modules. Re-export types
+// only; the current Host execution/message contracts remain authoritative
+// until their consuming Tool system modules are migrated.
+export type { DeepImmutable, Permutations } from './types/utils.js';
+export type { QuerySource } from './constants/querySource.js';
+export type { MessageIdentity, AssistantMessage, UserMessage, ProgressMessage, ObservedSystemMessage, SystemCompactBoundaryMessage, ToolUseSummaryMessage } from './types/message.js';
+export type { BashProgress, PowerShellProgress, ShellProgress as ReferenceShellProgress, AgentToolProgress, SkillToolProgress, MCPProgress, TaskOutputProgress, WebSearchProgress, ObservedToolProgressData } from './types/tools.js';
+export type { NotebookCell, NotebookContent, NotebookCellSource } from './types/notebook.js';
+
 // ─── Tool System ──────────────────────────────────────────────
 
 export interface ToolDefinition<TInput = any, TOutput = any> {

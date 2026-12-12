@@ -1,9 +1,9 @@
 import { lstat, open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createFileStateCacheWithSizeLimit, READ_FILE_STATE_CACHE_SIZE, type FileStateCache } from './fileStateCache.js';
-import type { ToolContext } from '../types.js';
+import type { ToolContext, DeepImmutable } from '../types.js';
 
-type Scope = Pick<ToolContext, 'userId' | 'sessionId' | 'cwd'>;
+type Scope = DeepImmutable<Pick<ToolContext, 'userId' | 'sessionId' | 'cwd'>>;
 export type ReadFileStateFor = (context: Scope) => FileStateCache;
 
 /** Keep only the active user/session/worktree cache per CLI tool set.

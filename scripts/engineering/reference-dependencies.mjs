@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 
 const prefix = 'restored-src/src/';
 const recovery = 'migration/capabilities/reference-recovery/';
+const production = 'apps/cli/src/';
+// Only explicitly reconstructed files qualify as production candidates.
+const promoted = new Set(["types/notebook.ts","types/message.ts","types/tools.ts","types/utils.ts","constants/querySource.ts"]);
 const source = /\.[cm]?[jt]sx?$/;
 const sort = (a,b) => a < b ? -1 : a > b ? 1 : 0;
 const slash = p => p.split(path.sep).join('/');
@@ -47,7 +50,9 @@ export function auditReference(tracked, read) {
       const key = base.replace(/\.(?:mjs|cjs|js|jsx|mts|cts|ts|tsx)$/,'');
       const item = missing.get(key) ?? {path:key,importers:[],reconstruction:[]};
       item.importers.push({file,line,spec,kind});
-      item.reconstruction = [...new Set([...item.reconstruction,...choices.map(p=>recovery+p.slice(prefix.length)).filter(p=>known.has(p))])].sort(sort);
+      const relative = choices.map(p=>p.slice(prefix.length));
+      const reconstructed = relative.flatMap(p=>[recovery+p,...(promoted.has(p)?[production+p]:[])]);
+      item.reconstruction = [...new Set([...item.reconstruction,...reconstructed.filter(p=>known.has(p))])].sort(sort);
       missing.set(key,item);
     }
     function visit(node) {

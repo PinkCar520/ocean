@@ -1,22 +1,22 @@
 # P00 — Reference Source Completion
 
-Status: in progress. Reference baseline: Claude Code 2.1.88 snapshot already present in restored-src. Ocean does not establish redistribution rights by having a snapshot. Keep restored-src read-only; reconstructed declarations are explicitly Ocean-authored and live in this overlay. No runtime stubs, no production imports of the overlay, and no claim of byte identity for reconstructed files.
+Status: in progress. Reference baseline: Claude Code 2.1.88 snapshot already present in restored-src. Ocean does not establish redistribution rights by having a snapshot. Keep restored-src read-only; reconstructed declarations are explicitly Ocean-authored. Their canonical files now live under apps/cli/src; this directory retains the provenance ledger and isolated contract tests. No runtime stubs, no production imports of the overlay, and no claim of byte identity with missing reference originals.
 
 Run `pnpm audit:reference` to enumerate tracked snapshot files, explicit type-only versus runtime-or-unclassified unresolved local imports, importers and candidate reconstructed declarations. The AST audit is diagnostic, not a build or a recursive runtime proof; computed imports, feature flags, generated modules, package resolution and external native libraries require separate verification. A reconstruction candidate does not clear the original missing-file evidence.
 
 | Missing module | Status | Evidence |
 | --- | --- | --- |
-| types/notebook | draft type reconstruction | utils/notebook.ts; tools/NotebookEditTool/NotebookEditTool.ts; components/permissions/NotebookEditPermissionRequest/NotebookEditToolDiff.tsx |
-| types/message | partial constructor-backed declarations | utils/messages.ts; queryHelpers.ts; AgentTool/UI.tsx |
-| types/tools | partial producer-backed declarations | BashTool; PowerShellTool; MCP client; AgentTool; SkillTool; WebSearchTool; TaskOutputTool |
-| constants/querySource | draft type reconstruction (observed tags only) | utils/promptCategory.ts; services/api/withRetry.ts; querySource call sites |
-| types/utils | draft type reconstruction | state/AppStateStore.ts; utils/messages.ts; utils/messageQueueManager.ts |
+| types/notebook | canonical CLI declaration, consumed by notebook.ts | utils/notebook.ts; tools/NotebookEditTool/NotebookEditTool.ts; components/permissions/NotebookEditPermissionRequest/NotebookEditToolDiff.tsx |
+| types/message | canonical CLI declaration, partial constructor-backed coverage | utils/messages.ts; queryHelpers.ts; AgentTool/UI.tsx |
+| types/tools | canonical CLI declaration, partial producer-backed coverage | BashTool; PowerShellTool; MCP client; AgentTool; SkillTool; WebSearchTool; TaskOutputTool |
+| constants/querySource | canonical CLI declaration (observed tags only) | utils/promptCategory.ts; services/api/withRetry.ts; querySource call sites |
+| types/utils | canonical CLI declaration, used by File State scope | state/AppStateStore.ts; utils/messages.ts; utils/messageQueueManager.ts |
 
 Notebook types reflect observed read/edit fields and processed output, not recovered original declarations. No full snapshot typecheck or integration evidence yet. Before moving any recovered or reconstructed module into the product, validate its complete dependency closure, license/provenance, host permissions, model output, and real execution. P03 remains incomplete.
 
 Run `pnpm exec tsc -p migration/capabilities/reference-recovery/tsconfig.json` for isolated declaration contract tests. This checks the reconstruction's own positive and negative examples, not all restored-src consumers. QuerySource coverage remains partial pending a full AST audit of the literal and computed producers. The snapshot is unchanged.
 
-Message and Tool progress candidate files deliberately do not declare exhaustive Message, SystemMessage or ToolProgressData aliases. The upstream REPLToolProgress and SdkWorkflowProgress shapes, normalization/streaming/attachment types, provider payloads and full consumer coverage remain open. Generic payloads are explicit evidence boundaries, not runtime shims. No production migration is claimed.
+Message and Tool progress candidate files deliberately do not declare exhaustive Message, SystemMessage or ToolProgressData aliases. The upstream REPLToolProgress and SdkWorkflowProgress shapes, normalization/streaming/attachment types, provider payloads and full consumer coverage remain open. Generic payloads are explicit evidence boundaries, not runtime shims. The canonical declarations are now included in the CLI typecheck. The full upstream runtime and message contract migration is not claimed.
 
 The existing Engineering governance and source intelligence CI job now runs the isolated reconstructed-contract typecheck and emits the full reference import audit summary in its job log. Missing snapshot modules remain diagnostic evidence, not passing reconstruction evidence. A successful audit run does not establish full consumer compilation.
 
@@ -41,3 +41,5 @@ P03-07 dependency follow-up: memdir/memoryAge.ts is copied byte-for-byte using t
 P03-07 model contract cutover: Read advertises strict file_path with one-based offset (zero also selects first line), and the default line ceiling is 2000. Streaming, non-streaming, legacy SDK execution and history projection map model arguments to the existing Host path/zero-based coordinates before authorization and journaling; no model-facing path alias is accepted. The Host contract remains unchanged because its authorization and recovery consumers are not yet migrated. This is interface adaptation, not the complete original FileReadTool file. Tests are unexecuted; other provider fixtures may require updates. Reference redistribution rights remain unverified.
 
 Read UI corrective follow-up: Quality Gate #1960 failed two existing terminal transcript tests after the dedicated UI cutover (FIRST_BODY and A_BODY absent in expanded mode). The dedicated UI now renders bounded, escaped text only when expanded; no generic legacy Read renderer is restored. Existing terminal tests are unchanged. Compaction failure remains open. This is a regression fix, not a full-file source-copy milestone; latest CI is not yet available.
+
+P00 production declaration cutover: the five previously reconstructed modules are canonical in apps/cli/src. Four new destinations reuse the exact existing Ocean-authored Git blobs; notebook.ts was already identical and is not recopied. Duplicate overlay declarations are deleted. The isolated type tests now import canonical production modules, and the reference audit records those explicit five candidates without mislabeling the original source as present. CLI types.ts exports the reconstructed public type contracts and File State scope uses DeepImmutable for its Host identity. Message/progress and QuerySource types are available for real Tool.ts consumers, but native AI SDK messages, shell progress and telemetry are not rewritten to invent unsupported shapes. Full ToolDef consumer integration and complete upstream unions remain open. New CI evidence pending.

@@ -33,3 +33,16 @@ test('does not mislabel a mixed import or mistake comments for dependencies',()=
   assert.equal(r.missingModules[1].classification,'runtime-or-unclassified');
   assert.equal(r.computedImports.length,1);
 });
+
+test('recognizes promoted canonical declarations without hiding missing reference files',()=>{
+  const files={
+    'restored-src/src/Tool.ts':"import type { MessageIdentity } from './types/message.js'; import type { X } from './other.js';",
+    'apps/cli/src/types/message.ts':'export type MessageIdentity={uuid:string};',
+    'apps/cli/src/other.ts':'export type X=string;',
+  };
+  const report=auditReference(Object.keys(files),p=>files[p]);
+  const byPath=Object.fromEntries(report.missingModules.map(m=>[m.path,m]));
+  assert.deepEqual(byPath['restored-src/src/types/message'].reconstruction,['apps/cli/src/types/message.ts']);
+  assert.deepEqual(byPath['restored-src/src/other'].reconstruction,[]);
+  assert.equal(byPath['restored-src/src/types/message'].classification,'explicit-type-only');
+});
