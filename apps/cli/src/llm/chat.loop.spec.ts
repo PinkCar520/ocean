@@ -169,12 +169,13 @@ describe('CLI Agent loop transcript', () => {
         }
         expect(options.messages).toEqual([{ role: 'user', content: 'Find why login test fails' }]);
         expect(options.tools.Bash).toBeUndefined();
-        await options.tools.Read.execute({ path: 'login.spec.ts' });
+        await options.tools.Read.execute({ file_path: 'login.spec.ts' });
         return { text: 'Expired token causes 401', responseMessages: [] };
       });
       const result = await runChatLoop([{ role: 'user', content: 'Private parent conversation' }], { model: {}, systemPrompt: 'Policy', tools: { file_read: { execute: read }, bash: { execute: write } }, delegation: { workspace: root } });
       expect(result.text).toBe('Parent will repair token setup');
       expect(read).toHaveBeenCalledOnce();
+      expect(read.mock.calls[0]?.[0]).toEqual({ path: 'login.spec.ts' });
       expect(write).not.toHaveBeenCalled();
       expect(streamTextMock).toHaveBeenCalledTimes(2);
     } finally { await rm(root, { recursive: true, force: true }); }

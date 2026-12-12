@@ -871,7 +871,7 @@ export function InkApp(props: InkAppProps) {
   const liveChat = !statusOpen && !pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen;
   const fixed = liveChat && !!stdout.isTTY && process.env.INK_SCREEN_READER !== 'true'
     && !/^(1|true|yes|on)$/i.test(process.env.OCEAN_CLI_ACCESSIBILITY ?? '');
-  const wheel = fixed && stdin.isTTY && process.env.TERM !== 'dumb';
+  const wheel = fixed && 'isTTY' in stdin && stdin.isTTY === true && process.env.TERM !== 'dumb';
   useEffect(() => {
     if (!wheel) return;
     const restore = () => { if (stdout.writable) stdout.write('\x1b[?1000l\x1b[?1006l'); };

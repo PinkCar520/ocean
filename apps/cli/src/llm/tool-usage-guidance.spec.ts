@@ -82,7 +82,8 @@ it('exposes one canonical model name for each internal tool and rejects old mode
 it('publishes a strict reference Read schema and converts one-based ranges before the Host executor', async () => {
   const execute = vi.fn().mockResolvedValue({data:'ok'});
   const {tools,hostName} = legacyModelToolSet({file_read:{inputSchema:{},execute}});
-  expect(tools.Read.inputSchema.safeParse({file_path:'/a',offset:2,limit:2000}).success).toBe(true);
+  expect(tools.Read.inputSchema.safeParse({file_path:'/a',offset:2,limit:1000}).success).toBe(true);
+  expect(tools.Read.inputSchema.safeParse({file_path:'/a',limit:1001}).success).toBe(false);
   expect(tools.Read.inputSchema.safeParse({path:'/a'}).success).toBe(false);
   expect(tools.Read.inputSchema.safeParse({file_path:'/a',path:'/b'}).success).toBe(false);
   await tools.Read.execute({file_path:'/a',offset:2,limit:3},{toolCallId:'read'});

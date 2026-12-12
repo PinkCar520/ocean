@@ -41,7 +41,7 @@ it('distinguishes absent and empty Skill allowlists in the default CLI execution
       const name = obeyEmptyScope && requested && !names.includes(requested) ? undefined : requested;
       const delta = name ? { role: 'assistant', tool_calls: [{
         index: 0, id: `skill-scope-${results}`, type: 'function', function: {
-          name, arguments: JSON.stringify(results === 0 ? { skill_name: skillName } : { path: 'note.txt' }),
+          name, arguments: JSON.stringify(results === 0 ? { skill_name: skillName } : { file_path: 'note.txt' }),
         },
       }] } : { role: 'assistant', content: 'SCOPE_OK' };
       const chunk = (delta: object, finish_reason: string | null) => 'data: ' + JSON.stringify({
