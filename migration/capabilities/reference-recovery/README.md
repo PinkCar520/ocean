@@ -9,7 +9,9 @@ Run `pnpm audit:reference` to enumerate tracked snapshot files, explicit type-on
 | types/notebook | draft type reconstruction | utils/notebook.ts; tools/NotebookEditTool/NotebookEditTool.ts; components/permissions/NotebookEditPermissionRequest/NotebookEditToolDiff.tsx |
 | types/message | pending | Tool.ts, utils/messages.ts and message consumers |
 | types/tools | pending | Tool.ts and progress consumers |
-| constants/querySource | pending | Tool.ts and query callers |
-| types/utils | pending | Tool.ts and immutable type consumers |
+| constants/querySource | draft type reconstruction (observed tags only) | utils/promptCategory.ts; services/api/withRetry.ts; querySource call sites |
+| types/utils | draft type reconstruction | state/AppStateStore.ts; utils/messages.ts; utils/messageQueueManager.ts |
 
 Notebook types reflect observed read/edit fields and processed output, not recovered original declarations. No full snapshot typecheck or integration evidence yet. Before moving any recovered or reconstructed module into the product, validate its complete dependency closure, license/provenance, host permissions, model output, and real execution. P03 remains incomplete.
+
+Run `pnpm exec tsc -p migration/capabilities/reference-recovery/tsconfig.json` for isolated declaration contract tests. This checks the reconstruction's own positive and negative examples, not all restored-src consumers. QuerySource coverage remains partial pending a full AST audit of the literal and computed producers. The snapshot is unchanged.
