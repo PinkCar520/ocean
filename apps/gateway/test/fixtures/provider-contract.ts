@@ -67,6 +67,8 @@ export async function startProviderContract() {
         ? Math.max(0, ...results.map(message => Number(message.tool_call_id?.match(/^provider-echo-([1-3])$/)?.[1] ?? 0)))
         : toolResults;
       const inquiry = request.messages.some(message => message.role === 'user' && message.content?.includes('OCEAN_BROWSER_INQUIRY'));
+      if (inquiry && toolResults === 0 && (!advertised.has('AskUserQuestion') || advertised.has('ask_user')))
+        throw new Error('Browser inquiry requires the canonical Core tool contract');
       if (toolResults > 0 && request.messages.some(m => m.role === 'user' && m.content?.includes('OCEAN_PROVIDER_BAD_REQUEST'))) {
         res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({
           error: { type: 'invalid_request_error', message: 'Invalid request after tool result' },
@@ -111,7 +113,7 @@ export async function startProviderContract() {
         })) }]
         : inquiry ? [{ role: 'assistant', tool_calls: [{
           index: 0, id: 'provider-inquiry', type: 'function',
-          function: { name: 'ask_user', arguments: JSON.stringify({ inquiries: [{ id: 'choice', header: 'Color', question: 'Choose a color', type: 'single_select', options: ['Blue', 'Red'] }] }) },
+          function: { name: 'AskUserQuestion', arguments: JSON.stringify({ questions: [{ header: 'Color', question: 'Choose a color', multiSelect: false, options: [{ label: 'Blue', description: 'Choose blue' }, { label: 'Red', description: 'Choose red' }] }] }) },
         }] }]
         : [{ role: 'assistant', tool_calls: [{
           index: 0, id: (longTask || compactTask) ? `provider-echo-${latestRound + 1}` : 'provider-echo', type: 'function',

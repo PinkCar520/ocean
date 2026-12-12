@@ -289,6 +289,33 @@ describe('RunService', () => {
     expect(outbox.enqueueRunRequested).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['manual','auto'])('checks the pinned canonical inquiry policy in %s before accepting and resuming', async interactionMode => {
+    const call = {id:'question',name:'AskUserQuestion',input:{questions:[{header:'Choice',question:'Which target?',multiSelect:false,
+      options:[{label:'A',description:'First'},{label:'B',description:'Second'}]}]}};
+    const answer = {status:'answered',answers:{'Which target?':'A'}};
+    const step = {id:'step',status:'started',input:call,checkpoint:{inquiry:true,questionPolicyVersion:'v1'},output:undefined as unknown};
+    const run = {status:'waiting_for_input',priority:'interactive',metadata:{sessionId:'s',chatUserMessageId:'m',interactionMode}};
+    const tx = {agentRun:{findFirst:jest.fn().mockResolvedValue(run),updateMany:jest.fn().mockResolvedValue({count:1})},
+      runStep:{findFirst:jest.fn().mockResolvedValue(step),update:jest.fn(async ({data})=>{step.status=data.status;step.output=data.output;})},
+      runEvent:{findFirst:jest.fn().mockResolvedValue(null),create:jest.fn()}};
+    const outbox = {enqueueRunRequested:jest.fn()};
+    const permissions = {getMode:jest.fn().mockReturnValue(interactionMode==='auto'?'auto':'default'),
+      evaluateToolDecision:jest.fn().mockReturnValue({action:'ask',policyVersion:'v2'})};
+    const service = new RunService({$transaction:async (callback:any)=>callback(tx)} as never,outbox as never,
+      {} as never,{} as never,{} as never,permissions as never);
+    await expect(service.answerInquiry('r','owner','question',answer)).rejects.toThrow('permission changed');
+    permissions.evaluateToolDecision.mockReturnValue({action:'deny',policyVersion:'v1'});
+    await expect(service.answerInquiry('r','owner','question',answer)).rejects.toThrow('permission changed');
+    permissions.evaluateToolDecision.mockReturnValue({action:'ask',policyVersion:'v1'});
+    permissions.getMode.mockReturnValueOnce('dontAsk');
+    await expect(service.answerInquiry('r','owner','question',answer)).rejects.toThrow('permission changed');
+    expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
+    await expect(service.answerInquiry('r','owner','question',answer)).resolves.toEqual({accepted:true});
+    await expect(service.answerInquiry('r','owner','question',answer)).resolves.toEqual({accepted:true});
+    await expect(service.answerInquiry('r','owner','question',{status:'answered',answers:{'Which target?':'B'}})).rejects.toThrow('already answered');
+    expect(outbox.enqueueRunRequested).toHaveBeenCalledTimes(1);
+  });
+
   it('counts a committed Run once, never its idempotent reread or rolled-back enqueue', async () => {
     metrics.inc.mockClear();
     const payload = { space: { id: 'space_1', type: 'work' as const }, input: 'Metric fixture', idempotencyKey: 'run-count-fixture' };

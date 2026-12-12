@@ -1649,6 +1649,12 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      .send({ space: { id: spaceId, type: 'work' }, input: message.content,
       metadata: { sessionId: session.id, chatUserMessageId: message.id, modelId: providerModelId } }).expect(201);
     await waitFor(response.body.run.id, 'waiting_for_input');
+    const journal = await new PrismaRuntimeEventStore(db).read(response.body.run.id);
+    const waiting = replayRuntime(response.body.run.id, journal);
+    expect(waiting.state).toBe('awaiting_approval');
+    expect(waiting.queuedTools['provider-inquiry']).toMatchObject({toolName:'AskUserQuestion'});
+    expect(waiting.pendingTools['provider-inquiry']).toBeUndefined();
+    expect(await db.runStep.count({where:{runId:response.body.run.id,kind:'tool_call',status:'succeeded'}})).toBe(0);
     const pending = await request(app.getHttpServer()).get('/api/chat/sessions/' + session.id + '/pending-interaction')
      .auth(credential, { type: 'bearer' }).expect(200);
     expect(pending.body.interaction).toMatchObject({ kind: 'inquiry', data: { runId: response.body.run.id } });
@@ -1693,7 +1699,10 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      await waitFor(run.id, 'succeeded');
      if (kind === 'Inquiry') {
       const step = await db.runStep.findFirstOrThrow({ where: { runId: run.id, kind: 'tool_call', checkpoint: { path: ['inquiry'], equals: true } } });
-      expect(step).toMatchObject({ status: 'succeeded', output: { status: 'answered', answers: { 'Choose a color': 'Blue' } } });
+      expect(step).toMatchObject({ status: 'succeeded', input: {name:'AskUserQuestion'}, checkpoint:{inquiry:true, coreInquiry:expect.any(Object),questionPolicyVersion:expect.any(String)}, output: { status: 'answered', answers: { 'Choose a color': 'Blue' } } });
+      const journal = await new PrismaRuntimeEventStore(db).read(run.id);
+      expect(journal.filter(event => event.type === 'tool.settled' && event.invocationId === 'provider-inquiry')).toHaveLength(1);
+      expect(replayRuntime(run.id, journal).state).toBe('completed');
      }
      expect(await db.message.count({ where: { sessionId, role: 'assistant', content: 'OCEAN_PROVIDER_OK' } })).toBe(1);
      expect((await new PrismaRuntimeEventStore(db).read(run.id)).map(event => event.type)).toContain('run.completion_verified');
