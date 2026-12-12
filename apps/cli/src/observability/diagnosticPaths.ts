@@ -1,21 +1,30 @@
 // Process-local UI metadata only. Keep these paths out of the transcript.
-let metadata: string | undefined;
-let sensitive: string | undefined;
+type DiagnosticEntry = { path?: string; notice: string };
+let metadata: DiagnosticEntry | undefined;
+let sensitive: DiagnosticEntry | undefined;
 
 export function announceDiagnostics(kind: 'metadata' | 'sensitive', path?: string) {
   const safe = path?.replace(/[\x00-\x1f\x7f-\x9f]/g, '?');
   if (kind === 'metadata') {
-    metadata = '[Diagnostics] ' + (safe || 'DEBUG_LOG_UNAVAILABLE');
-    console.error(metadata);
+    metadata = {path: safe, notice: '[Diagnostics] ' + (safe || 'DEBUG_LOG_UNAVAILABLE')};
+    console.error(metadata.notice);
   } else {
-    sensitive = '[Sensitive diagnostics] ' + (safe
+    sensitive = {path: safe, notice: '[Sensitive diagnostics] ' + (safe
       ? safe + ' — may contain secrets, prompts and tool arguments. Never share without review.'
-      : 'CONTENT_CAPTURE_UNAVAILABLE');
-    console.error(sensitive);
+      : 'CONTENT_CAPTURE_UNAVAILABLE')};
+    console.error(sensitive.notice);
   }
 }
 
 export function diagnosticPaths(current?: string) {
-  const log = current ? '[Diagnostics] ' + current.replace(/[\x00-\x1f\x7f-\x9f]/g, '?') : metadata;
-  return [log, sensitive].filter(Boolean).join('\n');
+  const log = current ? '[Diagnostics] ' + current.replace(/[\x00-\x1f\x7f-\x9f]/g, '?') : metadata?.notice;
+  return [log, sensitive?.notice].filter(Boolean).join('\n');
+}
+
+/** Presentation-only status; full paths and warnings remain in diagnosticPaths(). */
+export function diagnosticStatus() {
+  return [
+    ...(metadata ? [{kind: 'metadata' as const, path: metadata.path}] : []),
+    ...(sensitive ? [{kind: 'sensitive' as const, path: sensitive.path}] : []),
+  ];
 }
