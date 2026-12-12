@@ -99,3 +99,13 @@ export function supportsPersistence(destination: string): destination is import(
     destination === 'projectSettings'
   )
 }
+
+/** Planning is an independent restriction, never a replacement for the
+ * selected permission policy. The caller must authorize this transition. */
+export function transitionPlanningRestriction(
+  state: SessionPermissionContext,
+  direction: 'enter' | 'exit',
+): SessionPermissionContext {
+  if (Boolean(state.planning) === (direction === 'enter')) throw new Error('Invalid Plan transition.');
+  return { ...state, planning: direction === 'enter' };
+}

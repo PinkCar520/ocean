@@ -1,6 +1,7 @@
 import { planModeInputSchema } from '@ocean/contracts';
 import type { PermissionAction, PermissionMode } from './permission-policy.js';
 import type { ToolPolicyContext } from './tool-runtime.js';
+import { EXIT_PLAN_MODE_V2_TOOL_PROMPT } from './planning/ExitPlanModeTool/prompt.js';
 
 /** Host adapters provide storage, current policy and session identity; Core owns the tool lifecycle and approval receipts. */
 export interface PlanningPermissionPort {
@@ -47,7 +48,7 @@ export function createInteractivePlanModeTools(options:{
     return {
       description:direction==='enter'
         ?'Request a read-only planning phase before implementation when the user asks to review the approach or when competing designs would materially change scope, risk or rework. Consider what you have learned from inspection. Ask a focused question instead if only a fact is missing. Skip formal planning when the approach is clear, regardless of file count. For chat-only proposals, respond without writing a plan file. Wait for consent and use only the private path returned by this tool. Re-enter if new evidence invalidates the approved approach.'
-        :'Present the current saved plan file to the user for approval and leave Plan mode. No arguments. Write the complete plan before calling. Restores prior permissions, not blanket permission for changes.',
+        :EXIT_PLAN_MODE_V2_TOOL_PROMPT + '\nPlan approval restores the prior permission policy; it does not grant new tool permissions.',
       inputSchema, requiresApproval:true,
       beforeApproval:async(input:unknown)=>{
         if(!inputSchema.safeParse(input).success)return 'Invalid Plan mode tool arguments.';

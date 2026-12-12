@@ -2,7 +2,6 @@ import { intersectGatewayToolNames } from '../config/gateway-product-profile';
 import { selectedRunSkillMetadata, selectedSkillActivationRequest, validateSkillActivationPolicy, SKILL_ACTIVATION_APPROVAL } from './selected-run-skills';
 import { PermissionService } from '../skill/permission.service';
 import { isDeepStrictEqual } from 'node:util';
-import { reviewDigest } from './plan-review';
 import { RUN_INQUIRY_TOOL, runInquiryResponseSchema, storedInquirySchema } from './run-inquiry';
 import {
   BadRequestException,
@@ -14,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
-import { recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
+import { resolvePlanReview, recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import {
   agentRunSchema,
@@ -388,18 +387,18 @@ export class RunService {
       let updatedMetadata: Prisma.InputJsonObject | undefined;
       if ('planReview' in inquiry) {
         const metadata = run.metadata as Prisma.JsonObject | null;
-        const { digest, text } = inquiry.planReview;
-        if (metadata?.reviewBeforeExecution !== true || metadata.planOnly || run.parentRunId ||
-            digest !== reviewDigest(runId, call.data.id, text)) throw new ConflictException('Plan review has changed.');
-        if (response.data.status === 'answered') {
-          const answers = response.data.answers;
-          if (answers.digest !== digest || !['approve', 'revise'].includes(String(answers.decision)) ||
-              typeof answers.decision !== 'string' || Object.keys(answers).some(k => !['digest','decision','feedback'].includes(k)) ||
-              (answers.decision === 'revise' ? typeof answers.feedback !== 'string' : answers.feedback !== undefined))
-            throw new BadRequestException('Invalid plan review decision.');
-          if (answers.decision === 'approve') {
-            updatedMetadata = { ...metadata, reviewBeforeExecution: false, approvedPlanDigest: digest };
-          }
+        const resolution = resolvePlanReview({
+          runId, reviewId: call.data.id, plan: inquiry.planReview,
+          reviewPending: metadata?.reviewBeforeExecution === true,
+          planOnly: Boolean(metadata?.planOnly), isSubagent: Boolean(run.parentRunId),
+          response: response.data,
+        });
+        if (!resolution.ok) {
+          if (resolution.reason === 'stale') throw new ConflictException('Plan review has changed.');
+          throw new BadRequestException('Invalid plan review decision.');
+        }
+        if (resolution.decision === 'approve') {
+          updatedMetadata = { ...metadata, reviewBeforeExecution: false, approvedPlanDigest: inquiry.planReview.digest };
         }
         // Claim this exact version before changing Run state. A concurrent reply
         // to a previous draft must never release the next review.
@@ -408,7 +407,7 @@ export class RunService {
           data: { status: 'succeeded', output: response.data as Prisma.InputJsonValue, completedAt: new Date() },
         });
         if (claimed.count !== 1) throw new ConflictException('Plan review is no longer pending.');
-        if (response.data.status === 'dismissed') {
+        if (resolution.decision === 'cancel') {
           await this.cancelInTransaction(tx, runId, userId);
           return { accepted: true };
         }

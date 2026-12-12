@@ -265,4 +265,6 @@ export type { PermissionRuleValue } from './permissions/permissionRuleParser.js'
 export { taskAnalysisInstructions, planningIntent } from './taskAnalysis.js';
 export { createInteractivePlanModeTools, isPlanModeTool } from './planMode.js';
 export type { PlanningPermissionPort, PlanningFilePort, PlanningFileReview } from './planMode.js';
-export { reviewDigest } from './planReview.js';
+export { reviewDigest, resolvePlanReview } from './planReview.js';
+export type { PlanReviewResponse, PlanReviewDecision, PlanReviewResolution } from './planReview.js';
+export { transitionPlanningRestriction } from './permissions/permissionUpdate.js';

@@ -53,7 +53,7 @@
   },
   "scripts": {
     "build": "pnpm --filter @ocean/contracts build && tsc",
-    "test": "vitest run src/agent-execution-protocol.spec.ts src/context-engine.spec.ts src/tool-identity-settings-migration.spec.ts src/permission-rule-parser.spec.ts src/notebook-identity-cutover.spec.ts"
+    "test": "vitest run src/agent-execution-protocol.spec.ts src/context-engine.spec.ts src/tool-identity-settings-migration.spec.ts src/permission-rule-parser.spec.ts src/notebook-identity-cutover.spec.ts src/planReview.spec.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",
