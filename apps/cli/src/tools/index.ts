@@ -46,6 +46,7 @@ import { createPowerShellTool, resolvePowerShellCommandSegments, checkPowerShell
 import { PermissionPolicy, defaultSessionPermissionGrants } from '../utils/permission-policy.js';
 import { shouldUseSandbox } from '../utils/sandbox/shouldUseSandbox.js';
 import { NotebookSnapshots } from '../utils/notebook-snapshots.js';
+import { createReadFileStateScope } from '../utils/fileStateScope.js';
 import { createNotebookEditTool } from './notebook-edit.js';
 import { createLspTool } from './lsp.js';
 import { createMemoryTool } from './memory.js';
@@ -67,6 +68,7 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
   });
   const canRead = (file: string) => readPolicy.evaluate('file_read', { path: file }) === 'allow';
   const notebookSnapshots = new NotebookSnapshots();
+  const readFileState = createReadFileStateScope();
   const taskPlan = createTaskPlanTool({
     workspace: context.cwd,
     getSessionId: context.getSessionId ?? (() => context.sessionId),
@@ -76,11 +78,11 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
     checkpoint: createCheckpointTool(),
     bash: createBashTool(),
     powershell: createPowerShellTool(),
-    file_read: createFileReadTool(notebookSnapshots),
-    NotebookRead: createNotebookReadTool(notebookSnapshots),
-    file_write: createFileWriteTool(),
-    file_edit: createFileEditTool(),
-    file_patch: createFilePatchTool(),
+    file_read: createFileReadTool(notebookSnapshots, false, readFileState),
+    NotebookRead: createNotebookReadTool(notebookSnapshots, readFileState),
+    file_write: createFileWriteTool(readFileState),
+    file_edit: createFileEditTool(readFileState),
+    file_patch: createFilePatchTool(readFileState),
     NotebookEdit: createNotebookEditTool(notebookSnapshots),
     lsp: createLspTool(),
     project_memory: createMemoryTool(),

@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, utimes, writ
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createFileReadTool } from './core-tools.js';
+import { createFileReadTool, createFileEditTool, createFileWriteTool, createFilePatchTool } from './core-tools.js';
+import { createReadFileStateScope } from '../utils/fileStateScope.js';
 import { toAgentToolSet } from './index.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import { ensureScratchpadDir, releaseScratchpadDir } from '../utils/permissions/scratchpad.js';
@@ -27,6 +28,30 @@ describe('CLI file_read tool', () => {
     await mkdir(workspace);
     return workspace;
   }
+
+  it('shares observed file state across Read, Edit, Write and Patch without crossing sessions', async () => {
+    const workspace = await createWorkspace();
+    const file = path.join(workspace, 'observed.txt');
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'state-test' };
+    const scope = createReadFileStateScope();
+    const read = createFileReadTool(undefined, false, scope);
+    const edit = createFileEditTool(scope);
+    const write = createFileWriteTool(scope);
+    const patch = createFilePatchTool(scope);
+    await writeFile(file, 'before');
+    await utimes(file, 1000, 1000);
+    await expect(read.execute({ path: file }, context)).resolves.toMatchObject({ data: { content: 'before' } });
+    await writeFile(file, 'before changed');
+    await utimes(file, 2000, 2000);
+    const error = expect.stringContaining('modified since read');
+    await expect(edit.execute({ path: file, old_string: 'before', new_string: 'after' }, context)).resolves.toMatchObject({ error });
+    await expect(write.execute({ path: file, content: 'after' }, context)).resolves.toMatchObject({ error });
+    await expect(patch.execute({ path: file, edits: [{ old_string: 'before', new_string: 'after' }] }, context)).resolves.toMatchObject({ error });
+    expect(await readFile(file, 'utf8')).toBe('before changed');
+    const other = { ...context, sessionId: 'another-session' };
+    expect(scope(other).size).toBe(0);
+    expect(scope(context).size).toBe(0);
+  });
 
   it('generates reference Read, directory and mode suggestions without mutating policy', async () => {
     const workspace = await realpath(await createWorkspace());

@@ -18,6 +18,7 @@ import { PermissionPolicy } from '../utils/permission-policy.js';
 import { wrapWithSandbox } from '../utils/sandbox/sandboxAdapter.js';
 import { shouldUseSandbox } from '../utils/sandbox/shouldUseSandbox.js';
 import { FileTooLargeError, readFileInRange } from '../utils/readFileInRange.js';
+import { createReadFileStateScope, assertObservedFileUnchanged, type ReadFileStateFor } from '../utils/fileStateScope.js';
 import { getDefaultFileReadingLimits, validateContentTokens } from './FileReadTool/limits.js';
 import { formatFileSize } from '../utils/format.js';
 import { hasBinaryExtension } from '../constants/files.js';
@@ -157,7 +158,7 @@ export function createBashTool() {
 
 // ─── File Read Tool ───────────────────────────────────────────
 
-export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebookOnly = false) {
+export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebookOnly = false, stateFor: ReadFileStateFor = createReadFileStateScope()) {
   const limits = getDefaultFileReadingLimits();
   return {
     name: 'file_read',
@@ -187,6 +188,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
     },
     async execute(input: { path: string; offset?: number; limit?: number }, ctx: ToolContext): Promise<ToolResult> {
       let filePath = input.path;
+      const state = stateFor(ctx);
       try {
         throwIfAborted(ctx);
         const security = new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots);
@@ -219,6 +221,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
             if (input.limit === undefined && range.totalBytes > limits.maxSizeBytes) throw new FileTooLargeError(range.totalBytes, limits.maxSizeBytes);
             validateContentTokens(range.content, limits.maxTokens);
             const data = { content: range.content, path: filePath, offset: start, linesRead: range.lineCount, totalLines: range.totalLines, truncated: start > 0 || start + range.lineCount < range.totalLines || !!range.truncatedByBytes };
+            state.set(filePath, { content: range.content, timestamp: range.mtimeMs, offset: input.offset, limit: input.limit, isPartialView: data.truncated });
             return { data, ui: { uiType: 'file_preview', props: { path: filePath, content: data.content, status: 'success' } } };
           }
           if (info.size > MAX_READ_BYTES) {
@@ -288,7 +291,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
 
 // ─── File Write Tool ──────────────────────────────────────────
 
-export function createFileWriteTool() {
+export function createFileWriteTool(stateFor: ReadFileStateFor = createReadFileStateScope()) {
   return {
     name: 'file_write',
     description: 'Create a new file or overwrite an existing file. Use with caution as this will overwrite without warning.',
@@ -309,7 +312,10 @@ export function createFileWriteTool() {
         // The checkpoint writer creates parents after its authorization and journal checks.
         ctx.verifyCheckpointPolicy?.();
         throwIfAborted(ctx);
+        const state = stateFor(ctx);
+        await assertObservedFileUnchanged(state, filePath);
         const checkpointId = await new Checkpoints(ctx).change([{ path: filePath, content: input.content }]);
+        state.delete(filePath);
         
         return {
           data: { checkpointId, path: filePath, bytesWritten: input.content.length },
@@ -344,7 +350,7 @@ export function createFileWriteTool() {
 
 // ─── File Edit Tool ───────────────────────────────────────────
 
-export function createFileEditTool() {
+export function createFileEditTool(stateFor: ReadFileStateFor = createReadFileStateScope()) {
   return {
     name: 'file_edit',
     description: 'Edit an existing file by replacing specific text. Requires exact match of the old_string.',
@@ -365,6 +371,8 @@ export function createFileEditTool() {
       }
 
       try {
+        const state = stateFor(ctx);
+        await assertObservedFileUnchanged(state, filePath);
         const content = await fs.readFile(filePath, 'utf-8');
         
         const occurrences = content.split(input.old_string).length - 1;
@@ -392,7 +400,9 @@ export function createFileEditTool() {
           : content.replace(input.old_string, () => input.new_string);
 
         throwIfAborted(ctx);
+        await assertObservedFileUnchanged(state, filePath);
         const checkpointId = await new Checkpoints(ctx).change([{ path: filePath, content: newContent, expectedBefore: content }]);
+        state.delete(filePath);
 
         return {
           data: { checkpointId, path: filePath, replaced: true },
@@ -428,7 +438,7 @@ export function createFileEditTool() {
 
 // ─── Exact Multi-Edit Tool ────────────────────────────────────
 
-export function createFilePatchTool() {
+export function createFilePatchTool(stateFor: ReadFileStateFor = createReadFileStateScope()) {
   return {
     name: 'file_patch',
     description: 'Apply multiple exact, non-overlapping edits to one workspace file atomically.',
@@ -453,6 +463,8 @@ export function createFilePatchTool() {
       }
 
       try {
+        const state = stateFor(ctx);
+        await assertObservedFileUnchanged(state, filePath);
         const original = await fs.readFile(filePath, 'utf-8');
         const matches = input.edits.map((edit) => {
           let offset = original.indexOf(edit.old_string);
@@ -474,7 +486,9 @@ export function createFilePatchTool() {
           updated = updated.slice(0, match.start) + match.new_string + updated.slice(match.end);
         }
         throwIfAborted(ctx);
+        await assertObservedFileUnchanged(state, filePath);
         const checkpointId = await new Checkpoints(ctx).change([{ path: filePath, content: updated, expectedBefore: original }]);
+        state.delete(filePath);
         return {
           data: { checkpointId, path: filePath, appliedEdits: matches.length },
           ui: {
@@ -498,9 +512,9 @@ export function createFilePatchTool() {
 }
 
 /** Explicit notebook tool sharing the bounded Read executor and session snapshot. */
-export function createNotebookReadTool(snapshots: NotebookSnapshots) {
+export function createNotebookReadTool(snapshots: NotebookSnapshots, stateFor: ReadFileStateFor = createReadFileStateScope()) {
   return {
-    ...createFileReadTool(snapshots, true),
+    ...createFileReadTool(snapshots, true, stateFor),
     name: 'NotebookRead',
     description: 'Read a Jupyter notebook (.ipynb), including bounded cell content and outputs. Use this before NotebookEdit in the same session.',
     inputSchema: z.object({ path: z.string().min(1).max(4096).refine(value => /\.ipynb$/i.test(value), 'Notebook path must end in .ipynb.') }).strict(),
