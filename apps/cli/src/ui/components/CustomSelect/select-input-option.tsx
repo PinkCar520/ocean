@@ -27,8 +27,8 @@ export function SelectInputOption<T>({
   option, isFocused, isSelected, shouldShowDownArrow, shouldShowUpArrow,
   maxIndexWidth, index, editor, layout, children, showLabel: showLabelProp = false,
 }: Props<T>): React.ReactNode {
-  const inputValue = editor?.value === option.value ? editor.text : option.initialValue ?? ''
-  const isEditing = isFocused && editor?.value === option.value && editor.active
+  const inputValue = editor && editor.value === option.value ? editor.text : option.initialValue ?? ''
+  const isEditing = isFocused && !!editor && editor.value === option.value && editor.active
   const showLabel = showLabelProp || option.showLabelWithValue === true
   const descriptionPaddingLeft = layout === 'expanded' ? maxIndexWidth + 3 : maxIndexWidth + 4
   const placeholder = option.placeholder || (typeof option.label === 'string' ? option.label : undefined)
