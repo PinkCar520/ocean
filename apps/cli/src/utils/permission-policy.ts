@@ -24,7 +24,7 @@ import { checkPathSafetyForAutoEdit, type ReferenceBashPermissionContext } from 
 import { atomicWriteFile, withProcessFileLock } from './file-system.js';
 import { projectMemoryFilePath } from './project-context.js';
 import { convertToSandboxRuntimeConfig, getEnabledSandboxPlatforms, getSandboxExcludedCommands, type SandboxPolicy, type SandboxSettingsLayer } from './sandbox/sandboxConfig.js';
-import { permissionRuleValueFromString, permissionRuleValueToString } from './permissions/permissionRuleParser.js';
+import { permissionRuleValueFromString, permissionRuleValueToString } from '@ocean/core';
 import { readSessionPermissionContext, updateSessionPermissionContext, clearSessionPermissionContext, resolveWorkingDirectory, transitionSessionPlanMode } from './permissions/sessionContext.js';
 import { getWorktreeSandboxProtectedPaths } from './sandbox/worktreeSandbox.js';
 

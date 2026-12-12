@@ -10,7 +10,7 @@ import { getDirectoryCompletions, validateNewWorkspaceDirectory, type DirectoryS
 import { PromptInputFooterSuggestions } from '../composer/PromptInputFooterSuggestions.js';
 import type { RecentDenial } from '../../utils/permissions/recentDenials.js';
 import { describeRule, shadowingRule } from '../../utils/permissions/permissionRuleDetails.js';
-import { permissionRuleValueFromString, permissionRuleValueToString } from '../../utils/permissions/permissionRuleParser.js';
+import { permissionRuleValueFromString, permissionRuleValueToString } from '@ocean/core';
 import { Cursor } from '../../utils/input/Cursor.js';
 import { editCursor } from '../../utils/input/editCursor.js';
 import { CursorText } from '../terminal/CursorText.js';
