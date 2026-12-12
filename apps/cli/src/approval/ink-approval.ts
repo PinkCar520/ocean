@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { resolveUserQuestions } from '@ocean/core';
 import type { ApprovalDecision, ApprovalRequest } from './types.js';
 
 export interface PendingApproval {
@@ -81,6 +82,14 @@ export class InkApprovalCoordinator {
       let valid = false;
       try { valid = this.validateRequest(pending.request); } catch { /* fail closed */ }
       if (!valid) return this.finish(id, { kind: 'policy_changed', reason: 'Session or policy changed during approval.' });
+    }
+    if (pending.request.toolName === 'AskUserQuestion') {
+      if (decision.kind !== 'approved') return this.finish(id, decision);
+      const response = resolveUserQuestions(pending.request.args, decision.inquiryResponse);
+      if (!response || decision.scope !== 'once' || decision.updatedInput || decision.updatedPermissions ||
+          decision.persistUpdates || decision.interrupt)
+        return this.finish(id, { kind: 'unavailable', reason: 'A complete user response is required.' });
+      return this.finish(id, { kind: 'approved', scope: 'once', inquiryResponse: response });
     }
     if (decision.kind === 'approved' && decision.scope === 'permissionUpdates') {
       const request = pending.request;

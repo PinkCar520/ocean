@@ -38,3 +38,15 @@ export const hostedPlanEditSchema = z.object({
   path: z.string().min(1), old_string: z.string().min(1).max(16000),
   new_string: z.string().max(16000), replace_all: z.boolean().optional(),
 }).strict();
+
+/** Answers are provided by the trusted interaction host, never by the model. */
+export const askUserAnswerMapSchema = z.record(z.string(), z.union([
+  z.string().trim().min(1).max(2000),
+  z.array(z.string().trim().min(1).max(200)).min(1).max(4),
+]));
+export type AskUserAnswers = z.infer<typeof askUserAnswerMapSchema>;
+export const askUserQuestionResponseSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('answered'), answers: askUserAnswerMapSchema }).strict(),
+  z.object({ status: z.literal('dismissed') }).strict(),
+]);
+export type AskUserQuestionResponse = z.infer<typeof askUserQuestionResponseSchema>;

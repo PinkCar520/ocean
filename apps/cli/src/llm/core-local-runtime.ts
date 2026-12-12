@@ -314,7 +314,7 @@ async function executeCoreLocal(
   // entrypoint, with independent context and the parent's live authorization.
   const delegationTool = (definitions.length || hasForkSkills) ? createDelegationTool(definitions, {
       model: options.model,
-      tools: Object.fromEntries(Object.entries(options.tools).filter(([name])=>!isPlanModeTool(name)).map(([name,tool])=>[name,tool.planFileFallback??tool])),
+      tools: Object.fromEntries(Object.entries(options.tools).filter(([name])=>!isPlanModeTool(name)&&name!=='AskUserQuestion').map(([name,tool])=>[name,tool.planFileFallback??tool])),
       systemPrompt,
       signal: options.signal,
       approvalHandler: options.delegation?.approvalHandler,
@@ -382,7 +382,7 @@ async function executeCoreLocal(
           // MCP side effect. Preserve explicit denial and require fresh approval.
           authorization: { ...options.authorization,
             evaluate: async context => {
-              if(isPlanModeTool(context.toolName)||options.tools[context.toolName]?.isPlanFileTarget?.(context.input))return 'deny';
+              if(isPlanModeTool(context.toolName)||context.toolName==='AskUserQuestion'||options.tools[context.toolName]?.isPlanFileTarget?.(context.input))return 'deny';
               const decision = await options.authorization.evaluate(context);
               if (!context.toolName.startsWith('mcp__') || decision === 'deny') return decision;
               const tool = child.tools[context.toolName];
@@ -633,6 +633,8 @@ async function executeCoreLocal(
           signal?.throwIfAborted();
           decision = await invoke(reduced);
         }
+        if (decision.kind === 'tools' && decision.calls.length !== 1 && decision.calls.some(call => isPlanModeTool(call.name) || call.name === 'AskUserQuestion'))
+          throw new Error('Interactive planning and inquiry tools must be called alone.');
         if (options.forkShell && decision.kind === 'tools' && decision.calls.some(call => Object.hasOwn(options.forkShellTools ?? {}, call.name)))
           throw Error('Provider cannot invoke Fork Skill preprocessing tools.');
         if(decision.kind==='tools'&&decision.calls.some(call=>call.id.startsWith('plugin-shell-')||call.id.startsWith('manual-skill-')||call.id.startsWith('manual-shell-')))

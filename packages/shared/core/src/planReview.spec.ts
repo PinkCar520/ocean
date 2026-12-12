@@ -82,3 +82,32 @@ it('requires actual host answers and a trusted plan file', () => {
   expect(ExitPlanModeV2Tool.inputSchema.safeParse({ plan: 'injected' }).success).toBe(false);
   expect(exitPlanModeResultMessage('Approved text', '/private/plan.md', 'auto')).toContain('Approved text');
 });
+
+import { createInteractiveAskUserQuestionTool, resolveUserQuestions } from './planning/AskUserQuestionTool/AskUserQuestionTool.js';
+
+it('binds exact question answers to a single live invocation and policy epoch', async () => {
+  const signal = new AbortController();
+  let session = 's', epoch = 'v1';
+  const host = createInteractiveAskUserQuestionTool({
+    sessionId: 's', currentSessionId: () => session, signal: signal.signal,
+    policy: { evaluate: () => 'allow', getPolicyVersion: () => epoch, getMode: () => 'plan' },
+  });
+  const input = { questions: [{ question: 'Which targets?', header: 'Targets', multiSelect: true,
+    options: [{ label: 'A', description: 'First' }, { label: 'B', description: 'Second' }] }] };
+  const response = { status: 'answered', answers: { 'Which targets?': ['A', 'B'] } };
+  const ctx = { runId: 'r', invocationId: 'q', toolName: 'AskUserQuestion', input };
+  expect(host.tool.requiresApproval).toBe(true);
+  expect(await host.tool.execute(input, { toolCallId: 'q' })).toHaveProperty('error');
+  expect(resolveUserQuestions(input, { status: 'answered', answers: { 'Which targets?': ['A', 'A'] } })).toBeUndefined();
+  expect(resolveUserQuestions(input, { status: 'answered', answers: { 'Which targets?': ['C'] } })).toBeUndefined();
+  expect(resolveUserQuestions(input, { status: 'answered', answers: { 'Which targets?': 'Custom target' } })).toBeDefined();
+  expect(host.recordAnswer(ctx, epoch, response)).toBe(true);
+  expect(host.recordAnswer(ctx, epoch, response)).toBe(false);
+  expect(await host.tool.execute(input, { toolCallId: 'q' })).toEqual(response);
+  expect(await host.tool.execute(input, { toolCallId: 'q' })).toHaveProperty('error');
+  expect(host.recordAnswer({ ...ctx, invocationId: 'changed' }, epoch, response)).toBe(true);
+  epoch = 'v2';
+  expect(await host.tool.execute(input, { toolCallId: 'changed' })).toHaveProperty('error');
+  session = 'other';
+  expect(host.recordAnswer(ctx, epoch, response)).toBe(false);
+});

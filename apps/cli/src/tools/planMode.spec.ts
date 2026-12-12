@@ -168,3 +168,21 @@ it('does not prompt for or grant a project write during planning even with an as
     expect(policy.allowsPlanFile('file_edit', join(root, 'plan.md'), 's')).toBe(false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+import { createInteractiveAskUserQuestionTool } from '@ocean/core';
+it('requires a fresh native answer even during read-only planning', async () => {
+  const root=await mkdtemp(join(tmpdir(),'ocean-question-mode-'));
+  try {
+    const home=join(root,'home');await mkdir(home);
+    const policy=new PermissionPolicy(root,home,{sessionId:'s'});
+    policy.applySessionUpdates([{type:'setMode',mode:'plan',destination:'session'}]);
+    const host=createInteractiveAskUserQuestionTool({policy,sessionId:'s',currentSessionId:()=> 's',signal:new AbortController().signal});
+    const input={questions:[{question:'Which approach?',header:'Approach',options:[{label:'A',description:'First'},{label:'B',description:'Second'}]}]};
+    const ctx={runId:'r',invocationId:'q',toolName:'AskUserQuestion',input};
+    const auth=createCliToolAuthorization(policy,undefined,{AskUserQuestion:host.tool});
+    expect(await auth.evaluate(ctx)).toBe('ask');
+    expect(host.recordAnswer(ctx,policy.getPolicyVersion(),{status:'answered',answers:{'Which approach?':'A'}})).toBe(true);
+    expect(await host.tool.execute(input,{toolCallId:'q'})).toMatchObject({status:'answered',answers:{'Which approach?':'A'}});
+    expect(policy.getMode()).toBe('plan');
+  } finally { await rm(root,{recursive:true,force:true}); }
+});

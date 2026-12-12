@@ -270,7 +270,7 @@ export type { PlanReviewResponse, PlanReviewDecision, PlanReviewResolution } fro
 export { transitionPlanningRestriction, planningTransitionBlock } from './permissions/permissionUpdate.js';
 export { EnterPlanModeTool } from './planning/EnterPlanModeTool/EnterPlanModeTool.js';
 export { ExitPlanModeV2Tool } from './planning/ExitPlanModeTool/ExitPlanModeV2Tool.js';
-export { AskUserQuestionTool } from './planning/AskUserQuestionTool/AskUserQuestionTool.js';
+export { AskUserQuestionTool, resolveUserQuestions, createInteractiveAskUserQuestionTool } from './planning/AskUserQuestionTool/AskUserQuestionTool.js';
 export { PlanFile } from './planning/planFile.js';
 export type { PlanReview } from './planning/planFile.js';
 export { privateDirectory, privateFile, storageRoot, internalDigest } from './planning/internalStorage.js';

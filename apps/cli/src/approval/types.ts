@@ -45,6 +45,8 @@ export interface ApprovalDecision {
   /** once = only this call; session = grant the exact args for the session. */
   scope?: 'once' | 'session' | 'command' | 'skill' | 'permissionUpdates';
   reason?: string;
+  /** Trusted question response, distinct from permission updates or model arguments. */
+  inquiryResponse?: import('@ocean/contracts').AskUserQuestionResponse;
   updatedInput?: Record<string, unknown>;
   updatedPermissions?: readonly unknown[];
   persistUpdates?: () => Promise<void>;

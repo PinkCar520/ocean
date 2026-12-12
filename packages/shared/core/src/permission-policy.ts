@@ -238,8 +238,8 @@ export function evaluateToolDecision(
 
   // Plan transitions are explicit interactive control actions, not a
   // generic read exemption or an automatically allowed write.
-  if (toolName==='EnterPlanMode' || toolName==='ExitPlanMode') {
-    return decision(mode==='dontAsk'?'deny':'ask', 'Plan mode transition requires explicit user confirmation.', policyVersion, 'mode', 'mode:plan-transition');
+  if (toolName==='EnterPlanMode' || toolName==='ExitPlanMode' || toolName==='AskUserQuestion') {
+    return decision(mode==='dontAsk'?'deny':'ask', 'Interactive control requires explicit user confirmation.', policyVersion, 'mode', 'mode:plan-transition');
   }
   if (mode === 'plan') {
     return isReadOnlyTool(toolName, args)
@@ -496,7 +496,7 @@ function isFileEditTool(toolName: string): boolean {
 export function isReadOnlyTool(toolName: string, args?: any): boolean {
   if ([
     'echo', 'web.get', 'artifact.load', 'rag_search', 'getBugInfo', 'searchBugs',
-    'local_file_read', 'file_read', 'NotebookRead', 'grep', 'glob', 'ls', 'cat', 'task_plan', 'activate_skill', 'delegate_task', 'lsp', 'local_lsp', 'cron_list', 'list_team_members',
+    'local_file_read', 'file_read', 'NotebookRead', 'AskUserQuestion', 'grep', 'glob', 'ls', 'cat', 'task_plan', 'activate_skill', 'delegate_task', 'lsp', 'local_lsp', 'cron_list', 'list_team_members',
     'mcp__zentao:getBugInfo', 'mcp__zentao:searchBugs', 'mcp__zentao:getStoryInfo',
   ].includes(toolName)) return true;
 

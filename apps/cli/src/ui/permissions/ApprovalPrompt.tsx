@@ -5,6 +5,7 @@ import { cliColors } from '../design/tokens.js';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { PermissionDialog, PermissionRequestContent, permissionTitle } from './PermissionDialog.js';
+import { AskUserQuestionPermissionRequest } from './AskUserQuestionPermissionRequest/AskUserQuestionPermissionRequest.js';
 import type { ApprovalRequest } from '../../approval/types.js';
 import type { ApprovalDecision } from '../../approval/types.js';
 import type { PendingApproval } from '../../approval/ink-approval.js';
@@ -51,7 +52,12 @@ export function permissionOptions(request: ApprovalRequest): Option[] {
   }] : [yes, session, no];
 }
 
-export function ApprovalPrompt({ pending, onDecide, inputRouter }: ApprovalPromptProps) {
+export function ApprovalPrompt(props: ApprovalPromptProps) {
+  if (props.pending.request.toolName === 'AskUserQuestion') return <AskUserQuestionPermissionRequest key={props.pending.id} {...props} />;
+  return <StandardApprovalPrompt {...props} />;
+}
+
+function StandardApprovalPrompt({ pending, onDecide, inputRouter }: ApprovalPromptProps) {
   const [selected, setSelected] = useState(0);
   const selection = useRef(0);
   const consumed = useRef(false);

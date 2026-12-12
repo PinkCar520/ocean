@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
-import { EnterPlanModeTool, ExitPlanModeV2Tool, createHostedPlan, readHostedPlan, PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE, resolvePlanReview, recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
+import { AskUserQuestionTool, resolveUserQuestions, EnterPlanModeTool, ExitPlanModeV2Tool, createHostedPlan, readHostedPlan, PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE, resolvePlanReview, recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import {
   agentRunSchema,
@@ -451,6 +451,8 @@ export class RunService {
           await this.cancelInTransaction(tx, runId, userId);
           return { accepted: true };
         }
+      } else if (call.data.name === AskUserQuestionTool.name) {
+        if (!resolveUserQuestions(call.data.input, response.data)) throw new BadRequestException('Answers must match the pending questions');
       } else if (response.data.status === 'answered') {
         const answers = response.data.answers;
         if (Object.keys(answers).length !== inquiry.inquiries.length ||

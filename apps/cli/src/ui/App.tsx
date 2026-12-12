@@ -1,4 +1,4 @@
-import { planningIntent } from '@ocean/core';
+import { planningIntent, AskUserQuestionTool, createInteractiveAskUserQuestionTool } from '@ocean/core';
 import { interactionModes, policyLabel, selectedPolicy } from '@ocean/contracts';
 import { exportConversation } from '../commands/export.js';
 import { sessionDiagnosticKey } from '../observability/sessionScope.js';
@@ -433,13 +433,15 @@ export function InkApp(props: InkAppProps) {
       const planFile=props.setSessionMode?await props.sessionStore.openPlanFile(sessionId,props.workspace):undefined;
       const planHost={policy:permissionPolicy,sessionId,currentSessionId:()=>props.activeSession.session.id,signal:abortController.signal,verifyTrust:props.toolContext.verifyWorkspaceTrust};
       const planMode=planFile?createInteractivePlanModeTools({...planHost,planFile}):undefined;
-      const runTools={...(planFile?bindPlanFileTools(props.tools,{...planHost,file:planFile}):props.tools),...planMode?.tools};
+      const questions=createInteractiveAskUserQuestionTool(planHost);
+      const runTools={...(planFile?bindPlanFileTools(props.tools,{...planHost,file:planFile}):props.tools),...planMode?.tools,[AskUserQuestionTool.name]:questions.tool};
       const authorization = createCliToolAuthorization(
         permissionPolicy,
         async context => {
           const bashReview = context.toolName === 'bash' ? inspectBashCommand(context.input as Record<string, unknown>) : undefined;
           const transition=isPlanModeTool(context.toolName);
-          if(transition && (!planMode||context.skillApprovalContext))return false;
+          const inquiry=context.toolName===AskUserQuestionTool.name;
+          if((transition && !planMode)||((transition||inquiry)&&context.skillApprovalContext))return false;
           const version=props.getPolicyVersion();
           const review=context.toolName==='ExitPlanMode'?planMode?.reviewPlan():undefined;
           if(context.toolName==='ExitPlanMode'&&!review?.content.trim())return false;
@@ -448,7 +450,7 @@ export function InkApp(props: InkAppProps) {
             toolCallId: context.invocationId,
             args: review?{plan:review.content,planFilePath:review.path}:context.input as Record<string, unknown>,
             approvalReason: bashReview && (bashReview.reason || 'Active permissions require confirmation'),
-            sessionApprovalEligible: transition ? false : bashReview && bashReview.segments.length > 0,
+            sessionApprovalEligible: transition || inquiry ? false : bashReview && bashReview.segments.length > 0,
             sessionId, workspace: props.workspace,
             policyVersion: version,
             skillApprovalContext: context.skillApprovalContext,
@@ -457,6 +459,7 @@ export function InkApp(props: InkAppProps) {
             permissionSuggestions: context.permissionSuggestions,
             signal: abortController.signal,
           });
+          if(inquiry && decision.kind==='approved' && (decision.scope!=='once'||decision.interrupt||decision.updatedInput||decision.persistUpdates||decision.updatedPermissions||!questions.recordAnswer(context,version,decision.inquiryResponse)))return false;
           if(transition && decision.kind==='approved' && (decision.scope!=='once'||decision.interrupt||decision.updatedInput||decision.persistUpdates||decision.updatedPermissions||!planMode?.recordApproval(context,version,review)))return false;
           if (decision.kind === 'rejected') toolApprovals.set(context.invocationId, 'rejected');
           else if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput) toolApprovals.set(context.invocationId, decision.scope || 'once');

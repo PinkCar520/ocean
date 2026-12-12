@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { askUserQuestionInputSchema } from '@ocean/contracts';
+import { askUserQuestionInputSchema, askUserQuestionResponseSchema } from '@ocean/contracts';
 import { AskUserQuestionTool, EnterPlanModeTool, ExitPlanModeV2Tool, PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE } from '@ocean/core';
 
 // Legacy persisted inquiry and plan-review transport name, not a model tool.
@@ -21,13 +21,7 @@ export const runInquirySchema = z.object({
   inquiries.every(q => q.type === 'text' ? !q.options : q.options && new Set(q.options).size === q.options.length),
 );
 
-export const runInquiryResponseSchema = z.discriminatedUnion('status', [
-  z.object({
-    status: z.literal('answered'),
-    answers: z.record(z.string(), z.union([z.string().trim().min(1).max(2000), z.array(z.string().trim().min(1).max(200)).min(1).max(4)])),
-  }).strict(),
-  z.object({ status: z.literal('dismissed') }).strict(),
-]);
+export const runInquiryResponseSchema = askUserQuestionResponseSchema;
 
 // Only the host constructs these records. The model-facing ask_user schema
 // deliberately does not accept a planReview field.
