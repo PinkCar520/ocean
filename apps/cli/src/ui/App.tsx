@@ -102,7 +102,8 @@ export interface InkAppProps {
 import { resolveApiKey, removeCredentials, getAutoUserId, LOGOUT_SUCCESS_MESSAGE, LOGOUT_ENV_KEY_MESSAGE } from '../utils/auth.js';
 import { ensureAuth } from '../utils/interactiveAuth.js';
 import { DiagnosticHeader } from './layout/DiagnosticNotice.js';
-import { diagnosticCommand } from '../observability/debugLog.js';
+import { diagnosticCommand, getDebugLogPath } from '../observability/debugLog.js';
+import { openDiagnosticFile } from '../observability/diagnosticFileLink.js';
 import { builtinCommandName, commandUsageScores, isCommandInvocation } from './commands/slashCommands.js';
 import { allowedReferenceTool, attachReferences, referencePromptForHistory } from './references/contextReferences.js';
 import { filterReferenceFiles, ReferenceGitIndexCache } from './references/contextReferenceIndex.js';
@@ -632,7 +633,9 @@ export function InkApp(props: InkAppProps) {
         break;
 
       case 'debug':
-        setCommandOutput(diagnosticCommand(args, sessionDiagnosticKey(props.workspace, props.activeSession.session.id)));
+        setCommandOutput(/^open(?:\s|$)/i.test(args)
+          ? await openDiagnosticFile(args.slice(4).trim(), getDebugLogPath())
+          : diagnosticCommand(args, sessionDiagnosticKey(props.workspace, props.activeSession.session.id)));
         setCommandType('help');
         break;
 

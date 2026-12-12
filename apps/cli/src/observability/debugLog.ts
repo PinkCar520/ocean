@@ -313,7 +313,7 @@ export function diagnosticCommand(args: string, scope?: string): string {
       return (scope ? 'Session' : 'Process') + ' diagnostic bundle exported: ' + path;
     } catch { return 'Diagnostic export failed.'; }
   }
-  if (args && args !== 'tail') return 'Usage: /debug [paths|tail|export|perfetto|diagnose]';
+  if (args && args !== 'tail') return 'Usage: /debug [paths|open debug|open sensitive|tail|export|perfetto|diagnose]';
   const status = scope ? (() => { const result = enableSessionDebugLogging(); return result ? (result.alreadyActive ? 'Session diagnostic capture active.' : 'Diagnostic logging enabled. Earlier activity was not captured. Reproduce the issue to collect evidence.') : 'Debug logging unavailable.'; })() : sessionDebugStatus();
   const snapshot = readDebugSnapshot(64 * 1024, scope);
   const lines = snapshot?.content.trimEnd().split('\n').filter(Boolean).slice(-20) ?? [];
