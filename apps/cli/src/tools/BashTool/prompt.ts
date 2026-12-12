@@ -1,7 +1,7 @@
 // Whole-file source migration from restored-src/src/tools/BashTool/prompt.ts.
 // Host adaptation: existing Ocean schemas, exposed tools and security are authoritative.
 // Upstream redistribution rights have not been independently verified.
-import { getBashTimeouts } from '../../../utils/timeouts.js'
+import { getBashTimeouts } from '../../utils/timeouts.js'
 import { BASH_TOOL_NAME } from './toolName.js'
 
 type ExposedName = (hostId: string) => string | undefined
