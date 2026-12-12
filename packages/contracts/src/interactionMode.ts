@@ -5,7 +5,7 @@ export type InteractionMode = typeof interactionModes[number];
 export function selectedPolicy(input: string) {
   switch (input.trim().toLowerCase()) {
     case 'manual': return 'default';
-    case 'auto': return 'acceptEdits';
+    case 'auto': return 'auto';
     default: return undefined;
   }
 }
@@ -14,7 +14,8 @@ export function selectedPolicy(input: string) {
 export function policyLabel(mode: string): string {
   switch (mode) {
     case 'default': return 'Manual';
-    case 'acceptEdits': return 'Auto';
+    case 'auto': return 'Auto';
+    case 'acceptEdits': return 'Auto (legacy edits)';
     case 'plan': return 'Planning (read-only)';
     case 'dontAsk': return 'Auto (non-interactive)';
     case 'bypassPermissions': return 'Auto (bypass enabled)';

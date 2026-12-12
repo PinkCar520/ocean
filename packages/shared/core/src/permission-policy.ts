@@ -1,3 +1,4 @@
+import { autoEditEligible } from './permissions/auto.js';
 import { permissionRuleValueFromString, permissionRuleValueToString, isValidPermissionRuleText } from './permissions/permissionRuleParser.js';
 import { matchesFileRule, getFileReadIgnorePatterns as groupFileReadIgnorePatterns, internalResourceToolGrant } from './permissions/filesystem.js';
 export { getManagedPermissionPaths } from './managed-permission-settings.js';
@@ -9,7 +10,7 @@ import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
 /** Shared permission policy contract used by the Gateway and local CLI. */
 export const IS_PUBLIC_KEY = 'isPublic';
 
-export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions';
+export type PermissionMode = 'default' | 'auto' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions';
 export type PermissionAction = 'allow' | 'deny' | 'ask';
 
 export interface PermissionRule {
@@ -52,7 +53,7 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const settings = value as Record<string, any>;
   const validActions = ['allow', 'deny', 'ask'];
-  const validModes = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'];
+  const validModes = ['default', 'auto', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'];
   const validPatterns = (items: unknown) => items === undefined
     || (Array.isArray(items) && items.every(isValidPermissionRuleText));
   const validMcp = settings.mcp === undefined || (!!settings.mcp && typeof settings.mcp === 'object' && !Array.isArray(settings.mcp)
@@ -282,7 +283,7 @@ export function evaluatePermissionDecision(
   rules: NormalizedRule[],
   args?: unknown,
   mcpServer?: string,
-  options: { sessionGrant?: boolean; policyVersion?: string; internalResources?: boolean } = {},
+  options: { nativeWorkspace?: string; sessionGrant?: boolean; policyVersion?: string; internalResources?: boolean } = {},
 ): PermissionDecision {
   if (!parsePermissionSettings(settings) || retiredNotebookNames.some(name => name === toolName) || rules.some(rule => retiredNotebookRule(rule.pattern))) {
     return decision('deny', 'Invalid permission settings or retired notebook identity; denying by default.', 'invalid', 'invalid');
@@ -332,7 +333,15 @@ export function evaluatePermissionDecision(
     return decision('allow', `MCP server ${serverName} allows the tool.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
   }
 
-  return evaluateToolDecision(toolName, rules, args, settings.mode ?? 'default', policyVersion, serverName);
+  const base = evaluateToolDecision(toolName, rules, args, settings.mode ?? 'default', policyVersion, serverName);
+  if (settings.mode !== 'auto' || settings.allowManagedPermissionRulesOnly || serverName ||
+      base.source !== 'default' || base.action !== 'ask' || !options.nativeWorkspace) return base;
+  // Only native tools with the Host filesystem guard can use this policy.
+  // Remote devices retain their own approval and canonical path requirements.
+  if (autoEditEligible(toolName, (args as { path?: unknown } | undefined)?.path, options.nativeWorkspace)) {
+    return decision('allow', 'Auto permits a scoped native workspace edit.', policyVersion, 'mode', 'mode:auto:workspace-edit');
+  }
+  return base;
 }
 
 function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: any, mcpServer?: string): boolean {

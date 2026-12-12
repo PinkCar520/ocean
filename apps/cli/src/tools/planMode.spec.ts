@@ -136,21 +136,22 @@ it('serializes competing plan writers using the existing process lock and releas
 it('keeps planning read-only across selection changes, reset and stale approval', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-selection-'));
   try {
+    await writeFile(join(root, 'src.ts'), 'before');
     const policy = new PermissionPolicy(root, root, { sessionId: 's' });
     const transition = (direction: 'enter' | 'exit', policyVersion = policy.getPolicyVersion()) =>
       policy.applyPlanModeTransition(direction, { sessionId: 's', policyVersion });
-    const auto = () => policy.applySessionUpdates([{ type: 'setMode', destination: 'session', mode: 'acceptEdits' }]);
+    const auto = () => policy.applySessionUpdates([{ type: 'setMode', destination: 'session', mode: 'auto' }]);
     transition('enter');
     const stale = policy.getPolicyVersion();
     auto();
-    expect(policy.getSelectedMode()).toBe('acceptEdits');
+    expect(policy.getSelectedMode()).toBe('auto');
     expect(policy.evaluate('file_edit', { path: 'src.ts' })).toBe('deny');
     expect(() => transition('exit', stale)).toThrow();
     policy.clearSessionUpdates();
     expect(policy.getMode()).toBe('plan');
     expect(policy.getSelectedMode()).toBe('default');
     auto();
-    expect(transition('exit')).toBe('acceptEdits');
+    expect(transition('exit')).toBe('auto');
     expect(policy.evaluate('file_edit', { path: 'src.ts' })).toBe('allow');
   } finally { await rm(root, { recursive: true, force: true }); }
 });

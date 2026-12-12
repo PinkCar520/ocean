@@ -106,6 +106,8 @@ export class ChatService {
   async runChatStream(
     messages: any[],
     ctx: {
+      interactionMode?: 'manual' | 'auto';
+      planOnly?: boolean;
       userId: string;
       dbId?: string;
       userMessage?: string;
@@ -139,7 +141,7 @@ export class ChatService {
       space: { id: spaceId, type: 'work' },
       input,
       priority: 'interactive',
-      metadata: { sessionId, modelId, ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
+      metadata: { sessionId, modelId, ...(ctx.interactionMode && { interactionMode: ctx.interactionMode }), ...(ctx.planOnly && { planOnly: true }), ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
     });
     const runId = snapshot.run.id;
     let after = snapshot.events.at(-1)?.sequence ?? -1;

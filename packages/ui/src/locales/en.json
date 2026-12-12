@@ -934,7 +934,7 @@
     "mode_ask_title": "Manual",
     "mode_ask_desc": "Confirm actions that need new permission.",
     "mode_ondemand_title": "Auto",
-    "mode_ondemand_desc": "Automatically approve permitted edits. Other actions still follow approval rules.",
+    "mode_ondemand_desc": "Use existing host permissions. Device writes still require confirmation.",
     "mode_allow_title": "Allow everything",
     "mode_allow_desc": "Unrestricted internet and local file access",
     "advanced_rules": "Advanced rules",

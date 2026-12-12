@@ -20,7 +20,7 @@ export interface PermissionTier {
 
 export const PERMISSION_TIERS: PermissionTier[] = [
   { mode: 'default', key: 'ask', icon: Hand },
-  { mode: 'acceptEdits', key: 'ondemand', icon: Radar },
+  { mode: 'auto', key: 'ondemand', icon: Radar },
 ];
 
 export function ApprovalCenter({

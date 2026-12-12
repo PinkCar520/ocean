@@ -96,6 +96,8 @@ export interface Skill {
 
 /** Skill 执行上下文 */
 export interface SkillContext {
+  interactionMode?: 'manual' | 'auto';
+  planOnly?: boolean;
   /** 当前用户工号 */
   userId: string;
   /** DB 用户标识（UUID，Space/Membership 归属校验用；Run 链路优先） */

@@ -281,6 +281,8 @@ export class ChatController {
     }
 
     const ctx: SkillContext = {
+      ...(body.interactionMode && { interactionMode: body.interactionMode }),
+      ...((body.planOnly || /^\s*\/plan(?:\s|$)/i.test(userMessage)) && { planOnly: true }),
       userId: req.user?.workId || 'Anonymous',
       dbId: req.user?.dbId,
       source: 'web',

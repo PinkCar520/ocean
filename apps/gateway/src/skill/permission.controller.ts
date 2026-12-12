@@ -14,6 +14,7 @@ import { PermissionSettings, PermissionMode } from './permission.types';
 
 const PERMISSION_MODES: PermissionMode[] = [
   'default',
+  'auto',
   'acceptEdits',
   'plan',
   'dontAsk',

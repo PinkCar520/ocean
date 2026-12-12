@@ -199,7 +199,7 @@ const printControlRequest = z.discriminatedUnion('subtype', [
   z.object({ subtype: z.literal('set_model'), model: z.string().min(1).max(200).optional() }).strict(),
   z.object({
     subtype: z.literal('set_permission_mode'),
-    mode: z.enum(['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions']),
+    mode: z.enum(['default', 'auto', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions']),
   }).strict(),
 ]);
 

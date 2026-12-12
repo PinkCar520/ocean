@@ -162,12 +162,13 @@ describe('ChatController contract boundaries', () => {
     await controller.handleChatStream(
       {
         modelId: 'deepseek-flash',
+        interactionMode: 'auto',
         sessionId: 'session-1',
         parentId: 'assistant-1',
         messages: [
           {
             role: 'user',
-            parts: [{ type: 'text', text: 'follow-up' }],
+            parts: [{ type: 'text', text: '/plan follow-up' }],
           },
         ],
       },
@@ -175,17 +176,18 @@ describe('ChatController contract boundaries', () => {
       response as never,
     );
 
+    expect(chatService.runChatStream.mock.calls[0][1]).toMatchObject({ interactionMode: 'auto', planOnly: true });
     expect(chatService.runChatStream.mock.calls[0][0]).toEqual([
-      { role: 'user', content: 'follow-up' },
+      { role: 'user', content: '/plan follow-up' },
     ]);
     expect(chatService.runChatStream.mock.calls[0][6]?.messages).toEqual(
       history.map(({ id, parentId, role, content }) => ({ id, parentId, role, text: content })),
     );
     expect(sessionService.addMessage).toHaveBeenNthCalledWith(1, 'session-1', {
       role: 'user',
-      content: 'follow-up',
+      content: '/plan follow-up',
       parentId: 'assistant-1',
-      parts: [{ type: 'text', text: 'follow-up' }],
+      parts: [{ type: 'text', text: '/plan follow-up' }],
       attachments: undefined,
     });
     expect(sessionService.addMessage).toHaveBeenCalledTimes(1);

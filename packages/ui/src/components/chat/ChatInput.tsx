@@ -86,6 +86,7 @@ interface ChatInputProps {
   onOpenProject?: (id: string) => void;
   /** 权限模式初值（SSR 读 cookie，避免刷新丢状态/闪烁） */
   initialPermissionMode?: string;
+  onPermissionModeChange?: (mode: string) => void;
   tokenUsage?: SessionTokenUsage | null;
   workspacePath?: string;
   workspacePaths?: string[];
@@ -129,7 +130,8 @@ export const ChatInput = React.memo(({
   isEmpty = false,
   onMainTabChange,
   onOpenProject,
-  initialPermissionMode = 'acceptEdits',
+  initialPermissionMode = 'default',
+  onPermissionModeChange,
   tokenUsage,
   workspacePath,
   workspacePaths = [],
@@ -170,39 +172,12 @@ export const ChatInput = React.memo(({
 
 
   const [isPermissionOpen, setIsPermissionOpen] = useState(false);
-  const [permissionMode, setPermissionMode] = useState<string>(initialPermissionMode);
-  const [savingMode, setSavingMode] = useState(false);
+  const permissionMode = initialPermissionMode;
   const permissionTier = PERMISSION_TIERS.find(tier => tier.mode === permissionMode);
   const PermissionIcon = permissionTier?.icon ?? PERMISSION_TIERS[0].icon;
-  useEffect(() => {
-    if (savingMode) return;
-    const controller = new AbortController();
-    fetch('/api/permissions/mode', { signal: controller.signal, cache: 'no-store' })
-      .then(response => response.ok ? response.json() : null)
-      .then(value => {
-        if (!controller.signal.aborted && typeof value?.mode === 'string') setPermissionMode(value.mode);
-      })
-      .catch(() => { /* Keep the last known selection when offline. */ });
-    return () => controller.abort();
-  }, [savingMode]);
-
-  const handlePermissionModeChange = async (mode: string) => {
-    if (savingMode || permissionMode === 'plan') return;
-    setSavingMode(true);
-    try {
-      const res = await fetch('/api/permissions/settings', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ mode }),
-      });
-      if (!res.ok || (await res.json()).effectiveMode !== mode) throw new Error('Mode was not applied');
-      setPermissionMode(mode);
-      document.cookie = 'ocean_permission_mode=' + mode + '; path=/; max-age=31536000; samesite=lax';
-    } catch {
-      globalToast(t('approval_center.save_failed'));
-    } finally {
-      setSavingMode(false);
-    }
+  const handlePermissionModeChange = (mode: string) => {
+    if (permissionMode === 'plan' || !PERMISSION_TIERS.some(tier => tier.mode === mode)) return;
+    onPermissionModeChange?.(mode);
   };
   const voiceEditorRef = useRef<Editor | null>(null);
   const voiceAnchor = useRef<{ editor: Editor; doc: Editor['state']['doc']; from: number; to: number } | null>(null);
@@ -873,7 +848,6 @@ export const ChatInput = React.memo(({
                 <DropdownMenuTrigger asChild>
                   <button
                     className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-muted-foreground bg-transparent hover:bg-muted hover:text-foreground transition-all shrink-0"
-                    disabled={savingMode}
                     title={t('chat.approval_center')}
                   >
                     <PermissionIcon

@@ -27,3 +27,13 @@ describe('chat compatibility contract', () => {
     expect(chatRequestSchema.safeParse({ messages: [] }).success).toBe(false);
   });
 });
+
+it('accepts independent planning and interaction values, rejects internal policy names', () => {
+  for (const interactionMode of ['manual', 'auto']) {
+    expect(chatRequestSchema.safeParse({ text: 'inspect', interactionMode, planOnly: true }).success).toBe(true);
+  }
+  for (const interactionMode of ['plan', 'acceptEdits', 'dontAsk', 'bypassPermissions']) {
+    expect(chatRequestSchema.safeParse({ text: 'inspect', interactionMode }).success).toBe(false);
+  }
+  expect(chatRequestSchema.safeParse({ text: 'inspect', planOnly: 'false' }).success).toBe(false);
+});

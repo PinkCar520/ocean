@@ -952,7 +952,7 @@
     "mode_ask_title": "Manual",
     "mode_ask_desc": "已有授权内直接执行，新增权限由你确认。",
     "mode_ondemand_title": "Auto",
-    "mode_ondemand_desc": "自动批准策略允许的文件编辑，其他操作仍按规则审批。",
+    "mode_ondemand_desc": "按当前环境的授权自动处理，设备写入仍需确认。",
     "mode_allow_title": "全部允许",
     "mode_allow_desc": "不受限制地访问网络和本机文件",
     "advanced_rules": "高级规则",

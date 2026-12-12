@@ -1,4 +1,5 @@
-import { intersectGatewayToolNames } from '../config/gateway-product-profile';
+import { restrictRunDecision } from './run-permission';
+import { intersectGatewayToolNames, planningToolScope } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalPolicyVersion, skillCommandAllows, skillScopesAllowTool, skillActivationAuthorizesCommand } from '@ocean/core';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, findRegistrySkill, registrySkillInput, validateRegistryActivation, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
@@ -189,7 +190,8 @@ export class ToolExecutor {
       const toolScope = runToolNamesSchema.safeParse((runCheck.metadata as { toolNames?: unknown } | null)?.toolNames);
       if (!toolScope.success) throw new TerminalToolError('Invalid Run tool scope.');
       let effectiveTools: string[] | undefined;
-      try { effectiveTools = intersectGatewayToolNames(toolScope.data); }
+      const interaction = runCheck.metadata as { planOnly?: unknown; interactionMode?: unknown } | null;
+      try { effectiveTools = planningToolScope(intersectGatewayToolNames(toolScope.data), interaction?.planOnly); }
       catch { throw new TerminalToolError('Invalid Gateway product tool scope.'); }
       let activationVerified: boolean;
       try {
@@ -229,9 +231,10 @@ export class ToolExecutor {
       if (!permitsSubagentTool(childMcpPolicy, permissionName)) {
         throw new TerminalToolError('Subagent permission scope denied the requested tool.');
       }
-      const decision = server === undefined
+      const hostDecision = server === undefined
         ? this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input)
         : this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input, server);
+      const decision = restrictRunDecision(hostDecision, interaction?.interactionMode);
       recordPermissionDecision('worker', { runId, jobId: job.id, invocationId: toolCall.id }, decision.action);
       const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown; selectedSkillApprovalTools?: unknown; selectedSkillBindings?: unknown; selectedSkillGuidance?: unknown } | null;
       const nonInteractive = metadata?.nonInteractive === true;

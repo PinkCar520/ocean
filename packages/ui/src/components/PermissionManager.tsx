@@ -17,7 +17,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '.
 // ──────────────────────────────────────────────
 
 type PermissionAction = 'allow' | 'deny' | 'ask';
-type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions';
+type PermissionMode = 'default' | 'auto' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions';
 
 interface PermissionRule {
   action: PermissionAction;
@@ -155,14 +155,14 @@ export function PermissionManager({ token }: { token?: string | null }) {
   };
 
   // Mode config (localized)
-  const MODE_CONFIG: Record<'default' | 'acceptEdits', { label: string; icon: React.ReactNode; color: string; description: string }> = {
+  const MODE_CONFIG: Record<'default' | 'auto', { label: string; icon: React.ReactNode; color: string; description: string }> = {
     default: {
       label: t('approval_center.mode_ask_title'),
       icon: <HelpCircle className="w-4 h-4" />,
       color: 'text-status-info',
       description: t('approval_center.mode_ask_desc'),
     },
-    acceptEdits: {
+    auto: {
       label: t('approval_center.mode_ondemand_title'),
       icon: <Unlock className="w-4 h-4" />,
       color: 'text-status-success',
@@ -229,7 +229,7 @@ export function PermissionManager({ token }: { token?: string | null }) {
         </div>
         {!Object.hasOwn(MODE_CONFIG, settings.mode) && <p role="status">{policyLabel(settings.mode)}</p>}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {(['default', 'acceptEdits'] as const).map((mode) => {
+          {(['default', 'auto'] as const).map((mode) => {
             const config = MODE_CONFIG[mode];
             const isActive = settings.mode === mode;
             return (

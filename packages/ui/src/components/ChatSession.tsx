@@ -130,7 +130,7 @@ export function ChatSession({
   onSpaceTabChange,
   t,
   navigation,
-  initialPermissionMode = 'acceptEdits',
+  initialPermissionMode = 'default',
 }: ChatSessionProps) {
   const reducedMotion = useReducedMotion();
 
@@ -174,6 +174,16 @@ export function ChatSession({
       ),
     [createSession, selectedWorkspacePath, selectedWorkspaceSnapshot],
   );
+  // A mode selection belongs to the active chat. Never write a server-wide setting.
+  const [selection, selectMode] = useState<{ scope: string; mode: string }>();
+  const modeScope = JSON.stringify([user?.id, spaceId, sessionId]);
+  const permissionMode = initialPermissionMode === 'plan' ? 'plan'
+    : selection?.scope === modeScope ? selection.mode : initialPermissionMode === 'auto' ? 'auto' : 'default';
+  const bindDraftMode = useCallback((id: string) => {
+    if (!sessionId && selection?.scope === modeScope) {
+      selectMode({ scope: JSON.stringify([user?.id, spaceId, id]), mode: selection.mode });
+    }
+  }, [sessionId, modeScope, selection, user?.id, spaceId]);
   const [selectedReasoningEffort, setReasoningEffort] = useState<ReasoningEffort>();
   const selectedModel = models.find(model => model.id === selectedModelId);
   const supportsReasoningEffort = selectedModel?.provider === 'deepseek';
@@ -185,7 +195,7 @@ export function ChatSession({
     isLoading, isStopped, handleStop,
     sessionIdRef, data, switchBranch, currentLeafId
   } = useChatSession({
-    sessionId, initialMessages, token, selectedModelId, reasoningEffort, transport: host.transport,
+    sessionId, initialMessages, token, selectedModelId, reasoningEffort, permissionMode, transport: host.transport,
     isSearchMode, isKnowledgeMode, onStreamFinished, spaceId
   });
 
@@ -215,7 +225,7 @@ export function ChatSession({
     localInput, setLocalInput, selectedSkill, setSelectedSkill, attachments, addFiles, removeFile,
     textAreaRef, onFormSubmit, ghostText, setGhostText, isPredicting
   } = useChatInput({
-    sendMessage, createSession: createSessionForWorkspace, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
+    sendMessage, createSession: createSessionForWorkspace, onSessionCreated: bindDraftMode, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
     isSearchMode, isKnowledgeMode, navigate,
     sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading, client: host.transport.api
   });
@@ -634,7 +644,8 @@ export function ChatSession({
           isPredicting={isPredicting}
           onMainTabChange={onMainTabChange}
           onOpenProject={onOpenProject}
-          initialPermissionMode={initialPermissionMode}
+          initialPermissionMode={permissionMode}
+          onPermissionModeChange={mode => selectMode({ scope: modeScope, mode })}
           workspacePath={selectedWorkspacePath}
           workspacePaths={workspacePaths}
           onWorkspacePathChange={handleWorkspacePathChange}

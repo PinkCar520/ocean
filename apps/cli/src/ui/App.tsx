@@ -902,7 +902,7 @@ export function InkApp(props: InkAppProps) {
     // Approval and modal routing above retain precedence.
     if (browsingHistory) setHistorySession(undefined);
     if (key.shift && key.tab && !isThinking && !submissionGuard.isActive && props.setSessionMode) {
-      const next = permissionPolicy.getSelectedMode() === 'default' ? 'acceptEdits' : 'default';
+      const next = permissionPolicy.getSelectedMode() === 'default' ? 'auto' : 'default';
       try {
         props.setSessionMode(next);
         setCommandOutput(`Permission mode: ${policyLabel(permissionPolicy.getSelectedMode())}`);

@@ -1,7 +1,7 @@
-import { intersectGatewayToolNames } from '../config/gateway-product-profile';
+import { intersectGatewayToolNames, planningToolScope } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
-import { skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
+import { taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
@@ -239,7 +239,7 @@ export class RunRunner {
           selectedSkillGuidance: metadata?.selectedSkillGuidance,
           verifiedSkillCount: Array.isArray(metadata?.selectedSkillBindings) ? metadata.selectedSkillBindings.length : 0,
           skillBindingMode: run.parentRunId ? 'preloaded' as const : 'selected' as const,
-          toolNames: intersectGatewayToolNames(toolScope.data),
+          toolNames: planningToolScope(intersectGatewayToolNames(toolScope.data), metadata?.planOnly),
         };
       });
 
@@ -361,7 +361,10 @@ export class RunRunner {
         }
 
         modelPhaseStarted = true;
-        const system = [takeover.settings?.systemPrompt, takeover.settings?.appendSystemPrompt]
+        const system = [takeover.settings?.systemPrompt, takeover.settings?.appendSystemPrompt,
+          takeover.settings?.interactionMode && taskAnalysisInstructions,
+          takeover.settings?.planOnly === true && 'Read-only planning. Return the proposal in chat and stop. Do not implement it.',
+        ]
           .filter((part): part is string => typeof part === 'string' && part.length > 0 && part.length <= 256 * 1024)
           .join('\n\n');
         const projected = await this.compactCurrentToolHistory(

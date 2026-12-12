@@ -7,7 +7,7 @@ import zh from '../locales/zh.json';
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 it('offers only Manual and Auto on the shared chat surface', () => {
-  expect(PERMISSION_TIERS.map(tier => tier.mode)).toEqual(['default', 'acceptEdits']);
+  expect(PERMISSION_TIERS.map(tier => tier.mode)).toEqual(['default', 'auto']);
   for (const locale of [en, zh]) {
     expect(locale.approval_center.mode_ask_title).toBe('Manual');
     expect(locale.approval_center.mode_ondemand_title).toBe('Auto');

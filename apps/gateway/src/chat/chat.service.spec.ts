@@ -72,7 +72,7 @@ describe('ChatService.runChatStream (Run 驱动聊天转译)', () => {
     const chunks: unknown[] = [];
     const promise = service.runChatStream(
       [{ role: 'user', parts: [{ type: 'text', text: '你好' }] }],
-      { userId: 'u1', userMessage: '你好', search: true },
+      { userId: 'u1', userMessage: '你好', search: true, interactionMode: 'auto', planOnly: true },
       'model-x',
       'session_1',
       (c) => chunks.push(c),
@@ -110,7 +110,7 @@ describe('ChatService.runChatStream (Run 驱动聊天转译)', () => {
       expect.objectContaining({
         space: { id: 'work', type: 'work' },
         priority: 'interactive',
-        metadata: { sessionId: 'session_1', modelId: 'model-x' },
+        metadata: { sessionId: 'session_1', modelId: 'model-x', interactionMode: 'auto', planOnly: true },
       }),
     );
     expect(run.create.mock.calls[0][1].input).toContain('user: 你好');

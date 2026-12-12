@@ -1,5 +1,6 @@
 {
   "extends": "../../tsconfig.json",
+  "include": ["**/*", "../../packages/shared/core/src/shellQuote.d.ts"],
   "compilerOptions": {
     "emitDecoratorMetadata": true,
     "experimentalDecorators": true,
