@@ -409,6 +409,7 @@ describe('CLI file_read tool', () => {
     const tool = createFileReadTool();
     const context = { cwd: workspace, userId: 'tester', sessionId: 'read-test' };
     await writeFile(path.join(workspace, 'binary.bin'), Buffer.from([0x61, 0x00, 0x62]));
+    await writeFile(path.join(workspace, 'archive.zip'), 'plain text pretending to be an archive');
     await writeFile(path.join(workspace, 'invalid.txt'), Buffer.from([0xc3, 0x28]));
     const oversizedPath = path.join(workspace, 'large.txt');
     await writeFile(oversizedPath, '');
@@ -416,6 +417,7 @@ describe('CLI file_read tool', () => {
     await mkdir(path.join(workspace, 'directory'));
 
     await expect(tool.execute({ path: 'binary.bin' }, context)).resolves.toMatchObject({ error: 'Binary files cannot be read as text.' });
+    await expect(tool.execute({ path: 'archive.zip' }, context)).resolves.toMatchObject({ error: 'Binary files cannot be read as text.' });
     await expect(tool.execute({ path: 'invalid.txt' }, context)).resolves.toMatchObject({ error: 'File is not valid UTF-8 text.' });
     await expect(tool.execute({ path: 'large.txt' }, context)).resolves.toMatchObject({ error: expect.stringContaining('2 MB text read limit') });
     await expect(tool.execute({ path: 'directory' }, context)).resolves.toMatchObject({ error: 'Path is not a regular file.' });
@@ -461,6 +463,16 @@ describe('CLI file_read tool', () => {
     const exact = await tool.execute({ path: 'large.txt', limit: 1 }, context);
     expect(exact.data.content).toHaveLength(100_000);
     expect(exact.data.partialLine).toBeUndefined();
+  });
+
+  it('uses the streaming branch for a file exceeding 10 MiB', async () => {
+    const workspace = await createWorkspace();
+    const file = path.join(workspace, 'stream.txt');
+    await writeFile(file, `${'skip\n'.repeat(2_200_000)}last`);
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'read-test' };
+    await expect(createFileReadTool().execute({ path: 'stream.txt', offset: 1, limit: 1 }, context)).resolves.toMatchObject({
+      data: { content: 'skip', linesRead: 1, totalLines: 2_200_001, truncated: true },
+    });
   });
 
   it('validates UTF-8 when scanning a large text range', async () => {

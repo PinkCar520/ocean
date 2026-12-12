@@ -232,8 +232,10 @@ function decodeText(bytes: Buffer, decoder: TextDecoder, stream: boolean): strin
   catch { throw new Error('File is not valid UTF-8 text.') }
 }
 
-function streamOnBytes(this: StreamState, bytes: Buffer): void {
+function streamOnBytes(this: StreamState, chunk: string | Buffer): void {
   try {
+    if (!Buffer.isBuffer(chunk)) throw new Error('Expected a binary file stream.')
+    const bytes = chunk
     this.totalBytesRead += bytes.length
     if (!this.truncateOnByteLimit && this.maxBytes !== undefined && this.totalBytesRead > this.maxBytes) {
       this.stream.destroy(new FileTooLargeError(this.totalBytesRead, this.maxBytes))

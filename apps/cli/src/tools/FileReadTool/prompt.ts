@@ -35,7 +35,7 @@ export function renderPromptTemplate(
   return `Reads a file from the local filesystem within the active Ocean read policy. A user-provided path does not override permissions. Missing or inaccessible files return an error.
 
 Usage:
-- The path parameter accepts an absolute or workspace-relative path; offset starts at 0. Text reads are limited to 1000 lines and 100000 characters. For text files larger than 2 MiB specify a limit; images and notebooks are limited to 2 MiB.
+- The path parameter accepts an absolute or workspace-relative path; offset starts at 0. Text reads are limited to 1000 lines and 100000 UTF-8 bytes on complete line boundaries. For text files larger than 2 MiB specify a limit; images and notebooks are limited to 2 MiB.
 - By default, it reads up to ${MAX_LINES_TO_READ} lines starting from the beginning of the file${maxSizeInstruction}
 ${offsetInstruction}
 ${lineFormat}
