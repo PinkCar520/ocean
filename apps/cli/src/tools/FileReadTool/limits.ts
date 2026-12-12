@@ -56,10 +56,24 @@ export const getDefaultFileReadingLimits = lazySchema((): FileReadingLimits => {
   }
 })
 
-/** Ocean provider-neutral token counter; not an Anthropic count_tokens call. */
-export function validateContentTokens(content: string, maxTokens: number): void {
-  const count = countTextTokens(content)
-  if (count > maxTokens) {
-    throw new Error(`File content (${count} estimated tokens) exceeds maximum allowed tokens (${maxTokens}). Use offset and limit to read a smaller range.`)
+/**
+ * Reference two-stage validation: cheap file-type estimate, then token counting
+ * near the limit. Ocean counts bounded chunks with its local provider-neutral
+ * tokenizer instead of an Anthropic API request. Chunk boundaries make the
+ * final count an estimate, and prevent pathological long BPE runs.
+ */
+export function validateContentTokens(content: string, maxTokens: number, extension = ''): void {
+  const ratio = ['json', 'jsonl', 'jsonc'].includes(extension) ? 2 : 4
+  const rough = Math.round(content.length / ratio)
+  if (!content.length || (rough <= maxTokens / 4 && Buffer.byteLength(content) <= maxTokens)) return
+  let count = 0
+  for (let start = 0; start < content.length;) {
+    let end = Math.min(content.length, start + 2048)
+    if (end < content.length && /[\uD800-\uDBFF]/.test(content[end - 1]!)) end--
+    count += countTextTokens(content.slice(start, end))
+    if (count > maxTokens) {
+      throw new Error(`File content exceeds maximum allowed tokens (${maxTokens}; at least ${count} estimated tokens). Use offset and limit to read a smaller range.`)
+    }
+    start = end
   }
 }

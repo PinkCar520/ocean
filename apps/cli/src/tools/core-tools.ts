@@ -18,7 +18,7 @@ import { PermissionPolicy } from '../utils/permission-policy.js';
 import { wrapWithSandbox } from '../utils/sandbox/sandboxAdapter.js';
 import { shouldUseSandbox } from '../utils/sandbox/shouldUseSandbox.js';
 import { FileTooLargeError, readFileInRange } from '../utils/readFileInRange.js';
-import { createReadFileStateScope, assertObservedFileUnchanged, type ReadFileStateFor } from '../utils/fileStateScope.js';
+import { createReadFileStateScope, assertObservedFileUnchanged, observedWriteBaseline, refreshWrittenFileState, type ReadFileStateFor } from '../utils/fileStateScope.js';
 import { getDefaultFileReadingLimits, validateContentTokens } from './FileReadTool/limits.js';
 import { formatFileSize } from '../utils/format.js';
 import { hasBinaryExtension } from '../constants/files.js';
@@ -219,7 +219,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
             const start = input.offset ?? 0;
             const range = await readFileInRange(handle, start, input.limit ?? MAX_READ_LINES, MAX_READ_CHARS, ctx.signal, { truncateOnByteLimit: true });
             if (input.limit === undefined && range.totalBytes > limits.maxSizeBytes) throw new FileTooLargeError(range.totalBytes, limits.maxSizeBytes);
-            validateContentTokens(range.content, limits.maxTokens);
+            validateContentTokens(range.content, limits.maxTokens, ext.slice(1));
             const data = { content: range.content, path: filePath, offset: start, linesRead: range.lineCount, totalLines: range.totalLines, truncated: start > 0 || start + range.lineCount < range.totalLines || !!range.truncatedByBytes };
             state.set(filePath, { content: range.content, timestamp: range.mtimeMs, offset: input.offset, limit: input.limit, isPartialView: data.truncated });
             return { data, ui: { uiType: 'file_preview', props: { path: filePath, content: data.content, status: 'success' } } };
@@ -265,7 +265,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
         if (path.extname(filePath).toLowerCase() === '.ipynb') {
           if (input.offset !== undefined || input.limit !== undefined) throw new Error('Line ranges cannot be used with notebooks.');
           const data = { ...readNotebookForHost(decoded, MAX_READ_CHARS), path: filePath };
-          validateContentTokens(data.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'), limits.maxTokens);
+          validateContentTokens(data.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'), limits.maxTokens, 'ipynb');
           notebookSnapshots?.set(ctx.sessionId, filePath, notebookDigest(bytes));
           return { data, ui: { uiType: 'file_preview', props: { path: filePath, content: `[Notebook: ${data.cellCount} cells]`, status: 'success' } } };
         }
@@ -313,9 +313,9 @@ export function createFileWriteTool(stateFor: ReadFileStateFor = createReadFileS
         ctx.verifyCheckpointPolicy?.();
         throwIfAborted(ctx);
         const state = stateFor(ctx);
-        await assertObservedFileUnchanged(state, filePath);
-        const checkpointId = await new Checkpoints(ctx).change([{ path: filePath, content: input.content }]);
-        state.delete(filePath);
+        const expectedBefore = await observedWriteBaseline(state, filePath);
+        const checkpointId = await new Checkpoints(ctx).change([{ path: filePath, content: input.content, expectedBefore }]);
+        await refreshWrittenFileState(state, filePath, input.content);
         
         return {
           data: { checkpointId, path: filePath, bytesWritten: input.content.length },
@@ -402,7 +402,7 @@ export function createFileEditTool(stateFor: ReadFileStateFor = createReadFileSt
         throwIfAborted(ctx);
         await assertObservedFileUnchanged(state, filePath);
         const checkpointId = await new Checkpoints(ctx).change([{ path: filePath, content: newContent, expectedBefore: content }]);
-        state.delete(filePath);
+        await refreshWrittenFileState(state, filePath, newContent);
 
         return {
           data: { checkpointId, path: filePath, replaced: true },
@@ -488,7 +488,7 @@ export function createFilePatchTool(stateFor: ReadFileStateFor = createReadFileS
         throwIfAborted(ctx);
         await assertObservedFileUnchanged(state, filePath);
         const checkpointId = await new Checkpoints(ctx).change([{ path: filePath, content: updated, expectedBefore: original }]);
-        state.delete(filePath);
+        await refreshWrittenFileState(state, filePath, updated);
         return {
           data: { checkpointId, path: filePath, appliedEdits: matches.length },
           ui: {

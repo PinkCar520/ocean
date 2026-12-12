@@ -1,4 +1,5 @@
-import { lstat } from 'node:fs/promises';
+import { lstat, open } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { createFileStateCacheWithSizeLimit, READ_FILE_STATE_CACHE_SIZE, type FileStateCache } from './fileStateCache.js';
 import type { ToolContext } from '../types.js';
 
@@ -31,4 +32,51 @@ export async function assertObservedFileUnchanged(state: FileStateCache, filePat
     throw error;
   });
   if (!info.isFile() || info.isSymbolicLink() || info.mtimeMs !== observed.timestamp) throw stale();
+}
+
+/** Read only the bounded checkpoint-sized baseline using an open descriptor.
+ * Do not follow a symlink substituted after path authorization. */
+async function currentText(filePath: string): Promise<{ content: string; timestamp: number }> {
+  const handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const before = await handle.stat();
+    if (!before.isFile() || before.size > 2 * 1024 * 1024) throw new Error('Checkpoint requires a regular text file up to 2 MB');
+    const buffer = Buffer.alloc(before.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    const after = await handle.stat();
+    const visible = await lstat(filePath);
+    if (length !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs ||
+        visible.dev !== after.dev || visible.ino !== after.ino || visible.mtimeMs !== after.mtimeMs) {
+      throw new Error('File changed during state capture. Read it again.');
+    }
+    const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buffer.subarray(0, length));
+    if (content.includes('\0')) throw new Error('Binary checkpoints are unsupported');
+    return { content, timestamp: after.mtimeMs };
+  } finally { await handle.close(); }
+}
+
+/** Bind a previously observed overwrite to the checkpoint's atomic comparison. */
+export async function observedWriteBaseline(state: FileStateCache, filePath: string): Promise<string | undefined> {
+  if (!state.has(filePath)) return undefined;
+  await assertObservedFileUnchanged(state, filePath);
+  const current = await currentText(filePath);
+  if (state.get(filePath)?.timestamp !== current.timestamp) throw new Error('File has been modified since read. Read it again before attempting to write it.');
+  return current.content;
+}
+
+/** Successful writes refresh the reference state with the committed content.
+ * If concurrent replacement prevents verification, keep a stale sentinel
+ * rather than claim the mutation failed after it already committed. */
+export async function refreshWrittenFileState(state: FileStateCache, filePath: string, expectedContent: string): Promise<void> {
+  let timestamp = Number.NaN;
+  try {
+    const current = await currentText(filePath);
+    if (current.content === expectedContent) timestamp = current.timestamp;
+  } catch { /* Unverified state must force a subsequent Read. */ }
+  state.set(filePath, { content: expectedContent, timestamp, offset: undefined, limit: undefined });
 }

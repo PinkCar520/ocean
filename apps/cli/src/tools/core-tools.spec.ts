@@ -53,6 +53,23 @@ describe('CLI file_read tool', () => {
     expect(scope(context).size).toBe(0);
   });
 
+  it('refreshes committed file state and detects a later external change', async () => {
+    const workspace = await realpath(await createWorkspace());
+    const file = path.join(workspace, 'refresh.txt');
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'state-refresh-test' };
+    const scope = createReadFileStateScope();
+    const write = createFileWriteTool(scope);
+    const edit = createFileEditTool(scope);
+    await expect(write.execute({ path: file, content: 'first' }, context)).resolves.toMatchObject({ data: { checkpointId: expect.any(String) } });
+    expect(scope(context).get(file)).toMatchObject({ content: 'first', timestamp: expect.any(Number), offset: undefined, limit: undefined });
+    await expect(edit.execute({ path: file, old_string: 'first', new_string: 'second' }, context)).resolves.toMatchObject({ data: { checkpointId: expect.any(String) } });
+    expect(scope(context).get(file)?.content).toBe('second');
+    await writeFile(file, 'second external');
+    await utimes(file, 1000, 1000);
+    await expect(write.execute({ path: file, content: 'third' }, context)).resolves.toMatchObject({ error: expect.stringContaining('modified since read') });
+    expect(await readFile(file, 'utf8')).toBe('second external');
+  });
+
   it('generates reference Read, directory and mode suggestions without mutating policy', async () => {
     const workspace = await realpath(await createWorkspace());
     const policy = new PermissionPolicy(workspace);
