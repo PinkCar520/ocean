@@ -23,7 +23,7 @@ export const COMMANDS = [
   { name: '/new', desc: 'Start a new persistent session' },
   { name: '/compact', desc: 'Compact conversation context', argumentHint: '[optional summary focus]' },
   { name: '/resume', desc: 'Resume a previous conversation', aliases: ['/continue'], argumentHint: '[session id or title]' },
-  { name: '/plan', desc: 'Plan a task, view or edit the current plan', argumentHint: '[open|--review task|task description]' },
+  { name: '/plan', desc: 'Plan a task, view or edit the current plan', argumentHint: '[open|task description]' },
   { name: '/tasks', desc: 'Show the current task list and status' },
   { name: '/permissions', desc: 'Manage allow, ask and deny tool permission rules', argumentHint: '[mode]', aliases: ['/allowed-tools'] },
   { name: '/model', desc: 'Select or switch models', argumentHint: '[name]' },

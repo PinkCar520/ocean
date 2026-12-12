@@ -961,9 +961,9 @@ describe('ToolExecutor (Phase 4.4 幂等工具调用 + 失败分类)', () => {
   });
 });
 
-it.each(['manual','auto'].flatMap(mode => ['planOnly', 'reviewBeforeExecution'].map(flag => [mode, flag])))('blocks out-of-scope tool execution for a recovered %s %s Run', async (interactionMode, flag) => {
+it.each(['manual','auto'])('blocks out-of-scope tool execution for a recovered plan-only %s Run', async interactionMode => {
   const { executor, toolExecute } = createExecutor({ run: {
-    id: 'run_1', userId: 'user_1', status: 'running', metadata: { interactionMode, [flag]: true },
+    id: 'run_1', userId: 'user_1', status: 'running', metadata: { interactionMode, planOnly: true },
   } });
   const result = await executor.execute(toolJob({ name: 'echo' }));
   expect(toolExecute).not.toHaveBeenCalled();

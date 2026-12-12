@@ -1,6 +1,5 @@
 'use client';
 
-import { PlanReviewCard } from './PlanReviewCard';
 import { ApprovalCard } from '../ApprovalCard';
 import { InquiryWizardCard } from '../InquiryWizardCard';
 import type { useRunInteractions } from '../../lib/useRunInteractions';
@@ -12,19 +11,17 @@ export function RunInteractionPanel({ interaction, t }: {
   const { pendingInquiry, pendingApproval, inquiryState, approvalState, submitInquiry, handleApprovalResponse } = interaction;
   return <>
         {pendingInquiry && !pendingApproval && (
-          <section aria-label={t(pendingInquiry.planReview ? 'chat.plan_review.title' : 'chat.run_inquiry.title')}
+          <section aria-label={t('chat.run_inquiry.title')}
             className="titlebar-no-drag pointer-events-auto z-10 max-h-[45dvh] shrink-0 overflow-auto px-4 md:px-8">
             <div className="mx-auto max-w-[800px] pb-2">
               <fieldset disabled={inquiryState === 'sending' || inquiryState === 'sent'} className="min-w-0">
-                {pendingInquiry.planReview
-                  ? <PlanReviewCard key={pendingInquiry.toolCallId} plan={pendingInquiry.planReview} submit={submitInquiry} t={t} />
-                  : <InquiryWizardCard key={pendingInquiry.toolCallId}
+                <InquiryWizardCard key={pendingInquiry.toolCallId}
                   skillName={t('chat.run_inquiry.title')}
                   description={pendingInquiry.description}
                   inquiries={pendingInquiry.inquiries}
                   onComplete={answers => void submitInquiry(answers)}
                   onCancel={() => void submitInquiry()}
-                />}
+                />
               </fieldset>
               {inquiryState === 'error' && <p role="alert" className="mt-2 text-xs text-destructive">{t('chat.run_inquiry.error')}</p>}
             </div>

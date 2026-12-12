@@ -98,7 +98,6 @@ export interface Skill {
 export interface SkillContext {
   interactionMode?: 'manual' | 'auto';
   planOnly?: boolean;
-  reviewBeforeExecution?: boolean;
   /** 当前用户工号 */
   userId: string;
   /** DB 用户标识（UUID，Space/Membership 归属校验用；Run 链路优先） */
@@ -262,4 +261,4 @@ export { prepareToolIdentitySettings } from './tool-identity-settings-migration.
 export type { ToolIdentitySettingsBlocker, ToolIdentitySettingsPreparation } from './tool-identity-settings-migration.js';
 export { permissionRuleValueFromString, permissionRuleValueToString, escapeRuleContent, unescapeRuleContent, isValidPermissionRuleText } from './permissions/permissionRuleParser.js';
 export type { PermissionRuleValue } from './permissions/permissionRuleParser.js';
-export { taskAnalysisInstructions, planningIntent, needsSelfPlan, checkedSelfPlan, selfPlanInstructions } from './taskAnalysis.js';
+export { taskAnalysisInstructions } from './taskAnalysis.js';

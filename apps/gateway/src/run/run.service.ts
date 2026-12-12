@@ -1,9 +1,7 @@
 import { intersectGatewayToolNames } from '../config/gateway-product-profile';
 import { selectedRunSkillMetadata, selectedSkillActivationRequest, validateSkillActivationPolicy, SKILL_ACTIVATION_APPROVAL } from './selected-run-skills';
 import { PermissionService } from '../skill/permission.service';
-import { isDeepStrictEqual } from 'node:util';
-import { reviewDigest } from './plan-review';
-import { RUN_INQUIRY_TOOL, runInquiryResponseSchema, storedInquirySchema } from './run-inquiry';
+import { RUN_INQUIRY_TOOL, runInquiryResponseSchema, runInquirySchema } from './run-inquiry';
 import {
   BadRequestException,
   ConflictException,
@@ -219,8 +217,6 @@ export class RunService {
     request: CreateRunRequest,
     spaceRef: { id: string; type: string },
   ): Promise<RunSnapshot> {
-    if (request.metadata && Object.hasOwn(request.metadata, 'approvedPlanDigest'))
-      throw new BadRequestException('Plan approval is assigned by the host.');
     const requested = runToolNamesSchema.safeParse(request.metadata?.toolNames);
     if (!requested.success) throw new BadRequestException('Invalid Run tool scope.');
     const effective = intersectGatewayToolNames(requested.data);
@@ -352,7 +348,7 @@ export class RunService {
       });
       const call = toolCallSchema.safeParse(step?.input);
       if (!call.success || call.data.name !== RUN_INQUIRY_TOOL) return null;
-      const inquiry = storedInquirySchema.safeParse(call.data.input);
+      const inquiry = runInquirySchema.safeParse(call.data.input);
       return inquiry.success ? {
         kind: 'inquiry', data: { runId: run.id, toolCallId: call.data.id, ...inquiry.data },
       } : null;
@@ -376,43 +372,12 @@ export class RunService {
       });
       const call = toolCallSchema.safeParse(step?.input);
       if (!step || !call.success || call.data.name !== RUN_INQUIRY_TOOL) throw new NotFoundException('Inquiry not found');
-      if (step.status === 'succeeded') {
-        if ('planReview' in call.data.input && !isDeepStrictEqual(step.output, response.data))
-          throw new ConflictException('This plan version was already reviewed.');
-        return { accepted: true };
-      }
+      if (step.status === 'succeeded') return { accepted: true };
       if (run.status !== 'waiting_for_input' || step.status !== 'started') {
         throw new BadRequestException('Inquiry is no longer pending');
       }
-      const inquiry = storedInquirySchema.parse(call.data.input);
-      let updatedMetadata: Prisma.InputJsonObject | undefined;
-      if ('planReview' in inquiry) {
-        const metadata = run.metadata as Prisma.JsonObject | null;
-        const { digest, text } = inquiry.planReview;
-        if (metadata?.reviewBeforeExecution !== true || metadata.planOnly || run.parentRunId ||
-            digest !== reviewDigest(runId, call.data.id, text)) throw new ConflictException('Plan review has changed.');
-        if (response.data.status === 'answered') {
-          const answers = response.data.answers;
-          if (answers.digest !== digest || !['approve', 'revise'].includes(String(answers.decision)) ||
-              typeof answers.decision !== 'string' || Object.keys(answers).some(k => !['digest','decision','feedback'].includes(k)) ||
-              (answers.decision === 'revise' ? typeof answers.feedback !== 'string' : answers.feedback !== undefined))
-            throw new BadRequestException('Invalid plan review decision.');
-          if (answers.decision === 'approve') {
-            updatedMetadata = { ...metadata, reviewBeforeExecution: false, approvedPlanDigest: digest };
-          }
-        }
-        // Claim this exact version before changing Run state. A concurrent reply
-        // to a previous draft must never release the next review.
-        const claimed = await tx.runStep.updateMany({
-          where: { id: step.id, runId, status: 'started', input: { equals: step.input as Prisma.InputJsonValue } },
-          data: { status: 'succeeded', output: response.data as Prisma.InputJsonValue, completedAt: new Date() },
-        });
-        if (claimed.count !== 1) throw new ConflictException('Plan review is no longer pending.');
-        if (response.data.status === 'dismissed') {
-          await this.cancelInTransaction(tx, runId, userId);
-          return { accepted: true };
-        }
-      } else if (response.data.status === 'answered') {
+      const inquiry = runInquirySchema.parse(call.data.input);
+      if (response.data.status === 'answered') {
         const answers = response.data.answers;
         if (Object.keys(answers).length !== inquiry.inquiries.length ||
             inquiry.inquiries.some(question => {
@@ -422,15 +387,14 @@ export class RunService {
             })) throw new BadRequestException('Answers must match the pending questions');
       }
       const transitioned = await tx.agentRun.updateMany({
-        where: { id: runId, userId, status: 'waiting_for_input' }, data: { status: 'queued', ...(updatedMetadata && { metadata: updatedMetadata }) },
+        where: { id: runId, userId, status: 'waiting_for_input' }, data: { status: 'queued' },
       });
       if (!transitioned.count) {
-        if ('planReview' in inquiry) throw new ConflictException('Plan review is no longer pending.');
         const current = await tx.runStep.findUnique({ where: { id: step.id } });
         if (current?.status === 'succeeded') return { accepted: true };
         throw new BadRequestException('Inquiry is no longer pending');
       }
-      if (!('planReview' in inquiry)) await tx.runStep.update({ where: { id: step.id }, data: {
+      await tx.runStep.update({ where: { id: step.id }, data: {
         status: 'succeeded', output: response.data as Prisma.InputJsonValue, completedAt: new Date(),
       } });
       const event = runEventSchema.parse({

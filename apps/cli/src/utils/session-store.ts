@@ -100,7 +100,7 @@ export interface StoredSession {
   messageChain?: MessageChain;
   /** Committed JSONL boundary; messages are hydrated on load. */
   transcript?: TranscriptPointer;
-  coreTurn?: { runId: string; restrictedPlanning?: boolean; ownerPid?: number; promptIndex?: number; promptCount?: number; finalText?: CoreFinalTextReceipt; stopFeedback?: CoreStopFeedbackReceipt };
+  coreTurn?: { runId: string; ownerPid?: number; promptIndex?: number; promptCount?: number; finalText?: CoreFinalTextReceipt; stopFeedback?: CoreStopFeedbackReceipt };
   subagent?: { ownerPid?: number; updatedAt?: string; parentSessionId: string; toolCallId: string; agent: string; inputDigest: string; status: 'prepared' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'; result?: unknown; error?: string };
   plan?: TaskPlanSnapshot;
   /** Private document generation; /clear rotates identity without deleting history files. */
@@ -442,7 +442,7 @@ export class SessionStore {
   }
 
   /** Commit a turn reservation and its input against the same session revision. */
-  async claimCoreTurn(session: StoredSession, runId: string, prompt?: Extract<ModelMessage, { role: 'user' }>['content'], followingPrompts: readonly Extract<ModelMessage, { role: 'user' }>['content'][] = [], restrictedPlanning = false): Promise<void> {
+  async claimCoreTurn(session: StoredSession, runId: string, prompt?: Extract<ModelMessage, { role: 'user' }>['content'], followingPrompts: readonly Extract<ModelMessage, { role: 'user' }>['content'][] = []): Promise<void> {
     if (followingPrompts.length && prompt === undefined) throw new Error('A prompt batch requires a first prompt.');
     const ownerPid = session.coreTurn?.ownerPid;
     if (ownerPid !== undefined) {
@@ -465,9 +465,7 @@ export class SessionStore {
     const finalText = session.coreTurn?.runId === runId ? session.coreTurn.finalText : undefined;
     const stopFeedback = session.coreTurn?.runId === runId ? session.coreTurn.stopFeedback : undefined;
     const promptCount = prompt !== undefined ? followingPrompts.length+1 : session.coreTurn?.promptCount;
-    const keepRestriction = restrictedPlanning || (prompt === undefined && session.coreTurn?.restrictedPlanning);
     session.coreTurn = { runId, ownerPid: process.pid, promptIndex,
-      ...(keepRestriction && { restrictedPlanning: true }),
       ...(promptCount !== undefined && promptCount>1 && {promptCount}),
       ...(finalText !== undefined && { finalText }), ...(stopFeedback !== undefined && { stopFeedback }) };
     await this.write(session);
@@ -781,7 +779,6 @@ export class SessionStore {
       typeof session.coreTurn.runId !== 'string' || !session.coreTurn.runId || session.coreTurn.runId.length > 256 ||
       (session.coreTurn.promptIndex !== undefined && (!Number.isSafeInteger(session.coreTurn.promptIndex) ||
         session.messages[session.coreTurn.promptIndex]?.role !== 'user')) ||
-      (session.coreTurn.restrictedPlanning !== undefined && session.coreTurn.restrictedPlanning !== true) ||
       (session.coreTurn.promptCount !== undefined && (!Number.isSafeInteger(session.coreTurn.promptCount) || session.coreTurn.promptCount < 2 ||
         session.coreTurn.promptIndex === undefined || session.coreTurn.promptIndex + session.coreTurn.promptCount > session.messages.length ||
         session.messages.slice(session.coreTurn.promptIndex,session.coreTurn.promptIndex+session.coreTurn.promptCount).some(message=>message.role!=='user'))) ||

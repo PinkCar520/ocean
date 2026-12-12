@@ -2,7 +2,7 @@ import type { UIInquiryStep } from '../types/ui-protocol';
 import type { api } from './api-client';
 
 export type RunApproval = { id: string; runId: string; toolName: string; args: Record<string, unknown> };
-export type RunInquiry = { planReview?: { text: string; digest: string }; runId: string; toolCallId: string; description?: string; inquiries: UIInquiryStep[] };
+export type RunInquiry = { runId: string; toolCallId: string; description?: string; inquiries: UIInquiryStep[] };
 export type RunInteraction = { kind: 'approval'; data: RunApproval } | { kind: 'inquiry'; data: RunInquiry };
 export type InteractionApi = Pick<typeof api, 'get' | 'post'>;
 export type ResponseState = 'sending' | 'sent' | 'error';

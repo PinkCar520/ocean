@@ -23,14 +23,3 @@ export const runInquiryResponseSchema = z.discriminatedUnion('status', [
   }).strict(),
   z.object({ status: z.literal('dismissed') }).strict(),
 ]);
-
-// Only the host constructs these records. The model-facing ask_user schema
-// deliberately does not accept a planReview field.
-export const planReviewSchema = z.object({
-  planReview: z.object({
-    text: z.string().min(1).max(64000),
-    digest: z.string().regex(/^[a-f0-9]{64}$/),
-  }).strict(),
-  inquiries: z.tuple([]),
-}).strict();
-export const storedInquirySchema = z.union([runInquirySchema, planReviewSchema]);

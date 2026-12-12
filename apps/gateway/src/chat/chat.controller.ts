@@ -36,7 +36,7 @@ import { SkillLoader } from '../skill/skill.loader';
 import { RpcGateway } from './rpc.gateway';
 import { SessionService } from '../session/session.service';
 import { UpChatHandler } from '@ocean/mcp-im';
-import { planningIntent, type SkillContext } from '@ocean/core';
+import type { SkillContext } from '@ocean/core';
 import {
   autocompleteRequestSchema,
   chatRequestSchema,
@@ -280,13 +280,9 @@ export class ChatController {
       }
     }
 
-    const intent = planningIntent(userMessage, body);
-    // An unattended request cannot answer a review. Keep it read-only.
-    const review = intent === 'review' && !body.nonInteractive && !!sessionId && !!dbUserId && !!lastUserMessage;
     const ctx: SkillContext = {
       ...(body.interactionMode && { interactionMode: body.interactionMode }),
-      ...(intent !== 'execute' && !review && { planOnly: true }),
-      ...(review && { reviewBeforeExecution: true }),
+      ...((body.planOnly || /^\s*\/plan(?:\s|$)/i.test(userMessage)) && { planOnly: true }),
       userId: req.user?.workId || 'Anonymous',
       dbId: req.user?.dbId,
       source: 'web',

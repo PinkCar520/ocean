@@ -1,4 +1,3 @@
-import { planningIntent } from '@ocean/core';
 import { interactionModes, policyLabel, selectedPolicy } from '@ocean/contracts';
 import { exportConversation } from '../commands/export.js';
 import { sessionDiagnosticKey } from '../observability/sessionScope.js';
@@ -356,20 +355,8 @@ export function InkApp(props: InkAppProps) {
     if (/^\/debug\s+diagnose(?:\s|$)/i.test(trimmed)) {
       trimmed = buildDebugPrompt(sessionDiagnosticKey(props.workspace, props.activeSession.session.id), trimmed.replace(/^\/debug\s+diagnose\s*/i, ''));
     }
-    const intents = [trimmed, ...following].map(value => planningIntent(value));
-    const only = intents.includes('only');
-    const review = !only && intents.includes('review');
-    if (review && permissionPolicy.getMode() !== 'plan' && props.setSessionMode) {
-      try {
-        const version = permissionPolicy.getPolicyVersion();
-        if (permissionPolicy.evaluate('EnterPlanMode', {}) === 'deny') throw Error('Planning denied by policy.');
-        permissionPolicy.applyPlanModeTransition('enter', { sessionId: props.activeSession.session.id, policyVersion: version });
-      } catch (error) { setError(String(error)); return; }
-    }
-    if (review) trimmed = trimmed.replace(/^\/plan\s+--review(?:\s+|$)/i, 'Prepare a plan for my approval: ');
     const manualSkill = manualSkillInput(trimmed,props.skills);
     const mcpPrompt = !manualSkill && isMcpPromptCommand(trimmed);
-    if (only && /^\/plan\s+(?!open(?:\s|$))/i.test(trimmed)) trimmed = trimmed.replace(/^\/plan\s+/i, 'Plan only: ');
     if (!mcpPrompt && !manualSkill && isCommandInvocation(trimmed)) {
       try {
         const prompt = await handleCommand(trimmed);
@@ -475,10 +462,7 @@ export function InkApp(props: InkAppProps) {
         maxSteps: INTERACTIVE_MODEL_TURN_LIMIT,
         sessionStore: props.sessionStore,
         sessionId, prompt, followingPrompts, workspace: props.workspace,
-        planning: only || (review && !props.setSessionMode) ? 'only' : permissionPolicy.getMode() === 'plan' ? 'review' : undefined,
-        model, tools: runTools, skills: props.skills,
-        systemPrompt: !only && permissionPolicy.getMode() === 'plan' && planFile
-          ? systemPrompt + '\nCurrent private plan file: ' + planFile.path : systemPrompt,
+        model, tools: runTools, skills: props.skills, systemPrompt,
         authorization, reportPolicyDenials: true, streaming: true, signal: abortController.signal,
         recordedToolApproval: id => toolApprovals.get(id),
         delegation: { approvalHandler: props.approvalHandler }, agentMcpHost: createAgentMcpHost(props.toolContext, props.sessionStore),

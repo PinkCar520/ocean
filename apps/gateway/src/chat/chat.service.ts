@@ -1,4 +1,4 @@
-import { RUN_INQUIRY_TOOL, storedInquirySchema } from '../run/run-inquiry';
+import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
 import type { ReasoningEffort } from '@ocean/contracts';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -108,7 +108,6 @@ export class ChatService {
     ctx: {
       interactionMode?: 'manual' | 'auto';
       planOnly?: boolean;
-      reviewBeforeExecution?: boolean;
       userId: string;
       dbId?: string;
       userMessage?: string;
@@ -142,8 +141,7 @@ export class ChatService {
       space: { id: spaceId, type: 'work' },
       input,
       priority: 'interactive',
-      metadata: { sessionId, modelId, ...(ctx.interactionMode && { interactionMode: ctx.interactionMode }), ...(ctx.planOnly && { planOnly: true }),
-        ...(ctx.reviewBeforeExecution && !ctx.planOnly && { reviewBeforeExecution: true }), ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
+      metadata: { sessionId, modelId, ...(ctx.interactionMode && { interactionMode: ctx.interactionMode }), ...(ctx.planOnly && { planOnly: true }), ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
     });
     const runId = snapshot.run.id;
     let after = snapshot.events.at(-1)?.sequence ?? -1;
@@ -196,7 +194,7 @@ export class ChatService {
             type: 'tool_call', name: event.toolCall.name, input: event.toolCall.input,
           } });
           if (event.toolCall.name === RUN_INQUIRY_TOOL) {
-            const inquiry = storedInquirySchema.safeParse(event.toolCall.input);
+            const inquiry = runInquirySchema.safeParse(event.toolCall.input);
             if (inquiry.success) {
               endText();
               inquiryPending = true;

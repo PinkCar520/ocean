@@ -90,11 +90,7 @@ describe('ChatController contract boundaries', () => {
     expect(chatService.runChatStream).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { prompt: '/plan follow-up', constraint: { planOnly: true } },
-    { prompt: '删除生产数据库', constraint: { reviewBeforeExecution: true } },
-    { prompt: '/plan --review follow-up', constraint: { reviewBeforeExecution: true } },
-  ])('persists Run replies and sends the selected branch with $prompt', async ({ prompt, constraint }) => {
+  it('persists Run replies and sends the selected session branch as context', async () => {
     const history = [
       { id: 'user-1', role: 'user', content: 'first question' },
       {
@@ -172,7 +168,7 @@ describe('ChatController contract boundaries', () => {
         messages: [
           {
             role: 'user',
-            parts: [{ type: 'text', text: prompt }],
+            parts: [{ type: 'text', text: '/plan follow-up' }],
           },
         ],
       },
@@ -180,18 +176,18 @@ describe('ChatController contract boundaries', () => {
       response as never,
     );
 
-    expect(chatService.runChatStream.mock.calls[0][1]).toMatchObject({ interactionMode: 'auto', ...constraint });
+    expect(chatService.runChatStream.mock.calls[0][1]).toMatchObject({ interactionMode: 'auto', planOnly: true });
     expect(chatService.runChatStream.mock.calls[0][0]).toEqual([
-      { role: 'user', content: prompt },
+      { role: 'user', content: '/plan follow-up' },
     ]);
     expect(chatService.runChatStream.mock.calls[0][6]?.messages).toEqual(
       history.map(({ id, parentId, role, content }) => ({ id, parentId, role, text: content })),
     );
     expect(sessionService.addMessage).toHaveBeenNthCalledWith(1, 'session-1', {
       role: 'user',
-      content: prompt,
+      content: '/plan follow-up',
       parentId: 'assistant-1',
-      parts: [{ type: 'text', text: prompt }],
+      parts: [{ type: 'text', text: '/plan follow-up' }],
       attachments: undefined,
     });
     expect(sessionService.addMessage).toHaveBeenCalledTimes(1);

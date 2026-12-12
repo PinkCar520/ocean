@@ -91,7 +91,6 @@
   "chat": {
     "add_context": "Add context",
     "project_created": "Project created: {{name}}",
-    "plan_review": {"title": "Review the plan", "scope": "Approval applies to this version. Tool permissions still apply.", "feedback": "Describe the changes you want", "approve": "Approve plan", "revise": "Request changes", "cancel": "Cancel task"},
     "run_inquiry": { "title": "Input needed", "error": "Could not send your answer. Try again." },
     "run_approval": {
       "preview": "Preview proposed content",

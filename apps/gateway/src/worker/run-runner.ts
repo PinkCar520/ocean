@@ -1,10 +1,9 @@
 import { intersectGatewayToolNames, planningToolScope } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
-import { needsSelfPlan, checkedSelfPlan, selfPlanInstructions, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
+import { taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
-import { createPlanReview } from '../run/plan-review';
 import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
 import { policyForRun, permitsSubagentTool, subagentToolInputSchema, type SubagentPolicy } from '../run/subagent-policy';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -240,7 +239,7 @@ export class RunRunner {
           selectedSkillGuidance: metadata?.selectedSkillGuidance,
           verifiedSkillCount: Array.isArray(metadata?.selectedSkillBindings) ? metadata.selectedSkillBindings.length : 0,
           skillBindingMode: run.parentRunId ? 'preloaded' as const : 'selected' as const,
-          toolNames: planningToolScope(intersectGatewayToolNames(toolScope.data), metadata?.planOnly || metadata?.reviewBeforeExecution),
+          toolNames: planningToolScope(intersectGatewayToolNames(toolScope.data), metadata?.planOnly),
         };
       });
 
@@ -303,8 +302,6 @@ export class RunRunner {
         takeover.toolNames,
       );
 
-      const shouldPlan = typeof takeover.input === 'string' && !takeover.policy && !takeover.settings?.planOnly && !takeover.settings?.reviewBeforeExecution &&
-        !takeover.settings?.approvedPlanDigest && !messages.some(m => m.role === 'assistant') && needsSelfPlan(takeover.input);
       // Keep user-selected guidance at user authority, separate from system
       // policy and completed tool rounds. It remains available after retry.
       if (typeof takeover.selectedSkillGuidance === 'string') {
@@ -366,8 +363,6 @@ export class RunRunner {
         modelPhaseStarted = true;
         const system = [takeover.settings?.systemPrompt, takeover.settings?.appendSystemPrompt,
           takeover.settings?.interactionMode && taskAnalysisInstructions,
-          takeover.settings?.reviewBeforeExecution === true && 'Explore read-only. Return the complete proposed plan for human review. Do not implement, request approval or call ask_user. The host handles review.',
-          takeover.settings?.approvedPlanDigest && 'The user approved the last reviewed plan. Implement only that scope and verify the result. All tool permissions remain in force.',
           takeover.settings?.planOnly === true && 'Read-only planning. Return the proposal in chat and stop. Do not implement it.',
         ]
           .filter((part): part is string => typeof part === 'string' && part.length > 0 && part.length <= 256 * 1024)
@@ -376,22 +371,10 @@ export class RunRunner {
           runId, step.id, messages, historyLength, takeover.modelId, modelAbort.signal,
         );
         if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
-        const draft = shouldPlan ? await traceWorkerModel({ runId, stepId: step.id }, modelAbort.signal, () =>
-          this.modelGateway.generate({
-            system: system + '\n' + selfPlanInstructions, messages: projected, tools: [],
-            signal: modelAbort.signal, modelId: takeover.modelId, reasoningEffort: takeover.reasoningEffort,
-          })) : undefined;
-        modelAbort.signal.throwIfAborted();
-        if (draft?.toolCalls.length) throw new IncompleteModelResponseError('Planning cannot invoke tools.');
-        const proposal = draft && checkedSelfPlan(draft.text);
-        if (draft && !proposal) buffer = draft.text;
-        const result = draft && !proposal ? draft : await traceWorkerModel({ runId, stepId: step.id }, modelAbort.signal, () => this.modelGateway.generate({
+        const result = await traceWorkerModel({ runId, stepId: step.id }, modelAbort.signal, () => this.modelGateway.generate({
           ...(system && { system }),
           signal: modelAbort.signal,
-          messages: proposal ? [
-            ...projected, { role: 'assistant', text: proposal },
-            { role: 'user', text: 'Check the provisional plan against the original request. Continue within the original scope and permissions.' },
-          ] : projected,
+          messages: projected,
           tools,
           modelId: takeover.modelId,
           reasoningEffort: takeover.reasoningEffort,
@@ -403,17 +386,10 @@ export class RunRunner {
             }
           },
         }));
-        fullText = proposal && result.toolCalls.length ? proposal + '\n' + result.text : result.text;
+        fullText = result.text;
         reasoning = result.reasoning;
         toolCalls = result.toolCalls;
         providerUsage = result.usage;
-        if (proposal && draft?.usage) {
-          providerUsage = { ...result.usage };
-          for (const key of ['inputTokens', 'outputTokens', 'totalTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) {
-            const value = draft.usage[key];
-            if (value !== undefined) providerUsage[key] = (providerUsage[key] ?? 0) + value;
-          }
-        }
         contextBreakdown = result.contextBreakdown;
       } catch (error) {
         if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
@@ -428,15 +404,6 @@ export class RunRunner {
       if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
       if (buffer.length > 0) {
         await this.flushDelta(runId, buffer);
-      }
-
-      if (takeover.settings?.reviewBeforeExecution === true && !takeover.settings.planOnly && !toolCalls.length) {
-        const review = createPlanReview(runId, fullText);
-        await this.submitToolCall(runId, userId, takeover.priority, step, review, {
-          text: fullText, toolCalls: [{ id: review.id, name: review.name, input: review.input }],
-          ...(providerUsage && { usage: providerUsage }), ...(contextBreakdown && { contextBreakdown }),
-        }, reasoning);
-        return { jobId: job.id, runId, status: 'succeeded' };
       }
 
       // Gateway's durable worker and CLI share the Core's model decision
