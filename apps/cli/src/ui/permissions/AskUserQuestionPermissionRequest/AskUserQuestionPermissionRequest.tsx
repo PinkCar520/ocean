@@ -1,10 +1,11 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { resolveUserQuestions } from '@ocean/core';
 import { askUserQuestionInputSchema, type AskUserQuestion, type AskUserQuestionOption } from '@ocean/contracts';
 import { cliColors } from '../../design/tokens.js';
 import { cliSymbols } from '../../design/symbols.js';
-import { sanitizeTerminalText } from '../../conversation/ToolCallDisplay.js';
+import { safeQuestionText as safe } from './questionLayout.js';
+import { PreviewBox } from './PreviewBox.js';
 import { PermissionDialog } from '../PermissionDialog.js';
 import type { ApprovalPromptInput } from '../ApprovalPrompt.js';
 import type { PendingApproval } from '../../../approval/ink-approval.js';
@@ -12,7 +13,6 @@ import type { ApprovalDecision } from '../../../approval/types.js';
 import { useMultipleChoiceState } from './use-multiple-choice-state.js';
 import { QuestionNavigationBar } from './QuestionNavigationBar.js';
 
-const safe = (text: string) => sanitizeTerminalText(text).replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
 interface Props {
   pending: PendingApproval;
   onDecide: (id: string, decision: ApprovalDecision) => void;
@@ -22,7 +22,7 @@ interface Props {
 /** Reference question state machine with Ocean's terminal input ownership.
  * Previews are inert text; answers never become permission grants. */
 export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRouter }: Props) {
-  const parsed = askUserQuestionInputSchema.safeParse(pending.request.args);
+  const parsed = useMemo(() => askUserQuestionInputSchema.safeParse(pending.request.args), [pending.request.args]);
   const questions: AskUserQuestion[] = parsed.success ? parsed.data.questions : [];
   const state = useMultipleChoiceState();
   const [cursor, setCursor] = useState(0);
@@ -39,6 +39,7 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
   };
   const advance = (answer: string | string[]) => {
     if (!question) return;
+    state.updateQuestionState(question.question, { selectedValue: answer }, question.multiSelect);
     state.setAnswer(question.question, answer);
     setCursor(0);
   };
@@ -74,7 +75,7 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
     const choice = /^[1-9]$/.test(input) && Number(input) <= rowCount ? Number(input) - 1 : cursor;
     const numeric = /^[1-9]$/.test(input) && Number(input) <= rowCount;
     if (!key.return && input !== ' ' && !numeric) return;
-    if (question.multiSelect && key.return && selected.length) { advance(selected); return; }
+    if (question.multiSelect && key.return && selected.length && choice !== question.options.length) { advance(selected); return; }
     setCursor(choice);
     if (choice === question.options.length) { state.setTextInputMode(true); return; }
     const label = question.options[choice]?.label;
@@ -90,18 +91,18 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
   useInput(handleInput, { isActive: !inputRouter });
   if (!parsed.success) return <PermissionDialog title="Questions"><Text>Invalid questions. Esc to cancel.</Text></PermissionDialog>;
   if (!question) return <PermissionDialog title="Review answers">
-    <QuestionNavigationBar questions={questions} index={state.currentQuestionIndex} answers={state.answers} />
+    <QuestionNavigationBar questions={questions} currentQuestionIndex={state.currentQuestionIndex} answers={state.answers} />
     {questions.map(q => <Box key={q.question} flexDirection="column"><Text bold>{safe(q.question)}</Text>
       <Text>{safe(Array.isArray(state.answers[q.question]) ? (state.answers[q.question] as string[]).join(', ') : String(state.answers[q.question] ?? ''))}</Text></Box>)}
     <Text color={cliColors.permission}>Enter to submit · Left to edit · Esc to dismiss</Text>
   </PermissionDialog>;
   return <PermissionDialog title={safe(question.header) + ' · ' + (state.currentQuestionIndex + 1) + '/' + questions.length}>
-    <QuestionNavigationBar questions={questions} index={state.currentQuestionIndex} answers={state.answers} />
+    <QuestionNavigationBar questions={questions} currentQuestionIndex={state.currentQuestionIndex} answers={state.answers} />
     <Text bold>{safe(question.question)}</Text>
     {question.options.map((option: AskUserQuestionOption,index: number) => <Box key={option.label} flexDirection="column" marginLeft={1}>
       <Text color={cursor === index ? cliColors.permission : undefined}>{cursor === index ? cliSymbols.selection : ' '} {index+1}. {question.multiSelect ? (selected.includes(option.label) ? '[x] ' : '[ ] ') : ''}{safe(option.label)}</Text>
       <Box marginLeft={5}><Text dimColor>{safe(option.description)}</Text></Box>
-      {cursor === index && option.preview && <Box marginLeft={5}><Text>{safe(option.preview)}</Text></Box>}
+      {cursor === index && option.preview && <Box marginLeft={5}><PreviewBox content={option.preview} maxLines={12} /></Box>}
     </Box>)}
     <Text color={cursor === question.options.length ? cliColors.permission : undefined}>{cursor === question.options.length ? cliSymbols.selection : ' '} {rowCount}. Other</Text>
     {state.isInTextInput && <Text>{safe(current?.textInputValue ?? '')}<Text color={cliColors.permission}>▏</Text></Text>}

@@ -1,20 +1,153 @@
-import React from 'react';
-import { Box, Text } from 'ink';
-import type { AskUserQuestion } from '@ocean/contracts';
-import { cliColors } from '../../design/tokens.js';
-import { sanitizeTerminalText } from '../../conversation/ToolCallDisplay.js';
-import type { AnswerValue } from './use-multiple-choice-state.js';
+import React, { useMemo } from 'react'
+import { cursorWidth as stringWidth } from '../../../utils/input/cursorWidth.js'
+import { Box, Text, useStdout } from 'ink'
+import type { AskUserQuestion as Question } from '@ocean/contracts'
+import type { AnswerValue } from './use-multiple-choice-state.js'
+import { cliColors } from '../../design/tokens.js'
+import { truncateToWidth, safeQuestionText } from './questionLayout.js'
+const figures = { tick: '✓', checkboxOn: '☑', checkboxOff: '☐' }
 
-/** Reference navigation behavior adapted to Ocean's native Ink renderer. */
-export function QuestionNavigationBar({ questions, index, answers }: {
-  questions: AskUserQuestion[]; index: number; answers: Record<string, AnswerValue>;
-}) {
-  if (questions.length < 2) return null;
-  return <Box flexDirection="row" flexWrap="wrap" gap={1}>
-    {questions.map((question, i) => <Text key={question.question}
-      bold={index === i} color={index === i ? cliColors.permission : undefined}>
-      {Object.hasOwn(answers, question.question) ? '✓' : '○'} {sanitizeTerminalText(question.header).replace(/[\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 16)}
-    </Text>)}
-    <Text bold={index === questions.length} color={index === questions.length ? cliColors.permission : undefined}>Submit</Text>
-  </Box>;
+type Props = {
+  questions: Question[]
+  currentQuestionIndex: number
+  answers: Record<string, AnswerValue>
+  hideSubmitTab?: boolean
+}
+
+export function QuestionNavigationBar({
+  questions,
+  currentQuestionIndex,
+  answers,
+  hideSubmitTab = false,
+}: Props): React.ReactNode {
+  const { stdout } = useStdout()
+  const columns = Math.max(1, (stdout.columns || 80) - 4)
+
+  // Calculate the display text for each tab based on available width
+  const tabDisplayTexts = useMemo(() => {
+    // Calculate fixed width elements
+    const leftArrow = '← '
+    const rightArrow = ' →'
+    const submitText = hideSubmitTab ? '' : ` ${figures.tick} Submit `
+    const checkboxWidth = 2 // checkbox + space
+    const paddingPerTab = 2 // space before and after each tab text
+
+    const fixedWidth =
+      stringWidth(leftArrow) + stringWidth(rightArrow) + stringWidth(submitText)
+
+    // Available width for all question tabs
+    const availableForTabs = columns - fixedWidth
+
+    if (availableForTabs <= 0) {
+      // Terminal too narrow, fallback to minimal display
+      return questions.map((q: Question, index: number) => {
+        const header = safeQuestionText(q?.header || `Q${index + 1}`)
+        return index === currentQuestionIndex ? truncateToWidth(header, 3) : ''
+      })
+    }
+
+    // Calculate ideal width for each tab (checkbox + padding + text)
+    const tabHeaders = questions.map(
+      (q: Question, index: number) => safeQuestionText(q?.header || `Q${index + 1}`),
+    )
+    const idealWidths = tabHeaders.map(
+      header => checkboxWidth + paddingPerTab + stringWidth(header),
+    )
+
+    // Calculate total ideal width
+    const totalIdealWidth = idealWidths.reduce((sum, w) => sum + w, 0)
+
+    // If everything fits, use full headers
+    if (totalIdealWidth <= availableForTabs) {
+      return tabHeaders
+    }
+
+    // Need to truncate - prioritize current tab
+    const currentHeader = tabHeaders[currentQuestionIndex] || ''
+    const currentIdealWidth =
+      checkboxWidth + paddingPerTab + stringWidth(currentHeader)
+
+    // Minimum width for other tabs (checkbox + padding + 1 char + ellipsis)
+    const minWidthPerTab = checkboxWidth + paddingPerTab + 2 // "X…"
+
+    // Calculate space for current tab (try to show full text)
+    const currentTabWidth = Math.min(currentIdealWidth, availableForTabs / 2)
+    const remainingWidth = availableForTabs - currentTabWidth
+
+    // Calculate space for other tabs
+    const otherTabCount = questions.length - 1
+    const widthPerOtherTab = Math.max(
+      minWidthPerTab,
+      Math.floor(remainingWidth / Math.max(otherTabCount, 1)),
+    )
+
+    return tabHeaders.map((header, index) => {
+      if (index === currentQuestionIndex) {
+        // Current tab - show as much as possible
+        const maxTextWidth = currentTabWidth - checkboxWidth - paddingPerTab
+        return truncateToWidth(header, maxTextWidth)
+      } else {
+        // Other tabs - truncate to fit
+        const maxTextWidth = widthPerOtherTab - checkboxWidth - paddingPerTab
+        return truncateToWidth(header, maxTextWidth)
+      }
+    })
+  }, [questions, currentQuestionIndex, columns, hideSubmitTab])
+
+  const hideArrows = questions.length === 1 && hideSubmitTab
+
+  return (
+    <Box flexDirection="row" flexWrap="wrap" marginBottom={1}>
+      {!hideArrows && (
+        <Text color={currentQuestionIndex === 0 ? cliColors.muted : undefined}>
+          ←{' '}
+        </Text>
+      )}
+      {questions.map((q: Question, index: number) => {
+        const isSelected = index === currentQuestionIndex
+        const isAnswered = q?.question && !!answers[q.question]
+        const checkbox = isAnswered ? figures.checkboxOn : figures.checkboxOff
+        const displayText =
+          tabDisplayTexts[index] ?? safeQuestionText(q?.header || `Q${index + 1}`)
+
+        return (
+          <Box key={q?.question || `question-${index}`}>
+            {isSelected ? (
+              <Text backgroundColor={cliColors.permission} color={cliColors.onAccent} bold>
+                {' '}
+                {checkbox} {displayText}{' '}
+              </Text>
+            ) : (
+              <Text>
+                {' '}
+                {checkbox} {displayText}{' '}
+              </Text>
+            )}
+          </Box>
+        )
+      })}
+      {!hideSubmitTab && (
+        <Box key="submit">
+          {currentQuestionIndex === questions.length ? (
+            <Text backgroundColor={cliColors.permission} color={cliColors.onAccent} bold>
+              {' '}
+              {figures.tick} Submit{' '}
+            </Text>
+          ) : (
+            <Text> {figures.tick} Submit </Text>
+          )}
+        </Box>
+      )}
+      {!hideArrows && (
+        <Text
+          color={
+            currentQuestionIndex === questions.length ? cliColors.muted : undefined
+          }
+        >
+          {' '}
+          →
+        </Text>
+      )}
+    </Box>
+  )
 }
