@@ -207,3 +207,9 @@ Ocean 部署了 Redis，但尚未形成明确职责。将 Run 状态只保存在
 状态：Accepted（2026-12-12）
 
 [完整决策、迁移顺序与退役验收清单](../adr/ADR-AGP-and-Agent-First.md)
+
+## ADR-011：统一 Manual、Auto 权限模式与 Plan 任务规划
+
+核心决策：Accepted（2026-12-12）
+
+[三端行为、策略归属、源码迁移与验收矩阵](../adr/ADR-Manual-Auto-and-Plan.md)
