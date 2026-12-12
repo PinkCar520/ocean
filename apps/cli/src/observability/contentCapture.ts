@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, mkdtempSync, openSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -8,24 +9,25 @@ import { currentApiAttempt } from './logging.js';
 // Explicit launcher opt-in only. Separate local artifact: never send content
 // to the OTLP exporter, metadata debug tail, bundle or diagnostic model prompt.
 // No URL, HTTP headers or provider error objects are accepted.
-const MAX_CONTENT_SIZE = 60 * 1024;
+// Keep each encoded JSONL record bounded even for JSON-escaped control characters.
+// The old 60 KiB per-value truncation was a remote telemetry field limit,
+// not a requirement of this private local file.
+const CHUNK_CODE_UNITS = 8 * 1024;
 const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
-export function truncateContent(
-  content: string,
-  maxSize: number = MAX_CONTENT_SIZE,
-): { content: string; truncated: boolean } {
-  if (content.length <= maxSize) {
-    return { content, truncated: false }
-  }
+const TERMINAL_RESERVE = 512;
 
-  return {
-    content:
-      content.slice(0, maxSize) +
-      '\n\n[TRUNCATED - Content exceeds 60KB limit]',
-    truncated: true,
+function splitContent(text: string): string[] {
+  const chunks: string[] = [];
+  for (let offset = 0; offset < text.length;) {
+    let end = Math.min(offset + CHUNK_CODE_UNITS, text.length);
+    // Do not separate the two UTF-16 code units of a supplementary character.
+    if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]) &&
+      /[\uDC00-\uDFFF]/.test(text[end])) end--;
+    chunks.push(text.slice(offset, end));
+    offset = end;
   }
+  return chunks.length ? chunks : [''];
 }
-
 
 type Capture = { fd: number; path: string; bytes: number; writer: BufferedWriter; stopped: boolean };
 let capture: Capture | undefined;
@@ -68,15 +70,30 @@ export function captureProviderContent(kind: 'request.body' | 'response.text' | 
     const text = typeof data === 'string' ? data : JSON.stringify(data);
     if (typeof text !== 'string') return;
     const attempt = currentApiAttempt();
-    const entry = JSON.stringify({ version: 1, timestamp: new Date().toISOString(), kind, diagnosticScope: currentDiagnosticScope(), apiRequestId: attempt?.requestId, attempt: attempt?.attempt, blockId, ...truncateContent(text) }) + '\n';
-    const length = Buffer.byteLength(entry);
-    // Reserve a terminal marker before reaching the hard cap.
-    if (state.bytes + length > MAX_CAPTURE_BYTES - 128) {
-      state.writer.write(JSON.stringify({ version: 1, kind: 'capture.truncated', reason: 'byte_limit' }) + '\n');
+    const captureId = randomUUID();
+    const contentBytes = Buffer.byteLength(text);
+    const stop = () => {
+      const marker = JSON.stringify({ version: 2, kind: 'capture.truncated', reason: 'byte_limit', captureId, contentBytes }) + '\n';
+      state.bytes += Buffer.byteLength(marker);
+      state.writer.write(marker);
       state.stopped = true;
-      return;
+    };
+    // Reject an over-budget value before allocating its chunks. Never persist
+    // only the prefix of a logical capture due to the total file budget.
+    const remaining = MAX_CAPTURE_BYTES - TERMINAL_RESERVE - state.bytes;
+    if (contentBytes > remaining) { stop(); return; }
+    const chunks = splitContent(text);
+    const contentSha256 = createHash('sha256').update(text).digest('hex');
+    const base = { version: 2, timestamp: new Date().toISOString(), kind, diagnosticScope: currentDiagnosticScope(), apiRequestId: attempt?.requestId, attempt: attempt?.attempt, blockId, captureId, contentBytes, contentSha256, chunkCount: chunks.length };
+    const entries: string[] = [];
+    let length = 0;
+    for (const [chunkIndex, content] of chunks.entries()) {
+      const entry = JSON.stringify({ ...base, chunkIndex, content, truncated: false }) + '\n';
+      length += Buffer.byteLength(entry);
+      if (length > remaining) { stop(); return; }
+      entries.push(entry);
     }
     state.bytes += length;
-    state.writer.write(entry);
+    for (const entry of entries) state.writer.write(entry);
   } catch { /* observation must never change the provider response */ }
 }

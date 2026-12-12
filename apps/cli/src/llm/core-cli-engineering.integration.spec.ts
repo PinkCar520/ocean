@@ -152,8 +152,16 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     const capturePath = join(root, captureDirectories[0], 'content.jsonl');
     expect((await stat(capturePath)).mode & 0o777).toBe(0o600);
     const content = (await readFile(capturePath, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
-    expect(content.filter(row => row.kind === 'request.body')).toHaveLength(5);
-    expect(content.some(row => row.kind === 'request.body' && row.content.includes('Fix the sum implementation'))).toBe(true);
+    const requestRows = content.filter(row => row.kind === 'request.body');
+    const requestIds = [...new Set(requestRows.map(row => row.captureId))];
+    expect(requestIds).toHaveLength(5);
+    const bodies = requestIds.map(id => {
+      const chunks = requestRows.filter(row => row.captureId === id);
+      expect(chunks.map(row => row.chunkIndex)).toEqual(chunks.map((_, index) => index));
+      expect(chunks.every(row => row.chunkCount === chunks.length && row.truncated === false)).toBe(true);
+      return chunks.map(row => row.content).join('');
+    });
+    expect(bodies.some(body => body.includes('Fix the sum implementation'))).toBe(true);
     expect(content.filter(row => row.kind === 'response.text').map(row => row.content).join('')).toContain('ENGINEERING_FIX_COMPLETE');
     expect(content.some(row => row.kind === 'response.tool_input')).toBe(true);
     for (const row of content) expect(row.diagnosticScope).toBe(localRun.diagnosticScope);
