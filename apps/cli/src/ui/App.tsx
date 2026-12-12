@@ -861,7 +861,7 @@ export function InkApp(props: InkAppProps) {
         setCommandOutput(`Unknown command: /${command}. Type /help for available commands.`);
         setCommandType('error');
     }
-  }, [props, displayName, permissionPolicy, exit, openHelp]);
+  }, [props, displayName, permissionPolicy, exit, openHelp, statusBase]);
 
   const {stdout} = useTerminalStdout();
   const {stdin} = useStdin();
