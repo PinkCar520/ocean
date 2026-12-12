@@ -475,6 +475,20 @@ describe('CLI file_read tool', () => {
     });
   });
 
+  it('preserves an exact-budget CRLF line split at the streaming chunk boundary', async () => {
+    const workspace = await createWorkspace();
+    const file = path.join(workspace, 'stream-crlf.txt');
+    const chunkSize = 512 * 1024;
+    const exactLine = 'x'.repeat(100_000);
+    // CR is the last byte of the first read chunk; LF starts the next.
+    const prefix = 'p'.repeat(chunkSize - exactLine.length - 2) + '\n';
+    await writeFile(file, prefix + exactLine + '\r\n' + 'z'.repeat(11 * 1024 * 1024));
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'read-test' };
+    await expect(createFileReadTool().execute({ path: 'stream-crlf.txt', offset: 1, limit: 1 }, context)).resolves.toMatchObject({
+      data: { content: exactLine, linesRead: 1, totalLines: 3, truncated: true },
+    });
+  });
+
   it('validates UTF-8 when scanning a large text range', async () => {
     const workspace = await createWorkspace();
     await writeFile(path.join(workspace, 'large.txt'), Buffer.concat([Buffer.from('x'.repeat(2 * 1024 * 1024)), Buffer.from([0xc3, 0x28])]));

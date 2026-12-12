@@ -232,6 +232,12 @@ jobs:
           pnpm run audit:governance
       - name: Test engineering source intelligence
         run: pnpm run audit:test
+      - name: Verify reconstructed type contracts
+        run: pnpm run audit:reference:types
+      - name: Audit tracked reference dependencies
+        run: |
+          node scripts/engineering/reference-dependencies.mjs > "$RUNNER_TEMP/reference-dependencies.json"
+          node -e 'const r = JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); if (r.sourceFiles === 0) throw Error("Reference snapshot not found"); console.log(JSON.stringify({sourceFiles:r.sourceFiles,localEdges:r.localEdges,missingModules:r.missingModules.map(({path,classification,distinctImporters,reconstruction})=>({path,classification,distinctImporters,reconstruction})),computedImports:r.computedImports.length,parseDiagnostics:r.parseDiagnostics.length},null,2));' "$RUNNER_TEMP/reference-dependencies.json"
       - name: Generate tracked source intelligence
         run: pnpm run audit:source --output "$RUNNER_TEMP/source-intelligence.json"
       - name: Audit shared UI primitive candidates

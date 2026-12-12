@@ -304,7 +304,9 @@ function streamOnData(this: StreamState, chunk: string): void {
       // selection range, and discard the fragment to stop accumulation.
       if (this.truncateOnByteLimit && this.maxBytes !== undefined) {
         const sep = this.selectedLines.length > 0 ? 1 : 0
-        const fragBytes = this.selectedBytes + sep + Buffer.byteLength(fragment)
+        // A CR at a chunk boundary may be the stripped part of CRLF (or EOF).
+        // Defer counting that single byte until the next chunk determines it.
+        const fragBytes = this.selectedBytes + sep + Buffer.byteLength(fragment) - (fragment.endsWith('\r') ? 1 : 0)
         if (fragBytes > this.maxBytes) {
           this.truncatedByBytes = true
           this.endLine = this.currentLineIndex
