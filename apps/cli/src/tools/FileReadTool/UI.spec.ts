@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readPresentationOutput, getToolUseSummary } from './UI.js';
+import { readPresentationOutput, getToolUseSummary, expandedReadPreview } from './UI.js';
 
 describe('reference Read receipt presentation', () => {
   it('projects PDF pages without showing image payloads', () => {
@@ -16,4 +16,13 @@ describe('reference Read receipt presentation', () => {
   it('escapes terminal controls in paths', () => {
     expect(getToolUseSummary({path:'file\x1b[31m.txt'})).toBe('file\\x1b[31m.txt');
   });
+});
+
+it('shows confirmed text only in expanded mode, with terminal escaping and a bounded preview', () => {
+  const receipt = {data:{linesRead:1,content:'FIRST_BODY\x1b[31m'}};
+  expect(expandedReadPreview(receipt,false)).toBeUndefined();
+  expect(expandedReadPreview(receipt,true)).toBe('FIRST_BODY\\x1b[31m');
+  expect(expandedReadPreview({data:{linesRead:1,content:'x'.repeat(3000)}},true)).toBe('x'.repeat(2000)+'…');
+  expect(expandedReadPreview({error:'denied',data:{linesRead:1,content:'PRIVATE'}},true)).toBeUndefined();
+  expect(expandedReadPreview({data:{kind:'image',size:10,content:'BASE64'}},true)).toBeUndefined();
 });

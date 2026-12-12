@@ -138,7 +138,7 @@ function ToolResultDetails({ call, result, failed, expanded }: { call: DisplayTo
     const value = record(result);
     if (failed) return renderToolUseErrorMessage(value.error, {verbose:expanded});
     const output = readPresentationOutput(result);
-    if (output) return renderToolResultMessage(output);
+    if (output) return renderToolResultMessage(output, result, expanded);
     return <Box paddingLeft={2}><Text dimColor>└ Result unavailable</Text></Box>;
   }
   const lines = specializedToolResult(call, result, expanded);

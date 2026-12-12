@@ -76,7 +76,18 @@ export function renderToolUseMessage({
   }
   return <FilePathLink filePath={path}>{displayPath}</FilePathLink>;
 }
-export function renderToolResultMessage(output: Output): React.ReactNode {
+/** Expanded transcript rendering consumes only the confirmed text receipt.
+ * Never expose binary data or raw terminal controls. The compact result
+ * remains the reference one-line summary. */
+export function expandedReadPreview(receipt: unknown, verbose: boolean): string | undefined {
+  if (!verbose || readPresentationOutput(receipt)?.type !== 'text') return undefined;
+  const content = record(record(receipt).data).content;
+  if (typeof content !== 'string' || !content) return undefined;
+  const text = safe(content);
+  return text.length > 2000 ? text.slice(0, 2000) + '…' : text;
+}
+
+export function renderToolResultMessage(output: Output, receipt?: unknown, verbose = false): React.ReactNode {
   // TODO: Render recursively
   switch (output.type) {
     case 'image':
@@ -117,11 +128,15 @@ export function renderToolResultMessage(output: Output): React.ReactNode {
         const {
           numLines
         } = output.file;
-        return <MessageResponse height={1}>
-          <Text>
-            Read <Text bold>{numLines}{output.file.truncated ? '+' : ''}</Text>{' '}
-            {numLines === 1 ? 'line' : 'lines'}
-          </Text>
+        const preview = expandedReadPreview(receipt, verbose);
+        return <MessageResponse height={preview === undefined ? 1 : undefined}>
+          <Box flexDirection="column">
+            <Text>
+              Read <Text bold>{numLines}{output.file.truncated ? '+' : ''}</Text>{' '}
+              {numLines === 1 ? 'line' : 'lines'}
+            </Text>
+            {preview !== undefined && <Text dimColor>{preview}</Text>}
+          </Box>
         </MessageResponse>;
       }
     case 'file_unchanged':
