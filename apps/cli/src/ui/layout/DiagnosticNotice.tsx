@@ -8,7 +8,7 @@ export function DiagnosticNotice({columns}: {rows:number; columns:number}) {
   const entries = diagnosticStatus();
   if (!entries.length) return null;
   return (
-    <Box flexDirection="column" alignItems="flex-end" width={Math.max(1, columns)}>
+    <Box flexDirection="column" alignItems="flex-start" width={Math.max(1, columns)}>
       {entries.map(({kind, path}) => {
         const sensitive = kind === 'sensitive';
         const label = sensitive ? 'Sensitive' : 'Debug';

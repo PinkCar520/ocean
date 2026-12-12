@@ -31,11 +31,16 @@ it('renders compact diagnostic status at the upper right and retains full paths 
     expect(titleLine).toContain('● Debug: …/debug.jsonl');
     expect(titleLine.indexOf('● Debug')).toBeGreaterThan(120);
     expect(wide).toContain('● Sensitive: …/content.jsonl');
+    const sensitiveLine = wide.split('\n').find(line => line.includes('● Sensitive'))!;
+    expect(sensitiveLine.indexOf('● Sensitive')).toBe(titleLine.indexOf('● Debug'));
     expect(wide).not.toContain('secrets');
     const narrow = header(80);
     expect(narrow).toContain('● Debug: …/debug.jsonl');
     expect(narrow).toContain('● Sensitive: …/content.jsonl');
     expect(narrow.indexOf('● Debug')).toBeLessThan(narrow.indexOf('Ocean Code'));
+    const narrowLines = narrow.split('\n');
+    expect(narrowLines.find(line => line.includes('● Debug'))!.indexOf('● Debug'))
+      .toBe(narrowLines.find(line => line.includes('● Sensitive'))!.indexOf('● Sensitive'));
     expect(header(160, false)).not.toContain('Debug');
     expect(diagnosticCommand('paths','test')).toBe(stderr.mock.calls.map(([line])=>line).join('\n'));
     expect(diagnosticCommand('paths','test')).toContain('Never share without review.');
