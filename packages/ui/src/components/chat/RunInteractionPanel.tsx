@@ -15,7 +15,7 @@ export function RunInteractionPanel({ interaction, t }: {
           <section aria-label={t(pendingInquiry.planReview ? 'chat.plan_review.title' : 'chat.run_inquiry.title')}
             className="titlebar-no-drag pointer-events-auto z-10 max-h-[45dvh] shrink-0 overflow-auto px-4 md:px-8">
             <div className="mx-auto max-w-[800px] pb-2">
-              <fieldset disabled={inquiryState === 'sending' || inquiryState === 'sent'} className="min-w-0">
+              <fieldset disabled={interaction.modeSaving || inquiryState === 'sending' || inquiryState === 'sent'} className="min-w-0">
                 {pendingInquiry.planReview
                   ? <PlanReviewCard key={pendingInquiry.toolCallId} plan={pendingInquiry.planReview} submit={submitInquiry} t={t} />
                   : <InquiryWizardCard key={pendingInquiry.toolCallId}

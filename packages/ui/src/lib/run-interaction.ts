@@ -2,7 +2,7 @@ import type { UIInquiryStep } from '../types/ui-protocol';
 import type { api } from './api-client';
 
 export type RunApproval = { id: string; runId: string; toolName: string; args: Record<string, unknown> };
-export type RunInquiry = { planReview?: { text: string; digest: string }; runId: string; toolCallId: string; description?: string; inquiries: UIInquiryStep[] };
+export type RunInquiry = { interactionMode?: 'manual' | 'auto'; planReview?: { text: string; digest: string }; runId: string; toolCallId: string; description?: string; inquiries: UIInquiryStep[] };
 export type RunInteraction = { kind: 'approval'; data: RunApproval } | { kind: 'inquiry'; data: RunInquiry };
 export type InteractionApi = Pick<typeof api, 'get' | 'post'>;
 export type ResponseState = 'sending' | 'sent' | 'error';
@@ -52,6 +52,11 @@ export function decideApproval(client: InteractionApi, approval: RunApproval, st
 export function answerInquiry(client: InteractionApi, inquiry: RunInquiry, answers?: Record<string, string | string[]>) {
   return client.post('/api/runs/' + encodeURIComponent(inquiry.runId) + '/inquiries/' + encodeURIComponent(inquiry.toolCallId) + '/answer',
     answers ? { status: 'answered', answers } : { status: 'dismissed' });
+}
+
+export function selectPlanReviewMode(client: InteractionApi, inquiry: RunInquiry, interactionMode: 'manual' | 'auto') {
+  return client.post<{interactionMode:'manual'|'auto'}>('/api/runs/' + encodeURIComponent(inquiry.runId) +
+    '/inquiries/' + encodeURIComponent(inquiry.toolCallId) + '/mode', {interactionMode,digest:inquiry.planReview?.digest});
 }
 
 // Recovery is single-flight and scoped to one mounted session/leaf/account.

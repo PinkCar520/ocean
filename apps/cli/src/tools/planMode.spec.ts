@@ -48,7 +48,7 @@ it('requires exact one-time consent, isolates session state and restores the pre
  }finally{await rm(root,{recursive:true,force:true});}
 });
 
-it('does not override deny rules, changed policies, cancelled approvals or explicit user mode changes',async()=>{
+it('does not override deny rules, changed policies or cancelled approvals',async()=>{
  const root=await mkdtemp(join(tmpdir(),'ocean-plan-mode-deny-'));
  try{
   const home=join(root,'home');await mkdir(home);
@@ -67,8 +67,10 @@ it('does not override deny rules, changed policies, cancelled approvals or expli
   await planFile.write('A plan.',undefined,()=>{});
   const exit={runId:'r',invocationId:'exit',toolName:'ExitPlanMode',input:{}};
   expect(host.recordApproval(exit,policy.getPolicyVersion('ExitPlanMode'),host.reviewPlan())).toBe(true);
-  policy.applySessionUpdates([{type:'setMode',mode:'default',destination:'session'}]);
+  // A genuine rule change, unlike a Manual/Auto selection, invalidates consent.
+  await writeFile(join(root,'.ocean/settings.json'),JSON.stringify({deny:['ExitPlanMode']}));
   expect(await host.tools.ExitPlanMode.execute(exit.input,{toolCallId:'exit'})).toHaveProperty('error');
+  await writeFile(join(root,'.ocean/settings.json'),'{}');
   policy.applySessionUpdates([{type:'setMode',mode:'plan',destination:'session'}]);
   const approved={...exit,invocationId:'cancelled'};
   expect(host.recordApproval(approved,policy.getPolicyVersion('ExitPlanMode'),host.reviewPlan())).toBe(true);

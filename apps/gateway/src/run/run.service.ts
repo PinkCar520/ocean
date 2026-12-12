@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
-import { AskUserQuestionTool, canAskUserQuestion, resolveUserQuestions, EnterPlanModeTool, ExitPlanModeV2Tool, resolveHostedPlanEntry, resolveHostedPlanReview, resolvePlanReview, recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
+import { AskUserQuestionTool, canAskUserQuestion, resolveUserQuestions, EnterPlanModeTool, ExitPlanModeV2Tool, resolveHostedPlanEntry, resolveHostedPlanReview, selectHostedPlanReviewMode, resolvePlanReview, recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import { settleCoreInquiry, cancelCoreInquiry, isJournaledInquiry } from './core-inquiry';
 import {
@@ -342,7 +342,7 @@ export class RunService {
         ],
       },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, status: true },
+      select: { id: true, status: true, metadata: true },
     });
     if (!run) return null;
     if (run.status === 'waiting_for_input') {
@@ -354,7 +354,9 @@ export class RunService {
       if (!call.success || !isRunInquiryTool(call.data.name)) return null;
       const inquiry = parseStoredRunInquiry(call.data.name, call.data.input);
       return inquiry.success ? {
-        kind: 'inquiry', data: { runId: run.id, toolCallId: call.data.id, ...inquiry.data },
+        kind: 'inquiry', data: { runId: run.id, toolCallId: call.data.id, ...inquiry.data,
+          ...(call.data.name === ExitPlanModeV2Tool.name && { interactionMode:
+            (run.metadata as Prisma.JsonObject | null)?.interactionMode === 'auto' ? 'auto' : 'manual' }) },
       } : null;
     }
     const approval = await this.prisma.runApproval.findFirst({
@@ -362,6 +364,44 @@ export class RunService {
       orderBy: { createdAt: 'desc' }, select: { id: true, toolName: true, args: true },
     });
     return approval ? { kind: 'approval', data: { runId: run.id, ...approval } } : null;
+  }
+
+  /** Owner-only transport for a mode selection, never a plan approval. */
+  async selectPlanReviewMode(runId: string, userId: string, toolCallId: string, body: unknown) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        Object.keys(body).length !== 2 || !Object.hasOwn(body,'interactionMode') || !Object.hasOwn(body,'digest'))
+      throw new BadRequestException('Invalid plan mode selection');
+    const { interactionMode, digest } = body as {interactionMode: unknown; digest: unknown};
+    if ((interactionMode !== 'manual' && interactionMode !== 'auto') || typeof digest !== 'string')
+      throw new BadRequestException('Invalid plan mode selection');
+    return this.prisma.$transaction(async tx => {
+      const run = await tx.agentRun.findFirst({where:{id:runId,userId}});
+      if (!run) throw new NotFoundException('Run not found');
+      if (run.status !== 'waiting_for_input' || run.parentRunId) throw new ConflictException('Plan review is no longer pending.');
+      const step = await tx.runStep.findFirst({where:{runId,kind:'tool_call',status:'started',
+        checkpoint:{path:['inquiry'],equals:true},input:{path:['id'],equals:toolCallId}}});
+      const call = toolCallSchema.safeParse(step?.input);
+      if (!step || !call.success || call.data.name !== ExitPlanModeV2Tool.name) throw new ConflictException('Plan review is no longer pending.');
+      const inquiry = parseStoredRunInquiry(call.data.name,call.data.input);
+      if (!inquiry.success || !('planReview' in inquiry.data) || inquiry.data.planReview.digest !== digest)
+        throw new ConflictException('Plan review has changed.');
+      const metadata = run.metadata as Prisma.JsonObject | null;
+      const selection = selectHostedPlanReviewMode({runId,reviewId:toolCallId,review:inquiry.data.planReview,
+        context:{metadata,isSubagent:false,unrestricted:intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames))===undefined},
+        selection:interactionMode,mode:this.permissions.getMode(),
+        decision:this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name,undefined,{})});
+      if (!selection.ok || !metadata) throw new ConflictException('Plan review or policy has changed.');
+      // Serialize against the same pending step used by answerInquiry; do not
+      // settle it or enqueue anything. CAS prevents overwriting newer metadata.
+      const pending = await tx.runStep.updateMany({where:{id:step.id,runId,status:'started',
+        input:{equals:step.input as Prisma.InputJsonValue}},data:{status:'started'}});
+      if (pending.count !== 1) throw new ConflictException('Plan review is no longer pending.');
+      const changed = await tx.agentRun.updateMany({where:{id:runId,userId,status:'waiting_for_input',
+        metadata:{equals:metadata as Prisma.InputJsonValue}},
+        data:{metadata:{...metadata,interactionMode:selection.interactionMode} as Prisma.InputJsonObject}});
+      if (changed.count !== 1) throw new ConflictException('Plan review or selection changed; retry.');
+      return {interactionMode:selection.interactionMode};
+    });
   }
 
   async answerInquiry(runId: string, userId: string, toolCallId: string, body: unknown) {
@@ -477,7 +517,9 @@ export class RunService {
             })) throw new BadRequestException('Answers must match the pending questions');
       }
       const transitioned = await tx.agentRun.updateMany({
-        where: { id: runId, userId, status: 'waiting_for_input' }, data: { status: 'queued', ...(updatedMetadata && { metadata: updatedMetadata }) },
+        where: { id: runId, userId, status: 'waiting_for_input',
+          ...(call.data.name === ExitPlanModeV2Tool.name && run.metadata && {metadata:{equals:run.metadata as Prisma.InputJsonValue}}) },
+        data: { status: 'queued', ...(updatedMetadata && { metadata: updatedMetadata }) },
       });
       if (!transitioned.count) {
         if ('planReview' in inquiry || 'planEntry' in inquiry) throw new ConflictException('Plan review is no longer pending.');

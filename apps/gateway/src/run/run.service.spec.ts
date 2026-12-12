@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 
 import { RunService } from './run.service';
+import { createHostedPlan, applyHostedPlanFileTool, reviewDigest } from '@ocean/core';
 import { assertSelectedSkillActivationApproved } from './selected-run-skills';
 
 describe('RunService', () => {
@@ -314,6 +315,32 @@ describe('RunService', () => {
     await expect(service.answerInquiry('r','owner','question',answer)).resolves.toEqual({accepted:true});
     await expect(service.answerInquiry('r','owner','question',{status:'answered',answers:{'Which target?':'B'}})).rejects.toThrow('already answered');
     expect(outbox.enqueueRunRequested).toHaveBeenCalledTimes(1);
+  });
+
+  it('persists only an exact pending plan mode selection, without resuming or settling the review', async () => {
+    const original = createHostedPlan('r','s','v1');
+    const hostedPlan = applyHostedPlanFileTool(original,'Write',{path:original.path,content:'Plan A'}).plan;
+    const digest = reviewDigest('r','review','Plan A');
+    const metadata = {sessionId:'s',chatUserMessageId:'m',reviewBeforeExecution:true,hostedPlan,interactionMode:'manual'};
+    const run = {status:'waiting_for_input',metadata,parentRunId:null};
+    const step = {id:'step',status:'started',input:{id:'review',name:'ExitPlanMode',input:{planReview:{text:'Plan A',digest},inquiries:[]}}};
+    const tx = {agentRun:{findFirst:jest.fn().mockResolvedValue(run),updateMany:jest.fn().mockResolvedValue({count:1})},
+      runStep:{findFirst:jest.fn().mockResolvedValue(step),updateMany:jest.fn().mockResolvedValue({count:1})}};
+    const outbox = {enqueueRunRequested:jest.fn()};
+    const permissions = {getMode:jest.fn().mockReturnValue('default'),evaluateToolDecision:jest.fn().mockReturnValue({action:'ask',source:'mode',policyVersion:'v1'})};
+    const service = new RunService({$transaction:async (cb:any)=>cb(tx)} as never,outbox as never,{} as never,{} as never,{} as never,permissions as never);
+    const body = {interactionMode:'auto',digest};
+    tx.agentRun.findFirst.mockResolvedValueOnce(null);
+    await expect(service.selectPlanReviewMode('r','other','review',body)).rejects.toThrow('Run not found');
+    await expect(service.selectPlanReviewMode('r','owner','review',{...body,digest:'wrong'})).rejects.toThrow('Plan review has changed');
+    await expect(service.selectPlanReviewMode('r','owner','review',{...body,interactionMode:'bypassPermissions'})).rejects.toThrow('Invalid');
+    await expect(service.selectPlanReviewMode('r','owner','review',body)).resolves.toEqual({interactionMode:'auto'});
+    expect(tx.agentRun.updateMany).toHaveBeenCalledWith({where:{id:'r',userId:'owner',status:'waiting_for_input',metadata:{equals:metadata}},
+      data:{metadata:{...metadata,interactionMode:'auto'}}});
+    expect(tx.runStep.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:{status:'started'}}));
+    expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
+    tx.agentRun.updateMany.mockResolvedValueOnce({count:0});
+    await expect(service.selectPlanReviewMode('r','owner','review',body)).rejects.toThrow('selection changed');
   });
 
   it('counts a committed Run once, never its idempotent reread or rolled-back enqueue', async () => {

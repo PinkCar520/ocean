@@ -3,7 +3,7 @@ import type { PermissionDecision, PermissionMode } from '../permission-policy.js
 import { planningTransitionBlock } from '../permissions/permissionUpdate.js';
 import { planningApprovalBlock } from './transitionAuthorization.js';
 import { createHostedPlan, readHostedPlan, PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE } from './hostedPlan.js';
-import { resolvePlanReview, type PlanReviewResponse, type PlanReviewDecision } from '../planReview.js';
+import { resolvePlanReview, reviewDigest, type PlanReviewResponse, type PlanReviewDecision } from '../planReview.js';
 
 /** Host-independent planning inputs. Storage and transactional claiming of
  * the pending invocation remain the responsibility of the host. */
@@ -111,4 +111,21 @@ export function initializeExplicitHostedPlan(input: {
   const block = hostedPlanningTransitionBlock(entryContext, 'enter', input.mode, input.decision);
   if (block) return undefined;
   return createHostedPlan(input.runId, m.sessionId as string, input.decision.policyVersion);
+}
+
+/** Selection changes neither the plan document nor its approval. The host must
+ * atomically persist only the selection while this exact review is pending. */
+export function selectHostedPlanReviewMode(input: {
+  runId: string; reviewId: string; context: HostedPlanningContext;
+  review: {text: string; digest: string}; selection: unknown;
+  mode: PermissionMode; decision: PermissionDecision;
+}): Rejected | {ok: true; interactionMode: 'manual' | 'auto'} {
+  if (input.selection !== 'manual' && input.selection !== 'auto') return rejected('invalid','Invalid interaction mode.');
+  let plan: HostedPlanState;
+  try { plan = readHostedPlan(input.context.metadata?.hostedPlan,input.runId,input.context.metadata?.sessionId); }
+  catch { return rejected('stale','Private plan identity or content changed.'); }
+  if (plan.content !== input.review.text || reviewDigest(input.runId,input.reviewId,input.review.text) !== input.review.digest)
+    return rejected('stale','Plan review has changed.');
+  const block = hostedPlanningTransitionBlock(input.context,'exit',input.mode,input.decision,plan.policyVersion);
+  return block ? rejected('stale',block) : {ok:true,interactionMode:input.selection};
 }

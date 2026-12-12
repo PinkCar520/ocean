@@ -246,7 +246,10 @@ export function ChatSession({
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const runInteraction = useRunInteractions({ sessionId, leafId: currentLeafId, token, isLoading, data, client: host.transport.api, onStreamFinished });
-  const { pendingApproval, pendingInquiry } = runInteraction;
+  const { pendingApproval, pendingInquiry, reviewMode } = runInteraction;
+  useEffect(() => {
+    if (reviewMode) selectMode({scope:modeScope,mode:reviewMode === 'auto' ? 'auto' : 'default'});
+  },[reviewMode,modeScope]);
   const [activeCapsule, setActiveCapsule] = useState<{
     toolCallId?: string;
     uiKit?: any;
@@ -644,8 +647,12 @@ export function ChatSession({
           isPredicting={isPredicting}
           onMainTabChange={onMainTabChange}
           onOpenProject={onOpenProject}
-          initialPermissionMode={permissionMode}
-          onPermissionModeChange={mode => selectMode({ scope: modeScope, mode })}
+          initialPermissionMode={reviewMode && permissionMode !== 'plan' ? (reviewMode === 'auto' ? 'auto' : 'default') : permissionMode}
+          onPermissionModeChange={mode => {
+            if (pendingInquiry?.planReview) {
+              void runInteraction.changeReviewMode(mode === 'auto' ? 'auto' : 'manual').catch(error => globalToast(String(error)));
+            } else selectMode({scope:modeScope,mode});
+          }}
           workspacePath={selectedWorkspacePath}
           workspacePaths={workspacePaths}
           onWorkspacePathChange={handleWorkspacePathChange}

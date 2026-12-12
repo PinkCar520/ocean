@@ -144,6 +144,11 @@ export class RunController {
     return this.runService.get(id, this.userId(request));
   }
 
+  @Post(':id/inquiries/:toolCallId/mode')
+  selectPlanReviewMode(@Param('id') id: string, @Param('toolCallId') toolCallId: string, @Body() body: unknown, @Req() request: any) {
+    return this.runService.selectPlanReviewMode(id,this.userId(request),toolCallId,body);
+  }
+
   @Post(':id/inquiries/:toolCallId/answer')
   answerInquiry(@Param('id') id: string, @Param('toolCallId') toolCallId: string, @Body() body: unknown, @Req() request: any) {
     return this.runService.answerInquiry(id, this.userId(request), toolCallId, body);

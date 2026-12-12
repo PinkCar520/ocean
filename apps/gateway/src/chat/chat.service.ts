@@ -201,7 +201,8 @@ export class ChatService {
               endText();
               inquiryPending = true;
               onChunk({ type: 'data-run-inquiry', transient: true,
-                data: { runId, toolCallId: event.toolCall.id, ...inquiry.data } });
+                data: { runId, toolCallId: event.toolCall.id, ...inquiry.data,
+                  ...(event.toolCall.name === 'ExitPlanMode' && {interactionMode:ctx.interactionMode === 'auto' ? 'auto' : 'manual'}) } });
             }
           }
         } else if (event.type === 'tool.completed' && nonInteractive) {
