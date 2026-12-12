@@ -18,6 +18,7 @@ import { createModelRouter } from './llm/model-router.js';
 import { preferencePath } from './llm/modelSelection.js';
 import { INTERACTIVE_MODEL_TURN_LIMIT, runOceanCoreLocal, runOceanCoreEphemeral } from './llm/core-local-runtime.js';
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
+import { formatToolList } from './tools/tool-list.js';
 import { compactContext, type Compaction } from './llm/compaction.js';
 import { manualCompactSession } from './llm/manualCompact.js';
 import { maybeExtractSessionMemory, sessionMemoryEnabled } from './llm/sessionMemoryExtraction.js';
@@ -894,6 +895,7 @@ async function runReadlineRepl(options: ReplOptions) {
           workspace: options.workspace,
           userId: options.userId,
           commandAdditionalDirectories: options.commandAdditionalDirectories,
+          tools,
         });
         prompt();
         return;
@@ -1037,6 +1039,8 @@ async function handleCommand(
     workspace: string;
     userId: string;
     commandAdditionalDirectories?: readonly string[];
+    /** Live tool registry handed to the model; mutated in place across turns. */
+    tools: Record<string, any>;
   },
 ): Promise<void> {
   const parts = cmd.slice(1).split(' ');
@@ -1210,8 +1214,7 @@ async function handleCommand(
       }
       break;
     case 'tools':
-      console.log(chalk.bold('\n⚙ Available Tools:'));
-      console.log('  bash, powershell, file_read, file_write, file_edit, file_patch, NotebookEdit, grep, glob, local_git, task_plan, Skills, MCP tools');
+      console.log(chalk.bold('\n' + formatToolList(sessions.tools)));
       break;
     case 'mcp':
       if (mcpTools.length === 0) console.log(chalk.yellow('No MCP tools available'));

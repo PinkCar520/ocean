@@ -29,6 +29,7 @@ import { ContextWarning } from './conversation/ContextWarning.js';
 import { manualCompactSession } from '../llm/manualCompact.js';
 import { maybeExtractSessionMemory, sessionMemoryEnabled } from '../llm/sessionMemoryExtraction.js';
 import { toAgentToolSet, createAgentMcpHost } from '../tools/index.js';
+import { formatToolList } from '../tools/tool-list.js';
 import { discoverSkills } from '../skills/loader.js';
 import { SkillAvailability } from '../skills/availability.js';
 import { McpPanel, type McpPanelInput } from './panels/McpPanel.js';
@@ -833,21 +834,7 @@ export function InkApp(props: InkAppProps) {
         break;
 
       case 'tools':
-        setCommandOutput(
-          '⚙ Available Tools:\n' +
-          '  bash              - Execute shell commands\n' +
-          '  powershell        - Execute PowerShell commands when installed\n' +
-          '  file_read         - Read file contents\n' +
-          '  file_write        - Create/overwrite files\n' +
-          '  file_edit         - Edit specific text in files\n' +
-          '  file_patch        - Apply multiple exact edits atomically\n' +
-          '  grep              - Search file contents with regex\n' +
-          '  glob              - Match file paths with glob patterns\n' +
-          '  local_git         - Inspect and change Git state\n' +
-          '  task_plan         - Create and track a task list without changing permissions\n' +
-          '  activate_skill    - Load a listed skill\n' +
-          '  MCP tools         - Call approved tools from enabled servers',
-        );
+        setCommandOutput(formatToolList(props.tools));
         setCommandType('tools');
         break;
 
