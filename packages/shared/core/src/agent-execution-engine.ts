@@ -669,8 +669,8 @@ export class AgentExecutionEngine<Message> {
           }
           return verdict;
         } : undefined,
-      policyVersion: async () => {
-        const host = await baseAuthorization.policyVersion?.();
+      policyVersion: async context => {
+        const host = await baseAuthorization.policyVersion?.(context);
         const snapshot = await runtime.snapshot(runId);
         return JSON.stringify({ host, skills: snapshot.skillToolConstraints, skillApprovals: snapshot.skillApprovalTools ?? {}, skillContext: await skillApprovalContext() });
       },

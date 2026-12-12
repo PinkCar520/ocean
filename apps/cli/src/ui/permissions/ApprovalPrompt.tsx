@@ -177,7 +177,7 @@ function PlanReviewPermissionRequest({ pending, onDecide, inputRouter }: Approva
       {labels.map((label,index) => <Text key={label} color={focus===index?cliColors.permission:undefined}>
         {focus===index?cliSymbols.selection:' '} {index+1}. {label}
       </Text>)}
-      <Text dimColor>Esc to cancel task</Text>
+      <Text dimColor>Esc to cancel task · Shift+Tab to switch Manual / Auto</Text>
     </>}
   </PermissionDialog>;
 }

@@ -35,13 +35,13 @@ it('requires exact one-time consent, isolates session state and restores the pre
   await planFile.write('Inspect and update the tests.',undefined,()=>{});
   const exit={runId:'r',invocationId:'exit',toolName:'ExitPlanMode',input:{}};
   expect(await auth.evaluate(exit)).toBe('ask');
-  expect(host.recordApproval(exit,policy.getPolicyVersion(),host.reviewPlan())).toBe(true);
+  expect(host.recordApproval(exit,policy.getPolicyVersion('ExitPlanMode'),host.reviewPlan())).toBe(true);
   await planFile.write('Changed plan',planFile.read()?.digest,()=>{});
   expect(await host.tools.ExitPlanMode.execute({}, {toolCallId:'exit'})).toHaveProperty('error');
   expect(policy.getMode()).toBe('plan');
   expect(await host.tools.ExitPlanMode.execute(exit.input,{toolCallId:'exit'})).toHaveProperty('error');
   const approved={...exit,invocationId:'approved'};
-  expect(host.recordApproval(approved,policy.getPolicyVersion(),host.reviewPlan())).toBe(true);
+  expect(host.recordApproval(approved,policy.getPolicyVersion('ExitPlanMode'),host.reviewPlan())).toBe(true);
   expect(await host.tools.ExitPlanMode.execute(exit.input,{toolCallId:'approved'})).toMatchObject({data:{mode:'acceptEdits'}});
   expect(policy.getMode()).toBe('acceptEdits');
   expect(await auth.evaluate(exit)).toBe('deny');
@@ -66,12 +66,12 @@ it('does not override deny rules, changed policies, cancelled approvals or expli
   policy.applySessionUpdates([{type:'setMode',mode:'plan',destination:'session'}]);
   await planFile.write('A plan.',undefined,()=>{});
   const exit={runId:'r',invocationId:'exit',toolName:'ExitPlanMode',input:{}};
-  expect(host.recordApproval(exit,policy.getPolicyVersion(),host.reviewPlan())).toBe(true);
+  expect(host.recordApproval(exit,policy.getPolicyVersion('ExitPlanMode'),host.reviewPlan())).toBe(true);
   policy.applySessionUpdates([{type:'setMode',mode:'default',destination:'session'}]);
   expect(await host.tools.ExitPlanMode.execute(exit.input,{toolCallId:'exit'})).toHaveProperty('error');
   policy.applySessionUpdates([{type:'setMode',mode:'plan',destination:'session'}]);
   const approved={...exit,invocationId:'cancelled'};
-  expect(host.recordApproval(approved,policy.getPolicyVersion(),host.reviewPlan())).toBe(true);
+  expect(host.recordApproval(approved,policy.getPolicyVersion('ExitPlanMode'),host.reviewPlan())).toBe(true);
   signal.abort();
   expect(await host.tools.ExitPlanMode.execute(exit.input,{toolCallId:'cancelled'})).toHaveProperty('error');
   expect(policy.getMode()).toBe('plan');
@@ -203,15 +203,53 @@ it('keeps the read-only restriction on revision and requires a fresh approved re
   await file.write('Initial plan',undefined,()=>{});
   const exit={runId:'r',invocationId:'revise',toolName:'ExitPlanMode',input:{}};
   const response={status:'answered' as const,answers:{decision:'revise',digest:reviewDigest('r','revise','Initial plan'),feedback:'Add tests'}};
-  expect(host.recordApproval(exit,policy.getPolicyVersion(),host.reviewPlan(),response)).toBe(true);
+  expect(host.recordApproval(exit,policy.getPolicyVersion('ExitPlanMode'),host.reviewPlan(),response)).toBe(true);
   expect(await host.tools.ExitPlanMode.execute({}, {toolCallId:'revise'})).toMatchObject({data:{mode:'plan',message:expect.stringContaining('Add tests')}});
   expect(policy.getMode()).toBe('plan');
   expect(policy.evaluate('file_edit',{path:'src.ts'})).toBe('deny');
   expect(await host.tools.ExitPlanMode.execute({}, {toolCallId:'revise'})).toHaveProperty('error');
   const approved={...exit,invocationId:'approve'};
-  expect(host.recordApproval(approved,policy.getPolicyVersion(),host.reviewPlan(),response)).toBe(false);
-  expect(host.recordApproval(approved,policy.getPolicyVersion(),host.reviewPlan(),{status:'dismissed'})).toBe(false);
-  expect(host.recordApproval(approved,policy.getPolicyVersion(),host.reviewPlan(),{status:'answered',answers:{decision:'approve',digest:reviewDigest('r','approve','Initial plan')}})).toBe(true);
+  expect(host.recordApproval(approved,policy.getPolicyVersion('ExitPlanMode'),host.reviewPlan(),response)).toBe(false);
+  expect(host.recordApproval(approved,policy.getPolicyVersion('ExitPlanMode'),host.reviewPlan(),{status:'dismissed'})).toBe(false);
+  expect(host.recordApproval(approved,policy.getPolicyVersion('ExitPlanMode'),host.reviewPlan(),{status:'answered',answers:{decision:'approve',digest:reviewDigest('r','approve','Initial plan')}})).toBe(true);
   expect(await host.tools.ExitPlanMode.execute({}, {toolCallId:'approve'})).toMatchObject({data:{mode:'auto'}});
  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+// ADR-011: selecting a permission mode is not a plan decision or tool grant.
+it('keeps an exact pending review valid across Manual/Auto while invalidating ordinary tool grants', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-plan-review-mode-'));
+  try {
+    const home = join(root, 'home'); await mkdir(home);
+    const policy = new PermissionPolicy(root, home, {sessionId:'s'});
+    const signal = new AbortController();
+    const planFile = new PlanFile(root,'s',root);
+    const host = createInteractivePlanModeTools({planFile,policy,sessionId:'s',currentSessionId:()=> 's',signal:signal.signal});
+    policy.applyPlanModeTransition('enter',{sessionId:'s',policyVersion:policy.getPolicyVersion()});
+    await planFile.write('Review this exact plan.',undefined,()=>{});
+    const exit = {runId:'r',invocationId:'review',toolName:'ExitPlanMode',input:{}};
+    const auth = createCliToolAuthorization(policy,undefined,host.tools);
+    const review = host.reviewPlan()!;
+    const version = policy.getPolicyVersion('ExitPlanMode');
+    const ordinary = policy.getPolicyVersion();
+    policy.applySessionUpdates([{type:'setMode',destination:'session',mode:'auto'}]);
+    expect(policy.getSelectedMode()).toBe('auto');
+    expect(policy.getMode()).toBe('plan');
+    expect(policy.getPolicyVersion()).not.toBe(ordinary);
+    expect(await auth.policyVersion?.(exit)).toBe(version);
+    expect(policy.evaluate('file_edit',{path:'src.ts'})).toBe('deny');
+    expect(host.recordApproval(exit,version,review)).toBe(true);
+    policy.applySessionUpdates([{type:'setMode',destination:'session',mode:'default'}]);
+    expect(await auth.policyVersion?.(exit)).toBe(version);
+    expect(await host.tools.ExitPlanMode.execute({}, {toolCallId:'review'})).toMatchObject({data:{mode:'default'}});
+    expect(await host.tools.ExitPlanMode.execute({}, {toolCallId:'review'})).toHaveProperty('error');
+    policy.applyPlanModeTransition('enter',{sessionId:'s',policyVersion:policy.getPolicyVersion()});
+    const staleVersion = policy.getPolicyVersion('ExitPlanMode');
+    const next = {...exit,invocationId:'next-review'};
+    await mkdir(join(root,'.ocean'));
+    await writeFile(join(root,'.ocean/settings.json'),JSON.stringify({deny:['ExitPlanMode']}));
+    expect(policy.getPolicyVersion('ExitPlanMode')).not.toBe(staleVersion);
+    expect(host.recordApproval(next,staleVersion,host.reviewPlan())).toBe(false);
+    expect(policy.getMode()).toBe('plan');
+  } finally { await rm(root,{recursive:true,force:true}); }
 });

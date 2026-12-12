@@ -112,7 +112,7 @@ export function createCliToolAuthorization(
       return target && policy.skillInteractivePolicyVersion(skillId) === target.policyVersion ? target : undefined;
     },
     verifySkillBinding: async binding => !!tools.activate_skill?.verifySkillBinding?.(binding),
-    policyVersion: async () => policy.getPolicyVersion(),
+    policyVersion: async context => policy.getPolicyVersion(context?.toolName),
     approve: approve ? async context => {
       let permissionSuggestions: readonly import('@ocean/core').FilesystemPermissionSuggestion[] = [];
       try { permissionSuggestions = await tools[context.toolName]?.permissionSuggestions?.(context.input) ?? []; }

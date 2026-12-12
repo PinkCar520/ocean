@@ -57,6 +57,7 @@ interface ResolvedPolicy {
   sessionKey?: string;
   additionalWorkingDirectories?: ReadonlyMap<string, unknown>;
   policyVersion: string;
+  planReviewPolicyVersion?: string;
   sandboxEnabled?: boolean;
   sandboxLayers?: PermissionLayer[];
   sandboxProtectedSettings?: string[];
@@ -388,7 +389,8 @@ export class PermissionPolicy {
   applyPlanModeTransition(direction:'enter'|'exit',expected:{sessionId:string;policyVersion:string}):PermissionMode {
     const blocked=this.planModeTransitionBlock(direction);
     if(blocked)throw new Error(blocked);
-    if(this.activeSessionId()!==expected.sessionId||this.getPolicyVersion()!==expected.policyVersion)
+    if(this.activeSessionId()!==expected.sessionId||(this.getPolicyVersion()!==expected.policyVersion &&
+        (direction!=='exit'||this.getPolicyVersion('ExitPlanMode')!==expected.policyVersion)))
       throw new Error('Session or policy changed during plan approval.');
     transitionSessionPlanMode(this.workspacePath, expected.sessionId, direction);
     PermissionPolicy.revision++;
@@ -438,8 +440,9 @@ export class PermissionPolicy {
 
   /** Approval and dispatch checkpoints must observe external settings edits
    * even when ordinary permission decisions are still inside the cache TTL. */
-  getPolicyVersion(): string {
-    return this.load(true).policyVersion;
+  getPolicyVersion(toolName?: string): string {
+    const live = this.load(true);
+    return toolName === 'ExitPlanMode' ? live.planReviewPolicyVersion ?? live.policyVersion : live.policyVersion;
   }
 
   async setWorkspaceMode(mode: PermissionMode): Promise<void> {
@@ -608,7 +611,18 @@ export class PermissionPolicy {
       };
     }
 
+    // A pending plan review is independent of Manual/Auto selection. Only
+    // the trusted session selection is excluded; all configured files, rules,
+    // directory grants, planning restriction and non-product modes stay pinned.
+    const { mode: reviewSelection, ...reviewSettings } = session.settings;
+    const reviewVersion = !invalid && session.planning && !managed.allowManagedPermissionRulesOnly &&
+      (selectedMode === 'default' || selectedMode === 'auto') &&
+      (reviewSelection === undefined || reviewSelection === 'default' || reviewSelection === 'auto')
+      ? 'plan-review-' + this.computePolicyVersion([...paths, ...managedPaths], sessionMode,
+          JSON.stringify([reviewSettings, [...additionalWorkingDirectories.keys()].sort(), true]))
+      : undefined;
     this.cached = {
+      planReviewPolicyVersion: reviewVersion,
       selectedMode: invalid ? 'default' : selectedMode,
       settings,
       rules: uniquePermissionRuleIds((managed.allowManagedPermissionRulesOnly ? managedLayers : layers).slice().reverse().flatMap(({ settings: layer, sourceRoot }) => normalizeRules(layer, { settingsRoot: sourceRoot, workspaceRoot, homeRoot }))),

@@ -91,7 +91,7 @@ export interface InkAppProps {
   /** Approval handler bound to the coordinator; passed to runChatLoop. */
   approvalHandler: ApprovalHandler;
   /** Returns the current policy fingerprint for drift detection. */
-  getPolicyVersion: () => string;
+  getPolicyVersion: (toolName?: string) => string;
   requestLogin?: () => void;
   initialResumePicker?: boolean;
   requestWorktreeResume?: (target: WorktreeResumeTarget) => void;
@@ -442,7 +442,7 @@ export function InkApp(props: InkAppProps) {
           const transition=isPlanModeTool(context.toolName);
           const inquiry=context.toolName===AskUserQuestionTool.name;
           if((transition && !planMode)||((transition||inquiry)&&context.skillApprovalContext))return false;
-          const version=props.getPolicyVersion();
+          const version=props.getPolicyVersion(context.toolName);
           const review=context.toolName==='ExitPlanMode'?planMode?.reviewPlan():undefined;
           if(context.toolName==='ExitPlanMode'&&!review?.content.trim())return false;
           const decision = await props.approvalHandler({
@@ -900,7 +900,23 @@ export function InkApp(props: InkAppProps) {
   });
   const handleAppInput: OceanInputHandler = (input, key) => {
     if (routeMouseReport(input, () => {})) return;
-    if (approvalInput.current || props.approvalCoordinator.getPending().length) {
+    const approvals = props.approvalCoordinator.getPending();
+    if (key.shift && key.tab && approvals.length === 1 && props.setSessionMode &&
+        approvals[0]?.request.toolName === 'ExitPlanMode' &&
+        typeof approvals[0].request.args.planReviewDigest === 'string' &&
+        approvals[0].request.sessionId === props.activeSession.session.id && permissionPolicy.getMode() === 'plan') {
+      const selected = permissionPolicy.getSelectedMode();
+      if (selected === 'default' || selected === 'auto') {
+        try {
+          // This changes only the selected permission mode; the review remains pending.
+          props.setSessionMode(selected === 'default' ? 'auto' : 'default');
+          setCommandOutput(`Permission mode: ${policyLabel(permissionPolicy.getSelectedMode())}`);
+          setCommandType('help');
+        } catch (error) { setCommandOutput(String(error)); setCommandType('error'); }
+        return;
+      }
+    }
+    if (approvalInput.current || approvals.length) {
       if (key.ctrl && input === 'c') {
         inputQueue.setPaused(props.activeSession.session.id,true);
         activeAbortController.current?.abort(new Error('Stopped by user'));
@@ -1239,7 +1255,7 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
   const systemPrompt = buildSystemPrompt(options.userId, skills, options.workspace, undefined, approvalPolicy);
   const approvalCoordinator = new InkApprovalCoordinator({
     validateRequest: request => request.sessionId === activeSession.session.id &&
-      request.policyVersion === approvalPolicy.getPolicyVersion(),
+      request.policyVersion === approvalPolicy.getPolicyVersion(request.toolName),
     grantSession: (toolName, args, request) => approvalPolicy.grantSession(toolName, args, undefined, request),
     applyPermissionSuggestions: (request, updates) => approvalPolicy.applyApprovalSuggestions(updates, request, request.signal),
   });
@@ -1279,7 +1295,7 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
       systemPrompt={systemPrompt}
       approvalCoordinator={approvalCoordinator}
       approvalHandler={approvalHandler}
-      getPolicyVersion={() => approvalPolicy.getPolicyVersion()}
+      getPolicyVersion={toolName => approvalPolicy.getPolicyVersion(toolName)}
       requestWorktreeResume={target => { terminalExit.result = { action: 'worktree', target, previousId: activeSession.session.id }; }}
       requestLogout={() => { terminalExit.result = { action: 'logout' }; }}
       sessionLifecycle={sessionLifecycle}
