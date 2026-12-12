@@ -105,7 +105,8 @@ it('reads local files through the same session-scoped device handler and enforce
     const rpc = createNotebookRpc(workspace);
     const result = await rpc('file_read', { path: 'source.txt', offset: 1, limit: 1, sessionId: 's' }, 'alice');
     expect(result).toMatchObject({ content: 'second', offset: 1 });
-    await expect(rpc('file_read', { path: 'source.txt', limit: 1001, sessionId: 's' }, 'alice')).rejects.toThrow('Invalid file read');
+    await expect(rpc('file_read', { path: 'source.txt', limit: 2000, sessionId: 's' }, 'alice')).resolves.toMatchObject({ content: expect.stringContaining('third'), offset: 0 });
+    await expect(rpc('file_read', { path: 'source.txt', limit: 2001, sessionId: 's' }, 'alice')).rejects.toThrow('Invalid file read');
     await expect(rpc('file_read', { path: '.env', sessionId: 's' }, 'alice')).rejects.toThrow();
     await expect(rpc('file_read', { path: '../outside', sessionId: 's' }, 'alice')).rejects.toThrow();
     await mkdir(path.join(workspace, '.ocean'), { recursive: true });
