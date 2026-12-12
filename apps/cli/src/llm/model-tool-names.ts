@@ -1,3 +1,4 @@
+import { toolUsageGuidance } from './tool-usage-guidance.js';
 import type { ModelMessage } from 'ai';
 /** Claude Code reference tool names at the provider boundary only.
  * Stable host IDs still drive permissions, Skills, journals, Hooks and RPC.
@@ -20,7 +21,12 @@ export function modelToolDefinitions(tools: Record<string, any>) {
     if (names.has(name)) throw new Error('Conflicting model tool name: ' + name);
     const { execute: _execute, ...definition } = tool;
     names.set(name, hostName);
-    definitions[name] = definition;
+    const guidance = toolUsageGuidance(hostName, id =>
+      id !== 'local_git' && Object.hasOwn(tools, id) ? modelToolName(id) : undefined);
+    definitions[name] = guidance ? {
+      ...definition,
+      description: [definition.description, guidance].filter(Boolean).join('\n\n'),
+    } : definition;
   }
   return {
     definitions,
