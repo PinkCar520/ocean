@@ -12,7 +12,8 @@ export interface PlanningPermissionPort {
   applyPlanModeTransition(direction: 'enter' | 'exit', expected: { sessionId: string; policyVersion: string }): PermissionMode;
   getPolicyVersion(): string;
 }
-export interface PlanningFileReview { path: string; content: string; digest: string }
+export type { PlanReview as PlanningFileReview } from './planning/planFile.js';
+import type { PlanReview as PlanningFileReview } from './planning/planFile.js';
 export interface PlanningFilePort {
   readonly path: string;
   verify(): void;

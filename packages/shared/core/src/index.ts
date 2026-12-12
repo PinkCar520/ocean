@@ -271,3 +271,8 @@ export { transitionPlanningRestriction, planningTransitionBlock } from './permis
 export { EnterPlanModeTool } from './planning/EnterPlanModeTool/EnterPlanModeTool.js';
 export { ExitPlanModeV2Tool } from './planning/ExitPlanModeTool/ExitPlanModeV2Tool.js';
 export { AskUserQuestionTool } from './planning/AskUserQuestionTool/AskUserQuestionTool.js';
+export { PlanFile } from './planning/planFile.js';
+export type { PlanReview } from './planning/planFile.js';
+export { privateDirectory, privateFile, storageRoot, internalDigest } from './planning/internalStorage.js';
+export { bindPlanFileTools } from './planning/planFileTools.js';
+export { planningToolScope } from './planning/planningToolScope.js';
