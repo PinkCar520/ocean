@@ -170,7 +170,7 @@ export interface MessagesProps {
   commandOutput: string | null;
   commandType: 'help' | 'model' | 'skills' | 'tools' | 'mcp' | 'tasks' | 'error' | null;
   error: string | null;
-  historyViewport?: { height:number; scrollRef:React.RefObject<ScrollBoxHandle|null> };
+  historyViewport?: { initialPageUp?:boolean; height:number; scrollRef:React.RefObject<ScrollBoxHandle|null> };
   /** Headless rendering may bypass the native scrollback cap. */
   disableRenderCap?: boolean;
   /** Chunked rendering is applied after complete transcript grouping. */
@@ -367,7 +367,7 @@ const MessagesImpl = ({
   },[]);
   const renderMessageRow = (msg:RenderableMessage) => <MessageRow key={messageKey(msg)} message={msg} verbose={expandToolResults} columns={columns} approvalCallId={msg.historical?undefined:approvalCallId} shellProgress={msg.historical?undefined:shellProgress}/>;
   return virtualScrollRuntimeGate && historyViewport
-    ? <HistoryMessageViewport height={historyViewport.height} scrollRef={historyViewport.scrollRef}
+    ? <HistoryMessageViewport initialPageUp={historyViewport.initialPageUp} height={historyViewport.height} scrollRef={historyViewport.scrollRef}
         columns={columns} messages={renderableMessages} itemKey={messageKey}
         renderItem={renderMessageRow} footer={footer} jumpRef={jumpRef}
         extractSearchText={extractSearchText} onSearchMatchesChange={onSearchMatchesChange}/>
@@ -382,22 +382,22 @@ const MessagesImpl = ({
 // while mounted and callback/approval transitions must not be skipped.
 export const Messages = React.memo(MessagesImpl);
 
-function HistoryMessageViewport({height,scrollRef,columns,messages,itemKey,renderItem,footer,jumpRef,extractSearchText,onSearchMatchesChange}:{
-  height:number;scrollRef:React.RefObject<ScrollBoxHandle|null>;columns:number;messages:RenderableMessage[];
+function HistoryMessageViewport({initialPageUp,height,scrollRef,columns,messages,itemKey,renderItem,footer,jumpRef,extractSearchText,onSearchMatchesChange}:{
+  initialPageUp?:boolean; height:number;scrollRef:React.RefObject<ScrollBoxHandle|null>;columns:number;messages:RenderableMessage[];
   itemKey:(row:RenderableMessage)=>string;renderItem:(row:RenderableMessage)=>React.ReactNode;footer:React.ReactNode;
   jumpRef?:React.RefObject<JumpHandle|null>;extractSearchText:(row:RenderableMessage)=>string;
   onSearchMatchesChange?:(count:number,current:number)=>void;
 }){
   const unseen=useUnseenDivider(messages.length);
-  const initial=React.useRef(true);
+  const pagePending=React.useRef(initialPageUp);
+
   React.useEffect(()=>{
     const scroll=scrollRef.current;
     if(!scroll)return;
     const track=()=>{
-      if(initial.current&&scroll.getScrollHeight()>0&&scroll.isSticky()){
-        // Wait until the sticky initial viewport has real layout.
-        initial.current=false;
-        queueMicrotask(()=>{if(scrollRef.current===scroll)scroll.scrollBy(-Math.max(1,scroll.getViewportHeight()));});
+      if(pagePending.current && scroll.getScrollHeight()>0){
+        pagePending.current=false;
+        queueMicrotask(()=>{if(scrollRef.current===scroll)scroll.scrollBy(-scroll.getViewportHeight());});
         return;
       }
       if(scroll.isSticky())unseen.onRepin();else unseen.onScrollAway(scroll);

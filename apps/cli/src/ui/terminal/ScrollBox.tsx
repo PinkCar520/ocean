@@ -1,3 +1,4 @@
+import { FrameListeners } from './liveViewport.js';
 import React, { useImperativeHandle, useRef, useState, useLayoutEffect, type PropsWithChildren, type Ref, type ComponentProps } from 'react';
 import { Box, measureElement, type DOMElement } from 'ink';
 
@@ -155,7 +156,9 @@ function ScrollBox({children,ref,stickyScroll=false,height,...style}:PropsWithCh
   // Ink calculates Yoga before its output pass. Read measurements after
   // commit, then schedule a coalesced update only if geometry or position
   // changed. A detached element anchor is ignored, never dereferenced later.
+  const frames = React.useContext(FrameListeners);
   useLayoutEffect(()=>{
+    const measure = () => {
     const el=domRef.current,content=contentRef.current;
     if(!el||!content)return;
     const measured=measureElement(el);
@@ -179,10 +182,14 @@ function ScrollBox({children,ref,stickyScroll=false,height,...style}:PropsWithCh
     const changed=next!==s.top;
     s.target=target;s.top=next;s.pending=target-next;if(next===target)s.direct=false;
     if(geometryChanged||changed){notify();schedule();}
+    };
+    measure();
+    frames?.add(measure);
+    return () => { frames?.delete(measure); };
   });
 
   return <Box {...style} ref={domRef} flexDirection="column" height={Math.max(1,Math.floor(height))}
-    flexShrink={0} overflow="hidden">
+    flexShrink={style.flexShrink ?? 0} overflow="hidden">
     <Box ref={contentRef} flexDirection="column" flexShrink={0} width="100%" marginTop={-state.current.top}>
       {children}
     </Box>

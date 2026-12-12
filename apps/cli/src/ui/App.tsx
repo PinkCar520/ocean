@@ -52,7 +52,8 @@ import { Messages } from './conversation/Messages.js';
 import { RunStatus } from './conversation/RunStatus.js';
 import type { ScrollBoxHandle } from './terminal/ScrollBox.js';
 import { useScrollKeybindingHandler } from './terminal/ScrollKeybindingHandler.js';
-import { useTerminalWindowSize } from './terminal/useTerminalStdout.js';
+import { routeMouseReport } from './terminal/liveViewport.js';
+import { useTerminalStdout, useTerminalWindowSize } from './terminal/useTerminalStdout.js';
 import { startExecutionProgress, pauseExecutionProgress, markExecutionActivity, observeExecutionToolResult } from './conversation/executionProgress.js';
 import { TranscriptPanel, transcriptEntries } from './panels/TranscriptPanel.js';
 import { createMessageView, acceptAssistantMessage, acceptTranscript, failMessageView, applyContentStreamEvent, applyShellProgress, acceptToolResult } from './conversation/messageView.js';
@@ -130,7 +131,7 @@ export function InkApp(props: InkAppProps) {
   const [historySession,setHistorySession]=useState<string>();
   const browsingHistory=historySession===props.activeSession.session.id;
   const historyScroll=useRef<ScrollBoxHandle|null>(null);
-  const handleHistoryScroll=useScrollKeybindingHandler({scrollRef:historyScroll,isActive:browsingHistory,onLatest:()=>setHistorySession(undefined)});
+  const handleHistoryScroll=useScrollKeybindingHandler({scrollRef:historyScroll,isActive:true,onLatest:()=>setHistorySession(undefined)});
   const terminalSize=useTerminalWindowSize();
   const historyHeight=Math.max(1,terminalSize.rows-14);
   const transcript = useMemo(() => transcriptOpen ? transcriptEntries(messageView) : null, [transcriptOpen, messageView]);
@@ -818,7 +819,24 @@ export function InkApp(props: InkAppProps) {
     }
   }, [props, displayName, permissionPolicy, exit, openHelp]);
 
+  const {stdout} = useTerminalStdout();
+  const {stdin} = useStdin();
+  const liveChat = !pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen;
+  const fixed = liveChat && !!stdout.isTTY && process.env.INK_SCREEN_READER !== 'true'
+    && !/^(1|true|yes|on)$/i.test(process.env.OCEAN_CLI_ACCESSIBILITY ?? '');
+  const wheel = fixed && stdin.isTTY && process.env.TERM !== 'dumb';
+  useEffect(() => {
+    if (!wheel) return;
+    const restore = () => { if (stdout.writable) stdout.write('\x1b[?1000l\x1b[?1006l'); };
+    stdout.write('\x1b[?1006h\x1b[?1000h');
+    process.once('exit', restore);
+    return () => { process.off('exit', restore); restore(); };
+  }, [wheel, stdout]);
+
   const handleAppInput: OceanInputHandler = (input, key) => {
+    if (routeMouseReport(input, up => {
+      if (wheel) handleHistoryScroll('', {...key, wheelUp:up, wheelDown:!up});
+    })) return;
     if (approvalInput.current || props.approvalCoordinator.getPending().length) {
       if (key.ctrl && input === 'c') {
         inputQueue.setPaused(props.activeSession.session.id,true);
@@ -836,7 +854,8 @@ export function InkApp(props: InkAppProps) {
     if (resumeInput.current) { resumeInput.current(input, key); return; }
     if (mcpOpen || skillsOpen || modelOpen || permissionsOpen || resumeOpen) return;
     if (key.ctrl && input === 'o') { setHistorySession(undefined); setTranscriptOpen(true); return; }
-    if (handleHistoryScroll(input,key)) return;
+    if ((fixed || browsingHistory) && handleHistoryScroll(input,key)) return;
+    if (fixed && key.return) historyScroll.current?.scrollToBottom();
     if (key.pageUp && (messages.length > 0 || streamingText || currentToolCalls.length > 0 || pendingAssistant || uncommittedReply)) {
       setHistorySession(props.activeSession.session.id);return;
     }
@@ -873,7 +892,8 @@ export function InkApp(props: InkAppProps) {
   useInput(useCallback<OceanInputHandler>((input, key) => appInput.current(input, key), []));
 
   return (
-    <Box ref={rootRef} flexDirection="column" width="100%">
+    <Box ref={rootRef} flexDirection="column" width="100%" height={fixed ? Math.max(1,terminalSize.rows-1) : undefined}>
+      <Box flexShrink={0} flexDirection="column">
       <StatusBar
         userId={userId}
         displayName={displayName}
@@ -882,6 +902,7 @@ export function InkApp(props: InkAppProps) {
         permissionMode={permissionMode}
         skills={props.skills}
       />
+      </Box>
 
       {(!transcript || pendingApproval) && !helpOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <Messages
         key={props.activeSession.session.id}
@@ -897,9 +918,10 @@ export function InkApp(props: InkAppProps) {
         commandOutput={commandOutput}
         commandType={commandType}
         error={error}
-        historyViewport={browsingHistory&&!pendingApproval?{height:historyHeight,scrollRef:historyScroll}:undefined}
+        historyViewport={(fixed || browsingHistory)&&!pendingApproval?{initialPageUp:!fixed,height:fixed ? terminalSize.rows : historyHeight,scrollRef:historyScroll}:undefined}
       />}
 
+      <Box flexShrink={0} flexDirection="column">
       <RunStatus active={isThinking && !pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen}
         mode={messageView.streamMode} streamingText={streamingText} progress={messageView.executionProgress}
         hasActiveTools={currentToolCalls.some(call => !currentToolResults.some(result => result.id === call.id && result.name === call.name))} />
@@ -1000,6 +1022,7 @@ export function InkApp(props: InkAppProps) {
           <Text color={cliColors.muted}>Press Ctrl-C again to exit</Text>
         </Box>
       )}
+      </Box>
     </Box>
   );
 }

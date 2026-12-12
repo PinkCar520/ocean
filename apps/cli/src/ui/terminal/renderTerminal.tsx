@@ -1,3 +1,4 @@
+import { FrameListeners } from './liveViewport.js';
 import React from 'react';
 import { render, type DOMElement, type RenderOptions } from 'ink';
 import { readFileSync } from 'node:fs';
@@ -65,8 +66,9 @@ export async function renderTerminal(node: React.ReactNode, options: RenderOptio
     declaration = next;
     if (old?.node !== next?.node || old?.relativeX !== next?.relativeX || old?.relativeY !== next?.relativeY) requestFrame();
   };
+  const listeners = new Set<() => void>();
   const wrap = (child: React.ReactNode) => <CursorDeclarationContext.Provider value={declare}>
-    <NativeCaretContext.Provider value={accessibility}>{child}</NativeCaretContext.Provider>
+    <NativeCaretContext.Provider value={accessibility}><FrameListeners.Provider value={listeners}>{child}</FrameListeners.Provider></NativeCaretContext.Provider>
   </CursorDeclarationContext.Provider>;
   const restore = () => {
     if (stopped) return;
@@ -101,6 +103,7 @@ export async function renderTerminal(node: React.ReactNode, options: RenderOptio
           if (target && (height >= rows || instance.lastOutputHeight >= rows)) target = { ...target, y: target.y + 1 };
           instance.setCursorPosition(target);
         }
+        for (const listener of listeners) listener();
         options.onRender?.(metrics);
       },
     });

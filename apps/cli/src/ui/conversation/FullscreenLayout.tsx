@@ -333,10 +333,11 @@ export function FullscreenLayout({
     const headerPrompt =
       sticky != null && sticky !== 'clicked' && overlay == null ? sticky : null
     return (
-      <Box flexDirection="column" width="100%">
+      <Box flexDirection="column" width="100%" flexShrink={1} minHeight={1}>
         <Box flexGrow={1} flexDirection="column" overflow="hidden">
-          <StickyPromptHeader text={headerPrompt?.text} />
+          {headerPrompt && <StickyPromptHeader text={headerPrompt.text} />}
           <ScrollBox
+            flexShrink={1}
             ref={scrollRef}
             height={Math.max(1, viewportHeight ?? terminalRows - 3)}
             flexDirection="column"
@@ -356,7 +357,7 @@ export function FullscreenLayout({
             </Box>
           )}
         </Box>
-        <Box flexDirection="column" flexShrink={0} width="100%" maxHeight="50%">
+        <Box flexDirection="column" flexShrink={0} width="100%">
           <SuggestionsOverlay data={suggestions} columns={columns} rows={terminalRows} />
           <DialogOverlay node={dialogOverlay} />
           <Box
@@ -376,27 +377,10 @@ export function FullscreenLayout({
               scrollRef: modalScrollRef ?? null,
             }}
           >
-            {/* Bottom-anchored, grows upward to fit content. maxHeight keeps a
-                few rows of transcript peek above the ▔ divider. Short modals
-                (/model) sit small at the bottom with lots of transcript above;
-                tall modals (/buddy Card) grow as needed, clipped by overflow.
-                Previously fixed-height (top+bottom anchored) — any fixed cap
-                either clipped tall content or left short content floating in
-                a mostly-empty pane.
-
-                flexShrink=0 on the inner Box is load-bearing: with Shrink=1,
-                yoga squeezes deep children to h=0 when content > maxHeight,
-                and sibling Texts land on the same row → ghost overlap
-                ("5 serversP servers"). Clipping at the outer Box's maxHeight
-                keeps children at natural size.
-
-                Divider wrapped in flexShrink=0: when the inner box overflows
-                (tall /config option list), yoga shrinks the divider Text to
-                h=0 to absorb the deficit — it's the only shrinkable sibling.
-                The wrapper keeps it at 1 row; overflow past maxHeight is
-                clipped at the bottom by overflow=hidden instead. */}
+            {/* Ink 6 has no maxHeight. Reserve the transcript peek and
+                clip oversized modal content without shrinking the divider. */}
             <Box
-              maxHeight={Math.max(1, terminalRows - MODAL_TRANSCRIPT_PEEK)}
+              height={Math.max(1, terminalRows - MODAL_TRANSCRIPT_PEEK)}
               flexDirection="column"
               overflow="hidden"
             >

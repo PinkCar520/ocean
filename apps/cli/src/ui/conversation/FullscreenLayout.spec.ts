@@ -3,7 +3,7 @@ import { countUnseenAssistantTurns, computeUnseenDivider } from './FullscreenLay
 import type { RenderableMessage } from './VirtualMessageList.js';
 
 const row = (uuid:string, type:'assistant'|'user', text?:string):RenderableMessage => ({
-  uuid, type, key:Number(uuid), blocks:text === undefined ? [] : [{kind:'text',text}],
+  uuid, type, searchText:text ?? '', key:Number(uuid), blocks:text === undefined ? [] : [{kind:'text',text}],
 });
 describe('fullscreen unseen divider', () => {
   it('counts visible assistant turns, not tool-only rows', () => {

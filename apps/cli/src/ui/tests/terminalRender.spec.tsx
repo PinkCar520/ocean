@@ -1,3 +1,4 @@
+import { routeMouseReport } from '../terminal/liveViewport.js';
 import React from 'react';
 import { PassThrough, Writable } from 'node:stream';
 import { render, useInput, Text, Box } from 'ink';
@@ -1440,7 +1441,9 @@ it('uses real rich message rows, routes paging keys and preserves the reading po
     return <><MessageList messages={items} streamingText="" isThinking={false} toolCalls={[]} toolResults={[]} commandOutput={null} commandType={null} error={null} historyViewport={{height:12,scrollRef:scroll}}/><Text>HISTORY_COMPOSER</Text></>;
   }
   await withTerminal(<View items={messages}/>,80,async t=>{
-    await vi.waitFor(()=>expect(t.read()).toContain('Earlier conversation'));
+    await vi.waitFor(()=>expect(t.read()).toContain('FULL_HISTORY_0999'));
+    expect(scroll.current?.isSticky()).toBe(true);
+    await t.key('\x1b[5~');
     await vi.waitFor(()=>expect(scroll.current?.getScrollHeight()).toBeGreaterThan(1000));
     await vi.waitFor(()=>expect(scroll.current?.isSticky()).toBe(false));
     t.reset();scroll.current?.scrollTo(0);
@@ -1485,4 +1488,29 @@ it('navigates all indexed occurrences in a mounted virtual message without a pri
       jump.current!.prevMatch();
       await vi.waitFor(()=>expect(matches).toHaveBeenLastCalledWith(3,3));
     });
+});
+
+it('keeps logo and composer outside the wheel viewport as the composer grows',async()=>{
+  const scroll=React.createRef<ScrollBoxHandle>();
+  const items:ModelMessage[]=Array.from({length:60},(_,i)=>({role:'user',content:'WHEEL_ROW_'+i}));
+  function Chat({lines}:{lines:number}){
+    const route=useScrollKeybindingHandler({scrollRef:scroll,isActive:true});
+    useInput((input,key)=>{routeMouseReport(input,up=>route('',{...key,wheelUp:up,wheelDown:!up}));});
+    return <Box height={18} flexDirection="column">
+      <Box flexShrink={0}><Text>OCEAN_LOGO</Text></Box>
+      <MessageList messages={items} streamingText="" isThinking={false} toolCalls={[]} toolResults={[]}
+        commandOutput={null} commandType={null} error={null} historyViewport={{height:19,scrollRef:scroll}}/>
+      <Box height={lines} flexShrink={0}><Text>FIXED_INPUT</Text></Box>
+    </Box>;
+  }
+  await withTerminal(<Chat lines={2}/>,80,async t=>{
+    await vi.waitFor(()=>expect(scroll.current?.getViewportHeight()).toBe(15));
+    await vi.waitFor(()=>expect(t.read()).toContain('WHEEL_ROW_59'));
+    t.reset();t.rerender(<Chat lines={5}/>);
+    await vi.waitFor(()=>expect(scroll.current?.getViewportHeight()).toBe(12));
+    t.reset();await t.key('\x1b[<64;8;9M');
+    await vi.waitFor(()=>expect(scroll.current?.isSticky()).toBe(false));
+    await vi.waitFor(()=>expect(t.read()).toContain('FIXED_INPUT'));
+    expect(t.read()).toContain('OCEAN_LOGO');
+  });
 });

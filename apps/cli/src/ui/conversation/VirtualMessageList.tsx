@@ -689,23 +689,15 @@ export function VirtualMessageList({
         }
         searchState.current = { matches, ptr, screenOrd: 0, prefixSum }
         if (matches.length > 0) {
-          // wantLast=true: preview the LAST occurrence in the nearest
-          // message. At sticky-bottom (common / entry), nearest is the
-          // last msg; its last occurrence is closest to where the user
-          // was — minimal view movement. n advances forward from there.
-          jump(matches[ptr]!, true)
+          // Indexed navigation starts at the first occurrence. A screen
+          // scanner can instead preview the nearest visible final match.
+          jump(matches[ptr]!, !!scanElement)
         } else if (searchAnchor.current >= 0 && s) {
           // /foob → 0 matches → snap back to anchor. less/vim incsearch.
           s.scrollTo(searchAnchor.current)
         }
-        // Global occurrence count + 1-based current. wantLast=true so the
-        // scan will land on the last occurrence in matches[ptr]. Placeholder
-        // = prefixSum[ptr+1] (count through this msg). highlight() updates
-        // to the exact value after scan completes.
-        onSearchMatchesChange?.(
-          total,
-          matches.length > 0 ? (prefixSum[ptr + 1] ?? total) : 0,
-        )
+        const current = scanElement ? prefixSum[ptr + 1] ?? total : (prefixSum[ptr] ?? 0) + 1
+        onSearchMatchesChange?.(total, matches.length ? current : 0)
       },
       nextMatch: () => step(1),
       prevMatch: () => step(-1),
