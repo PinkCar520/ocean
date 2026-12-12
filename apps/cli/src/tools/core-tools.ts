@@ -17,24 +17,9 @@ import { SecurityEngine } from '../utils/security.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
 import { wrapWithSandbox } from '../utils/sandbox/sandboxAdapter.js';
 import { shouldUseSandbox } from '../utils/sandbox/shouldUseSandbox.js';
-import { FileTooLargeError, readFileInRange } from '../utils/readFileInRange.js';
 import { createReadFileStateScope, assertObservedFileUnchanged, observedWriteBaseline, refreshWrittenFileState, type ReadFileStateFor } from '../utils/fileStateScope.js';
-import { getDefaultFileReadingLimits, validateContentTokens } from './FileReadTool/limits.js';
-import { formatFileSize } from '../utils/format.js';
-import { hasBinaryExtension } from '../constants/files.js';
-import { semanticNumber } from '../utils/semanticNumber.js';
-import { resizeImageForHost, createImageMetadataText } from '../utils/imageResizer.js';
-import { readPDFPagesForHost } from '../utils/pdf.js';
-import { isPDFExtension } from '../utils/pdfUtils.js';
-import { readNotebookForHost } from '../utils/notebook.js';
-import { notebookDigest, type NotebookSnapshots } from '../utils/notebook-snapshots.js';
 
 const execAsync = promisify(exec);
-const MAX_READ_BYTES = 2 * 1024 * 1024;
-const MAX_READ_LINES = 1_000;
-const MAX_READ_CHARS = 100_000;
-const MAX_IMAGE_INPUT_BYTES = 20 * 1024 * 1024;
-const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
 
 function throwIfAborted(context: ToolContext): void {
   if (context.signal?.aborted) {
@@ -151,155 +136,6 @@ export function createBashTool() {
               output: error,
               status: 'error' as const,
               language: 'bash',
-            },
-          },
-        };
-      }
-    },
-  };
-}
-
-// ─── File Read Tool ───────────────────────────────────────────
-
-export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebookOnly = false, stateFor: ReadFileStateFor = createReadFileStateScope()) {
-  const limits = getDefaultFileReadingLimits();
-  return {
-    name: 'file_read',
-    description: `Read a workspace UTF-8 text file, Jupyter notebook, PDF page range, or PNG, JPEG, GIF, or WebP image. offset is a 0-based text line number; limit is at most ${MAX_READ_LINES} lines. For text files over ${formatFileSize(limits.maxSizeBytes)}, supply an explicit limit. Images have a ${MAX_IMAGE_INPUT_BYTES / 1024 / 1024} MB source limit; notebooks have a ${MAX_READ_BYTES / 1024 / 1024} MB limit. Text output is capped at ${MAX_READ_CHARS} UTF-8 bytes on complete line boundaries and ${limits.maxTokens} estimated tokens.`,
-    inputSchema: z.object({
-      path: z.string().describe('Absolute or relative path to the file'),
-      offset: semanticNumber(z.number().int().min(0).max(1_000_000).optional()).describe('Starting line number (0-based)'),
-      limit: semanticNumber(z.number().int().min(1).max(MAX_READ_LINES).optional()).describe(`Maximum number of lines to read (up to ${MAX_READ_LINES})`),
-      pages: z.string().max(32).optional().describe('PDF page range, one-based, at most 20 pages (e.g. 1-5)'),
-    }),
-    toModelOutput({ output }: { output: ToolResult }) {
-      if (output?.data?.kind === 'notebook') {
-        if (output.data.parts.length === 0) return { type: 'text' as const, value: 'Notebook contains no cells.' };
-        return { type: 'content' as const, value: output.data.parts.map((part: any) => part.type === 'text'
-          ? { type: 'text' as const, text: part.text }
-          : { type: 'file' as const, mediaType: part.mediaType, data: { type: 'data' as const, data: part.base64 } }) };
-      }
-      if (output?.data?.kind === 'pdf_pages') {
-        return { type: 'content' as const, value: [
-          { type: 'text' as const, text: `PDF pages ${output.data.firstPage}-${output.data.lastPage} of ${output.data.totalPages}: ${output.data.path}` },
-          ...output.data.parts.map((part: { mediaType: string; base64: string }) => ({ type: 'file' as const, mediaType: part.mediaType, data: { type: 'data' as const, data: part.base64 } })),
-        ] };
-      }
-      if (output?.data?.kind === 'image') {
-        return {
-          type: 'content' as const,
-          value: [
-            { type: 'text' as const, text: output.data.dimensions ? createImageMetadataText(output.data.dimensions, output.data.path) ?? `Image: ${output.data.path}` : `Image: ${output.data.path}` },
-            { type: 'file' as const, mediaType: output.data.mediaType, data: { type: 'data' as const, data: output.data.base64 } },
-          ],
-        };
-      }
-      return { type: 'json' as const, value: output as any };
-    },
-    async execute(input: { path: string; offset?: number; limit?: number; pages?: string }, ctx: ToolContext): Promise<ToolResult> {
-      let filePath = input.path;
-      const state = stateFor(ctx);
-      try {
-        throwIfAborted(ctx);
-        const security = new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots);
-        try { filePath = await security.resolveReadablePath(input.path); }
-        catch (error) {
-          const lexical = path.resolve(await fs.realpath(ctx.cwd), input.path);
-          const resolved = await security.resolvePathForPermissionCheck(input.path);
-          if (!ctx.authorizeExternalRead?.(lexical, resolved)) throw error;
-          security.assertReadablePath(lexical);
-          security.assertReadablePath(resolved);
-          filePath = resolved;
-        }
-        if (notebookOnly && (path.extname(input.path).toLowerCase() !== '.ipynb' || path.extname(filePath).toLowerCase() !== '.ipynb')) {
-          throw new Error('Notebook path must end in .ipynb.');
-        }
-        ctx.verifyCheckpointPolicy?.();
-        const handle = await fs.open(filePath, 'r');
-        let bytes: Buffer;
-        try {
-          const info = await handle.stat();
-          if (!info.isFile()) throw new Error('Path is not a regular file.');
-          const ext = path.extname(filePath).toLowerCase();
-          if (isPDFExtension(ext)) {
-            if (input.offset !== undefined || input.limit !== undefined) throw new Error('Line ranges cannot be used with PDFs; use pages.');
-            const data = { ...await readPDFPagesForHost(handle, input.pages, ctx.signal), path: filePath };
-            ctx.verifyCheckpointPolicy?.();
-            return { data, ui: { uiType: 'file_preview', props: { path: filePath, content: `[PDF: pages ${data.firstPage}-${data.lastPage} of ${data.totalPages}]`, status: 'success' } } };
-          }
-          if (input.pages !== undefined) throw new Error('pages is only valid for PDFs.');
-          if (!IMAGE_EXTENSIONS.has(ext) && ext !== '.ipynb') {
-            if (hasBinaryExtension(filePath)) throw new Error('Binary files cannot be read as text.');
-            if (info.size > limits.maxSizeBytes && input.limit === undefined) {
-              throw new FileTooLargeError(info.size, limits.maxSizeBytes);
-            }
-            const start = input.offset ?? 0;
-            const range = await readFileInRange(handle, start, input.limit ?? MAX_READ_LINES, MAX_READ_CHARS, ctx.signal, { truncateOnByteLimit: true });
-            if (input.limit === undefined && range.totalBytes > limits.maxSizeBytes) throw new FileTooLargeError(range.totalBytes, limits.maxSizeBytes);
-            validateContentTokens(range.content, limits.maxTokens, ext.slice(1));
-            const data = { content: range.content, path: filePath, offset: start, linesRead: range.lineCount, totalLines: range.totalLines, truncated: start > 0 || start + range.lineCount < range.totalLines || !!range.truncatedByBytes };
-            state.set(filePath, { content: range.content, timestamp: range.mtimeMs, offset: input.offset, limit: input.limit, isPartialView: data.truncated });
-            return { data, ui: { uiType: 'file_preview', props: { path: filePath, content: data.content, status: 'success' } } };
-          }
-          const maxBytes = IMAGE_EXTENSIONS.has(ext) ? MAX_IMAGE_INPUT_BYTES : MAX_READ_BYTES;
-          if (info.size > maxBytes) {
-            throw new Error(`File exceeds the ${maxBytes / 1024 / 1024} MB read limit; split or narrow the file before reading.`);
-          }
-
-          // Bound the actual read as well as the initial stat, in case a file grows while being read.
-          const boundedBytes = Buffer.alloc(maxBytes + 1);
-          let bytesRead = 0;
-          while (bytesRead < boundedBytes.length) {
-            throwIfAborted(ctx);
-            const result = await handle.read(boundedBytes, bytesRead, boundedBytes.length - bytesRead, bytesRead);
-            if (result.bytesRead === 0) break;
-            bytesRead += result.bytesRead;
-          }
-          if (bytesRead > maxBytes) {
-            throw new Error(`File exceeds the ${maxBytes / 1024 / 1024} MB read limit; split or narrow the file before reading.`);
-          }
-          bytes = boundedBytes.subarray(0, bytesRead);
-        } finally {
-          await handle.close();
-        }
-        throwIfAborted(ctx);
-        if (IMAGE_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
-          if (input.offset !== undefined || input.limit !== undefined) throw new Error('Line ranges cannot be used with images.');
-          const resized = await resizeImageForHost(bytes, ctx.signal);
-          const mediaType = resized.mediaType;
-          ctx.verifyCheckpointPolicy?.();
-          return {
-            data: { kind: 'image', path: filePath, mediaType, size: resized.buffer.length, originalSize: bytes.length, dimensions: resized.dimensions, base64: resized.buffer.toString('base64') },
-            ui: { uiType: 'file_preview', props: { path: filePath, content: `[${mediaType} image, ${bytes.length} bytes]`, status: 'success' } },
-          };
-        }
-        if (bytes.includes(0)) throw new Error('Binary files cannot be read as text.');
-
-        let decoded: string;
-        try {
-          decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-        } catch {
-          throw new Error('File is not valid UTF-8 text.');
-        }
-        if (path.extname(filePath).toLowerCase() === '.ipynb') {
-          if (input.offset !== undefined || input.limit !== undefined) throw new Error('Line ranges cannot be used with notebooks.');
-          const data = { ...readNotebookForHost(decoded, MAX_READ_CHARS), path: filePath };
-          validateContentTokens(data.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'), limits.maxTokens, 'ipynb');
-          notebookSnapshots?.set(ctx.sessionId, filePath, notebookDigest(bytes));
-          return { data, ui: { uiType: 'file_preview', props: { path: filePath, content: `[Notebook: ${data.cellCount} cells]`, status: 'success' } } };
-        }
-        throw new Error('Unexpected non-notebook file type.');
-      } catch (err: any) {
-        return {
-          data: null,
-          error: err.message,
-          ui: {
-            uiType: 'file_preview',
-            props: {
-              path: filePath,
-              content: '',
-              status: 'error' as const,
-              error: err.message,
             },
           },
         };
@@ -530,12 +366,6 @@ export function createFilePatchTool(stateFor: ReadFileStateFor = createReadFileS
   };
 }
 
-/** Explicit notebook tool sharing the bounded Read executor and session snapshot. */
-export function createNotebookReadTool(snapshots: NotebookSnapshots, stateFor: ReadFileStateFor = createReadFileStateScope()) {
-  return {
-    ...createFileReadTool(snapshots, true, stateFor),
-    name: 'NotebookRead',
-    description: 'Read a Jupyter notebook (.ipynb), including bounded cell content and outputs. Use this before NotebookEdit in the same session.',
-    inputSchema: z.object({ path: z.string().min(1).max(4096).refine(value => /\.ipynb$/i.test(value), 'Notebook path must end in .ipynb.') }).strict(),
-  };
-}
+
+// Stable Host module entry; the Read implementation lives only in FileReadTool.
+export { createFileReadTool, createNotebookReadTool } from './FileReadTool/FileReadTool.js';
