@@ -243,7 +243,8 @@ export class RunRunner {
             decision: this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {}),
           });
           if (hostedPlan) {
-            settings = { ...settings, hostedPlan };
+            const { approvedPlanDigest: _prior, ...retained } = settings;
+            settings = { ...retained, hostedPlan };
             await tx.agentRun.update({ where: { id: runId }, data: { metadata: settings as Prisma.InputJsonObject } });
           }
         }

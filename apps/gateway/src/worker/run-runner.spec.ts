@@ -1008,13 +1008,13 @@ it('initializes explicit review through the same private plan document before th
   const plan = createHostedPlan('run_1', 's', policyVersion);
   const run = {
     id: 'run_1', userId: 'user_1', status: 'queued', input: 'review first',
-    metadata: { sessionId: 's', chatUserMessageId: 'm', interactionMode: 'auto', reviewBeforeExecution: true },
+    metadata: { sessionId: 's', chatUserMessageId: 'm', interactionMode: 'auto', reviewBeforeExecution: true, approvedPlanDigest: 'old' },
   };
   const call = { id: 'draft', name: 'Write', input: { path: plan.path, content: 'Inspect and test.' } };
   const { runner, tx, gateway, outbox } = createRunner(run, { generateResult: { text: '', toolCalls: [call] } });
   // Simulate the committed metadata being visible to the later file operation.
   tx.agentRun.update.mockImplementation(async ({ data }: any) => {
-    if (data.metadata) Object.assign(run.metadata, data.metadata);
+    if (data.metadata) { delete (run.metadata as { approvedPlanDigest?: string }).approvedPlanDigest; Object.assign(run.metadata, data.metadata); }
     return {};
   });
   await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
@@ -1023,6 +1023,8 @@ it('initializes explicit review through the same private plan document before th
   expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
     metadata: expect.objectContaining({ hostedPlan: expect.objectContaining({ revision: 0, path: plan.path }) }),
   }) }));
+  const initial = tx.agentRun.update.mock.calls.map(([arg]: any[]) => arg.data.metadata).find((m: any) => m?.hostedPlan?.revision === 0);
+  expect(initial).not.toHaveProperty('approvedPlanDigest');
   expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
 });
 

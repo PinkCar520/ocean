@@ -416,6 +416,8 @@ export class RunService {
         // explicit-review record is supported only at the persistence boundary.
         if (call.data.name !== ExitPlanModeV2Tool.name && metadata?.hostedPlan)
           throw new ConflictException('A private plan requires ExitPlanMode review.');
+        if (call.data.name !== ExitPlanModeV2Tool.name && response.data.status === 'answered' && metadata?.nonInteractive)
+          throw new ConflictException('An unattended run cannot acquire plan approval.');
         const resolution = call.data.name === ExitPlanModeV2Tool.name
           ? resolveHostedPlanReview({
             runId, reviewId: call.data.id, review: inquiry.planReview, response: response.data,

@@ -132,3 +132,11 @@ describe('canonical hosted plan transitions', () => {
     expect(outbox.enqueueRunRequested).toHaveBeenCalledTimes(1);
   });
 });
+
+it('does not release an unattended legacy review into execution', async () => {
+  const {tx, answer, digest, outbox} = fixture();
+  tx.agentRun.findFirst.mockResolvedValue({status:'waiting_for_input',priority:'interactive',
+    metadata:{sessionId:'s',interactionMode:'auto',reviewBeforeExecution:true,nonInteractive:true}});
+  await expect(answer({digest,decision:'approve'})).rejects.toThrow('unattended');
+  expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
+});
