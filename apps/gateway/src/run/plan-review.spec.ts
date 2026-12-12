@@ -1,6 +1,7 @@
 import { createPlanReview } from './plan-review';
 import { RunService } from './run.service';
-import { runInquirySchema, storedInquirySchema } from './run-inquiry';
+import { runInquirySchema, storedInquirySchema, createPlanEntry } from './run-inquiry';
+import { createHostedPlan, applyHostedPlanFileTool, PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE } from '@ocean/core';
 
 function fixture() {
   const call = createPlanReview('r','Inspect and test the changes.');
@@ -70,4 +71,64 @@ it('rejects client-supplied evidence of approval', async () => {
   await expect(service.createInTransaction(tx as never, 'user',
     { metadata: { approvedPlanDigest: digest } } as never, { id: 's', type: 'personal' }))
     .rejects.toThrow('assigned by the host');
+});
+
+describe('canonical hosted plan transitions', () => {
+  const policyVersion = 'policy-v1';
+  const initial = { sessionId: 's', chatUserMessageId: 'm', interactionMode: 'auto' };
+  function hostedFixture(call: { id: string; name: string; input: Record<string, unknown> }, metadata: Record<string, unknown>) {
+    const tx = {
+      agentRun: { findFirst: jest.fn().mockResolvedValue({ status: 'waiting_for_input', priority: 'interactive', metadata }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      runStep: { findFirst: jest.fn().mockResolvedValue({ id: 'step', input: call, status: 'started' }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      runEvent: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn() },
+    };
+    const permissions = { evaluateToolDecision: jest.fn().mockReturnValue({ action: 'ask', policyVersion }), getMode: jest.fn().mockReturnValue('auto') };
+    const outbox = { enqueueRunRequested: jest.fn() };
+    const service = new RunService({ $transaction: async (cb: any) => cb(tx) } as never, outbox as never,
+      {} as never, {} as never, {} as never, permissions as never);
+    return { tx, service, permissions, outbox, answer: (answers: Record<string, string>) =>
+      service.answerInquiry('r', 'user', call.id, { status: 'answered', answers }) };
+  }
+  it('requires a real entry decision before creating the document and restriction', async () => {
+    const call = { id: 'enter', name: 'EnterPlanMode', input: createPlanEntry(policyVersion) };
+    const { tx, answer, outbox } = hostedFixture(call, initial);
+    await expect(answer({ [PLAN_ENTRY_QUESTION]: 'fake' })).rejects.toThrow('Invalid plan entry');
+    expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
+    await answer({ [PLAN_ENTRY_QUESTION]: PLAN_ENTRY_APPROVE });
+    expect(tx.agentRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: {
+      status: 'queued', metadata: { ...initial, reviewBeforeExecution: true, hostedPlan: createHostedPlan('r', 's', policyVersion) },
+    } }));
+  });
+  it('declines entry without mutating permission policy or creating a plan', async () => {
+    const { tx, answer } = hostedFixture({ id: 'enter', name: 'EnterPlanMode', input: createPlanEntry(policyVersion) }, initial);
+    await answer({ [PLAN_ENTRY_QUESTION]: PLAN_ENTRY_DECLINE });
+    expect(tx.agentRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'queued' } }));
+  });
+  it('rejects drifted entry policy and client-assigned plan state', async () => {
+    const { service, tx, answer, permissions, outbox } = hostedFixture({ id: 'enter', name: 'EnterPlanMode', input: createPlanEntry(policyVersion) }, initial);
+    permissions.evaluateToolDecision.mockReturnValue({ action: 'ask', policyVersion: 'changed' });
+    await expect(answer({ [PLAN_ENTRY_QUESTION]: PLAN_ENTRY_APPROVE })).rejects.toThrow('permission changed');
+    await expect(service.createInTransaction(tx as never, 'user',
+      { metadata: { hostedPlan: createHostedPlan('r', 's', policyVersion) } } as never, { id: 's', type: 'personal' }))
+      .rejects.toThrow('assigned by the host');
+    expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
+  });
+  it('exits only with the exact saved private draft and restores the selected policy', async () => {
+    const empty = createHostedPlan('r', 's', policyVersion);
+    const plan = applyHostedPlanFileTool(empty, 'Write', { path: empty.path, content: 'Implement and test' }).plan;
+    const call = { ...createPlanReview('r', plan.content!, 'exit'), name: 'ExitPlanMode' };
+    const metadata = { ...initial, hostedPlan: plan, reviewBeforeExecution: true };
+    const { tx, answer, outbox } = hostedFixture(call, metadata);
+    await expect(answer({ digest: 'stale', decision: 'approve' })).rejects.toThrow('Invalid plan');
+    const revised = applyHostedPlanFileTool(plan, 'Write', { path: plan.path, content: 'Revised draft' }).plan;
+    const stale = hostedFixture(call, { ...metadata, hostedPlan: revised });
+    await expect(stale.answer({ digest: call.input.planReview.digest, decision: 'approve' })).rejects.toThrow('changed');
+    await answer({ digest: call.input.planReview.digest, decision: 'approve' });
+    expect(tx.agentRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: {
+      status: 'queued', metadata: { ...initial, reviewBeforeExecution: false, approvedPlanDigest: call.input.planReview.digest },
+    } }));
+    expect(outbox.enqueueRunRequested).toHaveBeenCalledTimes(1);
+  });
 });

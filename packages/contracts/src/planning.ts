@@ -21,3 +21,20 @@ export const askUserQuestionInputSchema = z.object({
   questions: z.array(askUserQuestionQuestionSchema).min(1).max(4),
 }).strict().refine(v => new Set(v.questions.map(q => q.question)).size === v.questions.length, 'Question texts must be unique');
 export type AskUserQuestionInput = z.infer<typeof askUserQuestionInputSchema>;
+
+/** Durable host-only document. Never accept this as model input or a create-Run option. */
+export const hostedPlanStateSchema = z.object({
+  runId: z.string().min(1), sessionId: z.string().min(1), path: z.string().min(1),
+  policyVersion: z.string().min(1), revision: z.number().int().nonnegative(),
+  content: z.string().nullable(), digest: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+}).strict();
+export type HostedPlanState = z.infer<typeof hostedPlanStateSchema>;
+export const hostedPlanReadSchema = z.object({
+  file_path: z.string().min(1), offset: z.number().int().nonnegative().max(1_000_000).optional(),
+  limit: z.number().int().positive().max(16000).optional(),
+}).strict();
+export const hostedPlanWriteSchema = z.object({ path: z.string().min(1), content: z.string().max(16000) }).strict();
+export const hostedPlanEditSchema = z.object({
+  path: z.string().min(1), old_string: z.string().min(1).max(16000),
+  new_string: z.string().max(16000), replace_all: z.boolean().optional(),
+}).strict();

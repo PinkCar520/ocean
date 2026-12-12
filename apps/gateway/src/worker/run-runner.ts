@@ -1,11 +1,11 @@
 import { intersectGatewayToolNames, planningToolScope } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
-import { AskUserQuestionTool, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
+import { AskUserQuestionTool, EnterPlanModeTool, ExitPlanModeV2Tool, readHostedPlan, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { createPlanReview } from '../run/plan-review';
-import { PROPOSE_PLAN, proposalSchema, RUN_INQUIRY_TOOL, isRunInquiryTool } from '../run/run-inquiry';
+import { createPlanEntry, RUN_INQUIRY_TOOL, isRunInquiryTool } from '../run/run-inquiry';
 import { policyForRun, permitsSubagentTool, subagentToolInputSchema, type SubagentPolicy } from '../run/subagent-policy';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { acknowledgeTerminalModelDelivery, claimRun, verifyRun, LostRunOwnership } from './run-ownership';
@@ -232,6 +232,11 @@ export class RunRunner {
         const registrySkills = this.core
           ? await activeRegistrySkills(tx, runId, userId, slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug })) : [];
         const settings = run.parentRunId ? undefined : metadata;
+        const ceiling = intersectGatewayToolNames(toolScope.data);
+        const hostedPlan = metadata?.hostedPlan === undefined ? undefined : readHostedPlan(metadata.hostedPlan, runId, metadata.sessionId);
+        if (hostedPlan && (run.parentRunId || metadata?.reviewBeforeExecution !== true ||
+            metadata.planOnly || metadata.nonInteractive || ceiling !== undefined))
+          throw new Error('Private planning is no longer authorized.');
         const modelId = typeof settings?.modelId === 'string' ? settings.modelId : policy?.modelId;
         const reasoningEffort = reasoningEffortSchema.safeParse(settings?.reasoningEffort).data;
         return {
@@ -240,7 +245,8 @@ export class RunRunner {
           selectedSkillGuidance: metadata?.selectedSkillGuidance,
           verifiedSkillCount: Array.isArray(metadata?.selectedSkillBindings) ? metadata.selectedSkillBindings.length : 0,
           skillBindingMode: run.parentRunId ? 'preloaded' as const : 'selected' as const,
-          toolNames: planningToolScope(intersectGatewayToolNames(toolScope.data), metadata?.planOnly || metadata?.reviewBeforeExecution),
+          hostedPlan, unrestrictedPlanning: ceiling === undefined,
+          toolNames: planningToolScope(ceiling, metadata?.planOnly || metadata?.reviewBeforeExecution),
         };
       });
 
@@ -311,6 +317,24 @@ export class RunRunner {
             + takeover.selectedSkillGuidance });
       }
 
+      const interactivePlanning = takeover.unrestrictedPlanning && !takeover.policy &&
+        takeover.settings?.nonInteractive !== true && !takeover.settings?.planOnly &&
+        typeof takeover.settings?.sessionId === 'string' && typeof takeover.settings?.chatUserMessageId === 'string';
+      const plan = takeover.hostedPlan;
+      if (interactivePlanning) {
+        if (plan) {
+          const exitDecision = this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {});
+          if (exitDecision.action === 'deny' || exitDecision.managedRulesOnly ||
+              exitDecision.policyVersion !== plan.policyVersion || this.permissions.getMode() === 'plan')
+            throw new Error('Planning permission changed.');
+          tools.push(ExitPlanModeV2Tool, ...hostedPlanFileTools);
+          if (!tools.some(tool => tool.name === AskUserQuestionTool.name)) tools.push(AskUserQuestionTool);
+        } else if (!takeover.settings?.reviewBeforeExecution) {
+          const entryDecision = this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {});
+          if (entryDecision.action !== 'deny' && !entryDecision.managedRulesOnly && this.permissions.getMode() !== 'plan')
+            tools.push(EnterPlanModeTool);
+        }
+      }
       // Dynamic activation scopes are projected independently of static Run selection.
       // Keep the durable instructions visible even when older tool rounds are compacted.
       const scopes = takeover.registrySkills.map(skill => skill.allowedTools);
@@ -364,7 +388,9 @@ export class RunRunner {
         modelPhaseStarted = true;
         const system = [takeover.settings?.systemPrompt, takeover.settings?.appendSystemPrompt,
           (takeover.settings?.interactionMode || takeover.settings?.chatUserMessageId) && taskAnalysisInstructions,
-          takeover.settings?.reviewBeforeExecution === true && 'Explore read-only. Return the complete proposed plan for human review. Do not implement, request approval or call AskUserQuestion. The host handles review.',
+          plan ? 'Planning is active. Explore read-only. The only editable document is ' + plan.path +
+            '. This is a private virtual Markdown file, not a device or workspace path. Use Write or Edit on that exact path, Read to inspect it, and ExitPlanMode to request review. Do not implement until the user approves. AskUserQuestion may clarify requirements.' :
+            takeover.settings?.reviewBeforeExecution === true && 'Explore read-only. Return the complete proposed plan for human review. Do not implement, request approval or call AskUserQuestion. The host handles review.',
           takeover.settings?.approvedPlanDigest && 'The user approved the last reviewed plan. Implement only that scope and verify the result. All tool permissions remain in force.',
           takeover.settings?.planOnly === true && 'Read-only planning. Return the proposal in chat and stop. Do not implement it.',
         ]
@@ -409,16 +435,48 @@ export class RunRunner {
         await this.flushDelta(runId, buffer);
       }
 
-      // A proposal is a host transition, never an executable tool or an approval.
-      const proposal = toolCalls.find(call => call.name === PROPOSE_PLAN);
-      if (proposal && (toolCalls.length !== 1 || !tools.some(tool => tool.name === PROPOSE_PLAN)))
-        throw new Error('A plan must be submitted alone in an interactive session.');
-      if (proposal || (takeover.settings?.reviewBeforeExecution === true && !takeover.settings.planOnly && !toolCalls.length)) {
-        const review = createPlanReview(runId, proposal ? proposalSchema.parse(proposal.input).text : fullText);
+      // Legacy proposals are no longer model-facing or executable.
+      if (toolCalls.some(call => call.name === 'propose_plan'))
+        throw new Error('Use the advertised planning tools, not propose_plan.');
+      const planningCall = toolCalls.find(call => call.name === EnterPlanModeTool.name ||
+        call.name === ExitPlanModeV2Tool.name || (plan && isHostedPlanFileTool(call.name)));
+      if (planningCall) {
+        if (toolCalls.length !== 1 || !tools.some(tool => tool.name === planningCall.name) || !interactivePlanning)
+          throw new Error('A planning operation must be called alone in an authorized interactive session.');
+        // Use the shared model decision validation before persisting the invocation.
+        this.executionDriver.planTurn({ cancelled: false, unfinishedTool: false, pendingDeliveryIds: [],
+          modelDecision: { kind: 'tools', calls: toolCalls, text: fullText } });
+        let input: Record<string, unknown> = planningCall.input;
+        let localPlanFile = false;
+        if (planningCall.name === EnterPlanModeTool.name) {
+          if (plan || !EnterPlanModeTool.inputSchema.safeParse(input).success) throw new Error('Invalid plan entry.');
+          const decision = this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {});
+          if (decision.action === 'deny' || decision.managedRulesOnly || this.permissions.getMode() === 'plan')
+            throw new Error('Plan entry is not authorized.');
+          input = createPlanEntry(decision.policyVersion);
+        } else if (planningCall.name === ExitPlanModeV2Tool.name) {
+          if (!plan?.content?.trim() || !ExitPlanModeV2Tool.inputSchema.safeParse(input).success)
+            throw new Error('Write the complete private plan before requesting approval.');
+          input = createPlanReview(runId, plan.content, planningCall.id).input;
+        } else {
+          if (!plan) throw new Error('No active private plan document.');
+          localPlanFile = true;
+        }
+        const call = { id: planningCall.id, name: planningCall.name, input, idempotencyKey: planningCall.id };
+        await this.submitToolCall(runId, userId, takeover.priority, step, call, {
+          text: fullText, toolCalls, ...(providerUsage && { usage: providerUsage }), ...(contextBreakdown && { contextBreakdown }),
+        }, reasoning, localPlanFile);
+        return { jobId: job.id, runId, status: 'succeeded' };
+      }
+      if (plan && !toolCalls.length) throw new Error('Use ExitPlanMode to request approval of the saved private plan.');
+      // Preserve the explicit review control until its existing durable Runs
+      // have been migrated; it cannot release the private-document restriction.
+      if (takeover.settings?.reviewBeforeExecution === true && !takeover.settings.planOnly && !toolCalls.length) {
+        const review = createPlanReview(runId, fullText);
         await this.submitToolCall(runId, userId, takeover.priority, step, review, {
-          text: proposal ? fullText : review.input.planReview.text, toolCalls: [{ id: review.id, name: review.name, input: review.input }],
+          text: review.input.planReview.text, toolCalls: [{ id: review.id, name: review.name, input: review.input }],
           ...(providerUsage && { usage: providerUsage }), ...(contextBreakdown && { contextBreakdown }),
-        }, reasoning, !!proposal);
+        }, reasoning);
         return { jobId: job.id, runId, status: 'succeeded' };
       }
 
@@ -1028,11 +1086,6 @@ export class RunRunner {
       inputSchema: AskUserQuestionTool.inputSchema,
       description: AskUserQuestionTool.description,
     });
-    if (allowInquiry && !policy && toolNames === undefined) tools.push({
-      name: PROPOSE_PLAN,
-      inputSchema: proposalSchema,
-      description: 'Submit a complete proposal for human review when requested or when an unresolved design choice could cause significant rework. Inspect read-only first. Include scope, trade-offs and verification. Call alone before implementation or when approved scope changes. For a simple clarification use AskUserQuestion. For plan-only requests return text and stop.',
-    });
     return { messages, tools };
   }
 
@@ -1142,7 +1195,7 @@ export class RunRunner {
     toolCall: ToolCall,
     output: { text: string; toolCalls: ModelToolCall[]; usage?: ModelGenerateResult['usage']; contextBreakdown?: ModelGenerateResult['contextBreakdown'] },
     reasoning?: string,
-    beginReview = false,
+    localPlanFile = false,
   ): Promise<void> {
     const message = toolRequestedMessageSchema.parse({
       version: 1,
@@ -1206,9 +1259,9 @@ export class RunRunner {
           output,
         }),
       });
-      if (this.core && !isRunInquiryTool(toolCall.name) && toolCall.name !== 'delegate_task')
+      if (this.core && !localPlanFile && !isRunInquiryTool(toolCall.name) && toolCall.name !== 'delegate_task')
         await this.core.queueTools(tx, runId, output.toolCalls);
-      if (!isRunInquiryTool(toolCall.name)) {
+      if (!localPlanFile && !isRunInquiryTool(toolCall.name)) {
         await this.outbox.enqueueToolRequested(tx, message, priorityRankOf(priority));
       }
       await this.appendEvent(tx, runId, {
@@ -1227,15 +1280,39 @@ export class RunRunner {
           checkpoint: { inquiry: true },
         } });
       }
-      // Read after locking the run to preserve compaction and concurrent settings.
+      // A private document mutation and its transcript receipt commit together.
       let reviewMetadata: Prisma.InputJsonObject | undefined;
-      if (beginReview) {
-        const current = await tx.agentRun.findUnique({ where: { id: runId }, select: { metadata: true } });
+      if (localPlanFile) {
+        const current = await tx.agentRun.findUnique({ where: { id: runId }, select: { metadata: true, parentRunId: true } });
         const metadata = current?.metadata as Prisma.JsonObject | null;
-        if (!metadata?.chatUserMessageId || metadata.nonInteractive || metadata.planOnly || status !== 'waiting_for_input')
-          throw new Error('This run cannot accept plan reviews.');
-        const { approvedPlanDigest: _prior, ...retained } = metadata;
-        reviewMetadata = { ...retained, reviewBeforeExecution: true };
+        if (!metadata || current?.parentRunId || metadata.nonInteractive || metadata.planOnly ||
+            metadata.reviewBeforeExecution !== true || typeof metadata.chatUserMessageId !== 'string' ||
+            intersectGatewayToolNames(runToolNamesSchema.parse(metadata.toolNames)) !== undefined)
+          throw new Error('Private planning is no longer authorized.');
+        const plan = readHostedPlan(metadata.hostedPlan, runId, metadata.sessionId);
+        const permissionName = toolCall.name === 'Read' ? 'file_read' : toolCall.name === 'Write' ? 'file_write' : 'file_edit';
+        const decision = this.permissions.evaluateToolDecision(permissionName, undefined, { path: plan.path });
+        if (decision.action === 'deny' || decision.managedRulesOnly ||
+            decision.policyVersion !== plan.policyVersion || (decision.action === 'ask' && decision.source === 'rule'))
+          throw new Error('Private plan access is no longer authorized.');
+        if (this.core) {
+          await this.core.queueTools(tx, runId, output.toolCalls);
+          await this.core.prepareToolExecution(tx, runId, toolCall);
+        }
+        const outcome = applyHostedPlanFileTool(plan, toolCall.name, toolCall.input);
+        reviewMetadata = { ...metadata, hostedPlan: outcome.plan };
+        await tx.runStep.create({ data: {
+          runId, seq: step.seq + 1, kind: 'tool_call', status: 'succeeded',
+          input: toolCall as Prisma.InputJsonValue, output: outcome.result as Prisma.InputJsonValue,
+          completedAt: new Date(),
+        } });
+        if (this.core) await this.core.settleQueuedTool(tx, runId, toolCall.id, 'succeeded', outcome.result, false);
+        await this.appendEvent(tx, runId, {
+          id: randomUUID(), runId, sequence: await this.nextSequence(tx, runId),
+          occurredAt: new Date().toISOString(), type: 'tool.completed',
+          toolCallId: toolCall.id, result: outcome.result,
+        });
+        await this.outbox.enqueueRunRequested(tx, { version: 1, runId, userId }, priorityRankOf(priority));
       }
       await tx.agentRun.update({
         where: { id: runId },

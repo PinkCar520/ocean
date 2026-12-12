@@ -1,13 +1,10 @@
 import { z } from 'zod';
 import { askUserQuestionInputSchema } from '@ocean/contracts';
-import { AskUserQuestionTool } from '@ocean/core';
-
-export const PROPOSE_PLAN = 'propose_plan';
-export const proposalSchema = z.object({ text: z.string().min(1).max(64000) }).strict();
+import { AskUserQuestionTool, EnterPlanModeTool, ExitPlanModeV2Tool, PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE } from '@ocean/core';
 
 // Legacy persisted inquiry and plan-review transport name, not a model tool.
 export const RUN_INQUIRY_TOOL = 'ask_user';
-export const isRunInquiryTool = (name: string) => name === RUN_INQUIRY_TOOL || name === AskUserQuestionTool.name;
+export const isRunInquiryTool = (name: string) => name === RUN_INQUIRY_TOOL || name === AskUserQuestionTool.name || name === EnterPlanModeTool.name || name === ExitPlanModeV2Tool.name;
 export const runInquirySchema = z.object({
   description: z.string().trim().max(500).optional(),
   inquiries: z.array(z.object({
@@ -41,7 +38,22 @@ export const planReviewSchema = z.object({
   }).strict(),
   inquiries: z.tuple([]),
 }).strict();
-export const storedInquirySchema = z.union([runInquirySchema, planReviewSchema]);
+const planEntrySchema = z.object({
+  planEntry: z.object({ policyVersion: z.string().min(1) }).strict(),
+  inquiries: z.tuple([z.object({
+    id: z.literal('plan_entry'), header: z.literal('Planning'),
+    question: z.literal(PLAN_ENTRY_QUESTION), type: z.literal('single_select'),
+    options: z.tuple([z.literal(PLAN_ENTRY_APPROVE), z.literal(PLAN_ENTRY_DECLINE)]),
+  }).strict()]),
+}).strict();
+
+export function createPlanEntry(policyVersion: string) {
+  return planEntrySchema.parse({ planEntry: { policyVersion }, inquiries: [{
+    id: 'plan_entry', header: 'Planning', question: PLAN_ENTRY_QUESTION,
+    type: 'single_select', options: [PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE],
+  }] });
+}
+export const storedInquirySchema = z.union([runInquirySchema, planReviewSchema, planEntrySchema]);
 
 /** Project the canonical model input onto existing UI transport without
  * changing the persisted model tool name/input or replaying a user answer. */
@@ -54,6 +66,14 @@ export function parseStoredRunInquiry(name: string, input: unknown): ReturnType<
       type: q.multiSelect ? 'multi_select' : 'single_select',
       options: q.options.map(o => o.label), optionDetails: q.options,
     })) });
+  }
+  if (name === EnterPlanModeTool.name) {
+    const entry = planEntrySchema.safeParse(input);
+    return storedInquirySchema.safeParse(entry.success ? entry.data : null);
+  }
+  if (name === ExitPlanModeV2Tool.name) {
+    const review = planReviewSchema.safeParse(input);
+    return storedInquirySchema.safeParse(review.success ? review.data : null);
   }
   return storedInquirySchema.safeParse(name === RUN_INQUIRY_TOOL ? input : null);
 }

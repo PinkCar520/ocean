@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { privateDirectory,privateFile,storageRoot,internalDigest } from './internalStorage.js';
 import { acquireProcessLock, atomicWriteFile } from '../filesystem/file-system.js';
 
-const MAX_PLAN_BYTES=16000;
+import { MAX_PLAN_BYTES, validatePlanContent } from './planDocument.js';
 export type PlanReview={path:string;content:string;digest:string};
 
 /** Reference plans.ts: stable session-owned plan identity, distinct from
@@ -62,7 +62,7 @@ export class PlanFile {
     }finally{await release();}
   }
   async write(content:string,expectedDigest:string|undefined,authorize:()=>void):Promise<PlanReview>{
-    if(typeof content!=='string'||content.includes('\0')||Buffer.byteLength(content)>MAX_PLAN_BYTES)throw new Error('Plan must be UTF-8 text of at most 16000 bytes.');
+    validatePlanContent(content);
     const verify=()=>{authorize();if(this.read()?.digest!==expectedDigest)throw new Error('Plan changed before write.');};
     // Atomic replacement alone cannot serialize two existing-file writers.
     // Reuse the native private-storage ownership lock; hold it through readback.

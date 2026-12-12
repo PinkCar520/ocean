@@ -276,3 +276,4 @@ export type { PlanReview } from './planning/planFile.js';
 export { privateDirectory, privateFile, storageRoot, internalDigest } from './planning/internalStorage.js';
 export { bindPlanFileTools } from './planning/planFileTools.js';
 export { planningToolScope } from './planning/planningToolScope.js';
+export { createHostedPlan, readHostedPlan, hostedPlanPath, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE } from './planning/hostedPlan.js';

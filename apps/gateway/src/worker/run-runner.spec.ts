@@ -1,4 +1,5 @@
-import { countTextTokens } from '@ocean/core';
+import { countTextTokens, createHostedPlan, applyHostedPlanFileTool } from '@ocean/core';
+import { PermissionService } from '../skill/permission.service';
 import { z } from 'zod';
 import { RetryableError, RunRunner } from './run-runner';
 import type { LeasedRunJob } from '@ocean/contracts';
@@ -1018,18 +1019,17 @@ it('holds the exact final proposal for host review and never enqueues ask_user a
   expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
 });
 
-it.each(['manual','auto'])('lets the model request fresh review in %s without a separate planner pass', async interactionMode => {
-  const call = { id:'p', name:'propose_plan', input:{text:'Inspect dependencies, update the caller and verify.'} };
+it.each(['manual','auto'])('requests consent to enter private planning in %s without a separate planner pass', async interactionMode => {
+  const call = { id:'p', name:'EnterPlanMode', input:{} };
   const { runner, tx, gateway, outbox } = createRunner({
     id:'run_1', userId:'user_1', status:'queued', input:'继续处理',
     metadata:{interactionMode, chatUserMessageId:'m', sessionId:'s', approvedPlanDigest:'old'},
   }, { generateResult:{text:'',toolCalls:[call]} });
   await expect(runner.execute(job)).resolves.toMatchObject({status:'succeeded'});
   expect(gateway.generate).toHaveBeenCalledTimes(1);
-  expect(gateway.generate.mock.calls[0][0].tools).toContainEqual(expect.objectContaining({name:'propose_plan'}));
-  expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({data:{
-    status:'waiting_for_input',metadata:{interactionMode,chatUserMessageId:'m',sessionId:'s',reviewBeforeExecution:true},
-  }}));
+  expect(gateway.generate.mock.calls[0][0].tools).toContainEqual(expect.objectContaining({name:'EnterPlanMode'}));
+  expect(gateway.generate.mock.calls[0][0].tools).not.toContainEqual(expect.objectContaining({name:'propose_plan'}));
+  expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({data:{status:'waiting_for_input'}}));
   expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
 });
 
@@ -1042,4 +1042,44 @@ it.each(['mixed','unattended','only'])('rejects %s plan proposals before dispatc
   },{generateResult:{text:'',toolCalls:calls}});
   await expect(runner.execute(job)).resolves.toMatchObject({status:'failed'});
   expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
+});
+
+it('writes a private plan document and resumes through the durable Run without a device delivery', async () => {
+  const policyVersion = new PermissionService().getPolicyVersion();
+  const plan = createHostedPlan('run_1', 's', policyVersion);
+  const call = { id: 'write', name: 'Write', input: { path: plan.path, content: 'Inspect, change and test.' } };
+  const { runner, tx, gateway, outbox } = createRunner({
+    id:'run_1', userId:'user_1', status:'queued', input:'review first',
+    metadata:{ interactionMode:'auto', chatUserMessageId:'m', sessionId:'s', reviewBeforeExecution:true, hostedPlan:plan },
+  }, { generateResult:{text:'',toolCalls:[call]} });
+  await expect(runner.execute(job)).resolves.toMatchObject({ status:'succeeded' });
+  expect(gateway.generate.mock.calls[0][0].tools).toContainEqual(expect.objectContaining({name:'ExitPlanMode'}));
+  expect(tx.runStep.create).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({
+    status:'succeeded', kind:'tool_call', input:expect.objectContaining(call),
+    output:expect.objectContaining({data:expect.objectContaining({revision:1})}),
+  })}));
+  expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({
+    status:'queued', metadata:expect.objectContaining({hostedPlan:expect.objectContaining({content:call.input.content,revision:1})}),
+  })}));
+  expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
+  expect(outbox.enqueueRunRequested).toHaveBeenCalledTimes(1);
+});
+
+it('submits the exact stored draft through ExitPlanMode without accepting model-provided plan content', async () => {
+  const policyVersion = new PermissionService().getPolicyVersion();
+  const empty = createHostedPlan('run_1', 's', policyVersion);
+  const plan = applyHostedPlanFileTool(empty, 'Write', { path:empty.path, content:'Verified draft' }).plan;
+  const run = {id:'run_1',userId:'user_1',status:'queued',input:'review first',
+    metadata:{interactionMode:'auto',chatUserMessageId:'m',sessionId:'s',reviewBeforeExecution:true,hostedPlan:plan}};
+  const {runner,tx,outbox} = createRunner(run,{generateResult:{text:'',toolCalls:[{id:'exit',name:'ExitPlanMode',input:{}}]}});
+  await expect(runner.execute(job)).resolves.toMatchObject({status:'succeeded'});
+  expect(tx.runStep.create).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({
+    status:'started', input:expect.objectContaining({id:'exit',name:'ExitPlanMode',input:expect.objectContaining({
+      planReview:expect.objectContaining({text:'Verified draft'}),
+    })}),
+  })}));
+  expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
+  const forged = createRunner(run,{generateResult:{text:'',toolCalls:[{id:'exit',name:'ExitPlanMode',input:{plan:'Forged'}}]}});
+  await expect(forged.runner.execute(job)).resolves.toMatchObject({status:'failed'});
+  expect(forged.outbox.enqueueToolRequested).not.toHaveBeenCalled();
 });
