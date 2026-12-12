@@ -512,14 +512,26 @@ describe('CLI file_read tool', () => {
     const result = await tools.file_read.execute({ path: 'analysis.ipynb' }, {});
     expect(result.data).toMatchObject({ kind: 'notebook', cellCount: 2, language: 'julia', truncated: false });
     const parts = tools.file_read.toModelOutput({ output: result }).value;
-    expect(parts.map((part: any) => part.type)).toEqual(['text', 'text', 'text', 'text', 'file', 'text']);
+    expect(parts.map((part: any) => part.type)).toEqual(['text', 'file', 'text']);
     expect(parts[0].text).toContain('# Title\nNotes');
-    expect(parts[2].text).toContain('finished');
-    expect(parts[4]).toMatchObject({ mediaType: 'image/png', data: { type: 'data', data: image } });
-    expect(parts[5].text).toContain('Error\nfailed\ntrace');
+    expect(parts[0].text).toContain('finished');
+    expect(parts[0].text).toContain('chart');
+    expect(parts[1]).toMatchObject({ mediaType: 'image/png', data: { type: 'data', data: image } });
+    expect(parts[2].text).toContain('Error: failed\ntrace');
     await expect(tools.file_read.execute({ path: 'analysis.ipynb', limit: 1 }, {})).resolves.toMatchObject({ error: 'Line ranges cannot be used with notebooks.' });
     await writeFile(path.join(workspace, 'broken.ipynb'), '{oops');
     await expect(tools.file_read.execute({ path: 'broken.ipynb' }, {})).resolves.toMatchObject({ error: 'Notebook is not valid JSON.' });
+  });
+
+  it('omits oversized notebook cell outputs using the reference per-cell rule', async () => {
+    const workspace = await createWorkspace();
+    await writeFile(path.join(workspace, 'output.ipynb'), JSON.stringify({ metadata: {}, cells: [
+      { cell_type: 'code', id: 'large', source: 'print(data)', outputs: [{ output_type: 'stream', text: 'x'.repeat(10_001) }] },
+    ] }));
+    const result = await createFileReadTool().execute({ path: 'output.ipynb' }, { cwd: workspace, userId: 'tester', sessionId: 'read-test' });
+    expect(result.data.parts[0].text).toContain('Outputs are too large to include');
+    expect(result.data.parts[0].text).toContain('print(data)');
+    expect(result.data.parts[0].text).not.toContain('x'.repeat(10_001));
   });
 
   it('bounds notebook text and omits invalid embedded images', async () => {

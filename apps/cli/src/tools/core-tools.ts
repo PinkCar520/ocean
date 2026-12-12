@@ -21,7 +21,7 @@ import { readFileInRange } from '../utils/readFileInRange.js';
 import { hasBinaryExtension } from '../constants/files.js';
 import { semanticNumber } from '../utils/semanticNumber.js';
 import { imageMediaType } from '../utils/image-formats.js';
-import { readNotebook } from '../utils/read-notebook.js';
+import { readNotebookForHost } from '../utils/notebook.js';
 import { notebookDigest, type NotebookSnapshots } from '../utils/notebook-snapshots.js';
 
 const execAsync = promisify(exec);
@@ -256,7 +256,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
         }
         if (path.extname(filePath).toLowerCase() === '.ipynb') {
           if (input.offset !== undefined || input.limit !== undefined) throw new Error('Line ranges cannot be used with notebooks.');
-          const data = { ...readNotebook(decoded, MAX_READ_CHARS), path: filePath };
+          const data = { ...readNotebookForHost(decoded, MAX_READ_CHARS), path: filePath };
           notebookSnapshots?.set(ctx.sessionId, filePath, notebookDigest(bytes));
           return { data, ui: { uiType: 'file_preview', props: { path: filePath, content: `[Notebook: ${data.cellCount} cells]`, status: 'success' } } };
         }
