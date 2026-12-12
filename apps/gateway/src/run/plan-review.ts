@@ -1,9 +1,7 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { reviewDigest } from '@ocean/core';
+export { reviewDigest } from '@ocean/core';
 import { RUN_INQUIRY_TOOL, planReviewSchema } from './run-inquiry';
-
-export function reviewDigest(runId: string, id: string, text: string) {
-  return createHash('sha256').update(JSON.stringify([runId, id, text])).digest('hex');
-}
 
 export function createPlanReview(runId: string, text: string) {
   if (!text.trim()) throw new Error('Cannot submit an empty plan for review.');
