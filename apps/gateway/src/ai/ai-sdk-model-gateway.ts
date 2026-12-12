@@ -1,8 +1,8 @@
 import { createToolAliases } from './tool-aliases';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { APICallError, asSchema, streamText, type FlexibleSchema } from 'ai';
-import { assertModelResponseComplete, countTextTokens } from '@ocean/core';
+import { APICallError, asSchema, streamText, type FlexibleSchema, type LanguageModelMiddleware } from 'ai';
+import { assertModelResponseComplete, countTextTokens, traceProviderAttempt, recordProviderRetryObserved } from '@ocean/core';
 import {
   createChatModel,
   createChatProviderOptions,
@@ -73,6 +73,7 @@ export class AiSdkModelGateway implements ModelGateway {
   constructor(private readonly config: ConfigService) {}
 
   async generate(req: ModelGenerateRequest): Promise<ModelGenerateResult> {
+    req.signal?.throwIfAborted();
     const { messages, modelId, tools, onDelta } = req;
 
     const names = (tools ?? []).map(tool => tool.name);
@@ -89,6 +90,34 @@ export class AiSdkModelGateway implements ModelGateway {
 
     const sdkMessages = mappedMessages.map(toUiMessage);
     let rejection: ModelRequestRejectedError | undefined;
+    let streamFailure: { error: unknown } | undefined;
+    const assertStreamHealthy = () => {
+      req.signal?.throwIfAborted();
+      if (rejection) throw rejection;
+      if (streamFailure) throw streamFailure.error;
+    };
+    // The SDK owns the retry policy. Observe each actual model dispatch, not a
+    // guessed retry count or an outer delivery replay. A successful dispatch
+    // means the stream opened; the enclosing model span owns completion.
+    let attempts = 0;
+    let failedAt: number | undefined;
+    const observation: LanguageModelMiddleware = {
+      specificationVersion: 'v4',
+      async wrapStream({ doStream, params }) {
+        const attempt = ++attempts;
+        if (failedAt !== undefined) recordProviderRetryObserved('worker', attempt, performance.now() - failedAt);
+        failedAt = undefined;
+        try {
+          return await traceProviderAttempt('worker', attempt, params.abortSignal ?? req.signal, async () => doStream(), {
+            boundary: 'dispatch',
+            httpStatus: error => APICallError.isInstance(error) ? error.statusCode : undefined,
+          });
+        } catch (error) {
+          failedAt = performance.now();
+          throw error;
+        }
+      },
+    };
     const options: Record<string, unknown> = {
       onError: ({ error }: { error: unknown }) => {
         // The SDK reports the typed HTTP response here; its text stream may
@@ -96,10 +125,13 @@ export class AiSdkModelGateway implements ModelGateway {
         if (APICallError.isInstance(error) && error.statusCode === 400 && error.isRetryable === false) {
           rejection ??= new ModelRequestRejectedError(error);
         } else {
-          console.error(error);
+          streamFailure ??= { error };
+          // Provider errors may contain request/response bodies or credentials.
+          // Preserve the original error for execution, but log no raw payload.
+          console.error('MODEL_PROVIDER_STREAM_FAILED');
         }
       },
-      model: createChatModel(this.config, modelId),
+      model: createChatModel(this.config, modelId, observation),
       abortSignal: req.signal,
       maxOutputTokens: req.maxOutputTokens,
       messages: sdkMessages,
@@ -119,46 +151,28 @@ export class AiSdkModelGateway implements ModelGateway {
 
     const result = streamText(options as Parameters<typeof streamText>[0]);
 
-    // textStream 优先（保留流式增量）；thinking 模型（如 qwen3-max 系列）在
-    // 工具回喂后可能只产出 reasoning 而无 content，此时 textStream 抛
-    // "No output generated"——回退读取 reasoningStream 作为输出。
+    // A stream error or cancellation is never a completed answer, even if
+    // reasoning or partial text exists. Reasoning is not assistant text.
     let text = '';
     try {
       for await (const delta of result.textStream) {
+        assertStreamHealthy();
         text += delta;
         if (onDelta) await onDelta(delta);
       }
+      assertStreamHealthy();
     } catch (error) {
-      if (rejection) throw rejection;
-      if (providerOptions?.deepseek) throw error;
-      let reasoning = '';
-      try {
-        reasoning = (await result.reasoningText) ?? '';
-      } catch {
-        /* reasoning 同样不可用时放弃 */
-      }
-      if (reasoning) {
-        text = reasoning;
-        if (onDelta) await onDelta(reasoning);
-      } else {
-        throw error;
-      }
+      assertStreamHealthy();
+      throw error;
     }
 
-    if (rejection) throw rejection;
-
-    let toolCalls: ModelToolCall[] = [];
-    try {
-      toolCalls = (await result.toolCalls).map((tc) => ({
-        id: tc.toolCallId,
-        name: aliases.reverse.get(tc.toolName) ?? tc.toolName,
-        input: (tc.input ?? {}) as Record<string, unknown>,
-      }));
-    } catch (error) {
-      // 若 textStream 已回退到 reasoning，toolCalls 解析失败时视为无工具调用
-      if (!text) throw error;
-    }
-
+    // A failed tool-call projection must not become an empty tool list.
+    const toolCalls: ModelToolCall[] = (await result.toolCalls).map((tc) => ({
+      id: tc.toolCallId,
+      name: aliases.reverse.get(tc.toolName) ?? tc.toolName,
+      input: (tc.input ?? {}) as Record<string, unknown>,
+    }));
+    assertStreamHealthy();
     assertModelResponseComplete(await result.finishReason, toolCalls.length);
     const reasoning = providerOptions?.deepseek ? await result.reasoningText : undefined;
     const reported = await result.totalUsage;
@@ -185,6 +199,7 @@ export class AiSdkModelGateway implements ModelGateway {
         // An unavailable estimate must not affect the completed model call.
       }
     }
+    assertStreamHealthy();
     return { text, toolCalls, ...(contextBreakdown && { contextBreakdown }), ...(reasoning ? { reasoning } : {}), ...(usage ? { usage } : {}) };
   }
 }

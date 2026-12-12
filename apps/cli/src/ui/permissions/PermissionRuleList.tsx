@@ -1,18 +1,20 @@
+import { policyLabel } from '@ocean/contracts';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
+import { Box, Text, useInput } from 'ink';
+import { useTerminalStdout as useStdout } from '../terminal/useTerminalStdout.js';
 import type { PermissionAction, PermissionSettingsDestination } from '@ocean/core/permission-policy';
 import type { PermissionPolicy, PanelRule, PanelDirectory } from '../../utils/permission-policy.js';
 import type { OceanInputHandler } from '../../hooks/useOceanInput.js';
 import { cliColors } from '../design/tokens.js';
 import { selectionMarker } from '../design/symbols.js';
 import { getDirectoryCompletions, validateNewWorkspaceDirectory, type DirectorySuggestion } from '../../utils/permissions/directoryCompletion.js';
-import { PromptInputFooterSuggestions } from '../PromptInputFooterSuggestions.js';
+import { PromptInputFooterSuggestions } from '../composer/PromptInputFooterSuggestions.js';
 import type { RecentDenial } from '../../utils/permissions/recentDenials.js';
 import { describeRule, shadowingRule } from '../../utils/permissions/permissionRuleDetails.js';
-import { permissionRuleValueFromString, permissionRuleValueToString } from '../../utils/permissions/permissionRuleParser.js';
+import { permissionRuleValueFromString, permissionRuleValueToString } from '@ocean/core';
 import { Cursor } from '../../utils/input/Cursor.js';
 import { editCursor } from '../../utils/input/editCursor.js';
-import { CursorText } from '../input/CursorText.js';
+import { CursorText } from '../terminal/CursorText.js';
 
 const tabs = ['Allow', 'Ask', 'Deny', 'Workspace', 'Recently denied'] as const;
 const tabOrder = [4, 0, 1, 2, 3];
@@ -247,7 +249,7 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
       <Text bold color={cliColors.permission}>Permissions:</Text>
       {state.stage === 'list' && <>
         <Text>{tabOrder.map((i, position) => <Text key={tabs[i]} color={i === state.tab ? cliColors.accent : undefined} bold={i === state.tab} dimColor={i !== state.tab}>{position ? '  ' : ''}{tabs[i]}</Text>)}</Text>
-        <Text dimColor>Permission mode: {snap.mode}</Text>
+        <Text dimColor>Permission mode: {policyLabel(snap.mode)}</Text>
         <Box marginTop={1} flexDirection="column">
           <Text>{state.tab === 4 ? 'Tools recently denied by Ocean permission checks or the user.' : state.tab === 3 ? 'Ocean can read files in the workspace and edit when permitted.' : descriptions[state.tab]}</Text>
           {!snap.editable && <Text color={cliColors.warning}>Settings are managed or invalid. Rules are read-only.</Text>}

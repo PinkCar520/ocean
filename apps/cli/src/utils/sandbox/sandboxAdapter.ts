@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { observeShellProgress, type ShellProgressListener } from '../../tools/shellProgress.js';
 import { promisify } from 'node:util';
 import { access, lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -65,7 +66,7 @@ interface ExecutionOptions {
 }
 const execFileAsync = promisify(execFile);
 export async function wrapWithSandbox(
-  command: string, policy: SandboxPolicy, options: ExecutionOptions, verifyPolicy?: () => void,
+  command: string, policy: SandboxPolicy, options: ExecutionOptions, verifyPolicy?: () => void, progress?: ShellProgressListener,
 ): Promise<{ stdout: string; stderr: string }> {
   if (!shouldUseSandbox({ command }, policy) || !policy.config) throw new Error('Missing required sandbox policy');
   const config = policy.config;
@@ -78,9 +79,9 @@ export async function wrapWithSandbox(
     verifyPolicy?.();
     options.signal?.throwIfAborted();
     const worker = fileURLToPath(new URL('./sandboxRuntimeWorker.js', import.meta.url));
-    return await execFileAsync(process.execPath, [worker, modulePath, settings, command], {
+    return await observeShellProgress(execFileAsync(process.execPath, [worker, modulePath, settings, command], {
       ...options, encoding: 'utf8', windowsHide: true,
-    });
+    }), progress);
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }

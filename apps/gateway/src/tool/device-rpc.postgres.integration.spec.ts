@@ -37,7 +37,7 @@ integration('device RPC against PostgreSQL', () => {
       CREATE TABLE "${schema}"."agent_runs" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "spaceId" TEXT NOT NULL, "status" TEXT NOT NULL, "metadata" JSONB);
       CREATE TABLE "${schema}"."outbox_events" (
         "id" TEXT PRIMARY KEY, "topic" TEXT NOT NULL, "aggregateType" TEXT NOT NULL, "aggregateId" TEXT NOT NULL,
-        "payload" JSONB NOT NULL, "status" TEXT NOT NULL DEFAULT 'pending', "priorityRank" INTEGER NOT NULL DEFAULT 1,
+        "payload" JSONB NOT NULL, "traceparent" VARCHAR(55), "status" TEXT NOT NULL DEFAULT 'pending', "priorityRank" INTEGER NOT NULL DEFAULT 1,
         "availableAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "lockedAt" TIMESTAMP(3), "lockedBy" TEXT,
         "attempts" INTEGER NOT NULL DEFAULT 0, "lastError" TEXT, "processedAt" TIMESTAMP(3), "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
@@ -67,19 +67,20 @@ integration('device RPC against PostgreSQL', () => {
     const first = new DeviceRpcDispatcher(prisma, rpc as never);
     const second = new DeviceRpcDispatcher(prisma, rpc as never);
     const context = { runId: 'r', userId: 'u', toolCallId: 'call' };
-    const request = broker.request('notebook_read', { path: 'note.ipynb' }, context);
+    const request = broker.request('NotebookRead', { path: 'note.ipynb' }, context);
     const deadline = Date.now() + 5000;
     while (!(await prisma.outboxEvent.findFirst({ where: { topic: 'device.rpc' } }))) {
       if (Date.now() > deadline) throw new Error('Device request was not persisted.');
       await new Promise(resolve => setTimeout(resolve, 20));
     }
+    expect(await prisma.outboxEvent.findFirstOrThrow({ where: { topic: 'device.rpc' }, select: { traceparent: true } })).toEqual({ traceparent: null });
     await Promise.all([first.poll(), second.poll()]);
     expect(await request).toMatchObject({ kind: 'notebook' });
     expect(rpc.sendToHost).toHaveBeenCalledTimes(1);
-    expect(rpc.sendToHost).toHaveBeenCalledWith(workspaceSnapshot.hostId, 'notebook_read', {
+    expect(rpc.sendToHost).toHaveBeenCalledWith(workspaceSnapshot.hostId, 'NotebookRead', {
       path: 'note.ipynb', sessionId: 's', workspaceSnapshot,
     });
-    expect(await broker.request('notebook_read', { path: 'note.ipynb' }, context)).toMatchObject({ kind: 'notebook' });
+    expect(await broker.request('NotebookRead', { path: 'note.ipynb' }, context)).toMatchObject({ kind: 'notebook' });
     expect(rpc.sendToHost).toHaveBeenCalledTimes(1);
   }, 15_000);
 });

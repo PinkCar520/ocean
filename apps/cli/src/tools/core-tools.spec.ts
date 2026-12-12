@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createFileReadTool } from './core-tools.js';
+import { createFileReadTool, createFileEditTool, createFileWriteTool, createFilePatchTool } from './core-tools.js';
+import { createReadFileStateScope } from '../utils/fileStateScope.js';
 import { toAgentToolSet } from './index.js';
 import { createCliToolAuthorization } from './core-tool-authorization.js';
 import { ensureScratchpadDir, releaseScratchpadDir } from '../utils/permissions/scratchpad.js';
@@ -27,6 +28,47 @@ describe('CLI file_read tool', () => {
     await mkdir(workspace);
     return workspace;
   }
+
+  it('shares observed file state across Read, Edit, Write and Patch without crossing sessions', async () => {
+    const workspace = await createWorkspace();
+    const file = path.join(workspace, 'observed.txt');
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'state-test' };
+    const scope = createReadFileStateScope();
+    const read = createFileReadTool(undefined, false, scope);
+    const edit = createFileEditTool(scope);
+    const write = createFileWriteTool(scope);
+    const patch = createFilePatchTool(scope);
+    await writeFile(file, 'before');
+    await utimes(file, 1000, 1000);
+    await expect(read.execute({ path: file }, context)).resolves.toMatchObject({ data: { content: 'before' } });
+    await writeFile(file, 'before changed');
+    await utimes(file, 2000, 2000);
+    const error = expect.stringContaining('modified since read');
+    await expect(edit.execute({ path: file, old_string: 'before', new_string: 'after' }, context)).resolves.toMatchObject({ error });
+    await expect(write.execute({ path: file, content: 'after' }, context)).resolves.toMatchObject({ error });
+    await expect(patch.execute({ path: file, edits: [{ old_string: 'before', new_string: 'after' }] }, context)).resolves.toMatchObject({ error });
+    expect(await readFile(file, 'utf8')).toBe('before changed');
+    const other = { ...context, sessionId: 'another-session' };
+    expect(scope(other).size).toBe(0);
+    expect(scope(context).size).toBe(0);
+  });
+
+  it('refreshes committed file state and detects a later external change', async () => {
+    const workspace = await realpath(await createWorkspace());
+    const file = path.join(workspace, 'refresh.txt');
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'state-refresh-test' };
+    const scope = createReadFileStateScope();
+    const write = createFileWriteTool(scope);
+    const edit = createFileEditTool(scope);
+    await expect(write.execute({ path: file, content: 'first' }, context)).resolves.toMatchObject({ data: { checkpointId: expect.any(String) } });
+    expect(scope(context).get(file)).toMatchObject({ content: 'first', timestamp: expect.any(Number), offset: undefined, limit: undefined });
+    await expect(edit.execute({ path: file, old_string: 'first', new_string: 'second' }, context)).resolves.toMatchObject({ data: { checkpointId: expect.any(String) } });
+    expect(scope(context).get(file)?.content).toBe('second');
+    await writeFile(file, 'second external');
+    await utimes(file, 1000, 1000);
+    await expect(write.execute({ path: file, content: 'third' }, context)).resolves.toMatchObject({ error: expect.stringContaining('modified since read') });
+    expect(await readFile(file, 'utf8')).toBe('second external');
+  });
 
   it('generates reference Read, directory and mode suggestions without mutating policy', async () => {
     const workspace = await realpath(await createWorkspace());
@@ -254,6 +296,22 @@ describe('CLI file_read tool', () => {
     expect(await tools.file_write.additionalPermission?.({ path: 'public.txt', content: 'ok' })).toBeUndefined();
   });
 
+  it('uses the migrated Glob module for modification-time ordering and hidden file discovery', async () => {
+    const workspace = await realpath(await createWorkspace());
+    await writeFile(path.join(workspace, 'a.txt'), 'new');
+    await writeFile(path.join(workspace, '.z.txt'), 'old');
+    await utimes(path.join(workspace, 'a.txt'), 2000, 2000);
+    await utimes(path.join(workspace, '.z.txt'), 1000, 1000);
+    const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'glob-reference' });
+    await expect(tools.glob.execute({ pattern: '*.txt' }, {})).resolves.toMatchObject({
+      data: { files: ['.z.txt', 'a.txt'], count: 2, durationMs: expect.any(Number) },
+    });
+    await expect(tools.glob.execute({ pattern: '{../outside,src}/**/*.txt' }, {})).resolves.toMatchObject({ error: expect.any(String) });
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await expect(tools.glob.execute({ pattern: '*.txt' }, { abortSignal: cancelled.signal })).resolves.toMatchObject({ error: expect.any(String) });
+  });
+
   it('filters denied and ask-only files from actual CLI Grep and Glob results', async () => {
     const workspace = await realpath(await createWorkspace());
     await mkdir(path.join(workspace, '.ocean'));
@@ -273,9 +331,9 @@ describe('CLI file_read tool', () => {
     expect(listed).toMatchObject({ data: { files: ['public.txt'] } });
     await expect(tools.glob.execute({ pattern: '**/*.txt', path: '.' }, {}))
       .resolves.toMatchObject({ data: { files: ['public.txt'] } });
-    const searched = await tools.grep.execute({ pattern: 'needle', glob: '**/*.txt' }, {});
+    const searched = await tools.grep.execute({ pattern: 'needle', glob: '**/*.txt', output_mode: 'content' }, {});
     expect(searched).toMatchObject({ data: { matches: ['public.txt:1:needle public'] } });
-    await expect(tools.grep.execute({ pattern: 'needle', path: '.', glob: '**/*.txt' }, {}))
+    await expect(tools.grep.execute({ pattern: 'needle', path: '.', glob: '**/*.txt', output_mode: 'content' }, {}))
       .resolves.toMatchObject({ data: { matches: ['public.txt:1:needle public'] } });
     await expect(tools.grep.execute({ pattern: 'needle', path: 'private' }, {}))
       .resolves.toMatchObject({ error: 'Search path denied by active read policy.' });
@@ -313,7 +371,7 @@ describe('CLI file_read tool', () => {
       expect(await tools.glob.additionalPermission?.(input)).toBeUndefined();
       expect(await tools.grep.additionalPermission?.({ path: outside, pattern: 'needle' })).toBeUndefined();
       await expect(tools.glob.execute(input, {})).resolves.toMatchObject({ data: { files: ['public.txt'] } });
-      await expect(tools.grep.execute({ path: outside, pattern: 'needle' }, {})).resolves.toMatchObject({
+      await expect(tools.grep.execute({ path: outside, pattern: 'needle', output_mode: 'content' }, {})).resolves.toMatchObject({
         data: { matches: [path.relative(workspace, path.join(outside, 'public.txt')) + ':1:needle public'] },
       });
       await expect(tools.glob.execute({ path: outside, pattern: '../sibling/*.txt' }, {})).resolves.toMatchObject({ error: expect.any(String) });
@@ -393,6 +451,7 @@ describe('CLI file_read tool', () => {
     const tool = createFileReadTool();
     const context = { cwd: workspace, userId: 'tester', sessionId: 'read-test' };
     await writeFile(path.join(workspace, 'binary.bin'), Buffer.from([0x61, 0x00, 0x62]));
+    await writeFile(path.join(workspace, 'archive.zip'), 'plain text pretending to be an archive');
     await writeFile(path.join(workspace, 'invalid.txt'), Buffer.from([0xc3, 0x28]));
     const oversizedPath = path.join(workspace, 'large.txt');
     await writeFile(oversizedPath, '');
@@ -400,12 +459,30 @@ describe('CLI file_read tool', () => {
     await mkdir(path.join(workspace, 'directory'));
 
     await expect(tool.execute({ path: 'binary.bin' }, context)).resolves.toMatchObject({ error: 'Binary files cannot be read as text.' });
+    await expect(tool.execute({ path: 'archive.zip' }, context)).resolves.toMatchObject({ error: 'Binary files cannot be read as text.' });
     await expect(tool.execute({ path: 'invalid.txt' }, context)).resolves.toMatchObject({ error: 'File is not valid UTF-8 text.' });
-    await expect(tool.execute({ path: 'large.txt' }, context)).resolves.toMatchObject({ error: expect.stringContaining('2 MB text read limit') });
+    await expect(tool.execute({ path: 'large.txt' }, context)).resolves.toMatchObject({ error: expect.stringContaining('maximum allowed size') });
     await expect(tool.execute({ path: 'directory' }, context)).resolves.toMatchObject({ error: 'Path is not a regular file.' });
   });
 
-  it('caps returned characters and reports an empty range past EOF', async () => {
+  it('enforces the reference whole-file byte limit unless an explicit line range is supplied', async () => {
+    const workspace = await createWorkspace();
+    const file = path.join(workspace, 'range.txt');
+    await writeFile(file, 'first\n' + 'x'.repeat(256 * 1024));
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'read-test' };
+    const tool = createFileReadTool();
+    await expect(tool.execute({ path: 'range.txt' }, context)).resolves.toMatchObject({ error: expect.stringContaining('maximum allowed size') });
+    await expect(tool.execute({ path: 'range.txt', limit: 1 }, context)).resolves.toMatchObject({ data: { content: 'first', linesRead: 1, totalLines: 2 } });
+  });
+
+  it('rejects selected output exceeding the reference token budget', async () => {
+    const workspace = await createWorkspace();
+    await writeFile(path.join(workspace, 'dense.txt'), 'a b c d '.repeat(10_000));
+    const result = await createFileReadTool().execute({ path: 'dense.txt', limit: 1 }, { cwd: workspace, userId: 'tester', sessionId: 'read-test' });
+    expect(result.error).toContain('maximum allowed tokens');
+  });
+
+  it('caps returned UTF-8 bytes at complete line boundaries and reports an empty range past EOF', async () => {
     const workspace = await createWorkspace();
     await writeFile(path.join(workspace, 'long.txt'), 'x'.repeat(100_001), 'utf8');
     await writeFile(path.join(workspace, 'short.txt'), 'one\ntwo', 'utf8');
@@ -413,7 +490,8 @@ describe('CLI file_read tool', () => {
     const context = { cwd: workspace, userId: 'tester', sessionId: 'read-test' };
 
     const capped = await tool.execute({ path: 'long.txt' }, context);
-    expect(capped.data.content).toHaveLength(100_000);
+    expect(capped.data.content).toBe('');
+    expect(capped.data.linesRead).toBe(0);
     expect(capped.data.truncated).toBe(true);
 
     await expect(tool.execute({ path: 'short.txt', offset: 10, limit: 2 }, context)).resolves.toMatchObject({
@@ -428,15 +506,15 @@ describe('CLI file_read tool', () => {
     const context = { cwd: workspace, userId: 'tester', sessionId: 'read-test' };
     const tool = createFileReadTool();
     await expect(tool.execute({ path: 'large.txt', offset: 500_000, limit: 1 }, context)).resolves.toMatchObject({
-      data: { content: '你好 🌊', linesRead: 1, totalLines: null, truncated: true },
+      data: { content: '你好 🌊', linesRead: 1, totalLines: 500_002, truncated: true },
     });
     await expect(tool.execute({ path: 'large.txt', offset: 500_001, limit: 2 }, context)).resolves.toMatchObject({
       data: { content: 'last', linesRead: 1, totalLines: 500_002, truncated: true },
     });
     await writeFile(file, `${'x'.repeat(2 * 1024 * 1024)}\nlast`);
     const capped = await tool.execute({ path: 'large.txt', limit: 1 }, context);
-    expect(capped.data.content).toHaveLength(100_000);
-    expect(capped.data).toMatchObject({ partialLine: true, linesRead: 1, totalLines: null, truncated: true });
+    expect(capped.data.content).toBe('');
+    expect(capped.data).toMatchObject({ linesRead: 0, totalLines: 2, truncated: true });
     await expect(tool.execute({ path: 'large.txt', offset: 1, limit: 1 }, context)).resolves.toMatchObject({
       data: { content: 'last', linesRead: 1, totalLines: 2 },
     });
@@ -444,6 +522,30 @@ describe('CLI file_read tool', () => {
     const exact = await tool.execute({ path: 'large.txt', limit: 1 }, context);
     expect(exact.data.content).toHaveLength(100_000);
     expect(exact.data.partialLine).toBeUndefined();
+  });
+
+  it('uses the streaming branch for a file exceeding 10 MiB', async () => {
+    const workspace = await createWorkspace();
+    const file = path.join(workspace, 'stream.txt');
+    await writeFile(file, `${'skip\n'.repeat(2_200_000)}last`);
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'read-test' };
+    await expect(createFileReadTool().execute({ path: 'stream.txt', offset: 1, limit: 1 }, context)).resolves.toMatchObject({
+      data: { content: 'skip', linesRead: 1, totalLines: 2_200_001, truncated: true },
+    });
+  });
+
+  it('preserves an exact-budget CRLF line split at the streaming chunk boundary', async () => {
+    const workspace = await createWorkspace();
+    const file = path.join(workspace, 'stream-crlf.txt');
+    const chunkSize = 512 * 1024;
+    const exactLine = 'x'.repeat(100_000);
+    // CR is the last byte of the first read chunk; LF starts the next.
+    const prefix = 'p'.repeat(chunkSize - exactLine.length - 2) + '\n';
+    await writeFile(file, prefix + exactLine + '\r\n' + 'z'.repeat(11 * 1024 * 1024));
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'read-test' };
+    await expect(createFileReadTool().execute({ path: 'stream-crlf.txt', offset: 1, limit: 1 }, context)).resolves.toMatchObject({
+      data: { content: exactLine, linesRead: 1, totalLines: 3, truncated: true },
+    });
   });
 
   it('validates UTF-8 when scanning a large text range', async () => {
@@ -469,14 +571,26 @@ describe('CLI file_read tool', () => {
     const result = await tools.file_read.execute({ path: 'analysis.ipynb' }, {});
     expect(result.data).toMatchObject({ kind: 'notebook', cellCount: 2, language: 'julia', truncated: false });
     const parts = tools.file_read.toModelOutput({ output: result }).value;
-    expect(parts.map((part: any) => part.type)).toEqual(['text', 'text', 'text', 'text', 'file', 'text']);
+    expect(parts.map((part: any) => part.type)).toEqual(['text', 'file', 'text']);
     expect(parts[0].text).toContain('# Title\nNotes');
-    expect(parts[2].text).toContain('finished');
-    expect(parts[4]).toMatchObject({ mediaType: 'image/png', data: { type: 'data', data: image } });
-    expect(parts[5].text).toContain('Error\nfailed\ntrace');
+    expect(parts[0].text).toContain('finished');
+    expect(parts[0].text).toContain('chart');
+    expect(parts[1]).toMatchObject({ mediaType: 'image/png', data: { type: 'data', data: image } });
+    expect(parts[2].text).toContain('Error: failed\ntrace');
     await expect(tools.file_read.execute({ path: 'analysis.ipynb', limit: 1 }, {})).resolves.toMatchObject({ error: 'Line ranges cannot be used with notebooks.' });
     await writeFile(path.join(workspace, 'broken.ipynb'), '{oops');
     await expect(tools.file_read.execute({ path: 'broken.ipynb' }, {})).resolves.toMatchObject({ error: 'Notebook is not valid JSON.' });
+  });
+
+  it('omits oversized notebook cell outputs using the reference per-cell rule', async () => {
+    const workspace = await createWorkspace();
+    await writeFile(path.join(workspace, 'output.ipynb'), JSON.stringify({ metadata: {}, cells: [
+      { cell_type: 'code', id: 'large', source: 'print(data)', outputs: [{ output_type: 'stream', text: 'x'.repeat(10_001) }] },
+    ] }));
+    const result = await createFileReadTool().execute({ path: 'output.ipynb' }, { cwd: workspace, userId: 'tester', sessionId: 'read-test' });
+    expect(result.data.parts[0].text).toContain('Outputs are too large to include');
+    expect(result.data.parts[0].text).toContain('print(data)');
+    expect(result.data.parts[0].text).not.toContain('x'.repeat(10_001));
   });
 
   it('bounds notebook text and omits invalid embedded images', async () => {
@@ -492,6 +606,20 @@ describe('CLI file_read tool', () => {
     const tool = createFileReadTool();
     const empty = await tool.execute({ path: 'empty.ipynb' }, { cwd: workspace, userId: 'tester', sessionId: 'read-test' });
     expect(tool.toModelOutput({ output: empty })).toEqual({ type: 'text', value: 'Notebook contains no cells.' });
+  });
+
+  it('validates PDF headers, ranges and non-PDF pages before native execution', async () => {
+    const workspace = await createWorkspace();
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'pdf-test' };
+    const tool = createFileReadTool();
+    await writeFile(path.join(workspace, 'bad.pdf'), 'not a pdf');
+    await writeFile(path.join(workspace, 'header.pdf'), '%PDF-1.4\n');
+    await writeFile(path.join(workspace, 'notes.txt'), 'hello');
+    await expect(tool.execute({ path: 'bad.pdf' }, context)).resolves.toMatchObject({ error: expect.stringContaining('missing %PDF- header') });
+    await expect(tool.execute({ path: 'header.pdf', pages: '1-21' }, context)).resolves.toMatchObject({ error: expect.stringContaining('at most 20') });
+    await expect(tool.execute({ path: 'header.pdf', pages: '1junk' }, context)).resolves.toMatchObject({ error: 'Invalid PDF page range.' });
+    await expect(tool.execute({ path: 'notes.txt', pages: '1' }, context)).resolves.toMatchObject({ error: 'pages is only valid for PDFs.' });
+    await expect(tool.execute({ path: 'header.pdf', limit: 1 }, context)).resolves.toMatchObject({ error: expect.stringContaining('Line ranges cannot be used with PDFs') });
   });
 
   it('honors cancellation before opening a file', async () => {

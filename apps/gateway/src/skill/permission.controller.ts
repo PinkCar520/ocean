@@ -14,6 +14,7 @@ import { PermissionSettings, PermissionMode } from './permission.types';
 
 const PERMISSION_MODES: PermissionMode[] = [
   'default',
+  'auto',
   'acceptEdits',
   'plan',
   'dontAsk',
@@ -111,11 +112,15 @@ export class PermissionController {
     if (!isPermissionSettings(current) || !isPermissionSettings(patch)) {
       throw new BadRequestException('Invalid permission settings.');
     }
+    if (patch.mode && patch.mode !== 'plan' &&
+        (current.mode === 'plan' || this.permissionService.getMode(workspacePath) === 'plan')) {
+      throw new BadRequestException('Cannot override a configured read-only policy.');
+    }
     const settings = { ...current, ...patch };
     fs.writeFileSync(filePath, JSON.stringify(settings, null, 2), 'utf-8');
     this.permissionService.invalidateCache();
 
-    return { success: true, path: filePath, settings };
+    return { success: true, path: filePath, settings, effectiveMode: this.permissionService.getMode(workspacePath) };
   }
 
   /**

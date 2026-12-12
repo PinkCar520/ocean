@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next';
 import {
   Shield, Plus, Trash2, Save, RotateCcw, Check,
   CheckCircle2, XCircle, AlertCircle, Unlock,
-  Settings2, Info, Play, Ban, HelpCircle, Eye
+  Settings2, Info, Ban, HelpCircle
 } from 'lucide-react';
+import { policyLabel } from '@ocean/contracts';
 import { cn } from '../lib/utils';
 import { api } from '../lib/api-client';
 import { Input } from './ui/input';
@@ -16,7 +17,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '.
 // ──────────────────────────────────────────────
 
 type PermissionAction = 'allow' | 'deny' | 'ask';
-type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
+type PermissionMode = 'default' | 'auto' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions';
 
 interface PermissionRule {
   action: PermissionAction;
@@ -154,30 +155,18 @@ export function PermissionManager({ token }: { token?: string | null }) {
   };
 
   // Mode config (localized)
-  const MODE_CONFIG: Record<PermissionMode, { label: string; icon: React.ReactNode; color: string; description: string }> = {
+  const MODE_CONFIG: Record<'default' | 'auto', { label: string; icon: React.ReactNode; color: string; description: string }> = {
     default: {
-      label: t('permissions.mode.default'),
+      label: t('approval_center.mode_ask_title'),
       icon: <HelpCircle className="w-4 h-4" />,
       color: 'text-status-info',
-      description: t('permissions.mode.default_desc'),
+      description: t('approval_center.mode_ask_desc'),
     },
-    acceptEdits: {
-      label: t('permissions.mode.acceptEdits'),
+    auto: {
+      label: t('approval_center.mode_ondemand_title'),
       icon: <Unlock className="w-4 h-4" />,
       color: 'text-status-success',
-      description: t('permissions.mode.acceptEdits_desc'),
-    },
-    plan: {
-      label: t('permissions.mode.plan'),
-      icon: <Eye className="w-4 h-4" />,
-      color: 'text-status-warning',
-      description: t('permissions.mode.plan_desc'),
-    },
-    bypassPermissions: {
-      label: t('permissions.mode.bypass'),
-      icon: <Play className="w-4 h-4" />,
-      color: 'text-category-legal',
-      description: t('permissions.mode.bypass_desc'),
+      description: t('approval_center.mode_ondemand_desc'),
     },
   };
 
@@ -238,13 +227,15 @@ export function PermissionManager({ token }: { token?: string | null }) {
           <Settings2 className="w-4 h-4 text-primary" />
           <h4 className="font-medium text-foreground">{t('permissions.mode.title')}</h4>
         </div>
+        {!Object.hasOwn(MODE_CONFIG, settings.mode) && <p role="status">{policyLabel(settings.mode)}</p>}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {(['default', 'acceptEdits', 'plan', 'bypassPermissions'] as PermissionMode[]).map((mode) => {
+          {(['default', 'auto'] as const).map((mode) => {
             const config = MODE_CONFIG[mode];
             const isActive = settings.mode === mode;
             return (
               <button
                 key={mode}
+                disabled={settings.mode === 'plan'}
                 aria-pressed={isActive}
                 onClick={() => setSettings({ ...settings, mode })}
                 className={cn(

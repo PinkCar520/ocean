@@ -47,12 +47,13 @@
     "@ocean/contracts": "workspace:*",
     "bash-parser": "^0.5.0",
     "ignore": "7.0.5",
+    "shell-quote": "1.12.0",
     "tiktoken": "^1.0.22",
     "@opentelemetry/api": "^1.9.1"
   },
   "scripts": {
     "build": "pnpm --filter @ocean/contracts build && tsc",
-    "test": "vitest run src/agent-execution-protocol.spec.ts src/context-engine.spec.ts"
+    "test": "vitest run src/agent-execution-protocol.spec.ts src/context-engine.spec.ts src/tool-identity-settings-migration.spec.ts src/permission-rule-parser.spec.ts src/notebook-identity-cutover.spec.ts src/planReview.spec.ts src/planning/planFile.spec.ts src/planning/hostedPlan.spec.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",

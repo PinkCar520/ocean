@@ -1,5 +1,6 @@
 packages:
   - "apps/*"
+  - "packages/ink"
   - "packages/ui"
   - "packages/contracts"
   - "packages/shared/*"
@@ -15,6 +16,7 @@ allowBuilds:
   electron: true
   esbuild: true
   msgpackr-extract: true
+  node-pty: true
   prisma: true
   protobufjs: true
   unrs-resolver: true

@@ -7,7 +7,7 @@
     "node": ">=20.0.0",
     "pnpm": ">=9.0.0"
   },
-  "packageManager": "pnpm@12.21.0",
+  "packageManager": "pnpm@12.28.0",
   "scripts": {
     "dev": "turbo run dev",
     "gateway": "pnpm --filter gateway start:dev",
@@ -25,7 +25,9 @@
     "ci:faults": "pnpm --filter @ocean/cli test:faults && pnpm --filter gateway test:faults",
     "clean": "turbo run clean",
     "audit:source": "node scripts/engineering/source-intelligence.mjs",
-    "audit:test": "node --test scripts/engineering/source-intelligence.test.mjs scripts/engineering/ui-primitive-audit.test.mjs",
+    "audit:reference": "node scripts/engineering/reference-dependencies.mjs",
+    "audit:reference:types": "tsc -p migration/capabilities/reference-recovery/tsconfig.json",
+    "audit:test": "node --test scripts/engineering/source-intelligence.test.mjs scripts/engineering/ui-primitive-audit.test.mjs scripts/engineering/reference-dependencies.test.mjs",
     "audit:dead": "knip --reporter json --no-exit-code",
     "audit:duplicates": "jscpd apps packages agents scripts --config .jscpd.json",
     "audit:graph": "node scripts/engineering/toolchain.mjs graph",
@@ -36,7 +38,10 @@
     "audit:governance": "node scripts/engineering/governance.mjs",
     "audit:verify": "node scripts/engineering/verification.mjs",
     "audit:ui": "node scripts/engineering/ui-primitive-audit.mjs",
-    "audit:ui:browser": "node scripts/engineering/browser/run.mjs"
+    "audit:ui:browser": "node scripts/engineering/browser/run.mjs",
+    "elevenlabs:check": "node scripts/engineering/elevenlabs.mjs check",
+    "elevenlabs:skills": "node scripts/engineering/elevenlabs.mjs skills",
+    "elevenlabs:help": "node scripts/engineering/elevenlabs.mjs help"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",

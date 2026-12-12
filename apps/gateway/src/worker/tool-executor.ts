@@ -1,3 +1,5 @@
+import { restrictRunDecision } from './run-permission';
+import { intersectGatewayToolNames, planningToolScope } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { skillRequiresToolApproval, skillPermissionContextDigest, skillApprovalPolicyVersion, skillCommandAllows, skillScopesAllowTool, skillActivationAuthorizesCommand } from '@ocean/core';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, findRegistrySkill, registrySkillInput, validateRegistryActivation, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
@@ -16,6 +18,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import {
   runEventSchema,
+  runToolNamesSchema,
   runStepSchema,
   runRequestedMessageSchema,
   type LeasedRunJob,
@@ -111,7 +114,7 @@ export class ToolExecutor {
     }
     return this.ownership.run({ job, token, leaseMs }, async () => {
       try {
-        return await traceWorkerDelivery('tool', { runId: job.payload.runId, jobId: job.id }, () => this.executeOwned(job));
+        return await traceWorkerDelivery('tool', { runId: job.payload.runId, jobId: job.id }, () => this.executeOwned(job), job.traceparent);
       } finally {
         await this.prisma.$executeRaw(Prisma.sql`UPDATE agent_runs SET "executionToken" = NULL, "executionJobId" = NULL WHERE id = ${job.payload.runId} AND "executionToken" = ${token}`).catch(() => undefined);
       }
@@ -184,6 +187,12 @@ export class ToolExecutor {
         };
       }
       if (!['queued', 'running'].includes(runCheck.status)) return { jobId: job.id, runId, status: 'succeeded' };
+      const toolScope = runToolNamesSchema.safeParse((runCheck.metadata as { toolNames?: unknown } | null)?.toolNames);
+      if (!toolScope.success) throw new TerminalToolError('Invalid Run tool scope.');
+      let effectiveTools: string[] | undefined;
+      const interaction = runCheck.metadata as { planOnly?: unknown; reviewBeforeExecution?: unknown; interactionMode?: unknown } | null;
+      try { effectiveTools = planningToolScope(intersectGatewayToolNames(toolScope.data), interaction?.planOnly || interaction?.reviewBeforeExecution); }
+      catch { throw new TerminalToolError('Invalid Gateway product tool scope.'); }
       let activationVerified: boolean;
       try {
         assertSelectedSkillBindings(runCheck.metadata);
@@ -222,9 +231,10 @@ export class ToolExecutor {
       if (!permitsSubagentTool(childMcpPolicy, permissionName)) {
         throw new TerminalToolError('Subagent permission scope denied the requested tool.');
       }
-      const decision = server === undefined
+      const hostDecision = server === undefined
         ? this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input)
         : this.permissions.evaluateToolDecision(permissionName, undefined, toolCall.input, server);
+      const decision = restrictRunDecision(hostDecision, interaction?.interactionMode);
       recordPermissionDecision('worker', { runId, jobId: job.id, invocationId: toolCall.id }, decision.action);
       const metadata = runCheck.metadata as { sessionId?: unknown; nonInteractive?: unknown; sdkApproval?: unknown; toolNames?: unknown; selectedSkillApprovalTools?: unknown; selectedSkillBindings?: unknown; selectedSkillGuidance?: unknown } | null;
       const nonInteractive = metadata?.nonInteractive === true;
@@ -233,7 +243,7 @@ export class ToolExecutor {
         ? await activeRegistrySkills(this.prisma, runId, userId, authorizeSkill).catch(error => { throw new TerminalToolError((error as Error).message); }) : [];
       let dynamicReceipt: ReturnType<typeof validateRegistryActivation> | undefined;
       let permissionDenial: string | undefined;
-      if (Array.isArray(metadata?.toolNames) && !metadata.toolNames.includes(toolCall.name)) {
+      if (effectiveTools !== undefined && !effectiveTools.includes(toolCall.name)) {
         permissionDenial = `Tool ${toolCall.name} is disabled for this Run.`;
       } else if (decision.action === 'deny') {
         permissionDenial = `Permission Denied: ${toolCall.name} (${decision.reason}${decision.ruleId ? `; ${decision.ruleId}` : ''}; policy ${decision.policyVersion})`;

@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from 'node:fs';
 import * as path from 'node:path';
-import { applyPermissionUpdates, parseSessionPermissionUpdate, hasSuspiciousWindowsPathPattern, type SessionPermissionContext } from '@ocean/core';
+import { transitionPlanningRestriction, applyPermissionUpdates, parseSessionPermissionUpdate, hasSuspiciousWindowsPathPattern, type SessionPermissionContext } from '@ocean/core';
 
 /** In-memory permission context, isolated by canonical workspace and session.
  * Only trusted Host/user command paths may call update. Tool inputs cannot
@@ -39,6 +39,14 @@ export function updateSessionPermissionContext(workspace: string, sessionId: str
   return next;
 }
 
+// Keep selection independent of the temporary read-only restriction.
+export function transitionSessionPlanMode(workspace: string, sessionId: string, direction: 'enter' | 'exit'): void {
+  const state = readSessionPermissionContext(workspace, sessionId);
+  contexts.set(key(workspace, sessionId), transitionPlanningRestriction(state, direction));
+}
+
 export function clearSessionPermissionContext(workspace: string, sessionId: string): void {
-  contexts.delete(key(workspace, sessionId));
+  const id = key(workspace, sessionId);
+  if (contexts.get(id)?.planning) contexts.set(id, { ...empty(), planning: true });
+  else contexts.delete(id);
 }

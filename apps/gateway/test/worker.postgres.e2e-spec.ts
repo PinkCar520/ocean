@@ -1,7 +1,7 @@
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { trace, context } from '@opentelemetry/api';
 import { claimRun, verifyRun } from '../src/worker/run-ownership';
-import { countTextTokens, replayRuntime } from '@ocean/core';
+import { countTextTokens, replayRuntime, taskAnalysisInstructions } from '@ocean/core';
 import { SkillController as RegistrySkillController } from '../src/skill-registry/skill.controller';
 import { SkillService } from '../src/skill-registry/skill.service';
 import { SkillImportService } from '../src/skill-registry/skill-import.service';
@@ -215,6 +215,19 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      if (receipts.length) return Promise.resolve({ text: JSON.stringify(receipts).includes('SCOPED_MCP_RESULT') ? 'SCOPED_MCP_ACCEPTED' : 'SCOPED_MCP_FAILED', toolCalls: [] });
      return Promise.resolve({ text: '', toolCalls: [{ id: 'scoped-mcp-fixture', name: 'mcp_call_tool', input: { ...args, server } }] });
     }
+    if (req.messages.some(message => message.role === 'user' && message.text === 'OLO continuity question')) {
+     if (req.tools?.length) throw new Error('OLO must remain text-only');
+     const expected = [{ role: 'user', text: 'OLO text-only fixture' }, { role: 'assistant', text: '[SIM] OLO text-only fixture' },
+      { role: 'user', text: 'OLO continuity question' }];
+     if (JSON.stringify(req.messages.map(message => ({ role: message.role, text: 'text' in message ? message.text : undefined }))) !== JSON.stringify(expected))
+      throw new Error('OLO prior committed conversation not restored');
+     return Promise.resolve({ text: 'OLO continuity verified', toolCalls: [] });
+    }
+    if (req.messages.some(message => message.role === 'user' && message.text === 'OLO isolated question')) {
+     if (req.tools?.length || req.messages.some(message => 'text' in message && message.text === 'OLO text-only fixture'))
+      throw new Error('OLO history leaked into a different conversation');
+     return Promise.resolve({ text: 'OLO isolated verified', toolCalls: [] });
+    }
     if (req.messages.some(message => message.role === 'user' && message.text === 'Gateway delegation fixture')) {
      const result = req.messages.find(message => message.role === 'tool' && message.toolName === 'delegate_task');
      if (result) return Promise.resolve({ text: 'Delegation result received', toolCalls: [] });
@@ -268,6 +281,14 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    { provide: APP_GUARD, useClass: SsoAuthGuard },
   ] }).compile();
   app = module.createNestApplication();
+  app.use((req: { headers: Record<string, unknown> }, res: { once: (event: string, callback: () => void) => void }, next: () => void) => {
+   if (req.headers['x-ocean-test-trace'] !== '1') { next(); return; }
+   trace.getTracer('ocean.e2e.http').startActiveSpan('ocean.test.http.server', span => {
+    res.once('finish', () => span.end());
+    res.once('close', () => span.end());
+    next();
+   });
+  });
   await app.listen(0, '127.0.0.1');
  }, 15000);
  afterAll(async () => {
@@ -342,6 +363,137 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   await request(app.getHttpServer()).post('/api/runs').send({ space: { id: spaceId, type: 'work' }, input: 'hello' }).expect(401);
   expect(await db.agentRun.count({ where: { userId } })).toBe(0);
  });
+ it('accepts only a provisioned OLO server key and executes a durable text-only Life Run', async () => {
+  const lifeId = 'olo-e2e-' + randomUUID();
+  const previous = process.env.OCEAN_OLO_AGENT_BINDING;
+  const key = await app.get(ApiKeyService).createApiKey(userId, { name: 'OLO fixture' });
+  const otherKey = await app.get(ApiKeyService).createApiKey(userId, { name: 'Unbound fixture' });
+  const endpoint = '/api/runs/olo';
+  const turn = { subjectId: 'person_fixture', sourceBodyId: 'iphone_fixture', sessionId: 'session_fixture',
+   turnId: randomUUID(), transcript: 'OLO text-only fixture' };
+  let runId: string | undefined;
+  await db.space.create({ data: { id: lifeId, slug: lifeId, name: 'OLO fixture', type: 'life' } });
+  await db.membership.create({ data: { userId, spaceId: lifeId } });
+  try {
+   delete process.env.OCEAN_OLO_AGENT_BINDING;
+   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(turn).expect(503);
+   process.env.OCEAN_OLO_AGENT_BINDING = JSON.stringify({ userId, spaceId: lifeId, subjectId: turn.subjectId,
+    bodyId: turn.sourceBodyId, apiKeyHash: createHash('sha256').update(key.key).digest('hex') });
+   await request(app.getHttpServer()).post(endpoint).send(turn).expect(401);
+   await request(app.getHttpServer()).post(endpoint).auth(auth(), { type: 'bearer' }).send(turn).expect(403);
+   await request(app.getHttpServer()).post(endpoint).auth(otherKey.key, { type: 'bearer' }).send(turn).expect(403);
+   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' })
+    .send({ ...turn, sourceBodyId: 'unbound' }).expect(403);
+   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' })
+    .send({ ...turn, toolNames: ['echo'] }).expect(400);
+   expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(0);
+   const first = await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(turn).expect(201);
+   runId = first.body.run.id;
+   const second = await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(turn).expect(201);
+   expect(second.body.run.id).toBe(runId);
+   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' })
+    .send({ ...turn, transcript: 'changed' }).expect(409);
+   expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(1);
+   expect(first.body.run.metadata).toMatchObject({ productProfile: 'olo', nonInteractive: true, toolNames: [] });
+   const sessionId = first.body.run.metadata.sessionId;
+   expect(typeof sessionId).toBe('string');
+   const follow = { ...turn, turnId: randomUUID(), transcript: 'OLO continuity question' };
+   await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(follow).expect(409);
+   expect(await db.message.count({ where: { sessionId } })).toBe(1);
+   worker.start();
+   try { await waitFor(runId!, 'succeeded'); } finally { worker.stop(); }
+   const steps = await db.runStep.findMany({ where: { runId: runId! } });
+   expect(steps.some(step => step.kind === 'model_call' && step.status === 'succeeded')).toBe(true);
+   expect(steps.some(step => step.kind === 'tool_call')).toBe(false);
+   expect(replayRuntime(runId!, await new PrismaRuntimeEventStore(db).read(runId!)).state).toBe('completed');
+   const next = await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' }).send(follow).expect(201);
+   expect(next.body.run.metadata.sessionId).toBe(sessionId);
+   const isolated = await request(app.getHttpServer()).post(endpoint).auth(key.key, { type: 'bearer' })
+    .send({ ...turn, sessionId: 'different_session', turnId: randomUUID(), transcript: 'OLO isolated question' }).expect(201);
+   expect(isolated.body.run.metadata.sessionId).not.toBe(sessionId);
+   worker.start();
+   try { await waitFor(next.body.run.id, 'succeeded'); await waitFor(isolated.body.run.id, 'succeeded'); }
+   finally { worker.stop(); }
+   const messages = await db.message.findMany({ where: { sessionId } });
+   expect(messages).toHaveLength(4);
+   const answer = messages.find(message => message.content === 'OLO continuity verified');
+   const question = messages.find(message => message.content === follow.transcript);
+   const priorReply = messages.find(message => message.content === '[SIM] OLO text-only fixture');
+   expect(answer?.parentId).toBe(question?.id);
+   expect(question?.parentId).toBe(priorReply?.id);
+   expect((await db.session.findUniqueOrThrow({ where: { id: sessionId } }))).toMatchObject({ userId, spaceId: lifeId, channel: 'olo' });
+  } finally {
+   if (previous === undefined) delete process.env.OCEAN_OLO_AGENT_BINDING;
+   else process.env.OCEAN_OLO_AGENT_BINDING = previous;
+   worker.stop();
+   await db.agentRun.deleteMany({ where: { spaceId: lifeId } });
+   await db.session.deleteMany({ where: { spaceId: lifeId } });
+   await db.membership.deleteMany({ where: { spaceId: lifeId } });
+   await db.space.delete({ where: { id: lifeId } });
+   await db.apiKey.deleteMany({ where: { id: { in: [key.id, otherKey.id] } } });
+  }
+ }, 15000);
+
+ // CI provisions the exact Python runtime; standalone Gateway-only runs can
+ // explicitly opt in by providing the same interpreter path.
+ const oloIntegration = process.env.OCEAN_E2E_OLO_PYTHON ? it : it.skip;
+ oloIntegration('executes real OLO HTTP -> Python Host -> Gateway -> PostgreSQL -> Worker and recovers reply after OLO restart', async () => {
+  const python = process.env.OCEAN_E2E_OLO_PYTHON!;
+  const lifeId = 'olo-live-' + randomUUID();
+  const previous = process.env.OCEAN_OLO_AGENT_BINDING;
+  const credential = await app.get(ApiKeyService).createApiKey(userId, { name: 'OLO live fixture' });
+  const turn = { subjectId: 'person_fixture', sourceBodyId: 'iphone_fixture', sessionId: 'session_fixture',
+   turnId: randomUUID(), transcript: 'OLO cross-service fixture' };
+  await db.space.create({ data: { id: lifeId, slug: lifeId, name: 'OLO live fixture', type: 'life' } });
+  await db.membership.create({ data: { userId, spaceId: lifeId } });
+  const script = resolve(__dirname, '../../../products/olo/services/api/tests/fixtures/remote_agent_live.py');
+  const env: NodeJS.ProcessEnv = {
+   PATH: process.env.PATH, LANG: 'C.UTF-8', PYTHONUTF8: '1', OLO_REPOSITORY: 'memory',
+   OLO_REMOTE_AGENT_TOKEN: randomBytes(32).toString('hex'),
+   OLO_REMOTE_AGENT_GATEWAY_URL: await app.getUrl(), OLO_REMOTE_AGENT_API_KEY: credential.key,
+   OLO_VOICE_CAPTURE_SUBJECT_ID: turn.subjectId, OLO_VOICE_CAPTURE_BODY_ID: turn.sourceBodyId,
+   OCEAN_OLO_FIXTURE_TURN: JSON.stringify(turn),
+  };
+  const invoke = async (phase: 'submit' | 'resume') => {
+   const { stdout } = await promisify(execFile)(python, [script, phase], {
+    env, timeout: 20000, maxBuffer: 65536, encoding: 'utf8',
+   });
+   return JSON.parse(stdout) as { runId: string; sessionId: string; turnId: string; status: string; message: string | null };
+  };
+  try {
+   worker.stop();
+   process.env.OCEAN_OLO_AGENT_BINDING = JSON.stringify({ userId, spaceId: lifeId, subjectId: turn.subjectId,
+    bodyId: turn.sourceBodyId, apiKeyHash: createHash('sha256').update(credential.key).digest('hex') });
+   const pending = await invoke('submit');
+   expect(pending).toMatchObject({ status: 'queued', message: null });
+   expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(1);
+   worker.start();
+   try { await waitFor(pending.runId, 'succeeded'); } finally { worker.stop(); }
+   // The first Python process has exited. Read through a new live OLO server,
+   // rather than reusing any in-memory result or mocking the Gateway transport.
+   const completed = await invoke('resume');
+   expect(completed).toEqual({ ...pending, status: 'succeeded', message: '[SIM] ' + turn.transcript });
+   const stored = await db.agentRun.findUniqueOrThrow({ where: { id: pending.runId } });
+   expect(stored).toMatchObject({ userId, spaceId: lifeId, status: 'succeeded',
+    metadata: { productProfile: 'olo', nonInteractive: true, toolNames: [] } });
+   expect(await db.agentRun.count({ where: { spaceId: lifeId } })).toBe(1);
+   const steps = await db.runStep.findMany({ where: { runId: pending.runId } });
+   expect(steps).toHaveLength(1);
+   expect(steps[0]).toMatchObject({ kind: 'model_call', status: 'succeeded',
+    output: { text: completed.message, toolCalls: [] } });
+   expect(replayRuntime(pending.runId, await new PrismaRuntimeEventStore(db).read(pending.runId)).state).toBe('completed');
+  } finally {
+   worker.stop();
+   if (previous === undefined) delete process.env.OCEAN_OLO_AGENT_BINDING;
+   else process.env.OCEAN_OLO_AGENT_BINDING = previous;
+   await db.agentRun.deleteMany({ where: { spaceId: lifeId } });
+   await db.session.deleteMany({ where: { spaceId: lifeId } });
+   await db.membership.deleteMany({ where: { spaceId: lifeId } });
+   await db.space.delete({ where: { id: lifeId } });
+   await db.apiKey.deleteMany({ where: { id: credential.id } });
+  }
+ }, 60000);
+
  it('forks the latest Gateway message branch into independent records', async () => {
   const original = await db.session.create({ data: { userId, spaceId, channel: 'cli', title: 'Fork fixture' } });
   const root = await db.message.create({ data: { sessionId: original.id, role: 'user', content: 'Root', createdAt: new Date(1000) } });
@@ -516,6 +668,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   registry.register(createRegistrySkillTool(db));
   const restorePolicy = restrictFixtureSkillsToManagedPolicy([slug]);
   let fixtureRunId: string | undefined;
+  const capture = startProductTraceCapture();
   try {
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
     .send({ space: { id: spaceId, type: 'work' }, input: 'Gateway fork fixture: ' + slug, metadata: { nonInteractive: true, toolNames: ['activate_skill', 'echo'] } }).expect(201);
@@ -531,6 +684,13 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    const journal = await new PrismaRuntimeEventStore(db).read(runId);
    expect(journal).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'tool.settled', outcome: 'succeeded', result: expect.objectContaining({ result: 'FORK_CHILD_RESULT' }) })]));
    expect(replayRuntime(runId, journal).activeSkills).not.toContain(skill.id);
+   const delegation = steps.find(step => step.kind === 'subagent')!;
+   expect(delegation).toBeDefined();
+   worker.stop(); await capture.finish();
+   const lifecycle = capture.spans.filter(span => span.name === 'ocean.subagent.lifecycle' && span.attrs['ocean.child.run.id'] === child.id);
+   expect(lifecycle.map(span => span.attrs['ocean.subagent.state']).sort()).toEqual(['queued', 'succeeded']);
+   for (const span of lifecycle) expect(span.attrs).toMatchObject({ 'ocean.run.id': runId, 'ocean.step.id': delegation.id });
+   for (const secret of [slug, skill.id, 'FORK_PRIVATE_GUIDANCE', 'FORK_CHILD_RESULT']) expect(JSON.stringify(capture.spans)).not.toContain(secret);
   } finally {
    worker.stop();
    try {
@@ -539,13 +699,15 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      if (run && !['succeeded', 'failed', 'cancelled'].includes(run.status))
       await request(app.getHttpServer()).post(`/api/runs/${fixtureRunId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
     }
-   } finally { restorePolicy(); await db.skill.deleteMany({ where: { id: skill.id } }); }
+   } finally { await capture.close(); restorePolicy(); await db.skill.deleteMany({ where: { id: skill.id } }); }
   }
  }, 20000);
 
  it('persists creation and runs a real model/tool continuation through the worker queue', async () => {
+  const capture = startProductTraceCapture();
+  try {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
-   .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 echo' }).expect(201);
+   .set('x-ocean-test-trace', '1').send({ space: { id: spaceId, type: 'work' }, input: '调用工具 echo' }).expect(201);
   const runId = response.body.run?.id ?? response.body.id;
   expect(typeof runId).toBe('string');
   expect(await db.outboxEvent.count({ where: { aggregateId: runId, topic: 'run.requested', status: 'pending' } })).toBe(1);
@@ -566,6 +728,26 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   ]));
   expect(runtimeEvents.filter(event => event.type === 'run.transitioned').at(-1))
    .toMatchObject({ type: 'run.transitioned', to: 'completed' });
+  const deliveries = await db.outboxEvent.findMany({ where: { aggregateId: runId, topic: { in: ['run.requested', 'tool.requested'] } }, orderBy: { createdAt: 'asc' } });
+  expect(deliveries).toHaveLength(3);
+  await capture.finish();
+  const spans = capture.spans.filter(s => s.attrs['ocean.run.id'] === runId && s.name.startsWith('ocean.worker.') && s.name.endsWith('_delivery'));
+  expect(spans).toHaveLength(3);
+  for (const row of deliveries.filter(row => row.traceparent !== null)) {
+   const consumer = spans.find(s => s.attrs['ocean.job.id'] === row.id)!;
+   const producer = capture.spans.find(s => row.traceparent === `00-${s.traceId}-${s.spanId}-01`)!;
+   expect(producer).toBeDefined();
+   expect(consumer.links).toEqual([{ traceId: producer.traceId, spanId: producer.spanId }]);
+   expect(consumer.traceId).not.toBe(producer.traceId);
+  }
+  expect(deliveries.filter(row => row.traceparent !== null)).toHaveLength(3);
+  const http = capture.spans.find(s => s.name === 'ocean.test.http.server')!;
+  expect(http).toBeDefined();
+  const first = spans.find(s => s.links.some(link => link.traceId === http.traceId && link.spanId === http.spanId))!;
+  expect(first).toBeDefined();
+  expect(first.name).toBe('ocean.worker.model_delivery');
+  expect(JSON.stringify(spans)).not.toContain('调用工具 echo');
+  } finally { worker.stop(); await capture.close(); }
  }, 15000);
  it('acknowledges a duplicate run delivery while one persisted tool is still pending', async () => {
   const initialRequests = providerContract.requests.length;
@@ -593,7 +775,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    if (!firstJob) throw new Error('Fixture run delivery not claimed');
    const started = await runRunner.execute(firstJob);
    if (started.status !== 'succeeded') throw new Error('First model turn failed: ' + JSON.stringify(started));
-   expect(await outbox.markProcessed(first.id, lease)).toBe(true);
+   expect(await outbox.markProcessed(first.id, lease, firstJob.attempts)).toBe(true);
    const tool = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, topic: 'tool.requested' } });
    await db.outboxEvent.update({ where: { id: tool.id }, data: { availableAt: new Date('2099-01-01T00:00:00Z') } });
    const duplicate = await db.outboxEvent.create({ data: {
@@ -629,6 +811,40 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    registry.register(echo);
    providerContract.requests.splice(initialRequests);
   }
+ }, 20000);
+ it('observes actual SDK retries inside one persisted Worker model call without exposing provider content', async () => {
+  const capture = startProductTraceCapture();
+  const marker = 'OCEAN_PROVIDER_RETRY_PROBE:' + randomUUID();
+  const before = providerContract.requests.length;
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: marker,
+     metadata: { modelId: providerModelId, nonInteractive: true, toolNames: [] } }).expect(201);
+   const runId = response.body.run?.id ?? response.body.id;
+   worker.start(); await waitFor(runId, 'succeeded');
+   worker.stop(); await capture.finish();
+   const calls = providerContract.requests.slice(before).filter(req => req.messages.some(m => m.role === 'user' && m.content === marker));
+   expect(calls).toHaveLength(2);
+   expect(calls[0]).toEqual(calls[1]);
+   const modelSpans = capture.spans.filter(span => span.name === 'ocean.model.call' && span.attrs['ocean.run.id'] === runId);
+   expect(modelSpans).toHaveLength(1);
+   const attempts = capture.spans.filter(span => span.name === 'ocean.provider.attempt' && span.parentId === modelSpans[0].spanId)
+    .sort((a, b) => Number(a.attrs['ocean.provider.attempt']) - Number(b.attrs['ocean.provider.attempt']));
+   expect(attempts.map(span => span.attrs['ocean.provider.attempt'])).toEqual([1, 2]);
+   expect(attempts.map(span => span.attrs['ocean.operation.outcome'])).toEqual(['failed', 'succeeded']);
+   expect(attempts.every(span => span.attrs['ocean.host'] === 'worker' && span.attrs['ocean.provider.boundary'] === 'dispatch')).toBe(true);
+   expect(attempts[0].attrs['http.response.status_code']).toBe(503);
+   const retryEvents = modelSpans[0].events.filter(event => event.name === 'ocean.provider.retry_observed');
+   expect(retryEvents).toEqual([expect.objectContaining({ attributes: expect.objectContaining({
+    'ocean.provider.attempt': 2, 'ocean.provider.retry_wait_ms': expect.any(Number),
+   }) })]);
+   expect(Number(retryEvents[0].attributes?.['ocean.provider.retry_wait_ms'])).toBeGreaterThanOrEqual(0);
+   const serialized = JSON.stringify(attempts);
+   expect(serialized).not.toContain(marker);
+   expect(serialized).not.toContain('PRIVATE_RETRY_RESPONSE_CANARY');
+   expect(serialized).not.toContain('OCEAN_PROVIDER_OK');
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(1);
+  } finally { worker.stop(); await capture.close(); }
  }, 20000);
  it('completes three provider tool rounds through HTTP, persisted Worker and final model response', async () => {
   const initialRequests = providerContract.requests.length;
@@ -922,6 +1138,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   registry.register(createRegistrySkillTool(db));
   const restorePolicy = restrictFixtureSkillsToManagedPolicy([slug, foreignSlug, manualSlug]);
   const before = providerContract.requests.length;
+  const capture = startProductTraceCapture();
   try {
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' }).send({
     space: { id: spaceId, type: 'work' }, input: 'OCEAN_DYNAMIC_SKILL: ' + slug,
@@ -944,6 +1161,12 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect.objectContaining({ type: 'tool.settled', outcome: 'succeeded', result: expect.objectContaining({ instructions: 'DYNAMIC_GUIDANCE two files' }) })]));
    expect(replayRuntime(runId, journal).activeSkills).toContain(owned.id);
    expect(await db.runApproval.count({ where: { runId } })).toBe(0);
+   worker.stop();
+   await capture.finish();
+   const activations = capture.spans.flatMap(span => span.events).filter(event => event.name === 'ocean.skill.activated' && event.attributes?.['ocean.run.id'] === runId);
+   expect(activations).toHaveLength(1);
+   expect(activations[0].attributes).toMatchObject({ 'ocean.host': 'worker', 'ocean.skill.mode': 'invoked' });
+   for (const secret of [slug, owned.id, 'DYNAMIC_GUIDANCE', 'FOREIGN_CATALOG_SECRET', 'MANUAL_CATALOG_SECRET']) expect(JSON.stringify(capture.spans)).not.toContain(secret);
    // Restoring the durable binding must not consult a newer body or widen the
    // original empty scope. Withdrawal still invalidates its visibility.
    const policy = new PermissionService(policyHome);
@@ -953,7 +1176,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    await db.skill.delete({ where: { id: owned.id } });
    await expect(activeRegistrySkills(db, runId, userId, authorize)).rejects.toThrow('visibility changed');
   } finally {
-   worker.stop(); restorePolicy();
+   worker.stop(); await capture.close(); restorePolicy();
    await db.skill.deleteMany({ where: { slug: { in: [slug, foreignSlug, manualSlug] } } });
    await db.user.delete({ where: { id: foreign } });
   }
@@ -1292,6 +1515,67 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(await db.runStep.count({ where: { runId, kind: 'tool_call', status: 'succeeded' } })).toBe(1);
   } finally { worker.stop(); registry.register(echo); }
  }, 15000);
+ it('authorizes the current or another CLI account without switching the browser session', async () => {
+  const browserId = randomUUID();
+  const otherId = randomUUID();
+  const browserEmail = browserId + '@example.invalid';
+  const otherEmail = otherId + '@example.invalid';
+  const password = randomBytes(24).toString('hex');
+  const passwordHash = await bcrypt.hash(password, 10);
+  await db.user.createMany({ data: [
+   { id: browserId, workId: browserId, email: browserEmail, password: passwordHash, name: 'Browser account' },
+   { id: otherId, workId: otherId, email: otherEmail, password: passwordHash, name: 'Other account' },
+  ] });
+  const server = app.getHttpServer();
+  const authorize = '/api/auth/oauth/authorize';
+  const redeem = '/api/auth/oauth/token';
+  const redirectUri = 'http://127.0.0.1:4321/callback';
+  try {
+   const login = await request(server).post('/api/auth/login').send({ email: browserEmail, password }).expect(201);
+   const sessionCookie = login.get('Set-Cookie')![0].split(';')[0];
+   for (const [mode, currentCookie, expectedUser] of [
+    ['current', sessionCookie, browserId],
+    ['password', sessionCookie, otherId],
+    ['password', '', otherId],
+   ]) {
+    const state = randomBytes(16).toString('hex');
+    const verifier = randomBytes(32).toString('base64url');
+    const page = await request(server).get(authorize).set('Cookie', currentCookie).query({
+     response_type: 'code', redirect_uri: redirectUri, state,
+     code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+    }).expect(200);
+    expect(page.text.includes('id="continueAccount"')).toBe(Boolean(currentCookie));
+    if (currentCookie) expect(page.text).toContain(browserEmail);
+
+    const config = JSON.parse(page.text.match(/const config = (.*?);const form/)![1]);
+    const oauthCookie = page.get('Set-Cookie')![0].split(';')[0];
+    const cookies = [currentCookie, oauthCookie].filter(Boolean).join('; ');
+    const body = { transaction: config.transaction, mode, ...(mode === 'password' ? { email: otherEmail, password } : {}) };
+    await request(server).post(authorize).set('Cookie', currentCookie).send(body).expect(401);
+    const response = await request(server).post(authorize).set('Cookie', cookies).send(body).expect(201);
+    expect(response.get('Set-Cookie')).not.toEqual(expect.arrayContaining([expect.stringMatching(/^ocean_session=/)]));
+    await request(server).post(authorize).set('Cookie', cookies).send(body).expect(409);
+
+    const callback = new URL(response.body.callbackUrl);
+    expect(callback.origin + callback.pathname).toBe(redirectUri);
+    expect(callback.searchParams.get('state')).toBe(state);
+    const exchange = { code: callback.searchParams.get('code'), redirect_uri: redirectUri, code_verifier: verifier };
+    await request(server).post(redeem).send({ ...exchange, code_verifier: 'x'.repeat(43) }).expect(401);
+    await request(server).post(redeem).send({ ...exchange, redirect_uri: 'http://127.0.0.1:5432/callback' }).expect(401);
+    const result = await request(server).post(redeem).send(exchange).expect(201);
+    expect(result.body.workId).toBe(expectedUser);
+    await request(server).post(redeem).send(exchange).expect(401);
+   }
+   expect(await db.loginSession.count({ where: { userId: otherId } })).toBe(0);
+   expect(await db.loginSession.count({ where: { userId: browserId } })).toBe(1);
+  } finally {
+   const userIds = { in: [browserId, otherId] };
+   await db.authCode.deleteMany({ where: { userId: userIds } });
+   await db.apiKey.deleteMany({ where: { userId: userIds } });
+   await db.loginSession.deleteMany({ where: { userId: userIds } });
+   await db.user.deleteMany({ where: { id: userIds } });
+  }
+ }, 20000);
   (process.env.OCEAN_BROWSER_GATEWAY_TEST === '1' ? it : it.skip)('signs in through real Chromium Gateway OAuth and compiled CLI', async () => {
    const password = randomBytes(24).toString('hex');
    const email = userId + '@example.invalid';
@@ -1312,9 +1596,17 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect(codes[0].consumed).toBe(true);
     await request(app.getHttpServer()).post('/api/auth/oauth/token').send({ code: codes[0].code }).expect(401);
     expect(await db.apiKey.count({ where: { userId } })).toBe(1);
-    const code = await new OAuthService(db).generateAuthCode(userId, userId);
+    const verifier = randomBytes(32).toString('base64url');
+    const redirectUri = 'http://127.0.0.1:4321/callback';
+    const code = await new OAuthService(db).generateAuthCode(userId, userId, {
+     requestId: randomBytes(32).toString('hex'), redirectUri,
+     codeChallenge: createHash('sha256').update(verifier).digest('base64url'),
+    });
+    await request(app.getHttpServer()).post('/api/auth/oauth/token')
+     .send({ code, redirect_uri: redirectUri, code_verifier: randomBytes(32).toString('base64url') }).expect(401);
     const attempts = await Promise.all(Array.from({ length: 8 }, () =>
-     request(app.getHttpServer()).post('/api/auth/oauth/token').send({ code })));
+     request(app.getHttpServer()).post('/api/auth/oauth/token')
+      .send({ code, redirect_uri: redirectUri, code_verifier: verifier })));
     expect(attempts.filter(r => r.status === 201)).toHaveLength(1);
     expect(attempts.filter(r => r.status === 401)).toHaveLength(7);
     expect(await db.apiKey.count({ where: { userId } })).toBe(2);
@@ -1357,6 +1649,12 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      .send({ space: { id: spaceId, type: 'work' }, input: message.content,
       metadata: { sessionId: session.id, chatUserMessageId: message.id, modelId: providerModelId } }).expect(201);
     await waitFor(response.body.run.id, 'waiting_for_input');
+    const journal = await new PrismaRuntimeEventStore(db).read(response.body.run.id);
+    const waiting = replayRuntime(response.body.run.id, journal);
+    expect(waiting.state).toBe('awaiting_approval');
+    expect(waiting.queuedTools['provider-inquiry']).toMatchObject({toolName:'AskUserQuestion'});
+    expect(waiting.pendingTools['provider-inquiry']).toBeUndefined();
+    expect(await db.runStep.count({where:{runId:response.body.run.id,kind:'tool_call',status:'succeeded'}})).toBe(0);
     const pending = await request(app.getHttpServer()).get('/api/chat/sessions/' + session.id + '/pending-interaction')
      .auth(credential, { type: 'bearer' }).expect(200);
     expect(pending.body.interaction).toMatchObject({ kind: 'inquiry', data: { runId: response.body.run.id } });
@@ -1401,7 +1699,10 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      await waitFor(run.id, 'succeeded');
      if (kind === 'Inquiry') {
       const step = await db.runStep.findFirstOrThrow({ where: { runId: run.id, kind: 'tool_call', checkpoint: { path: ['inquiry'], equals: true } } });
-      expect(step).toMatchObject({ status: 'succeeded', output: { status: 'answered', answers: { 'Choose a color': 'Blue' } } });
+      expect(step).toMatchObject({ status: 'succeeded', input: {name:'AskUserQuestion'}, checkpoint:{inquiry:true, coreInquiry:expect.any(Object),questionPolicyVersion:expect.any(String)}, output: { status: 'answered', answers: { 'Choose a color': 'Blue' } } });
+      const journal = await new PrismaRuntimeEventStore(db).read(run.id);
+      expect(journal.filter(event => event.type === 'tool.settled' && event.invocationId === 'provider-inquiry')).toHaveLength(1);
+      expect(replayRuntime(run.id, journal).state).toBe('completed');
      }
      expect(await db.message.count({ where: { sessionId, role: 'assistant', content: 'OCEAN_PROVIDER_OK' } })).toBe(1);
      expect((await new PrismaRuntimeEventStore(db).read(run.id)).map(event => event.type)).toContain('run.completion_verified');
@@ -1518,6 +1819,39 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(1);
  }, 15000);
 
+ it('links a synthesized recovery delivery to the persisted producer without replaying completed queue rows', async () => {
+  const capture = startProductTraceCapture();
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .set('x-ocean-test-trace', '1').send({ space: { id: spaceId, type: 'work' }, input: 'recovery trace private fixture' }).expect(201);
+   const runId = response.body.run.id;
+   const previous = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, topic: 'run.requested' } });
+   expect(previous.traceparent).toMatch(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
+   await db.outboxEvent.update({ where: { id: previous.id }, data: { status: 'processed', processedAt: new Date() } });
+   await db.agentRun.update({ where: { id: runId }, data: { status: 'running', executionToken: 'dead-worker',
+    executionJobId: previous.id, executionAttempt: 1, updatedAt: new Date(Date.now() - 600000) } });
+   await worker.onModuleInit();
+   await waitFor(runId, 'succeeded');
+   const deadline = Date.now() + 5000;
+   while (await db.outboxEvent.count({ where: { aggregateId: runId, status: 'processed' } }) !== 2) {
+    if (Date.now() > deadline) throw new Error('Recovery delivery acknowledgement missing');
+    await new Promise(resolve => setTimeout(resolve, 50));
+   }
+   worker.stop();
+   const replacement = await db.outboxEvent.findFirstOrThrow({ where: { aggregateId: runId, id: { not: previous.id } } });
+   expect(replacement.traceparent).toBe(previous.traceparent);
+   expect(await db.outboxEvent.count({ where: { aggregateId: runId } })).toBe(2);
+   expect(await db.runStep.count({ where: { runId, kind: 'model_call', status: 'succeeded' } })).toBe(1);
+   await capture.finish();
+   const producer = capture.spans.find(s => s.name === 'ocean.test.http.server')!;
+   const consumers = capture.spans.filter(s => s.name === 'ocean.worker.model_delivery' && s.attrs['ocean.run.id'] === runId);
+   expect(consumers).toHaveLength(1);
+   expect(consumers[0].attrs['ocean.job.id']).toBe(replacement.id);
+   expect(consumers[0].links).toEqual([{ traceId: producer.traceId, spanId: producer.spanId }]);
+   expect(JSON.stringify(consumers)).not.toContain('recovery trace private fixture');
+  } finally { worker.stop(); await capture.close(); }
+ }, 15000);
+
  it('recovers an orphan after startup through the real PostgreSQL worker and projects one event identity', async () => {
   const previousStale = process.env.WORKER_STALE_MS;
   const previousPoll = process.env.WORKER_POLL_MS;
@@ -1620,12 +1954,15 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
    expect(age.ms).toBeLessThan(3000);
    await db.$executeRaw`UPDATE outbox_events SET "lockedAt" = NOW() - INTERVAL '31 seconds' WHERE id = ${first.id}`;
    expect(await outbox.renewLease(first.id, 'heartbeat-original', duration, first.attempts)).toBe(false);
-   const second = (await outbox.claimRunRequests('heartbeat-contender', 100, duration))
+   const second = (await outbox.claimRunRequests('heartbeat-original', 100, duration))
     .find(job => job.id === first.id);
    expect(second?.attempts).toBe(first.attempts + 1);
    expect(await outbox.renewLease(first.id, 'heartbeat-contender', duration, first.attempts)).toBe(false);
-   expect(await outbox.renewLease(first.id, 'heartbeat-contender', duration, first.attempts + 1)).toBe(true);
+   expect(await outbox.renewLease(first.id, 'heartbeat-original', duration, first.attempts + 1)).toBe(true);
    expect(await outbox.renewLease(first.id, 'heartbeat-original', duration, first.attempts)).toBe(false);
+   expect(await outbox.markProcessed(first.id, 'heartbeat-original', first.attempts)).toBe(false);
+   expect(await outbox.markFailed(first.id, 'heartbeat-original', 'stale attempt', 1000, first.attempts)).toBe(false);
+   expect(await outbox.markProcessed(first.id, 'heartbeat-original', first.attempts + 1)).toBe(true);
   } finally {
    await db.outboxEvent.deleteMany({ where: { aggregateId: runId } });
    await db.agentRun.delete({ where: { id: runId } });
@@ -3243,6 +3580,8 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  }, 30000);
 
  it('cancels descendants immediately with the parent before another Worker poll', async () => {
+  const capture = startProductTraceCapture();
+  try {
   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
    .send({ space: { id: spaceId, type: 'work' }, input: 'cancel tree' }).expect(201);
   const parentId = response.body.run.id;
@@ -3256,8 +3595,44 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   expect((await db.agentRun.findMany({ where: { id: { in: ids } } })).every(run => run.status === 'cancelled' && run.executionToken === null)).toBe(true);
   expect(await db.outboxEvent.count({ where: { aggregateId: { in: ids }, status: 'pending', topic: { in: ['run.requested', 'tool.requested'] } } })).toBe(0);
   expect(await db.runStep.findFirstOrThrow({ where: { runId: grandchild.body.id, kind: 'tool_call' } })).toMatchObject({ status: 'unknown', output: null });
-  expect((await db.runStep.findMany({ where: { runId: { in: ids }, kind: 'subagent' } })).every(step => step.status === 'failed')).toBe(true);
+  const steps = await db.runStep.findMany({ where: { runId: { in: ids }, kind: 'subagent' } });
+  expect(steps).toHaveLength(2);
+  expect(steps.every(step => step.status === 'failed')).toBe(true);
+  await request(app.getHttpServer()).post(`/api/runs/${parentId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+  await capture.finish();
+  for (const step of steps) {
+   const childId = (step.checkpoint as { childRunId: string }).childRunId;
+   const lifecycle = capture.spans.filter(span => span.name === 'ocean.subagent.lifecycle' && span.attrs['ocean.child.run.id'] === childId);
+   expect(lifecycle.map(span => span.attrs['ocean.subagent.state']).sort()).toEqual(['cancelled', 'queued']);
+   for (const span of lifecycle) expect(span.attrs).toMatchObject({ 'ocean.run.id': step.runId, 'ocean.step.id': step.id });
+  }
+  for (const secret of ['cancel tree', 'child work', 'grandchild work']) expect(JSON.stringify(capture.spans)).not.toContain(secret);
+  } finally { await capture.close(); }
  });
+
+ it('exports direct child cancellation only after durable parent delegation settlement', async () => {
+  const capture = startProductTraceCapture();
+  try {
+   const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
+    .send({ space: { id: spaceId, type: 'work' }, input: 'direct child private parent' }).expect(201);
+   const parentId = response.body.run.id;
+   const child = await request(app.getHttpServer()).post(`/api/runs/${parentId}/subagents`).auth(auth(), { type: 'bearer' })
+    .send({ toolCallId: 'direct-child-cancel', agent: 'worker', prompt: 'direct child private prompt' }).expect(201);
+   const childId = child.body.id;
+   await request(app.getHttpServer()).post(`/api/runs/${childId}/cancel`).auth(auth(), { type: 'bearer' }).send({}).expect(201);
+   worker.start();
+   await waitFor(parentId, 'failed');
+   worker.stop();
+   const step = await db.runStep.findFirstOrThrow({ where: { runId: parentId, kind: 'subagent' } });
+   expect(step).toMatchObject({ status: 'failed', output: { childRunId: childId, status: 'cancelled' } });
+   expect((await db.agentRun.findUniqueOrThrow({ where: { id: childId } })).status).toBe('cancelled');
+   await capture.finish();
+   const lifecycle = capture.spans.filter(span => span.name === 'ocean.subagent.lifecycle' && span.attrs['ocean.child.run.id'] === childId);
+   expect(lifecycle.map(span => span.attrs['ocean.subagent.state']).sort()).toEqual(['cancelled', 'queued']);
+   for (const span of lifecycle) expect(span.attrs).toMatchObject({ 'ocean.run.id': parentId, 'ocean.step.id': step.id });
+   expect(JSON.stringify(capture.spans)).not.toContain('direct child private');
+  } finally { worker.stop(); await capture.close(); }
+ }, 15000);
 
  it('closes the active child provider stream when its parent is cancelled', async () => {
   const previous = process.env.OCEAN_SUBAGENT_POLICIES;
@@ -3337,6 +3712,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     .send({ toolCallId: 'scoped-mcp-child', agent: 'scoped-mcp-reader', prompt: 'Gateway scoped MCP fixture: ' + server }).expect(201);
    return child.body.id as string;
   };
+  const capture = startProductTraceCapture();
   try {
    const allowed = await create(kind === 'inline' ? 'docs stateful' : 'docs');
    worker.start(); await waitFor(allowed, 'waiting_for_approval');
@@ -3364,7 +3740,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     const claimed = await competing.claimRunRequests('competing-inline-worker', 100);
     try { expect(claimed.some(job => job.payload.runId === allowed)).toBe(false); }
     finally {
-     for (const job of claimed) await competing.markFailed(job.id, 'competing-inline-worker', 'Affinity fixture release', 1000);
+     for (const job of claimed) await competing.markFailed(job.id, 'competing-inline-worker', 'Affinity fixture release', 1000, job.attempts);
     }
     worker.start();
    }
@@ -3405,6 +3781,17 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect(loadConfig).not.toHaveBeenCalled();
     await waitFor(parents[2], 'failed');
    }
+   worker.stop(); await capture.finish();
+   const calls = capture.spans.filter(span => span.name === 'ocean.mcp.call_tool');
+   expect(calls).toHaveLength(executed);
+   for (const span of calls) expect(span.attrs).toMatchObject({ 'ocean.host': 'gateway' });
+   expect(capture.spans.some(span => span.name === 'ocean.mcp.connect')).toBe(true);
+   expect(capture.spans.some(span => span.name === 'ocean.mcp.list_tools')).toBe(true);
+   for (const [childId, state] of [[allowed, 'succeeded'], [denied, 'failed']] as const) {
+    const lifecycle = capture.spans.filter(span => span.name === 'ocean.subagent.lifecycle' && span.attrs['ocean.child.run.id'] === childId);
+    expect(lifecycle.map(span => span.attrs['ocean.subagent.state']).sort()).toEqual(['queued', state].sort());
+   }
+   for (const secret of ['SCOPED_MCP_RESULT', 'scoped-mcp-reader', spec.args[0], 'Gateway scoped MCP fixture']) expect(JSON.stringify(capture.spans)).not.toContain(secret);
   } finally {
    worker.stop();
    for (const id of parents) {
@@ -3412,7 +3799,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     if (run && !['succeeded', 'failed', 'cancelled'].includes(run.status))
      await request(app.getHttpServer()).post(`/api/runs/${id}/cancel`).auth(auth(), { type: 'bearer' }).send({}).timeout(3000).catch(() => {});
    }
-   getSpy.mockRestore(); listSpy.mockRestore(); await mcp.onModuleDestroy();
+   getSpy.mockRestore(); listSpy.mockRestore(); await mcp.onModuleDestroy(); await capture.close();
    if (previous === undefined) delete process.env.OCEAN_SUBAGENT_POLICIES; else process.env.OCEAN_SUBAGENT_POLICIES = previous;
   }
  }, 45000);
@@ -4149,7 +4536,11 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect.objectContaining({ request_id: 'interrupt', subtype: 'success' }),
    ]);
    expect(providerContract.requests.slice(firstRequest)).toHaveLength(2);
-   expect(providerContract.requests.at(-1)?.messages).toContainEqual(expect.objectContaining({ role: 'system', content: 'Control fixture' }));
+   // The custom prompt must survive interruption, together with the exact
+   // shared planning guidance. Neither may be lost or replaced on resume.
+   expect(providerContract.requests.at(-1)?.messages).toContainEqual(expect.objectContaining({
+    role: 'system', content: ['Control fixture', taskAnalysisInstructions].join('\n\n'),
+   }));
   } finally {
    child.kill();
    lines.close();
@@ -4161,3 +4552,24 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
  }, 30000);
 
 });
+
+
+// Capture actual host SDK exports, not synthetic calls to telemetry helpers.
+function startProductTraceCapture() {
+ const spans: Array<{ name: string; traceId: string; spanId: string; parentId?: string; links: Array<{ traceId: string; spanId: string }>; attrs: Record<string, unknown>; events: Array<{ name: string; attributes?: Record<string, unknown> }> }> = [];
+ const sdk = new NodeSDK({
+  autoDetectResources: false, instrumentations: [], metricReaders: [], logRecordProcessors: [],
+  traceExporter: {
+   export(batch, callback) {
+    for (const span of batch) spans.push({ name: span.name, traceId: span.spanContext().traceId, spanId: span.spanContext().spanId, parentId: span.parentSpanContext?.spanId, links: span.links.map(link => ({ traceId: link.context.traceId, spanId: link.context.spanId })), attrs: { ...span.attributes }, events: span.events.map(event => ({ name: event.name, attributes: event.attributes })) });
+    callback({ code: 0 });
+   },
+   async shutdown() {},
+  },
+ });
+ sdk.start();
+ let stopped: Promise<void> | undefined;
+ return { spans, finish: () => stopped ??= sdk.shutdown(), close: async () => {
+  try { await (stopped ??= sdk.shutdown()); } finally { trace.disable(); context.disable(); }
+ } };
+}

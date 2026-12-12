@@ -171,7 +171,7 @@ export function replayRuntime(runId: string, events: readonly RuntimeEvent[]): R
           (event.transcriptRecorded !== undefined && event.transcriptRecorded !== true))
         throw new Error('Invalid tool rejection event');
       if (event.transcriptRecorded === true) {
-        if (event.reason !== 'approval' || state !== 'executing_tools' ||
+        if (!['policy', 'approval', 'input'].includes(event.reason) || state !== 'executing_tools' ||
             !Object.hasOwn(queuedTools, event.invocationId) ||
             queuedTools[event.invocationId].toolName !== event.toolName ||
             Object.hasOwn(pendingTools, event.invocationId))

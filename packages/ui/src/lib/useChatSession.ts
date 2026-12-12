@@ -14,6 +14,7 @@ interface UseChatSessionProps {
   token: string | null;
   selectedModelId: string;
   reasoningEffort?: ReasoningEffort;
+  permissionMode?: string;
   isSearchMode: boolean;
   isKnowledgeMode: boolean;
   onStreamFinished: (id: string) => Promise<void>;
@@ -27,6 +28,7 @@ export function useChatSession({
   token,
   selectedModelId,
   reasoningEffort,
+  permissionMode,
   isSearchMode,
   isKnowledgeMode,
   onStreamFinished,
@@ -171,6 +173,8 @@ export function useChatSession({
       headers: Object.fromEntries(headers.entries()),
       body: {
         ...options.body,
+        ...(permissionMode && { interactionMode: permissionMode === 'auto' ? 'auto' : 'manual' }),
+        ...(permissionMode === 'plan' && { planOnly: true }),
         modelId: selectedModelId,
         reasoningEffort,
         search: isSearchMode,
@@ -180,7 +184,7 @@ export function useChatSession({
         parentId,
       }
     });
-  }, [sendMessage, token, selectedModelId, reasoningEffort, isSearchMode, isKnowledgeMode, sessionId, spaceId, currentLeafId]);
+  }, [sendMessage, token, selectedModelId, reasoningEffort, permissionMode, isSearchMode, isKnowledgeMode, sessionId, spaceId, currentLeafId]);
 
   // 切换分支
   const switchBranch = useCallback((nodeId: string) => {

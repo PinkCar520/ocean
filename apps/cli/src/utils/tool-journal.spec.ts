@@ -1,3 +1,5 @@
+import { messagesFromDecision } from '../llm/messages.js';
+import { projectToolResultsForModel } from '../llm/messageNormalization.js';
 import { it, expect } from 'vitest';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -166,4 +168,70 @@ it('projects only a validated session summary and binds its read exemption to th
   await restarted.saveCompaction(session.id, workspace, { covered: 1, digest: 'invalid', summary: 'invalid summary' });
   expect(restarted.sessionMemoryPath(session.id, workspace)).toBeUndefined();
  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('does not persist text output solely because of presentation size', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'journal-ui-budget-')));
+  try {
+    const workspace = join(root, 'workspace');
+    await mkdir(workspace);
+    const store = new SessionStore(join(root, 'sessions'));
+    const session = await store.create(workspace);
+    const output = { data: { stdout: 'short semantic output', stderr: '' },
+      ui: { uiType: 'code_block', props: { output: 'UI-only '.repeat(10000) } } };
+    const result = await store.executeToolCall(session.id, workspace, 'ui-only', 'bash', {}, async () => output, normalizeToolOutput);
+    expect(result).toEqual(output);
+    expect(result.persistedOutput).toBeUndefined();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('projects the largest settled batch result, preserving the original journal and restart evidence', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'journal-batch-budget-')));
+  try {
+    const workspace = join(root, 'workspace'), storage = join(root, 'sessions');
+    await mkdir(workspace);
+    const store = new SessionStore(storage);
+    const session = await store.create(workspace);
+    const other = await store.create(workspace);
+    const calls = Array.from({ length: 9 }, (_, i) => ({ id: 'batch-' + i, name: 'bash', input: {} }));
+    const messages: ModelMessage[] = [{ role: 'user', content: 'Inspect project outputs' }];
+    const outputs = [];
+    for (let i = 0; i < calls.length; i++) {
+      const call = calls[i];
+      const output = { data: { stdout: 'x'.repeat(i === 8 ? 29000 : 23000), stderr: '' } };
+      const receipt = await store.executeToolCall(session.id, workspace, call.id, call.name, {},
+        async () => output, normalizeToolOutput);
+      expect(receipt.persistedOutput).toBeUndefined();
+      outputs.push(output);
+      messages.push(...messagesFromDecision({ kind: 'tools', calls: [call] }, receipt,
+        { id: 'batch', index: i, size: calls.length }));
+    }
+    await store.save(session.id, workspace, messages);
+    const original = structuredClone(messages);
+    const projected = await store.projectToolBatches(session.id, workspace, messages);
+    const results = projected.flatMap(message => message.role === 'tool' ? message.content : []);
+    const references = results.filter(part => part.type === 'tool-result' && part.output.type === 'json' &&
+      (part.output.value as any)?.persistedOutput);
+    expect(references).toHaveLength(1);
+    const largest = references[0];
+    if (largest.type !== 'tool-result' || largest.output.type !== 'json') throw new Error('Missing projected result');
+    expect(largest.toolCallId).toBe('batch-8');
+    const file = (largest.output.value as any).persistedOutput.filepath;
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(outputs[8]);
+    expect(store.toolResultResource(session.id, workspace, file, file)).toBeDefined();
+    expect(store.toolResultResource(other.id, workspace, file, file)).toBeUndefined();
+    expect(messages).toEqual(original);
+    expect((await store.loadPersisted(session.id, workspace)).messages).toEqual(original);
+    expect(JSON.stringify(projectToolResultsForModel(projected).filter(m => m.role === 'tool')).length).toBeLessThan(200000);
+    const restarted = new SessionStore(storage);
+    expect(await restarted.projectToolBatches(session.id, workspace, (await restarted.loadPersisted(session.id, workspace)).messages)).toEqual(projected);
+    const replay = vi.fn();
+    expect(await restarted.executeToolCall(session.id, workspace, 'batch-8', 'bash', {}, replay, normalizeToolOutput)).toEqual(outputs[8]);
+    expect(replay).not.toHaveBeenCalled();
+    await writeFile(file, 'tampered');
+    expect(restarted.toolResultResource(session.id, workspace, file, file)).toBeUndefined();
+    const grep = await store.executeToolCall(session.id, workspace, 'grep-threshold', 'grep', {},
+      async () => ({ data: { matches: ['x'.repeat(21000)] } }), normalizeToolOutput);
+    expect(grep.persistedOutput).toBeDefined();
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

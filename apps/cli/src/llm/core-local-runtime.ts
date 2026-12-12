@@ -1,9 +1,12 @@
+import { observeCliToolExecution } from '../observability/debugLog.js';
+import { withSessionDiagnostics } from '../observability/sessionScope.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import type { AgentMcpHost } from '../tools/index.js';
 import type { ModelMessage } from 'ai';
 import {
+  planningIntent,
   AgentExecutionEngine,
   traceCliRun, traceCliModel, traceCliTool,
   AgentRuntime,
@@ -27,12 +30,16 @@ import { conditionalSkillNames } from '../skills/conditionalSkills.js';
 import { manualSkillInput } from '../skills/manualInvocation.js';
 import { pluginShellPlan, settledPluginShellOutputs, projectPluginShellPrompt, projectForkShellPrompt, parsePluginShellSpans, type ForkShellRequest } from '../skills/pluginPromptShell.js';
 import { skillRevision } from '../skills/skill-revision.js';
-import { explicitShellCommand } from '../ui/shellCompletion.js';
+import { explicitShellCommand } from '../ui/composer/shellCompletion.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
+import { isPlanModeTool } from '../tools/planMode.js';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
 import type { AnyApprovalHandler } from './chat.js';
 import { recoveryStatePrompt } from './recovery-state.js';
-import { contextBudget, contextTokens, ContextCompactionError } from './compaction.js';
+import { contextBudget, contextTokens, ContextCompactionError, isPromptTooLongError } from './compaction.js';
+import { captureProviderContext, estimateProviderContext, type ProviderContextAnchor, type ProviderContextEstimator } from './tokens.js';
+import { providerMessages } from './provider-continuation.js';
+import { projectModelToolNames } from './model-tool-names.js';
 import { createAiSdkModelPort } from './core-model-adapter.js';
 import { createAiSdkStreamingModelPort } from './core-streaming-model-adapter.js';
 import { assistantMessageFromDecision, messagesFromDecision } from './messages.js';
@@ -49,11 +56,17 @@ const hasPrompt = (prompt: UserPrompt): boolean => typeof prompt === 'string' ? 
 const samePrompt = (a: UserPrompt, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 type CoreContextReservation = {
+  activePromptBatch?: { start: number; count: number };
   systemPrompt: string;
   historicalData: readonly ModelMessage[];
+  reactive?: boolean;
+  projectToolBatches?: (messages: ModelMessage[]) => Promise<ModelMessage[]>;
+  providerContextEstimate?: ProviderContextEstimator;
+  onCommittedCompaction?: () => void;
 };
 
 type CoreLocalOptions = {
+  planning?: 'only' | 'review';
   sessionStore: SessionStore;
   sessionId: string;
   runId: string;
@@ -66,6 +79,7 @@ type CoreLocalOptions = {
   /** The discovery catalog is the authority for Skill allowed-tools. */
   skills?: readonly LoadedSkill[];
   authorization: ToolAuthorization;
+  reportPolicyDenials?: boolean;
   completion: AgentCompletionPort<ModelMessage>;
   reconcileRecovery?: import('@ocean/core').AgentExecutionPorts<ModelMessage>['reconcileRecovery'];
   verifyTranscript?: import('@ocean/core').AgentExecutionPorts<ModelMessage>['verifyTranscript'];
@@ -83,6 +97,7 @@ type CoreLocalOptions = {
   onTranscript?: (messages: readonly ModelMessage[]) => void;
   onToolCall?: (name: string, input: unknown, toolCallId: string) => void;
   onToolResult?: (name: string, result: unknown, toolCallId: string) => void;
+  recordedToolApproval?: (toolCallId: string) => string | undefined;
   beforeToolUse?: (name: string, input: unknown, callId: string) => Promise<string | undefined>;
   afterToolUse?: (name: string, input: unknown, callId: string, output: unknown) => Promise<unknown>;
   onToolFailure?: (name: string, input: unknown, callId: string, error: unknown) => Promise<void>;
@@ -90,13 +105,20 @@ type CoreLocalOptions = {
   resume?: boolean;
 };
 
+// Interactive turns continue until completion or interruption. The durable
+// runtime represents turn limits as positive, JSON-serializable safe integers.
+export const INTERACTIVE_MODEL_TURN_LIMIT = Number.MAX_SAFE_INTEGER;
+
 export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' | 'resume'> & (
-  { runId: string; resume?: boolean } | { prompt: UserPrompt }
+  { runId: string; resume?: boolean } | { prompt: UserPrompt; followingPrompts?: readonly UserPrompt[] }
 )) {
   const events = new FileRuntimeEventStore(options.runtimeDirectory ?? join(homedir(), '.ocean', 'runtime'));
   if ('runId' in options) return executeCoreLocal(options, events);
 
-  const { sessionStore, sessionId, workspace, prompt } = options;
+  const { sessionStore, sessionId, workspace, prompt, followingPrompts = [] } = options;
+  if(followingPrompts.length && (!hasPrompt(prompt) || followingPrompts.some(item=>!hasPrompt(item)) ||
+    [prompt,...followingPrompts].some(item=>manualSkillInput(item,options.skills??[]) || explicitShellCommand(item))))
+    throw new Error('Only nonempty ordinary prompts may share a Core turn.');
   const session = await sessionStore.loadPersisted(sessionId, workspace);
   const candidates = session.coreTurn ? [session.coreTurn.runId]
     : session.messages.length ? await events.findSessionRuns(sessionId) : [];
@@ -130,14 +152,20 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
     const previous = promptIndex === undefined
       ? [...session.messages].reverse().find(message => message.role === 'user')
       : session.messages[promptIndex];
-    if (hasPrompt(prompt) && !samePrompt(prompt, previous?.content)) {
+    const count=session.coreTurn?.promptCount??1;
+    const matches=count===1 ? followingPrompts.length===0 && samePrompt(prompt,previous?.content)
+      : promptIndex!==undefined && JSON.stringify([prompt,...followingPrompts])===JSON.stringify(session.messages.slice(promptIndex,promptIndex+count).map(message=>message.content));
+    if (hasPrompt(prompt) && !matches) {
       throw new Error('An unfinished turn is pending. Run ocean -p --resume <session-id> without a prompt, or retry the saved prompt.');
     }
   } else if (!hasPrompt(prompt)) {
     throw new Error('No unfinished turn is available. Provide a new prompt.');
   }
   const runId = pending?.id ?? randomUUID();
-  await sessionStore.claimCoreTurn(session, runId, pending ? undefined : prompt);
+  const planning = options.planning ?? ([prompt, ...followingPrompts].some(value =>
+    typeof value === 'string' && planningIntent(value) !== 'execute') ? 'only' : undefined);
+  const recoveringPlan = !!pending && session.coreTurn?.restrictedPlanning === true;
+  await sessionStore.claimCoreTurn(session, runId, pending ? undefined : prompt, pending ? [] : followingPrompts, !!planning);
   try {
     const resume = Boolean(pending?.revision);
     if (resume) {
@@ -164,7 +192,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         const valid = history.some(event => event.type === 'tool.prepared')
           ? (await recovery.verifyToolJournal(sessionId, runId, history, false)) &&
             (!options.verifyToolJournal || await options.verifyToolJournal(sessionId, runId, history))
-          : (await recovery.verifyTranscript(sessionId)) &&
+          : (await recovery.verifyTranscript(sessionId, history)) &&
             (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history));
         const checked = readCoreFinalText(await sessionStore.loadPersisted(sessionId, workspace), runId);
         if (!valid || !checked || checked.text !== final.text ||
@@ -197,7 +225,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
           const valid = history.some(event => event.type === 'tool.prepared')
             ? (await recovery.verifyToolJournal(sessionId, runId, history, false)) &&
               (!options.verifyToolJournal || await options.verifyToolJournal(sessionId, runId, history))
-            : (await recovery.verifyTranscript(sessionId)) &&
+            : (await recovery.verifyTranscript(sessionId, history)) &&
               (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history));
           const checkedSession = await sessionStore.loadPersisted(sessionId, workspace);
           const checked = readCoreStopFeedback(checkedSession, runId, true);
@@ -222,7 +250,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         throw new Error('Previous final reply has no matching Run receipt; manual recovery is required.');
       await runtime.markInterrupted(runId);
     }
-    return await executeCoreLocal({ ...options, runId, resume }, events, true);
+    return await executeCoreLocal({ ...options, runId, resume, planning: recoveringPlan ? 'only' : planning }, events, true);
   } finally {
     await sessionStore.releaseCoreTurn(sessionId, workspace, runId);
   }
@@ -234,7 +262,7 @@ export async function runOceanCoreEphemeral(
 ) {
   const { prompt, ...execution } = options;
   if (!prompt.trim()) throw new Error('An ephemeral turn requires a prompt.');
-  return executeCoreLocal({ ...execution, runId: randomUUID(),
+  return executeCoreLocal({ ...execution, runId: randomUUID(), planning: planningIntent(prompt) !== 'execute' ? 'only' : execution.planning,
     initialMessages: [{ role: 'user', content: prompt }],
   }, new MemoryRuntimeEventStore());
 }
@@ -242,6 +270,7 @@ export async function runOceanCoreEphemeral(
 async function executeCoreLocal(
   options: Omit<CoreLocalOptions, 'sessionStore'> & {
     sessionStore?: SessionStore; initialMessages?: readonly ModelMessage[];
+    persistedDelegatedSession?: boolean;
     inheritedSkills?: readonly SessionSkillActivation[];
     forkShell?: ForkShellRequest;
     forkShellTools?: Record<string, any>;
@@ -250,11 +279,23 @@ async function executeCoreLocal(
   events: RuntimeEventStore,
   reserved = false,
 ): Promise<AgentExecutionResult> {
+  if (options.planning === 'only') {
+    const reads = new Set(['file_read', 'NotebookRead', 'grep', 'glob', 'ls']);
+    options = { ...options, delegation: undefined, agentMcpHost: undefined, skills: [],
+      tools: Object.fromEntries(Object.entries(options.tools).filter(([name]) => reads.has(name))),
+      systemPrompt: options.systemPrompt + '\nRead-only planning. Return a proposal in chat and stop. Do not implement or request execution.' };
+  } else if (options.planning === 'review') {
+    options = { ...options, delegation: undefined, agentMcpHost: undefined,
+      tools: Object.fromEntries(Object.entries(options.tools).filter(([name]) => !['delegate_task','activate_skill'].includes(name))),
+      systemPrompt: options.systemPrompt + '\nReview required. Write the proposed plan to the private plan file and use ExitPlanMode for explicit approval before implementation.' };
+  }
   const sessions = options.sessionStore;
   const serializeSessionWrite = options.serializeSessionWrite ?? (async <T>(write: () => Promise<T>) => write());
   if (!sessions && (reserved || options.resume)) throw new Error('Ephemeral turns cannot resume.');
   const unresolved = sessions && await sessions.hasUnresolvedToolOutcome(options.sessionId, options.workspace);
   const saved = sessions && await sessions.loadPersisted(options.sessionId, options.workspace);
+  const activePromptBatch = reserved && saved?.coreTurn?.runId===options.runId && saved.coreTurn.promptIndex!==undefined &&
+    (saved.coreTurn.promptCount??1)>1 ? {start:saved.coreTurn.promptIndex,count:saved.coreTurn.promptCount!} : undefined;
   const recoveredState = saved ? recoveryStatePrompt(saved) : '';
   const historicalData: readonly ModelMessage[] = recoveredState ? [{ role: 'user', content: recoveredState.trim() }] : [];
   // Only this fixed policy is privileged; saved plan/worktree/subagent fields
@@ -273,7 +314,7 @@ async function executeCoreLocal(
   // entrypoint, with independent context and the parent's live authorization.
   const delegationTool = (definitions.length || hasForkSkills) ? createDelegationTool(definitions, {
       model: options.model,
-      tools: options.tools,
+      tools: Object.fromEntries(Object.entries(options.tools).filter(([name])=>!isPlanModeTool(name)&&name!=='AskUserQuestion').map(([name,tool])=>[name,tool.planFileFallback??tool])),
       systemPrompt,
       signal: options.signal,
       approvalHandler: options.delegation?.approvalHandler,
@@ -330,6 +371,7 @@ async function executeCoreLocal(
         }
         return executeCoreLocal({
           sessionStore, sessionId, runId: randomUUID(), workspace: options.workspace,
+          persistedDelegatedSession: !!child.journal,
           initialMessages, serializeSessionWrite: child.serializeSessionWrite, inheritedSkills: child.inheritedSkills,
           model: child.model, systemPrompt: child.systemPrompt, tools: child.tools,
           forkShell: child.forkShell, forkShellTools: child.forkShellTools,
@@ -340,6 +382,7 @@ async function executeCoreLocal(
           // MCP side effect. Preserve explicit denial and require fresh approval.
           authorization: { ...options.authorization,
             evaluate: async context => {
+              if(isPlanModeTool(context.toolName)||context.toolName==='AskUserQuestion'||options.tools[context.toolName]?.isPlanFileTarget?.(context.input))return 'deny';
               const decision = await options.authorization.evaluate(context);
               if (!context.toolName.startsWith('mcp__') || decision === 'deny') return decision;
               const tool = child.tools[context.toolName];
@@ -361,7 +404,7 @@ async function executeCoreLocal(
     ? { ...options.tools, delegate_task: delegationTool } : options.tools;
   // The reserved user prompt (or the explicit ephemeral user message) is
   // the only manual command authority. A model cannot supply this channel.
-  const promptMessage = reserved && saved?.coreTurn?.promptIndex !== undefined
+  const promptMessage = reserved && saved?.coreTurn?.promptIndex !== undefined && (saved.coreTurn.promptCount??1)===1
     ? saved.messages[saved.coreTurn.promptIndex]
     : !sessions ? options.initialMessages?.[0] : undefined;
   const manual = !options.forkShell && promptMessage?.role === 'user' ? manualSkillInput(promptMessage.content, options.skills ?? []) : undefined;
@@ -418,6 +461,9 @@ async function executeCoreLocal(
   // The Core write-ahead event precedes this host call. The existing CLI
   // journal provides a second durable side-effect fence before dispatch.
   // Stable call IDs are never replayed, even if the model/provider retries.
+  const batchProjection = (signal?: AbortSignal) => sessions
+    ? (messages: ModelMessage[]) => sessions.projectToolBatches(options.sessionId, options.workspace, messages, signal)
+    : undefined;
   const host: import('@ocean/core').RuntimeHost = {
     execute: async invocation => {
       const invoke = async () => {
@@ -425,7 +471,7 @@ async function executeCoreLocal(
           if (conditionalBlocked(invocation.toolName, invocation.input)) return { error: 'Conditional Skill is not available for the files used in this session.' };
           const blocked = await options.beforeToolUse?.(invocation.toolName, invocation.input, invocation.id);
           if (blocked) return { error: blocked };
-          const output = await traceCliTool({ runId: options.runId, sessionId: options.sessionId, invocationId: invocation.id }, () => rawHost.execute(invocation));
+          const output = await traceCliTool({ runId: options.runId, sessionId: options.sessionId, invocationId: invocation.id }, () => observeCliToolExecution(invocation.toolName, invocation.id, () => rawHost.execute(invocation)));
           return options.afterToolUse
             ? await options.afterToolUse(invocation.toolName, invocation.input, invocation.id, output)
             : output;
@@ -455,11 +501,22 @@ async function executeCoreLocal(
       ephemeralMessages = [...ephemeralMessages, ...structuredClone(messages)];
     },
   };
+  let modelRecord: { modelId: string; completedAt: string } | undefined;
+  let providerContextAnchor: ProviderContextAnchor | undefined;
+  const onCommittedCompaction = () => { providerContextAnchor = undefined; };
+  const providerContextEstimate: ProviderContextEstimator = (messages, prompt) => {
+    if (!providerContextAnchor) return undefined;
+    try {
+      return estimateProviderContext(providerContextAnchor,
+        projectModelToolNames(providerMessages(options.model, messages)), prompt);
+    } catch { return undefined; } // Unsettled or changed wire projection: local estimate.
+  };
   const engine = new AgentExecutionEngine<ModelMessage>({
     events,
     host,
     model: {
       next: async (messages, signal, policy) => {
+        modelRecord = undefined;
         if(directShell){
           const call={id:directShellId,name:'bash' as const,input:{command:directShell}};
           const persisted=await transcript.load(options.sessionId);
@@ -540,14 +597,52 @@ async function executeCoreLocal(
               throw new ContextCompactionError('Plugin shell context exceeds the request budget.');
           }
         }
+        // Reference query.ts reactive compaction: retry a prompt-overflow
+        // only before visible/content-block output or tool dispatch. Work
+        // from the full durable transcript, not a previously compacted view.
+        let contentStarted = false;
+        // Reset on every real invocation. No observation from a failed,
+        // cancelled, scoped or synthetic call may anchor the next request.
+        let observed: ProviderContextAnchor | undefined;
+        const onUsage = (usage: unknown, request: readonly ModelMessage[]) => {
+          try { observed = captureProviderContext(usage, request, requestSystemPrompt); }
+          catch { observed = undefined; } // Usage accounting cannot invalidate a completed response.
+        };
         const modelPort = options.streaming
-          ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onText: options.onText, onStreamEvent: options.onStreamEvent })
-          : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools });
-        const decision=await traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next(modelMessages, signal, policy));
+          ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onUsage,
+              onText: delta => { if (delta) contentStarted = true; options.onText?.(delta); },
+              onStreamEvent: event => { if (event.type.startsWith('block-')) contentStarted = true; options.onStreamEvent?.(event); } })
+          : createAiSdkModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onUsage });
+        const invoke = async (request: readonly ModelMessage[]) => {
+          observed = undefined;
+          providerContextAnchor = undefined;
+          const decision = await traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next([...request], signal, policy));
+          signal?.throwIfAborted();
+          providerContextAnchor = observed;
+          return decision;
+        };
+        let decision;
+        try { decision = await invoke(modelMessages); }
+        catch (error) {
+          signal?.throwIfAborted();
+          if (contentStarted || modelMessages !== messages || !options.prepareContext || !isPromptTooLongError(error)) throw error;
+          const full = await transcript.load(options.sessionId);
+          const projected = await options.prepareContext(full, signal, { systemPrompt: requestSystemPrompt, historicalData, reactive: true, projectToolBatches: batchProjection(signal), activePromptBatch, onCommittedCompaction });
+          const reduced = [...historicalData, ...projected];
+          if (contextTokens(reduced) >= contextTokens([...modelMessages])) throw error;
+          signal?.throwIfAborted();
+          decision = await invoke(reduced);
+        }
+        if (decision.kind === 'tools' && decision.calls.length !== 1 && decision.calls.some(call => isPlanModeTool(call.name) || call.name === 'AskUserQuestion'))
+          throw new Error('Interactive planning and inquiry tools must be called alone.');
         if (options.forkShell && decision.kind === 'tools' && decision.calls.some(call => Object.hasOwn(options.forkShellTools ?? {}, call.name)))
           throw Error('Provider cannot invoke Fork Skill preprocessing tools.');
         if(decision.kind==='tools'&&decision.calls.some(call=>call.id.startsWith('plugin-shell-')||call.id.startsWith('manual-skill-')||call.id.startsWith('manual-shell-')))
           throw Error('Provider tool call uses a reserved host invocation identity.');
+        modelRecord = {
+          modelId: typeof options.model === 'string' ? options.model : options.model.modelId,
+          completedAt: new Date().toISOString(),
+        };
         return decision;
       },
     },
@@ -565,7 +660,7 @@ async function executeCoreLocal(
       await recovery.verifyToolJournal(sessionId, runId, history) &&
       (!options.verifyToolJournal || await options.verifyToolJournal(sessionId, runId, await events.read(runId))),
     verifyTranscript: async (sessionId, runId, history) =>
-      await recovery.verifyTranscript(sessionId) &&
+      await recovery.verifyTranscript(sessionId, history) &&
       (!options.verifyTranscript || await options.verifyTranscript(sessionId, runId, history)),
     }),
     prepareContext: async (messages, signal) => {
@@ -574,9 +669,10 @@ async function executeCoreLocal(
         conditionalNames = conditionalSkillNames(conditionalSkills, messages, options.workspace);
         requestSystemPrompt = systemPrompt.replace(baseCatalog, buildCatalogXml(options.skills ?? [], conditionalNames).trimEnd());
       }
+      const projectToolBatches = batchProjection(signal);
       const transcript = options.prepareContext
-        ? await options.prepareContext(messages, signal, { systemPrompt: requestSystemPrompt, historicalData })
-        : messages;
+        ? await options.prepareContext(messages, signal, { systemPrompt: requestSystemPrompt, historicalData, projectToolBatches, activePromptBatch, providerContextEstimate, onCommittedCompaction })
+        : projectToolBatches ? await projectToolBatches([...messages]) : messages;
       if (!historicalData.length && !conditionalSkills.length) return transcript;
       // Keep metadata outside transcript, compaction fingerprints and summaries.
       const request = [...historicalData, ...transcript];
@@ -585,6 +681,7 @@ async function executeCoreLocal(
       return request;
     },
     authorization: options.authorization,
+    reportPolicyDenials: !!sessions && !!options.reportPolicyDenials && !directShell && !manual,
     restoreSkills: async sessionId => {
       return [...(options.inheritedSkills ?? []), ...skillPort.restoreSkills(await transcript.load(sessionId))];
     },
@@ -600,13 +697,25 @@ async function executeCoreLocal(
     onModelDecision: options.onAssistantMessage ? decision => options.onAssistantMessage?.(assistantMessageFromDecision(decision)) : undefined,
     onTranscript: options.onTranscript,
     toMessage: assistantMessageFromDecision,
-    toMessages: messagesFromDecision,
+    toMessages: (decision, result, group) => {
+      const batch = messagesFromDecision(decision, result, group);
+      const toolApproval = decision.kind === 'tools' && decision.calls.length === 1
+        ? options.recordedToolApproval?.(decision.calls[0].id) : undefined;
+      if (!modelRecord && !toolApproval) return batch;
+      return batch.map(message => message.role === 'assistant' ? {
+        ...message,
+        providerOptions: {
+          ...message.providerOptions,
+          ocean: { ...message.providerOptions?.ocean, ...modelRecord, ...(toolApproval && { toolApproval }) },
+        },
+      } : message);
+    },
     completion: options.completion,
   });
   try {
-    return await traceCliRun({ runId: options.runId, sessionId: options.sessionId }, options.signal, () => options.resume
+    return await withSessionDiagnostics(options.workspace, options.sessionId, () => traceCliRun({ runId: options.runId, sessionId: options.sessionId }, options.signal, () => options.resume
       ? engine.resume(options.sessionId, options.runId, options.maxSteps, options.signal)
-      : engine.run(options.sessionId, options.runId, options.maxSteps, options.signal));
+      : engine.run(options.sessionId, options.runId, options.maxSteps, options.signal), options.persistedDelegatedSession));
   } finally {
     // Some native REPL exit paths exit immediately. Flush completed turn
     // evidence here; do not depend on process exit handlers.

@@ -152,6 +152,20 @@ export const runEventSchema = z.discriminatedUnion('type', [
 
 export type RunEvent = z.infer<typeof runEventSchema>;
 
+/** An absent scope inherits the Host catalog; an explicit empty scope enables no tools. Invalid scopes must never broaden access. */
+export const runToolNamesSchema = z.array(z.string().min(1)).optional();
+
+/** Separate, explicit cloud Agent turn; capture-only clients must not use this implicitly. */
+const oloVoiceIdSchema = z.string().min(1).max(200).refine(value => value.trim().length > 0 && !value.includes('\u0000'));
+export const oloAgentTurnSchema = z.object({
+  subjectId: oloVoiceIdSchema,
+  sourceBodyId: oloVoiceIdSchema,
+  sessionId: oloVoiceIdSchema,
+  turnId: z.string().uuid(),
+  transcript: z.string().min(1).max(16000).refine(value => value.trim().length > 0 && !value.includes('\u0000')),
+}).strict();
+export type OloAgentTurn = z.infer<typeof oloAgentTurnSchema>;
+
 export const createRunRequestSchema = z
   .object({
     space: spaceRefSchema,
@@ -200,6 +214,7 @@ export const leasedRunJobSchema = z.discriminatedUnion('topic', [
       id: z.string().min(1),
       topic: z.literal('run.requested'),
       payload: runRequestedMessageSchema,
+      traceparent: z.string().regex(/^00-(?!0{32}-)[a-f0-9]{32}-(?!0{16}-)[a-f0-9]{16}-0[01]$/).optional(),
       attempts: z.number().int().positive(),
       lockedAt: z.string().datetime({ offset: true }),
     })
@@ -209,6 +224,7 @@ export const leasedRunJobSchema = z.discriminatedUnion('topic', [
       id: z.string().min(1),
       topic: z.literal('tool.requested'),
       payload: toolRequestedMessageSchema,
+      traceparent: z.string().regex(/^00-(?!0{32}-)[a-f0-9]{32}-(?!0{16}-)[a-f0-9]{16}-0[01]$/).optional(),
       attempts: z.number().int().positive(),
       lockedAt: z.string().datetime({ offset: true }),
     })

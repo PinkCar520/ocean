@@ -5,8 +5,9 @@ import {
   type DeepSeekLanguageModelChatOptions,
 } from '@ai-sdk/deepseek';
 import { createOpenAI } from '@ai-sdk/openai';
-import { wrapLanguageModel } from 'ai';
-import { chatImageMiddleware } from '@ocean/core';
+import { wrapLanguageModel, type LanguageModelMiddleware } from 'ai';
+import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel } from '@ocean/core';
+import { CHAT_PROVIDER_API_KEY_ENV, DEFAULT_CHAT_PROVIDER, type ChatProviderId } from '../config/chat-provider.env';
 
 interface ChatModelConfig {
   apiKey?: string;
@@ -24,68 +25,47 @@ function resolveChatModel(
   config: ConfigService,
   modelId?: string,
 ): ResolvedChatModel {
-  const defaultProvider = config.get<string>('DEFAULT_AI_PROVIDER') || 'deepseek';
-  const configs: Record<string, ChatModelConfig> = {
+  const defaultProvider = config.get<string>('DEFAULT_AI_PROVIDER') || DEFAULT_CHAT_PROVIDER;
+  const configs: Record<string, ChatModelConfig> & Record<ChatProviderId, ChatModelConfig> = {
     deepseek: {
-      apiKey: config.get('DEEPSEEK_API_KEY'),
+      apiKey: config.get(CHAT_PROVIDER_API_KEY_ENV.deepseek),
       baseURL: config.get('DEEPSEEK_BASE_URL') || 'https://api.deepseek.com/v1',
       model: config.get('DEEPSEEK_MODEL'),
     },
     anthropic: {
-      apiKey: config.get('ANTHROPIC_API_KEY'),
+      apiKey: config.get(CHAT_PROVIDER_API_KEY_ENV.anthropic),
       model: config.get('ANTHROPIC_MODEL'),
     },
     gemini: {
-      apiKey: config.get('GEMINI_API_KEY'),
+      apiKey: config.get(CHAT_PROVIDER_API_KEY_ENV.gemini),
       model: config.get('GEMINI_MODEL'),
     },
     dashscope: {
-      apiKey: config.get('DASHSCOPE_API_KEY'),
+      apiKey: config.get(CHAT_PROVIDER_API_KEY_ENV.dashscope),
       baseURL:
         config.get('DASHSCOPE_BASE_URL') ||
         'https://dashscope.aliyuncs.com/compatible-mode/v1',
       model: config.get('DASHSCOPE_MODEL'),
     },
     openai: {
-      apiKey: config.get('OPENAI_API_KEY'),
+      apiKey: config.get(CHAT_PROVIDER_API_KEY_ENV.openai),
       baseURL: config.get('OPENAI_BASE_URL') || 'https://api.openai.com/v1',
       model: config.get('OPENAI_MODEL'),
     },
     local: {
-      apiKey: config.get('LOCAL_API_KEY'),
+      apiKey: config.get(CHAT_PROVIDER_API_KEY_ENV.local),
       baseURL: config.get('LOCAL_BASE_URL') || 'http://localhost:11434/v1',
       model: config.get('LOCAL_MODEL'),
     },
   };
 
-  let provider = defaultProvider;
-  let selectedModelId = configs[provider]?.model;
-
-  if (modelId) {
-    if (configs[modelId]) {
-      provider = modelId;
-      selectedModelId = configs[modelId].model;
-    } else {
-      for (const [key, providerConfig] of Object.entries(configs)) {
-        if (
-          providerConfig.model === modelId ||
-          providerConfig.model
-            ?.split(',')
-            .map((candidate) => candidate.trim())
-            .includes(modelId)
-        ) {
-          provider = key;
-          selectedModelId = modelId;
-          break;
-        }
-      }
-    }
-  }
-
+  // Gateway accepts only administrator-configured model IDs or provider
+  // aliases. Never silently route an unknown request to another provider.
+  const selected = resolveConfiguredModel(buildModelCatalog(configs), defaultProvider, modelId, { providerAliases: true });
   return {
-    provider,
-    modelId: selectedModelId,
-    config: configs[provider] ?? {},
+    provider: selected.provider,
+    modelId: selected.id,
+    config: configs[selected.provider],
   };
 }
 
@@ -110,7 +90,7 @@ export function createChatProviderOptions(
  * 从 SkillOrchestrator.getModel 提取，供 SkillOrchestrator（Web 直驱链路）与
  * Worker 的 ModelGateway（Run 链路）共同复用，避免两套 provider 配置漂移。
  */
-export function createChatModel(config: ConfigService, modelId?: string): any {
+export function createChatModel(config: ConfigService, modelId?: string, observation?: LanguageModelMiddleware): any {
   const { provider: activeProviderKey, modelId: selectedModelId, config: conf } =
     resolveChatModel(config, modelId);
   if (!selectedModelId) {
@@ -120,13 +100,15 @@ export function createChatModel(config: ConfigService, modelId?: string): any {
   if (activeProviderKey === 'anthropic') {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { createAnthropic } = require('@ai-sdk/anthropic');
-    return createAnthropic({ apiKey: conf.apiKey })(selectedModelId);
+    const model = createAnthropic({ apiKey: conf.apiKey })(selectedModelId);
+    return observation ? wrapLanguageModel({ model, middleware: observation }) : model;
   }
 
   if (activeProviderKey === 'gemini') {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { createGoogleGenerativeAI } = require('@ai-sdk/google');
-    return createGoogleGenerativeAI({ apiKey: conf.apiKey })(selectedModelId);
+    const model = createGoogleGenerativeAI({ apiKey: conf.apiKey })(selectedModelId);
+    return observation ? wrapLanguageModel({ model, middleware: observation }) : model;
   }
 
   if (activeProviderKey === 'deepseek') {
@@ -136,7 +118,7 @@ export function createChatModel(config: ConfigService, modelId?: string): any {
     });
     return wrapLanguageModel({
       model: deepseek(selectedModelId),
-      middleware: chatImageMiddleware,
+      middleware: observation ? [observation, chatImageMiddleware] : chatImageMiddleware,
     });
   }
 
@@ -162,5 +144,5 @@ export function createChatModel(config: ConfigService, modelId?: string): any {
       : {}),
   });
 
-  return wrapLanguageModel({ model: provider.chat(selectedModelId), middleware: chatImageMiddleware });
+  return wrapLanguageModel({ model: provider.chat(selectedModelId), middleware: observation ? [observation, chatImageMiddleware] : chatImageMiddleware });
 }

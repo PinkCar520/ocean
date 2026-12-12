@@ -1,0 +1,59 @@
+name: CLI Ink 8 Upgrade Candidate
+on:
+  pull_request:
+    types: [synchronize, opened, reopened]
+    paths:
+      - '.github/workflows/cli-ink8-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: ${{ github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+        with:
+          run_install: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Resolve upgrade with the repository package manager
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const path = 'apps/cli/package.json';
+          const pkg = JSON.parse(fs.readFileSync(path,'utf8'));
+          pkg.engines = {...pkg.engines,node:'>=22'};
+          pkg.dependencies.ink = '8.0.0';
+          pkg.dependencies.react = '^19.3.0';
+          pkg.devDependencies['@types/react'] = '^19.3.0';
+          fs.writeFileSync(path,JSON.stringify(pkg,null,2)+'\n');
+          JS
+          pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts
+          git diff --check
+          git diff -- apps/cli/package.json pnpm-lock.yaml > "$RUNNER_TEMP/ink8-upgrade.patch"
+          echo "INK8_PATCH_BEGIN"
+          cat "$RUNNER_TEMP/ink8-upgrade.patch"
+          echo "INK8_PATCH_END"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ink8-resolved-lock
+          path: |
+            apps/cli/package.json
+            pnpm-lock.yaml
+            ${{ runner.temp }}/ink8-upgrade.patch
+          if-no-files-found: error
+      - name: Verify locked installation and CLI TypeScript
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @ocean/cli typecheck
+      - name: Run CLI tests against Ink 8
+        run: pnpm --filter @ocean/cli test

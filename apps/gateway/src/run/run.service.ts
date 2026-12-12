@@ -1,6 +1,8 @@
+import { intersectGatewayToolNames } from '../config/gateway-product-profile';
 import { selectedRunSkillMetadata, selectedSkillActivationRequest, validateSkillActivationPolicy, SKILL_ACTIVATION_APPROVAL } from './selected-run-skills';
 import { PermissionService } from '../skill/permission.service';
-import { RUN_INQUIRY_TOOL, runInquiryResponseSchema, runInquirySchema } from './run-inquiry';
+import { isDeepStrictEqual } from 'node:util';
+import { isRunInquiryTool, runInquiryResponseSchema, parseStoredRunInquiry } from './run-inquiry';
 import {
   BadRequestException,
   ConflictException,
@@ -11,16 +13,19 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
-import { recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
+import { AskUserQuestionTool, canAskUserQuestion, resolveUserQuestions, EnterPlanModeTool, ExitPlanModeV2Tool, resolveHostedPlanEntry, resolveHostedPlanReview, selectHostedPlanReviewMode, resolvePlanReview, recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
+import { settleCoreInquiry, cancelCoreInquiry, isJournaledInquiry } from './core-inquiry';
 import {
   agentRunSchema,
+  runToolNamesSchema,
   runEventSchema,
   runSnapshotSchema,
   toolCallSchema,
   toolRequestedMessageSchema,
   type AgentRun,
   type CreateRunRequest,
+  type OloAgentTurn,
   type RunEvent,
   type RunSnapshot,
   type ToolCall,
@@ -93,6 +98,115 @@ export class RunService {
     return snapshot;
   }
 
+  /** Bind the external correlation ID to a server-owned Session. Use the
+   * existing durable Run/Outbox and Worker conversation path. */
+  async createOloTurn(userId: string, spaceId: string, turn: OloAgentTurn): Promise<RunSnapshot> {
+    const space = await this.spaceService.requireAccessibleSpace(userId, spaceId);
+    if (space.type !== 'life') throw new ForbiddenException('OLO Agent Host requires an accessible Life Space.');
+    const identity = { subjectId: turn.subjectId, sourceBodyId: turn.sourceBodyId,
+      sessionId: turn.sessionId, turnId: turn.turnId };
+    const idempotencyKey = 'olo-turn:' + createHash('sha256')
+      .update(JSON.stringify([turn.subjectId, turn.sourceBodyId, turn.turnId])).digest('hex');
+    const sessionId = 'olo-session:' + createHash('sha256')
+      .update(JSON.stringify([userId, space.id, turn.subjectId, turn.sourceBodyId, turn.sessionId])).digest('hex');
+    const existingRun = () => this.prisma.agentRun.findUnique({
+      where: { userId_idempotencyKey: { userId, idempotencyKey } }, select: { id: true },
+    });
+    let snapshot: RunSnapshot;
+    let created = false;
+    const prior = await existingRun();
+    if (prior) {
+      // Preserve the existing receipt for pre-Session releases as well.
+      snapshot = await this.get(prior.id, userId);
+    } else try {
+      const result = await this.prisma.$transaction(async tx => {
+        // Native upsert plus row lock serializes new OLO turns of the same
+        // conversation. Never accept a caller-supplied Gateway Session ID.
+        await tx.session.upsert({
+          where: { id: sessionId },
+          create: { id: sessionId, userId, spaceId: space.id, channel: 'olo', title: 'OLO' },
+          update: {},
+        });
+        const locked = await tx.$queryRaw<{ id: string; userId: string; spaceId: string; channel: string; status: string }[]>
+          `SELECT id, "userId", "spaceId", channel, status FROM sessions WHERE id = ${sessionId} FOR UPDATE`;
+        const session = locked[0];
+        if (!session || session.userId !== userId || session.spaceId !== space.id ||
+            session.channel !== 'olo' || session.status !== 'active')
+          throw new ForbiddenException('OLO conversation is unavailable.');
+        const duplicate = await tx.agentRun.findUnique({
+          where: { userId_idempotencyKey: { userId, idempotencyKey } }, select: { id: true },
+        });
+        if (duplicate) return { existingId: duplicate.id };
+        const sessionScope = { userId, spaceId: space.id, parentRunId: null,
+          metadata: { path: ['sessionId'], equals: sessionId } };
+        const active = await tx.agentRun.findFirst({
+          where: { ...sessionScope, status: { in: [...CANCELLABLE_STATUSES] } }, select: { id: true },
+        });
+        if (active) throw new ConflictException('An OLO conversation turn is still active.');
+        // Use only committed OLO replies and their owned user messages, not
+        // arbitrary client history. Bound the durable context before projection.
+        const previous = await tx.agentRun.findMany({
+          where: { ...sessionScope, status: 'succeeded',
+            AND: [{ metadata: { path: ['productProfile'], equals: 'olo' } }] },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 20,
+          select: { id: true, metadata: true },
+        });
+        const history: { id: string; parentId: string | null; role: string; text: string }[] = [];
+        let parentId: string | null = null;
+        for (const run of previous.reverse()) {
+          const priorMetadata = run.metadata as { chatUserMessageId?: unknown; oloTurn?: Record<string, unknown> } | null;
+          if (priorMetadata?.oloTurn?.subjectId !== turn.subjectId ||
+              priorMetadata?.oloTurn?.sourceBodyId !== turn.sourceBodyId ||
+              priorMetadata?.oloTurn?.sessionId !== turn.sessionId ||
+              typeof priorMetadata.chatUserMessageId !== 'string') continue;
+          const question = await tx.message.findFirst({
+            where: { id: priorMetadata.chatUserMessageId, sessionId, role: 'user' },
+          });
+          if (!question) continue;
+          const replies = await tx.message.findMany({
+            where: { sessionId, parentId: question.id, role: 'assistant' },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 20,
+          });
+          const reply = replies.find(message => Array.isArray(message.parts) &&
+            message.parts.some(part => part !== null && typeof part === 'object' && !Array.isArray(part) &&
+              part.completedRunId === run.id));
+          if (!reply || !reply.content.trim()) continue;
+          for (const message of [question, reply]) history.push({
+            id: message.id, parentId: message.parentId, role: message.role, text: message.content.slice(0, 8_000),
+          });
+          parentId = reply.id;
+        }
+        const message = await tx.message.create({ data: {
+          sessionId, parentId, role: 'user', content: turn.transcript,
+        } });
+        await tx.session.update({ where: { id: sessionId }, data: { updatedAt: new Date() } });
+        const request: CreateRunRequest = {
+          space: { id: space.id, type: 'life' }, input: turn.transcript, idempotencyKey,
+          metadata: { productProfile: 'olo', oloTurn: identity, nonInteractive: true, toolNames: [],
+            sessionId, chatUserMessageId: message.id, chatHistory: history },
+        };
+        return { snapshot: await this.createInTransaction(tx, userId, request, space) };
+      });
+      if ('existingId' in result && result.existingId) snapshot = await this.get(result.existingId, userId);
+      else if ('snapshot' in result && result.snapshot) { snapshot = result.snapshot; created = true; }
+      else throw new Error('Missing OLO Run transaction result');
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+      const winner = await existingRun();
+      if (!winner) throw error;
+      snapshot = await this.get(winner.id, userId);
+    }
+    if (created) this.recordCommittedRun(snapshot);
+    const metadata = snapshot.run.metadata;
+    const stored = metadata?.oloTurn as Record<string, unknown> | undefined;
+    if (snapshot.run.space.id !== space.id || snapshot.run.space.type !== 'life' ||
+        snapshot.run.input !== turn.transcript || metadata?.productProfile !== 'olo' ||
+        metadata?.nonInteractive !== true || !Array.isArray(metadata.toolNames) || metadata.toolNames.length !== 0 ||
+        !stored || Object.entries(identity).some(([key, value]) => stored[key] !== value))
+      throw new ConflictException('OLO turn identity already used with a different request.');
+    return snapshot;
+  }
+
   /** Count only newly created Runs, after storage and its Outbox commit. */
   recordCommittedRun(snapshot: RunSnapshot): void {
     this.metrics.inc('run.created', { spaceId: snapshot.run.space.id });
@@ -105,7 +219,13 @@ export class RunService {
     request: CreateRunRequest,
     spaceRef: { id: string; type: string },
   ): Promise<RunSnapshot> {
-    const selected = await selectedRunSkillMetadata(transaction, userId, request.metadata,
+    if (request.metadata && ['approvedPlanDigest', 'hostedPlan'].some(key => Object.hasOwn(request.metadata!, key)))
+      throw new BadRequestException('Plan approval is assigned by the host.');
+    const requested = runToolNamesSchema.safeParse(request.metadata?.toolNames);
+    if (!requested.success) throw new BadRequestException('Invalid Run tool scope.');
+    const effective = intersectGatewayToolNames(requested.data);
+    const metadata = effective === undefined ? request.metadata : { ...request.metadata, toolNames: effective };
+    const selected = await selectedRunSkillMetadata(transaction, userId, metadata,
       slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }));
     const prepared = selected && typeof selected === 'object' && !Array.isArray(selected) &&
       (selected as Prisma.InputJsonObject).selectedSkillActivationPolicyVersion !== undefined
@@ -222,7 +342,7 @@ export class RunService {
         ],
       },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, status: true },
+      select: { id: true, status: true, metadata: true },
     });
     if (!run) return null;
     if (run.status === 'waiting_for_input') {
@@ -231,10 +351,12 @@ export class RunService {
         select: { input: true },
       });
       const call = toolCallSchema.safeParse(step?.input);
-      if (!call.success || call.data.name !== RUN_INQUIRY_TOOL) return null;
-      const inquiry = runInquirySchema.safeParse(call.data.input);
+      if (!call.success || !isRunInquiryTool(call.data.name)) return null;
+      const inquiry = parseStoredRunInquiry(call.data.name, call.data.input);
       return inquiry.success ? {
-        kind: 'inquiry', data: { runId: run.id, toolCallId: call.data.id, ...inquiry.data },
+        kind: 'inquiry', data: { runId: run.id, toolCallId: call.data.id, ...inquiry.data,
+          ...(call.data.name === ExitPlanModeV2Tool.name && { interactionMode:
+            (run.metadata as Prisma.JsonObject | null)?.interactionMode === 'auto' ? 'auto' : 'manual' }) },
       } : null;
     }
     const approval = await this.prisma.runApproval.findFirst({
@@ -242,6 +364,44 @@ export class RunService {
       orderBy: { createdAt: 'desc' }, select: { id: true, toolName: true, args: true },
     });
     return approval ? { kind: 'approval', data: { runId: run.id, ...approval } } : null;
+  }
+
+  /** Owner-only transport for a mode selection, never a plan approval. */
+  async selectPlanReviewMode(runId: string, userId: string, toolCallId: string, body: unknown) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        Object.keys(body).length !== 2 || !Object.hasOwn(body,'interactionMode') || !Object.hasOwn(body,'digest'))
+      throw new BadRequestException('Invalid plan mode selection');
+    const { interactionMode, digest } = body as {interactionMode: unknown; digest: unknown};
+    if ((interactionMode !== 'manual' && interactionMode !== 'auto') || typeof digest !== 'string')
+      throw new BadRequestException('Invalid plan mode selection');
+    return this.prisma.$transaction(async tx => {
+      const run = await tx.agentRun.findFirst({where:{id:runId,userId}});
+      if (!run) throw new NotFoundException('Run not found');
+      if (run.status !== 'waiting_for_input' || run.parentRunId) throw new ConflictException('Plan review is no longer pending.');
+      const step = await tx.runStep.findFirst({where:{runId,kind:'tool_call',status:'started',
+        checkpoint:{path:['inquiry'],equals:true},input:{path:['id'],equals:toolCallId}}});
+      const call = toolCallSchema.safeParse(step?.input);
+      if (!step || !call.success || call.data.name !== ExitPlanModeV2Tool.name) throw new ConflictException('Plan review is no longer pending.');
+      const inquiry = parseStoredRunInquiry(call.data.name,call.data.input);
+      if (!inquiry.success || !('planReview' in inquiry.data) || inquiry.data.planReview.digest !== digest)
+        throw new ConflictException('Plan review has changed.');
+      const metadata = run.metadata as Prisma.JsonObject | null;
+      const selection = selectHostedPlanReviewMode({runId,reviewId:toolCallId,review:inquiry.data.planReview,
+        context:{metadata,isSubagent:false,unrestricted:intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames))===undefined},
+        selection:interactionMode,mode:this.permissions.getMode(),
+        decision:this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name,undefined,{})});
+      if (!selection.ok || !metadata) throw new ConflictException('Plan review or policy has changed.');
+      // Serialize against the same pending step used by answerInquiry; do not
+      // settle it or enqueue anything. CAS prevents overwriting newer metadata.
+      const pending = await tx.runStep.updateMany({where:{id:step.id,runId,status:'started',
+        input:{equals:step.input as Prisma.InputJsonValue}},data:{status:'started'}});
+      if (pending.count !== 1) throw new ConflictException('Plan review is no longer pending.');
+      const changed = await tx.agentRun.updateMany({where:{id:runId,userId,status:'waiting_for_input',
+        metadata:{equals:metadata as Prisma.InputJsonValue}},
+        data:{metadata:{...metadata,interactionMode:selection.interactionMode} as Prisma.InputJsonObject}});
+      if (changed.count !== 1) throw new ConflictException('Plan review or selection changed; retry.');
+      return {interactionMode:selection.interactionMode};
+    });
   }
 
   async answerInquiry(runId: string, userId: string, toolCallId: string, body: unknown) {
@@ -255,13 +415,99 @@ export class RunService {
           input: { path: ['id'], equals: toolCallId } },
       });
       const call = toolCallSchema.safeParse(step?.input);
-      if (!step || !call.success || call.data.name !== RUN_INQUIRY_TOOL) throw new NotFoundException('Inquiry not found');
-      if (step.status === 'succeeded') return { accepted: true };
+      if (!step || !call.success || !isRunInquiryTool(call.data.name)) throw new NotFoundException('Inquiry not found');
+      if (step.status === 'succeeded') {
+        if (('planReview' in call.data.input || 'planEntry' in call.data.input || call.data.name === AskUserQuestionTool.name) && !isDeepStrictEqual(step.output, response.data))
+          throw new ConflictException('This inquiry was already answered or plan version was already reviewed.');
+        return { accepted: true };
+      }
       if (run.status !== 'waiting_for_input' || step.status !== 'started') {
         throw new BadRequestException('Inquiry is no longer pending');
       }
-      const inquiry = runInquirySchema.parse(call.data.input);
-      if (response.data.status === 'answered') {
+      const pendingInquiry = parseStoredRunInquiry(call.data.name, call.data.input);
+      if (!pendingInquiry.success) throw new BadRequestException('Invalid pending inquiry');
+      const inquiry = pendingInquiry.data;
+      let updatedMetadata: Prisma.InputJsonObject | undefined;
+      if ('planEntry' in inquiry) {
+        const metadata = run.metadata as Prisma.JsonObject | null;
+        if (call.data.name !== EnterPlanModeTool.name) throw new ConflictException('Invalid plan entry tool.');
+        const context = { metadata, isSubagent: Boolean(run.parentRunId),
+          unrestricted: intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)) === undefined };
+        const resolution = resolveHostedPlanEntry({
+          runId, context, mode: this.permissions.getMode(),
+          decision: this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {}),
+          expectedVersion: inquiry.planEntry.policyVersion, response: response.data,
+        });
+        if (!resolution.ok) {
+          if (resolution.reason === 'invalid') throw new BadRequestException(resolution.message);
+          throw new ConflictException(resolution.message);
+        }
+        if (resolution.decision === 'enter') {
+          const { approvedPlanDigest: _prior, ...retained } = metadata ?? {};
+          updatedMetadata = { ...retained, reviewBeforeExecution: true, hostedPlan: resolution.plan };
+        }
+        const claimed = await tx.runStep.updateMany({
+          where: { id: step.id, runId, status: 'started', input: { equals: step.input as Prisma.InputJsonValue } },
+          data: { status: 'succeeded', output: response.data as Prisma.InputJsonValue, completedAt: new Date() },
+        });
+        if (claimed.count !== 1) throw new ConflictException('Plan entry is no longer pending.');
+      } else if ('planReview' in inquiry) {
+        const metadata = run.metadata as Prisma.JsonObject | null;
+        // Canonical private-plan review is decided by Core; the old
+        // explicit-review record is supported only at the persistence boundary.
+        if (call.data.name !== ExitPlanModeV2Tool.name && metadata?.hostedPlan)
+          throw new ConflictException('A private plan requires ExitPlanMode review.');
+        if (call.data.name !== ExitPlanModeV2Tool.name && response.data.status === 'answered' && metadata?.nonInteractive)
+          throw new ConflictException('An unattended run cannot acquire plan approval.');
+        const resolution = call.data.name === ExitPlanModeV2Tool.name
+          ? resolveHostedPlanReview({
+            runId, reviewId: call.data.id, review: inquiry.planReview, response: response.data,
+            context: { metadata, isSubagent: Boolean(run.parentRunId),
+              unrestricted: intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)) === undefined },
+            mode: this.permissions.getMode(),
+            decision: this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {}),
+          })
+          : resolvePlanReview({
+            runId, reviewId: call.data.id, plan: inquiry.planReview,
+            reviewPending: metadata?.reviewBeforeExecution === true,
+            planOnly: Boolean(metadata?.planOnly), isSubagent: Boolean(run.parentRunId),
+            response: response.data,
+          });
+        if (!resolution.ok) {
+          if (resolution.reason === 'stale') throw new ConflictException('Plan review has changed.');
+          throw new BadRequestException('Invalid plan review decision.');
+        }
+        if (resolution.decision === 'approve') {
+          const { hostedPlan: _document, ...retained } = metadata ?? {};
+          updatedMetadata = { ...retained, reviewBeforeExecution: false, approvedPlanDigest: inquiry.planReview.digest };
+        }
+        // Claim this exact version before changing Run state. A concurrent reply
+        // to a previous draft must never release the next review.
+        const claimed = await tx.runStep.updateMany({
+          where: { id: step.id, runId, status: 'started', input: { equals: step.input as Prisma.InputJsonValue } },
+          data: { status: 'succeeded', output: response.data as Prisma.InputJsonValue, completedAt: new Date() },
+        });
+        if (claimed.count !== 1) throw new ConflictException('Plan review is no longer pending.');
+        if (resolution.decision === 'cancel') {
+          await settleCoreInquiry(tx, runId, call.data, step.checkpoint, response.data, true);
+          await this.cancelInTransaction(tx, runId, userId);
+          return { accepted: true };
+        }
+      } else if (call.data.name === AskUserQuestionTool.name) {
+        if (!resolveUserQuestions(call.data.input, response.data)) throw new BadRequestException('Answers must match the pending questions');
+        const metadata = run.metadata as Prisma.JsonObject | null;
+        const checkpoint = step.checkpoint as Prisma.JsonObject | null;
+        const decision = this.permissions.evaluateToolDecision(call.data.name, undefined, call.data.input);
+        const expectedVersion = checkpoint?.questionPolicyVersion;
+        if (expectedVersion !== undefined && typeof expectedVersion !== 'string')
+          throw new ConflictException('Invalid inquiry policy version.');
+        if (!canAskUserQuestion({
+          activeSession: !!metadata && typeof metadata.sessionId === 'string' &&
+            typeof metadata.chatUserMessageId === 'string' && !metadata.nonInteractive && !run.parentRunId,
+          mode: this.permissions.getMode(), action: decision.action, policyVersion: decision.policyVersion,
+          expectedVersion: typeof expectedVersion === 'string' ? expectedVersion : undefined,
+        })) throw new ConflictException('User question permission changed or interaction is unavailable.');
+      } else if (response.data.status === 'answered') {
         const answers = response.data.answers;
         if (Object.keys(answers).length !== inquiry.inquiries.length ||
             inquiry.inquiries.some(question => {
@@ -271,16 +517,20 @@ export class RunService {
             })) throw new BadRequestException('Answers must match the pending questions');
       }
       const transitioned = await tx.agentRun.updateMany({
-        where: { id: runId, userId, status: 'waiting_for_input' }, data: { status: 'queued' },
+        where: { id: runId, userId, status: 'waiting_for_input',
+          ...(call.data.name === ExitPlanModeV2Tool.name && run.metadata && {metadata:{equals:run.metadata as Prisma.InputJsonValue}}) },
+        data: { status: 'queued', ...(updatedMetadata && { metadata: updatedMetadata }) },
       });
       if (!transitioned.count) {
+        if ('planReview' in inquiry || 'planEntry' in inquiry) throw new ConflictException('Plan review is no longer pending.');
         const current = await tx.runStep.findUnique({ where: { id: step.id } });
         if (current?.status === 'succeeded') return { accepted: true };
         throw new BadRequestException('Inquiry is no longer pending');
       }
-      await tx.runStep.update({ where: { id: step.id }, data: {
+      if (!('planReview' in inquiry) && !('planEntry' in inquiry)) await tx.runStep.update({ where: { id: step.id }, data: {
         status: 'succeeded', output: response.data as Prisma.InputJsonValue, completedAt: new Date(),
       } });
+      await settleCoreInquiry(tx, runId, call.data, step.checkpoint, response.data);
       const event = runEventSchema.parse({
         id: crypto.randomUUID(), runId, sequence: await this.nextRunSequence(tx, runId),
         occurredAt: new Date().toISOString(), type: 'run.status_changed', status: 'queued',
@@ -475,7 +725,12 @@ export class RunService {
     const steps = await tx.runStep.findMany({ where: { runId: { in: ids }, status: 'started' }, orderBy: { seq: 'asc' } });
     const interruptedCalls = new Map<string, Set<string>>();
     for (const step of steps) {
-      const status = step.kind === 'model_call' ? 'interrupted' : step.kind === 'subagent' || step.kind === 'approval' ? 'failed' : 'unknown';
+      const journaledInquiry = step.kind === 'tool_call' && isJournaledInquiry(step.checkpoint);
+      if (journaledInquiry) {
+        const call = toolCallSchema.parse(step.input);
+        await cancelCoreInquiry(tx, step.runId, call, step.checkpoint);
+      }
+      const status = step.kind === 'model_call' ? 'interrupted' : step.kind === 'subagent' || step.kind === 'approval' || journaledInquiry ? 'failed' : 'unknown';
       const completed = await tx.runStep.update({ where: { id: step.id }, data: {
         status, completedAt: new Date(), error: status === 'unknown' ? 'Run cancelled; external outcome requires reconciliation' : 'Run cancelled',
       } });

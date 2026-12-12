@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+
+from .voice_pipeline import validate_voice_field
 
 
 class SourceModel(BaseModel):
@@ -41,9 +44,9 @@ class CapabilityModel(BaseModel):
     capability: str = Field(min_length=1)
     execution: Literal["device", "server"]
     sideEffect: Literal["read", "reversible_write", "irreversible_write"]
-    supportsIdempotency: bool
-    supportsQuery: bool
-    supportsCancel: bool
+    supportsIdempotency: StrictBool
+    supportsQuery: StrictBool
+    supportsCancel: StrictBool
 
 
 class PermissionDecisionModel(BaseModel):
@@ -91,3 +94,17 @@ class VoiceTurnModel(BaseModel):
     sessionId: str = Field(min_length=1)
     sourceBodyId: str = Field(min_length=1)
     transcript: str = Field(min_length=1)
+
+    @field_validator("subjectId", "sessionId", "sourceBodyId", "transcript")
+    @classmethod
+    def validate_voice_turn_field(cls, value: str) -> str:
+        return validate_voice_field(value)
+
+
+class RemoteVoiceTurnModel(VoiceTurnModel):
+    """Separate explicit remote execution intent, never implicit capture."""
+    subjectId: str = Field(min_length=1, max_length=200)
+    sessionId: str = Field(min_length=1, max_length=200)
+    sourceBodyId: str = Field(min_length=1, max_length=200)
+    transcript: str = Field(min_length=1, max_length=16000)
+    turnId: UUID

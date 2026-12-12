@@ -1,5 +1,5 @@
 import * as path from 'node:path';
-import { applyPermissionSettingsUpdate, parsePermissionSettingsUpdate, type PermissionSettings, type PermissionSettingsUpdate } from '../permission-policy.js';
+import { applyPermissionSettingsUpdate, parsePermissionSettingsUpdate, type PermissionSettings, type PermissionSettingsUpdate, type PermissionMode } from '../permission-policy.js';
 import { hasSuspiciousWindowsPathPattern } from './filesystem.js';
 
 /** Reference PermissionUpdate session destination. Persistent settings continue
@@ -12,6 +12,8 @@ export type SessionPermissionUpdate =
 
 export interface SessionPermissionContext {
   settings: PermissionSettings;
+  /** Only the host may clear this restriction after plan review. */
+  planning?: boolean;
   additionalWorkingDirectories: ReadonlyMap<string, { path: string; source: 'session' }>;
 }
 
@@ -55,6 +57,8 @@ export function applyPermissionUpdate(
       return { ...context, additionalWorkingDirectories: directories };
     }
     case 'setMode':
+      if (update.mode === 'plan') return { ...context, planning: true };
+      return { ...context, settings: applyPermissionSettingsUpdate(context.settings, { ...update, destination: 'localSettings' }) };
     case 'addRules':
     case 'replaceRules':
     case 'removeRules':
@@ -94,4 +98,35 @@ export function supportsPersistence(destination: string): destination is import(
     destination === 'userSettings' ||
     destination === 'projectSettings'
   )
+}
+
+/** Planning is an independent restriction, never a replacement for the
+ * selected permission policy. The caller must authorize this transition. */
+export function transitionPlanningRestriction(
+  state: SessionPermissionContext,
+  direction: 'enter' | 'exit',
+): SessionPermissionContext {
+  if (Boolean(state.planning) === (direction === 'enter')) throw new Error('Invalid Plan transition.');
+  return { ...state, planning: direction === 'enter' };
+}
+
+/** Host supplies authoritative policy evidence, Core owns transition rules. */
+export function planningTransitionBlock(input: {
+  direction: 'enter' | 'exit';
+  mode: PermissionMode;
+  activeSession: boolean;
+  invalidPolicy: boolean;
+  managedRulesOnly: boolean;
+  managedMode: boolean;
+  sessionPlanning: boolean;
+}): string | undefined {
+  const { direction, mode } = input;
+  if (!input.activeSession || input.invalidPolicy || input.managedRulesOnly || input.managedMode)
+    return 'Plan mode transitions are unavailable under the active permission policy.';
+  if (direction === 'enter' && mode === 'plan') return 'Already in Plan mode.';
+  if (direction === 'enter' && mode === 'dontAsk') return 'Plan mode entry requires interactive approval.';
+  if (direction === 'exit' && !input.sessionPlanning && mode === 'plan')
+    return 'A configured read-only policy cannot be ended by plan approval.';
+  if (direction === 'exit' && mode !== 'plan') return 'You are not in Plan mode.';
+  return undefined;
 }

@@ -1,4 +1,10 @@
-import { builtinCommandName } from './ui/slashCommands.js';
+import { interactionModes, policyLabel, selectedPolicy } from '@ocean/contracts';
+import { exportConversation } from './commands/export.js';
+import { sessionDiagnosticKey } from './observability/sessionScope.js';
+import { buildDebugPrompt } from './skills/bundled/debug.js';
+import { diagnosticCommand } from './observability/debugLog.js';
+import { builtinCommandName, isCommandInvocation } from './ui/commands/slashCommands.js';
+import { resolveResumeSession, resumableSessions, safeSessionText } from './utils/resumeSessions.js';
 import { StdioSdkMcpHost } from './mcp/stdio-sdk-transport.js';
 import { StdioApproval } from './approval/stdio-approval.js';
 import type { PermissionMode } from '@ocean/core/permission-policy';
@@ -11,9 +17,12 @@ import type { ModelMessage } from 'ai';
 import type { CliConfig, LoadedSkill, ToolContext } from './types.js';
 import { createModelRouter } from './llm/model-router.js';
 import { preferencePath } from './llm/modelSelection.js';
-import { runOceanCoreLocal, runOceanCoreEphemeral } from './llm/core-local-runtime.js';
+import { INTERACTIVE_MODEL_TURN_LIMIT, runOceanCoreLocal, runOceanCoreEphemeral } from './llm/core-local-runtime.js';
 import { createCliToolAuthorization } from './tools/core-tool-authorization.js';
+import { formatToolList } from './tools/tool-list.js';
 import { compactContext, type Compaction } from './llm/compaction.js';
+import { manualCompactSession } from './llm/manualCompact.js';
+import { maybeExtractSessionMemory, sessionMemoryEnabled } from './llm/sessionMemoryExtraction.js';
 import {
   buildSystemPrompt,
   TurnInterruptedError,
@@ -32,7 +41,7 @@ import { McpClientManager } from './mcp/client.js';
 import { SessionStore, type StoredSession } from './utils/session-store.js';
 import { formatTaskPlan } from './utils/task-manager.js';
 import { PermissionPolicy, defaultSessionPermissionGrants } from './utils/permission-policy.js';
-import { runInkApp } from './ui/app.js';
+import { runInkApp } from './ui/App.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import chalk from 'chalk';
@@ -46,6 +55,7 @@ interface ReplOptions {
   singleQuery?: string;
   print?: 'text' | 'json' | 'stream-json';
   resume?: string;
+  resumePicker?: boolean;
   newSessionId?: string;
   forkSession?: boolean;
   forkAt?: string;
@@ -105,6 +115,7 @@ export async function runRepl(options: ReplOptions) {
       workspace: options.workspace,
       continueSession: options.continueSession,
       resume: options.resume,
+      resumePicker: options.resumePicker,
       newSessionId: options.newSessionId,
       forkSession: options.forkSession,
       commandAdditionalDirectories: options.commandAdditionalDirectories,
@@ -188,7 +199,7 @@ const printControlRequest = z.discriminatedUnion('subtype', [
   z.object({ subtype: z.literal('set_model'), model: z.string().min(1).max(200).optional() }).strict(),
   z.object({
     subtype: z.literal('set_permission_mode'),
-    mode: z.enum(['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions']),
+    mode: z.enum(['default', 'auto', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions']),
   }).strict(),
 ]);
 
@@ -526,10 +537,10 @@ async function runSingleQuery(
   let session = sessionStore && (
     options.continueSession
       ? options.forkSession
-        ? (await sessionStore.list(options.workspace))[0]
+        ? resumableSessions(await sessionStore.list(options.workspace))[0]
         : await sessionStore.latestOrCreate(options.workspace)
       : options.resume
-        ? await sessionStore.load(options.resume, options.workspace)
+        ? await resolveResumeSession(sessionStore, options.workspace, options.resume)
         : await sessionStore.create(options.workspace, 'New session', options.newSessionId)
   );
   if (options.forkSession && sessionStore) {
@@ -698,18 +709,25 @@ async function runSingleQuery(
             ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
             : undefined,
         },
-        prepareContext: async (request, _signal, reservation) => compactContext([...request], {
-          hooks,
+        prepareContext: async (request, _signal, reservation) => {
+          await modelRouter.refreshModelCapabilities(options.modelId);
+          _signal?.throwIfAborted();
+          return compactContext([...request], {
+          hooks, sessionId, reactive: reservation?.reactive,
           boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
-          model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal,
-          reservedMessages: reservation?.historicalData, scope: executionId,
+          model, ...modelRouter.getCompactionOptions(options.modelId), systemPrompt: reservation?.systemPrompt ?? systemPrompt, signal,
+          reservedMessages: reservation?.historicalData, projectToolBatches: reservation?.projectToolBatches, scope: executionId,
           previous: session?.compaction ?? ephemeralCompaction,
           usage: session?.usage,
+          providerContextEstimate: reservation?.providerContextEstimate,
+          onCommittedCompaction: reservation?.onCommittedCompaction,
+          sessionMemory: sessionMemoryEnabled() ? session?.sessionMemory : undefined,
           persist: async snapshot => {
             if (sessionStore && sessionId) session = await sessionStore.saveCompaction(sessionId, options.workspace, snapshot);
             else ephemeralCompaction = snapshot;
           },
-        }),
+          });
+        },
         beforeToolUse: async (name, input, callId) => {
           const result = await hooks.run('PreToolUse', {
             tool_name: name, tool_input: input, tool_use_id: callId,
@@ -735,6 +753,11 @@ async function runSingleQuery(
           streamedText += text;
         },
       });
+      if (sessionMemoryEnabled() && sessionStore && sessionId) {
+        const persisted = await sessionStore.loadPersisted(sessionId, options.workspace);
+        await maybeExtractSessionMemory({ store: sessionStore, session: persisted, model,
+          ...modelRouter.getCompactionOptions(options.modelId), systemPrompt, signal });
+      }
       if (!options.print && streamedText) process.stdout.write('\\n');
       return sessionId;
     }
@@ -852,7 +875,7 @@ async function runReadlineRepl(options: ReplOptions) {
     rl.question(chalk.bold.green('\nocean> '), (input) => {
       if (isClosing) return;
       activeInput = (async () => {
-      const trimmed = input.trim();
+      let trimmed = input.trim();
       if (!trimmed) { prompt(); return; }
       try {
         skillAvailability.refresh(options.workspace, [...approvalPolicy.getAdditionalWorkingDirectories().keys()]);
@@ -861,14 +884,19 @@ async function runReadlineRepl(options: ReplOptions) {
         prompt(); return;
       }
 
-      if (trimmed.startsWith('/') && (builtinCommandName(trimmed) || !skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0]))) {
+      if (/^\/debug\s+diagnose(?:\s|$)/i.test(trimmed)) {
+        trimmed = buildDebugPrompt(sessionDiagnosticKey(options.workspace, activeSession.session.id), trimmed.replace(/^\/debug\s+diagnose\s*/i, ''));
+      }
+      if (isCommandInvocation(trimmed) && !skills.some((skill) => skill.manifest.name === trimmed.slice(1).split(/\s+/)[0])) {
         await handleCommand(trimmed, rl, modelRouter, mcpTools, skills, messages, {
           store: sessionStore,
           activeSession,
           lifecycle,
           loadHooks,
           workspace: options.workspace,
+          userId: options.userId,
           commandAdditionalDirectories: options.commandAdditionalDirectories,
+          tools,
         });
         prompt();
         return;
@@ -909,6 +937,7 @@ async function runReadlineRepl(options: ReplOptions) {
         );
         let stopFeedback: string | undefined;
         await runOceanCoreLocal({
+          maxSteps: INTERACTIVE_MODEL_TURN_LIMIT,
           sessionStore,
           sessionId: activeSession.session.id,
           prompt: trimmed,
@@ -929,17 +958,25 @@ async function runReadlineRepl(options: ReplOptions) {
               ? { role: 'user', content: `Stop hook feedback: ${stopFeedback}` }
               : undefined,
           },
-          prepareContext: async (request, _signal, reservation) => compactContext([...request], {
-            hooks,
+          prepareContext: async (request, _signal, reservation) => {
+            await modelRouter.refreshModelCapabilities();
+            _signal?.throwIfAborted();
+            return compactContext([...request], {
+            hooks, sessionId: activeSession.session.id, reactive: reservation?.reactive,
+            microcompact: { mainThread: true },
             boundary: request.at(-1)?.role === 'tool' ? 'any' : 'user',
-            model, systemPrompt: reservation?.systemPrompt ?? systemPrompt, scope: activeSession.session.id,
-            reservedMessages: reservation?.historicalData,
+            model, ...modelRouter.getCompactionOptions(), systemPrompt: reservation?.systemPrompt ?? systemPrompt, scope: activeSession.session.id,
+            reservedMessages: reservation?.historicalData, projectToolBatches: reservation?.projectToolBatches,
             previous: activeSession.session.compaction,
             usage: activeSession.session.usage,
+            providerContextEstimate: reservation?.providerContextEstimate,
+            onCommittedCompaction: reservation?.onCommittedCompaction,
+            sessionMemory: sessionMemoryEnabled() ? activeSession.session.sessionMemory : undefined,
             persist: async snapshot => {
               activeSession.session = await sessionStore.saveCompaction(activeSession.session.id, options.workspace, snapshot);
             },
-          }),
+            });
+          },
           beforeToolUse: async (name, input, callId) => {
             const verdict = await hooks.run('PreToolUse', {
               tool_name: name, tool_input: input, tool_use_id: callId,
@@ -965,6 +1002,8 @@ async function runReadlineRepl(options: ReplOptions) {
         });
         activeSession.session = await sessionStore.load(activeSession.session.id, options.workspace) ?? activeSession.session;
         messages.splice(0, messages.length, ...activeSession.session.messages);
+        if (sessionMemoryEnabled()) activeSession.session = await maybeExtractSessionMemory({ store: sessionStore,
+          session: activeSession.session, model, ...modelRouter.getCompactionOptions(), systemPrompt });
         if (streamedText) process.stdout.write('\\n');
       } catch (err: any) {
         spinner.stop();
@@ -999,7 +1038,10 @@ async function handleCommand(
     lifecycle: ReturnType<typeof createSessionLifecycle>;
     loadHooks: () => LifecycleHooks;
     workspace: string;
+    userId: string;
     commandAdditionalDirectories?: readonly string[];
+    /** Live tool registry handed to the model; mutated in place across turns. */
+    tools: Record<string, any>;
   },
 ): Promise<void> {
   const parts = cmd.slice(1).split(' ');
@@ -1010,10 +1052,12 @@ async function handleCommand(
     case 'help':
       console.log(chalk.bold('\n▤ Available Commands:'));
       console.log(chalk.cyan('  /help              ') + chalk.white('- Show this help'));
+      console.log(chalk.cyan('  /debug             ') + chalk.white('- Enable local diagnostic logging'));
+      console.log(chalk.cyan('  /export [filename] ') + chalk.white('- Export current conversation text'));
       console.log(chalk.cyan('  /clear             ') + chalk.white('- Clear conversation history'));
       console.log(chalk.cyan('  /new               ') + chalk.white('- Start a new persistent session'));
-      console.log(chalk.cyan('  /sessions          ') + chalk.white('- List saved sessions'));
-      console.log(chalk.cyan('  /resume <id>       ') + chalk.white('- Resume a saved session'));
+      console.log(chalk.cyan('  /compact [focus]   ') + chalk.white('- Compact conversation context'));
+      console.log(chalk.cyan('  /resume [id|title] ') + chalk.white('- List or resume a saved session (/continue)'));
       console.log(chalk.cyan('  /tasks             ') + chalk.white('- Show the current plan and task status'));
       console.log(chalk.cyan('  /permissions [mode|allow <tool> [json]|reset]') + chalk.white('- Show/set mode or manage session grants'));
       console.log(chalk.cyan('  /add-dir <path> /remove-dir <path>') + chalk.white(' - Manage additional session working directories'));
@@ -1022,6 +1066,12 @@ async function handleCommand(
       console.log(chalk.cyan('  /tools             ') + chalk.white('- List available tools'));
       console.log(chalk.cyan('  /mcp               ') + chalk.white('- List MCP tools'));
       console.log(chalk.cyan('  /exit, /quit       ') + chalk.white('- Exit REPL'));
+      break;
+    case 'debug':
+      console.log(diagnosticCommand(args, sessionDiagnosticKey(sessions.workspace, sessions.activeSession.session.id)));
+      break;
+    case 'export':
+      console.log(exportConversation(sessions.activeSession.session.messages, args));
       break;
     case 'clear':
       await sessions.lifecycle.close('clear');
@@ -1040,26 +1090,35 @@ async function handleCommand(
       messages.length = 0;
       console.log(chalk.gray(`[Session] Started ${sessions.activeSession.session.id}`));
       break;
-    case 'sessions': {
-      const saved = await sessions.store.list(sessions.workspace);
-      if (saved.length === 0) console.log(chalk.gray('No saved sessions'));
-      else {
-        console.log(chalk.bold('\n▤ Saved sessions:'));
-        for (const session of saved.slice(0, 20)) {
-          console.log(`  ${chalk.green(session.id)}  ${session.title}`);
-        }
-      }
+    case 'compact': {
+      try {
+        const policy = new PermissionPolicy(sessions.workspace, undefined, { sessionId: sessions.activeSession.session.id,
+          additionalDirectories: sessions.commandAdditionalDirectories });
+        await modelRouter.refreshModelCapabilities();
+        const result = await manualCompactSession({ store: sessions.store, workspace: sessions.workspace,
+          id: sessions.activeSession.session.id, model: modelRouter.getModel(), ...modelRouter.getCompactionOptions(),
+          systemPrompt: buildSystemPrompt(sessions.userId, skills, sessions.workspace, undefined, policy), hooks: sessions.loadHooks(), instructions: args });
+        sessions.activeSession.session = result.session;
+        console.log(chalk.gray('Compacted conversation (' + result.before + ' → ' + result.after + ' tokens estimated). Original history retained.'));
+      } catch (error) { console.log(chalk.red(error instanceof Error ? error.message : String(error))); }
       break;
     }
     case 'resume': {
       if (!args) {
-        console.log(chalk.yellow('Usage: /resume <session-id>'));
+        const saved = resumableSessions(await sessions.store.list(sessions.workspace), sessions.activeSession.session.id);
+        if (!saved.length) console.log(chalk.gray('No conversations found to resume'));
+        else {
+          console.log(chalk.bold('Saved conversations:'));
+          for (const session of saved) console.log('  ' + session.id + '  ' + safeSessionText(session.title));
+          console.log('Use /resume <id or title> to resume.');
+        }
         break;
       }
-      sessions.activeSession.session = await sessions.store.load(args, sessions.workspace);
-      await sessions.lifecycle.open(sessions.activeSession.session.id, 'resume', sessions.loadHooks);
-      messages.splice(0, messages.length, ...sessions.activeSession.session.messages);
-      console.log(chalk.gray(`[Session] Resumed ${sessions.activeSession.session.id} · ${sessions.activeSession.session.title}`));
+      const next = await resolveResumeSession(sessions.store, sessions.workspace, args);
+      await sessions.lifecycle.open(next.id, 'resume', sessions.loadHooks);
+      sessions.activeSession.session = next;
+      messages.splice(0, messages.length, ...next.messages);
+      console.log(chalk.gray('[Session] Resumed ' + next.id + ' · ' + safeSessionText(next.title)));
       break;
     }
     case 'model': {
@@ -1105,7 +1164,8 @@ async function handleCommand(
         sessionId: sessions.activeSession.session.id,
         additionalDirectories: sessions.commandAdditionalDirectories,
       });
-      const modes = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'] as const;
+      const modes = interactionModes;
+      const choice = selectedPolicy(args ?? '');
       const allow = args.match(/^allow\s+(\S+)(?:\s+([\s\S]+))?$/);
       if (allow) {
         try {
@@ -1131,17 +1191,17 @@ async function handleCommand(
         console.log(chalk.bold('Workspace'));
         console.log('  ' + JSON.stringify(sessions.workspace) + ' (Original working directory)');
         for (const directory of snapshot.directories) console.log('  ' + JSON.stringify(directory.path));
-        console.log(chalk.gray('Permission mode: ' + snapshot.mode));
+        console.log(chalk.gray('Permission mode: ' + policyLabel(snapshot.mode)));
         console.log(chalk.gray('Open the interactive terminal UI to edit permission rules.'));
       } else if (!args) {
-        console.log(chalk.bold('\n▤ Permission mode: ') + chalk.cyan(policy.getMode()));
+        console.log(chalk.bold('\n▤ Permission mode: ') + chalk.cyan(policyLabel(policy.getSelectedMode())));
         console.log(chalk.gray(`Available: ${modes.join(', ')}`));
-      } else if (!modes.includes(args as typeof modes[number])) {
+      } else if (!choice) {
         console.log(chalk.yellow(`Unknown mode: ${args}. Available: ${modes.join(', ')}`));
       } else {
         try {
-          await policy.setWorkspaceMode(args as typeof modes[number]);
-          console.log(chalk.green(`Permission mode set to ${args}`));
+          await policy.setWorkspaceMode(choice);
+          console.log(chalk.green(`Permission mode set to ${policyLabel(policy.getSelectedMode())}`));
         } catch (error) {
           console.log(chalk.red(`Could not change permission mode: ${(error as Error).message}`));
         }
@@ -1156,8 +1216,7 @@ async function handleCommand(
       }
       break;
     case 'tools':
-      console.log(chalk.bold('\n⚙ Available Tools:'));
-      console.log('  bash, powershell, file_read, file_write, file_edit, file_patch, notebook_edit, grep, glob, local_git, task_plan, Skills, MCP tools');
+      console.log(chalk.bold('\n' + formatToolList(sessions.tools)));
       break;
     case 'mcp':
       if (mcpTools.length === 0) console.log(chalk.yellow('No MCP tools available'));

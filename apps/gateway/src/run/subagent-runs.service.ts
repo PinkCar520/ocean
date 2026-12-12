@@ -1,10 +1,11 @@
+import { intersectGatewayToolNames } from '../config/gateway-product-profile';
 import { childPolicy, configuredSubagentSkills } from './subagent-policy';
 import { preloadRegistrySubagentSkills, findRegistrySkill, registrySkillReceipt, type RegistryForkBinding } from './registry-skill-activation';
 import { PermissionService } from '../skill/permission.service';
 import { AgentExecutionEngine, canonicalPermissionInput, replayRuntime, recordSubagentLifecycle } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import { assertSelectedSkillBindings } from './selected-run-skills';
-import { runEventSchema } from '@ocean/contracts';
+import { runEventSchema, runToolNamesSchema } from '@ocean/contracts';
 import {
   BadRequestException,
   Inject,
@@ -106,14 +107,15 @@ export class SubagentRunsService {
       ancestor = next;
     }
     const parentSettings = parent.metadata as Prisma.JsonObject | null;
+    const scope = runToolNamesSchema.safeParse(parentSettings?.toolNames);
+    if (!scope.success) throw new BadRequestException('Invalid parent Run tool scope.');
+    const inheritedTools = intersectGatewayToolNames(scope.data);
     assertSelectedSkillBindings(parentSettings);
     const history = await new PrismaRuntimeEventStore(tx).read(parentId);
     const parentRuntime = history.length ? replayRuntime(parentId, history) : undefined;
     const policy = childPolicy(input.agent, parent.parentRunId, parent.metadata, parentRuntime);
     if (forkReceipt?.allowedTools !== undefined) policy.skillToolScopes = [...(policy.skillToolScopes ?? []), [...forkReceipt.allowedTools]];
     if (forkReceipt?.requiresApproval !== undefined) policy.skillApprovalTools = [...new Set([...(policy.skillApprovalTools ?? []), ...forkReceipt.requiresApproval])];
-    const inheritedTools = Array.isArray(parentSettings?.toolNames)
-      ? parentSettings.toolNames.filter((name): name is string => typeof name === 'string') : undefined;
     const preload = await preloadRegistrySubagentSkills(tx, userId, configuredSubagentSkills(input.agent),
       inheritedTools, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }));
     const child = await tx.agentRun.create({

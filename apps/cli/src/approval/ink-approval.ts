@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { resolveUserQuestions } from '@ocean/core';
 import type { ApprovalDecision, ApprovalRequest } from './types.js';
 
 export interface PendingApproval {
@@ -11,7 +12,7 @@ interface CoordinatorOptions {
   /** Called when the user chooses "Allow for this session". */
   grantSession?: (toolName: string, args: Record<string, unknown>, request: ApprovalRequest) => void;
   validateRequest?: (request: ApprovalRequest) => boolean;
-  applyPermissionSuggestions?: (request: ApprovalRequest, updates: readonly unknown[]) => void;
+  applyPermissionSuggestions?: (request: ApprovalRequest, updates: readonly unknown[]) => void | Promise<void>;
   defaultTimeoutMs?: number;
 }
 
@@ -82,6 +83,14 @@ export class InkApprovalCoordinator {
       try { valid = this.validateRequest(pending.request); } catch { /* fail closed */ }
       if (!valid) return this.finish(id, { kind: 'policy_changed', reason: 'Session or policy changed during approval.' });
     }
+    if (pending.request.toolName === 'AskUserQuestion') {
+      if (decision.kind !== 'approved') return this.finish(id, decision);
+      const response = resolveUserQuestions(pending.request.args, decision.inquiryResponse);
+      if (!response || decision.scope !== 'once' || decision.updatedInput || decision.updatedPermissions ||
+          decision.persistUpdates || decision.interrupt)
+        return this.finish(id, { kind: 'unavailable', reason: 'A complete user response is required.' });
+      return this.finish(id, { kind: 'approved', scope: 'once', inquiryResponse: response });
+    }
     if (decision.kind === 'approved' && decision.scope === 'permissionUpdates') {
       const request = pending.request;
       if (!this.applyPermissionSuggestions || !request.permissionSuggestions?.length ||
@@ -97,11 +106,11 @@ export class InkApprovalCoordinator {
         persistUpdates: async () => {
           if (consumed || request.signal?.aborted || (this.validateRequest && !this.validateRequest(request))) throw new Error('Permission approval is stale or already consumed.');
           consumed = true;
-          this.applyPermissionSuggestions!(request, updates);
+          await this.applyPermissionSuggestions!(request, updates);
         },
       });
     }
-    if (decision.kind === 'approved' && decision.scope === 'session' && !pending.request.skillApprovalContext && !pending.request.skillActivationApproval) {
+    if (decision.kind === 'approved' && decision.scope === 'session' && pending.request.sessionApprovalEligible !== false && !pending.request.skillApprovalContext && !pending.request.skillActivationApproval) {
       try {
         this.grantSession?.(pending.request.toolName, pending.request.args, pending.request);
       } catch {

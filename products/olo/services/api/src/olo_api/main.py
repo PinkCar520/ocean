@@ -13,6 +13,7 @@ from .models import (
     ObservationModel,
     PermissionDecisionModel,
     VoiceTurnModel,
+    RemoteVoiceTurnModel,
 )
 from .repository import (
     InMemoryControlPlaneRepository,
@@ -24,6 +25,9 @@ from .repository import (
 )
 
 from .voice_capture_host import CaptureOnlyAgentHost
+from .gateway_agent_host import (
+    GatewayAgentHost, RemoteAgentConflict, RemoteAgentError, RemoteAgentTimeout,
+)
 from .voice_pipeline import VoiceTurn
 
 repository = build_repository()
@@ -159,14 +163,23 @@ async def capture_voice_turn(
 ) -> dict[str, object]:
     """Capture a final transcript, not an authorization or execution request.
 
-    Authentication and device identity verification must be enforced at the
-    deployment boundary before this endpoint is exposed to untrusted clients.
+    A deployment token is bound to one explicitly provisioned subject/body
+    pair. The request cannot choose another identity. Transport protection
+    and access control for other Control Plane endpoints remain required.
     """
     expected_token = os.environ.get("OLO_VOICE_CAPTURE_TOKEN")
-    if not expected_token:
+    expected_subject = os.environ.get("OLO_VOICE_CAPTURE_SUBJECT_ID")
+    expected_body = os.environ.get("OLO_VOICE_CAPTURE_BODY_ID")
+    if not all(value and value.strip() and "\x00" not in value
+               for value in (expected_token, expected_subject, expected_body)):
         raise HTTPException(status_code=503, detail="voice capture is not configured")
-    if not voice_capture_token or not hmac.compare_digest(voice_capture_token, expected_token):
+    # compare_digest(str, str) rejects non-ASCII input; compare encoded bytes.
+    if not voice_capture_token or not hmac.compare_digest(
+        voice_capture_token.encode("utf-8"), expected_token.encode("utf-8")
+    ):
         raise HTTPException(status_code=401, detail="invalid voice capture credentials")
+    if model.subjectId != expected_subject or model.sourceBodyId != expected_body:
+        raise HTTPException(status_code=403, detail="voice capture identity is not authorized")
     try:
         reply = await CaptureOnlyAgentHost(repository).respond(VoiceTurn(
             subject_id=model.subjectId,
@@ -177,3 +190,46 @@ async def capture_voice_turn(
     except RepositoryConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     return {"sessionId": reply.session_id, "taskId": reply.task_id, "status": "captured", "message": reply.text}
+
+
+@app.post("/v1/agent/turns")
+async def remote_agent_turn(
+    model: RemoteVoiceTurnModel,
+    response: Response,
+    agent_token: str | None = Header(default=None, alias="X-OLO-Agent-Token"),
+) -> dict[str, object]:
+    """Explicit remote text Agent, never called by the capture-only endpoint."""
+    token = os.environ.get("OLO_REMOTE_AGENT_TOKEN")
+    subject = os.environ.get("OLO_VOICE_CAPTURE_SUBJECT_ID")
+    body = os.environ.get("OLO_VOICE_CAPTURE_BODY_ID")
+    url = os.environ.get("OLO_REMOTE_AGENT_GATEWAY_URL")
+    key = os.environ.get("OLO_REMOTE_AGENT_API_KEY")
+    if not all(value and value.strip() and "\x00" not in value
+               for value in (token, subject, body, url, key)) or token == os.environ.get("OLO_VOICE_CAPTURE_TOKEN"):
+        raise HTTPException(status_code=503, detail="remote Agent is not configured")
+    if not agent_token or not hmac.compare_digest(agent_token.encode(), token.encode()):
+        raise HTTPException(status_code=401, detail="invalid remote Agent credentials")
+    if model.subjectId != subject or model.sourceBodyId != body:
+        raise HTTPException(status_code=403, detail="remote Agent identity is not authorized")
+    try:
+        host = GatewayAgentHost(url, key)
+    except ValueError as error:
+        raise HTTPException(status_code=503, detail="remote Agent is not configured") from error
+    try:
+        receipt = await host.submit_or_poll(VoiceTurn(
+            subject_id=model.subjectId, session_id=model.sessionId,
+            source_body_id=model.sourceBodyId, transcript=model.transcript,
+            turn_id=str(model.turnId),
+        ))
+    except RemoteAgentConflict as error:
+        raise HTTPException(status_code=409, detail="remote turn identity conflict") from error
+    except RemoteAgentTimeout as error:
+        raise HTTPException(status_code=504, detail="remote outcome unknown; retry the same turn ID") from error
+    except RemoteAgentError as error:
+        raise HTTPException(status_code=502, detail="remote Agent unavailable or invalid reply") from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail="remote turn exceeds the contract") from error
+    if receipt.status in ("queued", "running"):
+        response.status_code = 202
+    return {"runId": receipt.run_id, "sessionId": model.sessionId, "turnId": str(model.turnId),
+            "status": receipt.status, "message": receipt.text}

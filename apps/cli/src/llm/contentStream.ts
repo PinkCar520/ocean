@@ -6,9 +6,9 @@ export type ContentBlockKind = 'text' | 'thinking' | 'tool-input';
 export type ContentStreamEvent =
   | { type: 'request-start' }
   | { type: 'block-start'; id: string; kind: ContentBlockKind; toolName?: string }
-  | { type: 'block-delta'; id: string; kind: ContentBlockKind; text?: string }
+  | { type: 'block-delta'; id: string; kind: ContentBlockKind; text?: string; length?: number }
   | { type: 'block-stop'; id: string; kind: ContentBlockKind }
-  | { type: 'request-end' };
+  | { type: 'request-end'; outputTokens?: number };
 
 export type StreamMode = 'requesting' | 'responding' | 'thinking' | 'tool-input' | 'tool-use';
 

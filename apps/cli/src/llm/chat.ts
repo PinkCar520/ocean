@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { PermissionHookOutcome } from '@ocean/core/permission-policy';
 import type { SessionStore } from '../utils/session-store.js';
 import { recoveryStatePrompt } from './recovery-state.js';
+import { legacyModelToolSet, projectModelToolNames, restoreHostToolNames, hostModelToolInput } from './model-tool-names.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
@@ -492,11 +493,12 @@ export async function runChatLoop(
       return output;
     } } : {}),
   }]));
-  const tools = applyApprovalGate(guardedTools, options.approvalHandler, {
+  const approvedTools = applyApprovalGate(guardedTools, options.approvalHandler, {
     ...options.approvalOptions,
     sessionId: options.journal ? () => options.journal!.sessionId : options.approvalOptions?.sessionId,
     workspace: options.journal?.workspace ?? options.approvalOptions?.workspace,
   });
+  const { tools, hostName } = legacyModelToolSet(approvedTools);
 
   // Recover structured execution metadata from durable session storage before
   // deciding what historical messages to compact. This state is not a summary
@@ -527,8 +529,9 @@ export async function runChatLoop(
     // layer added since the last prepared step. If the provider diverged from
     // our carried prefix, fall back to an ephemeral compaction that cannot
     // corrupt the session snapshot.
-    const prefixMatches = stepMessages.length >= carried.length && carried.every((message, index) => isDeepStrictEqual(stepMessages[index], message));
-    const complete = prefixMatches ? [...fullTranscript, ...stepMessages.slice(carried.length)] : stepMessages;
+    const hostStepMessages = restoreHostToolNames(stepMessages, hostName);
+    const prefixMatches = hostStepMessages.length >= carried.length && carried.every((message, index) => isDeepStrictEqual(hostStepMessages[index], message));
+    const complete = prefixMatches ? [...fullTranscript, ...hostStepMessages.slice(carried.length)] : hostStepMessages;
     // Usage maps to the request prefix only while `carried` still starts the
     // durable transcript; after a compacted prefix it would under-count.
     const usageApplies = lastStepTotalTokens !== undefined && prefixMatches
@@ -559,7 +562,8 @@ export async function runChatLoop(
       if (nextSnapshot) midTurnSnapshot = nextSnapshot;
     }
     carried = compacted;
-    return isDeepStrictEqual(compacted, stepMessages) ? undefined : { messages: compacted };
+    const projected = projectModelToolNames(compacted);
+    return isDeepStrictEqual(projected, stepMessages) ? undefined : { messages: projected };
   } : undefined;
   const maxTokens = options.maxTokens ?? 8192;
 
@@ -594,7 +598,7 @@ export async function runChatLoop(
 
     const result = streamText({
       model: options.model,
-      messages: requestMessages,
+      messages: projectModelToolNames(requestMessages),
       system: effectiveSystemPrompt,
       tools,
       toolChoice: 'auto',
@@ -613,7 +617,9 @@ export async function runChatLoop(
           options.onText?.(chunk.text);
         } else if (chunk.type === 'tool-call') {
           sawToolActivity = true;
-          options.onToolCall?.(chunk.toolName, chunk.input);
+          let input: unknown = chunk.input;
+          try { if (hostName(chunk.toolName) === 'file_read') input = hostModelToolInput(chunk.toolName, input); } catch { /* invalid call is rejected by the executor */ }
+          options.onToolCall?.(hostName(chunk.toolName), input);
         }
       },
       onStepFinish: ({ toolCalls: stepToolCalls, toolResults: stepToolResults, usage }) => {
@@ -621,12 +627,17 @@ export async function runChatLoop(
         lastStepTotalTokens = usageTokenTotal(usage);
         try { options.onUsage?.(modelUsageMetrics(usage)); } catch { /* telemetry is non-critical */ }
         if (stepToolCalls) {
-          toolCalls.push(...(stepToolCalls as ToolCallPart[]));
+          toolCalls.push(...(stepToolCalls as ToolCallPart[]).map(call => {
+            let input = call.input;
+            try { if (hostName(call.toolName) === 'file_read') input = hostModelToolInput(call.toolName, input); } catch { /* preserve rejected call for diagnostics */ }
+            return { ...call, toolName: hostName(call.toolName), input };
+          }));
         }
         if (stepToolResults) {
           for (const tr of stepToolResults as ToolResultPart[]) {
-            toolResults.push(tr);
-            options.onToolResult?.(tr.toolName, tr.output);
+            const hostResult = { ...tr, toolName: hostName(tr.toolName) };
+            toolResults.push(hostResult);
+            options.onToolResult?.(hostResult.toolName, tr.output);
           }
         }
       },
@@ -680,7 +691,7 @@ export async function runChatLoop(
 
   options.signal?.throwIfAborted();
 
-  const responseMessages = (await finalResult.responseMessages) as ModelMessage[];
+  const responseMessages = restoreHostToolNames((await finalResult.responseMessages) as ModelMessage[], hostName);
   const stop = await options.hooks?.run('Stop', { stop_hook_active: options.stopHookActive ?? false, last_assistant_message: text }, options.signal);
   if (stop?.blocked) {
     if (options.stopHookActive) throw new Error('Stop hook blocked twice; continuation limit reached');

@@ -14,7 +14,7 @@ import { randomUUID } from 'crypto';
 import { hostname } from 'os';
 import { runEventSchema, runRequestedMessageSchema, type RunEvent } from '@ocean/contracts';
 
-import { OutboxService } from '../run/outbox.service';
+import { OutboxService, validTraceparent } from '../run/outbox.service';
 import { RunRunner, type RunExecutionResult } from './run-runner';
 import { ToolExecutor } from './tool-executor';
 import { ToolOutcomeReconciler } from './tool-outcome-reconciler';
@@ -37,6 +37,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   private ready = false;
   private timer: NodeJS.Timeout | null = null;
   private nextStaleRecoveryAt = 0;
+  private polling = false;
 
   constructor(
     private readonly runner: RunRunner,
@@ -60,7 +61,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
     if (this.running) return;
     this.running = true;
     this.logger.log(`Worker started: ${this.workerId}`);
-    void this.poll();
+    if (!this.polling) void this.poll();
   }
 
   isReady(): boolean {
@@ -78,7 +79,9 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async poll(): Promise<void> {
-    if (!this.running) return;
+    if (!this.running || this.polling) return;
+    this.polling = true;
+    this.timer = null;
 
     const claimLimit = this.intEnv('WORKER_CLAIM_LIMIT', 5);
     const leaseMs = this.intEnv('WORKER_LEASE_MS', 30_000);
@@ -89,6 +92,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
       if (Date.now() >= this.nextStaleRecoveryAt) await this.recoverStaleRuns();
       await this.subagents?.reconcilePending();
       await this.reconcileUnknownTools();
+      if (!this.running) return;
       const jobs = await this.outbox.claimRunRequests(
         this.workerId,
         claimLimit,
@@ -96,12 +100,18 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
       );
       this.ready = this.running;
       for (const job of jobs) {
+        // Sequential dispatch: a waiting delivery may have lost its lease.
+        // Never start another job after stop; unstarted claims expire normally.
+        if (!this.running) break;
+        if (job !== jobs[0] && !await this.outbox.renewLease(job.id, this.workerId, leaseMs, job.attempts)) continue;
+        if (!this.running) break;
         await this.executeAndSettle(job, leaseMs);
       }
     } catch (error) {
       this.ready = false;
       this.logger.error(`Poll iteration failed: ${this.describe(error)}`);
     } finally {
+      this.polling = false;
       if (this.running) {
         this.timer = setTimeout(
           () => void this.poll(),
@@ -148,7 +158,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
         job.topic === 'run.requested'
           ? await this.runner.execute(job)
           : await this.toolExecutor.execute(job);
-      await this.settle(job.id, result);
+      await this.settle(job.id, result, job.attempts);
     } catch (error) {
       this.logger.error(
         `Runner crashed for job ${job.id}: ${this.describe(error)}`,
@@ -160,6 +170,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
           this.workerId,
           this.describe(error),
           this.retryDelayMs(),
+          job.attempts,
         )
         .catch((err) =>
           this.logger.error(
@@ -174,26 +185,28 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
   private async settle(
     jobId: string,
     result: RunExecutionResult,
+    attempt: number,
   ): Promise<void> {
     if (result.status === 'succeeded') {
-      await this.outbox.markProcessed(jobId, this.workerId);
+      if (!await this.outbox.markProcessed(jobId, this.workerId, attempt)) return;
       this.logger.debug(`Job ${jobId} processed (run ${result.runId})`);
       return;
     }
 
     if (result.retryable) {
-      await this.outbox.markFailed(
+      if (!await this.outbox.markFailed(
         jobId,
         this.workerId,
         result.error ?? 'retryable failure',
         this.retryDelayMs(),
-      );
+        attempt,
+      )) return;
       this.logger.warn(
         `Job ${jobId} marked for retry (run ${result.runId}): ${result.error ?? ''}`,
       );
     } else {
       // 业务失败：Run 已置 failed，消息确认不再重试
-      await this.outbox.markProcessed(jobId, this.workerId);
+      if (!await this.outbox.markProcessed(jobId, this.workerId, attempt)) return;
       this.logger.warn(
         `Job ${jobId} settled as terminal failure (run ${result.runId}): ${result.error ?? ''}`,
       );
@@ -270,6 +283,11 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
         },
       });
       if (!pendingMessage) {
+        const previous = await tx.outboxEvent.findFirst({
+          where: { aggregateId: run.id, topic: { in: ['run.requested', 'tool.requested'] }, traceparent: { not: null } },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { traceparent: true },
+        });
+        const traceparent = validTraceparent(previous?.traceparent) ? previous.traceparent : undefined;
         const payload = runRequestedMessageSchema.parse({
           version: 1,
           runId: run.id,
@@ -281,6 +299,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
             aggregateType: 'AgentRun',
             aggregateId: run.id,
             payload: payload,
+            traceparent,
           },
         });
       }

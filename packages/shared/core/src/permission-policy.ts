@@ -1,11 +1,16 @@
+import { autoEditEligible } from './permissions/auto.js';
+import { permissionRuleValueFromString, permissionRuleValueToString, isValidPermissionRuleText } from './permissions/permissionRuleParser.js';
 import { matchesFileRule, getFileReadIgnorePatterns as groupFileReadIgnorePatterns, internalResourceToolGrant } from './permissions/filesystem.js';
 export { getManagedPermissionPaths } from './managed-permission-settings.js';
 import { parseShellCommand } from './shell-ast.js';
+import { literalBashReadOnly, splitLiteralBash } from './shell/bashReadOnly.js';
+import { agreesWithBashStructure } from './shell/bash/parsedCommand.js';
+import { bashRestrictionCandidates } from './shell/bash/restrictionCandidates.js';
 import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
 /** Shared permission policy contract used by the Gateway and local CLI. */
 export const IS_PUBLIC_KEY = 'isPublic';
 
-export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions';
+export type PermissionMode = 'default' | 'auto' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions';
 export type PermissionAction = 'allow' | 'deny' | 'ask';
 
 export interface PermissionRule {
@@ -48,9 +53,9 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const settings = value as Record<string, any>;
   const validActions = ['allow', 'deny', 'ask'];
-  const validModes = ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'];
+  const validModes = ['default', 'auto', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'];
   const validPatterns = (items: unknown) => items === undefined
-    || (Array.isArray(items) && items.every((item) => typeof item === 'string' && item.length > 0 && item.length <= 512));
+    || (Array.isArray(items) && items.every(isValidPermissionRuleText));
   const validMcp = settings.mcp === undefined || (!!settings.mcp && typeof settings.mcp === 'object' && !Array.isArray(settings.mcp)
     && (settings.mcp.servers === undefined || (!!settings.mcp.servers && typeof settings.mcp.servers === 'object'
       && !Array.isArray(settings.mcp.servers) && Object.values(settings.mcp.servers).every((server: any) =>
@@ -72,7 +77,7 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
     && validPatterns(settings.allow) && validPatterns(settings.deny) && validPatterns(settings.ask)
     && (settings.rules === undefined || (Array.isArray(settings.rules) && settings.rules.every((rule: any) =>
       rule && typeof rule === 'object' && validActions.includes(rule.action)
-      && typeof rule.pattern === 'string' && rule.pattern.length > 0 && rule.pattern.length <= 512
+      && isValidPermissionRuleText(rule.pattern)
       && (rule.skill === undefined || (typeof rule.skill === 'string' && rule.skill.length <= 128))
       && (rule.comment === undefined || (typeof rule.comment === 'string' && rule.comment.length <= 1_000)))))
     && validMcp
@@ -83,7 +88,7 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
 
 /** Resolve a settings file's permission mode while retaining its rule lists. */
 export function parsePermissionSettings(value: unknown): PermissionSettings | null {
-  if (!isPermissionSettings(value)) return null;
+  if (!isPermissionSettings(value) || hasRetiredNotebookSettings(value)) return null;
   const mode = value.mode ?? value.permissions?.defaultMode;
   return mode === undefined ? value : { ...value, mode };
 }
@@ -107,6 +112,21 @@ export function wildcardToRegex(pattern: string): RegExp {
 
 export function matchRule(pattern: string, toolName: string): boolean {
   return wildcardToRegex(pattern).test(toolName);
+}
+
+const retiredNotebookNames = ['notebook_read', 'notebook_edit', 'local_notebook_read', 'local_notebook_edit'] as const;
+function retiredNotebookRule(pattern: string): boolean {
+  const { toolName } = permissionRuleValueFromString(pattern);
+  const matches = wildcardToRegex(toolName);
+  return retiredNotebookNames.some(name => matches.test(name) &&
+    !matches.test(name.endsWith('_read') ? 'NotebookRead' : 'NotebookEdit'));
+}
+function hasRetiredNotebookSettings(settings: PermissionSettings): boolean {
+  const patterns = [...(settings.rules ?? []).map(rule => rule.pattern),
+    ...(['allow', 'ask', 'deny'] as const).flatMap(action => [
+      ...(settings[action] ?? []), ...(settings.permissions?.[action] ?? []),
+    ])];
+  return patterns.some(retiredNotebookRule);
 }
 
 export function normalizeRules(settings: PermissionSettings, origin?: PermissionRuleOrigin): NormalizedRule[] {
@@ -188,10 +208,26 @@ export function evaluateToolDecision(
   policyVersion = 'unversioned',
   mcpServer?: string,
 ): PermissionDecision {
-  const matchingRules = rules.filter((rule) => permissionRuleMatches(rule, toolName, args, mcpServer));
+  if (retiredNotebookNames.some(name => name === toolName) || rules.some(rule => retiredNotebookRule(rule.pattern))) {
+    return decision('deny', 'Retired notebook tool identity in active policy; migrate settings before execution.', policyVersion, 'invalid');
+  }
+  // Both Hosts enforce recognized subcommand restrictions. Normalized
+  // candidates are strictly deny/ask evidence, never additional Allow inputs.
+  let shellRestrictions:string[]|undefined;
+  const matchingRules = rules.filter(rule=>{
+    if(permissionRuleMatches(rule,toolName,args,mcpServer))return true;
+    if(rule.action==='allow'||!['bash','local_bash','Bash'].includes(toolName)||
+        typeof args?.command!=='string'||!/^(?:Bash|bash|local_bash)\(/.test(rule.pattern))return false;
+    shellRestrictions??=bashRestrictionCandidates(args.command);
+    return shellRestrictions.some(command=>permissionRuleMatches(rule,toolName,{...args,command},mcpServer));
+  });
   const deny = matchingRules.find((rule) => rule.action === 'deny');
   if (deny) return matchingRuleDecision(deny, policyVersion);
 
+  // A user prompt must not convert a planning restriction into a writable grant.
+  if (mode === 'plan' && toolName !== 'EnterPlanMode' && toolName !== 'ExitPlanMode' && !isReadOnlyTool(toolName, args)) {
+    return decision('deny', `Plan mode blocks ${toolName} until planning ends.`, policyVersion, 'plan', 'mode:plan');
+  }
   const ask = matchingRules.find((rule) => rule.action === 'ask');
   if (ask) {
     if (mode === 'dontAsk') {
@@ -200,6 +236,11 @@ export function evaluateToolDecision(
     return matchingRuleDecision(ask, policyVersion);
   }
 
+  // Plan transitions are explicit interactive control actions, not a
+  // generic read exemption or an automatically allowed write.
+  if (toolName==='EnterPlanMode' || toolName==='ExitPlanMode' || toolName==='AskUserQuestion') {
+    return decision(mode==='dontAsk'?'deny':'ask', 'Interactive control requires explicit user confirmation.', policyVersion, 'mode', 'mode:plan-transition');
+  }
   if (mode === 'plan') {
     return isReadOnlyTool(toolName, args)
       ? decision('allow', `Plan mode permits read-only tool ${toolName}.`, policyVersion, 'read-only', 'mode:plan')
@@ -242,10 +283,10 @@ export function evaluatePermissionDecision(
   rules: NormalizedRule[],
   args?: unknown,
   mcpServer?: string,
-  options: { sessionGrant?: boolean; policyVersion?: string; internalResources?: boolean } = {},
+  options: { nativeWorkspace?: string; sessionGrant?: boolean; policyVersion?: string; internalResources?: boolean } = {},
 ): PermissionDecision {
-  if (!isPermissionSettings(settings)) {
-    return decision('deny', 'Invalid permission settings; denying by default.', 'invalid', 'invalid');
+  if (!parsePermissionSettings(settings) || retiredNotebookNames.some(name => name === toolName) || rules.some(rule => retiredNotebookRule(rule.pattern))) {
+    return decision('deny', 'Invalid permission settings or retired notebook identity; denying by default.', 'invalid', 'invalid');
   }
   const policyVersion = options.policyVersion ?? permissionPolicyVersion(settings, rules);
   const servers = settings.mcp?.servers;
@@ -292,11 +333,19 @@ export function evaluatePermissionDecision(
     return decision('allow', `MCP server ${serverName} allows the tool.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
   }
 
-  return evaluateToolDecision(toolName, rules, args, settings.mode ?? 'default', policyVersion, serverName);
+  const base = evaluateToolDecision(toolName, rules, args, settings.mode ?? 'default', policyVersion, serverName);
+  if (settings.mode !== 'auto' || settings.allowManagedPermissionRulesOnly || serverName ||
+      base.source !== 'default' || base.action !== 'ask' || !options.nativeWorkspace) return base;
+  // Only native tools with the Host filesystem guard can use this policy.
+  // Remote devices retain their own approval and canonical path requirements.
+  if (autoEditEligible(toolName, (args as { path?: unknown } | undefined)?.path, options.nativeWorkspace)) {
+    return decision('allow', 'Auto permits a scoped native workspace edit.', policyVersion, 'mode', 'mode:auto:workspace-edit');
+  }
+  return base;
 }
 
 function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: any, mcpServer?: string): boolean {
-  const parsed = parseToolPattern(rule.pattern);
+  const parsed = permissionRuleValueFromString(rule.pattern);
   const aliases: Record<string, string[]> = {
     bash: ['bash', 'local_bash', 'Bash'],
     local_bash: ['bash', 'local_bash', 'Bash'],
@@ -308,15 +357,21 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
     file_edit: ['local_file_edit', 'file_edit', 'Edit'],
     file_write: ['file_write', 'Write', 'Edit'],
     file_patch: ['file_patch', 'Edit'],
-    notebook_edit: ['notebook_edit', 'NotebookEdit', 'Edit'],
-    local_notebook_edit: ['local_notebook_edit', 'notebook_edit', 'NotebookEdit', 'Edit'],
-    local_notebook_read: ['local_notebook_read', 'file_read', 'Read'],
     local_git: ['local_git', 'Git'],
     activate_skill: ['activate_skill', 'Skill'],
     lsp: ['lsp', 'local_lsp', 'LSP'],
     local_lsp: ['lsp', 'local_lsp', 'LSP'],
   };
   const names = [...(Object.hasOwn(aliases, toolName) ? aliases[toolName] : [toolName])];
+  // Reference filesystem operation rules are distinct from tool identities.
+  // Scoped Read/Edit rules apply to notebook filesystem operations.
+  // Preserve restrictions, never inherit whole-tool allows.
+  if (toolName === 'NotebookRead' || toolName === 'NotebookEdit') {
+    if (parsed.ruleContent !== undefined || rule.action !== 'allow') {
+      names.push(toolName === 'NotebookRead' ? 'Read' : 'Edit');
+    }
+    if (toolName === 'NotebookRead' && rule.action !== 'allow') names.push('file_read', 'local_file_read');
+  }
   const server = mcpServer ?? /^mcp__(.+?):/.exec(toolName)?.[1]
     ?? /^mcp__(.+?)__/.exec(toolName)?.[1];
   if (server) {
@@ -325,11 +380,11 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
       : toolName.startsWith(`${prefix}__`) ? toolName.slice(prefix.length + 2) : undefined;
     if (remoteName) names.push(prefix, `${prefix}:${remoteName}`, `${prefix}__${remoteName}`);
   }
-  if (!parsed) return names.some((name) => rule.regex.test(name));
+  if (parsed.toolName === rule.pattern) return names.some((name) => rule.regex.test(name));
   if (!names.includes(parsed.toolName)) return false;
-  if (parsed.content === undefined) return true;
+  if (parsed.ruleContent === undefined) return true;
 
-  const content = parsed.content;
+  const content = parsed.ruleContent;
   // Skill rules match the catalog identity, not arbitrary tool argument paths.
   // Reference behavior: exact name or explicit :* prefix; slash on rule is optional.
   if (toolName === 'activate_skill') {
@@ -355,7 +410,7 @@ function permissionRuleMatches(rule: NormalizedRule, toolName: string, args?: an
         matchesPowerShellRestriction(content.trim(), candidate, rule.action);
     });
   }
-  if (['Edit', 'Write', 'Read', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit', 'local_notebook_read',
+  if (['Edit', 'Write', 'Read', 'NotebookEdit', 'NotebookRead',
     'file_edit', 'file_write', 'file_read', 'file_patch', 'local_file_edit', 'local_file_read', 'lsp', 'local_lsp', 'LSP'].includes(parsed.toolName)) {
     if (typeof args?.path === 'string') candidates.push(args.path);
     return candidates.some((candidate: string) => matchesFileRule(content, candidate, rule.origin));
@@ -419,18 +474,6 @@ function shellRuleMatches(pattern: string, command: string, caseInsensitive: boo
   return new RegExp(`^${regexPattern}$`, flags).test(command);
 }
 
-function parseToolPattern(pattern: string): { toolName: string; content?: string } | null {
-  const open = pattern.indexOf('(');
-  if (open <= 0 || !pattern.endsWith(')')) return null;
-  const toolName = pattern.slice(0, open);
-  const content = pattern.slice(open + 1, -1)
-    .replace(/\\\(/g, '(')
-    .replace(/\\\)/g, ')')
-    .replace(/\\\\/g, '\\');
-  if (!toolName || content === '' || content === '*') return { toolName };
-  return { toolName, content };
-}
-
 /** Collect the path-scoped Read denies from the actual layered rule set.
  * Whole-tool denies and non-file rules remain enforced by the live evaluator,
  * not represented as a misleading glob. Projection is advisory only.
@@ -438,22 +481,22 @@ function parseToolPattern(pattern: string): { toolName: string; content?: string
 export function getFileReadIgnorePatterns(rules: readonly NormalizedRule[], target: string): Map<string | null, string[]> {
   const pathRules = rules.flatMap(rule => {
     if (rule.action !== 'deny') return [];
-    const parsed = parseToolPattern(rule.pattern);
-    if (!parsed?.content || !['Read', 'file_read', 'local_file_read'].includes(parsed.toolName)) return [];
-    return [{ pattern: parsed.content, origin: rule.origin }];
+    const parsed = permissionRuleValueFromString(rule.pattern);
+    if (!parsed.ruleContent || !['Read', 'file_read', 'local_file_read'].includes(parsed.toolName)) return [];
+    return [{ pattern: parsed.ruleContent, origin: rule.origin }];
   });
   return groupFileReadIgnorePatterns(pathRules, target);
 }
 
 function isFileEditTool(toolName: string): boolean {
-  return ['local_file_edit', 'local_file_write', 'local_file_patch', 'file_edit', 'file_write', 'file_patch', 'edit', 'write', 'notebook_edit', 'local_notebook_edit']
+  return ['local_file_edit', 'local_file_write', 'local_file_patch', 'file_edit', 'file_write', 'file_patch', 'edit', 'write', 'notebookedit']
     .includes(toolName.toLowerCase());
 }
 
 export function isReadOnlyTool(toolName: string, args?: any): boolean {
   if ([
     'echo', 'web.get', 'artifact.load', 'rag_search', 'getBugInfo', 'searchBugs',
-    'local_file_read', 'file_read', 'local_notebook_read', 'grep', 'glob', 'ls', 'cat', 'task_plan', 'activate_skill', 'delegate_task', 'lsp', 'local_lsp', 'cron_list', 'list_team_members',
+    'local_file_read', 'file_read', 'NotebookRead', 'AskUserQuestion', 'grep', 'glob', 'ls', 'cat', 'task_plan', 'activate_skill', 'delegate_task', 'lsp', 'local_lsp', 'cron_list', 'list_team_members',
     'mcp__zentao:getBugInfo', 'mcp__zentao:searchBugs', 'mcp__zentao:getStoryInfo',
   ].includes(toolName)) return true;
 
@@ -464,34 +507,16 @@ export function isReadOnlyTool(toolName: string, args?: any): boolean {
   }
 
   if (['bash', 'local_bash'].includes(toolName) && typeof args?.command === 'string') {
-    const tree = parseShellCommand(args.command);
-    if (tree.type !== 'command') return false;
-    const tokens = tree.words;
-    const executable = tokens[0].toLowerCase();
-    if (['pwd', 'whoami'].includes(executable)) return tokens.length === 1;
-    if (executable === 'ls') {
-      return tokens.slice(1).filter((token) => !token.startsWith('-')).every((operand) => !isExternalPath(operand));
-    }
-    if (executable === 'git') {
-      const subcommand = tokens[1]?.toLowerCase();
-      const safeSubcommands = new Set(['status', 'diff', 'log', 'branch', 'show']);
-      const safeFlags = new Set([
-        '--short', '--porcelain', '--porcelain=v1', '--porcelain=v2', '--stat', '--name-only', '--name-status',
-        '--oneline', '--cached', '--staged', '--no-ext-diff', '--no-textconv', '--decorate', '--max-count', '-n',
-      ]);
-      if (!subcommand || !safeSubcommands.has(subcommand)) return false;
-      const rest = tokens.slice(2);
-      if (rest.some((token) => token.startsWith('-') && !safeFlags.has(token) && !/^--max-count=\d+$/.test(token))) return false;
-      return rest.filter((token) => !token.startsWith('-')).every((token) => !isExternalPath(token));
-    }
+    // Preserve the generic policy's narrow command scope. Use the same
+    // literal grammar and independent structural proof as native Bash;
+    // arbitrary Git operands and flags are not read-only merely by verb.
+    const segments=splitLiteralBash(args.command);
+    if(segments?.length!==1||!agreesWithBashStructure(args.command,segments))return false;
+    const exe=segments[0].words[0];
+    if(exe==='git'&&!['status','diff','log','branch','show'].includes(segments[0].words[1]))return false;
+    return ['pwd','whoami','ls','git'].includes(exe)&&!!literalBashReadOnly(segments[0]);
   }
   return false;
-}
-
-function isExternalPath(value: string): boolean {
-  const normalized = value.replace(/\\/g, '/');
-  return normalized.startsWith('/') || normalized.startsWith('~') || /^[a-z]:/i.test(normalized)
-    || normalized.split('/').some((segment) => segment === '..');
 }
 
 export interface PermissionHookOutcome {
@@ -536,8 +561,8 @@ export type PermissionSettingsUpdate =
   | { destination: PermissionSettingsDestination; type: 'addRules' | 'replaceRules' | 'removeRules'; behavior: PermissionAction; patterns: readonly string[] };
 
 function ruleIdentity(pattern: string): string {
-  const parsed = parseToolPattern(pattern);
-  return JSON.stringify(parsed ? [parsed.toolName, parsed.content ?? null] : [pattern, null]);
+  const parsed = permissionRuleValueFromString(pattern);
+  return JSON.stringify([parsed.toolName, parsed.ruleContent ?? null]);
 }
 
 /** Parse the whole request before any Host writes; unsupported destinations fail closed. */
@@ -565,9 +590,7 @@ export function parsePermissionSettingsUpdate(value: unknown): PermissionSetting
     const { toolName, ruleContent } = rule as Record<string, unknown>;
     if (typeof toolName !== 'string' || !toolName.trim() || /[()\u0000-\u001f\u007f]/.test(toolName) ||
         (ruleContent !== undefined && typeof ruleContent !== 'string')) throw new Error('Invalid hook permission rule.');
-    if (!ruleContent || ruleContent === '*') return toolName;
-    const escaped = ruleContent.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
-    return toolName + '(' + escaped + ')';
+    return permissionRuleValueToString({ toolName, ruleContent: ruleContent === '*' ? undefined : ruleContent as string | undefined });
   });
   if (!parsePermissionSettings({ [behavior]: patterns })) throw new Error('Invalid hook permission rule.');
   return { destination, type, behavior, patterns };
@@ -612,8 +635,8 @@ export function applyPermissionSettingsUpdate(settings: PermissionSettings, upda
 /** Command-origin grants reuse the permission grammar, but shell auto-allow is
  * limited to literal, single commands. Never match a compound script by prefix. */
 export function skillCommandRuleMatches(pattern: string, toolName: string, input: unknown, origin?: PermissionRuleOrigin, mcpServer?: string, nativePowerShellVerified = false): boolean {
-  const parsed = parseToolPattern(pattern);
-  const name = parsed?.toolName ?? pattern;
+  const parsed = permissionRuleValueFromString(pattern);
+  const name = parsed.toolName;
   if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(name)) return false;
   const args = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {};
   if (['bash', 'local_bash', 'Bash'].includes(toolName)) {
@@ -623,9 +646,9 @@ export function skillCommandRuleMatches(pattern: string, toolName: string, input
       !isPowerShellCommandGrantEligible(args.command) && !nativePowerShellVerified) return false;
   // Parameterized rules for unknown tool families have no trustworthy input
   // grammar; fail closed instead of falling back to arbitrary string prefixes.
-  if (parsed?.content !== undefined && ![
+  if (parsed.ruleContent !== undefined && ![
     'Bash', 'bash', 'local_bash', 'PowerShell', 'powershell', 'local_powershell',
-    'Edit', 'Write', 'Read', 'NotebookEdit', 'notebook_edit', 'local_notebook_edit', 'local_notebook_read',
+    'Edit', 'Write', 'Read', 'NotebookEdit', 'NotebookRead',
     'file_edit', 'file_write', 'file_read', 'file_patch', 'local_file_edit', 'local_file_read',
     'lsp', 'local_lsp', 'LSP', 'Git', 'local_git',
   ].includes(name)) return false;

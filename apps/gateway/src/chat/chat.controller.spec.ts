@@ -1,4 +1,7 @@
 import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { IS_PUBLIC_KEY } from '../auth/sso.guard';
 
 jest.mock('@ocean/mcp-im', () => ({ UpChatHandler: class {} }));
 jest.mock('../skill/skill.orchestrator', () => ({
@@ -87,7 +90,10 @@ describe('ChatController contract boundaries', () => {
     expect(chatService.runChatStream).not.toHaveBeenCalled();
   });
 
-  it('persists Run replies and sends the selected session branch as context', async () => {
+  it.each([
+    { prompt: '/plan follow-up', constraint: { planOnly: true } },
+    { prompt: '/plan --review follow-up', constraint: { reviewBeforeExecution: true } },
+  ])('persists Run replies and sends the selected branch with $prompt', async ({ prompt, constraint }) => {
     const history = [
       { id: 'user-1', role: 'user', content: 'first question' },
       {
@@ -159,12 +165,13 @@ describe('ChatController contract boundaries', () => {
     await controller.handleChatStream(
       {
         modelId: 'deepseek-flash',
+        interactionMode: 'auto',
         sessionId: 'session-1',
         parentId: 'assistant-1',
         messages: [
           {
             role: 'user',
-            parts: [{ type: 'text', text: 'follow-up' }],
+            parts: [{ type: 'text', text: prompt }],
           },
         ],
       },
@@ -172,17 +179,18 @@ describe('ChatController contract boundaries', () => {
       response as never,
     );
 
+    expect(chatService.runChatStream.mock.calls[0][1]).toMatchObject({ interactionMode: 'auto', ...constraint });
     expect(chatService.runChatStream.mock.calls[0][0]).toEqual([
-      { role: 'user', content: 'follow-up' },
+      { role: 'user', content: prompt },
     ]);
     expect(chatService.runChatStream.mock.calls[0][6]?.messages).toEqual(
       history.map(({ id, parentId, role, content }) => ({ id, parentId, role, text: content })),
     );
     expect(sessionService.addMessage).toHaveBeenNthCalledWith(1, 'session-1', {
       role: 'user',
-      content: 'follow-up',
+      content: prompt,
       parentId: 'assistant-1',
-      parts: [{ type: 'text', text: 'follow-up' }],
+      parts: [{ type: 'text', text: prompt }],
       attachments: undefined,
     });
     expect(sessionService.addMessage).toHaveBeenCalledTimes(1);
@@ -191,5 +199,273 @@ describe('ChatController contract boundaries', () => {
     expect(responseBody).toContain('"delta":"follow-up answer"');
     expect(responseBody).not.toContain('0:');
     expect(response.setHeaders.mock.calls[0][0].get('x-vercel-ai-ui-message-stream')).toBe('v1');
+  });
+});
+
+
+describe('ElevenLabs speech provider boundary', () => {
+  const controller = new ChatController({} as never, {} as never, {} as never, {} as never,
+    {} as never, {} as never, {} as never);
+  const audio = { buffer: Buffer.from('fixture audio'), originalname: 'recording.wav', mimetype: 'audio/wav' } as Express.Multer.File;
+  const originalEnv = process.env;
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    for (const key of ['ELEVENLABS_API_KEY','ELEVENLABS_BASE_URL','ELEVENLABS_STT_MODEL','SPEECH_API_KEY','OPENAI_API_KEY','DEEPSEEK_API_KEY']) delete process.env[key];
+  });
+  afterEach(() => { process.env = originalEnv; jest.restoreAllMocks(); });
+
+  it('requires the existing global authentication guard for paid transcription', () => {
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, ChatController.prototype.transcribeAudio)).not.toBe(true);
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, ChatController)).not.toBe(true);
+  });
+
+  it('never borrows credentials from previous speech or chat providers', async () => {
+    Object.assign(process.env, { DEEPSEEK_API_KEY: 'chat-only', OPENAI_API_KEY: 'openai-only', SPEECH_API_KEY: 'old-stt' });
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    await expect(controller.transcribeAudio(audio)).rejects.toThrow('Speech provider is not configured');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('uses the real ElevenLabs multipart protocol and configured default model', async () => {
+    process.env.ELEVENLABS_API_KEY = 'speech-key';
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ text: ' hello ' })));
+    await expect(controller.transcribeAudio(audio)).resolves.toEqual({ success: true, text: 'hello' });
+    expect(fetchMock).toHaveBeenCalledWith('https://api.elevenlabs.io/v1/speech-to-text', expect.objectContaining({
+      method: 'POST', headers: { 'xi-api-key': 'speech-key' }, redirect: 'error', signal: expect.any(AbortSignal),
+    }));
+    const form = fetchMock.mock.calls[0]?.[1]?.body as FormData;
+    expect(form.get('model_id')).toBe('scribe_v3');
+    expect(form.get('tag_audio_events')).toBe('false');
+    expect(form.get('timestamps_granularity')).toBe('none');
+    const file = form.get('file') as File;
+    expect(file.name).toBe('audio.wav');
+    expect(await file.text()).toBe('fixture audio');
+    expect(form.has('temperature')).toBe(false);
+  });
+
+  it('rejects malformed output and hides upstream error details', async () => {
+    process.env.ELEVENLABS_API_KEY = 'fixture';
+    const fetchMock = jest.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ text: 42 })))
+      .mockResolvedValueOnce(new Response('private provider details', { status: 502 }));
+    await expect(controller.transcribeAudio(audio)).rejects.toThrow('Speech provider failed');
+    await expect(controller.transcribeAudio(audio)).rejects.toThrow('Speech provider failed');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('aborts the provider request on client disconnect and removes the listener', async () => {
+    process.env.ELEVENLABS_API_KEY = 'fixture';
+    const response = Object.assign(new EventEmitter(), { writableFinished: false, destroyed: false });
+    let signal: AbortSignal | null | undefined;
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      signal = init?.signal;
+      response.emit('close');
+      return new Response(JSON.stringify({ text: 'late result' }));
+    });
+    await expect(controller.transcribeAudio(audio, response as never)).rejects.toThrow('Speech provider failed');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(signal?.aborted).toBe(true);
+    expect(response.listenerCount('close')).toBe(0);
+  });
+});
+
+
+describe('Eleven v4 HTTP dialogue audio', () => {
+  const controller = new ChatController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+  const originalEnv = process.env;
+  beforeEach(() => {
+    process.env = { ...originalEnv, ELEVENLABS_API_KEY: 'fixture-key', ELEVENLABS_VOICE_ID: 'fixed-voice' };
+    delete process.env.ELEVENLABS_BASE_URL;
+  });
+  afterEach(() => { process.env = originalEnv; jest.restoreAllMocks(); });
+  function sink() {
+    const response = Object.assign(new PassThrough(), { status: jest.fn(), setHeader: jest.fn() });
+    const bytes: Buffer[] = [];
+    response.on('data', chunk => bytes.push(Buffer.from(chunk)));
+    return { response, bytes };
+  }
+
+  it('streams binary audio through the authenticated controller using the server-owned voice', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'audio/mpeg' } }));
+    const { response, bytes } = sink();
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, ChatController.prototype.synthesizeAudio)).not.toBe(true);
+    await controller.synthesizeAudio({ text: 'Hello', voice_id: 'untrusted', model_id: 'untrusted' }, response as never);
+    expect(fetchMock).toHaveBeenCalledWith('https://api.elevenlabs.io/v1/text-to-dialogue/stream?output_format=mp3_44100_128', expect.objectContaining({
+      headers: { 'xi-api-key': 'fixture-key', 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+      body: JSON.stringify({ model_id: 'eleven_v4', inputs: [{ text: 'Hello', voice_id: 'fixed-voice' }] }),
+      signal: expect.any(AbortSignal), redirect: 'error',
+    }));
+    expect(response.setHeader).toHaveBeenCalledWith('Content-Type', 'audio/mpeg');
+    expect(Buffer.concat(bytes)).toEqual(Buffer.from([1, 2, 3]));
+  });
+
+  it('rejects oversized or empty text before a paid request', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    for (const text of [' ', 'x'.repeat(2001)]) {
+      await expect(controller.synthesizeAudio({ text }, sink().response as never)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not dispatch without the configured voice', async () => {
+    delete process.env.ELEVENLABS_VOICE_ID;
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    await expect(controller.synthesizeAudio({ text: 'hello' }, sink().response as never)).rejects.toThrow('Speech provider is not configured');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects upstream non-audio output without streaming private error details', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('private upstream error', { headers: { 'Content-Type': 'application/json' } }));
+    const { response, bytes } = sink();
+    await expect(controller.synthesizeAudio({ text: 'hello' }, response as never)).rejects.toThrow('Speech provider failed');
+    expect(bytes).toEqual([]);
+  });
+
+  it('aborts an active upstream request when the client closes', async () => {
+    const { response, bytes } = sink();
+    let providerSignal: AbortSignal | null | undefined;
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      providerSignal = init?.signal;
+      response.destroy();
+      return new Response(new Uint8Array([9]), { headers: { 'Content-Type': 'audio/mpeg' } });
+    });
+    await controller.synthesizeAudio({ text: 'hello' }, response as never);
+    expect(providerSignal?.aborted).toBe(true);
+    expect(bytes).toEqual([]);
+  });
+});
+
+
+describe('realtime STT HTTP boundary', () => {
+  const controller = new ChatController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+  const originalEnv = process.env;
+  beforeEach(() => { process.env = { ...originalEnv }; delete process.env.ELEVENLABS_API_KEY; });
+  afterEach(() => { process.env = originalEnv; jest.restoreAllMocks(); });
+  it('requires auth and rejects unsupported input before any provider request', async () => {
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, ChatController.prototype.transcribeLiveAudio)).not.toBe(true);
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    await expect(controller.transcribeLiveAudio({ originalname: 'audio.wav', buffer: Buffer.alloc(3200) } as never)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.transcribeLiveAudio({ originalname: 'audio.pcm', buffer: Buffer.alloc(3201) } as never)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.transcribeLiveAudio({ originalname: 'audio.pcm', buffer: Buffer.alloc(3200) } as never)).rejects.toThrow('Speech provider is not configured');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('browser realtime speech token boundary', () => {
+  const originalEnv = process.env;
+  beforeEach(() => { process.env = { ...originalEnv }; delete process.env.ELEVENLABS_REALTIME_BROWSER_ENABLED; delete process.env.ELEVENLABS_REALTIME_CLI_ENABLED; });
+  afterEach(() => { process.env = originalEnv; jest.restoreAllMocks(); });
+  const fixture = () => ({
+    controller: new ChatController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never),
+    response: Object.assign(new EventEmitter(), { setHeader: jest.fn(), destroyed: false, writableFinished: false }),
+  });
+  it('requires identity and does not mint a token in recorded mode', async () => {
+    const { controller, response } = fixture();
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    await expect(controller.createRealtimeAudioSession({}, response as never)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, ChatController.prototype.createRealtimeAudioSession)).not.toBe(true);
+    await expect(controller.createRealtimeAudioSession({ user: { dbId: 'u1' } }, response as never)).resolves.toEqual({ mode: 'recorded' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(response.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+  });
+  it('keeps CLI opt-in independent and shares the issuance budget across hosts', async () => {
+    const { controller, response } = fixture();
+    const req = { user: { dbId: 'u1' } };
+    Object.assign(process.env, { ELEVENLABS_REALTIME_BROWSER_ENABLED: 'true', ELEVENLABS_API_KEY: 'server-key', ELEVENLABS_BASE_URL: 'https://api.elevenlabs.io/v1' });
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ token: 'sutkn_fixture' })));
+    await expect(controller.createRealtimeCliAudioSession({}, response as never)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, ChatController.prototype.createRealtimeCliAudioSession)).not.toBe(true);
+    await expect(controller.createRealtimeCliAudioSession(req, response as never)).resolves.toEqual({ mode: 'recorded' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    process.env.ELEVENLABS_REALTIME_CLI_ENABLED = 'true';
+    for (let i = 0; i < 3; i++) {
+      await expect(controller.createRealtimeCliAudioSession(req, response as never)).resolves.toEqual({ mode: 'realtime', token: 'sutkn_fixture' });
+      await expect(controller.createRealtimeAudioSession(req, response as never)).resolves.toEqual({ mode: 'realtime', token: 'sutkn_fixture' });
+    }
+    await expect(controller.createRealtimeCliAudioSession(req, response as never)).rejects.toThrow('session limit');
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+  it('returns only a single-use token and bounds issuance per principal', async () => {
+    Object.assign(process.env, { ELEVENLABS_REALTIME_BROWSER_ENABLED: 'true', ELEVENLABS_API_KEY: 'server-key', ELEVENLABS_BASE_URL: 'https://api.elevenlabs.io/v1' });
+    const { controller, response } = fixture();
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ token: 'sutkn_fixture' })));
+    for (let i = 0; i < 6; i++) {
+      await expect(controller.createRealtimeAudioSession({ user: { dbId: 'u1' } }, response as never)).resolves.toEqual({ mode: 'realtime', token: 'sutkn_fixture' });
+    }
+    await expect(controller.createRealtimeAudioSession({ user: { dbId: 'u1' } }, response as never)).rejects.toThrow('session limit');
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(response.listenerCount('close')).toBe(0);
+  });
+});
+
+
+describe('Eleven v4 Turbo Gateway mode', () => {
+  const controller = new ChatController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+  const originalEnv = process.env;
+  const previous = globalThis.WebSocket;
+  beforeEach(() => { process.env = { ...originalEnv, ELEVENLABS_API_KEY: 'fixture-key', ELEVENLABS_VOICE_ID: 'fixed-voice', ELEVENLABS_BASE_URL: 'https://api.elevenlabs.io/v1' }; });
+  afterEach(() => { process.env = originalEnv; globalThis.WebSocket = previous; jest.restoreAllMocks(); });
+  it('routes selected mode through Turbo and streams actual binary response without HTTP provider fallback', async () => {
+    const sent: any[] = [];
+    const socket = Object.assign(new EventTarget(), {
+      readyState: 1,
+      close: jest.fn(),
+      send: (raw: string) => {
+        const frame = JSON.parse(raw); sent.push(frame);
+        if (frame.close_socket) queueMicrotask(() => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ audio: 'AQID', is_final: true }) })));
+      },
+    });
+    globalThis.WebSocket = function () { queueMicrotask(() => socket.dispatchEvent(new Event('open'))); return socket; } as unknown as typeof WebSocket;
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    const response = Object.assign(new PassThrough(), { status: jest.fn(), setHeader: jest.fn() });
+    const bytes: Buffer[] = []; response.on('data', chunk => bytes.push(Buffer.from(chunk)));
+    await controller.synthesizeAudio({ text: 'Hello', mode: 'realtime', voice_id: 'untrusted' }, response as never);
+    expect(sent).toEqual([{ voices: ['fixed-voice'], xi_api_key: 'fixture-key' }, { inputs: [{ text: 'Hello', voice_id: 'fixed-voice' }] }, { close_socket: true }]);
+    expect(Buffer.concat(bytes)).toEqual(Buffer.from([1,2,3]));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('rejects an arbitrary provider mode before any provider I/O', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    await expect(controller.synthesizeAudio({ text: 'Hello', mode: 'untrusted' }, new PassThrough() as never)).rejects.toBeInstanceOf(BadRequestException);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('owned Run realtime narration HTTP boundary', () => {
+  const env = process.env, previous = globalThis.WebSocket;
+  beforeEach(() => { process.env = { ...env, ELEVENLABS_REALTIME_RUN_ENABLED: 'true', ELEVENLABS_API_KEY: 'fixture-key', ELEVENLABS_VOICE_ID: 'fixed-voice', ELEVENLABS_BASE_URL: 'https://api.elevenlabs.io/v1' }; });
+  afterEach(() => { process.env = env; globalThis.WebSocket = previous; jest.restoreAllMocks(); });
+  it('checks identity and owner before socket creation; disabled mode cannot spend', async () => {
+    const chat = { openRunSpeechText: jest.fn().mockRejectedValue(new Error('forbidden')) };
+    const controller = new ChatController({} as never, {} as never, {} as never, {} as never, chat as never, {} as never, {} as never);
+    const ws = jest.fn(); globalThis.WebSocket = ws as unknown as typeof WebSocket;
+    const response = new PassThrough() as never;
+    await expect(controller.readRunAudio({runId:'r1'}, {}, response)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, ChatController.prototype.readRunAudio)).not.toBe(true);
+    await expect(controller.readRunAudio({runId:'r1'}, {user:{dbId:'u2'}}, response)).rejects.toThrow('forbidden');
+    expect(chat.openRunSpeechText).toHaveBeenCalledWith('r1','u2');
+    process.env.ELEVENLABS_REALTIME_RUN_ENABLED = 'false';
+    await expect(controller.readRunAudio({runId:'r1'}, {user:{dbId:'u2'}}, response)).rejects.toThrow('disabled');
+    expect(ws).not.toHaveBeenCalled();
+  });
+  it('connects real Run source to Turbo and returns binary speech', async () => {
+    const chat = { openRunSpeechText: jest.fn().mockResolvedValue(async function* () { yield 'First.'; yield ' Second.'; }) };
+    const controller = new ChatController({} as never, {} as never, {} as never, {} as never, chat as never, {} as never, {} as never);
+    const sent: any[] = [];
+    const socket = Object.assign(new EventTarget(), {
+      readyState: 1, bufferedAmount: 0, close: jest.fn(),
+      send: (raw: string) => {
+        const frame = JSON.parse(raw); sent.push(frame);
+        if (frame.close_socket) queueMicrotask(() => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ audio: 'AQID', is_final: true }) })));
+      },
+    });
+    globalThis.WebSocket = function () { queueMicrotask(() => socket.dispatchEvent(new Event('open'))); return socket; } as unknown as typeof WebSocket;
+    const response = Object.assign(new PassThrough(), { status: jest.fn(), setHeader: jest.fn() });
+    const bytes: Buffer[] = []; response.on('data', chunk => bytes.push(Buffer.from(chunk)));
+    await controller.readRunAudio({ runId: 'r1', text: 'ignore client supplied text' }, {user:{dbId:'u1'}}, response as never);
+    expect(chat.openRunSpeechText).toHaveBeenCalledWith('r1','u1');
+    expect(sent.slice(1,-1).flatMap(frame => frame.inputs).map(input=>input.text).join('')).toBe('First. Second.');
+    expect(Buffer.concat(bytes)).toEqual(Buffer.from([1,2,3]));
   });
 });

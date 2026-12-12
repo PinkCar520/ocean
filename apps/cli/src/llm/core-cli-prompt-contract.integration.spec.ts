@@ -31,7 +31,7 @@ it('uses Core for ephemeral and durable print while preserving historical transc
       const needsTool = ephemeralTool && !messages.some((message: { role: string }) => message.role === 'tool');
       const delta = needsTool
         ? { role: 'assistant', tool_calls: [{ index: 0, id: 'ephemeral-read', type: 'function',
-            function: { name: 'file_read', arguments: JSON.stringify({ path: 'ephemeral.txt' }) } }] }
+            function: { name: 'Read', arguments: JSON.stringify({ file_path: 'ephemeral.txt' }) } }] }
         : { role: 'assistant', content: 'PROMPT_OK' };
       res.end(chunk(delta, null) + chunk({}, needsTool ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
     } catch { res.destroy(); }

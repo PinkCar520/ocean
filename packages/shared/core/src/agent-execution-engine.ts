@@ -1,7 +1,7 @@
 import { recordSkillActivation } from './observability/agentTrace.js';
 import { AgentRuntime } from './agent-runtime.js';
 import { skillScopesAllowTool, skillRequiresToolApproval, skillPermissionContextDigest, skillCommandRulesMatch } from './skills-runtime.js';
-import { ExplicitToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor, type SkillActivationApproval } from './tool-runtime.js';
+import { ExplicitToolDenial, InvalidToolInput, PolicyToolDenial, ToolRuntime, type ToolAuthorization, type ToolDescriptor, type SkillActivationApproval } from './tool-runtime.js';
 import { countInlineModelTurns, hasModelTurnBudget, type RuntimeEventStore, type RuntimeHost, type RuntimeSnapshot, type ToolInvocation } from './runtime-contract.js';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -55,6 +55,8 @@ export interface AgentExecutionPorts<Message> {
   /** Hosts must certify transcript consistency before a model-only recovery. */
   verifyTranscript?(sessionId: string, runId: string, events: readonly import('./runtime-contract.js').RuntimeEvent[]): Promise<boolean>;
   authorization: ToolAuthorization;
+  /** Host opt-in for durable, model-visible no-effect policy refusals. */
+  reportPolicyDenials?: boolean;
   resolveTool(name: string): ToolDescriptor | undefined;
   /** Observational callbacks never authorize or execute tools. */
   onToolCall?(name: string, input: unknown, toolCallId: string): void;
@@ -433,6 +435,40 @@ export class AgentExecutionEngine<Message> {
     return runtime.proposeTools(runId, calls);
   }
 
+  /** Suspend a single model inquiry without preparing an external effect.
+   * The host atomically persists the pending interaction with this proposal. */
+  async queueDurableInquiry(runId: string, call: { id: string; name: string; input: unknown }): Promise<RuntimeSnapshot> {
+    await this.queueDurableTools(runId, [call]);
+    return this.durableRuntime().transition(runId, 'awaiting_approval');
+  }
+
+  private async verifyDurableInquiry(runId: string, call: { id: string; name: string; input: unknown }): Promise<RuntimeSnapshot> {
+    const snapshot = await this.durableRuntime().snapshot(runId);
+    const proposed = snapshot.queuedTools[call.id];
+    const serialized = JSON.stringify(call.input);
+    if (snapshot.state !== 'awaiting_approval' || !proposed ||
+        Object.hasOwn(snapshot.pendingTools, call.id) || proposed.toolName !== call.name ||
+        serialized === undefined || proposed.inputDigest !== createHash('sha256').update(serialized).digest('hex'))
+      throw new Error('Pending Core inquiry identity changed or was already consumed');
+    return snapshot;
+  }
+
+  /** The host must validate the trusted user response and claim the pending
+   * record in the same transaction. Never dispatch this invocation externally. */
+  async settleDurableInquiry(runId: string, call: { id: string; name: string; input: unknown },
+    response: unknown, cancelRun = false): Promise<RuntimeSnapshot> {
+    await this.verifyDurableInquiry(runId, call);
+    await this.prepareDurableTool(runId, call);
+    const settled = await this.settleDurableTool(runId, call.id, 'succeeded', response, false);
+    return cancelRun ? this.durableRuntime().transition(runId, 'cancelled') : settled;
+  }
+
+  /** Cancelling an unanswered interaction has no unknown external outcome. */
+  async cancelPendingDurableInquiry(runId: string, call: { id: string; name: string; input: unknown }): Promise<RuntimeSnapshot> {
+    await this.verifyDurableInquiry(runId, call);
+    return this.durableRuntime().transition(runId, 'cancelled');
+  }
+
   /** Claim exactly one already-proposed call in the Worker's fenced transaction. */
   async prepareDurableTool(
     runId: string,
@@ -633,12 +669,12 @@ export class AgentExecutionEngine<Message> {
           }
           return verdict;
         } : undefined,
-      policyVersion: async () => {
-        const host = await baseAuthorization.policyVersion?.();
+      policyVersion: async context => {
+        const host = await baseAuthorization.policyVersion?.(context);
         const snapshot = await runtime.snapshot(runId);
         return JSON.stringify({ host, skills: snapshot.skillToolConstraints, skillApprovals: snapshot.skillApprovalTools ?? {}, skillContext: await skillApprovalContext() });
       },
-    });
+    }, ports.reportPolicyDenials);
     if (resume) {
       const events = await ports.events.read(runId);
       const snapshot = await runtime.snapshot(runId);
@@ -838,17 +874,19 @@ export class AgentExecutionEngine<Message> {
             ? (call.input as { skill_name: string }).skill_name : undefined;
           const commandVersion = requestedSkill && await baseAuthorization.skillCommandPolicyVersion?.(requestedSkill);
           let result: unknown;
-          let denied = false;
+          let rejection: 'policy' | 'approval' | 'input' | undefined;
           try {
             result = await tools.invoke(runId, call.id, descriptor, call.input);
           } catch (error) {
             signal?.throwIfAborted();
-            if (!(error instanceof ExplicitToolDenial)) throw error;
-            denied = true;
+            if (error instanceof InvalidToolInput) rejection = 'input';
+            else if (error instanceof ExplicitToolDenial) rejection = 'approval';
+            else if (error instanceof PolicyToolDenial) rejection = 'policy';
+            else throw error;
             result = { error: error.message };
           }
           try { ports.onToolResult?.(call.name, result, call.id); } catch { /* telemetry cannot affect execution */ }
-          const activated = denied ? undefined : ports.activatedSkill?.(call.name, result);
+          const activated = rejection ? undefined : ports.activatedSkill?.(call.name, result);
           const interactive = interactiveActivations.get(call.id);
           interactiveActivations.delete(call.id);
           if (interactive && (!activated || activated.id !== interactive.skillId || activated.revision !== interactive.revision ||
@@ -868,13 +906,13 @@ export class AgentExecutionEngine<Message> {
           await ports.transcript.append(sessionId, messages.length, next);
           messages.push(...next);
           publishTranscript();
-          if (denied) {
+          if (rejection) {
             // Only settle a denied model proposal after the durable transcript
             // contains the error. No host execution or write journal is needed.
             const snapshot = await runtime.snapshot(runId);
             await ports.events.append(runId, snapshot.revision, [{
               type: 'tool.rejected', runId, at: new Date().toISOString(), invocationId: call.id,
-              toolName: call.name, reason: 'approval', transcriptRecorded: true,
+              toolName: call.name, reason: rejection, transcriptRecorded: true,
             }]);
           }
           claimed.add(call.id);

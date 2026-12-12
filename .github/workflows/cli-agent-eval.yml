@@ -14,7 +14,7 @@ concurrency:
 jobs:
   real-model:
     # Independent early Eval; retain the exact trusted PR/manual identity gate.
-    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-harness-b06')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 175 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-harness-b06' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/agent-platform-integration')) || (github.event_name == 'pull_request' && github.repository == 'PinkCar520/ocean' && github.event.pull_request.number == 178 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/agent-platform-integration' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.draft == false)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:

@@ -36,6 +36,8 @@ import { UIRenderer } from './UIRenderer';
 import { RunInteractionPanel } from './chat/RunInteractionPanel';
 import { useRunInteractions } from '../lib/useRunInteractions';
 import { useMessageActions } from '../lib/useMessageActions';
+import { useMessageSpeech } from '../lib/useMessageSpeech';
+import { globalToast } from './GlobalToast';
 import {
   Tooltip,
   TooltipTrigger,
@@ -128,7 +130,7 @@ export function ChatSession({
   onSpaceTabChange,
   t,
   navigation,
-  initialPermissionMode = 'acceptEdits',
+  initialPermissionMode = 'default',
 }: ChatSessionProps) {
   const reducedMotion = useReducedMotion();
 
@@ -172,6 +174,16 @@ export function ChatSession({
       ),
     [createSession, selectedWorkspacePath, selectedWorkspaceSnapshot],
   );
+  // A mode selection belongs to the active chat. Never write a server-wide setting.
+  const [selection, selectMode] = useState<{ scope: string; mode: string }>();
+  const modeScope = JSON.stringify([user?.id, spaceId, sessionId]);
+  const permissionMode = initialPermissionMode === 'plan' ? 'plan'
+    : selection?.scope === modeScope ? selection.mode : initialPermissionMode === 'auto' ? 'auto' : 'default';
+  const bindDraftMode = useCallback((id: string) => {
+    if (!sessionId && selection?.scope === modeScope) {
+      selectMode({ scope: JSON.stringify([user?.id, spaceId, id]), mode: selection.mode });
+    }
+  }, [sessionId, modeScope, selection, user?.id, spaceId]);
   const [selectedReasoningEffort, setReasoningEffort] = useState<ReasoningEffort>();
   const selectedModel = models.find(model => model.id === selectedModelId);
   const supportsReasoningEffort = selectedModel?.provider === 'deepseek';
@@ -183,10 +195,12 @@ export function ChatSession({
     isLoading, isStopped, handleStop,
     sessionIdRef, data, switchBranch, currentLeafId
   } = useChatSession({
-    sessionId, initialMessages, token, selectedModelId, reasoningEffort, transport: host.transport,
+    sessionId, initialMessages, token, selectedModelId, reasoningEffort, permissionMode, transport: host.transport,
     isSearchMode, isKnowledgeMode, onStreamFinished, spaceId
   });
 
+  const speech = useMessageSpeech(host.transport.fetch, JSON.stringify([sessionId, currentLeafId, spaceId, user?.id]),
+    () => globalToast(t('chat.read_aloud_failed', 'Read aloud failed.')));
   const tokenUsage = useSessionUsage(sessionId, selectedModelId, currentLeafId, token, isLoading, host.transport.api);
 
   // ── 标准 UI message data parts 中的 Artifact 去重渲染 ──
@@ -211,7 +225,7 @@ export function ChatSession({
     localInput, setLocalInput, selectedSkill, setSelectedSkill, attachments, addFiles, removeFile,
     textAreaRef, onFormSubmit, ghostText, setGhostText, isPredicting
   } = useChatInput({
-    sendMessage, createSession: createSessionForWorkspace, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
+    sendMessage, createSession: createSessionForWorkspace, onSessionCreated: bindDraftMode, workspacePath: selectedWorkspacePath, token, selectedModelId, reasoningEffort,
     isSearchMode, isKnowledgeMode, navigate,
     sessionIdRef, setIsLocalThinking, userScrolledUpRef, isLoading, client: host.transport.api
   });
@@ -232,7 +246,10 @@ export function ChatSession({
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const runInteraction = useRunInteractions({ sessionId, leafId: currentLeafId, token, isLoading, data, client: host.transport.api, onStreamFinished });
-  const { pendingApproval, pendingInquiry } = runInteraction;
+  const { pendingApproval, pendingInquiry, reviewMode } = runInteraction;
+  useEffect(() => {
+    if (reviewMode) selectMode({scope:modeScope,mode:reviewMode === 'auto' ? 'auto' : 'default'});
+  },[reviewMode,modeScope]);
   const [activeCapsule, setActiveCapsule] = useState<{
     toolCallId?: string;
     uiKit?: any;
@@ -503,6 +520,7 @@ export function ChatSession({
                   handleRetry={handleRetry}
                   messageProps={{
                     client: host.transport.api,
+                    speakingId: speech.speakingId, onToggleSpeech: speech.toggle,
                     reducedMotion, t, getLocalizedName, copyToClipboard, copiedId,
                     messageFeedback, setMessageFeedback, handleRegenerate, startEditing,
                     editingMessageId, editText, setEditText, submitEdit, cancelEdit,
@@ -629,7 +647,12 @@ export function ChatSession({
           isPredicting={isPredicting}
           onMainTabChange={onMainTabChange}
           onOpenProject={onOpenProject}
-          initialPermissionMode={initialPermissionMode}
+          initialPermissionMode={reviewMode && permissionMode !== 'plan' ? (reviewMode === 'auto' ? 'auto' : 'default') : permissionMode}
+          onPermissionModeChange={mode => {
+            if (pendingInquiry?.planReview) {
+              void runInteraction.changeReviewMode(mode === 'auto' ? 'auto' : 'manual').catch(error => globalToast(String(error)));
+            } else selectMode({scope:modeScope,mode});
+          }}
           workspacePath={selectedWorkspacePath}
           workspacePaths={workspacePaths}
           onWorkspacePathChange={handleWorkspacePathChange}

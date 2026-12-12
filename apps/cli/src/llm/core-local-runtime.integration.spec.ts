@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { SessionStore } from '../utils/session-store.js';
 import { FileRuntimeEventStore } from '../utils/runtime-event-store.js';
-import { AgentRuntime, countInlineModelTurns, replayRuntime } from '@ocean/core';
+import { AgentRuntime, countInlineModelTurns, replayRuntime, POLICY_TOOL_DENIAL_MESSAGE } from '@ocean/core';
+import { createCliRuntimeRecovery } from '../utils/core-runtime-recovery.js';
 
 const next = vi.hoisted(() => vi.fn());
 const prompts = vi.hoisted(() => [] as string[]);
@@ -25,6 +26,27 @@ afterEach(async () => {
 });
 
 describe('CLI shared Agent Core execution and side effects', () => {
+ it('returns invalid Bash arguments to the model and authorizes only the corrected invocation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-local-invalid-tool-')); roots.push(root);
+  const sessions = new SessionStore(join(root, 'sessions'));
+  const session = await sessions.create(root);
+  const execute = vi.fn(async () => ({ data: 'ok' }));
+  const evaluate = vi.fn(async () => 'allow' as const);
+  next.mockResolvedValueOnce({ kind: 'tools', calls: [{ id: 'bad', name: 'bash', input: { command: 'pwd', timeout_ms: 'fast' } }] })
+   .mockImplementationOnce(async messages => {
+    expect(JSON.stringify(messages.at(-1))).toContain('timeout_ms (expected number)');
+    return { kind: 'tools', calls: [{ id: 'valid', name: 'bash', input: { command: 'pwd', timeout_ms: 1000 } }] };
+   }).mockResolvedValueOnce({ kind: 'complete', text: 'done' });
+  const result = await runOceanCoreLocal({
+   sessionStore: sessions, sessionId: session.id, runId: 'invalid-bash', workspace: root, prompt: 'Inspect directory',
+   model: {} as any, systemPrompt: 'fixture', runtimeDirectory: join(root, 'events'),
+   tools: { bash: { inputSchema: z.object({ command: z.string(), timeout_ms: z.number() }), execute } },
+   authorization: { evaluate }, completion: { verify: async () => ['host validated'] },
+  });
+  expect(result.snapshot.state).toBe('completed');
+  expect(evaluate).toHaveBeenCalledOnce();
+  expect(execute).toHaveBeenCalledOnce();
+ });
  it('discloses conditional skills only after a successful file operation in the current session', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-local-conditional-skill-')); roots.push(root);
   const sessions = new SessionStore(join(root, 'sessions'));
@@ -602,4 +624,100 @@ describe('CLI Skill additional approval enforcement', () => {
    expect(execute).toHaveBeenCalledTimes(2);
   }
  });
+});
+
+
+it('reserves separate queued user messages in one durable Core run and sends both to the model',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ocean-queue-batch-'));roots.push(root);
+  const sessions=new SessionStore(join(root,'sessions'));
+  const session=await sessions.create(root);
+  next.mockImplementationOnce(async messages=>{
+    expect(messages.slice(-2)).toEqual([{role:'user',content:'first queued prompt'},{role:'user',content:'second queued prompt'}]);
+    return {kind:'complete',text:'batch complete'};
+  });
+  const result=await runOceanCoreLocal({sessionStore:sessions,sessionId:session.id,workspace:root,
+    prompt:'first queued prompt',followingPrompts:['second queued prompt'],runtimeDirectory:join(root,'events'),
+    model:{} as any,systemPrompt:'fixture',tools:{},authorization:{evaluate:async()=> 'allow' as const},
+    completion:{verify:async()=>['host validated']}});
+  expect(result.snapshot.state).toBe('completed');
+  expect(next).toHaveBeenCalledOnce();
+  const saved=await sessions.loadPersisted(session.id,root);
+  expect(saved.coreTurn).toMatchObject({promptIndex:0,promptCount:2});
+  expect(saved.messages.slice(0,2)).toEqual([{role:'user',content:'first queued prompt'},{role:'user',content:'second queued prompt'}]);
+});
+
+
+it('recovers a reserved prompt batch after restart without accepting a partial retry or duplicating input',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ocean-queue-batch-recovery-'));roots.push(root);
+  const directory=join(root,'sessions');
+  const sessions=new SessionStore(directory);
+  const session=await sessions.create(root);
+  const original=[{role:'user',content:'first reserved prompt'},{role:'user',content:'second reserved prompt'}];
+  // Simulate a process that committed its input reservation but exited
+  // before the first runtime event. Reopen the store rather than reusing
+  // the previous in-memory Session object.
+  await sessions.claimCoreTurn(session,'reserved-batch','first reserved prompt',['second reserved prompt']);
+  await sessions.releaseCoreTurn(session.id,root,'reserved-batch');
+  const fresh=new SessionStore(directory);
+  const options={sessionStore:fresh,sessionId:session.id,workspace:root,
+    runtimeDirectory:join(root,'events'),model:{} as any,systemPrompt:'fixture',tools:{},
+    authorization:{evaluate:async()=> 'allow' as const},
+    completion:{verify:async()=>['host validated']}};
+  await expect(runOceanCoreLocal({...options,prompt:'first reserved prompt'})).rejects.toThrow('unfinished turn');
+  await expect(runOceanCoreLocal({...options,prompt:'first reserved prompt',followingPrompts:['different second prompt']})).rejects.toThrow('unfinished turn');
+  expect(next).not.toHaveBeenCalled();
+  expect((await fresh.loadPersisted(session.id,root)).messages).toEqual(original);
+  next.mockImplementationOnce(async messages=>{
+    expect(messages.slice(-2)).toEqual(original);
+    return {kind:'complete',text:'recovered batch'};
+  });
+  const result=await runOceanCoreLocal({...options,prompt:''});
+  expect(result.snapshot).toMatchObject({runId:'reserved-batch',state:'completed'});
+  expect(next).toHaveBeenCalledOnce();
+  const saved=await fresh.loadPersisted(session.id,root);
+  expect(saved.coreTurn).toMatchObject({runId:'reserved-batch',promptIndex:0,promptCount:2});
+  expect(saved.messages.filter(message=>message.role==='user')).toEqual(original);
+});
+
+
+it('reports a policy-denied model proposal as an exact durable no-effect receipt and continues permitted work',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'ocean-policy-denial-receipt-'));roots.push(root);
+  const sessions=new SessionStore(join(root,'sessions'));
+  const session=await sessions.create(root);
+  const runtimeDirectory=join(root,'events');
+  const denied=vi.fn(async()=>({data:'must not execute'}));
+  const allowed=vi.fn(async()=>({data:'allowed inspection'}));
+  next.mockResolvedValueOnce({kind:'tools',calls:[
+    {id:'denied-proposal',name:'denied_tool',input:{target:'restricted'}},
+    {id:'allowed-proposal',name:'allowed_tool',input:{}},
+  ]}).mockImplementationOnce(async messages=>{
+    expect(JSON.stringify(messages)).toContain(POLICY_TOOL_DENIAL_MESSAGE);
+    expect(JSON.stringify(messages)).toContain('allowed inspection');
+    return {kind:'complete',text:'completed permitted work'};
+  });
+  const result=await runOceanCoreLocal({
+    sessionStore:sessions,sessionId:session.id,workspace:root,prompt:'Inspect within the policy',
+    runtimeDirectory,model:{} as any,systemPrompt:'fixture',reportPolicyDenials:true,
+    tools:{denied_tool:{inputSchema:z.object({target:z.string()}),execute:denied},allowed_tool:{inputSchema:z.object({}),execute:allowed}},
+    authorization:{evaluate:async ctx=>ctx.toolName==='denied_tool'?'deny':'allow'},
+    completion:{verify:async()=>['host validated']},
+  });
+  expect(result.snapshot.state).toBe('completed');
+  expect(denied).not.toHaveBeenCalled();expect(allowed).toHaveBeenCalledOnce();
+  expect(next).toHaveBeenCalledTimes(2);
+  const events=new FileRuntimeEventStore(runtimeDirectory);
+  const history=await events.read(result.snapshot.runId);
+  expect(history).toContainEqual(expect.objectContaining({type:'tool.rejected',invocationId:'denied-proposal',reason:'policy',transcriptRecorded:true}));
+  expect(history.some(event=>event.type==='tool.prepared'&&event.invocation.id==='denied-proposal')).toBe(false);
+  const fresh=new SessionStore(join(root,'sessions'));
+  const recovery=createCliRuntimeRecovery(fresh,root,events);
+  expect(await recovery.verifyTranscript(session.id,history)).toBe(true);
+  expect(await recovery.verifyToolJournal(session.id,result.snapshot.runId,history,false)).toBe(true);
+  const persisted=await fresh.loadPersisted(session.id,root);
+  const tampered=structuredClone(persisted);
+  for(const message of tampered.messages)if(message.role==='tool')for(const part of message.content)
+    if(part.type==='tool-result'&&part.toolCallId==='denied-proposal')part.output={type:'json',value:{data:'fabricated success'}};
+  vi.spyOn(fresh,'loadPersisted').mockResolvedValue(tampered);
+  expect(await recovery.verifyTranscript(session.id,history)).toBe(false);
+  expect(await recovery.verifyToolJournal(session.id,result.snapshot.runId,history,false)).toBe(false);
 });

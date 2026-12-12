@@ -168,13 +168,14 @@ describe('CLI Agent loop transcript', () => {
           return { text: 'Parent will repair token setup', responseMessages: [{ role: 'assistant', content: 'Parent will repair token setup' }] };
         }
         expect(options.messages).toEqual([{ role: 'user', content: 'Find why login test fails' }]);
-        expect(options.tools.bash).toBeUndefined();
-        await options.tools.file_read.execute({ path: 'login.spec.ts' });
+        expect(options.tools.Bash).toBeUndefined();
+        await options.tools.Read.execute({ file_path: 'login.spec.ts' });
         return { text: 'Expired token causes 401', responseMessages: [] };
       });
       const result = await runChatLoop([{ role: 'user', content: 'Private parent conversation' }], { model: {}, systemPrompt: 'Policy', tools: { file_read: { execute: read }, bash: { execute: write } }, delegation: { workspace: root } });
       expect(result.text).toBe('Parent will repair token setup');
       expect(read).toHaveBeenCalledOnce();
+      expect(read.mock.calls[0]?.[0]).toEqual({ path: 'login.spec.ts' });
       expect(write).not.toHaveBeenCalled();
       expect(streamTextMock).toHaveBeenCalledTimes(2);
     } finally { await rm(root, { recursive: true, force: true }); }
@@ -396,4 +397,62 @@ describe('CLI Agent loop transcript', () => {
     expect(persist).toHaveBeenCalled();
   });
 
+});
+
+
+it('aligns legacy model shell names while preserving host approval, hooks and transcript identity', async () => {
+  streamTextMock.mockReset();
+  const execute = vi.fn().mockResolvedValue({ data: { stdout: 'status', stderr: '', exitCode: 0 } });
+  const approval = vi.fn(async (_name: string, _args: unknown) => 'approved' as const);
+  const hook = vi.fn().mockResolvedValue({ blocked: false, reason: '' });
+  const onToolCall = vi.fn(), onToolResult = vi.fn();
+  const call = { type: 'tool-call', toolCallId: 'new', toolName: 'Bash', input: { command: 'git status' } };
+  const result = { type: 'tool-result', toolCallId: 'new', toolName: 'Bash', output: { type: 'text', value: 'status' } };
+  const history: any[] = [
+    { role: 'assistant', content: [{ ...call, toolCallId: 'old', toolName: 'bash' }] },
+    { role: 'tool', content: [{ ...result, toolCallId: 'old', toolName: 'bash' }] },
+    { role: 'user', content: 'inspect again' },
+  ];
+  const before = JSON.stringify(history);
+  streamTextMock.mockImplementation(async options => {
+    expect(Object.keys(options.tools)).toEqual(['Bash', 'PowerShell']);
+    expect(options.messages[0].content[0].toolName).toBe('Bash');
+    expect(options.messages[1].content[0].toolName).toBe('Bash');
+    options.onChunk({ chunk: call });
+    await options.tools.Bash.execute(call.input, { toolCallId: call.toolCallId });
+    options.onStepFinish({ toolCalls: [call], toolResults: [result] });
+    return { text: 'done', finishReason: 'stop', responseMessages: [{ role: 'assistant', content: [call] }, { role: 'tool', content: [result] }] };
+  });
+  const actual = await runChatLoop(history, {
+    model: {}, systemPrompt: '', tools: {
+      bash: { execute, requiresApproval: true },
+      powershell: { execute },
+      local_git: { execute },
+    }, approvalHandler: approval, hooks: { run: hook } as any, onToolCall, onToolResult,
+  });
+  expect(approval).toHaveBeenCalledOnce();
+  expect(approval).toHaveBeenCalledWith('bash', { command: 'git status' }, expect.objectContaining({ toolCallId: 'new', signal: expect.any(AbortSignal) }));
+  expect(hook.mock.calls.some(c => c[0] === 'PreToolUse' && c[1].tool_name === 'bash')).toBe(true);
+  expect(actual.toolCalls[0].toolName).toBe('bash');
+  expect(actual.toolResults[0].toolName).toBe('bash');
+  expect(actual.responseMessages).toEqual([{ role: 'assistant', content: [{ ...call, toolName: 'bash' }] }, { role: 'tool', content: [{ ...result, toolName: 'bash' }] }]);
+  expect(onToolCall).toHaveBeenCalledWith('bash', call.input);
+  expect(onToolResult).toHaveBeenCalledWith('bash', result.output);
+  expect(JSON.stringify(history)).toBe(before);
+  expect(execute).toHaveBeenCalledOnce();
+});
+
+it('blocks legacy structured Git writes before approval, hooks or execution', async () => {
+  streamTextMock.mockReset();
+  const execute = vi.fn();
+  const approval = vi.fn();
+  const hook = vi.fn().mockResolvedValue({ blocked: false, reason: '' });
+  streamTextMock.mockImplementation(async options => {
+    expect(options.tools.local_git).toBeUndefined();
+    return { text: 'blocked', finishReason: 'stop', responseMessages: [] };
+  });
+  await runChatLoop([], { model: {}, systemPrompt: '', tools: { local_git: { execute, requiresApproval: true } }, approvalHandler: approval, hooks: { run: hook } as any });
+  expect(approval).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+  expect(hook.mock.calls.some(c => c[0] === 'PreToolUse')).toBe(false);
 });

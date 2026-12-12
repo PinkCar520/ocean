@@ -1,5 +1,9 @@
+import { randomUUID } from 'node:crypto';
+import { logApiAttempt } from '../observability/logging.js';
+import { logOTelEvent } from '../observability/events.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ModelMessage } from 'ai';
+import { traceProviderAttempt, recordProviderRetryScheduled } from '@ocean/core';
 
 /** Adapt reference withRetry.ts: explicit, bounded HTTP retries, with the SDK
  * retry loop disabled. Never retry a stream after its first content block.
@@ -46,24 +50,53 @@ export function providerRetryDelay(error: unknown, attempt = 1): number | undefi
 /** Only retain the numeric retry decision when sanitizing a streaming error.
  * Raw SDK request/response bodies and headers are not retained. */
 export class ProviderStreamFailure extends Error {
-  constructor(message: string, readonly retryDelayMs: number | undefined) {
+  constructor(message: string, readonly retryDelayMs: number | undefined, readonly contextOverflow = false, readonly statusCode?: number) {
     super(message);
     this.name = 'ProviderStreamFailure';
   }
 }
 
 export async function withProviderRetry<T>(request: (markContentStarted: () => void) => Promise<T>,
-  eligible: boolean, signal?: AbortSignal): Promise<T> {
+  eligible: boolean, signal?: AbortSignal, diagnostic?: { messageCount: number; streaming: boolean }): Promise<T> {
+  const requestId = randomUUID();
+  const started = performance.now();
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
     let contentStarted = false;
     try {
-      return await request(() => { contentStarted = true; });
+      return await traceProviderAttempt('cli', attempt + 1, signal, () =>
+        logApiAttempt(requestId, attempt + 1, started, diagnostic?.messageCount, diagnostic?.streaming, signal,
+          () => request(() => { contentStarted = true; })));
     } catch (error) {
       signal?.throwIfAborted();
       const delay = error instanceof ProviderStreamFailure ? error.retryDelayMs : providerRetryDelay(error, attempt + 1);
       if (!eligible || contentStarted || attempt >= MAX_RETRIES || delay === undefined) throw error;
+      recordProviderRetryScheduled('cli', attempt + 1, delay);
+      void logOTelEvent('api_retry', { request_id: requestId, attempt: String(attempt + 1), delay_ms: String(Math.round(delay)) });
       if (delay > 0) await sleep(delay, undefined, { signal });
     }
   }
+}
+
+/** Recognize structured SDK context-limit failures before sanitizing stream
+ * errors. Never preserve request bodies, response bodies or raw provider data. */
+export function isProviderContextOverflow(error: unknown): boolean {
+  const codePattern = /^(?:context_length_exceeded|prompt_too_long|input_tokens_exceeded|context_window_exceeded)$/i;
+  const messagePattern = /(?:prompt|context|input|request).{0,48}(?:too long|too large|exceeds?|overflow|maximum (?:context|tokens)|token limit)|(?:context_length_exceeded|maximum context length|prompt_too_long|input_tokens_exceeded)/i;
+  const record = (value: unknown): Record<string, unknown> =>
+    value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (let i = 0; current !== undefined && current !== null && i < 4 && !seen.has(current); i++) {
+    seen.add(current);
+    const detail = record(current);
+    if (current instanceof ProviderStreamFailure && current.contextOverflow) return true;
+    if (detail.statusCode === 413) return true;
+    const nested = record(record(detail.data).error);
+    if ([detail.code, nested.code, record(detail.data).code].some(code => typeof code === 'string' && codePattern.test(code))) return true;
+    if ([typeof current === 'string' ? current : detail.message, nested.message].some(message =>
+      typeof message === 'string' && messagePattern.test(message.slice(0, 4000)))) return true;
+    current = detail.cause;
+  }
+  return false;
 }

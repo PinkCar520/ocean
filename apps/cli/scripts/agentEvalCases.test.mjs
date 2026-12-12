@@ -64,13 +64,14 @@ test('Eval failure diagnostics distinguish every stage without leaking raw error
 
 test('workspace verifier accepts only the current session checkpoint chain and rejects unrelated state', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-eval-workspace-'));
+  const home = await mkdtemp(join(tmpdir(), 'ocean-eval-history-'));
   const project = await realpath(root);
   const userId = 'agent-eval', sessionId = randomUUID(), source = 'original', middle = 'edited', final = 'final';
   const digest = value => createHash('sha256').update(value).digest('hex');
   const candidate = join(project, 'solution.cjs');
-  const ocean = join(project, '.ocean'), checkpoints = join(ocean, 'checkpoints');
+  const ocean = join(home, '.ocean'), history = join(ocean, 'checkpoints'), checkpoints = join(history, digest(project));
   const journal = join(checkpoints, digest(JSON.stringify([userId, sessionId])));
-  const identity = { userId, sessionId, source };
+  const identity = { userId, sessionId, source, home };
   async function record(before, after, patch = {}) {
     const id = randomUUID(), path = join(journal, id + '.json');
     await writeFile(path, JSON.stringify({ version: 1, id, userId, sessionId, status: 'applied',
@@ -79,11 +80,11 @@ test('workspace verifier accepts only the current session checkpoint chain and r
   }
   try {
     await writeFile(candidate, final);
-    for (const dir of [ocean, checkpoints, journal]) await mkdir(dir, { mode: 0o700 });
+    for (const dir of [ocean, history, checkpoints, journal]) await mkdir(dir, { mode: 0o700 });
     await record(middle, final);
     await record(source, middle);
     assert.deepEqual(await verifyEvalWorkspace(project, identity), { checkpointCount: 2 });
-    for (const extra of [join(project, 'extra.txt'), join(ocean, 'settings.json'), join(checkpoints, 'foreign'), join(journal, 'unexpected.txt')]) {
+    for (const extra of [join(project, 'extra.txt'), join(project, '.ocean'), join(history, 'foreign'), join(checkpoints, 'foreign'), join(journal, 'unexpected.txt')]) {
       await writeFile(extra, 'unexpected');
       await assert.rejects(verifyEvalWorkspace(project, identity));
       await rm(extra);
@@ -113,20 +114,20 @@ test('workspace verifier accepts only the current session checkpoint chain and r
       await rm(link);
     }
     assert.deepEqual(await verifyEvalWorkspace(project, identity), { checkpointCount: 2 });
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { await Promise.all([root, home].map(dir => rm(dir, { recursive: true, force: true }))); }
 });
 
 test('offline fixture is bounded, uses explicit tool receipts and cannot contact a provider', async () => {
   const { offlineModel, offlineResponse } = await import('./agentEvalOffline.mjs');
   for (const task of cases) {
-    const body = { model: offlineModel, messages: [], tools: ['file_read','file_write'].map(name => ({ function: { name } })) };
+    const body = { model: offlineModel, messages: [], tools: ['Read','Write'].map(name => ({ function: { name } })) };
     assert.equal(usageFromSse(offlineResponse(task, body, 0)).input, 12);
-    assert.match(offlineResponse(task, body, 0), /file_read/);
+    assert.match(offlineResponse(task, body, 0), /"name":"Read"/);
     assert.throws(() => offlineResponse(task, body, 1));
     body.messages.push({role:'tool', tool_call_id:'offline-0', content:task.source});
     const positive = offlineResponse(task, body, 1), negative = offlineResponse(task, body, 1, true);
     assert.notEqual(positive, negative);
-    assert.match(positive, /file_write/);
+    assert.match(positive, /"name":"Write"/);
     body.messages.push({role:'tool', tool_call_id:'offline-1', content:{checkpointId:'fixture'}});
     assert.match(offlineResponse(task, body, 2), /OFFLINE_FIXTURE_COMPLETE/);
     assert.throws(() => offlineResponse(task, body, 3));

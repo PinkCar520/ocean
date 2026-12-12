@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { answerInquiry, createResponseGate, decideApproval, interactionPath, latestRunEvent, responseKey, startInteractionRecovery,
+import { answerInquiry, createResponseGate, decideApproval, selectPlanReviewMode, interactionPath, latestRunEvent, responseKey, startInteractionRecovery,
   type InteractionApi, type RunApproval, type RunInquiry, type RunInteraction } from './run-interaction';
 
 export function useRunInteractions({ sessionId, leafId, token, isLoading, data, client, onStreamFinished }: {
@@ -9,7 +9,7 @@ export function useRunInteractions({ sessionId, leafId, token, isLoading, data, 
   data: readonly unknown[]; client: InteractionApi; onStreamFinished: (sessionId: string) => Promise<void>;
 }) {
   const path = interactionPath(sessionId, leafId);
-  const scope = useMemo(() => ({ gate: createResponseGate() }), [path, token, client]);
+  const scope = useMemo(() => ({ gate: createResponseGate(), modes: new Map<string,'manual'|'auto'>(), modePending:new Set<string>() }), [path, token, client]);
   const [snapshot, setSnapshot] = useState<{ scope: typeof scope; interaction: RunInteraction | null }>();
   const [, setRevision] = useState(0);
   const changed = useCallback(() => setRevision(n => n + 1), []);
@@ -26,15 +26,27 @@ export function useRunInteractions({ sessionId, leafId, token, isLoading, data, 
     : restored?.kind === 'inquiry' ? restored.data : null;
   const approvalKey = pendingApproval && responseKey('approval', pendingApproval.runId, pendingApproval.id);
   const inquiryKey = pendingInquiry && responseKey('inquiry', pendingInquiry.runId, pendingInquiry.toolCallId);
+  const reviewMode = pendingInquiry?.planReview && pendingInquiry.interactionMode &&
+    (scope.modes.get(pendingInquiry.runId) ?? pendingInquiry.interactionMode);
+  const modeSaving = !!inquiryKey && scope.modePending.has(inquiryKey);
   return {
-    pendingApproval, pendingInquiry,
+    pendingApproval, pendingInquiry, reviewMode, modeSaving,
+    changeReviewMode: async (mode:'manual'|'auto') => {
+      if (!pendingInquiry?.planReview || !pendingInquiry.interactionMode || !inquiryKey || scope.modePending.has(inquiryKey) ||
+          ['sending','sent'].includes(scope.gate.state(inquiryKey) ?? '')) return;
+      scope.modePending.add(inquiryKey); changed();
+      try {
+        const result = await selectPlanReviewMode(client,pendingInquiry,mode);
+        scope.modes.set(pendingInquiry.runId,result.interactionMode);
+      } finally {scope.modePending.delete(inquiryKey); changed();}
+    },
     approvalState: approvalKey ? scope.gate.state(approvalKey) : undefined,
     inquiryState: inquiryKey ? scope.gate.state(inquiryKey) : undefined,
     handleApprovalResponse: async (status: 'approved' | 'denied') => {
       if (pendingApproval && approvalKey) await scope.gate.submit(approvalKey, () => decideApproval(client, pendingApproval, status), changed);
     },
     submitInquiry: async (answers?: Record<string, string | string[]>) => {
-      if (pendingInquiry && inquiryKey) await scope.gate.submit(inquiryKey, () => answerInquiry(client, pendingInquiry, answers), changed);
+      if (pendingInquiry && inquiryKey && !scope.modePending.has(inquiryKey)) await scope.gate.submit(inquiryKey, () => answerInquiry(client, pendingInquiry, answers), changed);
     },
   };
 }

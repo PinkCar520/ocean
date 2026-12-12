@@ -564,6 +564,7 @@ export type FilesystemToolPermissionResult = {
 export type FilesystemPermissionSuggestion =
   | { type: 'setMode'; mode: 'acceptEdits'; destination: 'session' }
   | { type: 'addRules'; rules: readonly { toolName: 'Read'; ruleContent: string }[]; behavior: 'allow'; destination: 'session' }
+  | { type: 'addRules'; rules: readonly { toolName: 'Bash'; ruleContent: string }[]; behavior: 'allow'; destination: 'localSettings' }
   | { type: 'addDirectories'; directories: readonly string[]; destination: 'session' };
 
 export function createReadRuleSuggestion(dirPath: string): FilesystemPermissionSuggestion | undefined {

@@ -1,4 +1,7 @@
+import { debugCaptureToken, recordShellSettlement } from '../observability/debugLog.js';
 import { execFile } from 'node:child_process';
+import { observeShellProgress } from './shellProgress.js';
+import { beginGitObservation } from './gitOperationTracking.js';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { ToolContext, ToolResult } from '../types.js';
@@ -110,7 +113,7 @@ export async function checkPowerShellSubcommandPolicy(
 export function createPowerShellTool(options: { executable?: string } = {}) {
   return {
     name: 'powershell',
-    description: 'Run a PowerShell command in the workspace. Every command requires approval; use file_read/file_write/file_edit/grep/glob for direct file operations.',
+    description: 'Run a PowerShell command in the workspace. Every command requires approval; use Read/Write/Edit/Grep/Glob for direct file operations when exposed.',
     requiresApproval: true,
     inputSchema: z.object({
       command: z.string().min(1).max(100_000),
@@ -134,6 +137,7 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
 
       const executable = options.executable ?? resolvePowerShellExecutable();
       const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', input.command];
+      const diagnosticToken = debugCaptureToken();
       try {
         context.verifyCheckpointPolicy?.();
         if (await new SecurityEngine(context.cwd, context.getAdditionalWorkingRoots?.() ?? context.additionalWorkingRoots).resolveWorkspacePath(input.cwd || '.') !== cwd) throw new Error('PowerShell working directory changed.');
@@ -148,11 +152,15 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
           if (JSON.stringify(getSandbox()) !== JSON.stringify(sandbox)) throw new Error('Sandbox policy changed before dispatch');
         };
         const executionOptions = { cwd, timeout: input.timeout_ms ?? DEFAULT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, signal: context.signal };
+        const observeGit = beginGitObservation(input.command, 'powershell');
+        const progress = context.onShellProgress && context.toolCallId ? (value: import('./shellProgress.js').ShellProgress) => context.onShellProgress!(context.toolCallId!, 'powershell', value) : undefined;
         const result = shouldUseSandbox(input, sandbox)
-          ? await wrapWithSandbox([executable, ...args].map(shellQuote).join(' '), sandbox, executionOptions, verifySandbox)
-          : (verifySandbox(), await execFileAsync(executable, args, { ...executionOptions, windowsHide: true }));
+          ? await wrapWithSandbox([executable, ...args].map(shellQuote).join(' '), sandbox, executionOptions, verifySandbox, progress)
+          : (verifySandbox(), await observeShellProgress(execFileAsync(executable, args, { ...executionOptions, windowsHide: true }), progress));
+        recordShellSettlement(diagnosticToken, 'powershell', context.toolCallId, 0, result);
+        const gitOperation = observeGit(result.stdout, result.stderr);
         return {
-          data: { stdout: result.stdout, stderr: result.stderr, exitCode: 0 },
+          data: { stdout: result.stdout, stderr: result.stderr, exitCode: 0, ...(gitOperation ? { gitOperation } : {}) },
           audit,
           ui: {
             uiType: 'code_block',
@@ -166,6 +174,7 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
         };
       } catch (error) {
         const failure = error as Error & { stdout?: string; stderr?: string; code?: number | string };
+        recordShellSettlement(diagnosticToken, 'powershell', context.toolCallId, failure?.code, { stdout: failure?.stdout, stderr: failure?.stderr });
         const stdout = failure.stdout ?? '';
         const stderr = failure.stderr ?? failure.message;
         return {

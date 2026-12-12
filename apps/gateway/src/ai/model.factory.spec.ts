@@ -54,7 +54,7 @@ it('routes chat-completions notebook images into a model-visible user message', 
   expect(model.middleware).toBe(chatImageMiddleware);
   const result = await model.middleware.transformParams({ params: { prompt: [
     { role: 'assistant', content: [] },
-    { role: 'tool', content: [{ type: 'tool-result', toolCallId: '1', toolName: 'local_notebook_read', output: { type: 'content', value: [
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: '1', toolName: 'NotebookRead', output: { type: 'content', value: [
       { type: 'text', text: 'cell output' },
       { type: 'file', mediaType: 'image/png', data: { type: 'data', data: 'aGVsbG8=' } },
     ] } }] },
@@ -62,4 +62,20 @@ it('routes chat-completions notebook images into a model-visible user message', 
   expect(result.prompt.map((message: any) => message.role)).toEqual(['assistant', 'tool', 'user']);
   expect(result.prompt[2].content[1].data.url.toString()).toBe('data:image/png;base64,aGVsbG8=');
   expect(JSON.stringify(result.prompt[1])).not.toContain('aGVsbG8=');
+});
+
+it('resolves comma-separated defaults, provider aliases and exact secondary IDs without silent fallback', () => {
+  const values: Record<string, string> = {
+    DEFAULT_AI_PROVIDER: 'deepseek', DEEPSEEK_MODEL: ' primary, secondary, primary ', OPENAI_MODEL: 'other',
+  };
+  const config = { get: (key: string) => values[key] };
+  createChatModel(config as never);
+  expect((createDeepSeek as jest.Mock).mock.results.at(-1)?.value).toHaveBeenCalledWith('primary');
+  createChatModel(config as never, 'deepseek');
+  expect((createDeepSeek as jest.Mock).mock.results.at(-1)?.value).toHaveBeenCalledWith('primary');
+  createChatModel(config as never, 'secondary');
+  expect((createDeepSeek as jest.Mock).mock.results.at(-1)?.value).toHaveBeenCalledWith('secondary');
+  expect(createChatProviderOptions(config as never, 'other')).toBeUndefined();
+  expect(() => createChatModel(config as never, 'unconfigured')).toThrow('Requested model is not configured');
+  expect(() => createChatProviderOptions(config as never, 'gemini')).toThrow('No model configured');
 });

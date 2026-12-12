@@ -117,6 +117,15 @@ describe('RpcGateway authentication and response binding', () => {
     const emit = jest.fn();
     (gateway as any).server = { to: jest.fn().mockReturnValue({ emit }) };
 
+    // Reject legacy methods at the actual Gateway dispatch boundary, not
+    // merely after the request reaches the Desktop utility process.
+    for (const method of ['bash', 'powershell', 'local_file_edit', 'read_file', ['file_read']]) {
+      await expect(gateway.sendToHost(hostId, method as string, {
+        sessionId: 'session-a', workspaceSnapshot: snapshot,
+      })).rejects.toThrow('Method is unavailable');
+    }
+    expect(emit).not.toHaveBeenCalled();
+
     const pending = gateway.sendWorkspaceTool('alice', 'session-a', 'file_read', { path: 'README.md' });
     await new Promise(resolve => setImmediate(resolve));
     const request = emit.mock.calls[0][1];
@@ -169,7 +178,7 @@ describe('RpcGateway authentication and response binding', () => {
     const emit = jest.fn();
     (gateway as any).server = { to: jest.fn().mockReturnValue({ emit }) };
     prisma.session.findFirst.mockResolvedValue(null);
-    await expect(gateway.sendToCli('alice', 'notebook_edit', { sessionId: 'foreign' })).rejects.toThrow('session access denied');
+    await expect(gateway.sendToCli('alice', 'NotebookEdit', { sessionId: 'foreign' })).rejects.toThrow('session access denied');
     expect(emit).not.toHaveBeenCalled();
   });
 

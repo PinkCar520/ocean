@@ -33,6 +33,18 @@ export function isValidCompaction(messages: readonly ModelMessage[], snapshot: C
     !splitsMessageGroup(messages, snapshot.covered) && hasClosedToolPairs(messages.slice(0, snapshot.covered));
 }
 
+/** Proactive memory is a structured candidate, not an active compact boundary.
+ * Never promote a lossy extraction or arbitrary legacy Markdown as memory. */
+export function isValidSessionMemory(messages: readonly ModelMessage[], snapshot: Compaction | undefined): snapshot is Compaction {
+  if (!isValidCompaction(messages, snapshot) || Buffer.byteLength(snapshot.summary, 'utf8') > 128 * 1024) return false;
+  try {
+    const fields = JSON.parse(snapshot.summary);
+    return !!fields && typeof fields.goal === 'string' && fields.historyOmitted !== true &&
+      ['constraints', 'fileChanges', 'failedTests', 'completedTools', 'pendingWork'].every(key =>
+        Array.isArray(fields[key]) && fields[key].every((item: unknown) => typeof item === 'string'));
+  } catch { return false; }
+}
+
 /** Reference compact_boundary + logicalParentUuid + preservedSegment.
  * Ocean's full transactional transcript stays intact: the boundary is a
  * non-model JSONL record, not a synthetic tool/user message in the journal.

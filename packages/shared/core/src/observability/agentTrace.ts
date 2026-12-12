@@ -1,4 +1,4 @@
-import { context, trace, SpanStatusCode, type Span, type Attributes } from '@opentelemetry/api';
+import { context, trace, SpanStatusCode, type Span, type Attributes, type Link } from '@opentelemetry/api';
 
 // Ocean's explicitly selected, content-free GenAI attribute subset. Do not
 // treat a Worker delivery as the whole Agent run or a port call as a provider
@@ -7,6 +7,9 @@ const scope = 'ocean.agent';
 const version = '1.0.0';
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
+// CLI delegated sessions use a host-generated deterministic SHA-256 ID over parent session + invocation identity.
+// Only the dedicated child span and explicitly identified child run may export that canonical form.
+const delegatedSessionId = /^[a-f0-9]{64}$/;
 type Identity = { runId: string; stepId?: string; jobId?: string; sessionId?: string; invocationId?: string };
 type Usage = { inputTokens?: number; outputTokens?: number };
 
@@ -34,11 +37,11 @@ function outcome(span: Span, value: 'succeeded' | 'failed' | 'cancelled'): void 
 
 async function withSpan<T>(
   name: string, attributes: Attributes, work: (span?: Span) => Promise<T>,
-  completed: (span: Span, value: T) => void, signal?: AbortSignal,
+  completed: (span: Span, value: T) => void, signal?: AbortSignal, links?: Link[],
 ): Promise<T> {
   let span: Span;
   try {
-    span = trace.getTracer(scope, version).startSpan(name, { attributes });
+    span = trace.getTracer(scope, version).startSpan(name, { attributes, ...(links?.length ? { links } : {}) });
   } catch {
     return work();
   }
@@ -63,10 +66,14 @@ async function withSpan<T>(
 }
 
 export function traceWorkerDelivery<T extends { status: 'succeeded' | 'failed' }>(
-  kind: 'model' | 'tool', ids: Identity, work: () => Promise<T>,
+  kind: 'model' | 'tool', ids: Identity, work: () => Promise<T>, traceparent?: string,
 ): Promise<T> {
+  // A queued delivery is an independent execution, linked to its producer.
+  // Never restore baggage, sampling authority or an ended producer span.
+  const match = typeof traceparent === 'string' && /^00-(?!0{32}-)([a-f0-9]{32})-(?!0{16}-)([a-f0-9]{16})-(0[01])$/.exec(traceparent);
+  const links: Link[] = match ? [{ context: { traceId: match[1], spanId: match[2], traceFlags: Number(match[3]), isRemote: true } }] : [];
   return withSpan('ocean.worker.' + kind + '_delivery', { ...identityAttrs(ids), 'ocean.host': 'worker' }, work,
-    (span, value) => outcome(span, value.status));
+    (span, value) => outcome(span, value.status), undefined, links);
 }
 
 export function traceWorkerModel<T extends { usage?: Usage }>(
@@ -91,8 +98,10 @@ export function traceWorkerTool<T>(ids: Identity, work: () => Promise<T>): Promi
 }
 
 /** Inline CLI execution, including nested subagent runs; never create a second state machine. */
-export function traceCliRun<T>(ids: Identity, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
-  return withSpan('ocean.agent.run', { ...identityAttrs(ids), 'ocean.host': 'cli' }, work,
+export function traceCliRun<T>(ids: Identity, signal: AbortSignal | undefined, work: () => Promise<T>, persistedDelegatedSession = false): Promise<T> {
+  return withSpan('ocean.agent.run', { ...identityAttrs(ids), 'ocean.host': 'cli',
+    ...(persistedDelegatedSession && ids.sessionId && delegatedSessionId.test(ids.sessionId) ? { 'ocean.session.id': ids.sessionId } : {}),
+  }, work,
     span => outcome(span, signal?.aborted ? 'cancelled' : 'succeeded'), signal);
 }
 
@@ -268,7 +277,7 @@ export function traceMcpOperation<T>(host: 'cli' | 'gateway', operation: 'connec
 /** Inline child execution is nested in the existing parent context. Never export task text or agent name. */
 export function traceSubagentExecution<T>(childSessionId: string | undefined, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
   return withSpan('ocean.subagent.execute', {
-    'ocean.host': 'cli', ...(childSessionId && uuid.test(childSessionId) ? { 'ocean.child.session.id': childSessionId } : {}),
+    'ocean.host': 'cli', ...(childSessionId && (uuid.test(childSessionId) || delegatedSessionId.test(childSessionId)) ? { 'ocean.child.session.id': childSessionId } : {}),
   }, work, span => outcome(span, signal?.aborted ? 'cancelled' : 'succeeded'), signal);
 }
 
@@ -288,5 +297,45 @@ export function recordSkillBindings(ids: Identity, mode: 'selected' | 'preloaded
   observe(() => {
     if (!['selected', 'preloaded'].includes(mode) || !Number.isSafeInteger(count) || count <= 0) return;
     trace.getActiveSpan()?.addEvent('ocean.skill.bindings_verified', { ...identityAttrs(ids), 'ocean.host': 'worker', 'ocean.skill.mode': mode, 'ocean.skill.count': count });
+  });
+}
+
+/** A host-owned retry attempt, distinct from the logical model call. No raw errors or payloads. */
+export function traceProviderAttempt<T>(host: 'cli' | 'worker', attempt: number, signal: AbortSignal | undefined, work: () => Promise<T>,
+  observation?: { boundary: 'dispatch'; httpStatus?: (error: unknown) => number | undefined },
+): Promise<T> {
+  return withSpan('ocean.provider.attempt', {
+    'ocean.host': host, 'ocean.provider.attempt': attempt,
+    ...(observation?.boundary === 'dispatch' && { 'ocean.provider.boundary': 'dispatch' }),
+  }, async span => {
+    try { return await work(); }
+    catch (error) {
+      observe(() => {
+        const status = observation?.httpStatus?.(error);
+        if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599)
+          span?.setAttribute('http.response.status_code', status);
+      });
+      throw error;
+    }
+  }, span => outcome(span, signal?.aborted ? 'cancelled' : 'succeeded'), signal);
+}
+
+/** Actual retry dispatch, not a predicted backoff or scheduled attempt. */
+export function recordProviderRetryObserved(host: 'worker', attempt: number, elapsedMs: number): void {
+  observe(() => {
+    if (!Number.isSafeInteger(attempt) || attempt < 2 || !Number.isFinite(elapsedMs) || elapsedMs < 0) return;
+    trace.getActiveSpan()?.addEvent('ocean.provider.retry_observed', {
+      'ocean.host': host, 'ocean.provider.attempt': attempt, 'ocean.provider.retry_wait_ms': Math.round(elapsedMs),
+    });
+  });
+}
+
+/** A scheduled retry is not evidence that the next attempt actually started. */
+export function recordProviderRetryScheduled(host: 'cli' | 'worker', attempt: number, delayMs: number): void {
+  observe(() => {
+    if (!Number.isSafeInteger(attempt) || attempt < 1 || !Number.isFinite(delayMs) || delayMs < 0 || delayMs > 32000) return;
+    trace.getActiveSpan()?.addEvent('ocean.provider.retry_scheduled', {
+      'ocean.host': host, 'ocean.provider.attempt': attempt, 'ocean.provider.retry_delay_ms': delayMs,
+    });
   });
 }

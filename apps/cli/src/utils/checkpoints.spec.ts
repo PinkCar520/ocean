@@ -1,7 +1,15 @@
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+let checkpointHome: string;
+beforeEach(async () => {
+  checkpointHome = await mkdtemp(join(tmpdir(), 'ocean-history-home-'));
+  vi.stubEnv('HOME', checkpointHome);
+  vi.stubEnv('USERPROFILE', checkpointHome);
+});
+afterEach(async () => { vi.unstubAllEnvs(); await rm(checkpointHome, { recursive: true, force: true }); });
 import { Checkpoints } from './checkpoints.js';
 describe('file checkpoints', () => {
   it('rolls back create/modify/delete and protects subsequent user edits', async () => {
@@ -45,7 +53,7 @@ it('does not modify the target when snapshot persistence fails', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-cp-fail-'));
   try {
     await writeFile(join(root, 'source'), 'old');
-    await writeFile(join(root, '.ocean'), 'not a directory');
+    await writeFile(join(checkpointHome, '.ocean'), 'not a directory');
     const result = await createFileWriteTool().execute({ path: 'source', content: 'new' }, { cwd: root, userId: 'u', sessionId: 's' });
     expect(result.error).toBeDefined();
     expect(await readFile(join(root, 'source'), 'utf8')).toBe('old');
@@ -115,9 +123,12 @@ it('rejects a competing process while a workspace mutation holds the lock', asyn
   const root = await mkdtemp(join(tmpdir(), 'ocean-cp-compete-'));
   try {
     const { withProcessFileLock } = await import('./file-system.js');
-    await mkdir(join(root, '.ocean', 'checkpoints'), { recursive: true });
+    const canonical = await import('node:fs/promises').then(fs => fs.realpath(root));
+    const workspaceKey = createHash('sha256').update(canonical).digest('hex');
+    const store = join(checkpointHome, '.ocean', 'checkpoints', workspaceKey);
+    await mkdir(store, { recursive: true, mode: 0o700 });
     await writeFile(join(root, 'a'), 'user');
-    await withProcessFileLock(join(root, '.ocean', 'checkpoints', '.workspace.lock'), async () => {
+    await withProcessFileLock(join(store, '.workspace.lock'), async () => {
       const script = `import {Checkpoints} from './src/utils/checkpoints.ts'; try {await new Checkpoints({cwd:process.argv[1],userId:'other',sessionId:'other'}).change([{path:'a',content:'overwritten'}]);process.exitCode=2;} catch(e){console.log(e.message);}`;
       expect(execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, root], { encoding: 'utf8' })).toContain('conflict');
     });
@@ -156,5 +167,89 @@ it('rejects unsupported text before preparing or mutating any file in a batch', 
       expect(await readFile(join(root, 'b'), 'utf8')).toBe('old-b');
       expect(await cp.list()).toEqual([]);
     }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+it('stores CLI checkpoints in a single private directory outside Git workspaces', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-cp-migration-'));
+  try {
+    const context = { cwd: root, userId: 'u', sessionId: 's' };
+    const cp = new Checkpoints(context);
+    await writeFile(join(root, 'a'), 'old');
+    const id = await cp.change([{ path: 'a', content: 'new' }]);
+    const realRoot = await import('node:fs/promises').then(fs => fs.realpath(root));
+    const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+    const journal = join(checkpointHome, '.ocean', 'checkpoints', digest(realRoot), digest(JSON.stringify(['u', 's'])), id + '.json');
+    expect(JSON.parse(await readFile(journal, 'utf8'))).toMatchObject({ id, status: 'applied' });
+    await expect(readFile(join(root, '.ocean', 'checkpoints', id + '.json'))).rejects.toThrow();
+    const { lstat } = await import('node:fs/promises');
+    await expect(lstat(join(root, '.ocean'))).rejects.toThrow();
+    if (process.platform !== 'win32') expect((await lstat(journal)).mode & 0o077).toBe(0);
+    expect((await cp.list()).map(record => record.id)).toEqual([id]);
+    // Existing legacy locations are not consulted by the current runtime.
+    // They must be migrated offline before the new CLI is used.
+    const former = join(checkpointHome, '.ocean', 'file-history', digest(realRoot), digest(JSON.stringify(['u', 's'])));
+    await mkdir(former, { recursive: true, mode: 0o700 });
+    await writeFile(join(former, id + '.json'), 'legacy data', { mode: 0o600 });
+    expect((await cp.list()).map(record => record.id)).toEqual([id]);
+    await cp.rollback(id);
+    expect(await readFile(join(former, id + '.json'), 'utf8')).toBe('legacy data');
+    expect(await readFile(join(root, 'a'), 'utf8')).toBe('old');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('isolates identical session identities across canonical workspaces', async () => {
+  const roots = await Promise.all([mkdtemp(join(tmpdir(), 'ocean-history-a-')), mkdtemp(join(tmpdir(), 'ocean-history-b-'))]);
+  try {
+    const a = new Checkpoints({ cwd: roots[0], userId: 'u', sessionId: 's' });
+    const b = new Checkpoints({ cwd: roots[1], userId: 'u', sessionId: 's' });
+    const id = await a.change([{ path: 'a', content: 'new' }]);
+    expect(await b.list()).toEqual([]);
+    await expect(b.get(id)).rejects.toThrow();
+  } finally { await Promise.all(roots.map(root => rm(root, { recursive: true, force: true }))); }
+});
+
+
+it('upgrades former checkpoint stores offline without runtime fallback or overwriting conflicts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ocean-checkpoint-upgrade-'));
+  try {
+    const { rename, realpath, lstat } = await import('node:fs/promises');
+    const context = { cwd: root, userId: 'u', sessionId: 's' };
+    const cp = new Checkpoints(context);
+    await writeFile(join(root, 'a'), 'old');
+    const first = await cp.change([{ path: 'a', content: 'middle' }]);
+    const second = await cp.change([{ path: 'a', content: 'new' }]);
+    const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+    const key = hash(await realpath(root));
+    const scope = hash(JSON.stringify(['u', 's']));
+    const current = join(checkpointHome, '.ocean', 'checkpoints', key, scope);
+    const oldWorkspace = join(root, '.ocean', 'checkpoints', scope);
+    const formerHome = join(checkpointHome, '.ocean', 'file-history', key, scope);
+    await mkdir(oldWorkspace, { recursive: true, mode: 0o700 });
+    await mkdir(formerHome, { recursive: true, mode: 0o700 });
+    await rename(join(current, first + '.json'), join(oldWorkspace, first + '.json'));
+    await rename(join(current, second + '.json'), join(formerHome, second + '.json'));
+    expect(await cp.list()).toEqual([]);
+    const run = (...args: string[]) => JSON.parse(execFileSync(process.execPath,
+      ['scripts/upgradeCheckpoints.mjs', root, ...args], { encoding: 'utf8' }));
+    expect(run()).toEqual({ records: 2, imported: 0, applied: false });
+    expect(await cp.list()).toEqual([]);
+    expect(run('--apply')).toEqual({ records: 2, imported: 2, applied: true });
+    expect(run('--apply')).toEqual({ records: 2, imported: 0, applied: true });
+    expect((await cp.list()).map(record => record.id).sort()).toEqual([first, second].sort());
+    const source = join(oldWorkspace, first + '.json');
+    const original = await readFile(source, 'utf8');
+    const changed = JSON.parse(original);
+    changed.status = 'prepared';
+    await writeFile(source, JSON.stringify(changed));
+    expect(() => run('--apply')).toThrow('Conflicting destination checkpoint');
+    expect(await readFile(join(current, first + '.json'), 'utf8')).toBe(original);
+    if (process.platform !== 'win32') expect((await lstat(join(current, first + '.json'))).mode & 0o077).toBe(0);
+    await cp.rollback(second);
+    await cp.rollback(first);
+    expect(await readFile(join(root, 'a'), 'utf8')).toBe('old');
+    // The upgrade never deletes either source; retire them after verification.
+    expect(await readFile(source, 'utf8')).toBe(JSON.stringify(changed));
   } finally { await rm(root, { recursive: true, force: true }); }
 });

@@ -1,9 +1,11 @@
-import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
+import { isRunInquiryTool, parseStoredRunInquiry } from '../run/run-inquiry';
 import type { ReasoningEffort } from '@ocean/contracts';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { UIMessageChunk } from 'ai';
 import { RunService } from '../run/run.service';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { SpeechTextSource } from '@ocean/core';
 
 const RUN_POLL_MS = 150;
 const RUN_TIMEOUT_MS = 5 * 60 * 1000;
@@ -65,6 +67,34 @@ export class ChatService {
     return this.runService.getSessionTokenUsage(sessionId, userId, modelId, branchUserIds);
   }
 
+  /** Read only the same public answer events used by runChatStream. Validate
+   * ownership before opening any paid socket. Stopping speech never cancels Run. */
+  async openRunSpeechText(runId: string, userId: string): Promise<SpeechTextSource> {
+    await this.runService.getStatus(runId, userId);
+    const runs = this.runService;
+    return async function* (signal) {
+      let after = -1;
+      while (!signal.aborted) {
+        const status = await runs.getStatus(runId, userId);
+        signal.throwIfAborted();
+        const events = await runs.listEvents(runId, userId, after);
+        signal.throwIfAborted();
+        for (const event of events) {
+          signal.throwIfAborted();
+          if (event.sequence <= after) continue;
+          after = event.sequence;
+          if (event.type === 'run.output_delta') yield event.delta;
+          else if (event.type === 'run.failed' || (event.type === 'run.status_changed' &&
+              (event.status === 'failed' || event.status === 'cancelled'))) throw new Error('Run speech source failed.');
+        }
+        if (status === 'succeeded') return;
+        if (status === 'failed' || status === 'cancelled') throw new Error('Run speech source failed.');
+        await delay(RUN_POLL_MS, undefined, { signal });
+      }
+      signal.throwIfAborted();
+    };
+  }
+
   /** Compatibility query for older callers; the HTTP Chat ingress always uses Run. */
   isRunMode(): boolean {
     return true;
@@ -76,6 +106,9 @@ export class ChatService {
   async runChatStream(
     messages: any[],
     ctx: {
+      interactionMode?: 'manual' | 'auto';
+      planOnly?: boolean;
+      reviewBeforeExecution?: boolean;
       userId: string;
       dbId?: string;
       userMessage?: string;
@@ -109,7 +142,8 @@ export class ChatService {
       space: { id: spaceId, type: 'work' },
       input,
       priority: 'interactive',
-      metadata: { sessionId, modelId, ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
+      metadata: { sessionId, modelId, ...(ctx.interactionMode && { interactionMode: ctx.interactionMode }), ...(ctx.planOnly && { planOnly: true }),
+        ...(ctx.reviewBeforeExecution && !ctx.planOnly && { reviewBeforeExecution: true }), ...(selectedSkillRefs?.length && { selectedSkillRefs }), ...(sdkApproval && { sdkApproval: true }), ...(toolNames !== undefined && { toolNames }), ...(nonInteractive && { nonInteractive: true }), ...(maxTurns !== undefined && { maxTurns }), ...(systemPrompt !== undefined && { systemPrompt }), ...(appendSystemPrompt !== undefined && { appendSystemPrompt }), ...(history && { chatHistory: history.messages, chatUserMessageId: history.userMessageId }), ...(reasoningEffort && { reasoningEffort }) },
     });
     const runId = snapshot.run.id;
     let after = snapshot.events.at(-1)?.sequence ?? -1;
@@ -161,13 +195,14 @@ export class ChatService {
           if (nonInteractive) onChunk({ type: 'data-ocean-tool', data: {
             type: 'tool_call', name: event.toolCall.name, input: event.toolCall.input,
           } });
-          if (event.toolCall.name === RUN_INQUIRY_TOOL) {
-            const inquiry = runInquirySchema.safeParse(event.toolCall.input);
+          if (isRunInquiryTool(event.toolCall.name)) {
+            const inquiry = parseStoredRunInquiry(event.toolCall.name, event.toolCall.input);
             if (inquiry.success) {
               endText();
               inquiryPending = true;
               onChunk({ type: 'data-run-inquiry', transient: true,
-                data: { runId, toolCallId: event.toolCall.id, ...inquiry.data } });
+                data: { runId, toolCallId: event.toolCall.id, ...inquiry.data,
+                  ...(event.toolCall.name === 'ExitPlanMode' && {interactionMode:ctx.interactionMode === 'auto' ? 'auto' : 'manual'}) } });
             }
           }
         } else if (event.type === 'tool.completed' && nonInteractive) {

@@ -42,7 +42,7 @@ export interface ToolAuthorization {
   /** Revalidate the exact live Skill identity, content and policy before reusing its authority. */
   verifySkillBinding?(binding: import('./skills-runtime.js').SkillBinding): Promise<boolean>;
   /** Required for callers that need to pin approvals to a mutable policy source. */
-  policyVersion?(): Promise<string>;
+  policyVersion?(context?: ToolPolicyContext): Promise<string>;
 }
 /** Normalize host output before either durable journal or Runtime Event
  * persists it, so recovery compares the same bounded representation.
@@ -57,7 +57,16 @@ export function normalizeToolOutput(result: unknown): unknown {
   return result;
 }
 
-/** Only a confirmed response from an approval host can continue the turn. */
+/** A rejected input can be corrected by the model without starting a new turn. */
+export class InvalidToolInput extends Error {}
+
+/** A policy refusal before host execution is a known no-effect result. */
+export const POLICY_TOOL_DENIAL_MESSAGE = 'Tool invocation denied by policy. Respect this restriction; do not retry or bypass the denied operation.';
+export class PolicyToolDenial extends Error {
+  constructor() { super(POLICY_TOOL_DENIAL_MESSAGE); }
+}
+
+/** A confirmed denial from the approval host may be recorded as a tool result. */
 export class ExplicitToolDenial extends Error {
   constructor() { super('Permission denied by host.'); }
 }
@@ -68,7 +77,8 @@ export class ExplicitToolDenial extends Error {
  */
 export class ToolRuntime {
   private readonly agent: AgentRuntime;
-  constructor(private readonly store: RuntimeEventStore, host: RuntimeHost, private readonly authorization: ToolAuthorization) {
+  constructor(private readonly store: RuntimeEventStore, host: RuntimeHost, private readonly authorization: ToolAuthorization,
+    private readonly reportPolicyDenials = false) {
     const guardedHost: RuntimeHost = {
       execute: async invocation => {
         return normalizeToolOutput(await host.execute(invocation));
@@ -90,10 +100,13 @@ export class ToolRuntime {
     }
     const context: ToolPolicyContext = { runId, invocationId, toolName: descriptor.name, input };
     const inputFingerprint = JSON.stringify(input);
-    let policyVersion = await this.authorization.policyVersion?.();
+    let policyVersion = await this.authorization.policyVersion?.(context);
     const decision = await this.authorization.evaluate(context);
     recordPermissionDecision('core', { runId, invocationId }, decision);
     if (decision === 'deny') {
+      // An interactive host with a durable transcript may settle a known
+      // refusal as a tool error. Never prepare/execute this invocation.
+      if (this.reportPolicyDenials) throw new PolicyToolDenial();
       await this.rejected(runId, invocationId, descriptor.name, 'policy');
       throw new Error('Tool invocation denied by policy');
     }
@@ -111,21 +124,21 @@ export class ToolRuntime {
       }
       // The policy is authoritative even after approval; a changed policy
       // cannot silently inherit a stale approval.
-      if (policyVersion !== await this.authorization.policyVersion?.())
+      if (policyVersion !== await this.authorization.policyVersion?.(context))
         throw new Error('Tool approval invalidated by policy change');
       if (JSON.stringify(input) !== inputFingerprint)
         throw new Error('Tool input changed after approval');
       if (update) {
         if (!this.authorization.policyVersion) throw new Error('Permission update requires a versioned policy');
         await update.apply();
-        policyVersion = await this.authorization.policyVersion();
+        policyVersion = await this.authorization.policyVersion(context);
         if (await this.authorization.evaluate(context) !== 'allow') throw new Error('Permission update did not authorize this tool; retry with a fresh approval');
       }
       if (await this.authorization.evaluate(context) === 'deny')
         throw new Error('Tool invocation denied after approval');
     }
     if (JSON.stringify(input) !== inputFingerprint) throw new Error('Tool input changed before execution');
-    if (policyVersion !== await this.authorization.policyVersion?.()) throw new Error('Tool policy changed before execution');
+    if (policyVersion !== await this.authorization.policyVersion?.(context)) throw new Error('Tool policy changed before execution');
     recordToolAuthorization('core', { runId, invocationId }, decision === 'ask' ? 'approval' : 'policy');
     return this.agent.executeTool(runId, invocationId, descriptor.name, input, descriptor.host);
   }

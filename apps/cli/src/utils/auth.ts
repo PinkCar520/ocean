@@ -8,6 +8,9 @@ const execAsync = promisify(exec);
 const CRED_DIR = CONFIG.CRED_DIR;
 const CRED_PATH = CONFIG.CRED_PATH;
 
+export const LOGOUT_SUCCESS_MESSAGE = '✓ Successfully logged out from your Ocean account.';
+export const LOGOUT_ENV_KEY_MESSAGE = 'OCEAN_API_KEY is set; unset it before logging out.';
+
 /**
  * Resolve API Key from:
  * 1. OCEAN_API_KEY environment variable

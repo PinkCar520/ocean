@@ -1,5 +1,6 @@
+import { resolveModelContextCapabilities } from './modelCatalog.js';
 import { describe, expect, it } from 'vitest';
-import { canReuseContextCache, validateContextBoundary, validateCompaction, ContextBudgetError } from './context-engine.js';
+import { canReuseContextCache, validateContextBoundary, validateCompaction, ContextBudgetError, deriveModelContextBudget } from './context-engine.js';
 
 describe('Core v2 cross-host context contract', () => {
   it('rejects stale caches across session forks, history edits and budget changes', () => {
@@ -42,5 +43,28 @@ describe('Core v2 cross-host context contract', () => {
       beforeTokens: 300, afterTokens: 300, budgetTokens: 1000,
       summaryValid: true, toolPairsClosed: true, preservesRequiredContext: true,
     })).toThrow(/did not reduce/);
+  });
+});
+
+describe('Model context capability and shared compaction budget', () => {
+  const model = { provider: 'openai' as const, id: 'fixture', baseURL: 'https://fixture.invalid/v1' };
+  it('derives the same threshold from metadata regardless of provider', () => {
+    const caps = { contextWindow: 200000, maxOutputTokens: 8192 };
+    for (const provider of ['openai', 'local', 'dashscope'] as const) {
+      const resolved = resolveModelContextCapabilities({ ...model, provider }, JSON.stringify({ [provider + '/fixture']: caps }));
+      expect(deriveModelContextBudget(resolved!)).toEqual({ contextWindow: 200000, budget: 178808, outputReserve: 8192, toolReserve: 0 });
+    }
+  });
+  it('uses the reference window clamp and 20K summary cap', () => {
+    expect(deriveModelContextBudget({ contextWindow: 1000000, maxOutputTokens: 64000 }, 65000))
+      .toEqual({ contextWindow: 65000, budget: 32000, outputReserve: 20000, toolReserve: 0 });
+  });
+  it('preserves unknown-model fallback and does not infer capability from a proxy', () => {
+    expect(resolveModelContextCapabilities(model)).toBeUndefined();
+    expect(resolveModelContextCapabilities({ provider: 'deepseek', id: 'deepseek-flash', baseURL: model.baseURL })).toBeUndefined();
+    expect(resolveModelContextCapabilities({ provider: 'deepseek', id: 'deepseek-flash', baseURL: 'https://api.deepseek.com/v1' }))
+      .toEqual({ contextWindow: 1000000 });
+    expect(resolveModelContextCapabilities(model, '{"local/fixture":200000}')).toBeUndefined();
+    expect(() => resolveModelContextCapabilities(model, '{"openai/fixture":{"contextWindow":200000,"maxOutputTokens":0}}')).toThrow('Invalid configured model output limit');
   });
 });

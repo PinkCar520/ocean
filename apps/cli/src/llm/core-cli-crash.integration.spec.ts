@@ -38,7 +38,7 @@ it.skipIf(process.platform === 'win32')('CLI preserves unresolved tool effects a
         role: 'assistant',
         tool_calls: [{
           index: 0, id: callId, type: 'function',
-          function: { name: 'file_write', arguments: JSON.stringify({ path: 'effect.txt', content: 'initial effect' }) },
+          function: { name: 'Write', arguments: JSON.stringify({ path: 'effect.txt', content: 'initial effect' }) },
         }],
       };
       res.writeHead(200, { 'content-type': 'text/event-stream' });

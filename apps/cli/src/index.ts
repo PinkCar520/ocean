@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import { selectedPolicy } from '@ocean/contracts';
+import { announceDiagnostics } from './observability/diagnosticPaths.js';
+import { normalizeDebugArguments } from './observability/debugArguments.js';
+import { enableContentCapture, closeContentCapture } from './observability/contentCapture.js';
 
 /**
  * Ocean CLI - Entry Point
@@ -21,6 +25,7 @@ import * as os from 'node:os';
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 import { startCliTracing, stopCliTracing } from './observability/cliTracing.js';
+import { enableDebugLogging, closeDebugLogging } from './observability/debugLog.js';
 
 // ESM __dirname replacement
 const __filename = fileURLToPath(import.meta.url);
@@ -68,7 +73,7 @@ import { registerPluginCommands } from './commands/plugins.js';
 import { registerVoiceCommands } from './commands/voice.js';
 import { registerRemoteCommands } from './commands/remote.js';
 import { registerSessionCommands } from './commands/sessions.js';
-import { resolveApiKey, saveCredentials, removeCredentials, getAutoUserId } from './utils/auth.js';
+import { resolveApiKey, saveCredentials, removeCredentials, getAutoUserId, LOGOUT_SUCCESS_MESSAGE, LOGOUT_ENV_KEY_MESSAGE } from './utils/auth.js';
 import { ensureAuth } from './utils/interactiveAuth.js';
 
 const program = new Command();
@@ -82,11 +87,16 @@ program
 program
   .argument('[query]', 'Direct query (exits after answering)')
   .option('-p, --print', 'Run a prompt and print the response without interactive login')
+  .option('-d, --debug', 'Enable local diagnostic metadata logging')
+  .option('--debug-content', 'Explicitly capture sensitive request bodies and decoded responses locally; review before sharing')
+  .option('--debug-file <path>', 'Write local diagnostics to a new private file')
+  .option('--debug-to-stderr', 'Mirror metadata diagnostics to stderr')
+  .option('--debug-filter <categories>', 'Include or exclude diagnostic categories (comma-separated)')
   .addOption(new Option('--input-format <format>', 'Print input format').choices(['text', 'stream-json']))
   .option('--replay-user-messages', 'Acknowledge each structured user message')
   .addOption(new Option('--output-format <format>', 'Print output format').choices(['text', 'json', 'stream-json']))
   .addOption(new Option('-c, --continue', 'Continue the latest session').conflicts('resume'))
-  .option('-r, --resume <session-id>', 'Resume a session by ID')
+  .option('-r, --resume [session-id-or-title]', 'Resume a conversation or open the session picker')
   .option('--fork-session', 'Continue a conversation in a new session')
   .option('--session-id <uuid>', 'Use a specific UUID for a new local session')
   .addOption(new Option('--system-prompt <text>', 'Replace the Agent system prompt').conflicts('systemPromptFile'))
@@ -102,7 +112,7 @@ program
   .option('--allow-tool <rule>', 'Add a permission allow rule for this execution', (rule, rules: string[]) => [...rules, rule], [])
   .option('--deny-tool <rule>', 'Add a permission deny rule for this execution', (rule, rules: string[]) => [...rules, rule], [])
   .option('--tools <names>', 'Tools exposed to the model (comma or space separated, default, or empty)')
-  .addOption(new Option('--permission-mode <mode>', 'Set the local print session permission mode').choices(['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions']))
+  .addOption(new Option('--permission-mode <mode>', 'Set the local print session permission mode').choices(['manual', 'auto', 'default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions']))
   .addOption(new Option('--no-session-persistence', 'Run without saving a print session').conflicts(['continue', 'resume']))
   .option('-m, --model <model>', 'Model to use')
   .option('-w, --workspace <path>', 'Workspace directory', process.cwd())
@@ -110,8 +120,20 @@ program
   .option('--gateway', '通过 Gateway Run API 执行（统一工具/审批/审计）')
   .option('--remote-workspace <id>', 'Attach an enrolled workspace to the Gateway session')
   .action(async (query, options) => {
+    if (options.debug || options.debugFile || options.debugFilter || options.debugContent || options.debugToStderr) {
+      const debugFile = enableDebugLogging(options.debugFile, options.debugFilter, options.debugToStderr === true);
+      announceDiagnostics('metadata', debugFile);
+    }
+    if (options.debugContent) {
+      announceDiagnostics('sensitive', enableContentCapture());
+    }
     const gatewayUrl = process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000';
     const workspace = path.resolve(options.workspace);
+    const resumePicker = options.resume === true;
+    if (resumePicker && (options.print || query !== undefined || !process.stdin.isTTY || options.gateway || options.forkSession || options.sessionId)) {
+      program.error('error: --resume without an argument requires a local interactive terminal');
+    }
+    if (resumePicker) options.resume = undefined;
 
     if (options.gateway && options.addDir.length) program.error('error: --add-dir is available for local execution only');
     const commandAdditionalDirectories = [...new Set((options.addDir as string[]).map(directory => resolveWorkingDirectory(directory, workspace, os.homedir())))];
@@ -246,7 +268,7 @@ program
         forkSession: options.forkSession,
         forkAt: options.forkAt,
         persistSession: options.sessionPersistence,
-        permissionMode: options.permissionMode,
+        permissionMode: selectedPolicy(options.permissionMode ?? '') ?? options.permissionMode,
         stdioPermission: options.permissionPromptTool === 'stdio',
         commandPermissionSettings,
         permissionSources,
@@ -296,6 +318,7 @@ program
         workspace,
         continueSession: options.continue,
         resume: options.resume,
+        resumePicker,
         newSessionId: options.sessionId,
         forkSession: options.forkSession,
         commandAdditionalDirectories,
@@ -339,18 +362,23 @@ program
   .command('logout')
   .description('Remove local credentials and logout')
   .action(async () => {
+    if (process.env.OCEAN_API_KEY) {
+      console.log(chalk.yellow(LOGOUT_ENV_KEY_MESSAGE));
+      process.exitCode = 1;
+      return;
+    }
     const success = await removeCredentials();
     if (success) {
-      console.log(chalk.green('✓ Successfully logged out. Local credentials removed.'));
+      console.log(chalk.green(LOGOUT_SUCCESS_MESSAGE));
     } else {
       console.log(chalk.yellow('! No local credentials found. You are already logged out.'));
     }
     process.exit(0);
   });
 
-// ─── Whoami Command ──────────────────────────────────────────────────
+// ─── Status Command ───────────────────────────────────────────────────
 program
-  .command('whoami')
+  .command('status')
   .description('Display current login status and identity')
   .action(async () => {
     const key = await resolveApiKey();
@@ -408,7 +436,9 @@ registerVoiceCommands(program);
 registerRemoteCommands(program);
 registerSessionCommands(program);
 
-await program.parseAsync(process.argv).catch((error: unknown) => {
+await program.parseAsync(normalizeDebugArguments(process.argv)).catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
-}).finally(stopCliTracing);
+}).finally(async () => {
+  try { await stopCliTracing(); } finally { closeContentCapture(); closeDebugLogging(); }
+});

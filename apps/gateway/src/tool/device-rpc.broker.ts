@@ -2,19 +2,18 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { workspaceSnapshotSchema, type WorkspaceSnapshot } from '@ocean/contracts';
+import { workspaceSnapshotSchema, type WorkspaceHostMethod, type WorkspaceSnapshot } from '@ocean/contracts';
 import { TerminalToolError, type ToolContext } from './tool.types';
 
 export const DEVICE_RPC_TOPIC = 'device.rpc';
-type Method = 'notebook_read' | 'notebook_edit' | 'file_read' | 'file_write' | 'file_edit' | 'file_patch' | 'lsp';
-type Payload = { runId: string; toolCallId: string; userId: string; workId: string; sessionId: string; workspaceSnapshot: WorkspaceSnapshot; method: Method; input: Record<string, unknown>; expiresAt: string; result?: unknown };
+type Payload = { runId: string; toolCallId: string; userId: string; workId: string; sessionId: string; workspaceSnapshot: WorkspaceSnapshot; method: WorkspaceHostMethod; input: Record<string, unknown>; expiresAt: string; result?: unknown };
 
 /** Persist a device request so a Gateway process can deliver it to its connected CLI. */
 @Injectable()
 export class DeviceRpcBroker {
   constructor(@Inject('PRISMA_CLIENT') private readonly prisma: PrismaClient) {}
 
-  async request(method: Method, input: Record<string, unknown>, ctx?: ToolContext): Promise<unknown> {
+  async request(method: WorkspaceHostMethod, input: Record<string, unknown>, ctx?: ToolContext): Promise<unknown> {
     if (!ctx?.toolCallId) throw new TerminalToolError('Device operation requires a Run tool-call context.');
     const run = await this.prisma.agentRun.findUnique({
       where: { id: ctx.runId },

@@ -1,9 +1,12 @@
+import { intersectGatewayToolNames, planningToolScope } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
-import { skillScopesAllowTool, recordSkillBindings } from '@ocean/core';
+import { AskUserQuestionTool, canAskUserQuestion, EnterPlanModeTool, ExitPlanModeV2Tool, readHostedPlan, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, hostedPlanningSessionAvailable, hostedPlanningStateBlock, hostedPlanningTransitionBlock, hostedPlanAccessBlock, initializeExplicitHostedPlan, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
-import { RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
+import { createPlanReview } from '../run/plan-review';
+import { queueCoreInquiry } from '../run/core-inquiry';
+import { createPlanEntry, RUN_INQUIRY_TOOL, isRunInquiryTool } from '../run/run-inquiry';
 import { policyForRun, permitsSubagentTool, subagentToolInputSchema, type SubagentPolicy } from '../run/subagent-policy';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { acknowledgeTerminalModelDelivery, claimRun, verifyRun, LostRunOwnership } from './run-ownership';
@@ -15,6 +18,7 @@ import { createHash, randomUUID } from 'crypto';
 import { AgentExecutionDriver, AgentExecutionEngine, IncompleteModelResponseError, hasModelTurnBudget, countTextTokens, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from '@ocean/core';
 import {
   reasoningEffortSchema,
+  runToolNamesSchema,
   runEventSchema,
   runStepSchema,
   toolRequestedMessageSchema,
@@ -129,7 +133,7 @@ export class RunRunner {
     if (disposition === 'obsolete') return { jobId: job.id, runId: job.payload.runId, status: 'succeeded' };
     if (disposition === 'unavailable') return { jobId: job.id, runId: job.payload.runId, status: 'failed', retryable: true, error: 'Run ownership unavailable' };
     return this.ownership.run({ job, token, leaseMs }, async () => {
-      try { return await traceWorkerDelivery('model', { runId: job.payload.runId, jobId: job.id }, () => this.executeOwned(job)); }
+      try { return await traceWorkerDelivery('model', { runId: job.payload.runId, jobId: job.id }, () => this.executeOwned(job), job.traceparent); }
       finally {
         await this.prisma.$executeRaw(Prisma.sql`UPDATE agent_runs SET "executionToken" = NULL, "executionJobId" = NULL WHERE id = ${job.payload.runId} AND "executionToken" = ${token}`);
       }
@@ -219,6 +223,8 @@ export class RunRunner {
         const metadata = run.metadata && typeof run.metadata === 'object' && !Array.isArray(run.metadata)
           ? run.metadata
           : undefined;
+        const toolScope = runToolNamesSchema.safeParse(metadata?.toolNames);
+        if (!toolScope.success) throw new Error('Invalid Run tool scope.');
         assertSelectedSkillBindings(metadata);
         await assertSubagentSkillPreloads(tx, userId, run.parentRunId, metadata,
           slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug }));
@@ -226,7 +232,27 @@ export class RunRunner {
         selectedSkillCommandScopes(metadata, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }), activationVerified);
         const registrySkills = this.core
           ? await activeRegistrySkills(tx, runId, userId, slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug })) : [];
-        const settings = run.parentRunId ? undefined : metadata;
+        const ceiling = intersectGatewayToolNames(toolScope.data);
+        let settings = run.parentRunId ? undefined : metadata;
+        let hostedPlan = metadata?.hostedPlan === undefined ? undefined : readHostedPlan(metadata.hostedPlan, runId, metadata.sessionId);
+        if (!hostedPlan && settings?.reviewBeforeExecution === true && !settings.planOnly) {
+          // Explicit user review has already authorized entering read-only
+          // planning. Persist its document before the first model call.
+          hostedPlan = initializeExplicitHostedPlan({
+            runId, context: { metadata: settings, isSubagent: Boolean(run.parentRunId), unrestricted: ceiling === undefined },
+            mode: this.permissions.getMode(),
+            decision: this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {}),
+          });
+          if (hostedPlan) {
+            const { approvedPlanDigest: _prior, ...retained } = settings;
+            settings = { ...retained, hostedPlan };
+            await tx.agentRun.update({ where: { id: runId }, data: { metadata: settings as Prisma.InputJsonObject } });
+          }
+        }
+        if (hostedPlan) {
+          const block = hostedPlanningStateBlock({ metadata: settings, isSubagent: Boolean(run.parentRunId), unrestricted: ceiling === undefined }, 'exit');
+          if (block) throw new Error(block);
+        }
         const modelId = typeof settings?.modelId === 'string' ? settings.modelId : policy?.modelId;
         const reasoningEffort = reasoningEffortSchema.safeParse(settings?.reasoningEffort).data;
         return {
@@ -235,7 +261,8 @@ export class RunRunner {
           selectedSkillGuidance: metadata?.selectedSkillGuidance,
           verifiedSkillCount: Array.isArray(metadata?.selectedSkillBindings) ? metadata.selectedSkillBindings.length : 0,
           skillBindingMode: run.parentRunId ? 'preloaded' as const : 'selected' as const,
-          toolNames: Array.isArray(metadata?.toolNames) ? metadata.toolNames : undefined,
+          hostedPlan, unrestrictedPlanning: ceiling === undefined,
+          toolNames: planningToolScope(ceiling, metadata?.planOnly || metadata?.reviewBeforeExecution),
         };
       });
 
@@ -306,6 +333,26 @@ export class RunRunner {
             + takeover.selectedSkillGuidance });
       }
 
+      const planningContext = { metadata: takeover.settings, isSubagent: Boolean(takeover.policy),
+        unrestricted: takeover.unrestrictedPlanning };
+      const interactivePlanning = hostedPlanningSessionAvailable(planningContext);
+      const plan = takeover.hostedPlan;
+      if (interactivePlanning) {
+        if (plan) {
+          const exitDecision = this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {});
+          const block = hostedPlanningTransitionBlock(planningContext, 'exit', this.permissions.getMode(), exitDecision, plan.policyVersion);
+          if (block) throw new Error(block);
+          tools.push(ExitPlanModeV2Tool, ...hostedPlanFileTools);
+          if (!tools.some(tool => tool.name === AskUserQuestionTool.name) &&
+              canAskUserQuestion({ activeSession: interactivePlanning, mode: this.permissions.getMode(),
+                action: this.permissions.evaluateToolDecision(AskUserQuestionTool.name, undefined, {}).action }))
+            tools.push(AskUserQuestionTool);
+        } else if (!takeover.settings?.reviewBeforeExecution) {
+          const entryDecision = this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {});
+          if (!hostedPlanningTransitionBlock(planningContext, 'enter', this.permissions.getMode(), entryDecision))
+            tools.push(EnterPlanModeTool);
+        }
+      }
       // Dynamic activation scopes are projected independently of static Run selection.
       // Keep the durable instructions visible even when older tool rounds are compacted.
       const scopes = takeover.registrySkills.map(skill => skill.allowedTools);
@@ -357,7 +404,14 @@ export class RunRunner {
         }
 
         modelPhaseStarted = true;
-        const system = [takeover.settings?.systemPrompt, takeover.settings?.appendSystemPrompt]
+        const system = [takeover.settings?.systemPrompt, takeover.settings?.appendSystemPrompt,
+          (takeover.settings?.interactionMode || takeover.settings?.chatUserMessageId) && taskAnalysisInstructions,
+          plan ? 'Planning is active. Explore read-only. The only editable document is ' + plan.path +
+            '. This is a private virtual Markdown file, not a device or workspace path. Use Write or Edit on that exact path, Read to inspect it, and ExitPlanMode to request review. Do not implement until the user approves. AskUserQuestion may clarify requirements.' :
+            takeover.settings?.reviewBeforeExecution === true && 'Explore read-only. Interactive plan approval is unavailable in this run. Return the proposal without implementing or requesting execution.',
+          takeover.settings?.approvedPlanDigest && 'The user approved the last reviewed plan. Implement only that scope and verify the result. All tool permissions remain in force.',
+          takeover.settings?.planOnly === true && 'Read-only planning. Return the proposal in chat and stop. Do not implement it.',
+        ]
           .filter((part): part is string => typeof part === 'string' && part.length > 0 && part.length <= 256 * 1024)
           .join('\n\n');
         const projected = await this.compactCurrentToolHistory(
@@ -386,7 +440,7 @@ export class RunRunner {
         contextBreakdown = result.contextBreakdown;
       } catch (error) {
         if (modelAbort.signal.aborted) return { jobId: job.id, runId, status: 'succeeded' };
-        if (!modelPhaseStarted || error instanceof ModelRequestRejectedError || error instanceof ContextBudgetError || error instanceof IncompleteModelResponseError) throw error;
+        if (!modelPhaseStarted || error instanceof ModelRequestRejectedError || error instanceof ModelSelectionError || error instanceof ContextBudgetError || error instanceof IncompleteModelResponseError) throw error;
         // 模型调用多为网络/上游瞬时问题，放回队列退避重试（第 4 项再细化失败分类）
         throw new RetryableError(
           `model call failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -398,6 +452,47 @@ export class RunRunner {
       if (buffer.length > 0) {
         await this.flushDelta(runId, buffer);
       }
+
+      // Legacy proposals are no longer model-facing or executable.
+      if (toolCalls.some(call => call.name === 'propose_plan'))
+        throw new Error('Use the advertised planning tools, not propose_plan.');
+      const planningCall = toolCalls.find(call => call.name === EnterPlanModeTool.name ||
+        call.name === ExitPlanModeV2Tool.name || (plan && isHostedPlanFileTool(call.name)));
+      if (planningCall) {
+        if (toolCalls.length !== 1 || !tools.some(tool => tool.name === planningCall.name) || !interactivePlanning)
+          throw new Error('A planning operation must be called alone in an authorized interactive session.');
+        // Use the shared model decision validation before persisting the invocation.
+        this.executionDriver.planTurn({ cancelled: false, unfinishedTool: false, pendingDeliveryIds: [],
+          modelDecision: { kind: 'tools', calls: toolCalls, text: fullText } });
+        let input: Record<string, unknown> = planningCall.input;
+        let localPlanFile = false;
+        if (planningCall.name === EnterPlanModeTool.name) {
+          if (plan || !EnterPlanModeTool.inputSchema.safeParse(input).success) throw new Error('Invalid plan entry.');
+          const decision = this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {});
+          const block = hostedPlanningTransitionBlock(planningContext, 'enter', this.permissions.getMode(), decision);
+          if (block) throw new Error(block);
+          input = createPlanEntry(decision.policyVersion);
+        } else if (planningCall.name === ExitPlanModeV2Tool.name) {
+          if (!plan?.content?.trim() || !ExitPlanModeV2Tool.inputSchema.safeParse(input).success)
+            throw new Error('Write the complete private plan before requesting approval.');
+          const decision = this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {});
+          const block = hostedPlanningTransitionBlock(planningContext, 'exit', this.permissions.getMode(), decision, plan.policyVersion);
+          if (block) throw new Error(block);
+          input = createPlanReview(runId, plan.content, planningCall.id).input;
+        } else {
+          if (!plan) throw new Error('No active private plan document.');
+          localPlanFile = true;
+        }
+        const call = { id: planningCall.id, name: planningCall.name, input, idempotencyKey: planningCall.id };
+        await this.submitToolCall(runId, userId, takeover.priority, step, call, {
+          text: fullText, toolCalls, ...(providerUsage && { usage: providerUsage }), ...(contextBreakdown && { contextBreakdown }),
+        }, reasoning, localPlanFile);
+        return { jobId: job.id, runId, status: 'succeeded' };
+      }
+      if (plan && !toolCalls.length) throw new Error('Use ExitPlanMode to request approval of the saved private plan.');
+      // No new synthetic ask_user plan reviews. An unavailable interactive
+      // session may produce a read-only proposal, never an execution grant.
+      // Existing pending legacy reviews remain readable at the storage boundary.
 
       // Gateway's durable worker and CLI share the Core's model decision
       // contract before either host schedules tools or completes a turn.
@@ -418,7 +513,7 @@ export class RunRunner {
         // Inquiry/delegation have dedicated asynchronous protocols. Refuse a
         // mixed batch rather than silently dropping any model-declared call.
         if (toolCalls.length > 1 && toolCalls.some(call =>
-          call.name === RUN_INQUIRY_TOOL || call.name === 'delegate_task'))
+          isRunInquiryTool(call.name) || call.name === 'delegate_task'))
           throw new Error('Mixed inquiry/delegation tool batches require separate model turns');
         const first = modelDecision.call;
         const toolCall = toolRequestedMessageSchema.parse({
@@ -433,7 +528,7 @@ export class RunRunner {
             idempotencyKey: first.id,
           },
         }).toolCall;
-        if (first.name === RUN_INQUIRY_TOOL && (!tools.some(tool => tool.name === RUN_INQUIRY_TOOL) || !runInquirySchema.safeParse(first.input).success)) {
+        if (isRunInquiryTool(first.name) && (first.name !== AskUserQuestionTool.name || !tools.some(tool => tool.name === first.name) || !AskUserQuestionTool.inputSchema.safeParse(first.input).success)) {
           throw new Error('Invalid user inquiry');
         }
         await this.submitToolCall(
@@ -1000,10 +1095,12 @@ export class RunRunner {
         inputSchema: subagentToolInputSchema(policy, tool.name, tool.inputSchema!),
       }));
 
-    if (allowInquiry && !policy && (toolNames === undefined || toolNames.includes(RUN_INQUIRY_TOOL))) tools.push({
-      name: RUN_INQUIRY_TOOL,
-      inputSchema: runInquirySchema,
-      description: 'Ask the user for missing goals, preferences or choices when the answer is needed to continue. Use short questions and distinct options. Do not use this tool to request permission to execute another tool.',
+    if (allowInquiry && !policy && (toolNames === undefined || toolNames.includes(RUN_INQUIRY_TOOL) || toolNames.includes(AskUserQuestionTool.name)) &&
+        canAskUserQuestion({ activeSession: allowInquiry, mode: this.permissions.getMode(),
+          action: this.permissions.evaluateToolDecision(AskUserQuestionTool.name, undefined, {}).action })) tools.push({
+      name: AskUserQuestionTool.name,
+      inputSchema: AskUserQuestionTool.inputSchema,
+      description: AskUserQuestionTool.description,
     });
     return { messages, tools };
   }
@@ -1114,6 +1211,7 @@ export class RunRunner {
     toolCall: ToolCall,
     output: { text: string; toolCalls: ModelToolCall[]; usage?: ModelGenerateResult['usage']; contextBreakdown?: ModelGenerateResult['contextBreakdown'] },
     reasoning?: string,
+    localPlanFile = false,
   ): Promise<void> {
     const message = toolRequestedMessageSchema.parse({
       version: 1,
@@ -1177,9 +1275,9 @@ export class RunRunner {
           output,
         }),
       });
-      if (this.core && toolCall.name !== RUN_INQUIRY_TOOL && toolCall.name !== 'delegate_task')
+      if (this.core && !localPlanFile && !isRunInquiryTool(toolCall.name) && toolCall.name !== 'delegate_task')
         await this.core.queueTools(tx, runId, output.toolCalls);
-      if (toolCall.name !== RUN_INQUIRY_TOOL) {
+      if (!localPlanFile && !isRunInquiryTool(toolCall.name)) {
         await this.outbox.enqueueToolRequested(tx, message, priorityRankOf(priority));
       }
       await this.appendEvent(tx, runId, {
@@ -1190,17 +1288,63 @@ export class RunRunner {
         type: 'tool.requested',
         toolCall,
       });
-      const status = toolCall.name === RUN_INQUIRY_TOOL ? 'waiting_for_input' : 'queued';
+      const status = isRunInquiryTool(toolCall.name) ? 'waiting_for_input' : 'queued';
       if (status === 'waiting_for_input') {
+        const modelCall = output.toolCalls.find(call => call.id === toolCall.id && call.name === toolCall.name);
+        if (this.core && !modelCall) throw new Error('Missing original inquiry model call');
+        let questionPolicyVersion: string | undefined;
+        if (toolCall.name === AskUserQuestionTool.name) {
+          const decision = this.permissions.evaluateToolDecision(toolCall.name, undefined, toolCall.input);
+          if (!canAskUserQuestion({ activeSession: true, mode: this.permissions.getMode(), action: decision.action }))
+            throw new Error('User questions are unavailable in this session.');
+          questionPolicyVersion = decision.policyVersion;
+        }
+        const checkpoint = {
+          ...(this.core && modelCall ? await queueCoreInquiry(tx, runId, modelCall, toolCall) : { inquiry: true }),
+          ...(questionPolicyVersion !== undefined && { questionPolicyVersion }),
+        };
         await tx.runStep.create({ data: {
           runId, seq: step.seq + 1, kind: 'tool_call', status: 'started',
           input: toolCall as Prisma.InputJsonValue,
-          checkpoint: { inquiry: true },
+          checkpoint,
         } });
+      }
+      // A private document mutation and its transcript receipt commit together.
+      let reviewMetadata: Prisma.InputJsonObject | undefined;
+      if (localPlanFile) {
+        const current = await tx.agentRun.findUnique({ where: { id: runId }, select: { metadata: true, parentRunId: true } });
+        const metadata = current?.metadata as Prisma.JsonObject | null;
+        const context = { metadata, isSubagent: Boolean(current?.parentRunId),
+          unrestricted: intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)) === undefined };
+        const stateBlock = hostedPlanningStateBlock(context, 'exit');
+        if (stateBlock || !metadata) throw new Error(stateBlock ?? 'Private planning is no longer authorized.');
+        const plan = readHostedPlan(metadata.hostedPlan, runId, metadata.sessionId);
+        const permissionName = toolCall.name === 'Read' ? 'file_read' : toolCall.name === 'Write' ? 'file_write' : 'file_edit';
+        const decision = this.permissions.evaluateToolDecision(permissionName, undefined, { path: plan.path });
+        const accessBlock = hostedPlanAccessBlock(context, plan, decision);
+        if (accessBlock) throw new Error(accessBlock);
+        if (this.core) {
+          await this.core.queueTools(tx, runId, output.toolCalls);
+          await this.core.prepareToolExecution(tx, runId, toolCall);
+        }
+        const outcome = applyHostedPlanFileTool(plan, toolCall.name, toolCall.input);
+        reviewMetadata = { ...metadata, hostedPlan: outcome.plan };
+        await tx.runStep.create({ data: {
+          runId, seq: step.seq + 1, kind: 'tool_call', status: 'succeeded',
+          input: toolCall as Prisma.InputJsonValue, output: outcome.result as Prisma.InputJsonValue,
+          completedAt: new Date(),
+        } });
+        if (this.core) await this.core.settleQueuedTool(tx, runId, toolCall.id, 'succeeded', outcome.result, false);
+        await this.appendEvent(tx, runId, {
+          id: randomUUID(), runId, sequence: await this.nextSequence(tx, runId),
+          occurredAt: new Date().toISOString(), type: 'tool.completed',
+          toolCallId: toolCall.id, result: outcome.result,
+        });
+        await this.outbox.enqueueRunRequested(tx, { version: 1, runId, userId }, priorityRankOf(priority));
       }
       await tx.agentRun.update({
         where: { id: runId },
-        data: { status },
+        data: { status, ...(reviewMetadata && { metadata: reviewMetadata }) },
       });
       await this.appendEvent(tx, runId, {
         id: randomUUID(),

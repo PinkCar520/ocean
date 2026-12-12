@@ -7,9 +7,18 @@ describe('buildEffectiveSystemPrompt', () => {
   it('identifies Ocean as a coding agent and asks for concise answers', () => {
     const prompt = buildEffectiveSystemPrompt(base);
     expect(prompt).toContain('You are Ocean Code');
+    expect(prompt).toContain('In both Manual and Auto');
     expect(prompt).toContain('Be concise, direct, and task-focused');
     expect(prompt).toContain('Do not list all tools');
     expect(prompt).not.toContain('银行内网 AI 助手');
+  });
+
+  it('preserves Git safety and requires verifiable task completion', () => {
+    const prompt = buildEffectiveSystemPrompt(base);
+    expect(prompt).toContain('do not switch tools to evade the check');
+    expect(prompt).toContain('Preserve unrelated staged and unstaged user changes');
+    expect(prompt).toContain('actual exit status is preserved');
+    expect(prompt).toContain('including PR comments if requested');
   });
 
   it('does not leak an employee ID in the prompt', () => {

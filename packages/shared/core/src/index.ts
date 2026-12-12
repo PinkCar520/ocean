@@ -96,6 +96,9 @@ export interface Skill {
 
 /** Skill 执行上下文 */
 export interface SkillContext {
+  interactionMode?: 'manual' | 'auto';
+  planOnly?: boolean;
+  reviewBeforeExecution?: boolean;
   /** 当前用户工号 */
   userId: string;
   /** DB 用户标识（UUID，Space/Membership 归属校验用；Run 链路优先） */
@@ -161,7 +164,28 @@ export type {
 
 export type { PermissionHookOutcome } from './permission-policy.js';
 export { uniquePermissionRuleIds } from './permission-policy.js';
-export { parseShellCommand } from './shell-ast.js';
+export { parseShellCommand, collectShellRestrictionCommands } from './shell-ast.js';
+export { splitLiteralBash, literalBashReadOnly } from './shell/bashReadOnly.js';
+export { analyzeReferenceBash, referenceBashCreatePaths } from './shell/bash/evidence.js';
+export { parseBashCommandStructure, agreesWithBashStructure, ParsedCommand, buildParsedCommandFromRoot } from './shell/bash/parsedCommand.js';
+export { splitCommandWithOperators, splitCommand_DEPRECATED, extractOutputRedirections, isHelpCommand } from './shell/bash/commands.js';
+export { tryParseShellCommand, tryQuoteShellArgs, hasMalformedTokens, hasShellQuoteSingleQuoteBug } from './shell/bash/shellQuote.js';
+export { extractHeredocs, restoreHeredocs, containsHeredoc } from './shell/bash/heredoc.js';
+export { analyzeSed, isLinePrintingCommand, isPrintCommand, sedCommandIsAllowedByAllowlist, hasFileArgs, extractSedExpressions, checkSedConstraints } from './shell/bash/sedValidation.js';
+export { isSedInPlaceEdit, parseSedEditCommand, applySedSubstitution } from './shell/bash/sedEditParser.js';
+export { analyzeBashSecurity, bashCommandIsSafe_DEPRECATED, bashCommandIsSafeAsync_DEPRECATED, stripSafeHeredocSubstitutions, hasSafeHeredocSubstitution } from './shell/bash/bashSecurity.js';
+export { bashRestrictionCandidates, stripAllLeadingEnvVars, stripSafeWrappers, splitBashRestrictionCandidates } from './shell/bash/restrictionCandidates.js';
+export { checkBashCompoundPathRestrictions, checkPathConstraints as checkBashPathConstraints, createPathChecker as createBashPathChecker } from './shell/bash/pathValidation.js';
+export { referenceFiniteReadOperands, checkReadOnlyConstraints as checkBashReadOnlyConstraints, isCommandSafeViaFlagParsing as isBashCommandSafeViaFlagParsing } from './shell/bash/readOnlyValidation.js';
+export { checkPermissionMode as checkBashPermissionMode, getAutoAllowedCommands as getBashAutoAllowedCommands } from './shell/bash/modeValidation.js';
+export type { ReferencePathPermissionContext, ReferenceReadOnlyHost } from './shell/bash/validationHost.js';
+export { evaluateBashPermissions, collectBashHostAuthorizationEvidence, resolveHostedBashPermission, bashToolHasPermission, bashToolCheckExactMatchPermission, bashToolCheckPermission, checkCommandAndSuggestRules } from './shell/bash/bashPermissions.js';
+export { checkCommandOperatorPermissions } from './shell/bash/bashCommandHelpers.js';
+export type { BashHostAuthorizationEvidence } from './shell/bash/bashPermissions.js';
+export type { ReferenceBashPermissionContext, ToolUseContext as ReferenceBashToolUseContext } from './shell/bash/permissionMigrationHost.js';
+export { changesBashShellState, reduceBashCommandRestrictions } from './shell/bash/bashCommandHelpers.js';
+export type { ReferenceBashEvidence, ReferenceBashCommand, ReferenceBashAccess } from './shell/bash/evidence.js';
+export type { LiteralBashSegment, BashReadOnly } from './shell/bashReadOnly.js';
 export { parsePermissionRule as parseShellPermissionRule, matchWildcardPattern as matchShellWildcardPattern } from './shell/ruleMatching.js';
 
 export { countTextTokens, type TokenEncoding } from './tokenizer.js';
@@ -174,9 +198,9 @@ export { RUNTIME_STATES, canTransition, replayRuntime, countInlineModelTurns, ha
 export type { RuntimeIdentity, RuntimeState, RuntimeEvent, RuntimeSnapshot, RuntimeEventStore, RuntimeHost, ToolInvocation, ToolExecutionRecord } from './runtime-contract.js';
 export { MemoryRuntimeEventStore } from './runtime-memory-store.js';
 export { AgentRuntime } from './agent-runtime.js';
-export { ToolRuntime, normalizeToolOutput } from './tool-runtime.js';
+export { ToolRuntime, normalizeToolOutput, InvalidToolInput, POLICY_TOOL_DENIAL_MESSAGE } from './tool-runtime.js';
 export type { ToolDescriptor, ToolAuthorization, ToolPolicyContext, SkillActivationApproval } from './tool-runtime.js';
-export { assembleContext, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError } from './context-engine.js';
+export { assembleContext, validateCompaction, validateHistoryCompactionBoundary, validateCachedCompaction, ContextBudgetError, deriveModelContextBudget } from './context-engine.js';
 export type { ContextLayers, ContextBudgetEvidence } from './context-engine.js';
 export { resolveSkills, skillAllowedTools, skillScopesAllowTool, skillRequiresToolApproval, skillRevisionDigest, skillPermissionContextDigest, skillApprovalPolicyVersion, skillActivationAuthorizesCommand, skillCommandAllows, parseSkillCommandRules, skillCommandRulesMatch, parseBooleanFrontmatter } from './skills-runtime.js';
 export type { SkillDescriptor, SkillActivation, SkillBinding } from './skills-runtime.js';
@@ -225,3 +249,37 @@ export { recordApprovalLifecycle, recordToolAuthorization } from './observabilit
 export { recordApprovalCancellation } from './observability/agentTrace.js';
 
 export { recordSkillActivation, traceMcpOperation, traceSubagentExecution, recordSubagentLifecycle, recordSkillBindings } from './observability/agentTrace.js';
+
+export { MODEL_PROVIDER_IDS, buildModelCatalog, resolveConfiguredModel, ModelSelectionError, resolveModelContextCapabilities } from './modelCatalog.js';
+export type { ModelProviderId, ConfiguredModel, ModelContextCapabilities } from './modelCatalog.js';
+
+export { PERSISTED_EMBEDDING_DIMENSIONS, validatePersistedEmbedding, validatePersistedEmbeddingBatch, bindPersistedEmbedding, bindPersistedEmbeddingBatch } from './embeddingContract.js';
+export type { EmbeddingProviderPort, BatchEmbeddingProviderPort } from './embeddingContract.js';
+export type { SpeechAudioInput, SpeechTextSource, SpeechProviderPort } from './speechContract.js';
+
+export { traceProviderAttempt, recordProviderRetryScheduled, recordProviderRetryObserved } from './observability/agentTrace.js';
+export { prepareToolIdentitySettings } from './tool-identity-settings-migration.js';
+export type { ToolIdentitySettingsBlocker, ToolIdentitySettingsPreparation } from './tool-identity-settings-migration.js';
+export { permissionRuleValueFromString, permissionRuleValueToString, escapeRuleContent, unescapeRuleContent, isValidPermissionRuleText } from './permissions/permissionRuleParser.js';
+export type { PermissionRuleValue } from './permissions/permissionRuleParser.js';
+export { taskAnalysisInstructions, planningIntent } from './taskAnalysis.js';
+export { createInteractivePlanModeTools, isPlanModeTool } from './planMode.js';
+export type { PlanningPermissionPort, PlanningFilePort, PlanningFileReview } from './planMode.js';
+export { reviewDigest, resolvePlanReview } from './planReview.js';
+export type { PlanReviewResponse, PlanReviewDecision, PlanReviewResolution } from './planReview.js';
+export { transitionPlanningRestriction, planningTransitionBlock } from './permissions/permissionUpdate.js';
+export { EnterPlanModeTool } from './planning/EnterPlanModeTool/EnterPlanModeTool.js';
+export { ExitPlanModeV2Tool } from './planning/ExitPlanModeTool/ExitPlanModeV2Tool.js';
+export { AskUserQuestionTool, resolveUserQuestions, createInteractiveAskUserQuestionTool, canAskUserQuestion } from './planning/AskUserQuestionTool/AskUserQuestionTool.js';
+export { PlanFile } from './planning/planFile.js';
+export type { PlanReview } from './planning/planFile.js';
+export { privateDirectory, privateFile, storageRoot, internalDigest } from './planning/internalStorage.js';
+export { bindPlanFileTools } from './planning/planFileTools.js';
+export { planningToolScope } from './planning/planningToolScope.js';
+export { createHostedPlan, readHostedPlan, hostedPlanPath, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE } from './planning/hostedPlan.js';
+
+export { planningApprovalBlock } from './planning/transitionAuthorization.js';
+export { hostedPlanningSessionAvailable, hostedPlanningStateBlock, hostedPlanningTransitionBlock, resolveHostedPlanEntry, resolveHostedPlanReview, hostedPlanAccessBlock, selectHostedPlanReviewMode } from './planning/hostedPlanLifecycle.js';
+export type { HostedPlanningContext } from './planning/hostedPlanLifecycle.js';
+
+export { initializeExplicitHostedPlan } from './planning/hostedPlanLifecycle.js';

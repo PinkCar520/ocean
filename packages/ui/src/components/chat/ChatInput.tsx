@@ -1,7 +1,7 @@
 'use client';
 
 import { TokenUsageIndicators, type SessionTokenUsage } from './TokenUsageIndicators';
-import type { ReasoningEffort } from '@ocean/contracts';
+import { policyLabel, type ReasoningEffort } from '@ocean/contracts';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus, FileText, X as CloseIcon, Search,
@@ -86,6 +86,7 @@ interface ChatInputProps {
   onOpenProject?: (id: string) => void;
   /** 权限模式初值（SSR 读 cookie，避免刷新丢状态/闪烁） */
   initialPermissionMode?: string;
+  onPermissionModeChange?: (mode: string) => void;
   tokenUsage?: SessionTokenUsage | null;
   workspacePath?: string;
   workspacePaths?: string[];
@@ -129,7 +130,8 @@ export const ChatInput = React.memo(({
   isEmpty = false,
   onMainTabChange,
   onOpenProject,
-  initialPermissionMode = 'acceptEdits',
+  initialPermissionMode = 'default',
+  onPermissionModeChange,
   tokenUsage,
   workspacePath,
   workspacePaths = [],
@@ -170,41 +172,29 @@ export const ChatInput = React.memo(({
 
 
   const [isPermissionOpen, setIsPermissionOpen] = useState(false);
-  const [permissionMode, setPermissionMode] = useState<string>(initialPermissionMode);
-  // plan 在 UI 上归入 acceptEdits 展示
-  const permissionTier =
-    PERMISSION_TIERS.find((m) => m.mode === permissionMode || (m.mode === 'acceptEdits' && permissionMode === 'plan')) ?? PERMISSION_TIERS[1];
-  const PermissionIcon = permissionTier.icon;
-  const handlePermissionModeChange = async (mode: string) => {
-    setPermissionMode(mode);
-    // 写 cookie 供下次 SSR 读取，刷新即保持（前端选择的真相源）
-    document.cookie = 'ocean_permission_mode=' + mode + '; path=/; max-age=31536000; samesite=lax';
-    // 同步后端，失败仅提示不回滚——前端选择已记入 cookie，不应因后端瞬时不可用而“消失”
-    try {
-      const res = await fetch('/api/permissions/settings', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ mode }),
-      });
-      if (!res.ok) throw new Error(String(res.status));
-    } catch {
-      globalToast(t('approval_center.save_failed'));
-    }
+  const permissionMode = initialPermissionMode;
+  const permissionTier = PERMISSION_TIERS.find(tier => tier.mode === permissionMode);
+  const PermissionIcon = permissionTier?.icon ?? PERMISSION_TIERS[0].icon;
+  const handlePermissionModeChange = (mode: string) => {
+    if (permissionMode === 'plan' || !PERMISSION_TIERS.some(tier => tier.mode === mode)) return;
+    onPermissionModeChange?.(mode);
   };
   const voiceEditorRef = useRef<Editor | null>(null);
-  const { isStarting, isRecording, isTranscribing, isSupported, audioVolumes, toggle, stop, cancel } = useVoiceInput({
+  const voiceAnchor = useRef<{ editor: Editor; doc: Editor['state']['doc']; from: number; to: number } | null>(null);
+  const { isStarting, isRecording, isTranscribing, isSupported, audioVolumes, partialTranscript, toggle, stop, cancel } = useVoiceInput({
     onResult: (text) => {
+      const anchor = voiceAnchor.current;
+      voiceAnchor.current = null;
       const currentEditor = voiceEditorRef.current;
-      if (currentEditor && !currentEditor.isDestroyed) {
-        // Insert plain text into the existing document, retaining draft nodes and mentions.
-        const addition = (currentEditor.getText() ? ' ' : '') + text;
-        currentEditor.chain().setTextSelection(currentEditor.state.doc.content.size - 1)
-          .insertContent({ type: 'text', text: addition }).run();
-      } else {
-        setLocalInput(localInput ? `${localInput} ${text}` : text);
-      }
+      // Draft ownership: late transcripts cannot restore a submitted or edited draft.
+      if (!anchor || !currentEditor || currentEditor !== anchor.editor || currentEditor.isDestroyed || !currentEditor.state.doc.eq(anchor.doc)) return;
+      const before = anchor.doc.textBetween(Math.max(0, anchor.from - 1), anchor.from, ' ');
+      const after = anchor.doc.textBetween(anchor.to, Math.min(anchor.doc.content.size, anchor.to + 1), ' ');
+      const addition = (before && !/\s$/.test(before) ? ' ' : '') + text + (after && !/^\s/.test(after) ? ' ' : '');
+      currentEditor.chain().setTextSelection({ from: anchor.from, to: anchor.to })
+        .insertContent({ type: 'text', text: addition }).run();
     },
-    onError: () => globalToast(t('chat.voice_transcription_failed', 'Voice input could not be transcribed.')),
+    onError: () => { voiceAnchor.current = null; globalToast(t('chat.voice_transcription_failed', 'Voice input could not be transcribed.')); },
   });
 
 
@@ -304,22 +294,27 @@ export const ChatInput = React.memo(({
     return [...baseOptions, ...skillOptions];
   }, [installedSkills]);
 
-  // TipTap keeps the key handler between editor recreations.
-  const submitRef = React.useRef(onFormSubmit);
+  // Keep the ProseMirror document/selection alive across asynchronous Skill
+  // catalog, locale and autocomplete updates. Extension callbacks need the
+  // current render's values without recreating the editor during input/IME.
+  const placeholder = ghostText ? '' : isEmpty
+    ? t('chat.placeholder_new', 'Ask Ocean to perform a task...')
+    : t('chat.placeholder_reply', 'Write a message...');
+  const liveOptions = {
+    placeholder, ghostText, selectedSkill, lastUserMessage, slashOptions: SLASH_OPTIONS,
+    setSelectedSkill, setGhostText, setLocalInput, setIsSearchMode, setIsKnowledgeMode, onFormSubmit,
+  };
+  const live = React.useRef(liveOptions);
   React.useLayoutEffect(() => {
-    submitRef.current = onFormSubmit;
-  }, [onFormSubmit]);
+    live.current = liveOptions;
+  });
 
   const editor = useEditor({
+    immediatelyRender: false,
     extensions: [
       StarterKit,
       Placeholder.configure({
-        placeholder: () => {
-          if (ghostText) return '';
-          return isEmpty 
-            ? t('chat.placeholder_new', 'Ask Ocean to perform a task...') 
-            : t('chat.placeholder_reply', 'Write a message...');
-        }
+        placeholder: () => live.current.placeholder,
       }),
       Mention.configure({
         HTMLAttributes: {
@@ -331,13 +326,13 @@ export const ChatInput = React.memo(({
       }),
       SlashCommand.configure({
         suggestion: getSlashSuggestion((query) => {
-          return SLASH_OPTIONS.filter(o => o.label.toLowerCase().includes('/' + query.toLowerCase()) || o.label.toLowerCase().includes(query.toLowerCase()));
+          return live.current.slashOptions.filter(o => o.label.toLowerCase().includes('/' + query.toLowerCase()) || o.label.toLowerCase().includes(query.toLowerCase()));
         }, (props, ed, range) => {
           ed.chain().focus().deleteRange(range).run();
           const item = props;
           if (item) {
             const skillName = item.action === 'tool' ? item.label.replace('/', '') : item.action;
-            if (setSelectedSkill) setSelectedSkill({ name: skillName, provider: 'ocean', desc: item.desc, icon: item.icon });
+            live.current.setSelectedSkill?.({ name: skillName, provider: 'ocean', desc: item.desc, icon: item.icon });
           }
         }),
       }),
@@ -345,9 +340,10 @@ export const ChatInput = React.memo(({
         text: ghostText,
       }),
     ],
-    content: localInput,
+    content: { type: 'doc', content: [{ type: 'paragraph', content: localInput ? [{ type: 'text', text: localInput }] : [] }] },
     onUpdate: ({ editor }) => {
-      setLocalInput(editor.getText());
+      const current = live.current;
+      current.setLocalInput(editor.getText());
       
       let hasSearch = false;
       let hasKnowledge = false;
@@ -357,20 +353,15 @@ export const ChatInput = React.memo(({
           if (node.attrs.id === 'lexis' || node.attrs.id === 'internal') hasKnowledge = true;
         }
       });
-      setIsSearchMode(hasSearch);
-      setIsKnowledgeMode(hasKnowledge);
-      
-      if (editor.isEmpty && selectedSkill) {
-         // Intentionally left empty to prevent auto-clearing skill when backspacing content
-      }
+      current.setIsSearchMode(hasSearch);
+      current.setIsKnowledgeMode(hasKnowledge);
+      // Clearing the text does not implicitly clear a selected Skill.
     },
     onSelectionUpdate: ({ editor }) => {
       // Clear ghost text if the user moves the cursor away from the end
-      if (ghostText && setGhostText) {
+      if (live.current.ghostText) {
         const isAtEnd = editor.state.selection.to >= editor.state.doc.content.size - 2;
-        if (!isAtEnd) {
-          setGhostText('');
-        }
+        if (!isAtEnd) live.current.setGhostText('');
       }
     },
     autofocus: 'end',
@@ -382,45 +373,55 @@ export const ChatInput = React.memo(({
       },
       handleKeyDown: (view, event) => {
         if (event.isComposing || view.composing || event.keyCode === 229) return false;
+        const current = live.current;
 
         if (event.key === 'Enter' && !event.shiftKey) {
           if (document.querySelector('.tippy-box[data-state="visible"]')) return false;
           event.preventDefault();
           if (event.repeat) return true;
-          setGhostText?.('');
-          submitRef.current();
+          current.setGhostText('');
+          current.onFormSubmit();
           return true;
         }
 
-        if (event.key === 'Tab' && ghostText) {
+        if (event.key === 'Tab' && current.ghostText) {
           event.preventDefault();
-          view.dispatch(view.state.tr.insertText(ghostText, view.state.selection.to));
-          if (setGhostText) setGhostText('');
+          view.dispatch(view.state.tr.insertText(current.ghostText, view.state.selection.to));
+          current.setGhostText('');
           return true;
         }
-        if (event.key === 'Backspace' && view.state.doc.textContent === '' && selectedSkill) {
+        if (event.key === 'Backspace' && view.state.doc.textContent === '' && current.selectedSkill) {
           event.preventDefault();
-          if (setSelectedSkill) setSelectedSkill(null);
+          current.setSelectedSkill?.(null);
           return true;
         }
-        if (event.key === 'ArrowUp' && view.state.doc.textContent.trim() === '' && lastUserMessage) {
+        if (event.key === 'ArrowUp' && view.state.doc.textContent.trim() === '' && current.lastUserMessage) {
           event.preventDefault();
-          view.dispatch(view.state.tr.insertText(lastUserMessage));
+          view.dispatch(view.state.tr.insertText(current.lastUserMessage));
           return true;
         }
         return false;
       }
     }
-  }, [isEmpty, t, ghostText, selectedSkill, lastUserMessage, installedSkills]);
+  }, []);
 
   React.useLayoutEffect(() => {
     voiceEditorRef.current = editor;
     return () => { voiceEditorRef.current = null; };
   }, [editor]);
 
-  React.useEffect(() => {
-    if (editor && localInput === '' && !editor.isDestroyed && editor.getText() !== '') {
-       editor.commands.clearContent();
+  React.useLayoutEffect(() => {
+    if (!editor || editor.isDestroyed || editor.getText() === localInput) return;
+    // Session draft restoration, externally supplied prompts and submit reset
+    // still work with a stable instance. Use literal text rather than HTML;
+    // ordinary typing is already equal and keeps mentions/selection intact.
+    if (!localInput) {
+      editor.commands.clearContent();
+    } else {
+      editor.commands.setContent({
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: localInput }] }],
+      }, { emitUpdate: false });
     }
   }, [localInput, editor]);
 
@@ -432,7 +433,7 @@ export const ChatInput = React.memo(({
         editor.view.dispatch(editor.state.tr);
       }
     }
-  }, [ghostText, editor]);
+  }, [ghostText, placeholder, editor]);
 
 
 
@@ -687,13 +688,14 @@ export const ChatInput = React.memo(({
               <div data-voice-controls className="flex h-10 w-full min-w-0 items-center gap-2">
                 <button
                   type="button"
-                  onClick={cancel}
+                  onClick={() => { voiceAnchor.current = null; cancel(); }}
                   className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                   aria-label={t('chat.voice_cancel', 'Cancel voice input')}
                   title={t('chat.voice_cancel', 'Cancel voice input')}
                 >
                   <CloseIcon className="size-5" />
                 </button>
+                <span className="sr-only" aria-live="polite">{partialTranscript}</span>
                 {isRecording ? (
                   <div data-voice-waveform className="flex h-8 min-w-0 flex-1 items-center justify-between gap-px px-2" aria-hidden="true">
                     {audioVolumes.map((vol, i) => (
@@ -851,11 +853,11 @@ export const ChatInput = React.memo(({
                     <PermissionIcon
                       className={cn(
                         'size-4',
-                        permissionTier.warn && 'text-orange-500',
+                        (!permissionTier || permissionTier.warn) && 'text-orange-500',
                       )}
                     />
                     <span className="hidden sm:inline text-[11px] font-bold whitespace-nowrap">
-                      {t(`approval_center.mode_${permissionTier.key}_title`)}
+                      {policyLabel(permissionMode)}
                     </span>
                   </button>
                 </DropdownMenuTrigger>
@@ -934,6 +936,8 @@ export const ChatInput = React.memo(({
                     alert(t('chat.voice_unsupported'));
                     return;
                   }
+                  const current = voiceEditorRef.current;
+                  if (current && !current.isDestroyed) voiceAnchor.current = { editor: current, doc: current.state.doc, from: current.state.selection.from, to: current.state.selection.to };
                   toggle();
                 }}
                 className={cn(

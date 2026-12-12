@@ -53,8 +53,8 @@ export async function getOceanServerBootstrap(options: {
 } = {}): Promise<OceanServerBootstrap | null> {
   const cookieStore = await cookies();
   if (!cookieStore.has('ocean_session')) return null;
-  // SSR 读 cookie 作为 permissionMode 初值，避免客户端 useEffect 读 localStorage 造成的刷新闪烁
-  const permissionMode = cookieStore.get('ocean_permission_mode')?.value ?? 'acceptEdits';
+  // Preserve older read-only sessions. A cookie cannot grant new access.
+  const permissionMode = cookieStore.get('ocean_permission_mode')?.value === 'plan' ? 'plan' : 'default';
   const request = oceanServerFetch;
 
   try {

@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { trace, context } from '@opentelemetry/api';
+import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
+import { SimpleSpanProcessor, InMemorySpanExporter } from '@opentelemetry/sdk-trace-base';
 import { McpClientManager, normalizeMcpConfig } from './client.js';
 import { toAgentToolSet } from '../tools/index.js';
 import { createCliToolHost } from '../tools/core-tool-adapter.js';
@@ -79,6 +82,9 @@ import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprot
 it('connects to a real stdio MCP server, discovers and calls its tool', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-mcp-'));
   const manager = new McpClientManager({ workspacePath: process.cwd() } as any);
+  const exporter = new InMemorySpanExporter();
+  const tracer = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+  tracer.register();
   try {
     const config = join(root, 'mcp.json');
     await writeFile(config, JSON.stringify({ mcpServers: { echo: { command: process.execPath, args: [resolve('src/mcp/fixtures/echo.mjs')], enabled: true } } }));
@@ -104,7 +110,19 @@ it('connects to a real stdio MCP server, discovers and calls its tool', async ()
     const reopened = createCliToolHost(await toAgentToolSet({ cwd: root, userId: 'tester', sessionId: 'mcp-core-test' }, manager));
     const valid = await reopened.resolveTool('mcp__echo__echo')!.validate({ text: 'core-reconnected' });
     await expect(reopened.host.execute({ id: 'mcp-reconnected', runId: 'run', toolName: 'mcp__echo__echo', input: valid, inputDigest: 'test', host: 'local' })).resolves.toMatchObject({ content: [{ text: 'core-reconnected' }] });
-  } finally { await manager.disconnectAll(); await rm(root, { recursive: true, force: true }); }
+    await tracer.forceFlush();
+    const spans = exporter.getFinishedSpans().map(span => ({ name: span.name, attrs: span.attributes, events: span.events }));
+    const calls = spans.filter(span => span.name === 'ocean.mcp.call_tool');
+    expect(calls).toHaveLength(4);
+    for (const call of calls) expect(call.attrs).toMatchObject({ 'ocean.host': 'cli', 'ocean.operation.outcome': 'succeeded' });
+    expect(spans.some(span => span.name === 'ocean.mcp.connect')).toBe(true);
+    expect(spans.some(span => span.name === 'ocean.mcp.list_tools')).toBe(true);
+    for (const secret of ['core-validation', 'core-reconnected', 'mcp__echo__echo', 'echo.mjs', root]) expect(JSON.stringify(spans)).not.toContain(secret);
+  } finally {
+    try { await manager.disconnectAll(); } finally {
+      try { await tracer.shutdown(); } finally { trace.disable(); context.disable(); await rm(root, { recursive: true, force: true }); }
+    }
+  }
 });
 
 it('connects to a real Streamable HTTP MCP server and returns results', async () => {

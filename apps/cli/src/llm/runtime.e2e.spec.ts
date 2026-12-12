@@ -25,7 +25,7 @@ describe('real SDK Agent execution E2E', () => {
       const tools = await toAgentToolSet({ cwd: root, userId: 'u', sessionId: session.id }, undefined, [], store);
       const approvals: string[] = [];
       const model = new MockLanguageModelV3({ doStream: [
-        stream([{ type: 'tool-call', toolCallId: 'write-1', toolName: 'file_write', input: JSON.stringify({ path: 'result.ts', content: 'export const answer = 42;' }) }], 'tool-calls'),
+        stream([{ type: 'tool-call', toolCallId: 'write-1', toolName: 'Write', input: JSON.stringify({ path: 'result.ts', content: 'export const answer = 42;' }) }], 'tool-calls'),
         stream(text('Created result.ts')),
       ] as any });
       const hooks = new LifecycleHooks({ PreToolUse: [{ matcher: 'file_write', hooks: [{ type: 'command', command: 'exit 0' }] }], Stop: [{ hooks: [{ type: 'command', command: 'exit 0' }] }] }, root);
@@ -58,7 +58,7 @@ it('automatically compacts, executes a real tool, and restores the summary and f
     const tools = await toAgentToolSet({ cwd: root, userId: 'u', sessionId: session.id }, undefined, [], store);
     const model = new MockLanguageModelV3({
       doGenerate: { content: [{ type: 'text', text: JSON.stringify({ goal: 'Write result.ts', constraints: ['Keep dependencies unchanged'], fileChanges: [], failedTests: [], completedTools: [], pendingWork: ['Write result'] }) }], finishReason: { unified: 'stop', raw: 'stop' }, usage, warnings: [] } as any,
-      doStream: [stream([{ type: 'tool-call', toolCallId: 'compact-write', toolName: 'file_write', input: JSON.stringify({ path: 'result.ts', content: 'done' }) }], 'tool-calls'), stream(text('finished'))] as any,
+      doStream: [stream([{ type: 'tool-call', toolCallId: 'compact-write', toolName: 'Write', input: JSON.stringify({ path: 'result.ts', content: 'done' }) }], 'tool-calls'), stream(text('finished'))] as any,
     });
     const result = await runChatLoop(messages, { model, tools, systemPrompt: '', approvalHandler: async () => 'approved', compaction: { budget: 5000, persist: async (snapshot) => { await store.saveCompaction(session.id, root, snapshot); } } });
     expect(result.text).toBe('finished');
@@ -104,14 +104,14 @@ it('delegates to an isolated read-only child through the actual SDK and continue
     const tools = await toAgentToolSet({ cwd: root, userId: 'u', sessionId: 's' });
     const model = new MockLanguageModelV3({ doStream: [
       stream([{ type: 'tool-call', toolCallId: 'delegate', toolName: 'delegate_task', input: '{"agent":"review","task":"Review source.ts"}' }], 'tool-calls'),
-      stream([{ type: 'tool-call', toolCallId: 'read', toolName: 'file_read', input: '{"path":"source.ts"}' }], 'tool-calls'),
+      stream([{ type: 'tool-call', toolCallId: 'read', toolName: 'Read', input: '{"path":"source.ts"}' }], 'tool-calls'),
       stream(text('Child found broken=true')),
       stream(text('Parent received child result')),
     ] as any });
     const result = await runChatLoop([{ role: 'user', content: 'PRIVATE_PARENT_CONTEXT' }], { model, tools, systemPrompt: 'Respect permissions', delegation: { workspace: root } });
     expect(result.text).toBe('Parent received child result');
     expect(JSON.stringify(model.doStreamCalls[1].prompt)).not.toContain('PRIVATE_PARENT_CONTEXT');
-    expect(model.doStreamCalls[1].tools?.map((tool) => tool.name)).not.toContain('bash');
+    expect(model.doStreamCalls[1].tools?.map((tool) => tool.name)).not.toContain('Bash');
     expect(JSON.stringify(model.doStreamCalls[3].prompt)).toContain('Child found broken=true');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
@@ -137,7 +137,7 @@ it('cancels after approval wins without executing the pending filesystem side ef
   try {
     const controller = new AbortController();
     const tools = await toAgentToolSet({ cwd: root, userId: 'u', sessionId: 's' });
-    const model = new MockLanguageModelV3({ doStream: [stream([{ type: 'tool-call', toolCallId: 'cancel-write', toolName: 'file_write', input: '{"path":"must-not-exist","content":"unsafe"}' }], 'tool-calls'), stream(text('late result'))] as any });
+    const model = new MockLanguageModelV3({ doStream: [stream([{ type: 'tool-call', toolCallId: 'cancel-write', toolName: 'Write', input: '{"path":"must-not-exist","content":"unsafe"}' }], 'tool-calls'), stream(text('late result'))] as any });
     await expect(runChatLoop([{ role: 'user', content: 'write' }], { model, tools, systemPrompt: '', signal: controller.signal, approvalHandler: async () => { controller.abort(new Error('user cancelled')); return 'approved'; } })).rejects.toThrow();
     await expect(readFile(join(root, 'must-not-exist'))).rejects.toThrow();
   } finally { await rm(root, { recursive: true, force: true }); }

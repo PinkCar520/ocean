@@ -3,7 +3,7 @@ import { matchesSkillPaths } from '@ocean/core';
 import { isAbsolute } from 'node:path';
 import type { LoadedSkill } from '../types.js';
 
-const FILE_TOOLS = new Set(['file_read', 'file_write', 'file_edit', 'file_patch', 'notebook_edit']);
+const FILE_TOOLS = new Set(['file_read', 'NotebookRead', 'file_write', 'file_edit', 'file_patch', 'NotebookEdit']);
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }

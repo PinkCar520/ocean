@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { ModelMessage } from 'ai';
 import {
   AgentRuntime,
-  replayRuntime,
+  replayRuntime, POLICY_TOOL_DENIAL_MESSAGE,
   type RuntimeEvent,
   type RuntimeEventStore,
 } from '@ocean/core';
@@ -51,6 +51,25 @@ function transcriptClosed(messages: readonly ModelMessage[]): boolean {
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
+/** A refusal is not a tool journal. Bind its no-effect receipt to the
+ * exact previously proposed call, with no host effect or synthetic replay. */
+function verifyPolicyDenialReceipts(messages: readonly ModelMessage[], history: readonly RuntimeEvent[]): boolean {
+  const proposed = new Map(history.flatMap(event => event.type==='tool.proposed' ? [[event.invocationId,event] as const] : []));
+  const prepared = new Set(history.flatMap(event => event.type==='tool.prepared' ? [event.invocation.id] : []));
+  try {
+    for (const event of history) {
+      if (event.type!=='tool.rejected' || event.reason!=='policy' || event.transcriptRecorded!==true) continue;
+      const proposal = proposed.get(event.invocationId);
+      const pair = parts(messages,event.invocationId);
+      if (!proposal || prepared.has(event.invocationId) || !pair.call || !pair.result ||
+          pair.call.toolName!==event.toolName || pair.result.toolName!==event.toolName ||
+          proposal.toolName!==event.toolName || digest(pair.call.input)!==proposal.inputDigest ||
+          !isDeepStrictEqual(pair.result.output,{type:'json',value:{error:POLICY_TOOL_DENIAL_MESSAGE}})) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+
 /** Local Host recovery relies only on durable journal and Core event evidence.
  * It never retries a tool. Missing or unknown results fail closed.
  */
@@ -84,9 +103,9 @@ export function createCliRuntimeRecovery(
         }
       }
     },
-    verifyTranscript: async (sessionId: string): Promise<boolean> => {
+    verifyTranscript: async (sessionId: string, history: readonly RuntimeEvent[] = []): Promise<boolean> => {
       const session = await sessions.loadPersisted(sessionId, workspace);
-      return transcriptClosed(session.messages);
+      return transcriptClosed(session.messages) && verifyPolicyDenialReceipts(session.messages, history);
     },
     verifyToolJournal: async (
       sessionId: string, runId: string, history: readonly RuntimeEvent[],
@@ -102,6 +121,7 @@ export function createCliRuntimeRecovery(
       }
       const session = await sessions.loadPersisted(sessionId, workspace);
       const transcript = [...session.messages];
+      if (!verifyPolicyDenialReceipts(transcript, history)) return false;
       for (const event of prepared) {
         const { invocation } = event;
         const journal = await sessions.readToolCallJournal(sessionId, workspace, invocation.id);

@@ -37,3 +37,13 @@ def test_capture_separates_subject_and_session():
     for subject, session in (("person_1", "session_1"), ("person_1", "session_2"), ("person_2", "session_1")):
         digest = hashlib.sha256("\x00".join((subject, "iphone_1", session, "提醒我明天开会")).encode()).hexdigest()
         assert repository.get_task(f"task_voice_{digest[:32]}")["subjectId"] == subject
+
+
+def test_capture_rejects_ambiguous_or_blank_voice_fields():
+    import pytest
+    valid = dict(subject_id="person_1", session_id="session_1",
+                 transcript="hello", source_body_id="iphone_1")
+    for field in valid:
+        for invalid in (" ", "a\x00b"):
+            with pytest.raises(ValueError, match="non-blank"):
+                VoiceTurn(**{**valid, field: invalid})

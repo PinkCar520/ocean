@@ -30,24 +30,24 @@ const editSchema = z.object({
 export function createDeviceTools(broker: DeviceRpcBroker): Tool[] {
   return [
     {
-      name: 'local_notebook_read',
+      name: 'NotebookRead',
       description: 'Read a Jupyter notebook on the connected local device. An owned conversation session is required.',
       inputSchema: readSchema,
       async execute(input, ctx) {
         const parsed = readSchema.safeParse(input);
         if (!parsed.success) throw new TerminalToolError(`Invalid notebook read: ${parsed.error.message}`);
-        return broker.request('notebook_read', parsed.data, ctx);
+        return broker.request('NotebookRead', parsed.data, ctx);
       },
     },
     {
-      name: 'local_notebook_edit',
+      name: 'NotebookEdit',
       description: 'Replace, insert or delete a cell in a previously read local Jupyter notebook. Requires approval.',
       inputSchema: editSchema,
       requiresApproval: true,
       async execute(input, ctx) {
         const parsed = editSchema.safeParse(input);
         if (!parsed.success) throw new TerminalToolError(`Invalid notebook edit: ${parsed.error.message}`);
-        return broker.request('notebook_edit', parsed.data, ctx);
+        return broker.request('NotebookEdit', parsed.data, ctx);
       },
     },
     {

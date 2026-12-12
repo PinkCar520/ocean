@@ -29,10 +29,10 @@ describe('CLI native session task plan', () => {
 
     const started = await tool.execute({ action: 'start', subjects: ['Inspect', 'Implement', 'Verify'] });
     assertPlan(started);
-    expect(started).toMatchObject({ mode: 'plan', revision: 1 });
+    expect(started).toMatchObject({ mode: 'auto', revision: 1 });
     expect(started.tasks).toHaveLength(3);
     expect(started.tasks[0]).toMatchObject({ id: '1', status: 'todo' });
-    expect(await tool.isPlanMode()).toBe(true);
+    expect(await tool.isPlanMode()).toBe(false);
 
     const progressed = await tool.execute({ action: 'update', id: '1', status: 'done' });
     assertPlan(progressed);
@@ -40,7 +40,7 @@ describe('CLI native session task plan', () => {
     expect(progressed.tasks[0]).toMatchObject({ id: '1', status: 'done' });
     expect((await store.load(session.id, workspace)).plan).toMatchObject({
       revision: 2,
-      mode: 'plan',
+      mode: 'auto',
       tasks: progressed.tasks,
     });
 

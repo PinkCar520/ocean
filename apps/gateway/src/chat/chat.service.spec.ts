@@ -72,7 +72,7 @@ describe('ChatService.runChatStream (Run 驱动聊天转译)', () => {
     const chunks: unknown[] = [];
     const promise = service.runChatStream(
       [{ role: 'user', parts: [{ type: 'text', text: '你好' }] }],
-      { userId: 'u1', userMessage: '你好', search: true },
+      { userId: 'u1', userMessage: '你好', search: true, interactionMode: 'auto', planOnly: true },
       'model-x',
       'session_1',
       (c) => chunks.push(c),
@@ -110,7 +110,7 @@ describe('ChatService.runChatStream (Run 驱动聊天转译)', () => {
       expect.objectContaining({
         space: { id: 'work', type: 'work' },
         priority: 'interactive',
-        metadata: { sessionId: 'session_1', modelId: 'model-x' },
+        metadata: { sessionId: 'session_1', modelId: 'model-x', interactionMode: 'auto', planOnly: true },
       }),
     );
     expect(run.create.mock.calls[0][1].input).toContain('user: 你好');
@@ -264,5 +264,36 @@ describe('ChatService.runChatStream (Run 驱动聊天转译)', () => {
       { type: 'start' },
       { type: 'finish', finishReason: 'interrupted' },
     ]);
+  });
+});
+
+describe('Run speech text projection', () => {
+  it('validates ownership before yielding, emits only public deltas, and reads terminal events', async () => {
+    const runs = {
+      getStatus: jest.fn().mockResolvedValue('succeeded'),
+      listEvents: jest.fn().mockResolvedValue([
+        { sequence: 0, type: 'run.created', input: 'private user prompt' },
+        { sequence: 1, type: 'run.output_delta', delta: 'visible ' },
+        { sequence: 2, type: 'tool.requested', toolCall: { input: 'private tool input' } },
+        { sequence: 3, type: 'run.output_delta', delta: 'answer.' },
+        { sequence: 4, type: 'run.status_changed', status: 'succeeded' },
+      ]),
+    };
+    const service = new ChatService(configOf(undefined), runs as never);
+    const source = await service.openRunSpeechText('r1', 'u1');
+    expect(runs.getStatus).toHaveBeenCalledWith('r1', 'u1');
+    expect(runs.listEvents).not.toHaveBeenCalled();
+    const result: string[] = [];
+    for await (const delta of source(new AbortController().signal)) result.push(delta);
+    expect(result).toEqual(['visible ', 'answer.']);
+    expect(runs.listEvents).toHaveBeenCalledWith('r1','u1',-1);
+    runs.getStatus.mockRejectedValueOnce(new Error('forbidden'));
+    await expect(service.openRunSpeechText('r1', 'other')).rejects.toThrow('forbidden');
+  });
+  it('does not report a failed run as a successful speech turn', async () => {
+    const runs = { getStatus: jest.fn().mockResolvedValue('failed'), listEvents: jest.fn().mockResolvedValue([{ sequence: 0, type: 'run.failed', message: 'private error' }]) };
+    const service = new ChatService(configOf(undefined), runs as never);
+    const source = await service.openRunSpeechText('r1', 'u1');
+    await expect(source(new AbortController().signal)[Symbol.asyncIterator]().next()).rejects.toThrow('Run speech source failed');
   });
 });

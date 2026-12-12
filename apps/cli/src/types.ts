@@ -3,6 +3,15 @@
 import type { UIMessage, ModelMessage } from 'ai';
 import type { SecurityAuditResult } from './utils/security.js';
 
+// Canonical, evidence-backed reference declaration modules. Re-export types
+// only; the current Host execution/message contracts remain authoritative
+// until their consuming Tool system modules are migrated.
+export type { DeepImmutable, Permutations } from './types/utils.js';
+export type { QuerySource } from './constants/querySource.js';
+export type { MessageIdentity, AssistantMessage, UserMessage, ProgressMessage, ObservedSystemMessage, SystemCompactBoundaryMessage, ToolUseSummaryMessage } from './types/message.js';
+export type { BashProgress, PowerShellProgress, ShellProgress as ReferenceShellProgress, AgentToolProgress, SkillToolProgress, MCPProgress, TaskOutputProgress, WebSearchProgress, ObservedToolProgressData } from './types/tools.js';
+export type { NotebookCell, NotebookContent, NotebookCellSource } from './types/notebook.js';
+
 // ─── Tool System ──────────────────────────────────────────────
 
 export interface ToolDefinition<TInput = any, TOutput = any> {
@@ -13,6 +22,8 @@ export interface ToolDefinition<TInput = any, TOutput = any> {
 }
 
 export interface ToolContext {
+  /** Host-only @ discovery; model-facing Glob remains bounded. */
+  referenceDiscovery?: boolean;
   /** Native interactive Host trust guard, never supplied by model arguments. */
   verifyWorkspaceTrust?: () => void;
   /** Canonical additional roots supplied by the trusted Host. */
@@ -37,6 +48,8 @@ export interface ToolContext {
   getSessionId?: () => string;
   runId?: string;
   toolCallId?: string;
+  /** Transient Host-only progress, not a tool argument or durable receipt. */
+  onShellProgress?: (id: string, name: 'bash' | 'powershell', progress: import('./tools/shellProgress.js').ShellProgress) => void;
   /** Host-only invocation channel, never part of a tool input schema. */
   skillInvocation?: 'user';
   /** Host-only child execution channel; never a model input. */

@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 
 import { RunService } from './run.service';
+import { createHostedPlan, applyHostedPlanFileTool, reviewDigest } from '@ocean/core';
 import { assertSelectedSkillActivationApproved } from './selected-run-skills';
 
 describe('RunService', () => {
@@ -289,6 +290,59 @@ describe('RunService', () => {
     expect(outbox.enqueueRunRequested).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['manual','auto'])('checks the pinned canonical inquiry policy in %s before accepting and resuming', async interactionMode => {
+    const call = {id:'question',name:'AskUserQuestion',input:{questions:[{header:'Choice',question:'Which target?',multiSelect:false,
+      options:[{label:'A',description:'First'},{label:'B',description:'Second'}]}]}};
+    const answer = {status:'answered',answers:{'Which target?':'A'}};
+    const step = {id:'step',status:'started',input:call,checkpoint:{inquiry:true,questionPolicyVersion:'v1'},output:undefined as unknown};
+    const run = {status:'waiting_for_input',priority:'interactive',metadata:{sessionId:'s',chatUserMessageId:'m',interactionMode}};
+    const tx = {agentRun:{findFirst:jest.fn().mockResolvedValue(run),updateMany:jest.fn().mockResolvedValue({count:1})},
+      runStep:{findFirst:jest.fn().mockResolvedValue(step),update:jest.fn(async ({data})=>{step.status=data.status;step.output=data.output;})},
+      runEvent:{findFirst:jest.fn().mockResolvedValue(null),create:jest.fn()}};
+    const outbox = {enqueueRunRequested:jest.fn()};
+    const permissions = {getMode:jest.fn().mockReturnValue(interactionMode==='auto'?'auto':'default'),
+      evaluateToolDecision:jest.fn().mockReturnValue({action:'ask',policyVersion:'v2'})};
+    const service = new RunService({$transaction:async (callback:any)=>callback(tx)} as never,outbox as never,
+      {} as never,{} as never,{} as never,permissions as never);
+    await expect(service.answerInquiry('r','owner','question',answer)).rejects.toThrow('permission changed');
+    permissions.evaluateToolDecision.mockReturnValue({action:'deny',policyVersion:'v1'});
+    await expect(service.answerInquiry('r','owner','question',answer)).rejects.toThrow('permission changed');
+    permissions.evaluateToolDecision.mockReturnValue({action:'ask',policyVersion:'v1'});
+    permissions.getMode.mockReturnValueOnce('dontAsk');
+    await expect(service.answerInquiry('r','owner','question',answer)).rejects.toThrow('permission changed');
+    expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
+    await expect(service.answerInquiry('r','owner','question',answer)).resolves.toEqual({accepted:true});
+    await expect(service.answerInquiry('r','owner','question',answer)).resolves.toEqual({accepted:true});
+    await expect(service.answerInquiry('r','owner','question',{status:'answered',answers:{'Which target?':'B'}})).rejects.toThrow('already answered');
+    expect(outbox.enqueueRunRequested).toHaveBeenCalledTimes(1);
+  });
+
+  it('persists only an exact pending plan mode selection, without resuming or settling the review', async () => {
+    const original = createHostedPlan('r','s','v1');
+    const hostedPlan = applyHostedPlanFileTool(original,'Write',{path:original.path,content:'Plan A'}).plan;
+    const digest = reviewDigest('r','review','Plan A');
+    const metadata = {sessionId:'s',chatUserMessageId:'m',reviewBeforeExecution:true,hostedPlan,interactionMode:'manual'};
+    const run = {status:'waiting_for_input',metadata,parentRunId:null};
+    const step = {id:'step',status:'started',input:{id:'review',name:'ExitPlanMode',input:{planReview:{text:'Plan A',digest},inquiries:[]}}};
+    const tx = {agentRun:{findFirst:jest.fn().mockResolvedValue(run),updateMany:jest.fn().mockResolvedValue({count:1})},
+      runStep:{findFirst:jest.fn().mockResolvedValue(step),updateMany:jest.fn().mockResolvedValue({count:1})}};
+    const outbox = {enqueueRunRequested:jest.fn()};
+    const permissions = {getMode:jest.fn().mockReturnValue('default'),evaluateToolDecision:jest.fn().mockReturnValue({action:'ask',source:'mode',policyVersion:'v1'})};
+    const service = new RunService({$transaction:async (cb:any)=>cb(tx)} as never,outbox as never,{} as never,{} as never,{} as never,permissions as never);
+    const body = {interactionMode:'auto',digest};
+    tx.agentRun.findFirst.mockResolvedValueOnce(null);
+    await expect(service.selectPlanReviewMode('r','other','review',body)).rejects.toThrow('Run not found');
+    await expect(service.selectPlanReviewMode('r','owner','review',{...body,digest:'wrong'})).rejects.toThrow('Plan review has changed');
+    await expect(service.selectPlanReviewMode('r','owner','review',{...body,interactionMode:'bypassPermissions'})).rejects.toThrow('Invalid');
+    await expect(service.selectPlanReviewMode('r','owner','review',body)).resolves.toEqual({interactionMode:'auto'});
+    expect(tx.agentRun.updateMany).toHaveBeenCalledWith({where:{id:'r',userId:'owner',status:'waiting_for_input',metadata:{equals:metadata}},
+      data:{metadata:{...metadata,interactionMode:'auto'}}});
+    expect(tx.runStep.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:{status:'started'}}));
+    expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
+    tx.agentRun.updateMany.mockResolvedValueOnce({count:0});
+    await expect(service.selectPlanReviewMode('r','owner','review',body)).rejects.toThrow('selection changed');
+  });
+
   it('counts a committed Run once, never its idempotent reread or rolled-back enqueue', async () => {
     metrics.inc.mockClear();
     const payload = { space: { id: 'space_1', type: 'work' as const }, input: 'Metric fixture', idempotencyKey: 'run-count-fixture' };
@@ -299,6 +353,29 @@ describe('RunService', () => {
     outbox.enqueueRunRequested.mockRejectedValueOnce(new Error('outbox transaction failed'));
     await expect(service.create('user_1', { ...payload, idempotencyKey: 'run-count-abort' })).rejects.toThrow('outbox transaction failed');
     expect(metrics.inc).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['echo', null, { echo: true }, ['echo', 1]])('rejects malformed tool scope before enqueue (%p)', async (toolNames) => {
+    await expect(service.create('user_1', { space: { id: 'space_1', type: 'work' }, input: 'scope fixture',
+      metadata: { toolNames } })).rejects.toThrow('Invalid Run tool scope');
+    expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
+  });
+
+  it('freezes the operator product ceiling into newly created Runs without widening requests', async () => {
+    const previous = process.env.OCEAN_GATEWAY_TOOL_NAMES;
+    process.env.OCEAN_GATEWAY_TOOL_NAMES = '["echo"]';
+    try {
+      const request = { space: { id: 'space_1', type: 'work' as const }, input: 'profile fixture' };
+      const first = await service.create('user_1', { ...request, metadata: { toolNames: ['echo', 'notify.send'] } });
+      expect(first.run.metadata).toMatchObject({ toolNames: ['echo'] });
+      const second = await service.create('user_1', request);
+      expect(second.run.metadata).toMatchObject({ toolNames: ['echo'] });
+      const empty = await service.create('user_1', { ...request, metadata: { toolNames: [] } });
+      expect(empty.run.metadata).toMatchObject({ toolNames: [] });
+    } finally {
+      if (previous === undefined) delete process.env.OCEAN_GATEWAY_TOOL_NAMES;
+      else process.env.OCEAN_GATEWAY_TOOL_NAMES = previous;
+    }
   });
 
   it('persists a queued run and its first validated event', async () => {
@@ -322,7 +399,7 @@ describe('RunService', () => {
     const snapshot = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'edit notebook' });
     const runId = snapshot.run.id;
     runs.get(runId).status = 'waiting_for_approval';
-    const toolCall = { id: 'tc_1', name: 'local_notebook_edit', input: { path: 'n.ipynb', cell_id: 'c', new_source: 'x' }, idempotencyKey: 'tc_1' };
+    const toolCall = { id: 'tc_1', name: 'NotebookEdit', input: { path: 'n.ipynb', cell_id: 'c', new_source: 'x' }, idempotencyKey: 'tc_1' };
     const approvalId = seedApproval({ runId, status: 'pending', stepInput: toolCall });
     const result = await service.decideExternalApproval(approvalId, 'user_1', 'approved');
     expect(result.status).toBe('approved');
@@ -334,9 +411,9 @@ describe('RunService', () => {
     const snapshot = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'edit notebook' });
     const runId = snapshot.run.id;
     runs.get(runId).status = 'waiting_for_approval';
-    const noSession = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'local_notebook_edit', input: { path: 'n.ipynb' } } });
+    const noSession = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'NotebookEdit', input: { path: 'n.ipynb' } } });
     await expect(service.decideApproval(runId, noSession, 'user_1', 'approved', 'session')).rejects.toThrow('session-scoped');
-    const withSession = seedApproval({ runId, status: 'pending', sessionId: 'session_1', stepInput: { id: 'tc_2', name: 'local_notebook_edit', input: { path: 'n.ipynb' } } });
+    const withSession = seedApproval({ runId, status: 'pending', sessionId: 'session_1', stepInput: { id: 'tc_2', name: 'NotebookEdit', input: { path: 'n.ipynb' } } });
     await service.decideApproval(runId, withSession, 'user_1', 'approved', 'session');
     expect(approvals.get(withSession).scope).toBe('session');
   });
@@ -358,7 +435,7 @@ describe('RunService', () => {
     const snapshot = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'edit notebook' });
     const runId = snapshot.run.id;
     runs.get(runId).status = 'waiting_for_approval';
-    const approvalId = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'local_notebook_edit', input: { path: 'n.ipynb' } } });
+    const approvalId = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'NotebookEdit', input: { path: 'n.ipynb' } } });
     await expect(service.decideExternalApproval(approvalId, 'other', 'approved')).rejects.toThrow('not found');
     const result = await service.decideExternalApproval(approvalId, 'user_1', 'rejected');
     expect(result.status).toBe('rejected');
@@ -369,7 +446,7 @@ describe('RunService', () => {
   it('allows only one concurrent Run approval decision and never resumes a cancelled Run', async () => {
     const snapshot = await service.create('user_1', { space: { id: 'work', type: 'work' }, input: 'edit notebook' });
     const runId = snapshot.run.id;
-    const approvalId = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'local_notebook_edit', input: { path: 'n.ipynb' } } });
+    const approvalId = seedApproval({ runId, status: 'pending', stepInput: { id: 'tc_1', name: 'NotebookEdit', input: { path: 'n.ipynb' } } });
     await Promise.all([
       service.decideApproval(runId, approvalId, 'user_1', 'approved'),
       service.decideApproval(runId, approvalId, 'user_1', 'rejected'),

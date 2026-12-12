@@ -13,8 +13,17 @@ import {
   UseInterceptors,
   UploadedFile,
   BadRequestException,
+  BadGatewayException,
+  ServiceUnavailableException,
+  HttpException,
+  HttpStatus,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { Readable } from 'node:stream';
+import { speechProvider } from '../ai/speech.provider';
+import { REALTIME_PCM_MIN_BYTES, REALTIME_PCM_MAX_BYTES, createRealtimeSpeechToken, RealtimeSpeechTokenBudget } from '../ai/elevenlabsRealtimeSpeech';
+import { pipeline } from 'node:stream/promises';
+import { MAX_SPEECH_AUDIO_BYTES, MAX_SPEECH_TEXT_LENGTH, SpeechProviderUnavailableError } from '../ai/elevenlabsSpeech';
 import {
   createUIMessageStream,
   pipeUIMessageStreamToResponse,
@@ -27,7 +36,7 @@ import { SkillLoader } from '../skill/skill.loader';
 import { RpcGateway } from './rpc.gateway';
 import { SessionService } from '../session/session.service';
 import { UpChatHandler } from '@ocean/mcp-im';
-import type { SkillContext } from '@ocean/core';
+import { planningIntent, type SkillContext } from '@ocean/core';
 import {
   autocompleteRequestSchema,
   chatRequestSchema,
@@ -94,6 +103,8 @@ function messagePath(
 @Controller('api/chat')
 export class ChatController {
   private imHandler = new UpChatHandler();
+  private readonly speechTokenBudget = new RealtimeSpeechTokenBudget();
+  private readonly runSpeechBudget = new RealtimeSpeechTokenBudget();
 
   constructor(
     private readonly skillOrchestrator: SkillOrchestrator,
@@ -269,7 +280,13 @@ export class ChatController {
       }
     }
 
+    const intent = planningIntent(userMessage, body);
+    // An unattended request cannot answer a review. Keep it read-only.
+    const review = intent === 'review' && !body.nonInteractive && !!sessionId && !!dbUserId && !!lastUserMessage;
     const ctx: SkillContext = {
+      ...(body.interactionMode && { interactionMode: body.interactionMode }),
+      ...(intent !== 'execute' && !review && { planOnly: true }),
+      ...(review && { reviewBeforeExecution: true }),
       userId: req.user?.workId || 'Anonymous',
       dbId: req.user?.dbId,
       source: 'web',
@@ -462,58 +479,175 @@ export class ChatController {
     return { completion };
   }
 
-  /**
-   * POST /api/chat/audio/transcribe
-   * 接收前端切片传来的音频 Blob，调用 Whisper API 进行转录
-   */
-  @Public()
+  /** Authenticated cloud transcription shared by CLI and browser hosts. */
   @Post('audio/transcribe')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 24 * 1024 * 1024 } }))
-  async transcribeAudio(@UploadedFile() file: Express.Multer.File) {
-    if (!file) {
-      throw new BadRequestException('No audio file provided');
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_SPEECH_AUDIO_BYTES } }))
+  async transcribeAudio(
+    @UploadedFile() file: Express.Multer.File,
+    @Res({ passthrough: true }) response?: Response,
+  ) {
+    if (!file?.buffer?.length || file.buffer.length > MAX_SPEECH_AUDIO_BYTES) {
+      throw new BadRequestException('Audio must be non-empty and at most 24 MiB.');
     }
-
-    const openaiApiKey =
-      process.env.OPENAI_API_KEY || process.env.DEEPSEEK_API_KEY; // Fallback or proper logic
-    const openaiBaseUrl =
-      process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1';
-
-    if (!openaiApiKey) {
-      throw new BadRequestException(
-        'OpenAI API key is not configured on the server',
-      );
-    }
-
+    const controller = new AbortController();
+    const disconnect = () => { if (!response?.writableFinished) controller.abort(); };
+    response?.once('close', disconnect);
+    if (response?.destroyed) controller.abort();
     try {
-      const formData = new FormData();
-      const extension = /\.(wav|mp3|m4a|mp4|webm|ogg|flac)$/i.exec(file.originalname)?.[0] ?? '.webm';
-      const blob = new Blob([new Uint8Array(file.buffer)], {
-        type: file.mimetype || 'audio/webm',
-      });
-      formData.append('file', blob, `audio${extension.toLowerCase()}`);
-      formData.append('model', 'whisper-1');
-
-      const response = await fetch(`${openaiBaseUrl}/audio/transcriptions`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${openaiApiKey}`,
-        },
-        body: formData,
-        signal: AbortSignal.timeout(80_000),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.text();
-        console.error('[Gateway] Audio transcription failed:', errorData);
-        throw new Error(`OpenAI API error: ${response.statusText}`);
-      }
-
-      const result = await response.json();
-      return { success: true, text: result.text || '' };
-    } catch (error: any) {
-      console.error('[Gateway] Audio transcription exception:', error);
-      throw new BadRequestException(error.message);
+      const text = await speechProvider.transcribe({
+        bytes: new Uint8Array(file.buffer), filename: file.originalname, mediaType: file.mimetype,
+      }, controller.signal);
+      return { success: true, text };
+    } catch (error) {
+      if (error instanceof SpeechProviderUnavailableError) throw new ServiceUnavailableException(error.message);
+      throw new BadGatewayException('Speech provider failed.');
+    } finally {
+      response?.off('close', disconnect);
     }
   }
+  /** Explicitly enabled browser direct STT: purpose-bound single-use token only. */
+  @Post('audio/realtime-session')
+  async createRealtimeAudioSession(@Req() req: ChatRequestContext, @Res({ passthrough: true }) response: Response) {
+    return this.issueRealtimeSpeechSession(req, response, process.env.ELEVENLABS_REALTIME_BROWSER_ENABLED === 'true');
+  }
+
+  /** Same authenticated token budget, separately opt-in CLI direct STT. */
+  @Post('audio/realtime-cli-session')
+  async createRealtimeCliAudioSession(@Req() req: ChatRequestContext, @Res({ passthrough: true }) response: Response) {
+    return this.issueRealtimeSpeechSession(req, response, process.env.ELEVENLABS_REALTIME_CLI_ENABLED === 'true');
+  }
+
+  private async issueRealtimeSpeechSession(req: ChatRequestContext, response: Response, enabled: boolean) {
+    if (!req.user?.dbId) throw new UnauthorizedException();
+    response.setHeader('Cache-Control', 'no-store');
+    if (!enabled) return { mode: 'recorded' };
+    const base = (process.env.ELEVENLABS_BASE_URL || 'https://api.elevenlabs.io/v1').replace(/\/+$/, '');
+    if (base !== 'https://api.elevenlabs.io/v1') throw new ServiceUnavailableException('Realtime direct speech is not configured.');
+    if (!this.speechTokenBudget.take(req.user.dbId)) {
+      throw new HttpException('Realtime speech session limit reached.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const owner = new AbortController();
+    const disconnect = () => { if (!response.writableFinished) owner.abort(); };
+    response.once('close', disconnect);
+    if (response.destroyed) owner.abort();
+    try {
+      const { token } = await createRealtimeSpeechToken(owner.signal);
+      return { mode: 'realtime', token };
+    } catch (error) {
+      if (error instanceof SpeechProviderUnavailableError) throw new ServiceUnavailableException(error.message);
+      throw new BadGatewayException('Realtime speech authorization failed.');
+    } finally {
+      owner.abort();
+      response.off('close', disconnect);
+    }
+  }
+
+  /** Bounded PCM replay through the realtime STT protocol (not live microphone capture). */
+  @Post('audio/transcribe-live')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: REALTIME_PCM_MAX_BYTES } }))
+  async transcribeLiveAudio(@UploadedFile() file: Express.Multer.File, @Res({ passthrough: true }) response?: Response) {
+    const length = file?.buffer?.length ?? 0;
+    if (!file || !/\.pcm$/i.test(file.originalname) || length < REALTIME_PCM_MIN_BYTES ||
+        length > REALTIME_PCM_MAX_BYTES || length % 2) {
+      throw new BadRequestException('Expected 0.1–30 seconds of raw 16 kHz mono PCM16 LE audio (.pcm).');
+    }
+    const owner = new AbortController();
+    const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(50_000)]);
+    const disconnect = () => { if (!response?.writableFinished) owner.abort(); };
+    response?.once('close', disconnect);
+    if (response?.destroyed) owner.abort();
+    try {
+      const text = await speechProvider.transcribePcm(new Uint8Array(file.buffer), signal);
+      return { success: true, text };
+    } catch (error) {
+      if (error instanceof SpeechProviderUnavailableError) throw new ServiceUnavailableException(error.message);
+      throw new BadGatewayException('Realtime speech provider failed.');
+    } finally {
+      owner.abort();
+      response?.off('close', disconnect);
+    }
+  }
+
+  /** Authenticated settled-text speech stream; voice and model are server-owned. */
+  @Post('audio/synthesize')
+  async synthesizeAudio(@Body() body: unknown, @Res() response: Response) {
+    const text = body && typeof body === 'object' && 'text' in body ? body.text : undefined;
+    if (typeof text !== 'string' || !text.trim() || text.length > MAX_SPEECH_TEXT_LENGTH) {
+      throw new BadRequestException('Speech text must be non-empty and at most 2000 characters.');
+    }
+    const mode = body && typeof body === 'object' && 'mode' in body ? body.mode : 'narration';
+    if (mode !== 'narration' && mode !== 'realtime') throw new BadRequestException('Unsupported speech mode.');
+    await this.streamSpeechAudio(response, signal => mode === 'realtime' ? speechProvider.synthesizeRealtime(text, signal) : speechProvider.synthesize(text, signal));
+  }
+
+  /** Explicit read-out of an owned Run; no new Run or automatic narration. */
+  @Post('audio/read-run')
+  async readRunAudio(@Body() body: unknown, @Req() req: ChatRequestContext, @Res() response: Response) {
+    if (!req.user?.dbId) throw new UnauthorizedException();
+    const runId = body && typeof body === 'object' && 'runId' in body ? body.runId : undefined;
+    if (typeof runId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(runId)) throw new BadRequestException('Invalid Run id.');
+    if (process.env.ELEVENLABS_REALTIME_RUN_ENABLED !== 'true') throw new ServiceUnavailableException('Run speech is disabled.');
+    const source = await this.chatService.openRunSpeechText(runId, req.user.dbId);
+    if (!this.runSpeechBudget.take(req.user.dbId)) throw new HttpException('Run speech session limit reached.', HttpStatus.TOO_MANY_REQUESTS);
+    await this.streamSpeechAudio(response, signal => speechProvider.synthesizeRealtime(source, signal));
+  }
+
+  private async streamSpeechAudio(response: Response, createAudio: (signal: AbortSignal) => ReadableStream<Uint8Array> | Promise<ReadableStream<Uint8Array>>) {
+    const owner = new AbortController();
+    const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(120_000)]);
+    const disconnect = () => { if (!response.writableFinished) owner.abort(); };
+    response.once('close', disconnect);
+    if (response.destroyed) owner.abort();
+    try {
+      const audio = await createAudio(signal);
+      const reader = audio.getReader();
+      let first: ReadableStreamReadResult<Uint8Array>;
+      try {
+        // Detect provider failure before writing binary response headers.
+        first = await reader.read();
+        signal.throwIfAborted();
+        if (first.done || !first.value.byteLength || first.value.byteLength > MAX_SPEECH_AUDIO_BYTES) throw new Error('Invalid speech stream.');
+      } catch (error) {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+        throw error;
+      }
+      async function* chunks() {
+        let total = first.value!.byteLength;
+        try {
+          signal.throwIfAborted();
+          yield first.value!;
+          while (true) {
+            signal.throwIfAborted();
+            const next = await reader.read();
+            signal.throwIfAborted();
+            if (next.done) {
+              if (!total) throw new Error('Empty speech stream.');
+              return;
+            }
+            total += next.value.byteLength;
+            if (total > MAX_SPEECH_AUDIO_BYTES) throw new Error('Speech output too large.');
+            yield next.value;
+          }
+        } finally {
+          await reader.cancel().catch(() => undefined);
+          reader.releaseLock();
+        }
+      }
+      response.status(200);
+      response.setHeader('Content-Type', 'audio/mpeg');
+      response.setHeader('Cache-Control', 'no-store');
+      await pipeline(Readable.from(chunks()), response, { signal });
+    } catch (error) {
+      owner.abort();
+      if (response.destroyed) return;
+      if (response.headersSent) { response.destroy(); return; }
+      if (error instanceof SpeechProviderUnavailableError) throw new ServiceUnavailableException(error.message);
+      throw new BadGatewayException('Speech provider failed.');
+    } finally {
+      owner.abort();
+      response.off('close', disconnect);
+    }
+  }
+
 }

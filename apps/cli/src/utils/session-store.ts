@@ -5,14 +5,16 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ModelMessage } from 'ai';
+import { resolveResumeSession, resumableSessions, currentGitBranch } from './resumeSessions.js';
 import { advanceMessageChain, assertMessageChain, type MessageChain } from './messageChain.js';
 import { hydrateSessionTranscript, recordTranscript, type TranscriptPointer } from './sessionTranscript.js';
-import type { CompactBoundary } from './compactBoundary.js';
+import { isValidCompaction, isValidSessionMemory, type CompactBoundary } from './compactBoundary.js';
 import { journalOrigin, recoverOrphanedParallelToolResults, type TerminalJournal } from './recoveryProjection.js';
 import { atomicWriteFile, acquireProcessLock } from './file-system.js';
 import type { TaskPlanSnapshot } from './task-manager.js';
-import { maybePersistLargeToolResult, toolResultResourceForPath } from './permissions/toolResultStorage.js';
+import { maybePersistLargeToolResult, toolResultResourceForPath, projectSettledToolBatches } from './permissions/toolResultStorage.js';
 import { getSessionMemoryPath, persistSessionMemory, sessionMemoryResourceForPath } from './permissions/sessionMemory.js';
+import { PlanFile } from './permissions/planFile.js';
 
 const SESSION_VERSION = 1;
 const MAX_SESSION_BYTES = 20 * 1024 * 1024;
@@ -98,16 +100,28 @@ export interface StoredSession {
   messageChain?: MessageChain;
   /** Committed JSONL boundary; messages are hydrated on load. */
   transcript?: TranscriptPointer;
-  coreTurn?: { runId: string; ownerPid?: number; promptIndex?: number; finalText?: CoreFinalTextReceipt; stopFeedback?: CoreStopFeedbackReceipt };
+  coreTurn?: { runId: string; restrictedPlanning?: boolean; ownerPid?: number; promptIndex?: number; promptCount?: number; finalText?: CoreFinalTextReceipt; stopFeedback?: CoreStopFeedbackReceipt };
   subagent?: { ownerPid?: number; updatedAt?: string; parentSessionId: string; toolCallId: string; agent: string; inputDigest: string; status: 'prepared' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'; result?: unknown; error?: string };
   plan?: TaskPlanSnapshot;
+  /** Private document generation; /clear rotates identity without deleting history files. */
+  planGeneration?: string;
   compaction?: Compaction;
+  /** Validated proactive summary candidate; not an active transcript boundary. */
+  sessionMemory?: Compaction;
   /** Hydrated JSONL boundary, separate from provider message history. */
   compactBoundary?: CompactBoundary;
   /** Provider-reported context size for the saved transcript. */
   usage?: TokenUsageSnapshot;
-  worktree?: { path: string; branch: string; runId?: string };
+  worktree?: { path: string; branch: string; runId?: string; createdBy?: 'EnterWorktree'; originalHead?: string };
+  gitBranch?: string;
+  tag?: string;
 }
+
+/** Read-only picker projection. Foreign project transcripts are never returned. */
+export type ResumeCatalogEntry = Pick<StoredSession, 'id' | 'workspace' | 'title' | 'updatedAt' | 'worktree' | 'gitBranch' | 'tag'> & {
+  messageCount: number;
+  messages?: ModelMessage[];
+};
 
 export class SessionStore {
   private readonly journalRetentionMs: number;
@@ -116,6 +130,14 @@ export class SessionStore {
   constructor(private readonly rootDir = path.join(os.homedir(), '.ocean', 'sessions'), options: { journalRetentionMs?: number } = {}) {
     this.journalRetentionMs = options.journalRetentionMs ?? Number(process.env.OCEAN_TOOL_JOURNAL_RETENTION_MS ?? 7 * 86400000);
     if (!Number.isSafeInteger(this.journalRetentionMs) || this.journalRetentionMs < 0) throw new Error('Invalid journal retention');
+  }
+
+  /** Bind a separate plan file to the verified session and workspace. */
+  async openPlanFile(id:string,workspace:string):Promise<PlanFile>{
+    const session=await this.loadPersisted(id,workspace);
+    if(session.subagent)throw new Error('Root plan files are unavailable to child sessions.');
+    await this.ensureDirectory();
+    return new PlanFile(this.rootDir,id,workspace,session.planGeneration);
   }
 
   /** Expose only the current validated summary, never the raw session record. */
@@ -133,6 +155,11 @@ export class SessionStore {
   /** Host-owned read-only binding for an existing terminal tool result. */
   toolResultResource(id: string, workspace: string, lexical: string, resolved: string) {
     return toolResultResourceForPath(this.rootDir, id, workspace, lexical, resolved);
+  }
+
+  /** Only model-facing projection: never modify terminal evidence. */
+  projectToolBatches(id: string, workspace: string, messages: ModelMessage[], signal?: AbortSignal): Promise<ModelMessage[]> {
+    return projectSettledToolBatches(this.rootDir, id, workspace, messages, signal);
   }
 
   async executeToolCall(id: string, workspace: string, toolCallId: string, toolName: string, input: unknown, execute: () => Promise<any>, normalizeResult?: (result: unknown) => unknown): Promise<any> {
@@ -264,15 +291,31 @@ export class SessionStore {
   }
 
   async list(workspace: string): Promise<StoredSession[]> {
+    return this.scanSessions(session => session.workspace === path.resolve(workspace));
+  }
+
+  /** Explicit user-facing discovery only; no unscoped load or mutation API. */
+  async listResumeCatalog(workspace: string, related: readonly string[], allProjects: boolean, currentId?: string): Promise<ResumeCatalogEntry[]> {
+    const root = path.resolve(workspace);
+    const roots = new Set([root, ...related.map(value => path.resolve(value))]);
+    const sessions = resumableSessions(await this.scanSessions(session => allProjects || roots.has(session.workspace)), currentId);
+    return sessions.map(session => ({
+      id: session.id, workspace: session.workspace, title: session.title, updatedAt: session.updatedAt,
+      worktree: session.worktree, gitBranch: session.gitBranch, tag: session.tag,
+      messageCount: session.messages.length,
+      ...(session.workspace === root ? { messages: session.messages } : {}),
+    }));
+  }
+
+  private async scanSessions(include: (session: StoredSession) => boolean): Promise<StoredSession[]> {
     await this.ensureDirectory();
-    const resolvedWorkspace = path.resolve(workspace);
     const entries = await fs.readdir(this.rootDir, { withFileTypes: true });
     const sessions: StoredSession[] = [];
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
       try {
         const session = await this.readFile(path.join(this.rootDir, entry.name));
-        if (session.workspace === resolvedWorkspace) sessions.push(session);
+        if (include(session)) sessions.push(session);
       } catch {
         // Ignore corrupt/unreadable session files and keep other sessions available.
       }
@@ -285,18 +328,18 @@ export class SessionStore {
     resume?: string; continueSession?: boolean; forkSession?: boolean; newSessionId?: string;
   }): Promise<StoredSession> {
     if (options.forkSession) {
-      const sourceId = options.resume ?? (options.continueSession ? (await this.list(workspace))[0]?.id : undefined);
+      const sourceId = options.resume ? (await resolveResumeSession(this, workspace, options.resume)).id : (options.continueSession ? resumableSessions(await this.list(workspace))[0]?.id : undefined);
       if (!sourceId) throw new Error('No saved session is available to fork.');
       return this.fork(sourceId, workspace, options.newSessionId);
     }
-    if (options.resume) return this.load(options.resume, workspace);
+    if (options.resume) return resolveResumeSession(this, workspace, options.resume);
     if (options.continueSession) return this.latestOrCreate(workspace);
     return this.createDraft(workspace, 'New session', options.newSessionId);
   }
 
   async latestOrCreate(workspace: string): Promise<StoredSession> {
     await this.pruneJournal().catch(() => undefined);
-    const latest = (await this.list(workspace))[0];
+    const latest = resumableSessions(await this.list(workspace))[0];
     return latest ?? this.createDraft(workspace);
   }
 
@@ -340,6 +383,10 @@ export class SessionStore {
 
   async fork(id: string, workspace: string, newId: string = randomUUID()): Promise<StoredSession> {
     const original = await this.load(id, workspace);
+    if (original.subagent) throw new Error('Cannot fork a child session.');
+    // Reference copyPlanForFork: copy the document, never the source identity
+    // or any permission context/approval. Missing local plans stay missing.
+    const plan = (await this.openPlanFile(id, workspace)).read();
     const now = new Date().toISOString();
     const fork: StoredSession = {
       version: SESSION_VERSION,
@@ -351,9 +398,35 @@ export class SessionStore {
       messages: original.messages,
       compaction: original.compaction,
       usage: original.usage,
+      gitBranch: original.gitBranch,
+      tag: original.tag,
     };
-    await this.write(fork, true);
+    await this.write(fork, true, plan?.content);
     return fork;
+  }
+
+  /** Rename through the same revision-checked durable writer, never by
+   * persisting a synthetic recovery projection or an active turn snapshot. */
+  async renameForResume(id: string, workspace: string, title: string): Promise<StoredSession> {
+    const value = title.trim();
+    if (!value || value.length > 200 || /[\x00-\x1f\x7f-\x9f]/.test(value)) throw new Error('Invalid session title.');
+    const session = await this.loadPersisted(id, workspace);
+    if (session.subagent || !session.messages.length || session.coreTurn?.ownerPid !== undefined)
+      throw new Error('Cannot rename an empty, child, or active session.');
+    session.title = value;
+    await this.write(session);
+    return session;
+  }
+
+  async tagForResume(id: string, workspace: string, tag: string): Promise<StoredSession> {
+    const value = tag.trim();
+    if (value.length > 40 || /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(value)) throw new Error('Invalid session tag.');
+    const session = await this.loadPersisted(id, workspace);
+    if (session.subagent || !session.messages.length || session.coreTurn?.ownerPid !== undefined)
+      throw new Error('Cannot tag an empty, child, or active session.');
+    session.tag = value || undefined;
+    await this.write(session);
+    return session;
   }
 
   /** Read the durable transcript without legacy in-memory journal reconstruction.
@@ -369,7 +442,8 @@ export class SessionStore {
   }
 
   /** Commit a turn reservation and its input against the same session revision. */
-  async claimCoreTurn(session: StoredSession, runId: string, prompt?: Extract<ModelMessage, { role: 'user' }>['content']): Promise<void> {
+  async claimCoreTurn(session: StoredSession, runId: string, prompt?: Extract<ModelMessage, { role: 'user' }>['content'], followingPrompts: readonly Extract<ModelMessage, { role: 'user' }>['content'][] = [], restrictedPlanning = false): Promise<void> {
+    if (followingPrompts.length && prompt === undefined) throw new Error('A prompt batch requires a first prompt.');
     const ownerPid = session.coreTurn?.ownerPid;
     if (ownerPid !== undefined) {
       try {
@@ -382,14 +456,19 @@ export class SessionStore {
     const promptIndex = prompt !== undefined ? session.messages.length
       : session.coreTurn?.promptIndex;
     if (prompt !== undefined) {
-      session.messages.push({ role: 'user', content: prompt });
+      session.messages.push(...[prompt,...followingPrompts].map(content=>({role:'user' as const,content})));
       validateTranscript(session.messages);
+    if (!isValidSessionMemory(session.messages, session.sessionMemory)) delete session.sessionMemory;
       if (session.title === 'New session') session.title = firstUserText(session.messages) || session.title;
     }
     session.updatedAt = new Date().toISOString();
     const finalText = session.coreTurn?.runId === runId ? session.coreTurn.finalText : undefined;
     const stopFeedback = session.coreTurn?.runId === runId ? session.coreTurn.stopFeedback : undefined;
+    const promptCount = prompt !== undefined ? followingPrompts.length+1 : session.coreTurn?.promptCount;
+    const keepRestriction = restrictedPlanning || (prompt === undefined && session.coreTurn?.restrictedPlanning);
     session.coreTurn = { runId, ownerPid: process.pid, promptIndex,
+      ...(keepRestriction && { restrictedPlanning: true }),
+      ...(promptCount !== undefined && promptCount>1 && {promptCount}),
       ...(finalText !== undefined && { finalText }), ...(stopFeedback !== undefined && { stopFeedback }) };
     await this.write(session);
   }
@@ -571,21 +650,29 @@ export class SessionStore {
     }
   }
 
-  async save(id: string, workspace: string, messages: ModelMessage[]): Promise<StoredSession> {
+  async save(id: string, workspace: string, messages: ModelMessage[], options: { resetPlanFile?: boolean } = {}): Promise<StoredSession> {
     const session = await this.load(id, workspace);
+    if (options.resetPlanFile) {
+      if (messages.length || session.subagent || session.coreTurn?.ownerPid !== undefined)
+        throw new Error('Cannot reset plan identity for an active, child or nonempty session.');
+      session.planGeneration = randomUUID();
+    }
     validateTranscript(messages);
     const serialized = JSON.stringify(messages);
     if (Buffer.byteLength(serialized, 'utf-8') > MAX_SESSION_BYTES) {
       throw new Error(`Session exceeds the ${MAX_SESSION_BYTES / 1024 / 1024} MB local storage limit.`);
     }
-    if (session.coreTurn?.promptIndex !== undefined && messages[session.coreTurn.promptIndex]?.role !== 'user')
+    if (session.coreTurn?.promptIndex !== undefined && (messages[session.coreTurn.promptIndex]?.role !== 'user' ||
+        (session.coreTurn.promptCount !== undefined && JSON.stringify(messages.slice(session.coreTurn.promptIndex,session.coreTurn.promptIndex+session.coreTurn.promptCount)) !== JSON.stringify(session.messages.slice(session.coreTurn.promptIndex,session.coreTurn.promptIndex+session.coreTurn.promptCount))))) {
       delete session.coreTurn.promptIndex;
+      delete session.coreTurn.promptCount;
+    }
     session.messages = messages;
     if (session.usage && session.usage.messageCount > messages.length) session.usage = undefined;
     session.updatedAt = new Date().toISOString();
     if (session.title === 'New session') session.title = firstUserText(messages) || session.title;
     // An untouched empty draft stays in memory instead of creating an empty session file.
-    if (messages.length === 0 && this.drafts.has(id)) return session;
+    if (messages.length === 0 && this.drafts.has(id) && !options.resetPlanFile) return session;
     await this.write(session);
     return session;
   }
@@ -609,6 +696,33 @@ export class SessionStore {
     }
     session.usage = usage;
     await this.write(session);
+    return session;
+  }
+
+  /** Same manifest, writer lock and revision fence as the active summary.
+   * Extraction never changes the effective provider context or tool journal. */
+  async saveSessionMemory(id: string, workspace: string, memory: Compaction, revision: number): Promise<StoredSession> {
+    const session = await this.loadPersisted(id, workspace);
+    if ((session.revision ?? 0) !== revision || session.coreTurn?.ownerPid !== undefined || session.subagent ||
+        memory.covered !== session.messages.length || !isValidSessionMemory(session.messages, memory) ||
+        await this.hasUnresolvedToolOutcome(id, workspace))
+      throw new Error('Session changed or has unresolved work; memory extraction discarded.');
+    session.sessionMemory = memory;
+    await this.write(session);
+    await persistSessionMemory(this.rootDir, id, workspace);
+    return session;
+  }
+
+  /** Manual compaction must commit exactly the idle revision summarized by
+   * the user command. A concurrent turn or writer invalidates the snapshot. */
+  async saveManualCompaction(id: string, workspace: string, compaction: Compaction, revision: number): Promise<StoredSession> {
+    const session = await this.loadPersisted(id, workspace);
+    if ((session.revision ?? 0) !== revision || session.coreTurn?.ownerPid !== undefined || session.subagent ||
+        !isValidCompaction(session.messages, compaction) || await this.hasUnresolvedToolOutcome(id, workspace))
+      throw new Error('Session changed or has unresolved work; recover before compacting.');
+    session.compaction = compaction;
+    await this.write(session);
+    await persistSessionMemory(this.rootDir, id, workspace);
     return session;
   }
 
@@ -667,11 +781,18 @@ export class SessionStore {
       typeof session.coreTurn.runId !== 'string' || !session.coreTurn.runId || session.coreTurn.runId.length > 256 ||
       (session.coreTurn.promptIndex !== undefined && (!Number.isSafeInteger(session.coreTurn.promptIndex) ||
         session.messages[session.coreTurn.promptIndex]?.role !== 'user')) ||
+      (session.coreTurn.restrictedPlanning !== undefined && session.coreTurn.restrictedPlanning !== true) ||
+      (session.coreTurn.promptCount !== undefined && (!Number.isSafeInteger(session.coreTurn.promptCount) || session.coreTurn.promptCount < 2 ||
+        session.coreTurn.promptIndex === undefined || session.coreTurn.promptIndex + session.coreTurn.promptCount > session.messages.length ||
+        session.messages.slice(session.coreTurn.promptIndex,session.coreTurn.promptIndex+session.coreTurn.promptCount).some(message=>message.role!=='user'))) ||
       (session.coreTurn.ownerPid !== undefined && (!Number.isSafeInteger(session.coreTurn.ownerPid) || session.coreTurn.ownerPid < 1)))) {
       throw new Error('Invalid session Core turn identity.');
     }
     validateTranscript(session.messages);
     if (session.messageChain !== undefined) assertMessageChain(session.id, session.messages, session.messageChain);
+    if (session.planGeneration !== undefined && (typeof session.planGeneration !== 'string' ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(session.planGeneration)))
+      throw new Error('Invalid plan file generation.');
     if (session.plan !== undefined && !isTaskPlanSnapshot(session.plan)) {
       throw new Error('Invalid session task plan.');
     }
@@ -684,12 +805,15 @@ export class SessionStore {
   /** Single commit authority. Sync the log before advancing the manifest,
    * which never duplicates the conversation body. */
   private async commitTranscript(file: string, current: StoredSession | undefined, next: StoredSession): Promise<void> {
+    // Record the historical branch once, not the branch of a later picker invocation.
+    if (!current && next.gitBranch === undefined) next.gitBranch = await currentGitBranch(next.workspace);
+    if (!isValidSessionMemory(next.messages, next.sessionMemory)) delete next.sessionMemory;
     next.transcript = await recordTranscript(file, current, next);
     const { messages: _messages, messageChain: _chain, compactBoundary: _boundary, ...manifest } = next;
     await atomicWriteFile(file, JSON.stringify(manifest), { defaultMode: 0o600 });
   }
 
-  private async write(session: StoredSession, createOnly = false): Promise<void> {
+  private async write(session: StoredSession, createOnly = false, initialPlan?: string): Promise<void> {
     await this.ensureDirectory();
     const filePath = this.filePath(session.id);
     const lock = `${filePath}.lock`;
@@ -710,12 +834,34 @@ export class SessionStore {
       };
       const serialized = JSON.stringify(next);
       if (Buffer.byteLength(serialized, 'utf-8') > MAX_SESSION_BYTES) throw new Error('Session exceeds local storage limit.');
-      await this.commitTranscript(filePath, current, next);
+      // Publish a fork only after its independent document has been copied.
+      // The existing session writer lock fences competing target identities.
+      let copied: PlanFile | undefined;
+      let copiedDigest: string | undefined;
+      if (initialPlan !== undefined) {
+        if (!createOnly || current || session.subagent) throw new Error('Invalid fork plan copy.');
+        copied = new PlanFile(this.rootDir, session.id, session.workspace);
+        copiedDigest = (await copied.write(initialPlan, undefined, () => {})).digest;
+      }
+      try {
+        await this.commitTranscript(filePath, current, next);
+      } catch (error) {
+        // Only discard the exact copy when no manifest was published.
+        // An interrupted process may leave an inaccessible orphan; never
+        // overwrite a pre-existing destination plan on a retry.
+        if (copied && copiedDigest) {
+          const missing = await fs.lstat(filePath).then(() => false, err => (err as NodeJS.ErrnoException).code === 'ENOENT');
+          if (missing) await copied.discardUnpublished(copiedDigest);
+        }
+        throw error;
+      }
+      session.gitBranch = next.gitBranch;
       session.revision = next.revision;
       session.transcript = next.transcript;
       session.messageChain = next.messageChain;
       session.compactBoundary = next.compactBoundary;
       session.compaction = next.compaction;
+      session.sessionMemory = next.sessionMemory;
       await fs.chmod(filePath, 0o600);
       this.drafts.delete(session.id);
     } finally { await release(); }

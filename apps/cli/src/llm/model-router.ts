@@ -3,13 +3,17 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createDeepSeek } from '@ai-sdk/deepseek';
 import { wrapLanguageModel } from 'ai';
-import { chatImageMiddleware } from '@ocean/core';
+import { diagnosticProviderFetch } from '../observability/debugLog.js';
+import { chatImageMiddleware, buildModelCatalog, resolveConfiguredModel, resolveModelContextCapabilities, deriveModelContextBudget, type ModelContextCapabilities } from '@ocean/core';
 import type { ModelConfig, ModelProvider, CliConfig } from '../types.js';
 import type { LanguageModel } from 'ai';
+import { knownModelBlockingLimit } from './autoCompact.js';
 import { type ModelSelection, type ModelEffort, effortLevels, readModelSelection, writeModelSelection } from './modelSelection.js';
 
 interface ModelRouter {
-  getModel(modelId?: string): LanguageModel;
+  getModel(modelId?: string, purpose?: 'agent' | 'summary'): LanguageModel;
+  getCompactionOptions(modelId?: string): { contextWindow?: number; budget?: number; outputReserve?: number; toolReserve?: number; hardBudget?: number; summaryModel?: LanguageModel };
+  refreshModelCapabilities(modelId?: string): Promise<void>;
   resolveModel(modelId?: string): ModelConfig;
   listModels(): Array<{ id: string; provider: ModelProvider }>;
   getSelection(): ModelSelection;
@@ -24,43 +28,19 @@ interface ModelRouter {
 export function createModelRouter(config: CliConfig, options: { preferenceFile?: string; initialModel?: string } = {}): ModelRouter {
   const defaultProvider = config.defaultAiProvider || 'deepseek';
   
-  const allModels: Array<{ id: string; provider: ModelProvider }> = [];
-
-  const addModel = (modelStr: string | undefined, provider: ModelProvider) => {
-    if (!modelStr) return;
-    const models = modelStr.split(',').map(m => m.trim()).filter(Boolean);
-    for (const id of models) {
-      if (!allModels.some(m => m.id === id)) {
-        allModels.push({ id, provider });
-      }
-    }
-  };
-
-  addModel(config.deepseekModel, 'deepseek');
-  addModel(config.anthropicModel, 'anthropic');
-  addModel(config.geminiModel, 'gemini');
-  addModel(config.dashscopeModel, 'dashscope');
-  addModel(config.openaiModel, 'openai');
-  addModel(config.localModel, 'local');
+  const catalog = buildModelCatalog({
+    deepseek: { model: config.deepseekModel }, anthropic: { model: config.anthropicModel },
+    gemini: { model: config.geminiModel }, dashscope: { model: config.dashscopeModel },
+    openai: { model: config.openaiModel }, local: { model: config.localModel },
+  });
+  // The CLI picker keeps its historical single entry per model ID. Local
+  // explicit --model overrides remain supported against the configured provider.
+  const allModels = catalog.filter((model, index) => catalog.findIndex(entry => entry.id === model.id) === index);
 
   function resolveModel(modelId?: string): ModelConfig {
-    let selectedId = modelId;
-    let selectedProviderStr = defaultProvider;
-
-    if (modelId) {
-      const found = allModels.find(m => m.id === modelId);
-      if (found) {
-        selectedProviderStr = found.provider;
-      }
-    } else {
-      const found = allModels.find(m => m.provider === defaultProvider);
-      if (found) {
-        selectedId = found.id;
-      } else if (allModels.length > 0) {
-        selectedId = allModels[0].id;
-        selectedProviderStr = allModels[0].provider;
-      }
-    }
+    const { id: selectedId, provider: selectedProviderStr } = resolveConfiguredModel(catalog, defaultProvider, modelId, {
+      allowUnlistedModel: true, fallbackToFirst: true,
+    });
 
     const providerMap: Record<string, { baseURL: string; apiKey: string }> = {
       deepseek: {
@@ -94,7 +74,7 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
 
     return {
       id: selectedId,
-      provider: selectedProviderStr as ModelProvider,
+      provider: selectedProviderStr,
       baseURL: prov.baseURL,
       apiKey: prov.apiKey,
     };
@@ -119,21 +99,21 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
     selection = next;
   }
 
-  function getModel(modelId?: string) {
+  function getModel(modelId?: string, purpose: 'agent' | 'summary' = 'agent') {
     const resolved = resolveModel(modelId ?? selection.model ?? undefined);
     
     if (resolved.provider === 'anthropic') {
-      return createAnthropic({ apiKey: resolved.apiKey })(resolved.id);
+      return createAnthropic({ apiKey: resolved.apiKey, fetch: (input, init) => diagnosticProviderFetch('anthropic', purpose, input, init) })(resolved.id);
     }
     
     if (resolved.provider === 'gemini') {
-      return createGoogleGenerativeAI({ apiKey: resolved.apiKey })(resolved.id);
+      return createGoogleGenerativeAI({ apiKey: resolved.apiKey, fetch: (input, init) => diagnosticProviderFetch('gemini', purpose, input, init) })(resolved.id);
     }
 
     // Use the provider-native adapter already used by Gateway. OpenAI Chat
     // drops DeepSeek's reasoning_content on both input and output.
     if (resolved.provider === 'deepseek') {
-      const thinkingEnabled = config.deepseekThinking !== false;
+      const thinkingEnabled = purpose !== 'summary' && config.deepseekThinking !== false;
       const reasoningEffort = selection.effort ?? config.deepseekReasoningEffort ?? 'medium';
       const deepseek = createDeepSeek({
         baseURL: resolved.baseURL, apiKey: resolved.apiKey,
@@ -143,9 +123,9 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
             body.thinking = { type: thinkingEnabled ? 'enabled' : 'disabled' };
             if (thinkingEnabled) body.reasoning_effort = reasoningEffort;
             else delete body.reasoning_effort;
-            return globalThis.fetch(input, { ...init, body: JSON.stringify(body) });
+            return diagnosticProviderFetch('deepseek', purpose, input, { ...init, body: JSON.stringify(body) });
           }
-          return globalThis.fetch(input, init);
+          return diagnosticProviderFetch('deepseek', purpose, input, init);
         },
       });
       return wrapLanguageModel({ model: deepseek(resolved.id), middleware: chatImageMiddleware });
@@ -154,22 +134,84 @@ export function createModelRouter(config: CliConfig, options: { preferenceFile?:
     const model = createOpenAI({
       baseURL: resolved.baseURL,
       apiKey: resolved.apiKey || 'empty',
-      ...(resolved.provider === 'dashscope' && resolved.id.includes('deepseek') ? {
-        fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-          if (typeof init?.body === 'string') {
-            const body = JSON.parse(init.body);
-            body.enable_thinking = true;
-            return globalThis.fetch(input, { ...init, body: JSON.stringify(body) });
-          }
-          return globalThis.fetch(input, init);
-        },
-      } : {}),
+      fetch: async (input, init) => {
+        if (resolved.provider === 'dashscope' && resolved.id.includes('deepseek') && typeof init?.body === 'string') {
+          const body = JSON.parse(init.body);
+          body.enable_thinking = true;
+          return diagnosticProviderFetch('dashscope', purpose, input, { ...init, body: JSON.stringify(body) });
+        }
+        return diagnosticProviderFetch(resolved.provider, purpose, input, init);
+      },
     }).chat(resolved.id);
     return wrapLanguageModel({ model, middleware: chatImageMiddleware });
   }
 
+  // Only native documented metadata endpoints are queried automatically.
+  // Compatible endpoints need explicit capability configuration: their
+  // model-list schema does not standardize context limits. No prompts or
+  // tools are transmitted, no redirects, no paid generation calls.
+  const capabilityCache = new Map<string, { expiresAt: number; value?: ModelContextCapabilities; pending?: Promise<void> }>();
+  const capabilityKey = (model: ModelConfig) => JSON.stringify([model.provider, model.baseURL, model.id]);
+  async function refreshModelCapabilities(modelId?: string): Promise<void> {
+    const resolved = resolveModel(modelId ?? selection.model ?? undefined);
+    if (resolveModelContextCapabilities(resolved, process.env.OCEAN_MODEL_CONTEXT_WINDOWS)) return;
+    if (!resolved.apiKey || !['anthropic', 'gemini'].includes(resolved.provider)) return;
+    // The SDK's configured native adapters use their own base endpoints.
+    // Do not send a key to a metadata endpoint when an environment override
+    // could select a custom inference host.
+    if (resolved.provider === 'anthropic' && process.env.ANTHROPIC_BASE_URL) return;
+    if (resolved.provider === 'gemini' && process.env.GOOGLE_GENERATIVE_AI_BASE_URL) return;
+    const key = capabilityKey(resolved);
+    const cached = capabilityCache.get(key);
+    if (cached?.pending) return cached.pending;
+    if (cached && cached.expiresAt > Date.now()) return;
+    const entry: { expiresAt: number; value?: ModelContextCapabilities; pending?: Promise<void> } = { expiresAt: 0 };
+    capabilityCache.set(key, entry);
+    entry.pending = (async () => {
+      try {
+        // https://platform.claude.com/docs/en/api/http/models/retrieve
+        // https://ai.google.dev/api/models
+        const anthropic = resolved.provider === 'anthropic';
+        const id = encodeURIComponent(anthropic ? resolved.id : resolved.id.replace(/^models\//, ''));
+        const response = await fetch(anthropic
+          ? 'https://api.anthropic.com/v1/models/' + id
+          : 'https://generativelanguage.googleapis.com/v1beta/models/' + id, {
+          headers: anthropic
+            ? { 'Authorization': 'Bearer ' + resolved.apiKey, 'anthropic-version': '2026-10-21' }
+            : { 'x-goog-api-key': resolved.apiKey },
+          redirect: 'error', signal: AbortSignal.timeout(2500),
+        });
+        if (!response.ok) return;
+        const data = await response.json() as Record<string, unknown>;
+        const window = anthropic ? data.max_input_tokens : data.inputTokenLimit;
+        const output = anthropic ? data.max_tokens : data.outputTokenLimit;
+        if (typeof window !== 'number' || !Number.isSafeInteger(window) || window < 40000) return;
+        if (typeof output !== 'number' || !Number.isSafeInteger(output) || output < 1) return;
+        entry.value = { contextWindow: window, maxOutputTokens: Math.min(output, window - 1) };
+      } catch { /* Metadata unavailable: keep the existing bounded fallback. */ }
+      finally {
+        entry.expiresAt = Date.now() + (entry.value ? 60 * 60 * 1000 : 5 * 60 * 1000);
+        entry.pending = undefined;
+      }
+    })();
+    return entry.pending;
+  }
+
+  function getCompactionOptions(modelId?: string) {
+    const resolved = resolveModel(modelId ?? selection.model ?? undefined);
+    const cached = capabilityCache.get(capabilityKey(resolved));
+    const capabilities = resolveModelContextCapabilities(resolved, process.env.OCEAN_MODEL_CONTEXT_WINDOWS) ??
+      (cached && cached.expiresAt > Date.now() ? cached.value : undefined);
+    const summary = resolved.provider === 'deepseek' ? { summaryModel: getModel(resolved.id, 'summary') } : {};
+    // Match the reference client window when provider metadata is unavailable.
+    const budget = deriveModelContextBudget(capabilities ?? { contextWindow: 200_000 }, Number(process.env.OCEAN_AUTO_COMPACT_WINDOW));
+    return { ...summary, ...budget, hardBudget: knownModelBlockingLimit(budget) };
+  }
+
   return {
     getModel,
+    getCompactionOptions,
+    refreshModelCapabilities,
     resolveModel,
     listModels: () => allModels,
     getSelection: () => ({ ...selection }),

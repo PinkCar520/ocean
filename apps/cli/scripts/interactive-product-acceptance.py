@@ -18,6 +18,7 @@ import sys
 import tempfile
 import termios
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 import urllib.error
 import urllib.parse
@@ -77,6 +78,7 @@ def run():
         home, workspace = root / 'home', root / 'project'
         home.mkdir(mode=0o700)
         workspace.mkdir()
+        queue_release = threading.Event()
         (workspace / 'reference-fixture.txt').write_text('REFERENCE_CONTENT_UNIQUE_9182')
         (workspace / 'range.txt').write_text('RANGE_EXCLUDED_FIRST\nRANGE_SELECTED_MIDDLE\nRANGE_EXCLUDED_LAST')
         (workspace / 'space dir').mkdir()
@@ -104,6 +106,9 @@ def run():
             mcp_file = home / '.ocean/mcp.json'
             mcp_file.write_text(json.dumps({'mcpServers': {'fixture': {'command': 'node', 'args': [str(ROOT / 'apps/cli/src/mcp/fixtures/echo.mjs')], 'enabled': True}}}))
             mcp_file.chmod(0o600)
+        if SLASH_ONLY:
+            (workspace / 'package.json').write_text(json.dumps({'private': True, 'scripts': {'fixture': 'node fixture.cjs'}}))
+            (workspace / 'fixture.cjs').write_text("console.log('BASH_REUSE_' + process.argv[2]);\n")
         exchanges, requests, model_ids = [], [], []
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -157,7 +162,7 @@ def run():
                         frames = [event({'role': 'assistant', 'reasoning_content': 'fixture reasoning '}),
                                   event({'reasoning_content': 'before tool 推理'}),
                                   event({'tool_calls': [{'index': 0, 'id': call_id, 'type': 'function',
-                                      'function': {'name': 'file_write', 'arguments': args[:9]}}]}),
+                                      'function': {'name': 'Write', 'arguments': args[:9]}}]}),
                                   event({'tool_calls': [{'index': 0, 'function': {'arguments': args[9:]}}]}),
                                   event({}, 'tool_calls')]
                     data = (''.join(frames) + 'data: [DONE]\n\n').encode('utf-8')
@@ -200,14 +205,20 @@ def run():
                 elif 'STATE_PLAN_CASE' in json.dumps(user):
                     assert body['model'] == 'pty-alternate', 'selected model did not reach provider'
                     if tool_result:
-                        assert 'ACCEPTANCE_TASK_ALPHA' in json.dumps(messages[user_index + 1:]), 'task tool result missing'
-                        delta, reason = {'role': 'assistant', 'content': 'STATE_PLAN_COMPLETE'}, 'stop'
+                        receipts = [m for m in messages[user_index + 1:] if m['role'] == 'tool']
+                        assert 'ACCEPTANCE_TASK_ALPHA' in json.dumps(receipts), 'task tool result missing'
+                        assert json.loads(receipts[0]['content'])['mode'] == 'auto', 'task tracking changed permission mode'
+                        if len(receipts) == 1:
+                            delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'plan-git-status', 'type': 'function', 'function': {'name': 'Bash', 'arguments': json.dumps({'command': 'git status --short', 'cwd': str(workspace)})}}]}, 'tool_calls'
+                        else:
+                            assert len(receipts) == 2 and 'reference-fixture.txt' in json.dumps(receipts[1]), 'absolute cwd Git discovery was not executed'
+                            delta, reason = {'role': 'assistant', 'content': 'STATE_PLAN_COMPLETE'}, 'stop'
                     else:
                         delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'plan-fixture', 'type': 'function', 'function': {'name': 'task_plan', 'arguments': json.dumps({'action': 'start', 'subjects': ['ACCEPTANCE_TASK_ALPHA', 'ACCEPTANCE_TASK_BETA']})}}]}, 'tool_calls'
                 elif any(marker in json.dumps(user) for marker in ('STATE_UPDATE_CASE', 'STATE_EXIT_PLAN_CASE', 'STATE_SKILL_CALL_CASE', 'STATE_MCP_CALL_CASE')):
                     marker, tool_name, arguments, expected, reply = next(row for row in [
                         ('STATE_UPDATE_CASE', 'task_plan', {'action': 'update', 'id': '1', 'status': 'done'}, 'done', 'STATE_UPDATE_COMPLETE'),
-                        ('STATE_EXIT_PLAN_CASE', 'task_plan', {'action': 'exit'}, 'Plan mode ended', 'STATE_EXIT_PLAN_COMPLETE'),
+                        ('STATE_EXIT_PLAN_CASE', 'task_plan', {'action': 'exit'}, 'Task list cleared', 'STATE_EXIT_PLAN_COMPLETE'),
                         ('STATE_SKILL_CALL_CASE', 'activate_skill', {'skill_name': 'acceptance-fixture'}, 'Fixture guidance.', 'STATE_SKILL_CALL_COMPLETE'),
                         ('STATE_MCP_CALL_CASE', 'mcp__fixture__echo', {'text': 'ACCEPTANCE_ECHO_UNIQUE_73'}, 'ACCEPTANCE_ECHO_UNIQUE_73', 'STATE_MCP_CALL_COMPLETE'),
                     ] if row[0] in json.dumps(user))
@@ -218,6 +229,33 @@ def run():
                     else:
                         assert any(tool.get('function', {}).get('name') == tool_name for tool in body.get('tools', [])), 'tool not exposed: ' + tool_name
                         delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': marker.lower(), 'type': 'function', 'function': {'name': tool_name, 'arguments': json.dumps(arguments)}}]}, 'tool_calls'
+                elif any(marker in json.dumps(user) for marker in ('BASH_RULE_FIRST', 'BASH_RULE_SECOND', 'BASH_READ_CASE')):
+                    marker, command, expected, reply = next(row for row in [
+                        ('BASH_RULE_FIRST', 'npm run fixture -- first', 'BASH_REUSE_first', 'BASH_RULE_FIRST_COMPLETE'),
+                        ('BASH_RULE_SECOND', 'npm run fixture -- second', 'BASH_REUSE_second', 'BASH_RULE_SECOND_COMPLETE'),
+                        ('BASH_READ_CASE', 'cat reference-fixture.txt', 'REFERENCE_CONTENT_UNIQUE_9182', 'BASH_READ_COMPLETE'),
+                    ] if row[0] in json.dumps(user))
+                    if tool_result:
+                        assert expected in json.dumps([m['content'] for m in messages[user_index + 1:] if m['role'] == 'tool']), 'missing actual Bash receipt'
+                        delta, reason = {'role': 'assistant', 'content': reply}, 'stop'
+                    else:
+                        delta, reason = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': marker.lower(), 'type': 'function', 'function': {'name': 'Bash', 'arguments': json.dumps({'command': command})}}]}, 'tool_calls'
+                elif 'DIAGNOSTICS_DIAGNOSE_CASE' in json.dumps(user):
+                    assert '# Debug Skill' in json.dumps(user), 'diagnosis was not routed through the bundled skill'
+                    assert 'api_query' in json.dumps(user), 'diagnosis did not receive captured API evidence'
+                    delta, reason = {'role': 'assistant', 'content': 'DIAGNOSTICS_DIAGNOSE_COMPLETE'}, 'stop'
+                elif 'DIAGNOSTICS_SEED_CASE' in json.dumps(user):
+                    delta, reason = {'role': 'assistant', 'content': 'DIAGNOSTICS_SEED_REPLY'}, 'stop'
+                elif 'QUEUE_HOLD_CASE' in json.dumps(user):
+                    assert queue_release.wait(30), 'queued-input fixture was not released'
+                    delta, reason = {'role': 'assistant', 'content': 'QUEUE_HOLD_REPLY'}, 'stop'
+                elif 'QUEUE_BATCH_CASE' in json.dumps(user):
+                    assert 'QUEUE_NEXT_CASE' in json.dumps(messages), 'first batched prompt missing'
+                    delta, reason = {'role': 'assistant', 'content': 'QUEUE_NEXT_REPLY'}, 'stop'
+                elif 'QUEUE_NEXT_CASE' in json.dumps(user):
+                    delta, reason = {'role': 'assistant', 'content': 'QUEUE_NEXT_REPLY'}, 'stop'
+                elif 'QUEUE_LAST_CASE' in json.dumps(user):
+                    delta, reason = {'role': 'assistant', 'content': 'QUEUE_LAST_REPLY'}, 'stop'
                 elif 'SLASH_SESSION_CASE' in json.dumps(user):
                     delta, reason = {'role': 'assistant', 'content': 'SLASH_SESSION_REPLY'}, 'stop'
                 elif tool_result:
@@ -227,7 +265,7 @@ def run():
                     name = 'denied.txt' if denied else 'allowed.txt'
                     delta = {'role': 'assistant', 'tool_calls': [{
                         'index': 0, 'id': 'call-deny' if denied else 'call-allow', 'type': 'function',
-                        'function': {'name': 'file_write', 'arguments': json.dumps({'path': name, 'content': 'fixture content'})}
+                        'function': {'name': 'Write', 'arguments': json.dumps({'path': name, 'content': 'fixture content'})}
                     }]}
                     reason = 'tool_calls'
                 def chunk(d, finish):
@@ -244,9 +282,11 @@ def run():
         url = 'http://127.0.0.1:' + str(server.server_port)
         env = {k: v for k, v in os.environ.items() if k in ('PATH', 'USER', 'TMPDIR', 'LANG', 'LC_ALL')}
         env.update(HOME=str(home), USERPROFILE=str(home), TERM='xterm-256color', NO_COLOR='1',
-                   LANG='en_US.UTF-8', OCEAN_GATEWAY_URL=url, OCEAN_USER_ID='pty-test',
+                   LANG='en_US.UTF-8', OCEAN_GATEWAY_URL=url, OCEAN_WEB_URL='', OCEAN_USER_ID='pty-test',
                    DEFAULT_AI_PROVIDER='local', LOCAL_API_KEY='fixture', LOCAL_MODEL='pty-fixture',
                    LOCAL_BASE_URL=url + '/v1')
+        if SLASH_ONLY:
+            env['TMPDIR'] = str(root)  # Keep private diagnostic/export artifacts inside the fixture.
         if STATE_ONLY or MCP_ONLY:
             env['LOCAL_MODEL'] = 'pty-fixture,pty-alternate'
         if not (BROWSER or SLASH_ONLY or STATE_ONLY or MCP_ONLY):
@@ -307,11 +347,19 @@ def run():
             time.sleep(0.2)
             raw_ready()
         def call(url):
-            try:
-                with urllib.request.urlopen(url, timeout=5) as response:
-                    return response.status
-            except urllib.error.HTTPError as error:
-                return error.code
+            def request_status():
+                try:
+                    with urllib.request.urlopen(url, timeout=5) as response:
+                        return response.status
+                except urllib.error.HTTPError as error:
+                    return error.code
+            # Drain the PTY while OAuth is waiting so the spinner cannot fill
+            # the terminal buffer and block the CLI callback server.
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                pending = executor.submit(request_status)
+                while not pending.done() and pump():
+                    pass
+                return pending.result()
         def command(*args):
             return subprocess.run(['node', str(ENTRY), *args], cwd=workspace, env=env,
                                   capture_output=True, text=True, timeout=15, check=True).stdout
@@ -354,10 +402,30 @@ def run():
                 assert call(params['redirect_uri'][0] + '?' + urllib.parse.urlencode({'code': 'second', 'state': params['state'][0]})) == 200
                 wait(lambda s: 'Type your query' in s, 'interactive host restored after slash login')
                 assert len(exchanges) == 2 and exchanges[1]['code'] == 'second'
+            send(b'?')
+            wait(lambda s: 'Help' in s and 'Get started' in s and 'Keyboard shortcuts' in s and 'Esc Close' in s, 'empty prompt help shortcut')
+            close_panel('Escape closes help')
             query('/help')
-            wait(lambda s: 'Available Commands:' in s and '/add-dir' in s and '/quit' in s, 'complete slash help')
-            query('/whoami')
-            wait(lambda s: 'Status: Logged In' in s and 'Identity:' in s, 'slash whoami')
+            wait(lambda s: 'Help' in s and 'Get started' in s and 'Esc Close' in s, 'help overview')
+            send(b'\t')
+            wait(lambda s: 'Open help from an empty prompt' in s and 'Submit a message or confirm a selection' in s, 'help keyboard shortcuts')
+            send(b'\t')
+            wait(lambda s: 'Built-in commands' in s and '/permissions' in s and 'Enter Insert' in s, 'help commands')
+            send(b'\x1b[6~')
+            wait(lambda s: 'Showing 8–21 of 23' in s and '/add-dir' in s, 'help first command page')
+            send(b'\x1b[6~')
+            wait(lambda s: 'Showing 10–23 of 23' in s and '/quit' in s, 'help final command page')
+            close_panel('Escape closes command help')
+            query('/help logout')
+            wait(lambda s: 'Built-in commands' in s and '/logout' in s and 'Remove local credentials' in s, 'help explicit command lookup')
+            send(b'\r')
+            wait(lambda s: re.search(r'❯\s+/logout', s), 'help inserts without running')
+            send(b'\x15')
+            wait(lambda s: 'Type your query' in s, 'composer after dismissing staged command')
+            query('/status')
+            wait(lambda s: re.search(r'Login\s+Logged in\b', s) and re.search(r'Identity\s+\S+', s) and 'Esc Close' in s, 'slash status account panel')
+            send(b'\x1b')
+            wait(lambda s: 'Type your query' in s, 'composer after status panel closes')
             if MCP_ONLY:
                 # Independent provider/tool path: no panel navigation or other
                 # state-suite prerequisites can prevent an MCP call from being tested.
@@ -399,15 +467,16 @@ def run():
                 query('STATE_PLAN_CASE')
                 outcome = wait(lambda s: 'approval' if 'Do you want to proceed?' in s else 'done' if 'STATE_PLAN_COMPLETE' in s else None, 'plan tool execution')
                 if outcome == 'approval':
+                    assert len(requests) == 1, 'read-only Git discovery unexpectedly required approval'
                     send(b'1')
-                wait(lambda s: 'STATE_PLAN_COMPLETE' in s and 'Type your query' in s, 'plan tool settled')
-                assert model_ids == ['pty-alternate', 'pty-alternate']
+                wait(lambda s: 'STATE_PLAN_COMPLETE' in s and 'Type your query' in s, 'task list and absolute cwd Git discovery settled')
+                assert model_ids == ['pty-alternate'] * 3
                 sessions = [read_session(file) for file in (home / '.ocean/sessions').glob('*.json') if not file.name.startswith('journal-')]
                 plan = next(session['plan'] for session in sessions if 'STATE_PLAN_CASE' in json.dumps(session.get('messages', [])))
                 assert [task['subject'] for task in plan['tasks']] == ['ACCEPTANCE_TASK_ALPHA', 'ACCEPTANCE_TASK_BETA']
                 assert all(task['status'] == 'todo' for task in plan['tasks'])
                 query('/tasks')
-                wait(lambda s: 'Plan mode: plan' in s and 'ACCEPTANCE_TASK_ALPHA' in s and 'ACCEPTANCE_TASK_BETA' in s and 'Type your query' in s, 'persisted task list displayed')
+                wait(lambda s: 'Task list' in s and 'ACCEPTANCE_TASK_ALPHA' in s and 'ACCEPTANCE_TASK_BETA' in s and 'Type your query' in s, 'persisted task list displayed')
                 def real_turn(prompt, reply):
                     before = len(requests)
                     query(prompt)
@@ -483,7 +552,7 @@ def run():
                 wait(lambda s: 'Manage MCP servers' in s and '1 tools' in s, 'MCP list restored')
                 close_panel('populated MCP panel closed')
                 real_turn('STATE_MCP_CALL_CASE', 'STATE_MCP_CALL_COMPLETE')
-                assert len(requests) == 11 and model_ids == ['pty-alternate'] * 11, 'local state commands dispatched extra model requests or selected model drifted'
+                assert len(requests) == 12 and model_ids == ['pty-alternate'] * 12, 'local state commands dispatched extra model requests or selected model drifted'
                 query('/exit')
                 wait(lambda s: 'Resume this session with:' in s, 'state suite session exit')
                 deadline = time.monotonic() + 10
@@ -590,7 +659,9 @@ def run():
                 query('/skills')
                 wait(lambda s: 'No skills loaded' in s and 'Esc to close' in s, 'removed directory Skill no longer discoverable')
                 close_panel('removed directory Skills panel closed')
-                check('/resume', 'Usage: /resume <session-id>')
+                query('/resume')
+                wait(lambda s: 'No conversations found to resume' in s, 'empty resume picker')
+                close_panel('empty resume picker cancelled')
                 check('/unregistered-fixture-command', 'Unknown command: /unregistered-fixture-command')
                 query('/skills')
                 wait(lambda s: 'Search skills' in s and 'Esc to close' in s, 'skills panel opened')
@@ -612,11 +683,28 @@ def run():
                 query('SLASH_SESSION_CASE')
                 wait(lambda s: 'SLASH_SESSION_REPLY' in s and 'Type your query' in s, 'real session seed')
                 assert len(requests) == 1
+                # Exercise the actual App input router in the compiled native
+                # terminal, not just the imperative ScrollBox handle.
+                send(b'RS02_HISTORY_DRAFT')
+                wait(lambda s: re.search(r'❯\s+RS02_HISTORY_DRAFT', s), 'draft before history browsing')
+                send(b'\x1b[5~')
+                wait(lambda s: 'Earlier conversation' in s and 'SLASH_SESSION_CASE' in s and 'RS02_HISTORY_DRAFT' in s, 'PageUp opens rich history with draft preserved')
+                send(b'\x1b[6~')
+                wait(lambda s: 'SLASH_SESSION_REPLY' in s and re.search(r'❯\s+RS02_HISTORY_DRAFT', s), 'PageDown returns to live composer')
+                send(b'\x15')
+                wait(lambda s: 'Type your query' in s, 'clear preserved draft')
+                assert len(requests) == 1, 'history browsing dispatched a model request'
+                print('PASS native PageUp/PageDown conversation history and composer draft preservation', flush=True)
+                send(b'\x0f')
+                wait(lambda s: 'Conversation record' in s and 'SLASH_SESSION_REPLY' in s and 'pty-fixture' in s, 'open detailed conversation record')
+                send(b'\x1b[D')
+                wait(lambda s: 'Conversation record' in s and 'SLASH_SESSION_CASE' in s, 'browse earlier user prompt')
+                close_panel('close conversation record')
+                assert len(requests) == 1, 'opening conversation record called the model'
                 session_files = list((home / '.ocean/sessions').glob('*.json'))
                 saved = [(file, read_session(file)) for file in session_files if not file.name.startswith('journal-')]
                 original_file, original = next((file, session) for file, session in saved if 'SLASH_SESSION_CASE' in json.dumps(session.get('messages', [])))
                 original_id = original['id']
-                check('/sessions', original_id)
                 query('/new')
                 match = wait(lambda s: re.search(r'Started session ([0-9a-f-]{36})', s), 'new session id')
                 assert match.group(1) != original_id
@@ -633,15 +721,80 @@ def run():
                 records = [json.loads(line) for line in history_files[0].read_text().splitlines()]
                 assert any(r['display'] == 'SLASH_SESSION_CASE' and r['sessionId'] == original_id for r in records)
                 assert any(r['display'] == '/mcp' for r in records)
-                check('/resume ' + original_id, 'Resumed ')
-                wait(lambda s: 'SLASH_SESSION_REPLY' in s, 'restored session content')
+                query('/resume')
+                wait(lambda s: 'Search conversations' in s and 'SLASH_SESSION_CASE' in s, 'resume picker')
+                send(b'SLASH_SESSION_CASE')
+                wait(lambda s: 'SLASH_SESSION_CASE' in s and 'Ctrl+V preview' in s, 'resume search')
+                send(b'\x16')
+                wait(lambda s: 'Session preview:' in s and 'SLASH_SESSION_REPLY' in s, 'resume preview')
+                send(b'\r')
+                wait(lambda s: 'Resumed ' in s and 'SLASH_SESSION_REPLY' in s and 'Type your query' in s, 'restored session content')
+                assert len(requests) == 1, 'resume picker unexpectedly called model'
+                check('/continue ' + original_id, 'Resumed ')
                 check('/clear', 'Conversation cleared')
                 assert read_session(original_file)['messages'] == [], 'clear did not persist'
-                check('/logout', 'Successfully logged out. Credentials removed.')
+                query('BASH_RULE_FIRST')
+                wait(lambda s: "don't ask again for npm run fixture commands in this project" in re.sub(r'\s+', ' ', s), 'Bash persistent prefix choice')
+                send(b'2')
+                wait(lambda s: 'BASH_RULE_FIRST_COMPLETE' in s and 'Type your query' in s, 'Bash first actual receipt')
+                assert 'Bash(npm run fixture:*)' in json.loads((workspace / '.ocean/settings.local.json').read_text())['allow']
+                check('/new', 'Started session')
+                for prompt, reply in [('BASH_RULE_SECOND', 'BASH_RULE_SECOND_COMPLETE'), ('BASH_READ_CASE', 'BASH_READ_COMPLETE')]:
+                    query(prompt)
+                    result = wait(lambda s: 'unexpected-approval' if 'Do you want to proceed?' in s else 'done' if reply in s and 'Type your query' in s else None, prompt)
+                    assert result == 'done', 'repeated or read-only Bash command unexpectedly asked approval'
+                print('PASS native persistent Bash prefix across sessions and actual read-only Bash result', flush=True)
+
+                # Reuse the actual compiled Ink host, authenticated loopback provider,
+                # and independent filesystem assertions. No paid requests or new runner.
+                baseline = len(requests)
+                assert baseline == 7
+                check('/new', 'Started session')
+                check('/debug', 'Earlier activity was not captured')
+                query('DIAGNOSTICS_SEED_CASE')
+                wait(lambda s: 'DIAGNOSTICS_SEED_REPLY' in s and 'Type your query' in s, 'diagnostic seed settled')
+                assert len(requests) == baseline + 1
+                check('/debug tail', 'Recent diagnostic events:')
+                check('/debug export', 'Session diagnostic bundle exported:')
+                bundles = list(root.glob('ocean-diagnostic-export-*/diagnostics.json'))
+                assert len(bundles) == 1
+                bundle = json.loads(bundles[0].read_text())
+                events = bundle['events']
+                assert bundle['scope'] == 'session' and not bundle['truncated']
+                assert {'api_query', 'provider.request', 'provider.headers', 'api_request', 'trace.span'} <= {e['event'] for e in events}
+                scopes = {e['diagnosticScope'] for e in events}
+                assert len(scopes) == 1 and re.fullmatch(r'[0-9a-f]{64}', next(iter(scopes)))
+                assert 'DIAGNOSTICS_SEED_CASE' not in bundles[0].read_text()
+                assert 'DIAGNOSTICS_SEED_REPLY' not in bundles[0].read_text()
+                assert bundles[0].stat().st_mode & 0o777 == 0o600
+                check('/debug perfetto', 'Session diagnostic bundle exported:')
+                traces = list(root.glob('ocean-diagnostic-export-*/trace.json'))
+                assert len(traces) == 1
+                timeline = json.loads(traces[0].read_text())
+                assert timeline['metadata']['scope'] == 'session'
+                assert any(e['name'] == 'ocean.model.call' and e['ph'] == 'X' for e in timeline['traceEvents'])
+                assert traces[0].stat().st_mode & 0o777 == 0o600
+                check('/export ../escape', 'Invalid export filename')
+                check('/export diagnostic-conversation.txt', 'Conversation exported to:')
+                conversations = list(root.glob('ocean-conversation-export-*/diagnostic-conversation.txt'))
+                assert len(conversations) == 1
+                assert 'DIAGNOSTICS_SEED_CASE' in conversations[0].read_text()
+                assert 'DIAGNOSTICS_SEED_REPLY' in conversations[0].read_text()
+                assert conversations[0].stat().st_mode & 0o777 == 0o600
+                query('/debug diagnose DIAGNOSTICS_DIAGNOSE_CASE')
+                wait(lambda s: 'DIAGNOSTICS_DIAGNOSE_COMPLETE' in s and 'Type your query' in s, 'diagnosis model response')
+                assert len(requests) == baseline + 2
+                check('/new', 'Started session')
+                check('/debug export', 'Session diagnostic bundle exported:')
+                fresh = set(root.glob('ocean-diagnostic-export-*/diagnostics.json')) - set(bundles)
+                assert len(fresh) == 1
+                fresh_events = json.loads(fresh.pop().read_text())['events']
+                assert all(e.get('diagnosticScope') not in scopes for e in fresh_events), 'previous session diagnostics leaked'
+                print('PASS native Diagnostics activation, tail, export, Perfetto, conversation export, diagnosis and session isolation', flush=True)
+                query('/logout')
+                wait(lambda s: 'Successfully logged out from your Ocean account.' in s, 'slash logout')
                 assert not creds.exists(), 'slash logout left credentials'
-                check('/whoami', 'Status: Not Logged In')
-                assert len(requests) == 1, 'command dispatched an extra model request'
-                query('/quit')
+                assert len(requests) == baseline + 2, 'command dispatched an extra model request'
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
                     pump()
@@ -650,7 +803,8 @@ def run():
                         reaped = True
                         assert os.waitstatus_to_exitcode(status) == 0
                         break
-                assert reaped, 'slash quit did not exit'
+                assert reaped, 'slash logout did not exit'
+                assert 'Not logged in' in command('status')
                 print('PASS compiled CLI slash command and session state acceptance', flush=True)
                 return
 
@@ -691,12 +845,12 @@ def run():
             wait(lambda s: 'Tools recently denied by Ocean' in s, 'return to denials list')
             close_panel('permissions dismissed after denial review')
             assert len(requests) == 4 and not (workspace / 'denied.txt').exists(), 'denial review must not grant or execute the tool'
+            # Denial intentionally leaves the interrupted turn recoverable.
+            # Both OAuth modes need a fresh session for subsequent execution.
+            query('/new')
+            wait(lambda s: 'Started session ' in s and 'Type your query' in s, 'fresh session after interrupted denial')
+            assert len(requests) == 4, 'creating a session must not contact the provider'
             if not BROWSER:
-                # Denial intentionally leaves the interrupted turn recoverable.
-                # Test a separate user's new session, not an implicit abandon/retry.
-                query('/new')
-                wait(lambda s: 'Started session ' in s and 'Type your query' in s, 'fresh session after interrupted denial')
-                assert len(requests) == 4, 'creating a session must not contact the provider'
                 query('/model deepseek-flash')
                 wait(lambda s: 'Selected model: deepseek-flash' in s and 'Type your query' in s, 'native DeepSeek selected')
                 before = len(requests)
@@ -716,6 +870,32 @@ def run():
                            and 'deepseek-approval-fixture' in json.dumps(session['messages'])
                            for session in saved)
                 print('PASS native DeepSeek fragmented SSE, real approval, tool receipt and final reply', flush=True)
+            # Exercise the actual compiled REPL while a real HTTP turn is
+            # held open. Local slash command must remain between user turns.
+            before = len(requests)
+            query('QUEUE_HOLD_CASE')
+            wait(lambda s: len(requests) == before + 1 and 'Type a follow-up to queue' in s, 'queue first active turn')
+            query('QUEUE_NEXT_CASE')
+            wait(lambda s: '1 pending' in s, 'queue first follow-up')
+            query('QUEUE_BATCH_CASE')
+            wait(lambda s: '2 pending' in s, 'queue second same-mode prompt')
+            query('/status')
+            wait(lambda s: '3 pending' in s, 'queue local command')
+            query('QUEUE_LAST_CASE')
+            wait(lambda s: '4 pending' in s, 'queue last follow-up')
+            assert len(requests) == before + 1, 'queued input overtook active turn'
+            send(b'\x07')
+            wait(lambda s: 'Queue paused' in s, 'queue paused')
+            queue_release.set()
+            wait(lambda s: 'QUEUE_HOLD_REPLY' in s and 'Type your query' in s, 'first turn settled while queue paused')
+            assert len(requests) == before + 1, 'paused queue dispatched'
+            send(b'\x07')
+            wait(lambda s: 'QUEUE_LAST_REPLY' in s and 'Type your query' in s, 'queue drained')
+            assert len(requests) == before + 3, 'queue duplicated or lost a prompt'
+            for messages, marker in zip(requests[before:], ('QUEUE_HOLD_CASE','QUEUE_BATCH_CASE','QUEUE_LAST_CASE')):
+                user = next(m['content'] for m in reversed(messages) if m['role'] == 'user')
+                assert marker in json.dumps(user), 'queue ordering changed'
+            print('PASS compiled CLI guarded FIFO, pause/resume and slash isolation', flush=True)
             query('/exit')
             wait(lambda s: 'Resume this session with:' in s, 'session exit')
             deadline = time.monotonic() + 10
@@ -730,13 +910,14 @@ def run():
             sessions = list((home / '.ocean/sessions').glob('*.json'))
             persisted = [read_session(p) for p in sessions if not p.name.startswith('journal-')]
             assert any('ALLOW_CASE' in json.dumps(s.get('messages', [])) and 'DENY_CASE' in json.dumps(s.get('messages', [])) for s in persisted)
-            identity = command('whoami')
+            assert any(all(marker in json.dumps(s.get('messages', [])) for marker in ('QUEUE_HOLD_REPLY','QUEUE_NEXT_REPLY','QUEUE_LAST_REPLY')) for s in persisted), 'queue replies were not committed to one session'
+            identity = command('status')
             assert 'Logged In' in identity
             if BROWSER:
                 assert os.environ['OCEAN_BROWSER_AUTH_WORK_ID'] in identity
             command('logout')
             assert not creds.exists()
-            assert 'Not logged in' in command('whoami')
+            assert 'Not logged in' in command('status')
             print('PASS compiled CLI ' + ('Chromium and real Gateway OAuth' if BROWSER else 'fixture OAuth') + ', trust, approval/denial, tool effects, session exit and logout')
         finally:
             evidence = 'mcp-product' if MCP_ONLY else 'state-product' if STATE_ONLY else 'slash-product' if SLASH_ONLY else 'interactive-product'
