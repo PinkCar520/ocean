@@ -29,7 +29,6 @@ const MAX_READ_BYTES = 2 * 1024 * 1024;
 const MAX_READ_LINES = 1_000;
 const MAX_READ_CHARS = 100_000;
 const MAX_GREP_LINE_CHARS = 500;
-const MAX_GLOB_RESULTS = 100;
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
 
 function throwIfAborted(context: ToolContext): void {
@@ -711,81 +710,6 @@ export function createGrepTool(canRead?: (file: string) => boolean) {
 }
 
 // ─── Glob Tool ────────────────────────────────────────────────
-
-export function createGlobTool(canRead?: (file: string) => boolean) {
-  return {
-    name: 'glob',
-    description: 'Fast file pattern matching. Similar to glob "*.ts" or "**/*.tsx".',
-    inputSchema: z.object({
-      pattern: z.string().describe('Glob pattern (e.g. "**/*.ts")'),
-      path: z.string().optional().describe('Directory to search in (defaults to cwd)'),
-    }),
-    async execute(input: { pattern: string; path?: string }, ctx: ToolContext): Promise<ToolResult> {
-      try {
-        const security = new SecurityEngine(ctx.cwd, ctx.additionalWorkingRoots, ctx.authorizeExternalRead);
-        const lexicalSearchPath = path.resolve(await fs.realpath(ctx.cwd), input.path ?? '.');
-        security.assertReadablePath(lexicalSearchPath);
-        const searchPath = await security.resolveReadablePath(input.path ?? '.');
-        if (canRead && (!canRead(lexicalSearchPath) || !canRead(searchPath))) throw new Error('Search path denied by active read policy.');
-        assertExternalSearchPattern(input.pattern, ctx);
-        const matches = await globFn(input.pattern, {
-          cwd: searchPath,
-          nodir: true,
-          ignore: ['**/.git/**', '**/node_modules/**', '**/.ocean/worktrees/**'],
-        });
-        const safeMatches: string[] = [];
-        let truncated = false;
-        // Reference Glob deliberately ignores repository ignore rules by
-        // default; unlike Grep it is a filename discovery tool. Read policy
-        // and the existing protected-directory exclusions remain mandatory.
-        for (const match of matches.sort()) {
-          throwIfAborted(ctx);
-          try {
-            const file = path.join(searchPath, match);
-            const lexicalFile = path.join(lexicalSearchPath, match);
-            if (canRead && (!canRead(lexicalFile) || !canRead(file))) continue;
-            security.assertReadablePath(lexicalFile);
-            const safeFile = await security.resolveReadablePath(lexicalFile);
-            if (canRead && !canRead(safeFile)) continue;
-            if (!ctx.referenceDiscovery && safeMatches.length >= MAX_GLOB_RESULTS) { truncated = true; break; }
-            safeMatches.push(match);
-          } catch {
-            // Ignore symlinks that resolve outside the workspace.
-          }
-        }
-
-        return {
-          data: { files: safeMatches, count: safeMatches.length, ...(truncated && { truncated: true, message: 'More files matched; narrow the glob pattern or search path.' }) },
-          ui: {
-            uiType: 'code_block',
-            props: {
-              command: `glob "${input.pattern}"`,
-              output: safeMatches.length > 0
-                ? safeMatches.map(f => `- ${f}`).join('\n') + (truncated ? '\n[More files matched; narrow the glob pattern or search path.]' : '')
-                : 'No files matched the pattern',
-              status: safeMatches.length > 0 ? 'success' as const : 'warning' as const,
-              language: 'text',
-            },
-          },
-        };
-      } catch (err: any) {
-        return {
-          data: null,
-          error: err.message,
-          ui: {
-            uiType: 'code_block',
-            props: {
-              command: `glob "${input.pattern}"`,
-              output: err.message,
-              status: 'error' as const,
-              language: 'text',
-            },
-          },
-        };
-      }
-    },
-  };
-}
 
 /** Explicit notebook tool sharing the bounded Read executor and session snapshot. */
 export function createNotebookReadTool(snapshots: NotebookSnapshots) {

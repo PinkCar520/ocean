@@ -64,7 +64,7 @@ it('does not advertise unsupported prompt capabilities ahead of tool migration',
   expect(definitions.Read.description).not.toContain('PDF')
   expect(definitions.Grep.description).toContain('JavaScript RegExp')
   expect(definitions.Grep.description).not.toContain('multiline: true')
-  expect(definitions.Glob.description).toContain('lexicographically')
+  expect(definitions.Glob.description).toContain('modification time')
   expect(definitions.Edit.description).not.toContain('error if you attempt an edit without reading')
 })
 

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -252,6 +252,22 @@ describe('CLI file_read tool', () => {
     await expect(tools.file_write.execute({ path: 'alias.txt', content: 'changed' }, {})).resolves.toMatchObject({ error: expect.any(String) });
     expect(await tools.file_write.additionalPermission?.({ path: '.gitconfig', content: 'config' })).toBe('ask');
     expect(await tools.file_write.additionalPermission?.({ path: 'public.txt', content: 'ok' })).toBeUndefined();
+  });
+
+  it('uses the migrated Glob module for modification-time ordering and hidden file discovery', async () => {
+    const workspace = await realpath(await createWorkspace());
+    await writeFile(path.join(workspace, 'a.txt'), 'new');
+    await writeFile(path.join(workspace, '.z.txt'), 'old');
+    await utimes(path.join(workspace, 'a.txt'), 2000, 2000);
+    await utimes(path.join(workspace, '.z.txt'), 1000, 1000);
+    const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'glob-reference' });
+    await expect(tools.glob.execute({ pattern: '*.txt' }, {})).resolves.toMatchObject({
+      data: { files: ['.z.txt', 'a.txt'], count: 2, durationMs: expect.any(Number) },
+    });
+    await expect(tools.glob.execute({ pattern: '{../outside,src}/**/*.txt' }, {})).resolves.toMatchObject({ error: expect.any(String) });
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await expect(tools.glob.execute({ pattern: '*.txt' }, { abortSignal: cancelled.signal })).resolves.toMatchObject({ error: expect.any(String) });
   });
 
   it('filters denied and ask-only files from actual CLI Grep and Glob results', async () => {
