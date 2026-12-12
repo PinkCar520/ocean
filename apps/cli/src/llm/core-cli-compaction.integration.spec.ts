@@ -55,7 +55,7 @@ it('compacts closed steps in a single default Core turn and reuses the saved sum
       const delta = tool ? {
         role: 'assistant', content: `transcript step ${step}: ` + ' detail'.repeat(8100),
         tool_calls: [{ index: 0, id: `read-${step}`, type: 'function',
-          function: { name: 'Read', arguments: JSON.stringify({ path: 'fixture.txt' }) } }],
+          function: { name: 'Read', arguments: JSON.stringify({ file_path: 'fixture.txt' }) } }],
       } : { role: 'assistant', content: 'DONE' };
       if (!stream) throw new Error('Default CLI should use a streaming model request');
       const chunk = (delta: object, finish_reason: string | null) =>

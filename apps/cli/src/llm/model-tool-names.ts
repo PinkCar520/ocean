@@ -1,6 +1,7 @@
 import { BUILTIN_TOOL_NAMES } from '@ocean/contracts';
 import { toolUsageGuidance } from './tool-usage-guidance.js';
 import type { ModelMessage } from 'ai';
+import { readModelInputSchema, readModelInputToHost, readHostInputToModel } from '../tools/FileReadTool/modelInput.js';
 /** Claude Code reference tool names at the provider boundary only.
  * Stable host IDs still drive permissions, Skills, journals, Hooks and RPC.
  * Do not expose two names for the same host executor. */
@@ -26,6 +27,7 @@ export function modelToolDefinitions(tools: Record<string, any>) {
     const name = modelToolName(hostName);
     if (names.has(name)) throw new Error('Conflicting model tool name: ' + name);
     const { execute: _execute, ...definition } = tool;
+    if (hostName === 'file_read') definition.inputSchema = readModelInputSchema();
     names.set(name, hostName);
     const guidance = toolUsageGuidance(hostName, id =>
       id !== 'local_git' && Object.hasOwn(tools, id) ? modelToolName(id) : undefined);
@@ -41,7 +43,8 @@ export function modelToolDefinitions(tools: Record<string, any>) {
     hostName: (name: string) => names.get(name) ?? name,
     // Providers can ignore a published schema. Reject hidden legacy Git
     // and noncanonical shell aliases before they reach the host executor.
-    validateModelCall: (name: string, _input: unknown) => {
+    validateModelCall: (name: string, input: unknown) => {
+      if (names.get(name) === 'file_read') readModelInputSchema().parse(input);
       if (name === 'local_git') {
         throw new Error('Legacy local_git is not a model tool. Use Bash or PowerShell for Git operations and the dedicated worktree tools for session lifecycle.');
       }
@@ -58,19 +61,22 @@ export function modelToolDefinitions(tools: Record<string, any>) {
 /** Projection only: retain original tool IDs and signed provider blocks.
  * Durable transcript and tool journal continue using the internal names. */
 export function projectModelToolNames(messages: readonly ModelMessage[]): ModelMessage[] {
-  return mapMessageToolNames(messages, modelToolName);
+  return mapMessageToolNames(messages, modelToolName, (name, input) => name === 'file_read' ? readHostInputToModel(input) : input);
 }
 
 /** Inverse projection for legacy SDK callbacks and persisted messages. */
 export function restoreHostToolNames(messages: readonly ModelMessage[], hostName: (name: string) => string): ModelMessage[] {
-  return mapMessageToolNames(messages, hostName);
+  return mapMessageToolNames(messages, hostName, (name, input) => {
+    if (hostName(name) !== 'file_read' || name === 'file_read') return input;
+    try { return readModelInputToHost(input); } catch { return input; }
+  });
 }
 
-function mapMessageToolNames(messages: readonly ModelMessage[], rename: (name: string) => string): ModelMessage[] {
+function mapMessageToolNames(messages: readonly ModelMessage[], rename: (name: string) => string, mapInput: (name: string, input: unknown) => unknown): ModelMessage[] {
   return messages.map(message => {
     if (message.role === 'assistant' && Array.isArray(message.content)) {
       return { ...message, content: message.content.map(part => part.type === 'tool-call'
-        ? { ...part, toolName: rename(part.toolName) } : part) };
+        ? { ...part, toolName: rename(part.toolName), input: mapInput(part.toolName, part.input) } : part) };
     }
     if (message.role === 'tool') {
       return { ...message, content: message.content.map(part => part.type === 'tool-result'
@@ -85,6 +91,10 @@ function mapMessageToolNames(messages: readonly ModelMessage[], rename: (name: s
  * than looking up executors by the provider name. Reject hidden tool names
  * before approval or side effects even if a provider ignores schema.
  */
+export function hostModelToolInput(name: string, input: unknown): unknown {
+  return name === 'Read' ? readModelInputToHost(input) : input;
+}
+
 export function legacyModelToolSet(tools: Record<string, any>) {
   const { definitions, hostName, validateModelCall } = modelToolDefinitions(tools);
   const executableTools = Object.fromEntries(Object.entries(definitions).map(([name, definition]) => {
@@ -95,7 +105,7 @@ export function legacyModelToolSet(tools: Record<string, any>) {
       execute: async (input: unknown, options: unknown) => {
         try { validateModelCall(name, input); }
         catch (error) { return { error: (error as Error).message }; }
-        return original.execute(input, options);
+        return original.execute(hostName(name) === 'file_read' ? readModelInputToHost(input) : input, options);
       },
     }];
   }));

@@ -12,7 +12,7 @@ export const FILE_READ_TOOL_NAME = BUILTIN_TOOL_NAMES.Read
 export const FILE_UNCHANGED_STUB =
   'File unchanged since last read. The content from the earlier Read tool_result in this conversation is still current — refer to that instead of re-reading.'
 
-export const MAX_LINES_TO_READ = 1000
+export const MAX_LINES_TO_READ = 2000
 
 export const DESCRIPTION = 'Read a file from the local filesystem.'
 
@@ -38,7 +38,7 @@ export function renderPromptTemplate(
   return `Reads a file from the local filesystem within the active Ocean read policy. A user-provided path does not override permissions. Missing or inaccessible files return an error.
 
 Usage:
-- The path parameter accepts an absolute or workspace-relative path; offset starts at 0. Text reads are limited to 1000 lines, 100000 UTF-8 bytes on complete line boundaries, and ${limits.maxTokens} estimated tokens. For text files larger than ${formatFileSize(limits.maxSizeBytes)} specify a limit; images are limited to 20 MiB source size and notebooks to 2 MiB.
+- The file_path parameter identifies the file; use an absolute path. offset starts at 1 (0 also selects the first line). Text reads are limited to ${MAX_LINES_TO_READ} lines, 100000 UTF-8 bytes on complete line boundaries, and ${limits.maxTokens} estimated tokens. For text files larger than ${formatFileSize(limits.maxSizeBytes)} specify a limit; images are limited to 20 MiB source size and notebooks to 2 MiB.
 - By default, it reads up to ${MAX_LINES_TO_READ} lines starting from the beginning of the file${maxSizeInstruction}
 ${offsetInstruction}
 ${lineFormat}

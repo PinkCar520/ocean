@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { PermissionHookOutcome } from '@ocean/core/permission-policy';
 import type { SessionStore } from '../utils/session-store.js';
 import { recoveryStatePrompt } from './recovery-state.js';
-import { legacyModelToolSet, projectModelToolNames, restoreHostToolNames } from './model-tool-names.js';
+import { legacyModelToolSet, projectModelToolNames, restoreHostToolNames, hostModelToolInput } from './model-tool-names.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createDelegationTool, loadSubagents } from '../subagents/delegate.js';
 import { PermissionPolicy } from '../utils/permission-policy.js';
@@ -617,7 +617,9 @@ export async function runChatLoop(
           options.onText?.(chunk.text);
         } else if (chunk.type === 'tool-call') {
           sawToolActivity = true;
-          options.onToolCall?.(hostName(chunk.toolName), chunk.input);
+          let input: unknown = chunk.input;
+          try { if (hostName(chunk.toolName) === 'file_read') input = hostModelToolInput(chunk.toolName, input); } catch { /* invalid call is rejected by the executor */ }
+          options.onToolCall?.(hostName(chunk.toolName), input);
         }
       },
       onStepFinish: ({ toolCalls: stepToolCalls, toolResults: stepToolResults, usage }) => {
@@ -625,7 +627,11 @@ export async function runChatLoop(
         lastStepTotalTokens = usageTokenTotal(usage);
         try { options.onUsage?.(modelUsageMetrics(usage)); } catch { /* telemetry is non-critical */ }
         if (stepToolCalls) {
-          toolCalls.push(...(stepToolCalls as ToolCallPart[]).map(call => ({ ...call, toolName: hostName(call.toolName) })));
+          toolCalls.push(...(stepToolCalls as ToolCallPart[]).map(call => {
+            let input = call.input;
+            try { if (hostName(call.toolName) === 'file_read') input = hostModelToolInput(call.toolName, input); } catch { /* preserve rejected call for diagnostics */ }
+            return { ...call, toolName: hostName(call.toolName), input };
+          }));
         }
         if (stepToolResults) {
           for (const tr of stepToolResults as ToolResultPart[]) {

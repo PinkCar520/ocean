@@ -1,4 +1,4 @@
-import { modelToolDefinitions, projectModelToolNames } from './model-tool-names.js';
+import { modelToolDefinitions, projectModelToolNames, hostModelToolInput } from './model-tool-names.js';
 import { captureModelResponse } from '../observability/contentCapture.js';
 import { observeApiResponse } from '../observability/logging.js';
 import { generateText, type ModelMessage } from 'ai';
@@ -54,7 +54,7 @@ export function createAiSdkModelPort(options: {
           calls: result.toolCalls.map(call => ({
             id: call.toolCallId,
             name: hostName(call.toolName),
-            input: call.input,
+            input: hostName(call.toolName) === 'file_read' ? hostModelToolInput(call.toolName, call.input) : call.input,
           })),
         };
       }

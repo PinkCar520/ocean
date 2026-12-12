@@ -14,7 +14,7 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
   const home = join(root, 'home');
   const workspace = join(root, 'project');
   const calls = [
-    { name: 'Read', arguments: { path: 'sum.cjs' } },
+    { name: 'Read', arguments: { file_path: 'sum.cjs' } },
     { name: 'Edit', arguments: { path: 'sum.cjs', old_string: 'a - b', new_string: 'a + b' } },
     { name: 'Bash', arguments: { command: 'node --test sum.test.cjs' } },
   ];
@@ -239,12 +239,12 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
   type Request = { messages: Array<{ role: string; content: unknown; tool_call_id?: string }>; tools?: Array<{ function?: { name?: string } }>; model: string; stream?: boolean };
   type Step = { name: string; args: Record<string, unknown>; receipt: RegExp };
   const first: Step[] = [
-    { name: 'Read', args: { path: 'AGENTS.md' }, receipt: /ENGINEERING_POLICY_FIXTURE/ },
+    { name: 'Read', args: { file_path: 'AGENTS.md' }, receipt: /ENGINEERING_POLICY_FIXTURE/ },
     { name: 'Glob', args: { pattern: '**/*.cjs', path: '.' }, receipt: /backend\/price\.cjs/ },
     { name: 'Grep', args: { pattern: 'price \\+ count', path: 'backend', output_mode: 'content' }, receipt: /price \+ count/ },
     { name: 'activate_skill', args: { skill_name: 'cart-review' }, receipt: /CART_SKILL_GUIDANCE/ },
     { name: 'task_plan', args: { action: 'start', subjects: ['Inspect price calculation', 'Verify cart integration'] }, receipt: /Inspect price calculation/ },
-    { name: 'Read', args: { path: 'backend/price.cjs' }, receipt: /price \+ count/ },
+    { name: 'Read', args: { file_path: 'backend/price.cjs' }, receipt: /price \+ count/ },
     { name: 'task_plan', args: { action: 'update', id: '1', status: 'done' }, receipt: /done/ },
     { name: 'task_plan', args: { action: 'exit' }, receipt: /Task list cleared/ },
     { name: 'delegate_task', args: { agent: 'cart-reviewer', task: childPrompt }, receipt: /CHILD_QUANTITY_REVIEW_COMPLETE/ },
@@ -252,13 +252,13 @@ it.skipIf(process.platform === 'win32')('repairs a cross-layer project across tw
     { name: 'Bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /Command exited with code 1/ },
   ];
   const second: Step[] = [
-    { name: 'Read', args: { path: 'frontend/cart.cjs' }, receipt: /count \+ 1/ },
+    { name: 'Read', args: { file_path: 'frontend/cart.cjs' }, receipt: /count \+ 1/ },
     { name: 'Edit', args: { path: 'frontend/cart.cjs', old_string: 'count + 1', new_string: 'count' }, receipt: /checkpointId|total/ },
     { name: 'Bash', args: { command: 'node --test tests/cart.test.cjs' }, receipt: /pass 2|ok 2/ },
     { name: 'mcp__fixture__echo', args: { text: 'PROJECT_DELIVERY_REVIEW_73' }, receipt: /PROJECT_DELIVERY_REVIEW_73/ },
     { name: 'Bash', args: { command: 'git diff -- backend/price.cjs frontend/cart.cjs' }, receipt: /price\.cjs|cart\.cjs/ },
   ];
-  const childSteps: Step[] = [{ name: 'Read', args: { path: 'frontend/cart.cjs' }, receipt: /count \+ 1/ }];
+  const childSteps: Step[] = [{ name: 'Read', args: { file_path: 'frontend/cart.cjs' }, receipt: /count \+ 1/ }];
   const requests: Request[] = [];
   const providerErrors: string[] = [];
   const server = createServer(async (req, res) => {
@@ -466,7 +466,7 @@ it.skipIf(process.platform === 'win32').each(deliveryCases)('delivers a new feat
   const commentUrl = 'https://github.com/fixture/ocean/pull/178#issuecomment-1';
   const calls = [
     ...(deliveryGit ? [{ name: 'Bash', args: { command: 'node --test checkout.test.cjs' } }] : []),
-    { name: 'Read', args: { path: 'checkout.cjs' } },
+    { name: 'Read', args: { file_path: 'checkout.cjs' } },
     { name: 'Write', args: { path: fixture.module, content: fixture.helper } },
     { name: 'Edit', args: { path: 'checkout.cjs', old_string: fixture.initial.trimEnd(), new_string: fixture.updated.trimEnd() } },
     { name: 'Bash', args: { command: 'node --test checkout.test.cjs' } },

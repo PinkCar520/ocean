@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { modelToolDefinitions, legacyModelToolSet } from './model-tool-names.js';
+import { modelToolDefinitions, legacyModelToolSet, projectModelToolNames, restoreHostToolNames } from './model-tool-names.js';
 
 describe('provider tool usage guidance', () => {
   it('advertises actual dedicated tools and retains the original schema and shell restrictions', () => {
@@ -60,7 +60,7 @@ it('does not advertise unsupported prompt capabilities ahead of tool migration',
   expect(definitions.Bash.description).toContain('cwd parameter')
   expect(definitions.Bash.description).not.toContain('run_in_background')
   expect(definitions.Bash.description).not.toContain('dangerouslyDisableSandbox')
-  expect(definitions.Read.description).toContain('offset starts at 0')
+  expect(definitions.Read.description).toContain('offset starts at 1')
   expect(definitions.Read.description).toContain('PDF pages')
   expect(definitions.Grep.description).toContain('native ripgrep')
   expect(definitions.Grep.description).toContain('multiline: true')
@@ -74,7 +74,23 @@ it('exposes one canonical model name for each internal tool and rejects old mode
   expect(Object.keys(catalog.definitions)).toEqual(['Read', 'Edit', 'Write', 'Grep', 'Glob'])
   for (const [id, name] of [['file_read','Read'],['file_edit','Edit'],['file_write','Write'],['grep','Grep'],['glob','Glob']]) {
     expect(catalog.hostName(name)).toBe(id)
-    expect(() => catalog.validateModelCall(name, {})).not.toThrow()
+    expect(() => catalog.validateModelCall(name, name === 'Read' ? {file_path:'/workspace/file'} : {})).not.toThrow()
     expect(() => catalog.validateModelCall(id, {})).toThrow('Internal tool alias')
   }
 })
+
+it('publishes a strict reference Read schema and converts one-based ranges before the Host executor', async () => {
+  const execute = vi.fn().mockResolvedValue({data:'ok'});
+  const {tools,hostName} = legacyModelToolSet({file_read:{inputSchema:{},execute}});
+  expect(tools.Read.inputSchema.safeParse({file_path:'/a',offset:2,limit:2000}).success).toBe(true);
+  expect(tools.Read.inputSchema.safeParse({path:'/a'}).success).toBe(false);
+  expect(tools.Read.inputSchema.safeParse({file_path:'/a',path:'/b'}).success).toBe(false);
+  await tools.Read.execute({file_path:'/a',offset:2,limit:3},{toolCallId:'read'});
+  expect(execute).toHaveBeenCalledWith({path:'/a',offset:1,limit:3},{toolCallId:'read'});
+  await expect(tools.Read.execute({path:'/a'},{})).resolves.toHaveProperty('error');
+  expect(execute).toHaveBeenCalledTimes(1);
+  const history: import('ai').ModelMessage[] = [{role:'assistant',content:[{type:'tool-call',toolCallId:'a',toolName:'file_read',input:{path:'/a',offset:1,limit:3}}]}];
+  const projected = projectModelToolNames(history);
+  expect(projected).toMatchObject([{content:[{toolName:'Read',input:{file_path:'/a',offset:2,limit:3}}]}]);
+  expect(restoreHostToolNames(projected,hostName)).toEqual(history);
+});

@@ -1,4 +1,4 @@
-import { modelToolDefinitions, projectModelToolNames } from './model-tool-names.js';
+import { modelToolDefinitions, projectModelToolNames, hostModelToolInput } from './model-tool-names.js';
 import { captureModelResponse, captureProviderContent } from '../observability/contentCapture.js';
 import { observeApiResponse, observeFirstToken } from '../observability/logging.js';
 import { streamText, type ModelMessage } from 'ai';
@@ -140,7 +140,7 @@ export function createAiSdkStreamingModelPort(options: {
           kind: 'tools',
           ...continuation,
           text,
-          calls: calls.map(call => ({ id: call.toolCallId, name: hostName(call.toolName), input: call.input })),
+          calls: calls.map(call => ({ id: call.toolCallId, name: hostName(call.toolName), input: hostName(call.toolName) === 'file_read' ? hostModelToolInput(call.toolName, call.input) : call.input })),
         };
       }
       return { kind: 'complete', text, ...continuation };
