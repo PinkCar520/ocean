@@ -5,6 +5,8 @@ import { cliColors } from '../design/tokens.js';
 import React from 'react';
 import { Box, Text } from 'ink';
 import type { ModelMessage } from 'ai';
+import { readPresentationOutput, renderToolResultMessage, renderToolUseMessage, renderToolUseErrorMessage } from '../../tools/FileReadTool/UI.js';
+import type { Input as ReadInput } from '../../tools/FileReadTool/FileReadTool.js';
 
 export interface DisplayToolCall { id: string; name: string; args: unknown }
 export interface DisplayToolResult { id: string; name: string; result: unknown }
@@ -132,6 +134,13 @@ export function specializedToolResult(call: DisplayToolCall, result: unknown, ex
   return undefined;
 }
 function ToolResultDetails({ call, result, failed, expanded }: { call: DisplayToolCall; result: unknown; failed: boolean; expanded: boolean }) {
+  if (call.name === 'file_read' || call.name === 'NotebookRead') {
+    const value = record(result);
+    if (failed) return renderToolUseErrorMessage(value.error, {verbose:expanded});
+    const output = readPresentationOutput(result);
+    if (output) return renderToolResultMessage(output);
+    return <Box paddingLeft={2}><Text dimColor>└ Result unavailable</Text></Box>;
+  }
   const lines = specializedToolResult(call, result, expanded);
   if (!lines) return <Box paddingLeft={2}><Text color={failed ? cliColors.danger : undefined} dimColor={!failed}>{'└ ' + resultSummary(call.name, result, expanded)}</Text></Box>;
   return <Box paddingLeft={2} flexDirection="column">
@@ -195,12 +204,6 @@ function resultSummary(name: string, result: unknown, expanded: boolean): string
     return bounded(value.branch + tracking + head + ' · ' + (value.isClean ? 'Working tree clean' : 'Working tree has changes'));
   }
   if (name === 'activate_skill' && typeof value.skill === 'string') return 'Activated ' + bounded(value.skill);
-  if (name === 'file_read') {
-    if (data.kind === 'image') return 'Read image (' + String(data.size ?? '?') + ' bytes)';
-    if (data.kind === 'notebook') return 'Read ' + String(data.cellCount ?? '?') + ' cells';
-    if (typeof data.linesRead === 'number') return 'Read ' + data.linesRead + (data.truncated ? '+' : '') + ' lines' +
-      (expanded && typeof data.content === 'string' ? '\n' + bounded(data.content, 2000) : '');
-  }
   if (name === 'grep' || name === 'glob') {
     const entries = name === 'grep' ? data.matches : data.files;
     if (Array.isArray(entries)) return (name === 'grep' ? 'Found ' + entries.length + ' matches' : 'Found ' + entries.length + ' files') +
@@ -291,7 +294,7 @@ export function ToolCallDisplay({ toolCalls, toolResults, historical = false, ex
         {call.name === 'file_read' && <Box paddingLeft={2}><Text dimColor>└ {toolArgument(call.name, call.args)}</Text></Box>}
       </Box>;
       return <Box key={call.id + ':' + index} flexDirection="column">
-        <Text><Text color={color}>{failed ? cliSymbols.danger : receipt ? cliSymbols.success : historical ? cliSymbols.inactive : cliSymbols.working} </Text><Text bold>{toolTitle(call.name)}</Text>({toolArgument(call.name, call.args)})</Text>
+        <Text><Text color={color}>{failed ? cliSymbols.danger : receipt ? cliSymbols.success : historical ? cliSymbols.inactive : cliSymbols.working} </Text><Text bold>{toolTitle(call.name)}</Text>({(call.name === 'file_read' || call.name === 'NotebookRead') && typeof record(call.args).path === 'string' ? renderToolUseMessage(record(call.args) as Partial<ReadInput>, {verbose:expanded}) : toolArgument(call.name, call.args)})</Text>
         {receipt ? <ToolResultDetails call={call} result={receipt.result} failed={failed} expanded={expanded} />
           : live?.name === call.name && shellNames.has(call.name) ? <ShellProgressDetails progress={live.progress} expanded={expanded} />
           : <Box paddingLeft={2}><Text dimColor>{historical ? '└ Result unavailable' : '└ Running…'}</Text></Box>}
