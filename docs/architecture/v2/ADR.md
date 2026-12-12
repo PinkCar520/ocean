@@ -2,7 +2,7 @@
 
 状态：Accepted
 
-更新时间：2026-09-14
+更新时间：2026-12-12
 
 确认日期：2026-09-14
 
@@ -201,3 +201,9 @@ Ocean 部署了 Redis，但尚未形成明确职责。将 Run 状态只保存在
 - 页面可逐步把只读数据获取与静态内容迁到服务端，减少客户端 JavaScript。
 - Web 与 Desktop 的环境边界更清楚，但共享组件必须避免直接依赖任一端的路由实现。
 - 需要 Node Web 运行时替代原 Nginx 静态容器，并配置 `OCEAN_GATEWAY_URL`。
+
+## ADR-010：采用 Agent-first，停止独立演进 AGP
+
+状态：Accepted（2026-12-12）
+
+[完整决策、迁移顺序与退役验收清单](../adr/ADR-AGP-and-Agent-First.md)
