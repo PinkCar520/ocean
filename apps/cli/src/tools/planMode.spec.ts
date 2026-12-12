@@ -186,3 +186,32 @@ it('requires a fresh native answer even during read-only planning', async () => 
     expect(policy.getMode()).toBe('plan');
   } finally { await rm(root,{recursive:true,force:true}); }
 });
+
+import { reviewDigest } from '@ocean/core';
+
+it('keeps the read-only restriction on revision and requires a fresh approved review', async () => {
+ const root=await mkdtemp(join(tmpdir(),'ocean-plan-revise-'));
+ try{
+  const home=join(root,'home');await mkdir(home);
+  const policy=new PermissionPolicy(root,home,{mode:'auto',sessionId:'s'});
+  const file=new PlanFile(root,'s',root);
+  const signal=new AbortController();
+  const host=createInteractivePlanModeTools({planFile:file,policy,sessionId:'s',currentSessionId:()=> 's',signal:signal.signal});
+  const enter={runId:'r',invocationId:'enter',toolName:'EnterPlanMode',input:{}};
+  expect(host.recordApproval(enter,policy.getPolicyVersion())).toBe(true);
+  await host.tools.EnterPlanMode.execute({}, {toolCallId:'enter'});
+  await file.write('Initial plan',undefined,()=>{});
+  const exit={runId:'r',invocationId:'revise',toolName:'ExitPlanMode',input:{}};
+  const response={status:'answered' as const,answers:{decision:'revise',digest:reviewDigest('r','revise','Initial plan'),feedback:'Add tests'}};
+  expect(host.recordApproval(exit,policy.getPolicyVersion(),host.reviewPlan(),response)).toBe(true);
+  expect(await host.tools.ExitPlanMode.execute({}, {toolCallId:'revise'})).toMatchObject({data:{mode:'plan',message:expect.stringContaining('Add tests')}});
+  expect(policy.getMode()).toBe('plan');
+  expect(policy.evaluate('file_edit',{path:'src.ts'})).toBe('deny');
+  expect(await host.tools.ExitPlanMode.execute({}, {toolCallId:'revise'})).toHaveProperty('error');
+  const approved={...exit,invocationId:'approve'};
+  expect(host.recordApproval(approved,policy.getPolicyVersion(),host.reviewPlan(),response)).toBe(false);
+  expect(host.recordApproval(approved,policy.getPolicyVersion(),host.reviewPlan(),{status:'dismissed'})).toBe(false);
+  expect(host.recordApproval(approved,policy.getPolicyVersion(),host.reviewPlan(),{status:'answered',answers:{decision:'approve',digest:reviewDigest('r','approve','Initial plan')}})).toBe(true);
+  expect(await host.tools.ExitPlanMode.execute({}, {toolCallId:'approve'})).toMatchObject({data:{mode:'auto'}});
+ }finally{await rm(root,{recursive:true,force:true});}
+});

@@ -47,6 +47,8 @@ export interface ApprovalDecision {
   reason?: string;
   /** Trusted question response, distinct from permission updates or model arguments. */
   inquiryResponse?: import('@ocean/contracts').AskUserQuestionResponse;
+  /** Trusted plan review, not a tool permission grant. */
+  planReviewResponse?: import('@ocean/core').PlanReviewResponse;
   updatedInput?: Record<string, unknown>;
   updatedPermissions?: readonly unknown[];
   persistUpdates?: () => Promise<void>;

@@ -6,6 +6,9 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { PermissionDialog, PermissionRequestContent, permissionTitle } from './PermissionDialog.js';
 import { AskUserQuestionPermissionRequest } from './AskUserQuestionPermissionRequest/AskUserQuestionPermissionRequest.js';
+import { useTerminalSize } from './AskUserQuestionPermissionRequest/useTerminalSize.js';
+import { editSelectInput } from '../components/CustomSelect/input-editor.js';
+import { CursorText } from '../terminal/CursorText.js';
 import type { ApprovalRequest } from '../../approval/types.js';
 import type { ApprovalDecision } from '../../approval/types.js';
 import type { PendingApproval } from '../../approval/ink-approval.js';
@@ -54,6 +57,7 @@ export function permissionOptions(request: ApprovalRequest): Option[] {
 
 export function ApprovalPrompt(props: ApprovalPromptProps) {
   if (props.pending.request.toolName === 'AskUserQuestion') return <AskUserQuestionPermissionRequest key={props.pending.id} {...props} />;
+  if (props.pending.request.toolName === 'ExitPlanMode' && typeof props.pending.request.args.planReviewDigest === 'string') return <PlanReviewPermissionRequest key={props.pending.id} {...props} />;
   return <StandardApprovalPrompt {...props} />;
 }
 
@@ -114,5 +118,66 @@ function StandardApprovalPrompt({ pending, onDecide, inputRouter }: ApprovalProm
       <Box flexShrink={1}><Text color={index === selected ? cliColors.permission : undefined}>{option.label}</Text></Box>
     </Box>)}
     <Box marginTop={1}><Text dimColor>Esc to cancel</Text></Box>
+  </PermissionDialog>;
+}
+
+/** The same three review decisions as Web/Desktop. Feedback uses the existing
+ * input editor and approval router; it never becomes a model tool argument. */
+function PlanReviewPermissionRequest({ pending, onDecide, inputRouter }: ApprovalPromptProps) {
+  const [focus, setFocus] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const [offset, setOffset] = useState(0);
+  const consumed = useRef(false);
+  const { columns } = useTerminalSize();
+  const width = Math.max(2, columns - 12);
+  const digest = String(pending.request.args.planReviewDigest);
+  const labels = ['Approve plan and resume', 'Request changes', 'Cancel task'];
+  const finish = (decision: ApprovalDecision) => {
+    if (consumed.current) return;
+    consumed.current = true;
+    onDecide(pending.id, decision);
+  };
+  const cancel = () => finish({kind:'cancelled',reason:'Plan review cancelled by user.',planReviewResponse:{status:'dismissed'}});
+  const choose = (index: number) => {
+    if (index === 0) finish({kind:'approved',scope:'once',planReviewResponse:{status:'answered',answers:{decision:'approve',digest}}});
+    else if (index === 1) setEditing(true);
+    else if (index === 2) cancel();
+  };
+  const handleInput: ApprovalPromptInput = (input, key) => {
+    if (consumed.current) return;
+    if (editing) {
+      if (key.escape) { setEditing(false); return; }
+      if (key.return) {
+        if (feedback.trim()) finish({kind:'approved',scope:'once',planReviewResponse:{status:'answered',answers:{decision:'revise',digest,feedback:feedback.trim()}}});
+        return;
+      }
+      const next = editSelectInput(feedback, offset, width, input, key);
+      if (next) { setFeedback(next.text); setOffset(next.offset); }
+      return;
+    }
+    if (key.escape) { cancel(); return; }
+    if (key.upArrow || key.downArrow) setFocus(previous => (previous + (key.upArrow ? 2 : 1)) % 3);
+    else if (key.return) choose(focus);
+    else if (/^[123]$/.test(input)) choose(Number(input) - 1);
+  };
+  useLayoutEffect(() => {
+    if (!inputRouter) return;
+    inputRouter.current = handleInput;
+    return () => { if (inputRouter.current === handleInput) inputRouter.current = null; };
+  }, [inputRouter, handleInput]);
+  useInput(handleInput, {isActive:!inputRouter});
+  return <PermissionDialog title={permissionTitle(pending.request)}>
+    <PermissionRequestContent request={pending.request} />
+    {editing ? <Box flexDirection="column">
+      <Text>Requested changes:</Text>
+      <CursorText value={feedback} offset={offset} columns={width} active maxLines={4} placeholder="Describe the changes" />
+      <Text dimColor>Enter to request revision · Esc to return</Text>
+    </Box> : <>
+      {labels.map((label,index) => <Text key={label} color={focus===index?cliColors.permission:undefined}>
+        {focus===index?cliSymbols.selection:' '} {index+1}. {label}
+      </Text>)}
+      <Text dimColor>Esc to cancel task</Text>
+    </>}
   </PermissionDialog>;
 }

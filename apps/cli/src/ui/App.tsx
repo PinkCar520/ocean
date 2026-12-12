@@ -1,4 +1,4 @@
-import { planningIntent, AskUserQuestionTool, createInteractiveAskUserQuestionTool } from '@ocean/core';
+import { planningIntent, AskUserQuestionTool, createInteractiveAskUserQuestionTool, reviewDigest } from '@ocean/core';
 import { interactionModes, policyLabel, selectedPolicy } from '@ocean/contracts';
 import { exportConversation } from '../commands/export.js';
 import { sessionDiagnosticKey } from '../observability/sessionScope.js';
@@ -448,7 +448,7 @@ export function InkApp(props: InkAppProps) {
           const decision = await props.approvalHandler({
             toolName: context.toolName,
             toolCallId: context.invocationId,
-            args: review?{plan:review.content,planFilePath:review.path}:context.input as Record<string, unknown>,
+            args: review?{plan:review.content,planFilePath:review.path,planReviewDigest:reviewDigest(context.runId,context.invocationId,review.content)}:context.input as Record<string, unknown>,
             approvalReason: bashReview && (bashReview.reason || 'Active permissions require confirmation'),
             sessionApprovalEligible: transition || inquiry ? false : bashReview && bashReview.segments.length > 0,
             sessionId, workspace: props.workspace,
@@ -460,7 +460,13 @@ export function InkApp(props: InkAppProps) {
             signal: abortController.signal,
           });
           if(inquiry && decision.kind==='approved' && (decision.scope!=='once'||decision.interrupt||decision.updatedInput||decision.persistUpdates||decision.updatedPermissions||!questions.recordAnswer(context,version,decision.inquiryResponse)))return false;
-          if(transition && decision.kind==='approved' && (decision.scope!=='once'||decision.interrupt||decision.updatedInput||decision.persistUpdates||decision.updatedPermissions||!planMode?.recordApproval(context,version,review)))return false;
+          if(context.toolName==='ExitPlanMode' && decision.planReviewResponse?.status==='dismissed') {
+            abortController.abort();
+            return false;
+          }
+          if(transition && decision.kind==='approved' && (decision.scope!=='once'||decision.interrupt||decision.updatedInput||decision.persistUpdates||decision.updatedPermissions||
+            (context.toolName==='ExitPlanMode'&&!decision.planReviewResponse)||
+            !planMode?.recordApproval(context,version,review,decision.planReviewResponse)))return false;
           if (decision.kind === 'rejected') toolApprovals.set(context.invocationId, 'rejected');
           else if (decision.kind === 'approved' && !decision.interrupt && !decision.updatedInput) toolApprovals.set(context.invocationId, decision.scope || 'once');
           if (decision.kind === 'rejected') recentDenials.record({ invocationId: context.invocationId, toolName: context.toolName, input: context.input, reason: decision.reason ?? 'Denied by user' });
