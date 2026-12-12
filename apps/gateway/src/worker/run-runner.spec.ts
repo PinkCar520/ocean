@@ -611,7 +611,7 @@ describe('RunRunner', () => {
     }));
     expect(tx.runStep.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ kind: 'tool_call', status: 'started',
-        checkpoint: { inquiry: true }, input: expect.objectContaining(call) }),
+        checkpoint: expect.objectContaining({ inquiry: true, questionPolicyVersion: expect.any(String) }), input: expect.objectContaining(call) }),
     }));
     expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'waiting_for_input' } }));
     expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();

@@ -1,7 +1,7 @@
 import { intersectGatewayToolNames, planningToolScope } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
-import { AskUserQuestionTool, EnterPlanModeTool, ExitPlanModeV2Tool, readHostedPlan, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, hostedPlanningSessionAvailable, hostedPlanningStateBlock, hostedPlanningTransitionBlock, hostedPlanAccessBlock, initializeExplicitHostedPlan, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
+import { AskUserQuestionTool, canAskUserQuestion, EnterPlanModeTool, ExitPlanModeV2Tool, readHostedPlan, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, hostedPlanningSessionAvailable, hostedPlanningStateBlock, hostedPlanningTransitionBlock, hostedPlanAccessBlock, initializeExplicitHostedPlan, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { createPlanReview } from '../run/plan-review';
@@ -343,7 +343,10 @@ export class RunRunner {
           const block = hostedPlanningTransitionBlock(planningContext, 'exit', this.permissions.getMode(), exitDecision, plan.policyVersion);
           if (block) throw new Error(block);
           tools.push(ExitPlanModeV2Tool, ...hostedPlanFileTools);
-          if (!tools.some(tool => tool.name === AskUserQuestionTool.name)) tools.push(AskUserQuestionTool);
+          if (!tools.some(tool => tool.name === AskUserQuestionTool.name) &&
+              canAskUserQuestion({ activeSession: interactivePlanning, mode: this.permissions.getMode(),
+                action: this.permissions.evaluateToolDecision(AskUserQuestionTool.name, undefined, {}).action }))
+            tools.push(AskUserQuestionTool);
         } else if (!takeover.settings?.reviewBeforeExecution) {
           const entryDecision = this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {});
           if (!hostedPlanningTransitionBlock(planningContext, 'enter', this.permissions.getMode(), entryDecision))
@@ -1092,7 +1095,9 @@ export class RunRunner {
         inputSchema: subagentToolInputSchema(policy, tool.name, tool.inputSchema!),
       }));
 
-    if (allowInquiry && !policy && (toolNames === undefined || toolNames.includes(RUN_INQUIRY_TOOL) || toolNames.includes(AskUserQuestionTool.name))) tools.push({
+    if (allowInquiry && !policy && (toolNames === undefined || toolNames.includes(RUN_INQUIRY_TOOL) || toolNames.includes(AskUserQuestionTool.name)) &&
+        canAskUserQuestion({ activeSession: allowInquiry, mode: this.permissions.getMode(),
+          action: this.permissions.evaluateToolDecision(AskUserQuestionTool.name, undefined, {}).action })) tools.push({
       name: AskUserQuestionTool.name,
       inputSchema: AskUserQuestionTool.inputSchema,
       description: AskUserQuestionTool.description,
@@ -1287,9 +1292,17 @@ export class RunRunner {
       if (status === 'waiting_for_input') {
         const modelCall = output.toolCalls.find(call => call.id === toolCall.id && call.name === toolCall.name);
         if (this.core && !modelCall) throw new Error('Missing original inquiry model call');
-        const checkpoint = this.core && modelCall
-          ? await queueCoreInquiry(tx, runId, modelCall, toolCall)
-          : { inquiry: true };
+        let questionPolicyVersion: string | undefined;
+        if (toolCall.name === AskUserQuestionTool.name) {
+          const decision = this.permissions.evaluateToolDecision(toolCall.name, undefined, toolCall.input);
+          if (!canAskUserQuestion({ activeSession: true, mode: this.permissions.getMode(), action: decision.action }))
+            throw new Error('User questions are unavailable in this session.');
+          questionPolicyVersion = decision.policyVersion;
+        }
+        const checkpoint = {
+          ...(this.core && modelCall ? await queueCoreInquiry(tx, runId, modelCall, toolCall) : { inquiry: true }),
+          ...(questionPolicyVersion !== undefined && { questionPolicyVersion }),
+        };
         await tx.runStep.create({ data: {
           runId, seq: step.seq + 1, kind: 'tool_call', status: 'started',
           input: toolCall as Prisma.InputJsonValue,

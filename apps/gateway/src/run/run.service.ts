@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
-import { AskUserQuestionTool, resolveUserQuestions, EnterPlanModeTool, ExitPlanModeV2Tool, resolveHostedPlanEntry, resolveHostedPlanReview, resolvePlanReview, recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
+import { AskUserQuestionTool, canAskUserQuestion, resolveUserQuestions, EnterPlanModeTool, ExitPlanModeV2Tool, resolveHostedPlanEntry, resolveHostedPlanReview, resolvePlanReview, recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import { settleCoreInquiry, cancelCoreInquiry, isJournaledInquiry } from './core-inquiry';
 import {
@@ -377,8 +377,8 @@ export class RunService {
       const call = toolCallSchema.safeParse(step?.input);
       if (!step || !call.success || !isRunInquiryTool(call.data.name)) throw new NotFoundException('Inquiry not found');
       if (step.status === 'succeeded') {
-        if (('planReview' in call.data.input || 'planEntry' in call.data.input) && !isDeepStrictEqual(step.output, response.data))
-          throw new ConflictException('This plan version was already reviewed.');
+        if (('planReview' in call.data.input || 'planEntry' in call.data.input || call.data.name === AskUserQuestionTool.name) && !isDeepStrictEqual(step.output, response.data))
+          throw new ConflictException('This inquiry was already answered or plan version was already reviewed.');
         return { accepted: true };
       }
       if (run.status !== 'waiting_for_input' || step.status !== 'started') {
@@ -455,6 +455,18 @@ export class RunService {
         }
       } else if (call.data.name === AskUserQuestionTool.name) {
         if (!resolveUserQuestions(call.data.input, response.data)) throw new BadRequestException('Answers must match the pending questions');
+        const metadata = run.metadata as Prisma.JsonObject | null;
+        const checkpoint = step.checkpoint as Prisma.JsonObject | null;
+        const decision = this.permissions.evaluateToolDecision(call.data.name, undefined, call.data.input);
+        const expectedVersion = checkpoint?.questionPolicyVersion;
+        if (expectedVersion !== undefined && typeof expectedVersion !== 'string')
+          throw new ConflictException('Invalid inquiry policy version.');
+        if (!canAskUserQuestion({
+          activeSession: !!metadata && typeof metadata.sessionId === 'string' &&
+            typeof metadata.chatUserMessageId === 'string' && !metadata.nonInteractive && !run.parentRunId,
+          mode: this.permissions.getMode(), action: decision.action, policyVersion: decision.policyVersion,
+          expectedVersion: typeof expectedVersion === 'string' ? expectedVersion : undefined,
+        })) throw new ConflictException('User question permission changed or interaction is unavailable.');
       } else if (response.data.status === 'answered') {
         const answers = response.data.answers;
         if (Object.keys(answers).length !== inquiry.inquiries.length ||

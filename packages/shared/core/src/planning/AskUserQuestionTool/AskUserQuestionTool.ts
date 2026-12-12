@@ -30,6 +30,16 @@ export function resolveUserQuestions(input: unknown, response: unknown): AskUser
   return answer.data;
 }
 
+/** The same live interaction gate is used by both inline and durable hosts.
+ * A read-only planning restriction does not itself grant permission to ask. */
+export function canAskUserQuestion(input: {
+  activeSession: boolean; mode: PermissionMode; action: PermissionAction;
+  policyVersion?: string; expectedVersion?: string;
+}): boolean {
+  return input.activeSession && input.mode !== 'dontAsk' && input.action !== 'deny' &&
+    (input.expectedVersion === undefined || input.policyVersion === input.expectedVersion);
+}
+
 /** Inline host port. A single-use receipt binds user answers to the validated
  * invocation, current session and current policy epoch. Neither an allow rule
  * nor a model-supplied answer can synthesize that receipt. */
@@ -43,8 +53,10 @@ export function createInteractiveAskUserQuestionTool(options: {
   const available = (input: Record<string, unknown>) => {
     try {
       options.verifyTrust?.();
-      return !options.signal.aborted && options.currentSessionId() === options.sessionId &&
-        options.policy.getMode() !== 'dontAsk' && options.policy.evaluate(AskUserQuestionTool.name, input) !== 'deny';
+      return canAskUserQuestion({
+        activeSession: !options.signal.aborted && options.currentSessionId() === options.sessionId,
+        mode: options.policy.getMode(), action: options.policy.evaluate(AskUserQuestionTool.name, input),
+      });
     } catch { return false; }
   };
   return {

@@ -111,3 +111,16 @@ it('binds exact question answers to a single live invocation and policy epoch', 
   session = 'other';
   expect(host.recordAnswer(ctx, epoch, response)).toBe(false);
 });
+
+import { canAskUserQuestion } from './planning/AskUserQuestionTool/AskUserQuestionTool.js';
+
+it('uses the same live question authorization in inline and durable hosts', () => {
+  const input = { activeSession:true, mode:'auto' as const, action:'ask' as const, policyVersion:'v1', expectedVersion:'v1' };
+  expect(canAskUserQuestion(input)).toBe(true);
+  expect(canAskUserQuestion({ ...input, mode:'default' })).toBe(true);
+  expect(canAskUserQuestion({ ...input, mode:'plan' })).toBe(true);
+  expect(canAskUserQuestion({ ...input, mode:'dontAsk' })).toBe(false);
+  expect(canAskUserQuestion({ ...input, action:'deny' })).toBe(false);
+  expect(canAskUserQuestion({ ...input, activeSession:false })).toBe(false);
+  expect(canAskUserQuestion({ ...input, policyVersion:'v2' })).toBe(false);
+});
