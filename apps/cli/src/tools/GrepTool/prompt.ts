@@ -1,9 +1,10 @@
 // Whole-file source migration from restored-src/src/tools/GrepTool/prompt.ts.
 // Host adaptation: existing Ocean schemas, exposed tools and security are authoritative.
 // Upstream redistribution rights have not been independently verified.
+import { BUILTIN_TOOL_NAMES } from '@ocean/contracts'
 import { BASH_TOOL_NAME } from '../BashTool/toolName.js'
 
-export const GREP_TOOL_NAME = 'Grep'
+export const GREP_TOOL_NAME = BUILTIN_TOOL_NAMES.Grep
 
 export function getDescription(agentName?: string): string {
   return `Search authorized file contents with regular expressions.

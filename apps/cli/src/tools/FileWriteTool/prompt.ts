@@ -1,9 +1,10 @@
 // Whole-file source migration from restored-src/src/tools/FileWriteTool/prompt.ts.
 // Host adaptation: existing Ocean schemas, exposed tools and security are authoritative.
 // Upstream redistribution rights have not been independently verified.
+import { BUILTIN_TOOL_NAMES } from '@ocean/contracts'
 import { FILE_READ_TOOL_NAME } from '../FileReadTool/prompt.js'
 
-export const FILE_WRITE_TOOL_NAME = 'Write'
+export const FILE_WRITE_TOOL_NAME = BUILTIN_TOOL_NAMES.Write
 export const DESCRIPTION = 'Write a file to the local filesystem.'
 
 function getPreReadInstruction(): string {

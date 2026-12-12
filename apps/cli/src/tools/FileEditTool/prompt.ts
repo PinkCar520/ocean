@@ -1,9 +1,10 @@
 // Whole-file source migration from restored-src/src/tools/FileEditTool/prompt.ts.
 // Host adaptation: existing Ocean schemas, exposed tools and security are authoritative.
 // Upstream redistribution rights have not been independently verified.
+import { BUILTIN_TOOL_NAMES } from '@ocean/contracts'
 import { FILE_READ_TOOL_NAME } from '../FileReadTool/prompt.js'
 
-export const FILE_EDIT_TOOL_NAME = 'Edit'
+export const FILE_EDIT_TOOL_NAME = BUILTIN_TOOL_NAMES.Edit
 
 function getPreReadInstruction(): string {
   return `\n- Prefer inspecting the relevant existing file using \`${FILE_READ_TOOL_NAME}\` when that tool is exposed, before editing. `

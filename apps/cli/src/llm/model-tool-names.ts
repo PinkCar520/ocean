@@ -1,9 +1,4 @@
-import { FILE_READ_TOOL_NAME } from '../tools/FileReadTool/prompt.js';
-import { FILE_EDIT_TOOL_NAME } from '../tools/FileEditTool/prompt.js';
-import { FILE_WRITE_TOOL_NAME } from '../tools/FileWriteTool/prompt.js';
-import { GREP_TOOL_NAME } from '../tools/GrepTool/prompt.js';
-import { GLOB_TOOL_NAME } from '../tools/GlobTool/prompt.js';
-import { BASH_TOOL_NAME } from '../tools/BashTool/toolName.js';
+import { BUILTIN_TOOL_NAMES } from '@ocean/contracts';
 import { toolUsageGuidance } from './tool-usage-guidance.js';
 import type { ModelMessage } from 'ai';
 /** Claude Code reference tool names at the provider boundary only.
@@ -11,13 +6,13 @@ import type { ModelMessage } from 'ai';
  * Do not expose two names for the same host executor. */
 export function modelToolName(hostName: string): string {
   switch (hostName) {
-    case 'bash': return BASH_TOOL_NAME;
-    case 'file_read': return FILE_READ_TOOL_NAME;
-    case 'file_edit': return FILE_EDIT_TOOL_NAME;
-    case 'file_write': return FILE_WRITE_TOOL_NAME;
-    case 'grep': return GREP_TOOL_NAME;
-    case 'glob': return GLOB_TOOL_NAME;
-    case 'powershell': return 'PowerShell';
+    case 'bash': return BUILTIN_TOOL_NAMES.Bash;
+    case 'file_read': return BUILTIN_TOOL_NAMES.Read;
+    case 'file_edit': return BUILTIN_TOOL_NAMES.Edit;
+    case 'file_write': return BUILTIN_TOOL_NAMES.Write;
+    case 'grep': return BUILTIN_TOOL_NAMES.Grep;
+    case 'glob': return BUILTIN_TOOL_NAMES.Glob;
+    case 'powershell': return BUILTIN_TOOL_NAMES.PowerShell;
     default: return hostName;
   }
 }

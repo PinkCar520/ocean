@@ -1,7 +1,8 @@
 // Whole-file source migration from restored-src/src/tools/GlobTool/prompt.ts.
 // Host adaptation: existing Ocean schemas, exposed tools and security are authoritative.
 // Upstream redistribution rights have not been independently verified.
-export const GLOB_TOOL_NAME = 'Glob'
+import { BUILTIN_TOOL_NAMES } from '@ocean/contracts'
+export const GLOB_TOOL_NAME = BUILTIN_TOOL_NAMES.Glob
 
 export const DESCRIPTION = `- Bounded file pattern matching within the active read policy
 - Supports glob patterns like "**/*.js" or "src/**/*.ts"

@@ -1,10 +1,11 @@
 // Whole-file source migration from restored-src/src/tools/FileReadTool/prompt.ts.
 // Host adaptation: existing Ocean schemas, exposed tools and security are authoritative.
 // Upstream redistribution rights have not been independently verified.
+import { BUILTIN_TOOL_NAMES } from '@ocean/contracts'
 import { BASH_TOOL_NAME } from '../BashTool/toolName.js'
 
 // Use a string constant for tool names to avoid circular dependencies
-export const FILE_READ_TOOL_NAME = 'Read'
+export const FILE_READ_TOOL_NAME = BUILTIN_TOOL_NAMES.Read
 
 export const FILE_UNCHANGED_STUB =
   'File unchanged since last read. The content from the earlier Read tool_result in this conversation is still current — refer to that instead of re-reading.'
