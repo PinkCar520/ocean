@@ -46,3 +46,23 @@ describe('provider tool usage guidance', () => {
     expect(execute).toHaveBeenCalledWith(input, options);
   });
 });
+
+it('does not advertise unsupported prompt capabilities ahead of tool migration', () => {
+  const { definitions } = modelToolDefinitions({
+    bash: { inputSchema: {} },
+    file_read: { inputSchema: {} },
+    grep: { inputSchema: {} },
+    glob: { inputSchema: {} },
+    file_edit: { inputSchema: {} },
+    file_write: { inputSchema: {} },
+  })
+  expect(definitions.Bash.description).toContain('cwd parameter')
+  expect(definitions.Bash.description).not.toContain('run_in_background')
+  expect(definitions.Bash.description).not.toContain('dangerouslyDisableSandbox')
+  expect(definitions.file_read.description).toContain('offset starts at 0')
+  expect(definitions.file_read.description).not.toContain('PDF')
+  expect(definitions.grep.description).toContain('JavaScript RegExp')
+  expect(definitions.grep.description).not.toContain('multiline: true')
+  expect(definitions.glob.description).toContain('lexicographically')
+  expect(definitions.file_edit.description).not.toContain('error if you attempt an edit without reading')
+})

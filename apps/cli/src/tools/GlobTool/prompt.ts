@@ -1,0 +1,10 @@
+// Whole-file source migration from restored-src/src/tools/GlobTool/prompt.ts.
+// Host adaptation: existing Ocean schemas, exposed tools and security are authoritative.
+// Upstream redistribution rights have not been independently verified.
+export const GLOB_TOOL_NAME = 'glob'
+
+export const DESCRIPTION = `- Bounded file pattern matching within the active read policy
+- Supports glob patterns like "**/*.js" or "src/**/*.ts"
+- Returns authorized matching file paths sorted lexicographically
+- Use this tool when you need to find files by name patterns
+- Narrow the search root or pattern when results are truncated.`

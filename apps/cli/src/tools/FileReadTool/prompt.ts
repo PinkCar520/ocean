@@ -1,0 +1,45 @@
+// Whole-file source migration from restored-src/src/tools/FileReadTool/prompt.ts.
+// Host adaptation: existing Ocean schemas, exposed tools and security are authoritative.
+// Upstream redistribution rights have not been independently verified.
+import { BASH_TOOL_NAME } from '../BashTool/toolName.js'
+
+// Use a string constant for tool names to avoid circular dependencies
+export const FILE_READ_TOOL_NAME = 'file_read'
+
+export const FILE_UNCHANGED_STUB =
+  'File unchanged since last read. The content from the earlier Read tool_result in this conversation is still current — refer to that instead of re-reading.'
+
+export const MAX_LINES_TO_READ = 1000
+
+export const DESCRIPTION = 'Read a file from the local filesystem.'
+
+export const LINE_FORMAT_INSTRUCTION =
+  '- Text results contain the exact content and separate offset and line-count metadata.'
+
+export const OFFSET_INSTRUCTION_DEFAULT =
+  "- You can optionally specify a line offset and limit (especially handy for long files), but it's recommended to read the whole file by not providing these parameters"
+
+export const OFFSET_INSTRUCTION_TARGETED =
+  '- When you already know which part of the file you need, only read that part. This can be important for larger files.'
+
+/**
+ * Renders the Read tool prompt template.  The caller (FileReadTool) supplies
+ * the runtime-computed parts.
+ */
+export function renderPromptTemplate(
+  lineFormat: string,
+  maxSizeInstruction: string,
+  offsetInstruction: string,
+): string {
+  return `Reads a file from the local filesystem within the active Ocean read policy. A user-provided path does not override permissions. Missing or inaccessible files return an error.
+
+Usage:
+- The path parameter accepts an absolute or workspace-relative path; offset starts at 0.
+- By default, it reads up to ${MAX_LINES_TO_READ} lines starting from the beginning of the file${maxSizeInstruction}
+${offsetInstruction}
+${lineFormat}
+- This tool reads supported PNG, JPEG, GIF, and WebP images for a model that supports image input.
+- This tool can read Jupyter notebooks (.ipynb files), with bounded cell and output content.
+- This tool can only read files, not directories. To read a directory, use an ls command via the ${BASH_TOOL_NAME} tool.
+- Use this tool to read authorized screenshot files. Empty text files may return empty content.`
+}
