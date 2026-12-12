@@ -1,7 +1,6 @@
-import { planModeInputSchema } from '@ocean/contracts';
 import type { PermissionAction, PermissionMode } from './permission-policy.js';
 import type { ToolPolicyContext } from './tool-runtime.js';
-import { EXIT_PLAN_MODE_V2_TOOL_PROMPT } from './planning/ExitPlanModeTool/prompt.js';
+import { ExitPlanModeV2Tool, exitPlanModeResultMessage } from './planning/ExitPlanModeTool/ExitPlanModeV2Tool.js';
 import { EnterPlanModeTool, enterPlanModeResultMessage } from './planning/EnterPlanModeTool/EnterPlanModeTool.js';
 import { EXIT_PLAN_MODE_TOOL_NAME } from './planning/ExitPlanModeTool/constants.js';
 
@@ -22,7 +21,7 @@ export interface PlanningFilePort {
 
 export const isPlanModeTool=(name:string):boolean=>name===EnterPlanModeTool.name||name===EXIT_PLAN_MODE_TOOL_NAME;
 const enterInput=EnterPlanModeTool.inputSchema;
-const exitInput=planModeInputSchema;
+const exitInput=ExitPlanModeV2Tool.inputSchema;
 type ApprovedTransition={name:string; input:string; version:string; planDigest?:string};
 
 /** Reference EnterPlanModeTool / ExitPlanModeV2Tool: distinct permission
@@ -50,7 +49,7 @@ export function createInteractivePlanModeTools(options:{
     return {
       description:direction==='enter'
         ?EnterPlanModeTool.description
-        :EXIT_PLAN_MODE_V2_TOOL_PROMPT + '\nPlan approval restores the prior permission policy; it does not grant new tool permissions.',
+        :ExitPlanModeV2Tool.description,
       inputSchema, requiresApproval:true,
       beforeApproval:async(input:unknown)=>{
         if(!inputSchema.safeParse(input).success)return 'Invalid Plan mode tool arguments.';
@@ -78,7 +77,7 @@ export function createInteractivePlanModeTools(options:{
           const mode=options.policy.applyPlanModeTransition(direction,{sessionId:options.sessionId,policyVersion:receipt.version});
           return {data:{mode,filePath:options.planFile.path,...(reviewed&&{plan:reviewed.content}),message:direction==='enter'
             ?enterPlanModeResultMessage(options.planFile.path)
-            :'Plan approved. Restored permission mode: '+mode+'. Continue under all active permissions.'}};
+            :exitPlanModeResultMessage(reviewed!.content,options.planFile.path,mode)}};
         }catch(error){return {error:error instanceof Error?error.message:String(error)};}
       },
     };

@@ -85,6 +85,7 @@ export type UIText = z.infer<typeof uiTextSchema>;
 export const uiInquiryStepSchema = z.object({
   id: z.string(), question: z.string(), header: z.string(),
   type: z.enum(['single_select', 'multi_select', 'text']), options: z.array(z.string()).optional(),
+  optionDetails: z.array(z.object({ label: z.string(), description: z.string(), preview: z.string().optional() })).optional(),
 });
 export type UIInquiryStep = z.infer<typeof uiInquiryStepSchema>;
 export const uiInquiryCardPropsSchema = z.object({

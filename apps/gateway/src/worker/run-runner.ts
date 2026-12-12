@@ -1,11 +1,11 @@
 import { intersectGatewayToolNames, planningToolScope } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
-import { taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
+import { AskUserQuestionTool, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { createPlanReview } from '../run/plan-review';
-import { PROPOSE_PLAN, proposalSchema, RUN_INQUIRY_TOOL, runInquirySchema } from '../run/run-inquiry';
+import { PROPOSE_PLAN, proposalSchema, RUN_INQUIRY_TOOL, isRunInquiryTool } from '../run/run-inquiry';
 import { policyForRun, permitsSubagentTool, subagentToolInputSchema, type SubagentPolicy } from '../run/subagent-policy';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { acknowledgeTerminalModelDelivery, claimRun, verifyRun, LostRunOwnership } from './run-ownership';
@@ -364,7 +364,7 @@ export class RunRunner {
         modelPhaseStarted = true;
         const system = [takeover.settings?.systemPrompt, takeover.settings?.appendSystemPrompt,
           (takeover.settings?.interactionMode || takeover.settings?.chatUserMessageId) && taskAnalysisInstructions,
-          takeover.settings?.reviewBeforeExecution === true && 'Explore read-only. Return the complete proposed plan for human review. Do not implement, request approval or call ask_user. The host handles review.',
+          takeover.settings?.reviewBeforeExecution === true && 'Explore read-only. Return the complete proposed plan for human review. Do not implement, request approval or call AskUserQuestion. The host handles review.',
           takeover.settings?.approvedPlanDigest && 'The user approved the last reviewed plan. Implement only that scope and verify the result. All tool permissions remain in force.',
           takeover.settings?.planOnly === true && 'Read-only planning. Return the proposal in chat and stop. Do not implement it.',
         ]
@@ -441,7 +441,7 @@ export class RunRunner {
         // Inquiry/delegation have dedicated asynchronous protocols. Refuse a
         // mixed batch rather than silently dropping any model-declared call.
         if (toolCalls.length > 1 && toolCalls.some(call =>
-          call.name === RUN_INQUIRY_TOOL || call.name === 'delegate_task'))
+          isRunInquiryTool(call.name) || call.name === 'delegate_task'))
           throw new Error('Mixed inquiry/delegation tool batches require separate model turns');
         const first = modelDecision.call;
         const toolCall = toolRequestedMessageSchema.parse({
@@ -456,7 +456,7 @@ export class RunRunner {
             idempotencyKey: first.id,
           },
         }).toolCall;
-        if (first.name === RUN_INQUIRY_TOOL && (!tools.some(tool => tool.name === RUN_INQUIRY_TOOL) || !runInquirySchema.safeParse(first.input).success)) {
+        if (isRunInquiryTool(first.name) && (first.name !== AskUserQuestionTool.name || !tools.some(tool => tool.name === first.name) || !AskUserQuestionTool.inputSchema.safeParse(first.input).success)) {
           throw new Error('Invalid user inquiry');
         }
         await this.submitToolCall(
@@ -1023,15 +1023,15 @@ export class RunRunner {
         inputSchema: subagentToolInputSchema(policy, tool.name, tool.inputSchema!),
       }));
 
-    if (allowInquiry && !policy && (toolNames === undefined || toolNames.includes(RUN_INQUIRY_TOOL))) tools.push({
-      name: RUN_INQUIRY_TOOL,
-      inputSchema: runInquirySchema,
-      description: 'Ask the user for missing goals, preferences or choices when the answer is needed to continue. Use short questions and distinct options. Do not use this tool to request permission to execute another tool.',
+    if (allowInquiry && !policy && (toolNames === undefined || toolNames.includes(RUN_INQUIRY_TOOL) || toolNames.includes(AskUserQuestionTool.name))) tools.push({
+      name: AskUserQuestionTool.name,
+      inputSchema: AskUserQuestionTool.inputSchema,
+      description: AskUserQuestionTool.description,
     });
     if (allowInquiry && !policy && toolNames === undefined) tools.push({
       name: PROPOSE_PLAN,
       inputSchema: proposalSchema,
-      description: 'Submit a complete proposal for human review when requested or when an unresolved design choice could cause significant rework. Inspect read-only first. Include scope, trade-offs and verification. Call alone before implementation or when approved scope changes. For a simple clarification use ask_user. For plan-only requests return text and stop.',
+      description: 'Submit a complete proposal for human review when requested or when an unresolved design choice could cause significant rework. Inspect read-only first. Include scope, trade-offs and verification. Call alone before implementation or when approved scope changes. For a simple clarification use AskUserQuestion. For plan-only requests return text and stop.',
     });
     return { messages, tools };
   }
@@ -1206,9 +1206,9 @@ export class RunRunner {
           output,
         }),
       });
-      if (this.core && toolCall.name !== RUN_INQUIRY_TOOL && toolCall.name !== 'delegate_task')
+      if (this.core && !isRunInquiryTool(toolCall.name) && toolCall.name !== 'delegate_task')
         await this.core.queueTools(tx, runId, output.toolCalls);
-      if (toolCall.name !== RUN_INQUIRY_TOOL) {
+      if (!isRunInquiryTool(toolCall.name)) {
         await this.outbox.enqueueToolRequested(tx, message, priorityRankOf(priority));
       }
       await this.appendEvent(tx, runId, {
@@ -1219,7 +1219,7 @@ export class RunRunner {
         type: 'tool.requested',
         toolCall,
       });
-      const status = toolCall.name === RUN_INQUIRY_TOOL ? 'waiting_for_input' : 'queued';
+      const status = isRunInquiryTool(toolCall.name) ? 'waiting_for_input' : 'queued';
       if (status === 'waiting_for_input') {
         await tx.runStep.create({ data: {
           runId, seq: step.seq + 1, kind: 'tool_call', status: 'started',

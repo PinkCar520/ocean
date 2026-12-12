@@ -596,9 +596,9 @@ describe('RunRunner', () => {
   });
 
   it('pauses a chat Run for a durable question without enqueueing an executable tool', async () => {
-    const question = { id: 'intent', header: 'Intent', question: 'Which target?', type: 'single_select',
-      options: ['UI', 'Server'] };
-    const call = { id: 'question-1', name: 'ask_user', input: { inquiries: [question] } };
+    const question = { header: 'Intent', question: 'Which target?', multiSelect: false,
+      options: [{ label: 'UI', description: 'Change UI' }, { label: 'Server', description: 'Change server' }] };
+    const call = { id: 'question-1', name: 'AskUserQuestion', input: { questions: [question] } };
     const run = { id: 'run_1', userId: 'user_1', status: 'queued', input: 'help',
       metadata: { sessionId: 'session', chatUserMessageId: 'message' } };
     const { runner, tx, gateway, outbox } = createRunner(run, {
@@ -606,7 +606,7 @@ describe('RunRunner', () => {
     });
     await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
     expect(gateway.generate).toHaveBeenCalledWith(expect.objectContaining({
-      tools: expect.arrayContaining([expect.objectContaining({ name: 'ask_user' })]),
+      tools: expect.arrayContaining([expect.objectContaining({ name: 'AskUserQuestion' })]),
     }));
     expect(tx.runStep.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ kind: 'tool_call', status: 'started',

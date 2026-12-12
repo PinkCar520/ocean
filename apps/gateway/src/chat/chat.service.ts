@@ -1,4 +1,4 @@
-import { RUN_INQUIRY_TOOL, storedInquirySchema } from '../run/run-inquiry';
+import { isRunInquiryTool, parseStoredRunInquiry } from '../run/run-inquiry';
 import type { ReasoningEffort } from '@ocean/contracts';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -195,8 +195,8 @@ export class ChatService {
           if (nonInteractive) onChunk({ type: 'data-ocean-tool', data: {
             type: 'tool_call', name: event.toolCall.name, input: event.toolCall.input,
           } });
-          if (event.toolCall.name === RUN_INQUIRY_TOOL) {
-            const inquiry = storedInquirySchema.safeParse(event.toolCall.input);
+          if (isRunInquiryTool(event.toolCall.name)) {
+            const inquiry = parseStoredRunInquiry(event.toolCall.name, event.toolCall.input);
             if (inquiry.success) {
               endText();
               inquiryPending = true;

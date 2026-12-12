@@ -68,3 +68,17 @@ it('uses the reference ambiguity guidance and accepts no model-supplied authorit
   expect(message).toContain('/private/plan.md');
   expect(message).toContain('Do not write or edit any other file');
 });
+
+import { AskUserQuestionTool } from './planning/AskUserQuestionTool/AskUserQuestionTool.js';
+import { ExitPlanModeV2Tool, exitPlanModeResultMessage } from './planning/ExitPlanModeTool/ExitPlanModeV2Tool.js';
+
+it('requires actual host answers and a trusted plan file', () => {
+  const questions = [{ question: 'Which target?', header: 'Target', options: [
+    { label: 'UI', description: 'Update UI' }, { label: 'API', description: 'Update API' },
+  ] }];
+  expect(AskUserQuestionTool.inputSchema.safeParse({ questions }).success).toBe(true);
+  expect(AskUserQuestionTool.inputSchema.safeParse({ questions, answers: { 'Which target?': 'UI' } }).success).toBe(false);
+  expect(AskUserQuestionTool.inputSchema.safeParse({ questions: [...questions, ...questions] }).success).toBe(false);
+  expect(ExitPlanModeV2Tool.inputSchema.safeParse({ plan: 'injected' }).success).toBe(false);
+  expect(exitPlanModeResultMessage('Approved text', '/private/plan.md', 'auto')).toContain('Approved text');
+});

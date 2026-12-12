@@ -230,7 +230,15 @@ export function InquiryWizardCard({
                         i + 1
                       )}
                     </span>
-                    {opt}
+                    <span className="flex min-w-0 flex-col gap-1">
+                      <span>{opt}</span>
+                      {step.optionDetails?.find(detail => detail.label === opt)?.description && (
+                        <span className="text-xs font-normal text-muted-foreground break-words">{step.optionDetails.find(detail => detail.label === opt)?.description}</span>
+                      )}
+                      {step.optionDetails?.find(detail => detail.label === opt)?.preview && (
+                        <span className="whitespace-pre-wrap break-all font-mono text-xs font-normal">{step.optionDetails.find(detail => detail.label === opt)?.preview}</span>
+                      )}
+                    </span>
                   </div>
                   {isSelected && step.type === 'single_select' && (
                     <CheckCircle2 className="w-4 h-4 text-primary animate-in zoom-in duration-200" />

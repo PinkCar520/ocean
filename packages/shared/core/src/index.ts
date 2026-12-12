@@ -269,3 +269,5 @@ export { reviewDigest, resolvePlanReview } from './planReview.js';
 export type { PlanReviewResponse, PlanReviewDecision, PlanReviewResolution } from './planReview.js';
 export { transitionPlanningRestriction, planningTransitionBlock } from './permissions/permissionUpdate.js';
 export { EnterPlanModeTool } from './planning/EnterPlanModeTool/EnterPlanModeTool.js';
+export { ExitPlanModeV2Tool } from './planning/ExitPlanModeTool/ExitPlanModeV2Tool.js';
+export { AskUserQuestionTool } from './planning/AskUserQuestionTool/AskUserQuestionTool.js';

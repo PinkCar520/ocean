@@ -2,7 +2,7 @@ import { intersectGatewayToolNames } from '../config/gateway-product-profile';
 import { selectedRunSkillMetadata, selectedSkillActivationRequest, validateSkillActivationPolicy, SKILL_ACTIVATION_APPROVAL } from './selected-run-skills';
 import { PermissionService } from '../skill/permission.service';
 import { isDeepStrictEqual } from 'node:util';
-import { RUN_INQUIRY_TOOL, runInquiryResponseSchema, storedInquirySchema } from './run-inquiry';
+import { isRunInquiryTool, runInquiryResponseSchema, parseStoredRunInquiry } from './run-inquiry';
 import {
   BadRequestException,
   ConflictException,
@@ -350,8 +350,8 @@ export class RunService {
         select: { input: true },
       });
       const call = toolCallSchema.safeParse(step?.input);
-      if (!call.success || call.data.name !== RUN_INQUIRY_TOOL) return null;
-      const inquiry = storedInquirySchema.safeParse(call.data.input);
+      if (!call.success || !isRunInquiryTool(call.data.name)) return null;
+      const inquiry = parseStoredRunInquiry(call.data.name, call.data.input);
       return inquiry.success ? {
         kind: 'inquiry', data: { runId: run.id, toolCallId: call.data.id, ...inquiry.data },
       } : null;
@@ -374,7 +374,7 @@ export class RunService {
           input: { path: ['id'], equals: toolCallId } },
       });
       const call = toolCallSchema.safeParse(step?.input);
-      if (!step || !call.success || call.data.name !== RUN_INQUIRY_TOOL) throw new NotFoundException('Inquiry not found');
+      if (!step || !call.success || !isRunInquiryTool(call.data.name)) throw new NotFoundException('Inquiry not found');
       if (step.status === 'succeeded') {
         if ('planReview' in call.data.input && !isDeepStrictEqual(step.output, response.data))
           throw new ConflictException('This plan version was already reviewed.');
@@ -383,7 +383,9 @@ export class RunService {
       if (run.status !== 'waiting_for_input' || step.status !== 'started') {
         throw new BadRequestException('Inquiry is no longer pending');
       }
-      const inquiry = storedInquirySchema.parse(call.data.input);
+      const pendingInquiry = parseStoredRunInquiry(call.data.name, call.data.input);
+      if (!pendingInquiry.success) throw new BadRequestException('Invalid pending inquiry');
+      const inquiry = pendingInquiry.data;
       let updatedMetadata: Prisma.InputJsonObject | undefined;
       if ('planReview' in inquiry) {
         const metadata = run.metadata as Prisma.JsonObject | null;
