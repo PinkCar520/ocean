@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { announceDiagnostics } from './observability/diagnosticPaths.js';
 import { normalizeDebugArguments } from './observability/debugArguments.js';
 import { enableContentCapture, closeContentCapture } from './observability/contentCapture.js';
 
@@ -120,11 +121,10 @@ program
   .action(async (query, options) => {
     if (options.debug || options.debugFile || options.debugFilter || options.debugContent || options.debugToStderr) {
       const debugFile = enableDebugLogging(options.debugFile, options.debugFilter, options.debugToStderr === true);
-      console.error(debugFile ? '[Diagnostics] ' + debugFile : '[Diagnostics] DEBUG_LOG_UNAVAILABLE');
+      announceDiagnostics('metadata', debugFile);
     }
     if (options.debugContent) {
-      const path = enableContentCapture();
-      console.error(path ? '[Sensitive diagnostics] ' + path + ' — may contain secrets, prompts and tool arguments. Never share without review.' : '[Sensitive diagnostics] CONTENT_CAPTURE_UNAVAILABLE');
+      announceDiagnostics('sensitive', enableContentCapture());
     }
     const gatewayUrl = process.env.OCEAN_GATEWAY_URL || 'http://localhost:3000';
     const workspace = path.resolve(options.workspace);

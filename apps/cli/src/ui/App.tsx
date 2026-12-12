@@ -101,6 +101,7 @@ export interface InkAppProps {
 
 import { resolveApiKey, removeCredentials, getAutoUserId, LOGOUT_SUCCESS_MESSAGE, LOGOUT_ENV_KEY_MESSAGE } from '../utils/auth.js';
 import { ensureAuth } from '../utils/interactiveAuth.js';
+import { DiagnosticNotice } from './layout/DiagnosticNotice.js';
 import { diagnosticCommand } from '../observability/debugLog.js';
 import { builtinCommandName, commandUsageScores, isCommandInvocation } from './commands/slashCommands.js';
 import { allowedReferenceTool, attachReferences, referencePromptForHistory } from './references/contextReferences.js';
@@ -864,7 +865,7 @@ export function InkApp(props: InkAppProps) {
 
   const {stdout} = useTerminalStdout();
   const {stdin} = useStdin();
-  const liveChat = !pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen;
+  const liveChat = !statusOpen && !pendingApproval && !transcript && !helpOpen && !skillsOpen && !mcpOpen && !modelOpen && !permissionsOpen && !resumeOpen;
   const fixed = liveChat && !!stdout.isTTY && process.env.INK_SCREEN_READER !== 'true'
     && !/^(1|true|yes|on)$/i.test(process.env.OCEAN_CLI_ACCESSIBILITY ?? '');
   const wheel = fixed && stdin.isTTY && process.env.TERM !== 'dumb';
@@ -946,6 +947,7 @@ export function InkApp(props: InkAppProps) {
         permissionMode={permissionMode}
         skills={props.skills}
       />
+      {fixed && <DiagnosticNotice {...terminalSize} />}
       </Box>
 
       {(!transcript || pendingApproval) && !helpOpen && !statusOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <Messages
