@@ -5,6 +5,7 @@ import { AskUserQuestionTool, EnterPlanModeTool, ExitPlanModeV2Tool, readHostedP
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { createPlanReview } from '../run/plan-review';
+import { queueCoreInquiry } from '../run/core-inquiry';
 import { createPlanEntry, RUN_INQUIRY_TOOL, isRunInquiryTool } from '../run/run-inquiry';
 import { policyForRun, permitsSubagentTool, subagentToolInputSchema, type SubagentPolicy } from '../run/subagent-policy';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -1284,10 +1285,15 @@ export class RunRunner {
       });
       const status = isRunInquiryTool(toolCall.name) ? 'waiting_for_input' : 'queued';
       if (status === 'waiting_for_input') {
+        const modelCall = output.toolCalls.find(call => call.id === toolCall.id && call.name === toolCall.name);
+        if (this.core && !modelCall) throw new Error('Missing original inquiry model call');
+        const checkpoint = this.core && modelCall
+          ? await queueCoreInquiry(tx, runId, modelCall, toolCall)
+          : { inquiry: true };
         await tx.runStep.create({ data: {
           runId, seq: step.seq + 1, kind: 'tool_call', status: 'started',
           input: toolCall as Prisma.InputJsonValue,
-          checkpoint: { inquiry: true },
+          checkpoint,
         } });
       }
       // A private document mutation and its transcript receipt commit together.

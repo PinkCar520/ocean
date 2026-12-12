@@ -128,3 +128,37 @@ describe('Gateway Worker shares the Agent Runtime state machine', () => {
   })).rejects.toThrow('Queued tool name mismatch');
  });
 });
+
+import { queueCoreInquiry, settleCoreInquiry, cancelCoreInquiry } from '../run/core-inquiry';
+import { replayRuntime } from '@ocean/core';
+
+it('journals planning review before waiting and settles exactly once with original model input', async () => {
+  const { core, tx, events } = fixture();
+  await core.startModel(tx, 'plan', 'session');
+  const model = { id: 'exit', name: 'ExitPlanMode', input: {} };
+  const envelope = { ...model, input: { planReview: { text: 'Review this', digest: 'exact' }, inquiries: [] } };
+  const checkpoint = await queueCoreInquiry(tx, 'plan', model, envelope);
+  const waiting = replayRuntime('plan', await events.read('plan'));
+  expect(waiting.state).toBe('awaiting_approval');
+  expect(waiting.pendingTools.exit).toBeUndefined();
+  await expect(core.startModel(tx, 'plan', 'session')).rejects.toThrow('has not executed');
+  await expect(settleCoreInquiry(tx, 'plan', { ...envelope, input: { changed: true } }, checkpoint, {})).rejects.toThrow('transport changed');
+  const answer = { status: 'answered', answers: { decision: 'approve', digest: 'exact' } };
+  await settleCoreInquiry(tx, 'plan', envelope, checkpoint, answer);
+  const receipts = (await events.read('plan')).filter(e => e.type === 'tool.settled');
+  expect(receipts).toMatchObject([{ invocationId: 'exit', outcome: 'succeeded', result: answer }]);
+  await expect(settleCoreInquiry(tx, 'plan', envelope, checkpoint, answer)).rejects.toThrow('already consumed');
+  expect((await core.startModel(tx, 'plan', 'session')).state).toBe('calling_model');
+});
+
+it('cancels an unanswered planning inquiry without an unknown effect', async () => {
+  const { core, tx, events } = fixture();
+  await core.startModel(tx, 'cancel-plan', 'session');
+  const call = { id: 'enter', name: 'EnterPlanMode', input: {} };
+  const checkpoint = await queueCoreInquiry(tx, 'cancel-plan', call, call);
+  await cancelCoreInquiry(tx, 'cancel-plan', call, checkpoint);
+  const snapshot = replayRuntime('cancel-plan', await events.read('cancel-plan'));
+  expect(snapshot.state).toBe('cancelled');
+  expect(snapshot.pendingTools.enter).toBeUndefined();
+  await expect(settleCoreInquiry(tx, 'cancel-plan', call, checkpoint, {})).rejects.toThrow('already consumed');
+});

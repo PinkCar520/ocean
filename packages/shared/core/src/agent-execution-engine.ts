@@ -435,6 +435,40 @@ export class AgentExecutionEngine<Message> {
     return runtime.proposeTools(runId, calls);
   }
 
+  /** Suspend a single model inquiry without preparing an external effect.
+   * The host atomically persists the pending interaction with this proposal. */
+  async queueDurableInquiry(runId: string, call: { id: string; name: string; input: unknown }): Promise<RuntimeSnapshot> {
+    await this.queueDurableTools(runId, [call]);
+    return this.durableRuntime().transition(runId, 'awaiting_approval');
+  }
+
+  private async verifyDurableInquiry(runId: string, call: { id: string; name: string; input: unknown }): Promise<RuntimeSnapshot> {
+    const snapshot = await this.durableRuntime().snapshot(runId);
+    const proposed = snapshot.queuedTools[call.id];
+    const serialized = JSON.stringify(call.input);
+    if (snapshot.state !== 'awaiting_approval' || !proposed ||
+        Object.hasOwn(snapshot.pendingTools, call.id) || proposed.toolName !== call.name ||
+        serialized === undefined || proposed.inputDigest !== createHash('sha256').update(serialized).digest('hex'))
+      throw new Error('Pending Core inquiry identity changed or was already consumed');
+    return snapshot;
+  }
+
+  /** The host must validate the trusted user response and claim the pending
+   * record in the same transaction. Never dispatch this invocation externally. */
+  async settleDurableInquiry(runId: string, call: { id: string; name: string; input: unknown },
+    response: unknown, cancelRun = false): Promise<RuntimeSnapshot> {
+    await this.verifyDurableInquiry(runId, call);
+    await this.prepareDurableTool(runId, call);
+    const settled = await this.settleDurableTool(runId, call.id, 'succeeded', response, false);
+    return cancelRun ? this.durableRuntime().transition(runId, 'cancelled') : settled;
+  }
+
+  /** Cancelling an unanswered interaction has no unknown external outcome. */
+  async cancelPendingDurableInquiry(runId: string, call: { id: string; name: string; input: unknown }): Promise<RuntimeSnapshot> {
+    await this.verifyDurableInquiry(runId, call);
+    return this.durableRuntime().transition(runId, 'cancelled');
+  }
+
   /** Claim exactly one already-proposed call in the Worker's fenced transaction. */
   async prepareDurableTool(
     runId: string,

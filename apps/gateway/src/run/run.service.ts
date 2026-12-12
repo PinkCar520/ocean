@@ -15,6 +15,7 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
 import { AskUserQuestionTool, resolveUserQuestions, EnterPlanModeTool, ExitPlanModeV2Tool, resolveHostedPlanEntry, resolveHostedPlanReview, resolvePlanReview, recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
+import { settleCoreInquiry, cancelCoreInquiry, isJournaledInquiry } from './core-inquiry';
 import {
   agentRunSchema,
   runToolNamesSchema,
@@ -448,6 +449,7 @@ export class RunService {
         });
         if (claimed.count !== 1) throw new ConflictException('Plan review is no longer pending.');
         if (resolution.decision === 'cancel') {
+          await settleCoreInquiry(tx, runId, call.data, step.checkpoint, response.data, true);
           await this.cancelInTransaction(tx, runId, userId);
           return { accepted: true };
         }
@@ -474,6 +476,7 @@ export class RunService {
       if (!('planReview' in inquiry) && !('planEntry' in inquiry)) await tx.runStep.update({ where: { id: step.id }, data: {
         status: 'succeeded', output: response.data as Prisma.InputJsonValue, completedAt: new Date(),
       } });
+      await settleCoreInquiry(tx, runId, call.data, step.checkpoint, response.data);
       const event = runEventSchema.parse({
         id: crypto.randomUUID(), runId, sequence: await this.nextRunSequence(tx, runId),
         occurredAt: new Date().toISOString(), type: 'run.status_changed', status: 'queued',
@@ -668,7 +671,12 @@ export class RunService {
     const steps = await tx.runStep.findMany({ where: { runId: { in: ids }, status: 'started' }, orderBy: { seq: 'asc' } });
     const interruptedCalls = new Map<string, Set<string>>();
     for (const step of steps) {
-      const status = step.kind === 'model_call' ? 'interrupted' : step.kind === 'subagent' || step.kind === 'approval' ? 'failed' : 'unknown';
+      const journaledInquiry = step.kind === 'tool_call' && isJournaledInquiry(step.checkpoint);
+      if (journaledInquiry) {
+        const call = toolCallSchema.parse(step.input);
+        await cancelCoreInquiry(tx, step.runId, call, step.checkpoint);
+      }
+      const status = step.kind === 'model_call' ? 'interrupted' : step.kind === 'subagent' || step.kind === 'approval' || journaledInquiry ? 'failed' : 'unknown';
       const completed = await tx.runStep.update({ where: { id: step.id }, data: {
         status, completedAt: new Date(), error: status === 'unknown' ? 'Run cancelled; external outcome requires reconciliation' : 'Run cancelled',
       } });
