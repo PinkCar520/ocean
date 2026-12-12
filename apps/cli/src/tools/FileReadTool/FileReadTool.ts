@@ -7,6 +7,8 @@ import type { FileHandle } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod/v4'
 import { hasBinaryExtension } from '../../constants/files.js'
+import { memoryFreshnessNote } from '../../memdir/memoryAge.js'
+import { projectMemoryFilePath } from '../../utils/project-context.js'
 import { PDF_MAX_PAGES_PER_READ } from '../../constants/apiLimits.js'
 import type { ToolContext, ToolResult } from '../../types.js'
 import { SecurityEngine } from '../../utils/security.js'
@@ -131,7 +133,7 @@ function createImageResponse(
 
 
 type Output =
-  | { type: 'text'; file: { filePath: string; content: string; numLines: number; startLine: number; totalLines: number; truncated: boolean } }
+  | { type: 'text'; file: { filePath: string; content: string; numLines: number; startLine: number; totalLines: number; truncated: boolean; memoryFreshness?: string } }
   | ImageResult
   | { type: 'notebook'; file: ReturnType<typeof readNotebookForHost> }
   | { type: 'parts'; file: Awaited<ReturnType<typeof readPDFPagesForHost>> }
@@ -226,7 +228,17 @@ async function callInner(
   const truncated = offset > 0 || offset + lineCount < totalLines || !!truncatedByBytes
   readFileState.set(fullFilePath, { content, timestamp: mtimeMs, offset, limit, isPartialView: truncated })
   for (const listener of fileReadListeners.slice()) listener(fullFilePath, content)
-  return { type: 'text', file: { filePath: fullFilePath, content, numLines: lineCount, startLine: offset, totalLines, truncated } }
+  // The reference freshness policy is limited to Host-owned project memory.
+  // Never classify arbitrary user files as agent memory by basename alone.
+  let memoryFreshness: string | undefined
+  if (path.basename(fullFilePath) === 'notes.json') {
+    try {
+      if (fullFilePath === projectMemoryFilePath(context.cwd)) {
+        memoryFreshness = memoryFreshnessNote(mtimeMs) || undefined
+      }
+    } catch { /* Missing Host memory identity is not a read permission grant. */ }
+  }
+  return { type: 'text', file: { filePath: fullFilePath, content, numLines: lineCount, startLine: offset, totalLines, truncated, ...(memoryFreshness && { memoryFreshness }) } }
 }
 
 /** The Host receipt is a durable Ocean contract. Project the reference
@@ -236,7 +248,7 @@ function mapToolResult(data: Output, filePath: string): ToolResult {
   switch (data.type) {
     case 'text': {
       const file = data.file
-      return { data: { content: file.content, path: filePath, offset: file.startLine, linesRead: file.numLines, totalLines: file.totalLines, truncated: file.truncated }, ui: preview(file.content) }
+      return { data: { content: file.content, path: filePath, offset: file.startLine, linesRead: file.numLines, totalLines: file.totalLines, truncated: file.truncated, ...(file.memoryFreshness && { memoryFreshness: file.memoryFreshness }) }, ui: preview(file.content) }
     }
     case 'image': {
       const file = data.file
