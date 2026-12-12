@@ -255,3 +255,5 @@ export type { EmbeddingProviderPort, BatchEmbeddingProviderPort } from './embedd
 export type { SpeechAudioInput, SpeechTextSource, SpeechProviderPort } from './speechContract.js';
 
 export { traceProviderAttempt, recordProviderRetryScheduled, recordProviderRetryObserved } from './observability/agentTrace.js';
+export { prepareToolIdentitySettings } from './tool-identity-settings-migration.js';
+export type { ToolIdentitySettingsBlocker, ToolIdentitySettingsPreparation } from './tool-identity-settings-migration.js';
