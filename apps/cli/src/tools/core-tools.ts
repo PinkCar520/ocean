@@ -23,7 +23,7 @@ import { getDefaultFileReadingLimits, validateContentTokens } from './FileReadTo
 import { formatFileSize } from '../utils/format.js';
 import { hasBinaryExtension } from '../constants/files.js';
 import { semanticNumber } from '../utils/semanticNumber.js';
-import { imageMediaType } from '../utils/image-formats.js';
+import { resizeImageForHost, createImageMetadataText } from '../utils/imageResizer.js';
 import { readPDFPagesForHost } from '../utils/pdf.js';
 import { isPDFExtension } from '../utils/pdfUtils.js';
 import { readNotebookForHost } from '../utils/notebook.js';
@@ -33,6 +33,7 @@ const execAsync = promisify(exec);
 const MAX_READ_BYTES = 2 * 1024 * 1024;
 const MAX_READ_LINES = 1_000;
 const MAX_READ_CHARS = 100_000;
+const MAX_IMAGE_INPUT_BYTES = 20 * 1024 * 1024;
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
 
 function throwIfAborted(context: ToolContext): void {
@@ -164,7 +165,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
   const limits = getDefaultFileReadingLimits();
   return {
     name: 'file_read',
-    description: `Read a workspace UTF-8 text file, Jupyter notebook, PDF page range, or PNG, JPEG, GIF, or WebP image. offset is a 0-based text line number; limit is at most ${MAX_READ_LINES} lines. For text files over ${formatFileSize(limits.maxSizeBytes)}, supply an explicit limit. Images and notebooks have a ${MAX_READ_BYTES / 1024 / 1024} MB limit. Text output is capped at ${MAX_READ_CHARS} UTF-8 bytes on complete line boundaries and ${limits.maxTokens} estimated tokens.`,
+    description: `Read a workspace UTF-8 text file, Jupyter notebook, PDF page range, or PNG, JPEG, GIF, or WebP image. offset is a 0-based text line number; limit is at most ${MAX_READ_LINES} lines. For text files over ${formatFileSize(limits.maxSizeBytes)}, supply an explicit limit. Images have a ${MAX_IMAGE_INPUT_BYTES / 1024 / 1024} MB source limit; notebooks have a ${MAX_READ_BYTES / 1024 / 1024} MB limit. Text output is capped at ${MAX_READ_CHARS} UTF-8 bytes on complete line boundaries and ${limits.maxTokens} estimated tokens.`,
     inputSchema: z.object({
       path: z.string().describe('Absolute or relative path to the file'),
       offset: semanticNumber(z.number().int().min(0).max(1_000_000).optional()).describe('Starting line number (0-based)'),
@@ -188,7 +189,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
         return {
           type: 'content' as const,
           value: [
-            { type: 'text' as const, text: `Image: ${output.data.path}` },
+            { type: 'text' as const, text: output.data.dimensions ? createImageMetadataText(output.data.dimensions, output.data.path) ?? `Image: ${output.data.path}` : `Image: ${output.data.path}` },
             { type: 'file' as const, mediaType: output.data.mediaType, data: { type: 'data' as const, data: output.data.base64 } },
           ],
         };
@@ -240,12 +241,13 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
             state.set(filePath, { content: range.content, timestamp: range.mtimeMs, offset: input.offset, limit: input.limit, isPartialView: data.truncated });
             return { data, ui: { uiType: 'file_preview', props: { path: filePath, content: data.content, status: 'success' } } };
           }
-          if (info.size > MAX_READ_BYTES) {
-            throw new Error(`File exceeds the ${MAX_READ_BYTES / 1024 / 1024} MB text read limit; split or narrow the file before reading.`);
+          const maxBytes = IMAGE_EXTENSIONS.has(ext) ? MAX_IMAGE_INPUT_BYTES : MAX_READ_BYTES;
+          if (info.size > maxBytes) {
+            throw new Error(`File exceeds the ${maxBytes / 1024 / 1024} MB read limit; split or narrow the file before reading.`);
           }
 
           // Bound the actual read as well as the initial stat, in case a file grows while being read.
-          const boundedBytes = Buffer.alloc(MAX_READ_BYTES + 1);
+          const boundedBytes = Buffer.alloc(maxBytes + 1);
           let bytesRead = 0;
           while (bytesRead < boundedBytes.length) {
             throwIfAborted(ctx);
@@ -253,8 +255,8 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
             if (result.bytesRead === 0) break;
             bytesRead += result.bytesRead;
           }
-          if (bytesRead > MAX_READ_BYTES) {
-            throw new Error(`File exceeds the ${MAX_READ_BYTES / 1024 / 1024} MB text read limit; split or narrow the file before reading.`);
+          if (bytesRead > maxBytes) {
+            throw new Error(`File exceeds the ${maxBytes / 1024 / 1024} MB read limit; split or narrow the file before reading.`);
           }
           bytes = boundedBytes.subarray(0, bytesRead);
         } finally {
@@ -263,10 +265,11 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
         throwIfAborted(ctx);
         if (IMAGE_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
           if (input.offset !== undefined || input.limit !== undefined) throw new Error('Line ranges cannot be used with images.');
-          const mediaType = imageMediaType(bytes);
-          if (!mediaType) throw new Error('Unsupported or invalid image format.');
+          const resized = await resizeImageForHost(bytes, ctx.signal);
+          const mediaType = resized.mediaType;
+          ctx.verifyCheckpointPolicy?.();
           return {
-            data: { kind: 'image', path: filePath, mediaType, size: bytes.length, base64: bytes.toString('base64') },
+            data: { kind: 'image', path: filePath, mediaType, size: resized.buffer.length, originalSize: bytes.length, dimensions: resized.dimensions, base64: resized.buffer.toString('base64') },
             ui: { uiType: 'file_preview', props: { path: filePath, content: `[${mediaType} image, ${bytes.length} bytes]`, status: 'success' } },
           };
         }

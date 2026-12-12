@@ -38,11 +38,11 @@ export function renderPromptTemplate(
   return `Reads a file from the local filesystem within the active Ocean read policy. A user-provided path does not override permissions. Missing or inaccessible files return an error.
 
 Usage:
-- The path parameter accepts an absolute or workspace-relative path; offset starts at 0. Text reads are limited to 1000 lines, 100000 UTF-8 bytes on complete line boundaries, and ${limits.maxTokens} estimated tokens. For text files larger than ${formatFileSize(limits.maxSizeBytes)} specify a limit; images and notebooks are limited to 2 MiB.
+- The path parameter accepts an absolute or workspace-relative path; offset starts at 0. Text reads are limited to 1000 lines, 100000 UTF-8 bytes on complete line boundaries, and ${limits.maxTokens} estimated tokens. For text files larger than ${formatFileSize(limits.maxSizeBytes)} specify a limit; images are limited to 20 MiB source size and notebooks to 2 MiB.
 - By default, it reads up to ${MAX_LINES_TO_READ} lines starting from the beginning of the file${maxSizeInstruction}
 ${offsetInstruction}
 ${lineFormat}
-- This tool reads supported PNG, JPEG, GIF, and WebP images for a model that supports image input.
+- This tool reads supported PNG, JPEG, GIF, and WebP images for a model that supports image input. Images are resized and compressed to fit the output limits, with dimensions supplied for coordinate mapping.
 - PDF pages can be rendered as images with poppler-utils installed. Use pages (e.g. 1-5) for at most 20 one-based pages per call. Requires image-capable model; offset and limit are not PDF parameters.
 - This tool can read Jupyter notebooks (.ipynb files), with bounded cell and output content.
 - This tool can only read files, not directories. To read a directory, use an ls command via the ${BASH_TOOL_NAME} tool.
