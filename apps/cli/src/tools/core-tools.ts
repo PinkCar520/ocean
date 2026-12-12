@@ -1,3 +1,4 @@
+import { debugCaptureToken, recordShellSettlement } from '../observability/debugLog.js';
 import { hardenedBashCommand } from './bash-approval.js';
 import { beginGitObservation } from './gitOperationTracking.js';
 import { getBashTimeouts } from '../utils/timeouts.js';
@@ -92,6 +93,7 @@ export function createBashTool() {
       catch (error) { return { data: null, error: (error as Error).message }; }
 
       const started = Date.now();
+      const diagnosticToken = debugCaptureToken();
       try {
         ctx.verifyCheckpointPolicy?.();
         if (await new SecurityEngine(ctx.cwd, ctx.getAdditionalWorkingRoots?.() ?? ctx.additionalWorkingRoots).resolveWorkspacePath(input.cwd || '.') !== workDir) throw new Error('Shell working directory changed.');
@@ -116,6 +118,7 @@ export function createBashTool() {
           ? await wrapWithSandbox(command, sandbox, options, verifySandbox, progress)
           : (verifySandbox(), await observeShellProgress(execAsync(command, options), progress));
         
+        recordShellSettlement(diagnosticToken, 'bash', ctx.toolCallId, 0, { stdout, stderr });
         const gitOperation = observeGit(stdout, stderr);
         const output = stderr ? `${stdout}\n[stderr]\n${stderr}` : stdout;
         
@@ -132,6 +135,7 @@ export function createBashTool() {
           },
         };
       } catch (err: any) {
+        recordShellSettlement(diagnosticToken, 'bash', ctx.toolCallId, err?.code, { stdout: err?.stdout, stderr: err?.stderr });
         const error = describeShellFailure(err, ctx.signal?.aborted === true, timeoutMs, Date.now() - started);
         return {
           data: null,

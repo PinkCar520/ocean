@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeDebugLogging, diagnosticProviderFetch, enableDebugLogging, flushDebugLogs, getDebugLogPath, getMinDebugLogLevel, isDebugMode, enableSessionDebugLogging, debugCaptureToken, recordPermissionDenial } from './debugLog.js';
+import { closeDebugLogging, diagnosticProviderFetch, enableDebugLogging, flushDebugLogs, getDebugLogPath, getMinDebugLogLevel, isDebugMode, enableSessionDebugLogging, debugCaptureToken, recordPermissionDenial, observeCliToolExecution, recordShellSettlement } from './debugLog.js';
 
 let dir: string | undefined;
 function file() {
@@ -145,4 +145,24 @@ it('records bounded permission denial evidence without exposing model arguments 
   expect(entries[0]).toMatchObject({event:'permission.denied',tool:'bash',stage:'plan_guard',invocationDigest:expect.stringMatching(/^[a-f0-9]{64}$/)});
   expect(entries[1]).toMatchObject({event:'permission.denied',tool:'mcp',stage:'additional_permission'});
   expect(raw).not.toMatch(/provider-private|private-server|private-tool|not-recorded/);
+});
+
+it('records opaque tool settlement and true shell status without leaking results or exception text', async () => {
+  const path = file();
+  enableDebugLogging(path);
+  const result = { data: { stdout: 'private-output', exitCode: 7 }, error: 'private-failure', errorCode: 'execution' };
+  expect(await observeCliToolExecution('bash', 'private-call-id', async () => {
+    recordShellSettlement(debugCaptureToken(), 'bash', 'private-call-id', 7, { stdout: 'private-output' });
+    return result;
+  })).toBe(result);
+  const error = new Error('private-exception');
+  await expect(observeCliToolExecution('mcp__private_server__tool', 'private-id', async () => { throw error; })).rejects.toBe(error);
+  flushDebugLogs();
+  const raw = readFileSync(path, 'utf8');
+  const rows = raw.trim().split('\n').map(line => JSON.parse(line));
+  expect(rows[0]).toMatchObject({ event: 'shell.settlement', tool: 'bash', exitCode: 7 });
+  expect(rows[1]).toMatchObject({ event: 'tool.execution', tool: 'bash', outcome: 'failed', reason: 'execution', invocationDigest: rows[0].invocationDigest });
+  expect(rows[1].durationMs).toBeGreaterThanOrEqual(0);
+  expect(rows[2]).toMatchObject({ event: 'tool.execution', tool: 'mcp', outcome: 'failed', reason: 'exception' });
+  expect(raw).not.toContain('private-');
 });

@@ -1,3 +1,4 @@
+import { observeCliToolExecution } from '../observability/debugLog.js';
 import { withSessionDiagnostics } from '../observability/sessionScope.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -455,7 +456,7 @@ async function executeCoreLocal(
           if (conditionalBlocked(invocation.toolName, invocation.input)) return { error: 'Conditional Skill is not available for the files used in this session.' };
           const blocked = await options.beforeToolUse?.(invocation.toolName, invocation.input, invocation.id);
           if (blocked) return { error: blocked };
-          const output = await traceCliTool({ runId: options.runId, sessionId: options.sessionId, invocationId: invocation.id }, () => rawHost.execute(invocation));
+          const output = await traceCliTool({ runId: options.runId, sessionId: options.sessionId, invocationId: invocation.id }, () => observeCliToolExecution(invocation.toolName, invocation.id, () => rawHost.execute(invocation)));
           return options.afterToolUse
             ? await options.afterToolUse(invocation.toolName, invocation.input, invocation.id, output)
             : output;

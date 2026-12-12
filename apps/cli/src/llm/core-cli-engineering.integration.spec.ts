@@ -168,6 +168,7 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     const calls = callIds.flatMap(id => JSON.parse(callRows.filter(row => row.captureId === id).map(row => row.content).join('')));
     expect(callIds).toHaveLength(4);
     expect(calls).toHaveLength(3);
+    expect(new Set(content.filter(row => row.kind === 'tool.result').map(row => row.captureId)).size).toBe(3);
     expect(calls.every(call => typeof call.id === 'string' && typeof call.name === 'string' && call.input !== undefined)).toBe(true);
     for (const row of content) expect(row.diagnosticScope).toBe(localRun.diagnosticScope);
     const runEvents = parent.events ?? [];

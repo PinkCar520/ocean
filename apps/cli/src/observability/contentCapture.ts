@@ -63,7 +63,7 @@ export function closeContentCapture(): void {
 }
 export function isContentCaptureEnabled(): boolean { return capture !== undefined && !capture.stopped; }
 
-export function captureProviderContent(kind: 'request.body' | 'response.text' | 'response.tool_input' | 'response.tool_calls' | 'response.incomplete', data: unknown, blockId?: string): void {
+export function captureProviderContent(kind: 'request.body' | 'response.text' | 'response.tool_input' | 'response.tool_calls' | 'response.incomplete' | 'tool.result' | 'shell.result', data: unknown, blockId?: string): void {
   const state = capture;
   if (!state || state.stopped) return;
   try {

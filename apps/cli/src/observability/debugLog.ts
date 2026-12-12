@@ -1,5 +1,5 @@
 import { diagnosticPaths } from './diagnosticPaths.js';
-import { captureProviderContent } from './contentCapture.js';
+import { captureProviderContent, isContentCaptureEnabled } from './contentCapture.js';
 import { currentDiagnosticScope } from './sessionScope.js';
 import { currentApiAttempt, observeApiGateway } from './logging.js';
 import { extractConnectionErrorDetails } from './errorUtils.js';
@@ -155,6 +155,77 @@ export function recordPermissionDenial(token: object | undefined, invocationId: 
   const invocationDigest=typeof invocationId==='string' && invocationId.length>0 && invocationId.length<=1024
     ? createHash('sha256').update(invocationId).digest('hex') : undefined;
   appendEvidence(current,'warn',{event:'permission.denied',tool,stage,invocationDigest,...correlation()});
+}
+
+/** Local tool evidence shares the existing invocation digest and diagnostic sink.
+ * Exact identifiers and tool payloads are confined to explicit content capture.
+ */
+function invocationDigest(id: string): string | undefined {
+  return typeof id === 'string' && id.length > 0 && id.length <= 1024
+    ? createHash('sha256').update(id).digest('hex') : undefined;
+}
+
+function diagnosticToolName(name: string): string {
+  return ['bash','powershell','file_read','file_write','file_edit','file_patch','grep','glob','task_plan','local_git','notebook_edit','activate_skill','delegate_task','checkpoint','lsp','project_memory'].includes(name)
+    ? name : name.startsWith('mcp__') ? 'mcp' : 'other';
+}
+
+export async function observeCliToolExecution<T>(toolName: string, id: string, work: () => Promise<T>): Promise<T> {
+  const token = debugCaptureToken();
+  const captureEnabled = isContentCaptureEnabled();
+  if (!token && !captureEnabled) return work();
+  const started = performance.now();
+  const settle = (output: unknown, thrown: boolean) => {
+    try {
+      const value = output && typeof output === 'object' ? output as Record<string, unknown> : undefined;
+      const failed = thrown || !!value && 'error' in value;
+      const reason = thrown ? 'exception' : failed
+        ? ['validation', 'execution', 'cancelled'].includes(String(value?.errorCode)) ? value?.errorCode : 'tool_error'
+        : undefined;
+      const durationMs = Math.max(0, performance.now() - started);
+      const current = sink;
+      const level = failed ? 'warn' : 'info';
+      if (current && token === current && shouldShowDebugCategories(['tool', 'lifecycle'], current.filter) &&
+        LEVEL_ORDER[level] >= LEVEL_ORDER[getMinDebugLogLevel()]) {
+        appendEvidence(current, level, { event: 'tool.execution', tool: diagnosticToolName(toolName),
+          invocationDigest: invocationDigest(id), durationMs, outcome: failed ? 'failed' : 'succeeded', reason, ...correlation() });
+      }
+      if (captureEnabled) {
+        // Do not duplicate UI rendering or security audit payloads into content evidence.
+        const result = thrown ? { error: output instanceof Error ? output.message : String(output) }
+          : value && 'data' in value ? { data: value.data, error: value.error, errorCode: value.errorCode } : output;
+        captureProviderContent('tool.result', { invocationId: id, toolName, durationMs, outcome: failed ? 'failed' : 'succeeded', result }, id);
+      }
+    } catch { /* instrumentation never changes settlement */ }
+  };
+  try {
+    const result = await work();
+    settle(result, false);
+    return result;
+  } catch (error) {
+    settle(error, true);
+    throw error;
+  }
+}
+
+/** Observe only the actual shell boundary, never infer a zero exit from a tool result.
+ * Missing numeric process status is explicitly unknown.
+ */
+export function recordShellSettlement(token: object | undefined, shell: 'bash' | 'powershell', id: string | undefined,
+  exitCode: unknown, output?: { stdout?: unknown; stderr?: unknown }): void {
+  if (!id) return;
+  try {
+    const code = typeof exitCode === 'number' && Number.isSafeInteger(exitCode) ? exitCode : null;
+    const current = sink;
+    const level = code === 0 ? 'info' : 'warn';
+    if (current && token === current && shouldShowDebugCategories(['tool', 'lifecycle'], current.filter) &&
+      LEVEL_ORDER[level] >= LEVEL_ORDER[getMinDebugLogLevel()]) {
+      appendEvidence(current, level, { event: 'shell.settlement', tool: shell, invocationDigest: invocationDigest(id), exitCode: code, ...correlation() });
+    }
+    if (isContentCaptureEnabled()) captureProviderContent('shell.result', { invocationId: id, toolName: shell, exitCode: code,
+      stdout: typeof output?.stdout === 'string' ? output.stdout : undefined,
+      stderr: typeof output?.stderr === 'string' ? output.stderr : undefined }, id);
+  } catch { /* optional observation */ }
 }
 
 function correlation(): Correlation {
