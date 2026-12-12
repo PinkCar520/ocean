@@ -61,7 +61,7 @@ it('does not advertise unsupported prompt capabilities ahead of tool migration',
   expect(definitions.Bash.description).not.toContain('run_in_background')
   expect(definitions.Bash.description).not.toContain('dangerouslyDisableSandbox')
   expect(definitions.Read.description).toContain('offset starts at 0')
-  expect(definitions.Read.description).not.toContain('PDF')
+  expect(definitions.Read.description).toContain('PDF pages')
   expect(definitions.Grep.description).toContain('native ripgrep')
   expect(definitions.Grep.description).toContain('multiline: true')
   expect(definitions.Glob.description).toContain('modification time')

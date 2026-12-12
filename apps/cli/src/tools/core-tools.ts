@@ -24,6 +24,8 @@ import { formatFileSize } from '../utils/format.js';
 import { hasBinaryExtension } from '../constants/files.js';
 import { semanticNumber } from '../utils/semanticNumber.js';
 import { imageMediaType } from '../utils/image-formats.js';
+import { readPDFPagesForHost } from '../utils/pdf.js';
+import { isPDFExtension } from '../utils/pdfUtils.js';
 import { readNotebookForHost } from '../utils/notebook.js';
 import { notebookDigest, type NotebookSnapshots } from '../utils/notebook-snapshots.js';
 
@@ -162,11 +164,12 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
   const limits = getDefaultFileReadingLimits();
   return {
     name: 'file_read',
-    description: `Read a workspace UTF-8 text file, Jupyter notebook, or PNG, JPEG, GIF, or WebP image. offset is a 0-based text line number; limit is at most ${MAX_READ_LINES} lines. For text files over ${formatFileSize(limits.maxSizeBytes)}, supply an explicit limit. Images and notebooks have a ${MAX_READ_BYTES / 1024 / 1024} MB limit. Text output is capped at ${MAX_READ_CHARS} UTF-8 bytes on complete line boundaries and ${limits.maxTokens} estimated tokens.`,
+    description: `Read a workspace UTF-8 text file, Jupyter notebook, PDF page range, or PNG, JPEG, GIF, or WebP image. offset is a 0-based text line number; limit is at most ${MAX_READ_LINES} lines. For text files over ${formatFileSize(limits.maxSizeBytes)}, supply an explicit limit. Images and notebooks have a ${MAX_READ_BYTES / 1024 / 1024} MB limit. Text output is capped at ${MAX_READ_CHARS} UTF-8 bytes on complete line boundaries and ${limits.maxTokens} estimated tokens.`,
     inputSchema: z.object({
       path: z.string().describe('Absolute or relative path to the file'),
       offset: semanticNumber(z.number().int().min(0).max(1_000_000).optional()).describe('Starting line number (0-based)'),
       limit: semanticNumber(z.number().int().min(1).max(MAX_READ_LINES).optional()).describe(`Maximum number of lines to read (up to ${MAX_READ_LINES})`),
+      pages: z.string().max(32).optional().describe('PDF page range, one-based, at most 20 pages (e.g. 1-5)'),
     }),
     toModelOutput({ output }: { output: ToolResult }) {
       if (output?.data?.kind === 'notebook') {
@@ -174,6 +177,12 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
         return { type: 'content' as const, value: output.data.parts.map((part: any) => part.type === 'text'
           ? { type: 'text' as const, text: part.text }
           : { type: 'file' as const, mediaType: part.mediaType, data: { type: 'data' as const, data: part.base64 } }) };
+      }
+      if (output?.data?.kind === 'pdf_pages') {
+        return { type: 'content' as const, value: [
+          { type: 'text' as const, text: `PDF pages ${output.data.firstPage}-${output.data.lastPage} of ${output.data.totalPages}: ${output.data.path}` },
+          ...output.data.parts.map((part: { mediaType: string; base64: string }) => ({ type: 'file' as const, mediaType: part.mediaType, data: { type: 'data' as const, data: part.base64 } })),
+        ] };
       }
       if (output?.data?.kind === 'image') {
         return {
@@ -186,7 +195,7 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
       }
       return { type: 'json' as const, value: output as any };
     },
-    async execute(input: { path: string; offset?: number; limit?: number }, ctx: ToolContext): Promise<ToolResult> {
+    async execute(input: { path: string; offset?: number; limit?: number; pages?: string }, ctx: ToolContext): Promise<ToolResult> {
       let filePath = input.path;
       const state = stateFor(ctx);
       try {
@@ -211,6 +220,13 @@ export function createFileReadTool(notebookSnapshots?: NotebookSnapshots, notebo
           const info = await handle.stat();
           if (!info.isFile()) throw new Error('Path is not a regular file.');
           const ext = path.extname(filePath).toLowerCase();
+          if (isPDFExtension(ext)) {
+            if (input.offset !== undefined || input.limit !== undefined) throw new Error('Line ranges cannot be used with PDFs; use pages.');
+            const data = { ...await readPDFPagesForHost(handle, input.pages, ctx.signal), path: filePath };
+            ctx.verifyCheckpointPolicy?.();
+            return { data, ui: { uiType: 'file_preview', props: { path: filePath, content: `[PDF: pages ${data.firstPage}-${data.lastPage} of ${data.totalPages}]`, status: 'success' } } };
+          }
+          if (input.pages !== undefined) throw new Error('pages is only valid for PDFs.');
           if (!IMAGE_EXTENSIONS.has(ext) && ext !== '.ipynb') {
             if (hasBinaryExtension(filePath)) throw new Error('Binary files cannot be read as text.');
             if (info.size > limits.maxSizeBytes && input.limit === undefined) {

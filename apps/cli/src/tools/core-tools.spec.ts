@@ -608,6 +608,20 @@ describe('CLI file_read tool', () => {
     expect(tool.toModelOutput({ output: empty })).toEqual({ type: 'text', value: 'Notebook contains no cells.' });
   });
 
+  it('validates PDF headers, ranges and non-PDF pages before native execution', async () => {
+    const workspace = await createWorkspace();
+    const context = { cwd: workspace, userId: 'tester', sessionId: 'pdf-test' };
+    const tool = createFileReadTool();
+    await writeFile(path.join(workspace, 'bad.pdf'), 'not a pdf');
+    await writeFile(path.join(workspace, 'header.pdf'), '%PDF-1.4\n');
+    await writeFile(path.join(workspace, 'notes.txt'), 'hello');
+    await expect(tool.execute({ path: 'bad.pdf' }, context)).resolves.toMatchObject({ error: expect.stringContaining('missing %PDF- header') });
+    await expect(tool.execute({ path: 'header.pdf', pages: '1-21' }, context)).resolves.toMatchObject({ error: expect.stringContaining('at most 20') });
+    await expect(tool.execute({ path: 'header.pdf', pages: '1junk' }, context)).resolves.toMatchObject({ error: 'Invalid PDF page range.' });
+    await expect(tool.execute({ path: 'notes.txt', pages: '1' }, context)).resolves.toMatchObject({ error: 'pages is only valid for PDFs.' });
+    await expect(tool.execute({ path: 'header.pdf', limit: 1 }, context)).resolves.toMatchObject({ error: expect.stringContaining('Line ranges cannot be used with PDFs') });
+  });
+
   it('honors cancellation before opening a file', async () => {
     const workspace = await createWorkspace();
     const controller = new AbortController();

@@ -43,6 +43,7 @@ Usage:
 ${offsetInstruction}
 ${lineFormat}
 - This tool reads supported PNG, JPEG, GIF, and WebP images for a model that supports image input.
+- PDF pages can be rendered as images with poppler-utils installed. Use pages (e.g. 1-5) for at most 20 one-based pages per call. Requires image-capable model; offset and limit are not PDF parameters.
 - This tool can read Jupyter notebooks (.ipynb files), with bounded cell and output content.
 - This tool can only read files, not directories. To read a directory, use an ls command via the ${BASH_TOOL_NAME} tool.
 - Use this tool to read authorized screenshot files. Empty text files may return empty content.`
