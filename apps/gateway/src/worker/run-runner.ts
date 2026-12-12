@@ -1,7 +1,7 @@
 import { intersectGatewayToolNames, planningToolScope } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
-import { AskUserQuestionTool, EnterPlanModeTool, ExitPlanModeV2Tool, readHostedPlan, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, hostedPlanningSessionAvailable, hostedPlanningStateBlock, hostedPlanningTransitionBlock, hostedPlanAccessBlock, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
+import { AskUserQuestionTool, EnterPlanModeTool, ExitPlanModeV2Tool, readHostedPlan, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, hostedPlanningSessionAvailable, hostedPlanningStateBlock, hostedPlanningTransitionBlock, hostedPlanAccessBlock, initializeExplicitHostedPlan, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { createPlanReview } from '../run/plan-review';
@@ -231,11 +231,24 @@ export class RunRunner {
         selectedSkillCommandScopes(metadata, slug => this.permissions.evaluateToolDecision('activate_skill', undefined, { skill_name: slug }), activationVerified);
         const registrySkills = this.core
           ? await activeRegistrySkills(tx, runId, userId, slug => this.permissions.evaluateToolDecision(REGISTRY_SKILL_TOOL, undefined, { skill_name: slug })) : [];
-        const settings = run.parentRunId ? undefined : metadata;
         const ceiling = intersectGatewayToolNames(toolScope.data);
-        const hostedPlan = metadata?.hostedPlan === undefined ? undefined : readHostedPlan(metadata.hostedPlan, runId, metadata.sessionId);
+        let settings = run.parentRunId ? undefined : metadata;
+        let hostedPlan = metadata?.hostedPlan === undefined ? undefined : readHostedPlan(metadata.hostedPlan, runId, metadata.sessionId);
+        if (!hostedPlan && settings?.reviewBeforeExecution === true && !settings.planOnly) {
+          // Explicit user review has already authorized entering read-only
+          // planning. Persist its document before the first model call.
+          hostedPlan = initializeExplicitHostedPlan({
+            runId, context: { metadata: settings, isSubagent: Boolean(run.parentRunId), unrestricted: ceiling === undefined },
+            mode: this.permissions.getMode(),
+            decision: this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {}),
+          });
+          if (hostedPlan) {
+            settings = { ...settings, hostedPlan };
+            await tx.agentRun.update({ where: { id: runId }, data: { metadata: settings as Prisma.InputJsonObject } });
+          }
+        }
         if (hostedPlan) {
-          const block = hostedPlanningStateBlock({ metadata, isSubagent: Boolean(run.parentRunId), unrestricted: ceiling === undefined }, 'exit');
+          const block = hostedPlanningStateBlock({ metadata: settings, isSubagent: Boolean(run.parentRunId), unrestricted: ceiling === undefined }, 'exit');
           if (block) throw new Error(block);
         }
         const modelId = typeof settings?.modelId === 'string' ? settings.modelId : policy?.modelId;
@@ -390,7 +403,7 @@ export class RunRunner {
           (takeover.settings?.interactionMode || takeover.settings?.chatUserMessageId) && taskAnalysisInstructions,
           plan ? 'Planning is active. Explore read-only. The only editable document is ' + plan.path +
             '. This is a private virtual Markdown file, not a device or workspace path. Use Write or Edit on that exact path, Read to inspect it, and ExitPlanMode to request review. Do not implement until the user approves. AskUserQuestion may clarify requirements.' :
-            takeover.settings?.reviewBeforeExecution === true && 'Explore read-only. Return the complete proposed plan for human review. Do not implement, request approval or call AskUserQuestion. The host handles review.',
+            takeover.settings?.reviewBeforeExecution === true && 'Explore read-only. Interactive plan approval is unavailable in this run. Return the proposal without implementing or requesting execution.',
           takeover.settings?.approvedPlanDigest && 'The user approved the last reviewed plan. Implement only that scope and verify the result. All tool permissions remain in force.',
           takeover.settings?.planOnly === true && 'Read-only planning. Return the proposal in chat and stop. Do not implement it.',
         ]
@@ -472,16 +485,9 @@ export class RunRunner {
         return { jobId: job.id, runId, status: 'succeeded' };
       }
       if (plan && !toolCalls.length) throw new Error('Use ExitPlanMode to request approval of the saved private plan.');
-      // Preserve the explicit review control until its existing durable Runs
-      // have been migrated; it cannot release the private-document restriction.
-      if (takeover.settings?.reviewBeforeExecution === true && !takeover.settings.planOnly && !toolCalls.length) {
-        const review = createPlanReview(runId, fullText);
-        await this.submitToolCall(runId, userId, takeover.priority, step, review, {
-          text: review.input.planReview.text, toolCalls: [{ id: review.id, name: review.name, input: review.input }],
-          ...(providerUsage && { usage: providerUsage }), ...(contextBreakdown && { contextBreakdown }),
-        }, reasoning);
-        return { jobId: job.id, runId, status: 'succeeded' };
-      }
+      // No new synthetic ask_user plan reviews. An unavailable interactive
+      // session may produce a read-only proposal, never an execution grant.
+      // Existing pending legacy reviews remain readable at the storage boundary.
 
       // Gateway's durable worker and CLI share the Core's model decision
       // contract before either host schedules tools or completes a turn.

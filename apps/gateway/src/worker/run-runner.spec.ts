@@ -1003,19 +1003,38 @@ describe('RunRunner', () => {
   });
 });
 
-it('holds the exact final proposal for host review and never enqueues ask_user as an executable tool', async () => {
-  const text = '1. Read the configuration.\n2. Update tests.';
-  const { runner, tx, gateway, outbox } = createRunner({
+it('initializes explicit review through the same private plan document before the model turn', async () => {
+  const policyVersion = new PermissionService().getPolicyVersion();
+  const plan = createHostedPlan('run_1', 's', policyVersion);
+  const run = {
     id: 'run_1', userId: 'user_1', status: 'queued', input: 'review first',
     metadata: { sessionId: 's', chatUserMessageId: 'm', interactionMode: 'auto', reviewBeforeExecution: true },
-  }, { generateResult: { text, toolCalls: [] } });
-  await expect(runner.execute(job)).resolves.toMatchObject({status:'succeeded'});
-  expect(gateway.generate).toHaveBeenCalledWith(expect.objectContaining({ tools: [], system: expect.stringContaining('human review') }));
-  expect(tx.runStep.create).toHaveBeenCalledWith(expect.objectContaining({data: expect.objectContaining({
-    status: 'started', checkpoint: { inquiry: true },
-    input: expect.objectContaining({name:'ask_user', input: {inquiries: [], planReview: { text, digest: expect.stringMatching(/^[a-f0-9]{64}$/) }}}),
-  })}));
-  expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({data:{status:'waiting_for_input'}}));
+  };
+  const call = { id: 'draft', name: 'Write', input: { path: plan.path, content: 'Inspect and test.' } };
+  const { runner, tx, gateway, outbox } = createRunner(run, { generateResult: { text: '', toolCalls: [call] } });
+  // Simulate the committed metadata being visible to the later file operation.
+  tx.agentRun.update.mockImplementation(async ({ data }: any) => {
+    if (data.metadata) Object.assign(run.metadata, data.metadata);
+    return {};
+  });
+  await expect(runner.execute(job)).resolves.toMatchObject({ status: 'succeeded' });
+  expect(gateway.generate.mock.calls[0][0].tools).toContainEqual(expect.objectContaining({ name: 'ExitPlanMode' }));
+  expect(gateway.generate.mock.calls[0][0].tools).not.toContainEqual(expect.objectContaining({ name: 'EnterPlanMode' }));
+  expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+    metadata: expect.objectContaining({ hostedPlan: expect.objectContaining({ revision: 0, path: plan.path }) }),
+  }) }));
+  expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
+});
+
+it('does not synthesize an approval when an active plan returns final prose', async () => {
+  const { runner, tx, outbox } = createRunner({
+    id: 'run_1', userId: 'user_1', status: 'queued', input: 'review first',
+    metadata: { sessionId: 's', chatUserMessageId: 'm', interactionMode: 'auto', reviewBeforeExecution: true },
+  }, { generateResult: { text: 'Unreviewed proposal', toolCalls: [] } });
+  await expect(runner.execute(job)).resolves.toMatchObject({ status: 'failed' });
+  expect(tx.runStep.create).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+    checkpoint: { inquiry: true },
+  }) }));
   expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
 });
 

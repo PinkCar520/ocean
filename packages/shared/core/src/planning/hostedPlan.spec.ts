@@ -55,3 +55,20 @@ describe('shared durable planning lifecycle', () => {
     expect(hostedPlanningTransitionBlock(active, 'enter', 'auto', decision)).toBeDefined();
   });
 });
+
+import { initializeExplicitHostedPlan } from './hostedPlanLifecycle.js';
+
+it('enters the canonical document lifecycle from explicit review without authorizing implementation', () => {
+  const metadata = { sessionId: 's', chatUserMessageId: 'm', reviewBeforeExecution: true };
+  const context = { metadata, isSubagent: false, unrestricted: true };
+  const decision: PermissionDecision = { action: 'ask', reason: 'review', source: 'mode', policyVersion: 'v1' };
+  const input = { runId: 'r', context, mode: 'auto' as const, decision };
+  const plan = initializeExplicitHostedPlan(input);
+  expect(plan).toMatchObject({ runId: 'r', sessionId: 's', revision: 0, content: null, digest: null });
+  expect(initializeExplicitHostedPlan({ ...input, mode: 'default' })).toEqual(plan);
+  expect(initializeExplicitHostedPlan({ ...input, mode: 'dontAsk' })).toBeUndefined();
+  expect(initializeExplicitHostedPlan({ ...input, context: { ...context, unrestricted: false } })).toBeUndefined();
+  expect(initializeExplicitHostedPlan({ ...input, context: { ...context, metadata: { ...metadata, nonInteractive: true } } })).toBeUndefined();
+  expect(initializeExplicitHostedPlan({ ...input, context: { ...context, metadata: { ...metadata, hostedPlan: plan } } })).toBeUndefined();
+  expect(initializeExplicitHostedPlan({ ...input, decision: { ...decision, action: 'deny' } })).toBeUndefined();
+});

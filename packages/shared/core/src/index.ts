@@ -281,3 +281,5 @@ export { createHostedPlan, readHostedPlan, hostedPlanPath, hostedPlanFileTools, 
 export { planningApprovalBlock } from './planning/transitionAuthorization.js';
 export { hostedPlanningSessionAvailable, hostedPlanningStateBlock, hostedPlanningTransitionBlock, resolveHostedPlanEntry, resolveHostedPlanReview, hostedPlanAccessBlock } from './planning/hostedPlanLifecycle.js';
 export type { HostedPlanningContext } from './planning/hostedPlanLifecycle.js';
+
+export { initializeExplicitHostedPlan } from './planning/hostedPlanLifecycle.js';

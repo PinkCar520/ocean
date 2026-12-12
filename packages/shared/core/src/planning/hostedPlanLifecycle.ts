@@ -95,3 +95,20 @@ export function hostedPlanAccessBlock(context: HostedPlanningContext, plan: Host
     planningApprovalBlock({ ...decision, expectedVersion: plan.policyVersion }) ??
     (decision.action === 'ask' && decision.source === 'rule' ? 'Private plan access is no longer authorized.' : undefined);
 }
+
+/** Explicit review is trusted user intent, not an approval to implement.
+ * Initialize the same private planning lifecycle used by EnterPlanMode.
+ * Restricted or non-interactive runs remain read-only and cannot acquire
+ * an interactive execution approval via a synthetic tool call. */
+export function initializeExplicitHostedPlan(input: {
+  runId: string; context: HostedPlanningContext; mode: PermissionMode; decision: PermissionDecision;
+}): HostedPlanState | undefined {
+  const { context } = input;
+  const m = context.metadata;
+  if (m?.reviewBeforeExecution !== true || m.hostedPlan !== undefined ||
+      !hostedPlanningSessionAvailable(context)) return undefined;
+  const entryContext = { ...context, metadata: { ...m, reviewBeforeExecution: false } };
+  const block = hostedPlanningTransitionBlock(entryContext, 'enter', input.mode, input.decision);
+  if (block) return undefined;
+  return createHostedPlan(input.runId, m.sessionId as string, input.decision.policyVersion);
+}
