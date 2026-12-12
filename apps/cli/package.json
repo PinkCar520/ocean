@@ -60,7 +60,8 @@
     "@opentelemetry/exporter-trace-otlp-http": "^0.215.0",
     "@opentelemetry/resources": "2.7.0",
     "@opentelemetry/sdk-trace-base": "2.7.0",
-    "@opentelemetry/sdk-trace-node": "2.7.0"
+    "@opentelemetry/sdk-trace-node": "2.7.0",
+    "@vscode/ripgrep": "1.18.0"
   },
   "devDependencies": {
     "@types/inquirer": "^9.0.0",

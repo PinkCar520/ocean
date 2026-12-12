@@ -3,7 +3,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SecurityEngine } from './security.js';
-import { createFileEditTool, createFilePatchTool, createFileWriteTool, createGrepTool, createGlobTool } from '../tools/core-tools.js';
+import { createFileEditTool, createFilePatchTool, createFileWriteTool } from '../tools/core-tools.js';
+import { createGrepTool } from '../tools/GrepTool/GrepTool.js';
+import { createGlobTool } from '../tools/GlobTool/GlobTool.js';
 import { FileEditTool as LocalFileEditTool } from '../tools/local/file-edit.js';
 
 describe('CLI workspace security', () => {
@@ -154,7 +156,7 @@ describe('CLI workspace security', () => {
     const context = { cwd: workspace, userId: 'u1', sessionId: 's1' };
     const grep = await createGrepTool().execute({ pattern: 'needle', glob: 'long.txt', output_mode: 'content' }, context);
     expect(grep.error).toBeUndefined();
-    expect(grep.data.matches[0]).toContain('Long matching line omitted');
+    expect(grep.data.matches[0]).toContain('Omitted long matching line');
     expect(grep.data.matches[0].length).toBeLessThan(500);
     await Promise.all(Array.from({ length: 101 }, (_, i) =>
       writeFile(path.join(workspace, 'match-' + i + '.txt'), 'sample')));
@@ -232,6 +234,22 @@ describe('CLI workspace security', () => {
     const result = await createGrepTool().execute({ pattern: 'needle', path: 'app' }, ctx);
     expect(result.error).toBeUndefined();
     expect(result.data.matches.map((file: string) => file.split(path.sep).join('/'))).toEqual(['app/nested/source.txt']);
+  });
+
+  it('supports reference context, multiline and native file-type filters', async () => {
+    const cwd = await import('node:fs/promises').then(fs => fs.realpath(workspace));
+    const ctx = { cwd, userId: 'u1', sessionId: 's1' };
+    await writeFile(path.join(cwd, 'a.ts'), 'before\nstruct {\nfield\n}\nafter\n');
+    await writeFile(path.join(cwd, 'b.txt'), 'struct {\nfield\n}\n');
+    const tool = createGrepTool();
+    const multi = await tool.execute({ pattern: 'struct .*field', multiline: true, type: 'ts', output_mode: 'content' }, ctx);
+    expect(multi.error).toBeUndefined();
+    expect(multi.data.matches).toEqual(['a.ts:2:struct {', 'a.ts:3:field']);
+    const context = await tool.execute({ pattern: 'field', glob: '*.ts', output_mode: 'content', context: 1 }, ctx);
+    expect(context.error).toBeUndefined();
+    expect(context.data.matches).toEqual(['a.ts:2-struct {', 'a.ts:3:field', 'a.ts:4-}']);
+    expect(tool.inputSchema.safeParse({ pattern: 'field', limit: 1 }).success).toBe(false);
+    expect((await tool.execute({ pattern: 'field', head_limit: 0 }, ctx)).error).toBeUndefined();
   });
 
   it('searches patterns without invoking a shell', async () => {

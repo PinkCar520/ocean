@@ -1,7 +1,8 @@
 // Migrated from restored-src/src/utils/glob.ts. Ocean Host owns filesystem authorization.
 import { basename, dirname, isAbsolute, join, sep, relative, resolve } from 'node:path'
 import * as fs from 'node:fs/promises'
-import { glob as enumerate } from 'glob'
+import { ripGrep } from './ripgrep.js'
+import { nativeSearchExclusions } from './authorizedSearch.js'
 import type { ToolContext } from '../types.js'
 import { SecurityEngine } from './security.js'
 
@@ -108,15 +109,13 @@ export async function glob(
   }
   if (!(await fs.stat(canonicalSearchDir)).isDirectory()) throw new Error('Path is not a directory: ' + cwd)
 
-  // Native ripgrep packaging is tracked separately in P02. There is exactly
-  // one enumeration backend here, the existing Node glob dependency. No
-  // fallback to the removed core-tools.ts executor. Ignore repository ignore
-  // rules by default as in the reference; keep Host protected exclusions.
-  const matches = await enumerate(searchPattern, {
-    cwd: canonicalSearchDir, nodir: true, dot: true, follow: false,
-    ignore: ['**/.git/**', '**/.svn/**', '**/.hg/**', '**/.bzr/**', '**/.jj/**', '**/.sl/**', '**/node_modules/**', '**/.ocean/worktrees/**'],
-    signal: context.signal,
-  })
+  // Reference ripgrep enumeration with NUL-delimited paths. The Host
+  // filters every candidate before reading metadata or returning names.
+  const matches = (await ripGrep([
+    '--files', '--null', '--hidden', '--no-ignore', '--sort=modified',
+    '--glob', searchPattern, ...nativeSearchExclusions,
+  ], canonicalSearchDir, context.signal ?? new AbortController().signal,
+  { delimiter: '\0' })).map(file => relative(canonicalSearchDir, file))
   const authorized: { file: string; mtime: number }[] = []
   for (const match of matches) {
     context.signal?.throwIfAborted()
