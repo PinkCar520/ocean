@@ -38,7 +38,7 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
   const otherValue = optionPrefix + 'other';
   const options = useMemo<OptionWithDescription<string>[]>(() => question
     ? [...question.options.map((option, i) => ({
-      type: 'text' as const, value: optionPrefix + i, label: option.label, description: option.description,
+      type: 'text' as const, value: optionPrefix + i, label: safe(option.label), description: safe(option.description),
     })), { type: 'text', value: otherValue, label: 'Other' }]
     : [], [question, optionPrefix, otherValue]);
   const labelsFor = (values: string[]) => values.flatMap(value => {
@@ -142,6 +142,6 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
   </PermissionDialog>;
   return <PermissionDialog title={safe(question.header) + ' · ' + (state.currentQuestionIndex + 1) + '/' + questions.length}>
     <QuestionView question={question} questions={questions} currentQuestionIndex={state.currentQuestionIndex}
-      answers={state.answers} questionState={current} focusedIndex={cursor} isInTextInput={state.isInTextInput} selected={selected} />
+      answers={state.answers} questionState={current} focusedIndex={cursor} isInTextInput={state.isInTextInput} selected={selected} single={{ ...single, value: question.options.some(o => o.label === current?.selectedValue) ? optionPrefix + question.options.findIndex(o => o.label === current?.selectedValue) : undefined }} multi={multi} />
   </PermissionDialog>;
 }
