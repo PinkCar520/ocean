@@ -3,6 +3,7 @@ import type { ToolPolicyContext } from './tool-runtime.js';
 import { ExitPlanModeV2Tool, exitPlanModeResultMessage } from './planning/ExitPlanModeTool/ExitPlanModeV2Tool.js';
 import { EnterPlanModeTool, enterPlanModeResultMessage } from './planning/EnterPlanModeTool/EnterPlanModeTool.js';
 import { EXIT_PLAN_MODE_TOOL_NAME } from './planning/ExitPlanModeTool/constants.js';
+import { planningApprovalBlock } from './planning/transitionAuthorization.js';
 
 /** Host adapters provide storage, current policy and session identity; Core owns the tool lifecycle and approval receipts. */
 export interface PlanningPermissionPort {
@@ -56,7 +57,8 @@ export function createInteractivePlanModeTools(options:{
         if(!inputSchema.safeParse(input).success)return 'Invalid Plan mode tool arguments.';
         const reason=blocked(direction);
         if(reason)return reason;
-        if(options.policy.evaluate(name,{})==='deny')return 'Plan mode transition denied by policy.';
+        const denied=planningApprovalBlock({action:options.policy.evaluate(name,{}),policyVersion:options.policy.getPolicyVersion()});
+        if(denied)return denied;
         try{options.planFile.verify();if(direction==='exit'&&!reviewPlan()?.content.trim())return 'Write the complete plan to '+options.planFile.path+' before requesting approval.';}
         catch{return 'The plan file cannot be safely reviewed.';}
         return undefined;
@@ -70,7 +72,8 @@ export function createInteractivePlanModeTools(options:{
         if(call.abortSignal?.aborted)return {error:'Plan mode transition cancelled.'};
         const reason=blocked(direction);
         if(reason)return {error:reason};
-        if(options.policy.evaluate(name,parsed.data)==='deny')return {error:'Plan mode transition denied by policy.'};
+        const denied=planningApprovalBlock({action:options.policy.evaluate(name,parsed.data),policyVersion:options.policy.getPolicyVersion(),expectedVersion:receipt.version});
+        if(denied)return {error:denied};
         try{
           options.planFile.verify();
           const reviewed=direction==='exit'?reviewPlan():undefined;
@@ -93,7 +96,7 @@ export function createInteractivePlanModeTools(options:{
           version!==options.policy.getPolicyVersion())return false;
       const parsed=(direction==='enter'?enterInput:exitInput).safeParse(context.input);
       if(!parsed.success||approvals.has(context.invocationId))return false;
-      if(options.policy.evaluate(context.toolName,parsed.data)==='deny')return false;
+      if(planningApprovalBlock({action:options.policy.evaluate(context.toolName,parsed.data),policyVersion:options.policy.getPolicyVersion(),expectedVersion:version}))return false;
       if(direction==='exit'){
         const actual=reviewPlan();
         if(!review||!actual||!actual.content.trim()||review.path!==actual.path||review.digest!==actual.digest||review.content!==actual.content)return false;

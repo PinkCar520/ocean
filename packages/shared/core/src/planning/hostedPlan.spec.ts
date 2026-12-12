@@ -18,3 +18,40 @@ describe('durable private plan document', () => {
     expect(edited.plan.revision).toBe(2);
   });
 });
+
+import { hostedPlanningTransitionBlock, resolveHostedPlanEntry, resolveHostedPlanReview, hostedPlanAccessBlock } from './hostedPlanLifecycle.js';
+import { PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE } from './hostedPlan.js';
+import { reviewDigest } from '../planReview.js';
+import type { PermissionDecision } from '../permission-policy.js';
+
+describe('shared durable planning lifecycle', () => {
+  const decision: PermissionDecision = { action: 'ask', reason: 'interactive consent', source: 'mode', policyVersion: 'v1' };
+  const context = { metadata: { sessionId: 's', chatUserMessageId: 'm' }, isSubagent: false, unrestricted: true };
+  const entry = { runId: 'r', context, mode: 'auto' as const, decision, expectedVersion: 'v1',
+    response: { status: 'answered' as const, answers: { [PLAN_ENTRY_QUESTION]: PLAN_ENTRY_APPROVE } } };
+  it('requires a live interactive root and exact policy epoch', () => {
+    expect(resolveHostedPlanEntry(entry)).toMatchObject({ ok: true, decision: 'enter', plan: { sessionId: 's', revision: 0 } });
+    expect(resolveHostedPlanEntry({ ...entry, mode: 'default' })).toMatchObject({ ok: true, decision: 'enter' });
+    expect(resolveHostedPlanEntry({ ...entry, mode: 'dontAsk' })).toMatchObject({ ok: false });
+    expect(resolveHostedPlanEntry({ ...entry, expectedVersion: 'old' })).toMatchObject({ ok: false });
+    expect(resolveHostedPlanEntry({ ...entry, context: { ...context, isSubagent: true } })).toMatchObject({ ok: false });
+    expect(resolveHostedPlanEntry({ ...entry, context: { ...context, unrestricted: false } })).toMatchObject({ ok: false });
+    expect(resolveHostedPlanEntry({ ...entry, response: { status: 'answered', answers: { [PLAN_ENTRY_QUESTION]: PLAN_ENTRY_DECLINE } } })).toEqual({ ok: true, decision: 'decline' });
+  });
+  it('validates review content, policy and invocation without releasing the restriction on revise', () => {
+    const plan = applyHostedPlanFileTool(createHostedPlan('r', 's', 'v1'), 'Write', {
+      path: createHostedPlan('r', 's', 'v1').path, content: 'Plan A',
+    }).plan;
+    const active = { ...context, metadata: { ...context.metadata, reviewBeforeExecution: true, hostedPlan: plan } };
+    const digest = reviewDigest('r', 'review', 'Plan A');
+    const input = { runId: 'r', reviewId: 'review', context: active, review: { text: 'Plan A', digest },
+      response: { status: 'answered' as const, answers: { decision: 'approve', digest } }, mode: 'auto' as const, decision };
+    expect(resolveHostedPlanReview(input)).toEqual({ ok: true, decision: 'approve' });
+    expect(resolveHostedPlanReview({ ...input, reviewId: 'old' })).toMatchObject({ ok: false });
+    expect(resolveHostedPlanReview({ ...input, mode: 'plan' })).toMatchObject({ ok: false });
+    expect(resolveHostedPlanReview({ ...input, decision: { ...decision, policyVersion: 'v2' } })).toMatchObject({ ok: false });
+    expect(resolveHostedPlanReview({ ...input, response: { status: 'answered', answers: { decision: 'revise', digest, feedback: 'Add tests' } } })).toEqual({ ok: true, decision: 'revise' });
+    expect(hostedPlanAccessBlock(active, plan, { ...decision, source: 'rule' })).toBeDefined();
+    expect(hostedPlanningTransitionBlock(active, 'enter', 'auto', decision)).toBeDefined();
+  });
+});

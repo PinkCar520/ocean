@@ -1,0 +1,97 @@
+import type { HostedPlanState } from '@ocean/contracts';
+import type { PermissionDecision, PermissionMode } from '../permission-policy.js';
+import { planningTransitionBlock } from '../permissions/permissionUpdate.js';
+import { planningApprovalBlock } from './transitionAuthorization.js';
+import { createHostedPlan, readHostedPlan, PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE } from './hostedPlan.js';
+import { resolvePlanReview, type PlanReviewResponse, type PlanReviewDecision } from '../planReview.js';
+
+/** Host-independent planning inputs. Storage and transactional claiming of
+ * the pending invocation remain the responsibility of the host. */
+export interface HostedPlanningContext {
+  metadata: Record<string, unknown> | null | undefined;
+  isSubagent: boolean;
+  unrestricted: boolean;
+}
+export function hostedPlanningSessionAvailable(context: HostedPlanningContext): boolean {
+  const m = context.metadata;
+  return !!m && context.unrestricted && !context.isSubagent &&
+    !m.nonInteractive && !m.planOnly &&
+    typeof m.sessionId === 'string' && typeof m.chatUserMessageId === 'string';
+}
+export function hostedPlanningStateBlock(context: HostedPlanningContext, direction: 'enter' | 'exit'): string | undefined {
+  const m = context.metadata;
+  if (!hostedPlanningSessionAvailable(context)) return 'Private planning is no longer authorized.';
+  if (direction === 'enter' && (m?.reviewBeforeExecution || m?.hostedPlan))
+    return 'Plan entry is no longer available.';
+  if (direction === 'exit' && (m?.reviewBeforeExecution !== true || !m.hostedPlan))
+    return 'No active private plan document.';
+  return undefined;
+}
+
+/** Both native and durable planning use the same transition guard.
+ * A configured read-only policy is not the session-owned planning restriction. */
+export function hostedPlanningTransitionBlock(
+  context: HostedPlanningContext, direction: 'enter' | 'exit',
+  mode: PermissionMode, decision: PermissionDecision, expectedVersion?: string,
+): string | undefined {
+  const stateBlock = hostedPlanningStateBlock(context, direction);
+  if (stateBlock) return stateBlock;
+  if (mode === 'plan') return 'A configured read-only policy cannot be ended by plan approval.';
+  return planningTransitionBlock({
+    direction, mode: direction === 'exit' ? 'plan' : mode,
+    activeSession: true, invalidPolicy: decision.source === 'invalid',
+    managedRulesOnly: !!decision.managedRulesOnly, managedMode: false,
+    sessionPlanning: direction === 'exit',
+  }) ?? planningApprovalBlock({ ...decision, expectedVersion });
+}
+type Rejected = { ok: false; reason: 'stale' | 'invalid'; message: string };
+const rejected = (reason: Rejected['reason'], message: string): Rejected => ({ ok: false, reason, message });
+
+/** Entire durable entry decision, previously implemented in RunService.
+ * No model argument can authorize creation of the plan. */
+export function resolveHostedPlanEntry(input: {
+  runId: string; context: HostedPlanningContext; mode: PermissionMode;
+  decision: PermissionDecision; expectedVersion: string; response: PlanReviewResponse;
+}): Rejected | { ok: true; decision: 'decline' } | { ok: true; decision: 'enter'; plan: HostedPlanState } {
+  const { context, response } = input;
+  const block = hostedPlanningStateBlock(context, 'enter');
+  if (block) return rejected('stale', block);
+  const answer = response.status === 'answered' ? response.answers[PLAN_ENTRY_QUESTION] : PLAN_ENTRY_DECLINE;
+  if ((response.status === 'answered' && Object.keys(response.answers).length !== 1) ||
+      (answer !== PLAN_ENTRY_APPROVE && answer !== PLAN_ENTRY_DECLINE))
+    return rejected('invalid', 'Invalid plan entry response.');
+  if (answer === PLAN_ENTRY_DECLINE) return { ok: true, decision: 'decline' };
+  const permissionBlock = hostedPlanningTransitionBlock(context, 'enter', input.mode, input.decision, input.expectedVersion);
+  if (permissionBlock) return rejected('stale', permissionBlock);
+  return { ok: true, decision: 'enter', plan: createHostedPlan(input.runId, context.metadata!.sessionId as string, input.decision.policyVersion) };
+}
+
+/** Entire durable ExitPlanMode review decision. Legacy explicit-review
+ * records also use resolvePlanReview, but cannot release a private document. */
+export function resolveHostedPlanReview(input: {
+  runId: string; reviewId: string; context: HostedPlanningContext;
+  review: { text: string; digest: string }; response: PlanReviewResponse;
+  mode: PermissionMode; decision: PermissionDecision;
+}): Rejected | { ok: true; decision: PlanReviewDecision } {
+  const { context, review } = input;
+  let plan: HostedPlanState;
+  try { plan = readHostedPlan(context.metadata?.hostedPlan, input.runId, context.metadata?.sessionId); }
+  catch { return rejected('stale', 'Private plan identity or content changed.'); }
+  if (plan.content !== review.text) return rejected('stale', 'Plan review has changed.');
+  const block = hostedPlanningTransitionBlock(context, 'exit', input.mode, input.decision, plan.policyVersion);
+  if (block) return rejected('stale', block);
+  const resolution = resolvePlanReview({
+    runId: input.runId, reviewId: input.reviewId, plan: review,
+    reviewPending: context.metadata?.reviewBeforeExecution === true,
+    planOnly: Boolean(context.metadata?.planOnly), isSubagent: context.isSubagent,
+    response: input.response,
+  });
+  return resolution.ok ? resolution : rejected(resolution.reason,
+    resolution.reason === 'stale' ? 'Plan review has changed.' : 'Invalid plan review decision.');
+}
+
+export function hostedPlanAccessBlock(context: HostedPlanningContext, plan: HostedPlanState, decision: PermissionDecision): string | undefined {
+  return hostedPlanningStateBlock(context, 'exit') ??
+    planningApprovalBlock({ ...decision, expectedVersion: plan.policyVersion }) ??
+    (decision.action === 'ask' && decision.source === 'rule' ? 'Private plan access is no longer authorized.' : undefined);
+}

@@ -1,7 +1,7 @@
 import { intersectGatewayToolNames, planningToolScope } from '../config/gateway-product-profile';
 import { assertSelectedSkillBindings, selectedSkillCommandScopes, assertSelectedSkillActivationApproved } from '../run/selected-run-skills';
 import { REGISTRY_SKILL_TOOL, activeRegistrySkills, registrySkillCatalog, assertSubagentSkillPreloads } from '../run/registry-skill-activation';
-import { AskUserQuestionTool, EnterPlanModeTool, ExitPlanModeV2Tool, readHostedPlan, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
+import { AskUserQuestionTool, EnterPlanModeTool, ExitPlanModeV2Tool, readHostedPlan, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, hostedPlanningSessionAvailable, hostedPlanningStateBlock, hostedPlanningTransitionBlock, hostedPlanAccessBlock, taskAnalysisInstructions, skillScopesAllowTool, recordSkillBindings, ModelSelectionError } from '@ocean/core';
 import { PermissionService } from '../skill/permission.service';
 import { runUntilCancellation, watchRunCancellation } from './run-cancellation';
 import { createPlanReview } from '../run/plan-review';
@@ -234,9 +234,10 @@ export class RunRunner {
         const settings = run.parentRunId ? undefined : metadata;
         const ceiling = intersectGatewayToolNames(toolScope.data);
         const hostedPlan = metadata?.hostedPlan === undefined ? undefined : readHostedPlan(metadata.hostedPlan, runId, metadata.sessionId);
-        if (hostedPlan && (run.parentRunId || metadata?.reviewBeforeExecution !== true ||
-            metadata.planOnly || metadata.nonInteractive || ceiling !== undefined))
-          throw new Error('Private planning is no longer authorized.');
+        if (hostedPlan) {
+          const block = hostedPlanningStateBlock({ metadata, isSubagent: Boolean(run.parentRunId), unrestricted: ceiling === undefined }, 'exit');
+          if (block) throw new Error(block);
+        }
         const modelId = typeof settings?.modelId === 'string' ? settings.modelId : policy?.modelId;
         const reasoningEffort = reasoningEffortSchema.safeParse(settings?.reasoningEffort).data;
         return {
@@ -317,21 +318,20 @@ export class RunRunner {
             + takeover.selectedSkillGuidance });
       }
 
-      const interactivePlanning = takeover.unrestrictedPlanning && !takeover.policy &&
-        takeover.settings?.nonInteractive !== true && !takeover.settings?.planOnly &&
-        typeof takeover.settings?.sessionId === 'string' && typeof takeover.settings?.chatUserMessageId === 'string';
+      const planningContext = { metadata: takeover.settings, isSubagent: Boolean(takeover.policy),
+        unrestricted: takeover.unrestrictedPlanning };
+      const interactivePlanning = hostedPlanningSessionAvailable(planningContext);
       const plan = takeover.hostedPlan;
       if (interactivePlanning) {
         if (plan) {
           const exitDecision = this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {});
-          if (exitDecision.action === 'deny' || exitDecision.managedRulesOnly ||
-              exitDecision.policyVersion !== plan.policyVersion || this.permissions.getMode() === 'plan')
-            throw new Error('Planning permission changed.');
+          const block = hostedPlanningTransitionBlock(planningContext, 'exit', this.permissions.getMode(), exitDecision, plan.policyVersion);
+          if (block) throw new Error(block);
           tools.push(ExitPlanModeV2Tool, ...hostedPlanFileTools);
           if (!tools.some(tool => tool.name === AskUserQuestionTool.name)) tools.push(AskUserQuestionTool);
         } else if (!takeover.settings?.reviewBeforeExecution) {
           const entryDecision = this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {});
-          if (entryDecision.action !== 'deny' && !entryDecision.managedRulesOnly && this.permissions.getMode() !== 'plan')
+          if (!hostedPlanningTransitionBlock(planningContext, 'enter', this.permissions.getMode(), entryDecision))
             tools.push(EnterPlanModeTool);
         }
       }
@@ -451,12 +451,15 @@ export class RunRunner {
         if (planningCall.name === EnterPlanModeTool.name) {
           if (plan || !EnterPlanModeTool.inputSchema.safeParse(input).success) throw new Error('Invalid plan entry.');
           const decision = this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {});
-          if (decision.action === 'deny' || decision.managedRulesOnly || this.permissions.getMode() === 'plan')
-            throw new Error('Plan entry is not authorized.');
+          const block = hostedPlanningTransitionBlock(planningContext, 'enter', this.permissions.getMode(), decision);
+          if (block) throw new Error(block);
           input = createPlanEntry(decision.policyVersion);
         } else if (planningCall.name === ExitPlanModeV2Tool.name) {
           if (!plan?.content?.trim() || !ExitPlanModeV2Tool.inputSchema.safeParse(input).success)
             throw new Error('Write the complete private plan before requesting approval.');
+          const decision = this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {});
+          const block = hostedPlanningTransitionBlock(planningContext, 'exit', this.permissions.getMode(), decision, plan.policyVersion);
+          if (block) throw new Error(block);
           input = createPlanReview(runId, plan.content, planningCall.id).input;
         } else {
           if (!plan) throw new Error('No active private plan document.');
@@ -1285,16 +1288,15 @@ export class RunRunner {
       if (localPlanFile) {
         const current = await tx.agentRun.findUnique({ where: { id: runId }, select: { metadata: true, parentRunId: true } });
         const metadata = current?.metadata as Prisma.JsonObject | null;
-        if (!metadata || current?.parentRunId || metadata.nonInteractive || metadata.planOnly ||
-            metadata.reviewBeforeExecution !== true || typeof metadata.chatUserMessageId !== 'string' ||
-            intersectGatewayToolNames(runToolNamesSchema.parse(metadata.toolNames)) !== undefined)
-          throw new Error('Private planning is no longer authorized.');
+        const context = { metadata, isSubagent: Boolean(current?.parentRunId),
+          unrestricted: intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)) === undefined };
+        const stateBlock = hostedPlanningStateBlock(context, 'exit');
+        if (stateBlock || !metadata) throw new Error(stateBlock ?? 'Private planning is no longer authorized.');
         const plan = readHostedPlan(metadata.hostedPlan, runId, metadata.sessionId);
         const permissionName = toolCall.name === 'Read' ? 'file_read' : toolCall.name === 'Write' ? 'file_write' : 'file_edit';
         const decision = this.permissions.evaluateToolDecision(permissionName, undefined, { path: plan.path });
-        if (decision.action === 'deny' || decision.managedRulesOnly ||
-            decision.policyVersion !== plan.policyVersion || (decision.action === 'ask' && decision.source === 'rule'))
-          throw new Error('Private plan access is no longer authorized.');
+        const accessBlock = hostedPlanAccessBlock(context, plan, decision);
+        if (accessBlock) throw new Error(accessBlock);
         if (this.core) {
           await this.core.queueTools(tx, runId, output.toolCalls);
           await this.core.prepareToolExecution(tx, runId, toolCall);

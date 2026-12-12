@@ -277,3 +277,7 @@ export { privateDirectory, privateFile, storageRoot, internalDigest } from './pl
 export { bindPlanFileTools } from './planning/planFileTools.js';
 export { planningToolScope } from './planning/planningToolScope.js';
 export { createHostedPlan, readHostedPlan, hostedPlanPath, hostedPlanFileTools, isHostedPlanFileTool, applyHostedPlanFileTool, PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE } from './planning/hostedPlan.js';
+
+export { planningApprovalBlock } from './planning/transitionAuthorization.js';
+export { hostedPlanningSessionAvailable, hostedPlanningStateBlock, hostedPlanningTransitionBlock, resolveHostedPlanEntry, resolveHostedPlanReview, hostedPlanAccessBlock } from './planning/hostedPlanLifecycle.js';
+export type { HostedPlanningContext } from './planning/hostedPlanLifecycle.js';

@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
-import { AskUserQuestionTool, resolveUserQuestions, EnterPlanModeTool, ExitPlanModeV2Tool, createHostedPlan, readHostedPlan, PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, PLAN_ENTRY_DECLINE, resolvePlanReview, recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
+import { AskUserQuestionTool, resolveUserQuestions, EnterPlanModeTool, ExitPlanModeV2Tool, resolveHostedPlanEntry, resolveHostedPlanReview, resolvePlanReview, recordSubagentLifecycle, recordApprovalCancellation, recordApprovalLifecycle, canonicalPermissionInput, replayRuntime } from '@ocean/core';
 import { PrismaRuntimeEventStore } from './runtime-event-store';
 import {
   agentRunSchema,
@@ -389,24 +389,21 @@ export class RunService {
       let updatedMetadata: Prisma.InputJsonObject | undefined;
       if ('planEntry' in inquiry) {
         const metadata = run.metadata as Prisma.JsonObject | null;
-        if (call.data.name !== EnterPlanModeTool.name || !metadata || typeof metadata.sessionId !== 'string' ||
-            typeof metadata.chatUserMessageId !== 'string' || metadata.nonInteractive || metadata.planOnly ||
-            metadata.reviewBeforeExecution || metadata.hostedPlan || run.parentRunId)
-          throw new ConflictException('Plan entry is no longer available.');
-        const answer = response.data.status === 'answered' ? response.data.answers[PLAN_ENTRY_QUESTION] : PLAN_ENTRY_DECLINE;
-        if ((response.data.status === 'answered' && Object.keys(response.data.answers).length !== 1) ||
-            (answer !== PLAN_ENTRY_APPROVE && answer !== PLAN_ENTRY_DECLINE))
-          throw new BadRequestException('Invalid plan entry response.');
-        if (answer === PLAN_ENTRY_APPROVE) {
-          const decision = this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {});
-          if (decision.action === 'deny' || decision.managedRulesOnly ||
-              this.permissions.getMode() === 'plan' || this.permissions.getMode() === 'dontAsk' ||
-              decision.policyVersion !== inquiry.planEntry.policyVersion ||
-              intersectGatewayToolNames(runToolNamesSchema.parse(metadata.toolNames)) !== undefined)
-            throw new ConflictException('Planning permission changed.');
-          const { approvedPlanDigest: _prior, ...retained } = metadata;
-          updatedMetadata = { ...retained, reviewBeforeExecution: true,
-            hostedPlan: createHostedPlan(runId, metadata.sessionId, decision.policyVersion) };
+        if (call.data.name !== EnterPlanModeTool.name) throw new ConflictException('Invalid plan entry tool.');
+        const context = { metadata, isSubagent: Boolean(run.parentRunId),
+          unrestricted: intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)) === undefined };
+        const resolution = resolveHostedPlanEntry({
+          runId, context, mode: this.permissions.getMode(),
+          decision: this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {}),
+          expectedVersion: inquiry.planEntry.policyVersion, response: response.data,
+        });
+        if (!resolution.ok) {
+          if (resolution.reason === 'invalid') throw new BadRequestException(resolution.message);
+          throw new ConflictException(resolution.message);
+        }
+        if (resolution.decision === 'enter') {
+          const { approvedPlanDigest: _prior, ...retained } = metadata ?? {};
+          updatedMetadata = { ...retained, reviewBeforeExecution: true, hostedPlan: resolution.plan };
         }
         const claimed = await tx.runStep.updateMany({
           where: { id: step.id, runId, status: 'started', input: { equals: step.input as Prisma.InputJsonValue } },
@@ -415,23 +412,24 @@ export class RunService {
         if (claimed.count !== 1) throw new ConflictException('Plan entry is no longer pending.');
       } else if ('planReview' in inquiry) {
         const metadata = run.metadata as Prisma.JsonObject | null;
-        if (call.data.name === ExitPlanModeV2Tool.name) {
-          let plan: ReturnType<typeof readHostedPlan>;
-          try { plan = readHostedPlan(metadata?.hostedPlan, runId, metadata?.sessionId); }
-          catch { throw new ConflictException('Private plan identity or content changed.'); }
-          if (plan.content !== inquiry.planReview.text) throw new ConflictException('Plan review has changed.');
-          const decision = this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {});
-          if (decision.action === 'deny' || decision.managedRulesOnly ||
-              decision.policyVersion !== plan.policyVersion || this.permissions.getMode() === 'plan' ||
-              intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)) !== undefined)
-            throw new ConflictException('Planning permission changed.');
-        }
-        const resolution = resolvePlanReview({
-          runId, reviewId: call.data.id, plan: inquiry.planReview,
-          reviewPending: metadata?.reviewBeforeExecution === true,
-          planOnly: Boolean(metadata?.planOnly), isSubagent: Boolean(run.parentRunId),
-          response: response.data,
-        });
+        // Canonical private-plan review is decided by Core; the old
+        // explicit-review record is supported only at the persistence boundary.
+        if (call.data.name !== ExitPlanModeV2Tool.name && metadata?.hostedPlan)
+          throw new ConflictException('A private plan requires ExitPlanMode review.');
+        const resolution = call.data.name === ExitPlanModeV2Tool.name
+          ? resolveHostedPlanReview({
+            runId, reviewId: call.data.id, review: inquiry.planReview, response: response.data,
+            context: { metadata, isSubagent: Boolean(run.parentRunId),
+              unrestricted: intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)) === undefined },
+            mode: this.permissions.getMode(),
+            decision: this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {}),
+          })
+          : resolvePlanReview({
+            runId, reviewId: call.data.id, plan: inquiry.planReview,
+            reviewPending: metadata?.reviewBeforeExecution === true,
+            planOnly: Boolean(metadata?.planOnly), isSubagent: Boolean(run.parentRunId),
+            response: response.data,
+          });
         if (!resolution.ok) {
           if (resolution.reason === 'stale') throw new ConflictException('Plan review has changed.');
           throw new BadRequestException('Invalid plan review decision.');
