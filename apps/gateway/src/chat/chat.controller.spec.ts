@@ -92,6 +92,7 @@ describe('ChatController contract boundaries', () => {
 
   it.each([
     { prompt: '/plan follow-up', constraint: { planOnly: true } },
+    { prompt: '删除生产数据库', constraint: { reviewBeforeExecution: true } },
     { prompt: '/plan --review follow-up', constraint: { reviewBeforeExecution: true } },
   ])('persists Run replies and sends the selected branch with $prompt', async ({ prompt, constraint }) => {
     const history = [

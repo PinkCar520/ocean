@@ -6,7 +6,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import type { AgentMcpHost } from '../tools/index.js';
 import type { ModelMessage } from 'ai';
 import {
-  planningIntent,
+  planningIntent, needsSelfPlan, selfPlanInstructions, checkedSelfPlan,
   AgentExecutionEngine,
   traceCliRun, traceCliModel, traceCliTool,
   AgentRuntime,
@@ -66,6 +66,7 @@ type CoreContextReservation = {
 };
 
 type CoreLocalOptions = {
+  selfPlan?: boolean;
   planning?: 'only' | 'review';
   sessionStore: SessionStore;
   sessionId: string;
@@ -162,8 +163,13 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
     throw new Error('No unfinished turn is available. Provide a new prompt.');
   }
   const runId = pending?.id ?? randomUUID();
-  const planning = options.planning ?? ([prompt, ...followingPrompts].some(value =>
+  const start = session.coreTurn?.promptIndex;
+  const requests = pending && start !== undefined
+    ? session.messages.slice(start, start + (session.coreTurn?.promptCount ?? 1)).map(m => m.content)
+    : [prompt, ...followingPrompts];
+  const planning = options.planning ?? (requests.some(value =>
     typeof value === 'string' && planningIntent(value) !== 'execute') ? 'only' : undefined);
+  const selfPlan = !planning && requests.some(value => typeof value === 'string' && needsSelfPlan(value));
   const recoveringPlan = !!pending && session.coreTurn?.restrictedPlanning === true;
   await sessionStore.claimCoreTurn(session, runId, pending ? undefined : prompt, pending ? [] : followingPrompts, !!planning);
   try {
@@ -250,7 +256,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         throw new Error('Previous final reply has no matching Run receipt; manual recovery is required.');
       await runtime.markInterrupted(runId);
     }
-    return await executeCoreLocal({ ...options, runId, resume, planning: recoveringPlan ? 'only' : planning }, events, true);
+    return await executeCoreLocal({ ...options, runId, resume, selfPlan, planning: recoveringPlan ? 'only' : planning }, events, true);
   } finally {
     await sessionStore.releaseCoreTurn(sessionId, workspace, runId);
   }
@@ -262,7 +268,7 @@ export async function runOceanCoreEphemeral(
 ) {
   const { prompt, ...execution } = options;
   if (!prompt.trim()) throw new Error('An ephemeral turn requires a prompt.');
-  return executeCoreLocal({ ...execution, runId: randomUUID(), planning: planningIntent(prompt) !== 'execute' ? 'only' : execution.planning,
+  return executeCoreLocal({ ...execution, runId: randomUUID(), selfPlan: needsSelfPlan(prompt), planning: planningIntent(prompt) !== 'execute' ? 'only' : execution.planning,
     initialMessages: [{ role: 'user', content: prompt }],
   }, new MemoryRuntimeEventStore());
 }
@@ -444,6 +450,7 @@ async function executeCoreLocal(
   const forkTask = options.forkShell ? options.initialMessages?.at(-1) : undefined;
   const conditionalSkills = (options.skills ?? []).filter(skill => skill.manifest.paths?.length);
   let conditionalNames = new Set<string>();
+  let proposal: string | undefined;
   let requestSystemPrompt = systemPrompt;
   const baseCatalog = buildCatalogXml(options.skills ?? []).trimEnd();
   const conditionalBlocked = (name: string, input: unknown) => name === 'activate_skill' &&
@@ -608,6 +615,19 @@ async function executeCoreLocal(
           try { observed = captureProviderContext(usage, request, requestSystemPrompt); }
           catch { observed = undefined; } // Usage accounting cannot invalidate a completed response.
         };
+        if (options.selfPlan && !options.planning && !proposal) {
+          const createPlanner = options.streaming ? createAiSdkStreamingModelPort : createAiSdkModelPort;
+          const planner = createPlanner({ model: options.model, tools: {}, systemPrompt: requestSystemPrompt + '\n' + selfPlanInstructions });
+          const draft = await traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal,
+            () => planner.next([...modelMessages], signal, policy));
+          signal?.throwIfAborted();
+          if (draft.kind !== 'complete') throw new Error('Planning cannot invoke tools.');
+          proposal = checkedSelfPlan(draft.text);
+          if (!proposal) {
+            options.onText?.(draft.text);
+            return draft;
+          }
+        }
         const modelPort = options.streaming
           ? createAiSdkStreamingModelPort({ model: options.model, systemPrompt: requestSystemPrompt, tools, onUsage,
               onText: delta => { if (delta) contentStarted = true; options.onText?.(delta); },
@@ -616,7 +636,10 @@ async function executeCoreLocal(
         const invoke = async (request: readonly ModelMessage[]) => {
           observed = undefined;
           providerContextAnchor = undefined;
-          const decision = await traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next([...request], signal, policy));
+          const decision = await traceCliModel({ runId: options.runId, sessionId: options.sessionId }, signal, () => modelPort.next(proposal ? [
+            ...request, { role: 'assistant', content: proposal },
+            { role: 'user', content: 'Check the provisional plan against the original request and current progress. Continue within the original scope and permissions.' },
+          ] : [...request], signal, policy));
           signal?.throwIfAborted();
           providerContextAnchor = observed;
           return decision;

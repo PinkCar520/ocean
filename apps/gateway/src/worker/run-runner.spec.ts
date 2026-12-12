@@ -1017,3 +1017,25 @@ it('holds the exact final proposal for host review and never enqueues ask_user a
   expect(tx.agentRun.update).toHaveBeenCalledWith(expect.objectContaining({data:{status:'waiting_for_input'}}));
   expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
 });
+
+it.each(['auto','manual'])('plans broad changes once without tools before %s execution', async interactionMode => {
+  const {runner,gateway} = createRunner({
+    id:'run_1', userId:'user_1', status:'queued', input:'跨三端改造权限并验证恢复',
+    metadata:{interactionMode},
+  });
+  gateway.generate.mockResolvedValueOnce({text:JSON.stringify({steps:['inspect','update'],risk:'regression',verify:'resume',stop:'scope change'}),toolCalls:[]});
+  await runner.execute(job);
+  expect(gateway.generate).toHaveBeenCalledTimes(2);
+  expect(gateway.generate.mock.calls[0][0].tools).toEqual([]);
+  expect(gateway.generate.mock.calls[1][0].messages).toContainEqual({role:'assistant',text:expect.stringContaining('regression')});
+});
+
+it('stops on clarification without a second model request or tool dispatch', async () => {
+  const {runner,gateway,outbox} = createRunner({
+    id:'run_1', userId:'user_1', status:'queued', input:'重构整个系统',
+  },{generateResult:{text:'哪些模块可以修改？',toolCalls:[]}});
+  await runner.execute(job);
+  expect(gateway.generate).toHaveBeenCalledTimes(1);
+  expect(gateway.generate.mock.calls[0][0].tools).toEqual([]);
+  expect(outbox.enqueueToolRequested).not.toHaveBeenCalled();
+});
