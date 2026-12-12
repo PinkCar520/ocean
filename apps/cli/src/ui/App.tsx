@@ -101,7 +101,7 @@ export interface InkAppProps {
 
 import { resolveApiKey, removeCredentials, getAutoUserId, LOGOUT_SUCCESS_MESSAGE, LOGOUT_ENV_KEY_MESSAGE } from '../utils/auth.js';
 import { ensureAuth } from '../utils/interactiveAuth.js';
-import { DiagnosticNotice } from './layout/DiagnosticNotice.js';
+import { DiagnosticHeader } from './layout/DiagnosticNotice.js';
 import { diagnosticCommand } from '../observability/debugLog.js';
 import { builtinCommandName, commandUsageScores, isCommandInvocation } from './commands/slashCommands.js';
 import { allowedReferenceTool, attachReferences, referencePromptForHistory } from './references/contextReferences.js';
@@ -939,15 +939,16 @@ export function InkApp(props: InkAppProps) {
   return (
     <Box ref={rootRef} flexDirection="column" width="100%" height={fixed ? Math.max(1,terminalSize.rows-1) : undefined}>
       <Box flexShrink={0} flexDirection="column">
-      <StatusBar
-        userId={userId}
-        displayName={displayName}
-        workspace={props.workspace}
-        model={selectedModel}
-        permissionMode={permissionMode}
-        skills={props.skills}
-      />
-      {fixed && <DiagnosticNotice {...terminalSize} />}
+        <DiagnosticHeader enabled={fixed} {...terminalSize}>
+          <StatusBar
+            userId={userId}
+            displayName={displayName}
+            workspace={props.workspace}
+            model={selectedModel}
+            permissionMode={permissionMode}
+            skills={props.skills}
+          />
+        </DiagnosticHeader>
       </Box>
 
       {(!transcript || pendingApproval) && !helpOpen && !statusOpen && !mcpOpen && !skillsOpen && !modelOpen && !permissionsOpen && !resumeOpen && <Messages
