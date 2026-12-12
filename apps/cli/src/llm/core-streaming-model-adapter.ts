@@ -1,5 +1,5 @@
 import { modelToolDefinitions, projectModelToolNames } from './model-tool-names.js';
-import { captureProviderContent } from '../observability/contentCapture.js';
+import { captureModelResponse, captureProviderContent } from '../observability/contentCapture.js';
 import { observeApiResponse, observeFirstToken } from '../observability/logging.js';
 import { streamText, type ModelMessage } from 'ai';
 import { isNativeDeepSeek, isNativeAnthropic, anthropicMetadata, anthropicContinuation, providerMessages, modelStreamError, providerMessageIdentity } from './provider-continuation.js';
@@ -47,8 +47,7 @@ export function createAiSdkStreamingModelPort(options: {
         if (!block || block.ended) throw new Error('Provider content delta outside an open block');
         // Tool arguments are parsed by the SDK, not independently reconstructed here.
         if (value.length > 0) observeFirstToken();
-        if (kind === 'text') captureProviderContent('response.text', value, id);
-        if (kind === 'tool-input') captureProviderContent('response.tool_input', value, id);
+        // Capture the decoded response once at settlement rather than every token.
         if (kind !== 'tool-input') block.text += value;
         emit({ type: 'block-delta', id: k, kind, length: value.length, ...(kind === 'text' && { text: value }) });
         if (kind === 'text') { try { options.onText?.(value); } catch { /* observer only */ } }
@@ -81,6 +80,8 @@ export function createAiSdkStreamingModelPort(options: {
       });
       // Drain the provider stream before reading its final tool calls.
       let calls: Awaited<typeof result.toolCalls>;
+      let capturedResponse = false;
+      const visibleText = () => [...blocks.values()].filter(block => block.kind === 'text').map(block => block.text).join('');
       try {
         for await (const part of result.fullStream) {
           signal?.throwIfAborted();
@@ -105,15 +106,20 @@ export function createAiSdkStreamingModelPort(options: {
         if (failure !== undefined) throw modelStreamError(failure);
         calls = await result.toolCalls;
         finishReason = await result.finishReason;
+        captureModelResponse(visibleText(), calls);
+        capturedResponse = true;
         observeApiResponse({ usage: reportedUsage, finishReason, toolCount: calls.length });
         assertModelResponseComplete(finishReason, calls.length);
         if ([...blocks.values()].some(block => !block.ended)) throw new Error('Model response incomplete: unfinished content block');
       } catch (error) {
+        // An interrupted stream must not masquerade as a complete response.
+        // Do not serialize the provider error or hidden reasoning.
+        captureProviderContent('response.incomplete', { text: capturedResponse ? undefined : visibleText(), aggregatedResponseCaptured: capturedResponse });
         signal?.throwIfAborted();
         if (failure !== undefined) throw modelStreamError(failure);
         throw error;
       }
-      const text = [...blocks.values()].filter(block => block.kind === 'text').map(block => block.text).join('');
+      const text = visibleText();
       const reasoning = [...blocks.values()].filter(block => block.kind === 'thinking').map(block => block.text).join('');
       recordAgentUsage(reportedUsage);
       if (!policy?.skillToolScopes.some(scope => scope !== null))

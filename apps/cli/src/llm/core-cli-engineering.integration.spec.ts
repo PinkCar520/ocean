@@ -163,7 +163,12 @@ it.skipIf(process.platform === 'win32')('fixes a real failing project through re
     });
     expect(bodies.some(body => body.includes('Fix the sum implementation'))).toBe(true);
     expect(content.filter(row => row.kind === 'response.text').map(row => row.content).join('')).toContain('ENGINEERING_FIX_COMPLETE');
-    expect(content.some(row => row.kind === 'response.tool_input')).toBe(true);
+    const callRows = content.filter(row => row.kind === 'response.tool_calls');
+    const callIds = [...new Set(callRows.map(row => row.captureId))];
+    const calls = callIds.flatMap(id => JSON.parse(callRows.filter(row => row.captureId === id).map(row => row.content).join('')));
+    expect(callIds).toHaveLength(4);
+    expect(calls).toHaveLength(3);
+    expect(calls.every(call => typeof call.id === 'string' && typeof call.name === 'string' && call.input !== undefined)).toBe(true);
     for (const row of content) expect(row.diagnosticScope).toBe(localRun.diagnosticScope);
     const runEvents = parent.events ?? [];
     expect(runEvents.filter((e: any) => e.name === 'ocean.permission.decision')).toHaveLength(3);

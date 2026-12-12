@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { it, expect, vi } from 'vitest';
 import { readFileSync, rmSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { enableContentCapture, closeContentCapture, captureProviderContent } from './contentCapture.js';
+import { enableContentCapture, closeContentCapture, captureProviderContent, captureModelResponse } from './contentCapture.js';
 import { diagnosticProviderFetch, enableDebugLogging, closeDebugLogging, readDebugSnapshot } from './debugLog.js';
 
 it('keeps explicit sensitive payload capture out of ordinary diagnostics and preserves provider fetch', async () => {
@@ -68,5 +68,19 @@ it('rejects a logical value atomically when its encoded chunks exceed the total 
     expect(rows[0]).toMatchObject({ kind: 'response.text', content: 'first' });
     expect(rows[1]).toMatchObject({ kind: 'capture.truncated', reason: 'byte_limit', contentBytes: 2 * 1024 * 1024 });
     expect(statSync(path).size).toBeLessThanOrEqual(8 * 1024 * 1024);
+  } finally { closeContentCapture(); rmSync(dirname(path), { recursive: true, force: true }); }
+});
+
+it('captures the shared decoded response shape, including empty tool call arrays', () => {
+  const path = enableContentCapture()!;
+  try {
+    captureModelResponse('visible', [{ toolCallId: 'call-1', toolName: 'Bash', input: { command: 'echo fixture' }, reasoning: 'not captured' } as { toolCallId: string; toolName: string; input: unknown }]);
+    captureModelResponse('done', []);
+    closeContentCapture();
+    const rows = readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    expect(rows.map(row => row.kind)).toEqual(['response.text', 'response.tool_calls', 'response.text', 'response.tool_calls']);
+    expect(JSON.parse(rows[1].content)).toEqual([{ id: 'call-1', name: 'Bash', input: { command: 'echo fixture' } }]);
+    expect(JSON.parse(rows[3].content)).toEqual([]);
+    expect(JSON.stringify(rows)).not.toContain('not captured');
   } finally { closeContentCapture(); rmSync(dirname(path), { recursive: true, force: true }); }
 });

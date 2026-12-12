@@ -63,7 +63,7 @@ export function closeContentCapture(): void {
 }
 export function isContentCaptureEnabled(): boolean { return capture !== undefined && !capture.stopped; }
 
-export function captureProviderContent(kind: 'request.body' | 'response.text' | 'response.tool_input' | 'response.tool_calls', data: unknown, blockId?: string): void {
+export function captureProviderContent(kind: 'request.body' | 'response.text' | 'response.tool_input' | 'response.tool_calls' | 'response.incomplete', data: unknown, blockId?: string): void {
   const state = capture;
   if (!state || state.stopped) return;
   try {
@@ -96,4 +96,15 @@ export function captureProviderContent(kind: 'request.body' | 'response.text' | 
     state.bytes += length;
     for (const entry of entries) state.writer.write(entry);
   } catch { /* observation must never change the provider response */ }
+}
+
+/** The same decoded, final provider response shape for both model adapters.
+ * Never include reasoning, provider metadata, headers, or raw errors.
+ */
+export function captureModelResponse(text: string, calls: readonly { toolCallId: string; toolName: string; input: unknown }[]): void {
+  if (!isContentCaptureEnabled()) return;
+  try {
+    captureProviderContent('response.text', text);
+    captureProviderContent('response.tool_calls', calls.map(call => ({ id: call.toolCallId, name: call.toolName, input: call.input })));
+  } catch { /* optional observation */ }
 }

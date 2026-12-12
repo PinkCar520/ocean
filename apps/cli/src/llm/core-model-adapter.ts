@@ -1,5 +1,5 @@
 import { modelToolDefinitions, projectModelToolNames } from './model-tool-names.js';
-import { captureProviderContent, isContentCaptureEnabled } from '../observability/contentCapture.js';
+import { captureModelResponse } from '../observability/contentCapture.js';
 import { observeApiResponse } from '../observability/logging.js';
 import { generateText, type ModelMessage } from 'ai';
 import { isNativeDeepSeek, providerMessages, anthropicContinuation, providerMessageIdentity } from './provider-continuation.js';
@@ -34,10 +34,7 @@ export function createAiSdkModelPort(options: {
         maxRetries: 0,
         abortSignal: signal,
       });
-        if (isContentCaptureEnabled()) {
-          captureProviderContent('response.text', response.text);
-          captureProviderContent('response.tool_calls', response.toolCalls.map(call => ({ id: call.toolCallId, name: call.toolName, input: call.input })));
-        }
+        captureModelResponse(response.text, response.toolCalls);
         signal?.throwIfAborted();
         observeApiResponse({ usage: response.totalUsage, finishReason: response.finishReason, textLength: response.text.length, thinkingLength: response.reasoningText?.length, toolCount: response.toolCalls.length });
         assertModelResponseComplete(response.finishReason, response.toolCalls.length);
