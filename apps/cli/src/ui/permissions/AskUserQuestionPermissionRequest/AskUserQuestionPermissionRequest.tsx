@@ -1,17 +1,15 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Box, Text, useInput } from 'ink';
+import { Text, useInput } from 'ink';
 import { resolveUserQuestions } from '@ocean/core';
-import { askUserQuestionInputSchema, type AskUserQuestion, type AskUserQuestionOption } from '@ocean/contracts';
-import { cliColors } from '../../design/tokens.js';
-import { cliSymbols } from '../../design/symbols.js';
+import { askUserQuestionInputSchema, type AskUserQuestion } from '@ocean/contracts';
 import { safeQuestionText as safe } from './questionLayout.js';
-import { PreviewBox } from './PreviewBox.js';
+import { QuestionView } from './QuestionView.js';
+import { SubmitQuestionsView } from './SubmitQuestionsView.js';
 import { PermissionDialog } from '../PermissionDialog.js';
 import type { ApprovalPromptInput } from '../ApprovalPrompt.js';
 import type { PendingApproval } from '../../../approval/ink-approval.js';
 import type { ApprovalDecision } from '../../../approval/types.js';
 import { useMultipleChoiceState } from './use-multiple-choice-state.js';
-import { QuestionNavigationBar } from './QuestionNavigationBar.js';
 
 interface Props {
   pending: PendingApproval;
@@ -52,7 +50,10 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
     }
     if (!question) {
       if (key.leftArrow || key.backspace) { state.prevQuestion(); setCursor(0); }
-      else if (key.return) finish({ status: 'answered', answers: state.answers });
+      else if (key.upArrow || key.downArrow) setCursor(previous => previous === 0 ? 1 : 0);
+      else if (input === '1') finish({ status: 'answered', answers: state.answers });
+      else if (input === '2') finish({ status: 'dismissed' });
+      else if (key.return) finish(cursor === 1 ? { status: 'dismissed' } : { status: 'answered', answers: state.answers });
       return;
     }
     if (state.isInTextInput) {
@@ -90,22 +91,12 @@ export function AskUserQuestionPermissionRequest({ pending, onDecide, inputRoute
   }, [inputRouter, handleInput]);
   useInput(handleInput, { isActive: !inputRouter });
   if (!parsed.success) return <PermissionDialog title="Questions"><Text>Invalid questions. Esc to cancel.</Text></PermissionDialog>;
-  if (!question) return <PermissionDialog title="Review answers">
-    <QuestionNavigationBar questions={questions} currentQuestionIndex={state.currentQuestionIndex} answers={state.answers} />
-    {questions.map(q => <Box key={q.question} flexDirection="column"><Text bold>{safe(q.question)}</Text>
-      <Text>{safe(Array.isArray(state.answers[q.question]) ? (state.answers[q.question] as string[]).join(', ') : String(state.answers[q.question] ?? ''))}</Text></Box>)}
-    <Text color={cliColors.permission}>Enter to submit · Left to edit · Esc to dismiss</Text>
+  if (!question) return <PermissionDialog title="Questions">
+    <SubmitQuestionsView questions={questions} currentQuestionIndex={state.currentQuestionIndex}
+      answers={state.answers} allQuestionsAnswered={questions.every(q => Object.hasOwn(state.answers, q.question))} focused={cursor} />
   </PermissionDialog>;
   return <PermissionDialog title={safe(question.header) + ' · ' + (state.currentQuestionIndex + 1) + '/' + questions.length}>
-    <QuestionNavigationBar questions={questions} currentQuestionIndex={state.currentQuestionIndex} answers={state.answers} />
-    <Text bold>{safe(question.question)}</Text>
-    {question.options.map((option: AskUserQuestionOption,index: number) => <Box key={option.label} flexDirection="column" marginLeft={1}>
-      <Text color={cursor === index ? cliColors.permission : undefined}>{cursor === index ? cliSymbols.selection : ' '} {index+1}. {question.multiSelect ? (selected.includes(option.label) ? '[x] ' : '[ ] ') : ''}{safe(option.label)}</Text>
-      <Box marginLeft={5}><Text dimColor>{safe(option.description)}</Text></Box>
-      {cursor === index && option.preview && <Box marginLeft={5}><PreviewBox content={option.preview} maxLines={12} /></Box>}
-    </Box>)}
-    <Text color={cursor === question.options.length ? cliColors.permission : undefined}>{cursor === question.options.length ? cliSymbols.selection : ' '} {rowCount}. Other</Text>
-    {state.isInTextInput && <Text>{safe(current?.textInputValue ?? '')}<Text color={cliColors.permission}>▏</Text></Text>}
-    <Text dimColor>{state.isInTextInput ? 'Type your answer · Enter to continue' : question.multiSelect ? 'Space to select · Enter to continue · ↑↓ to navigate' : '↑↓ to navigate · Enter to select'} · Esc to dismiss</Text>
+    <QuestionView question={question} questions={questions} currentQuestionIndex={state.currentQuestionIndex}
+      answers={state.answers} questionState={current} focusedIndex={cursor} isInTextInput={state.isInTextInput} selected={selected} />
   </PermissionDialog>;
 }

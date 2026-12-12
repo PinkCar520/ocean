@@ -1,8 +1,10 @@
 import React, { useMemo } from 'react'
-import { Box, Text, useStdout } from 'ink'
+import { Box, Text } from 'ink'
 import { cursorWidth as stringWidth } from '../../../utils/input/cursorWidth.js'
 import { cliColors } from '../../design/tokens.js'
 import { safeQuestionText, truncateToWidth } from './questionLayout.js'
+
+import { useTerminalSize } from './useTerminalSize.js'
 
 type PreviewBoxProps = {
   /** The preview content to display. Model-provided preview is rendered as inert plain multi-line text. */
@@ -40,8 +42,7 @@ export function PreviewBox({
   minWidth = 40,
   maxWidth,
 }: PreviewBoxProps): React.ReactNode {
-  const { stdout } = useStdout()
-  const terminalWidth = stdout.columns || 80
+  const { columns: terminalWidth } = useTerminalSize()
   const effectiveMaxWidth = Math.max(4, Math.min(maxWidth ?? terminalWidth - 8, terminalWidth - 8))
 
   // Use provided maxLines, or a reasonable default

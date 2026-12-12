@@ -1,10 +1,11 @@
 import React, { useMemo } from 'react'
 import { cursorWidth as stringWidth } from '../../../utils/input/cursorWidth.js'
-import { Box, Text, useStdout } from 'ink'
+import { Box, Text } from 'ink'
 import type { AskUserQuestion as Question } from '@ocean/contracts'
 import type { AnswerValue } from './use-multiple-choice-state.js'
 import { cliColors } from '../../design/tokens.js'
 import { truncateToWidth, safeQuestionText } from './questionLayout.js'
+import { useTerminalSize } from './useTerminalSize.js'
 const figures = { tick: '✓', checkboxOn: '☑', checkboxOff: '☐' }
 
 type Props = {
@@ -20,8 +21,8 @@ export function QuestionNavigationBar({
   answers,
   hideSubmitTab = false,
 }: Props): React.ReactNode {
-  const { stdout } = useStdout()
-  const columns = Math.max(1, (stdout.columns || 80) - 4)
+  const { columns: terminalWidth } = useTerminalSize()
+  const columns = Math.max(1, terminalWidth - 4)
 
   // Calculate the display text for each tab based on available width
   const tabDisplayTexts = useMemo(() => {
@@ -105,7 +106,7 @@ export function QuestionNavigationBar({
       )}
       {questions.map((q: Question, index: number) => {
         const isSelected = index === currentQuestionIndex
-        const isAnswered = q?.question && !!answers[q.question]
+        const isAnswered = q?.question && Object.hasOwn(answers, q.question)
         const checkbox = isAnswered ? figures.checkboxOn : figures.checkboxOff
         const displayText =
           tabDisplayTexts[index] ?? safeQuestionText(q?.header || `Q${index + 1}`)

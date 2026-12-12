@@ -48,7 +48,7 @@ function reducer(state: State, action: Action): State {
       }
 
     case 'update-question-state': {
-      const existing = state.questionStates[action.questionText]
+      const existing = Object.hasOwn(state.questionStates, action.questionText) ? state.questionStates[action.questionText] : undefined
       const newState: QuestionState = {
         selectedValue:
           action.updates.selectedValue ??
