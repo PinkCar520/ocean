@@ -86,15 +86,21 @@ export async function startProviderContract() {
       if (dynamicSkill && toolResults === 0 && !dynamicItem) throw new Error('Missing registry catalog entry');
       const plan = request.messages.some(m => m.role === 'user' && m.content?.includes('OCEAN_BROWSER_PLAN'));
       const draftPath = plan && request.messages.map(m => m.content).join(' ').match(/ocean-plan:\/\/[a-f0-9]+\/plan\.md/)?.[0];
-      const planning = plan && toolResults < 2;
+      const enterFirst = plan && request.messages.some(m => m.role === 'user' && m.content?.includes('OCEAN_BROWSER_PLAN_ENTRY'));
+      const entering = enterFirst && toolResults === 0;
+      if (entering && !advertised.has('EnterPlanMode')) throw Error('Expected interactive plan entry');
+      const planRound = toolResults - Number(enterFirst);
+      const planning = plan && !entering && planRound < 2;
       if (planning && (!draftPath || !advertised.has('Write') || !advertised.has('ExitPlanMode')))
         throw new Error('Expected private planning tools and a bound document');
-      const complete = plan ? !planning : dynamicSkill ? toolResults >= 1 : (budgetRounds && budgetResults >= 2) || promptHook || summaryRequest || parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : (longTask || compactTask)
+      const complete = plan ? !entering && !planning : dynamicSkill ? toolResults >= 1 : (budgetRounds && budgetResults >= 2) || promptHook || summaryRequest || parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : (longTask || compactTask)
         ? latestRound >= 3
         : !budgetRounds && (toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo')))));
-      const chunks = planning ? [{ role: 'assistant', tool_calls: [{
-        index: 0, id: toolResults ? 'provider-review' : 'provider-draft', type: 'function',
-        function: toolResults ? { name: 'ExitPlanMode', arguments: '{}' }
+      const chunks = entering ? [{ role: 'assistant', tool_calls: [{
+        index: 0, id: 'provider-entry', type: 'function', function: { name: 'EnterPlanMode', arguments: '{}' },
+      }] }] : planning ? [{ role: 'assistant', tool_calls: [{
+        index: 0, id: planRound ? 'provider-review' : 'provider-draft', type: 'function',
+        function: planRound ? { name: 'ExitPlanMode', arguments: '{}' }
           : { name: 'Write', arguments: JSON.stringify({ path: draftPath, content: 'Review the isolated fixture and verify its result.' }) },
       }] }] : promptHook
         ? [{ role: 'assistant', content: hookVerdict }]

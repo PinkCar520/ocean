@@ -1,7 +1,7 @@
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { trace, context } from '@opentelemetry/api';
 import { claimRun, verifyRun } from '../src/worker/run-ownership';
-import { countTextTokens, replayRuntime, taskAnalysisInstructions } from '@ocean/core';
+import { PLAN_ENTRY_QUESTION, PLAN_ENTRY_APPROVE, countTextTokens, replayRuntime, taskAnalysisInstructions } from '@ocean/core';
 import { SkillController as RegistrySkillController } from '../src/skill-registry/skill.controller';
 import { SkillService } from '../src/skill-registry/skill.service';
 import { SkillImportService } from '../src/skill-registry/skill-import.service';
@@ -1617,6 +1617,72 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     rmSync(output, { recursive: true, force: true });
    }
   }, 120000);
+ // Deterministic ingress coverage. Model quality and device execution are evaluated separately.
+ it.each(['web', 'desktop'].flatMap(channel => ['manual', 'auto'].flatMap(interactionMode => [
+  { prompt: '读根目录 package.json，告诉我版本', intent: 'ordinary' },
+  { prompt: '给状态栏模型名前加 Model 标签并运行测试', intent: 'ordinary' },
+  { prompt: '跨三端改造权限并验证恢复', intent: 'enter' },
+  { prompt: '/plan 只给迁移方案，不改代码', intent: 'only' },
+  { prompt: '/plan --review 先给方案，等我批准再改', intent: 'review' },
+ ].map(scenario => ({channel, interactionMode, ...scenario})))))(
+  'ADR-011 ingress $channel / $interactionMode / $prompt', async ({ channel, interactionMode, prompt, intent }) => {
+   const session = await db.session.create({ data: { userId, spaceId, channel, title: 'Planning ingress' } });
+   const before = providerContract.requests.length;
+   const marker = intent === 'enter' ? 'OCEAN_BROWSER_PLAN_ENTRY' : intent === 'review' ? 'OCEAN_BROWSER_PLAN' : 'OCEAN_BROWSER_STREAM';
+   const server = request(app.getHttpServer());
+   const credential = jwt.sign({ sub: userId, workId: userId }, { expiresIn: '15m' });
+   worker.start();
+   try {
+    const post = server.post('/api/chat');
+    if (channel === 'web') post.set('Cookie', 'ocean_session=' + credential);
+    else post.auth(credential, { type: 'bearer' });
+    const stream = post.timeout({ deadline: 25000 }).send({ text: prompt + ' ' + marker, stream: true,
+     spaceId, sessionId: session.id, interactionMode, modelId: providerModelId }).expect(200).then(r => r);
+    // The chat stream stays open while ExitPlanMode waits for the user.
+    void stream.catch(() => {});
+    const where = { userId, metadata: { path: ['sessionId'], equals: session.id } };
+    const deadline = Date.now() + 5000;
+    while (!(await db.agentRun.findFirst({where}))) {
+     if (Date.now() > deadline) throw Error('Chat did not create a Run');
+     await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const run = await db.agentRun.findFirstOrThrow({where});
+    if (intent === 'enter') {
+     await waitFor(run.id, 'waiting_for_input');
+     expect(providerContract.requests[before].tools?.map(t => t.function.name)).toContain('EnterPlanMode');
+     await server.post('/api/runs/' + run.id + '/inquiries/provider-entry/answer')
+      .auth(credential, {type:'bearer'}).send({status:'answered', answers:{[PLAN_ENTRY_QUESTION]:PLAN_ENTRY_APPROVE}}).expect(201);
+    }
+    const reviewed = intent === 'review' || intent === 'enter';
+    await waitFor(run.id, reviewed ? 'waiting_for_input' : 'succeeded');
+    expect(run.metadata).toMatchObject({ interactionMode });
+    const calls = providerContract.requests.slice(before + Number(intent === 'enter'));
+    const names = calls[0].tools?.map(t => t.function.name) ?? [];
+    expect(names).not.toContain('propose_plan');
+    if (reviewed) {
+     expect(names).toEqual(expect.arrayContaining(['Write', 'ExitPlanMode']));
+     expect(calls).toHaveLength(2);
+     const pending = await server.get('/api/chat/sessions/' + session.id + '/pending-interaction')
+      .auth(credential, {type:'bearer'}).expect(200);
+     const { toolCallId, planReview } = pending.body.interaction.data;
+     expect(toolCallId).toBe('provider-review');
+     await server.post('/api/runs/' + run.id + '/inquiries/' + toolCallId + '/answer')
+      .auth(credential, {type:'bearer'}).send({status:'answered', answers:{decision:'approve', digest:planReview.digest}}).expect(201);
+    } else {
+     expect(calls).toHaveLength(1);
+     if (intent === 'only') {
+      expect(run.metadata).toMatchObject({ planOnly:true });
+      for (const tool of ['Write','Edit','Bash','EnterPlanMode','ExitPlanMode','echo']) expect(names).not.toContain(tool);
+     } else {
+      expect(names).toContain('EnterPlanMode');
+     }
+    }
+    expect((await stream).text).toContain('OCEAN_PROVIDER_');
+    await waitFor(run.id, 'succeeded');
+    expect(await db.runStep.count({where:{runId:run.id,kind:'tool_call'}})).toBe(intent === 'enter' ? 3 : reviewed ? 2 : 0);
+   } finally { worker.stop(); }
+  }, 30000);
+
  async function pendingPlan(host: string, credential: string, interactionMode: 'manual' | 'auto') {
   const session = await db.session.create({ data: { userId, spaceId, channel: host, title: 'Plan recovery' } });
   const message = await db.message.create({ data: { sessionId: session.id, role: 'user', content: 'OCEAN_BROWSER_PLAN ' + host } });

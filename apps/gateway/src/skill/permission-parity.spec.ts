@@ -20,6 +20,30 @@ describe('CLI/Gateway permission parity (Worker uses PermissionService)', () => 
     else process.env.HOME = previousHome;
     fs.rmSync(root, { recursive: true, force: true });
   });
+  it.each([
+    ['default', 'ask', 'ask', 'ask'],
+    ['acceptEdits', 'allow', 'ask', 'ask'],
+    ['dontAsk', 'deny', 'deny', 'deny'],
+    ['bypassPermissions', 'allow', 'allow', 'ask'],
+    ['plan', 'deny', 'deny', 'ask'],
+    ['unknown-value', 'deny', 'deny', 'deny'],
+  ])('preserves legacy %s authority across nested and flat settings', (mode, edit, shell, forced) => {
+    const rules = { ask: ['Skill(review)'], deny: ['Skill(blocked)'] };
+    for (const settings of [{ permissions: { defaultMode: mode, ...rules } }, { mode, ...rules }]) {
+      fs.writeFileSync(path.join(root, '.ocean/settings.json'), JSON.stringify(settings));
+      const cli = new PermissionPolicy(root, root);
+      const gateway = new PermissionService(root);
+      for (const [name, input, expected] of [
+        ['file_edit', { path: path.join(root, 'src.ts') }, edit],
+        ['bash', { command: 'npm test' }, shell],
+        ['activate_skill', { skill_name: 'review' }, forced],
+        ['activate_skill', { skill_name: 'blocked' }, 'deny'],
+      ] as const) {
+        expect({ name, cli: cli.evaluate(name, input), gateway: gateway.evaluateTool(name, root, input) })
+          .toEqual({ name, cli: expected, gateway: expected });
+      }
+    }
+  });
   it('loads nested permission mode and rules on both execution paths', () => {
     fs.writeFileSync(path.join(root, '.ocean/settings.json'), JSON.stringify({
       permissions: { defaultMode: 'dontAsk', allow: ['file_write'], ask: ['file_edit'], deny: ['file_read'] },
