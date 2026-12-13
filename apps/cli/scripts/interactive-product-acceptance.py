@@ -257,7 +257,7 @@ def run():
                 elif 'QUEUE_LAST_CASE' in json.dumps(user):
                     delta, reason = {'role': 'assistant', 'content': 'QUEUE_LAST_REPLY'}, 'stop'
                 elif 'SLASH_SESSION_CASE' in json.dumps(user):
-                    delta, reason = {'role': 'assistant', 'content': 'SLASH_SESSION_REPLY'}, 'stop'
+                    delta, reason = {'role': 'assistant', 'content': 'HISTORY_TOP\n' + 'history row\n' * 41 + 'SLASH_SESSION_REPLY'}, 'stop'
                 elif tool_result:
                     delta = {'role': 'assistant', 'content': 'DENY_COMPLETE' if denied else 'ALLOW_COMPLETE'}
                     reason = 'stop'
@@ -573,9 +573,10 @@ def run():
                 def check(value, expected):
                     before = len(requests)
                     query(value)
-                    wait(lambda s: expected in re.sub(r'\s+', ' ', s) and 'Type your query' in s, 'slash ' + value)
+                    pattern = expected if isinstance(expected, re.Pattern) else re.compile(re.escape(expected))
+                    wait(lambda s: pattern.search(re.sub(r'\s+', ' ', s)) and 'Type your query' in s, 'slash ' + value)
                     assert len(requests) == before, 'local command unexpectedly called the model: ' + value
-                check('/tools', 'Available Tools:')
+                check('/tools', re.compile(r'Available Tools \([1-9]\d*\):'))
                 check('/tasks', 'No task plan in this session.')
                 query('/permissions')
                 wait(lambda s: 'Permissions:' in s and 'Allow' in s and 'Ask' in s and 'Deny' in s and 'Workspace' in s and 'Add a new rule' in s, 'permissions rule manager')
@@ -689,7 +690,7 @@ def run():
                 send(b'RS02_HISTORY_DRAFT')
                 wait(lambda s: re.search(r'❯\s+RS02_HISTORY_DRAFT', s), 'draft before history browsing')
                 send(b'\x1b[5~')
-                wait(lambda s: 'Earlier conversation' in s and 'SLASH_SESSION_CASE' in s and 'RS02_HISTORY_DRAFT' in s, 'PageUp opens rich history with draft preserved')
+                wait(lambda s: 'HISTORY_TOP' in s and 'SLASH_SESSION_CASE' in s and 'RS02_HISTORY_DRAFT' in s, 'PageUp opens rich history with draft preserved')
                 send(b'\x1b[6~')
                 wait(lambda s: 'SLASH_SESSION_REPLY' in s and re.search(r'❯\s+RS02_HISTORY_DRAFT', s), 'PageDown returns to live composer')
                 send(b'\x15')
@@ -727,7 +728,7 @@ def run():
                 send(b'SLASH_SESSION_CASE')
                 wait(lambda s: 'SLASH_SESSION_CASE' in s and 'Ctrl+V preview' in s, 'resume search')
                 send(b'\x16')
-                wait(lambda s: 'Session preview:' in s and 'SLASH_SESSION_REPLY' in s, 'resume preview')
+                wait(lambda s: 'Session preview:' in s and 'assistant: HISTORY_TOP' in s, 'resume preview')
                 send(b'\r')
                 wait(lambda s: 'Resumed ' in s and 'SLASH_SESSION_REPLY' in s and 'Type your query' in s, 'restored session content')
                 assert len(requests) == 1, 'resume picker unexpectedly called model'
@@ -755,7 +756,8 @@ def run():
                 query('DIAGNOSTICS_SEED_CASE')
                 wait(lambda s: 'DIAGNOSTICS_SEED_REPLY' in s and 'Type your query' in s, 'diagnostic seed settled')
                 assert len(requests) == baseline + 1
-                check('/debug tail', 'Recent diagnostic events:')
+                # The pinned viewport can clip the heading. Verify the actual tail event.
+                check('/debug tail', '"event":"trace.span"')
                 check('/debug export', 'Session diagnostic bundle exported:')
                 bundles = list(root.glob('ocean-diagnostic-export-*/diagnostics.json'))
                 assert len(bundles) == 1
@@ -891,6 +893,9 @@ def run():
             wait(lambda s: 'QUEUE_HOLD_REPLY' in s and 'Type your query' in s, 'first turn settled while queue paused')
             assert len(requests) == before + 1, 'paused queue dispatched'
             send(b'\x07')
+            # A queued /status owns input until the user dismisses its panel.
+            wait(lambda s: 'Tab Switch' in s and 'Esc Close' in s, 'queued status panel')
+            send(b'\x1b')
             wait(lambda s: 'QUEUE_LAST_REPLY' in s and 'Type your query' in s, 'queue drained')
             assert len(requests) == before + 3, 'queue duplicated or lost a prompt'
             for messages, marker in zip(requests[before:], ('QUEUE_HOLD_CASE','QUEUE_BATCH_CASE','QUEUE_LAST_CASE')):

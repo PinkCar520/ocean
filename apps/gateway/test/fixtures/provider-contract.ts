@@ -84,10 +84,19 @@ export async function startProviderContract() {
       const dynamicCatalog = 'Available registry Skills (metadata only; use activate_skill with exact name and revision):\n';
       const dynamicItem = dynamicSkill && toolResults === 0 ? (JSON.parse(request.messages.find(message => message.content?.startsWith(dynamicCatalog))?.content?.slice(dynamicCatalog.length) ?? '[]') as Array<{ name: string; revision: string }>).find(skill => skill.name === dynamicSkill) : undefined;
       if (dynamicSkill && toolResults === 0 && !dynamicItem) throw new Error('Missing registry catalog entry');
-      const complete = dynamicSkill ? toolResults >= 1 : (budgetRounds && budgetResults >= 2) || promptHook || summaryRequest || parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : (longTask || compactTask)
+      const plan = request.messages.some(m => m.role === 'user' && m.content?.includes('OCEAN_BROWSER_PLAN'));
+      const draftPath = plan && request.messages.map(m => m.content).join(' ').match(/ocean-plan:\/\/[a-f0-9]+\/plan\.md/)?.[0];
+      const planning = plan && toolResults < 2;
+      if (planning && (!draftPath || !advertised.has('Write') || !advertised.has('ExitPlanMode')))
+        throw new Error('Expected private planning tools and a bound document');
+      const complete = plan ? !planning : dynamicSkill ? toolResults >= 1 : (budgetRounds && budgetResults >= 2) || promptHook || summaryRequest || parityResume || (parityDeny && hasParityResult) || (!parity && (textOnly || (inquiry ? toolResults > 0 : (longTask || compactTask)
         ? latestRound >= 3
         : !budgetRounds && (toolResults > 0 || !request.tools?.some(tool => tool.function.name === 'echo')))));
-      const chunks = promptHook
+      const chunks = planning ? [{ role: 'assistant', tool_calls: [{
+        index: 0, id: toolResults ? 'provider-review' : 'provider-draft', type: 'function',
+        function: toolResults ? { name: 'ExitPlanMode', arguments: '{}' }
+          : { name: 'Write', arguments: JSON.stringify({ path: draftPath, content: 'Review the isolated fixture and verify its result.' }) },
+      }] }] : promptHook
         ? [{ role: 'assistant', content: hookVerdict }]
         : summaryRequest
         ? [{ role: 'assistant', content: 'Earlier echo rounds completed; preserve the remaining result.' }]

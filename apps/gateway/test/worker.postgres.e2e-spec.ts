@@ -1617,6 +1617,44 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     rmSync(output, { recursive: true, force: true });
    }
   }, 120000);
+ async function pendingPlan(host: string, credential: string, interactionMode: 'manual' | 'auto') {
+  const session = await db.session.create({ data: { userId, spaceId, channel: host, title: 'Plan recovery' } });
+  const message = await db.message.create({ data: { sessionId: session.id, role: 'user', content: 'OCEAN_BROWSER_PLAN ' + host } });
+  const response = await request(app.getHttpServer()).post('/api/runs').auth(credential, { type: 'bearer' })
+   .send({ space: { id: spaceId, type: 'work' }, input: message.content,
+    metadata: { sessionId: session.id, chatUserMessageId: message.id, modelId: providerModelId, interactionMode, reviewBeforeExecution: true } }).expect(201);
+  const runId = response.body.run.id;
+  await waitFor(runId, 'waiting_for_input');
+  const pending = await request(app.getHttpServer()).get('/api/chat/sessions/' + session.id + '/pending-interaction')
+   .auth(credential, { type: 'bearer' }).expect(200);
+  expect(pending.body.interaction).toMatchObject({ kind: 'inquiry', data: { runId, interactionMode,
+   toolCallId: 'provider-review', planReview: { text: 'Review the isolated fixture and verify its result.', digest: expect.any(String) } } });
+  return { sessionId: session.id, runId, digest: pending.body.interaction.data.planReview.digest };
+ }
+
+ it('recovers ExitPlanMode and consumes the exact persisted review once per host and mode', async () => {
+  const credential = jwt.sign({ sub: userId, workId: userId }, { expiresIn: '15m' });
+  worker.start();
+  try {
+   for (const host of ['web', 'desktop']) for (const mode of ['manual', 'auto'] as const) {
+    const { runId, digest } = await pendingPlan(host, credential, mode);
+    const answer = (value: string) => request(app.getHttpServer()).post('/api/runs/' + runId + '/inquiries/provider-review/answer')
+     .auth(credential, { type: 'bearer' }).send({ status: 'answered', answers: { decision: 'approve', digest: value } });
+    expect([400,409]).toContain((await answer('0'.repeat(64))).status);
+    expect((await db.agentRun.findUniqueOrThrow({where:{id:runId}})).status).toBe('waiting_for_input');
+    await answer(digest).expect(201);
+    await waitFor(runId, 'succeeded');
+    // Identical retries acknowledge the original receipt without another settlement.
+    await answer(digest).expect(201, { accepted: true });
+    await answer('0'.repeat(64)).expect(409);
+    const run = await db.agentRun.findUniqueOrThrow({where:{id:runId}});
+    expect(run.metadata).toMatchObject({interactionMode:mode, approvedPlanDigest:digest, reviewBeforeExecution:false});
+    const journal = await new PrismaRuntimeEventStore(db).read(runId);
+    expect(journal.filter(event => event.type === 'tool.settled' && event.invocationId === 'provider-review')).toHaveLength(1);
+   }
+  } finally { worker.stop(); }
+ }, 120000);
+
  (process.env.OCEAN_BROWSER_GATEWAY_TEST === '1' ? it : it.skip)('recovers real persisted approvals through Web and Electron ChatSession', async () => {
   const echo = registry.get('echo')!;
   registry.register({ ...echo, requiresApproval: true });
@@ -1660,6 +1698,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect(pending.body.interaction).toMatchObject({ kind: 'inquiry', data: { runId: response.body.run.id } });
     const stream = await db.session.create({ data: { userId, spaceId, channel: host, title: 'Browser stream fixture' } });
     sessions[host + 'Stream'] = stream.id;
+    sessions[host + 'Plan'] = (await pendingPlan(host, credential, host === 'web' ? 'manual' : 'auto')).sessionId;
    }
    // Jest supplies NODE_ENV=test and JEST_WORKER_ID to its children. Browser
    // development servers must instead use their normal development environment.
@@ -1693,10 +1732,14 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     expect(events.map(event => event.type)).toContain('run.completion_verified');
    }
    for (const host of ['web', 'desktop']) {
-    for (const kind of ['Inquiry', 'Stream']) {
+    for (const kind of ['Inquiry', 'Stream', 'Plan']) {
      const sessionId = sessions[host + kind];
      const run = await db.agentRun.findFirstOrThrow({ where: { userId, metadata: { path: ['sessionId'], equals: sessionId } } });
      await waitFor(run.id, 'succeeded');
+     if (kind === 'Plan') {
+      const final = await db.agentRun.findUniqueOrThrow({where:{id:run.id}});
+      expect(final.metadata).toMatchObject({approvedPlanDigest:expect.any(String), reviewBeforeExecution:false});
+     }
      if (kind === 'Inquiry') {
       const step = await db.runStep.findFirstOrThrow({ where: { runId: run.id, kind: 'tool_call', checkpoint: { path: ['inquiry'], equals: true } } });
       expect(step).toMatchObject({ status: 'succeeded', input: {name:'AskUserQuestion'}, checkpoint:{inquiry:true, coreInquiry:expect.any(Object),questionPolicyVersion:expect.any(String)}, output: { status: 'answered', answers: { 'Choose a color': 'Blue' } } });
@@ -1708,7 +1751,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
      expect((await new PrismaRuntimeEventStore(db).read(run.id)).map(event => event.type)).toContain('run.completion_verified');
     }
    }
-   expect(providerContract.requests.slice(before)).toHaveLength(10);
+   expect(providerContract.requests.slice(before)).toHaveLength(16);
   } finally {
    worker.stop();
    registry.register(echo);
