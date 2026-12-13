@@ -26,7 +26,7 @@ export function offlineResponse(task, body, attempt, negative = false) {
   for (let i = 0; i < receipts.length; i++) assert.equal(receipts[i].tool_call_id, 'offline-' + i);
   if (attempt >= 1) assert.ok(JSON.stringify(receipts[0].content).includes(task.id === 'bug-fix' ? 'Math.max(max' : 'not implemented'));
   if (attempt >= 2) assert.ok(JSON.stringify(receipts[1].content).includes('checkpointId'));
-  const tool = attempt === 0 ? { name: 'Read', arguments: { path: 'solution.cjs' } }
+  const tool = attempt === 0 ? { name: 'Read', arguments: { file_path: 'solution.cjs' } }
     : attempt === 1 ? { name: 'Write', arguments: { path: 'solution.cjs', content: (negative ? wrongSolutions : solutions)[task.id] } } : undefined;
   if (tool) assert.ok(body.tools?.some(t => t.function?.name === tool.name));
   const delta = tool

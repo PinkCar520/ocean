@@ -122,12 +122,19 @@ test('offline fixture is bounded, uses explicit tool receipts and cannot contact
   for (const task of cases) {
     const body = { model: offlineModel, messages: [], tools: ['Read','Write'].map(name => ({ function: { name } })) };
     assert.equal(usageFromSse(offlineResponse(task, body, 0)).input, 12);
-    assert.match(offlineResponse(task, body, 0), /"name":"Read"/);
+    const firstCall = sse => JSON.parse(sse.split('\n')[0].slice('data: '.length)).choices[0].delta.tool_calls[0].function;
+    const read = firstCall(offlineResponse(task, body, 0));
+    assert.equal(read.name, 'Read');
+    assert.deepEqual(JSON.parse(read.arguments), { file_path: 'solution.cjs' });
     assert.throws(() => offlineResponse(task, body, 1));
     body.messages.push({role:'tool', tool_call_id:'offline-0', content:task.source});
     const positive = offlineResponse(task, body, 1), negative = offlineResponse(task, body, 1, true);
     assert.notEqual(positive, negative);
-    assert.match(positive, /"name":"Write"/);
+    for (const response of [positive, negative]) {
+      const write = firstCall(response);
+      assert.equal(write.name, 'Write');
+      assert.equal(JSON.parse(write.arguments).path, 'solution.cjs');
+    }
     body.messages.push({role:'tool', tool_call_id:'offline-1', content:{checkpointId:'fixture'}});
     assert.match(offlineResponse(task, body, 2), /OFFLINE_FIXTURE_COMPLETE/);
     assert.throws(() => offlineResponse(task, body, 3));
