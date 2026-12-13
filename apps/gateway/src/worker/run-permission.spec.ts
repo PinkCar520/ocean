@@ -19,3 +19,14 @@ it('intersects read-only planning with explicit scopes, including an empty scope
   expect(planningToolScope(undefined, true)).not.toContain('mcp_call_tool');
   expect(planningToolScope(undefined, false)).toBeUndefined();
 });
+
+it('keeps explicit ask/deny and read grants equal in both selections without remote filesystem authority',()=>{
+  for (const selection of ['manual','auto'] as const) {
+    const read=evaluateToolDecision('file_read',[],{path:'src.ts'},'default');
+    const ask=evaluateToolDecision('file_edit',normalizeRules({ask:['file_edit']}),{path:'src.ts'},'default');
+    const deny=evaluateToolDecision('file_edit',normalizeRules({deny:['file_edit']}),{path:'src.ts'},'default');
+    expect(restrictRunDecision(read,selection)).toEqual(read);
+    expect(restrictRunDecision(ask,selection)).toEqual(ask);
+    expect(restrictRunDecision(deny,selection)).toEqual(deny);
+  }
+});

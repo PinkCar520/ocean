@@ -656,3 +656,14 @@ export function skillCommandRuleMatches(pattern: string, toolName: string, input
     return permissionRuleMatches({ action: 'allow', pattern, regex: wildcardToRegex(pattern), origin }, toolName, args, mcpServer);
   } catch { return false; }
 }
+
+/** Untrusted remote interaction intent is a restriction of the host decision,
+ * never evidence of native filesystem authority. Native hosts evaluate their
+ * selected product policy directly with proven workspace scope. */
+export function restrictInteractionDecision(host:PermissionDecision,selection:unknown):PermissionDecision {
+  if(selection===undefined)return host;
+  if(selection!=='manual'&&selection!=='auto')return {...host,action:'deny',source:'invalid',reason:'Invalid Run permission selection.'};
+  if(selection==='auto'&&host.ruleId!=='mode:bypassPermissions')return host;
+  if(host.action!=='allow'||host.source!=='mode'||!host.ruleId?.startsWith('mode:'))return host;
+  return {...host,action:'ask',source:'mode',ruleId:'mode:'+selection,reason:'This interaction requires confirmation for automatic Host grants.'};
+}

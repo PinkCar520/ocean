@@ -566,7 +566,9 @@ export class PermissionPolicy {
 
     const commandSettings = this.options.settings;
     if (commandSettings) layers.push({ settings: commandSettings.value, sourceRoot: commandSettings.root, source: 'command' });
-    const session = readSessionPermissionContext(workspaceRoot, sessionKey);
+    let session: ReturnType<typeof readSessionPermissionContext>;
+    try { session = readSessionPermissionContext(workspaceRoot, sessionKey); }
+    catch { return this.cacheInvalid(now); }
     if (!managed.allowManagedPermissionRulesOnly) layers.push({ settings: session.settings, sourceRoot: workspaceRoot, source: 'session' });
     layers.push(...managedLayers);
     const additionalWorkingDirectories = new Map<string, unknown>();
@@ -600,7 +602,9 @@ export class PermissionPolicy {
         },
       };
     }
-    settings.mode = managed.mode ?? (!managed.allowManagedPermissionRulesOnly ? session.settings.mode : undefined) ?? sessionMode ?? settings.mode;
+    // A recovered product choice must not override a configured read-only policy.
+    const configuredReadOnly = layers.some(layer => layer.source!=='session' && layer.settings.mode==='plan');
+    settings.mode = configuredReadOnly ? 'plan' : managed.mode ?? (!managed.allowManagedPermissionRulesOnly ? session.settings.mode : undefined) ?? sessionMode ?? settings.mode;
     const selectedMode = settings.mode;
     if (session.planning) settings.mode = 'plan';
     settings.allowManagedPermissionRulesOnly = managed.allowManagedPermissionRulesOnly === true;

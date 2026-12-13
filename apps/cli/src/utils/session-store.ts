@@ -15,6 +15,7 @@ import type { TaskPlanSnapshot } from './task-manager.js';
 import { maybePersistLargeToolResult, toolResultResourceForPath, projectSettledToolBatches } from './permissions/toolResultStorage.js';
 import { getSessionMemoryPath, persistSessionMemory, sessionMemoryResourceForPath } from './permissions/sessionMemory.js';
 import { PlanFile } from './permissions/planFile.js';
+import { bindSessionPermissionState, readDurablePlanning } from './permissions/sessionContext.js';
 
 const SESSION_VERSION = 1;
 const MAX_SESSION_BYTES = 20 * 1024 * 1024;
@@ -130,6 +131,19 @@ export class SessionStore {
   constructor(private readonly rootDir = path.join(os.homedir(), '.ocean', 'sessions'), options: { journalRetentionMs?: number } = {}) {
     this.journalRetentionMs = options.journalRetentionMs ?? Number(process.env.OCEAN_TOOL_JOURNAL_RETENTION_MS ?? 7 * 86400000);
     if (!Number.isSafeInteger(this.journalRetentionMs) || this.journalRetentionMs < 0) throw new Error('Invalid journal retention');
+  }
+
+  /** Called by the interactive host before any policy lookup. */
+  async bindPermissionState(session:StoredSession):Promise<void>{
+    if(session.subagent)throw new Error('Root planning state is unavailable to child sessions.');
+    await this.ensureDirectory();
+    bindSessionPermissionState(this.rootDir,session.workspace,session.id,session.planGeneration);
+  }
+
+  async hasDurablePlanning(session:StoredSession):Promise<boolean>{
+    if(session.subagent)return false;
+    await this.ensureDirectory();
+    return readDurablePlanning(this.rootDir,session.workspace,session.id,session.planGeneration);
   }
 
   /** Bind a separate plan file to the verified session and workspace. */

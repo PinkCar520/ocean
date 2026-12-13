@@ -614,6 +614,7 @@ export function InkApp(props: InkAppProps) {
     }
     const next = await resolveResumeSession(props.sessionStore, props.workspace, argument);
     props.toolContext.verifyWorkspaceTrust?.();
+    await props.sessionStore.bindPermissionState(next);
     if (next.id !== props.activeSession.session.id) {
       await props.sessionLifecycle?.end(props.activeSession.session.id, 'resume');
       props.activeSession.session = next;
@@ -731,6 +732,7 @@ export function InkApp(props: InkAppProps) {
         const id = props.activeSession.session.id;
         await props.sessionLifecycle?.end(id, 'clear');
         props.activeSession.session = await props.sessionStore.save(id, props.workspace, [], { resetPlanFile: true });
+        await props.sessionStore.bindPermissionState(props.activeSession.session);
         setMessages([]);
         await props.sessionLifecycle?.start(id, 'clear');
         setCommandOutput('Conversation cleared');
@@ -741,6 +743,7 @@ export function InkApp(props: InkAppProps) {
       case 'new': {
         setContextMetrics(undefined);
         const next = props.sessionStore.createDraft(props.workspace);
+        await props.sessionStore.bindPermissionState(next);
         await props.sessionLifecycle?.end(props.activeSession.session.id, 'other');
         props.activeSession.session = next;
         await props.sessionLifecycle?.start(next.id, 'startup');
@@ -1197,6 +1200,7 @@ async function runInkSession(options: InkAppOptions): Promise<InkSessionExit> {
   const activeSession: { session: StoredSession } = {
     session: await sessionStore.openInteractive(options.workspace, options),
   };
+  await sessionStore.bindPermissionState(activeSession.session);
   const cliConfig: CliConfig = {
     defaultAiProvider: process.env.DEFAULT_AI_PROVIDER,
     deepseekApiKey: process.env.DEEPSEEK_API_KEY,

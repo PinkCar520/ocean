@@ -162,9 +162,10 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
     throw new Error('No unfinished turn is available. Provide a new prompt.');
   }
   const runId = pending?.id ?? randomUUID();
-  const planning = options.planning ?? ([prompt, ...followingPrompts].some(value =>
+  const durablePlanning = await sessionStore.hasDurablePlanning(session);
+  const planning = (durablePlanning && options.planning !== 'review' ? 'only' : options.planning) ?? ([prompt, ...followingPrompts].some(value =>
     typeof value === 'string' && planningIntent(value) !== 'execute') ? 'only' : undefined);
-  const recoveringPlan = !!pending && session.coreTurn?.restrictedPlanning === true;
+  const recoveringPlan = !!pending && (session.coreTurn?.restrictedPlanning === true || durablePlanning);
   await sessionStore.claimCoreTurn(session, runId, pending ? undefined : prompt, pending ? [] : followingPrompts, !!planning);
   try {
     const resume = Boolean(pending?.revision);
@@ -250,7 +251,7 @@ export async function runOceanCoreLocal(options: Omit<CoreLocalOptions, 'runId' 
         throw new Error('Previous final reply has no matching Run receipt; manual recovery is required.');
       await runtime.markInterrupted(runId);
     }
-    return await executeCoreLocal({ ...options, runId, resume, planning: recoveringPlan ? 'only' : planning }, events, true);
+    return await executeCoreLocal({ ...options, runId, resume, planning: recoveringPlan && !(durablePlanning && planning === 'review') ? 'only' : planning }, events, true);
   } finally {
     await sessionStore.releaseCoreTurn(sessionId, workspace, runId);
   }

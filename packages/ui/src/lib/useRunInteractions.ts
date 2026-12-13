@@ -15,7 +15,14 @@ export function useRunInteractions({ sessionId, leafId, token, isLoading, data, 
   const changed = useCallback(() => setRevision(n => n + 1), []);
   useEffect(() => {
     if (!path || !token || !sessionId || isLoading) return;
-    return startInteractionRecovery(client, path, interaction => setSnapshot({ scope, interaction }), () => onStreamFinished(sessionId));
+    return startInteractionRecovery(client, path, interaction => {
+      if (interaction?.kind === 'inquiry' && interaction.data.interactionMode) {
+        const key = responseKey('inquiry',interaction.data.runId,interaction.data.toolCallId);
+        if (scope.modePending.has(key)) return;
+        scope.modes.delete(interaction.data.runId);
+      }
+      setSnapshot({scope,interaction});
+    }, () => onStreamFinished(sessionId));
   }, [path, token, sessionId, isLoading, client, scope, onStreamFinished]);
   const restored = snapshot?.scope === scope ? snapshot.interaction : null;
   const pendingApproval = !token ? null : isLoading
@@ -27,7 +34,7 @@ export function useRunInteractions({ sessionId, leafId, token, isLoading, data, 
   const approvalKey = pendingApproval && responseKey('approval', pendingApproval.runId, pendingApproval.id);
   const inquiryKey = pendingInquiry && responseKey('inquiry', pendingInquiry.runId, pendingInquiry.toolCallId);
   const reviewMode = pendingInquiry?.planReview && pendingInquiry.interactionMode &&
-    (scope.modes.get(pendingInquiry.runId) ?? pendingInquiry.interactionMode);
+    ((isLoading ? scope.modes.get(pendingInquiry.runId) : undefined) ?? pendingInquiry.interactionMode);
   const modeSaving = !!inquiryKey && scope.modePending.has(inquiryKey);
   return {
     pendingApproval, pendingInquiry, reviewMode, modeSaving,
@@ -38,6 +45,9 @@ export function useRunInteractions({ sessionId, leafId, token, isLoading, data, 
       try {
         const result = await selectPlanReviewMode(client,pendingInquiry,mode);
         scope.modes.set(pendingInquiry.runId,result.interactionMode);
+        setSnapshot(previous => previous?.scope===scope && previous.interaction?.kind==='inquiry' &&
+          previous.interaction.data.runId===pendingInquiry.runId && previous.interaction.data.toolCallId===pendingInquiry.toolCallId
+          ? {scope,interaction:{kind:'inquiry',data:{...previous.interaction.data,interactionMode:result.interactionMode}}} : previous);
       } finally {scope.modePending.delete(inquiryKey); changed();}
     },
     approvalState: approvalKey ? scope.gate.state(approvalKey) : undefined,
