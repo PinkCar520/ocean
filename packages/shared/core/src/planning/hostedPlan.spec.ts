@@ -72,3 +72,21 @@ it('enters the canonical document lifecycle from explicit review without authori
   expect(initializeExplicitHostedPlan({ ...input, context: { ...context, metadata: { ...metadata, hostedPlan: plan } } })).toBeUndefined();
   expect(initializeExplicitHostedPlan({ ...input, decision: { ...decision, action: 'deny' } })).toBeUndefined();
 });
+
+// Mode selection is not review consent: the same digest stays pending while
+// explicit denial, policy drift and non-interactive contexts stay blocked.
+import { selectHostedPlanReviewMode } from './hostedPlanLifecycle.js';
+it('validates a durable mode switch without changing the exact plan',()=>{
+  const original=createHostedPlan('r','s','v1');
+  const plan=applyHostedPlanFileTool(original,'Write',{path:original.path,content:'Plan A'}).plan;
+  const context={metadata:{sessionId:'s',chatUserMessageId:'m',reviewBeforeExecution:true,hostedPlan:plan,interactionMode:'manual'},isSubagent:false,unrestricted:true};
+  const review={text:'Plan A',digest:reviewDigest('r','review','Plan A')};
+  const decision:PermissionDecision={action:'ask',source:'mode',reason:'review',policyVersion:'v1'};
+  const input={runId:'r',reviewId:'review',context,review,mode:'default' as const,decision,selection:'auto'};
+  expect(selectHostedPlanReviewMode(input)).toEqual({ok:true,interactionMode:'auto'});
+  expect(context.metadata.interactionMode).toBe('manual');
+  expect(context.metadata.hostedPlan).toEqual(plan);
+  expect(selectHostedPlanReviewMode({...input,reviewId:'stale'})).toMatchObject({ok:false});
+  expect(selectHostedPlanReviewMode({...input,decision:{...decision,policyVersion:'v2'}})).toMatchObject({ok:false});
+  expect(selectHostedPlanReviewMode({...input,context:{...context,metadata:{...context.metadata,nonInteractive:true}}})).toMatchObject({ok:false});
+});

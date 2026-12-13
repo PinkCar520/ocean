@@ -23,8 +23,9 @@ it('restores a selected mode and planning restriction from private storage witho
     expect(context.readDurablePlanning(store,workspace,'s')).toBe(true);
     context.transitionSessionPlanMode(workspace,'s','exit');
     expect(context.readDurablePlanning(store,workspace,'s')).toBe(false);
-    const file=readdirSync(store).find(name=>name.startsWith('permission-state-')&&name.endsWith('.json'))!;
-    writeFileSync(join(store,file),'corrupt');
+    const stateDir=join(store,'permission-state');
+    const file=readdirSync(stateDir).find(name=>name.endsWith('.json'))!;
+    writeFileSync(join(stateDir,file),'corrupt');
     expect(()=>context.readDurablePlanning(store,workspace,'s')).toThrow();
   } finally {rmSync(root,{recursive:true,force:true});}
 });

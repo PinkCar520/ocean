@@ -1,4 +1,4 @@
-import { realpathSync, statSync, lstatSync, mkdirSync, openSync, closeSync, fstatSync, readFileSync, writeFileSync, fsyncSync, renameSync, unlinkSync, constants } from 'node:fs';
+import { realpathSync, statSync, lstatSync, mkdirSync, openSync, closeSync, fstatSync, readSync, writeFileSync, fsyncSync, renameSync, unlinkSync, constants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { storageRoot, privateDirectory, privateFile, internalDigest } from './internalStorage.js';
 import * as path from 'node:path';
@@ -31,9 +31,12 @@ const MAX_STATE_BYTES = 1024;
  * existing private SessionStore identity; only selection and restriction
  * survive restart, never temporary rules, directory grants or tool approval. */
 function selectionBinding(rootDir:string,workspace:string,sessionId:string,generation?:string):Binding {
-  const root = storageRoot(rootDir);
+  const parent = storageRoot(rootDir);
+  const root = path.join(parent,'permission-state');
+  try {mkdirSync(root,{mode:0o700});} catch(error) {if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+  if(!privateDirectory(root))throw new Error('Unsafe session permission storage.');
   const identity = internalDigest(JSON.stringify([realpathSync(workspace),sessionId,generation ?? null]));
-  return {root,file:path.join(root,'permission-state-'+identity+'.json'),identity};
+  return {root,file:path.join(root,identity+'.json'),identity};
 }
 function readSelection(binding:Binding):DurableSelection|undefined {
   if (!privateDirectory(binding.root)) throw new Error('Unsafe session permission storage.');
@@ -48,9 +51,14 @@ function readSelection(binding:Binding):DurableSelection|undefined {
     if (!stat.isFile() || stat.nlink!==1 || stat.size>MAX_STATE_BYTES || stat.ino!==entry.ino || stat.dev!==entry.dev ||
         (process.platform!=='win32' && ((stat.mode&0o077)!==0 || (process.getuid && stat.uid!==process.getuid()))))
       throw new Error('Unsafe session permission state identity.');
-    const raw=readFileSync(fd,'utf8');
-    if (Buffer.byteLength(raw)>MAX_STATE_BYTES || fstatSync(fd).mtimeMs!==stat.mtimeMs) throw new Error('Session permission state changed.');
-    const value=JSON.parse(raw);
+    const bytes=Buffer.alloc(MAX_STATE_BYTES+1);
+    let count=0;
+    while(count<bytes.length){const n=readSync(fd,bytes,count,bytes.length-count,null);if(!n)break;count+=n;}
+    const after=fstatSync(fd),current=lstatSync(binding.file);
+    if(count>MAX_STATE_BYTES||count!==stat.size||after.mtimeMs!==stat.mtimeMs||after.size!==stat.size||
+        current.ino!==stat.ino||current.dev!==stat.dev||!privateFile(binding.file,MAX_STATE_BYTES))
+      throw new Error('Session permission state changed.');
+    const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,count)));
     if (!value || value.version!==1 || value.identity!==binding.identity || typeof value.planning!=='boolean' ||
         (value.mode!==undefined && value.mode!=='default' && value.mode!=='auto'))
       throw new Error('Invalid session permission state.');
@@ -88,11 +96,15 @@ function persistSelection(binding:Binding,state:SessionPermissionContext,expecte
     closeSync(owner);unlinkSync(lock);
   }
 }
+function mergeSelection(current:SessionPermissionContext,saved:DurableSelection|undefined):SessionPermissionContext {
+  const {mode: _previous,...settings}=current.settings;
+  return {...current,settings:{...settings,...(saved?.mode&&{mode:saved.mode})},planning:saved?.planning===true};
+}
 function changeContext(workspace:string,sessionId:string,change:(current:SessionPermissionContext)=>SessionPermissionContext):SessionPermissionContext {
   const id=key(workspace,sessionId),binding=bindings.get(id);
   const saved=binding && readSelection(binding);
   const current=contexts.get(id)??empty();
-  const before=binding ? {...current,settings:{...current.settings,mode:saved?.mode},planning:saved?.planning===true}:current;
+  const before=binding ? mergeSelection(current,saved):current;
   const next=change(before);
   if (binding) persistSelection(binding,next,saved);
   contexts.set(id,next);
@@ -103,7 +115,7 @@ export function readSessionPermissionContext(workspace: string, sessionId: strin
   const id=key(workspace,sessionId),current=contexts.get(id)??empty(),binding=bindings.get(id);
   if (!binding) return current;
   const saved=readSelection(binding);
-  return {...current,settings:{...current.settings,mode:saved?.mode},planning:saved?.planning===true};
+  return mergeSelection(current,saved);
 }
 
 export function updateSessionPermissionContext(workspace: string, sessionId: string, values: readonly unknown[]): SessionPermissionContext {
@@ -131,7 +143,7 @@ export function clearSessionPermissionContext(workspace: string, sessionId: stri
   const id = key(workspace, sessionId);
   if (bindings.has(id)) {
     // Logout/clear temporary grants cannot clear a pending plan or selected mode.
-    changeContext(workspace,sessionId,state=>({...empty(),settings:{mode:state.settings.mode},planning:state.planning}));
+    changeContext(workspace,sessionId,state=>({...empty(),settings:state.settings.mode?{mode:state.settings.mode}:{},planning:state.planning}));
   } else if (contexts.get(id)?.planning) contexts.set(id, { ...empty(), planning: true });
   else contexts.delete(id);
 }

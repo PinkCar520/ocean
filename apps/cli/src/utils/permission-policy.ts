@@ -603,7 +603,8 @@ export class PermissionPolicy {
       };
     }
     // A recovered product choice must not override a configured read-only policy.
-    const configuredReadOnly = layers.some(layer => layer.source!=='session' && layer.settings.mode==='plan');
+    const configuredMode = managed.mode ?? sessionMode ?? layers.filter(layer=>layer.source!=='session').reduce<PermissionMode>((mode,layer)=>layer.settings.mode??mode,'default');
+    const configuredReadOnly = configuredMode==='plan';
     settings.mode = configuredReadOnly ? 'plan' : managed.mode ?? (!managed.allowManagedPermissionRulesOnly ? session.settings.mode : undefined) ?? sessionMode ?? settings.mode;
     const selectedMode = settings.mode;
     if (session.planning) settings.mode = 'plan';
