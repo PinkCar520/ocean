@@ -89,7 +89,7 @@ export function createBashTool() {
         const getSandbox = () => ctx.getSandboxPolicy?.(workDir) ?? new PermissionPolicy(ctx.cwd, undefined, {
           settings: ctx.commandPermissionSettings, sources: ctx.permissionSources, additionalDirectories: ctx.commandAdditionalDirectories,
           verifyWorkspaceTrust: ctx.verifyWorkspaceTrust,
-          sessionId: ctx.getSessionId ?? ctx.sessionId, mode: ctx.getPermissionMode ?? ctx.permissionMode,
+          sessionId: ctx.getSessionId ?? ctx.sessionId, mode: ctx.getPermissionMode ?? ctx.permissionMode, autoPolicies: ctx.getAutoPolicies ?? ctx.autoPolicies,
         }).getSandboxPolicy(workDir);
         const sandbox = getSandbox();
         await verifyTemplatePaths();

@@ -3,14 +3,14 @@ import { planningToolScope } from '../config/gateway-product-profile';
 import { evaluateToolDecision, normalizeRules } from '@ocean/core';
 
 it('does not turn Auto or malformed request metadata into an authorization grant', () => {
-  const ask = evaluateToolDecision('file_edit', [], {}, 'default');
-  const deny = evaluateToolDecision('file_edit', normalizeRules({ deny: ['file_edit'] }), {}, 'default');
-  const automatic = evaluateToolDecision('file_edit', [], {}, 'acceptEdits');
-  expect(restrictRunDecision(evaluateToolDecision('unknown', [], {}, 'bypassPermissions'), 'auto').action).toBe('ask');
+  const ask = evaluateToolDecision('file_edit', [], {}, 'manual');
+  const deny = evaluateToolDecision('file_edit', normalizeRules({ deny: ['file_edit'] }), {}, 'manual');
+  const automatic = evaluateToolDecision('file_edit', [], {}, 'auto', undefined, undefined, { autoPolicies: { acceptEdits: true } });
+  expect(restrictRunDecision(evaluateToolDecision('unknown', [], {}, 'auto', undefined, undefined, { autoPolicies: { bypass: true } }), 'auto').action).toBe('ask');
   expect(restrictRunDecision(ask, 'auto').action).toBe('ask');
   expect(restrictRunDecision(deny, 'auto').action).toBe('deny');
   expect(restrictRunDecision(automatic, 'manual').action).toBe('ask');
-  expect(restrictRunDecision(automatic, 'bypassPermissions').action).toBe('deny');
+  expect(restrictRunDecision(automatic, 'forged-mode' as never).action).toBe('deny');
 });
 
 it('intersects read-only planning with explicit scopes, including an empty scope', () => {
@@ -22,9 +22,9 @@ it('intersects read-only planning with explicit scopes, including an empty scope
 
 it('keeps explicit ask/deny and read grants equal in both selections without remote filesystem authority',()=>{
   for (const selection of ['manual','auto'] as const) {
-    const read=evaluateToolDecision('file_read',[],{path:'src.ts'},'default');
-    const ask=evaluateToolDecision('file_edit',normalizeRules({ask:['file_edit']}),{path:'src.ts'},'default');
-    const deny=evaluateToolDecision('file_edit',normalizeRules({deny:['file_edit']}),{path:'src.ts'},'default');
+    const read=evaluateToolDecision('file_read',[],{path:'src.ts'},'manual');
+    const ask=evaluateToolDecision('file_edit',normalizeRules({ask:['file_edit']}),{path:'src.ts'},'manual');
+    const deny=evaluateToolDecision('file_edit',normalizeRules({deny:['file_edit']}),{path:'src.ts'},'manual');
     expect(restrictRunDecision(read,selection)).toEqual(read);
     expect(restrictRunDecision(ask,selection)).toEqual(ask);
     expect(restrictRunDecision(deny,selection)).toEqual(deny);

@@ -1,5 +1,6 @@
 import {
   evaluateTool,
+  evaluateToolDecision,
   isReadOnlyTool,
   normalizeRules,
   NormalizedRule,
@@ -12,15 +13,15 @@ import * as path from 'node:path';
 
 describe('unified decision contract', () => {
   it.each([
-    ['unknown', {}, 'default', [], 'ask'],
-    ['local_bash', { command: 'rm -rf build' }, 'default', [], 'ask'],
-    ['local_file_read', {}, 'default', [], 'allow'],
-    ['local_file_edit', {}, 'plan', [], 'deny'],
-    ['unknown', {}, 'dontAsk', [], 'deny'],
-    ['local_bash', {}, 'bypassPermissions', [{ action: 'deny', pattern: '*' }], 'deny'],
-    ['unknown', {}, 'default', [{ action: 'allow', pattern: '*' }, { action: 'deny', pattern: '*' }], 'deny'],
-  ] as const)('%s follows shared policy', (name, args, mode, rules, expected) => {
-    expect(evaluateTool(name, normalizeRules({ rules: [...rules] }), args, mode)).toBe(expected);
+    ['unknown', {}, 'manual', [], 'ask', undefined],
+    ['local_bash', { command: 'rm -rf build' }, 'manual', [], 'ask', undefined],
+    ['local_file_read', {}, 'manual', [], 'allow', undefined],
+    ['local_file_edit', {}, 'manual', [], 'deny', { planning: true }],
+    ['unknown', {}, 'auto', [], 'deny', { autoPolicies: { dontAsk: true } }],
+    ['local_bash', {}, 'auto', [{ action: 'deny', pattern: '*' }], 'deny', { autoPolicies: { bypass: true } }],
+    ['unknown', {}, 'manual', [{ action: 'allow', pattern: '*' }, { action: 'deny', pattern: '*' }], 'deny', undefined],
+  ] as const)('%s follows shared policy', (name, args, mode, rules, expected, options) => {
+    expect(evaluateToolDecision(name, normalizeRules({ rules: [...rules] }), args, mode, undefined, undefined, options).action).toBe(expected);
   });
 });
 
@@ -46,7 +47,7 @@ describe('permission decision metadata', () => {
     try {
       fs.mkdirSync(path.join(root, '.ocean'));
       fs.writeFileSync(path.join(root, '.ocean', 'settings.json'), JSON.stringify({
-        mode: 'default', allow: ['Bash(*)'], deny: ['Bash(rm:*)'],
+        mode: 'manual', allow: ['Bash(*)'], deny: ['Bash(rm:*)'],
       }));
       const service = new PermissionService();
       const denied = service.evaluateToolDecision('local_bash', root, { command: 'rm -rf build' });
@@ -60,7 +61,7 @@ describe('permission decision metadata', () => {
       expect(ask.policyVersion).toBe(denied.policyVersion);
       expect(service.getPolicyVersion(root)).toBe(denied.policyVersion);
       fs.writeFileSync(path.join(root, '.ocean', 'settings.json'), JSON.stringify({
-        mode: 'default', allow: ['Bash(*)'], deny: ['Bash(rm:*)', 'Bash(dd:*)'],
+        mode: 'manual', allow: ['Bash(*)'], deny: ['Bash(rm:*)', 'Bash(dd:*)'],
       }));
       service.invalidateCache();
       expect(service.getPolicyVersion(root)).not.toBe(denied.policyVersion);
@@ -146,29 +147,29 @@ describe('Permission Logic (Claude Code Style)', () => {
       expect(evaluateTool('local_file_read', rules)).toBe('deny');
     });
 
-    it('gives any matching deny precedence over allow and bypass modes', () => {
+    it('gives any matching deny precedence over allow and the auto bypass policy', () => {
       const rules: NormalizedRule[] = [
         { action: 'allow', pattern: 'local_bash', regex: wildcardToRegex('local_bash') },
         { action: 'deny', pattern: '*', regex: wildcardToRegex('*') },
       ];
-      expect(evaluateTool('local_bash', rules, { command: 'pwd' }, 'bypassPermissions')).toBe('deny');
+      expect(evaluateToolDecision('local_bash', rules, { command: 'pwd' }, 'auto', undefined, undefined, { autoPolicies: { bypass: true } }).action).toBe('deny');
     });
 
-    it('keeps matching ask rules ahead of broad allow and bypass modes', () => {
+    it('keeps matching ask rules ahead of broad allow and the auto bypass policy', () => {
       const rules = normalizeRules({ allow: ['Bash(*)'], ask: ['Bash(git push:*)'] });
       expect(evaluateTool('local_bash', rules, { command: 'git push origin main' })).toBe('ask');
-      expect(evaluateTool('local_bash', rules, { command: 'git push origin main' }, 'bypassPermissions')).toBe('ask');
+      expect(evaluateToolDecision('local_bash', rules, { command: 'git push origin main' }, 'auto', undefined, undefined, { autoPolicies: { bypass: true } }).action).toBe('ask');
     });
 
-    it('applies plan and accept-edits modes without weakening explicit rules', () => {
-      expect(evaluateTool('local_file_edit', [], {}, 'acceptEdits')).toBe('allow');
-      expect(evaluateTool('local_bash', [], { command: 'rm -rf build' }, 'acceptEdits')).toBe('ask');
-      expect(evaluateTool('local_bash', [], { command: 'pwd' }, 'plan')).toBe('allow');
-      expect(evaluateTool('local_bash', [], { command: 'rm -rf build' }, 'plan')).toBe('deny');
-      expect(evaluateTool('local_file_edit', [], {}, 'plan')).toBe('deny');
-      expect(evaluateTool('local_file_read', [], {}, 'plan')).toBe('allow');
-      expect(evaluateTool('local_file_edit', [], {}, 'dontAsk')).toBe('deny');
-      expect(evaluateTool('local_file_read', [], {}, 'dontAsk')).toBe('allow');
+    it('applies the planning restriction and auto policies without weakening explicit rules', () => {
+      expect(evaluateToolDecision('local_file_edit', [], {}, 'auto', undefined, undefined, { autoPolicies: { acceptEdits: true } }).action).toBe('allow');
+      expect(evaluateToolDecision('local_bash', [], { command: 'rm -rf build' }, 'auto', undefined, undefined, { autoPolicies: { acceptEdits: true } }).action).toBe('ask');
+      expect(evaluateToolDecision('local_bash', [], { command: 'pwd' }, 'manual', undefined, undefined, { planning: true }).action).toBe('allow');
+      expect(evaluateToolDecision('local_bash', [], { command: 'rm -rf build' }, 'manual', undefined, undefined, { planning: true }).action).toBe('deny');
+      expect(evaluateToolDecision('local_file_edit', [], {}, 'manual', undefined, undefined, { planning: true }).action).toBe('deny');
+      expect(evaluateToolDecision('local_file_read', [], {}, 'manual', undefined, undefined, { planning: true }).action).toBe('allow');
+      expect(evaluateToolDecision('local_file_edit', [], {}, 'auto', undefined, undefined, { autoPolicies: { dontAsk: true } }).action).toBe('deny');
+      expect(evaluateToolDecision('local_file_read', [], {}, 'auto', undefined, undefined, { autoPolicies: { dontAsk: true } }).action).toBe('allow');
     });
 
     it('matches tool-specific command and path rules against structured arguments', () => {
@@ -230,21 +231,22 @@ describe('Permission Logic (Claude Code Style)', () => {
     it('uses source priority for mode and checks deny and ask across sources', () => {
       const workspace = path.join(root, 'workspace');
       save(path.join(process.env.HOME!, '.ocean', 'settings.json'), {
-        mode: 'bypassPermissions', allow: ['local_git'],
+        mode: 'auto', autoPolicies: { bypass: true }, allow: ['local_git'],
       });
       save(path.join(workspace, '.claude', 'settings.json'), {
-        mode: 'default', ask: ['local_bash', 'local_plan'],
+        mode: 'manual', ask: ['local_bash', 'local_plan'],
       });
       save(path.join(workspace, '.ocean', 'settings.json'), {
         allow: ['local_plan'],
       });
       save(path.join(workspace, '.claude', 'settings.local.json'), {
-        mode: 'acceptEdits', rules: [{ action: 'ask', pattern: 'local_file_edit' }],
+        mode: 'auto', autoPolicies: { acceptEdits: true }, rules: [{ action: 'ask', pattern: 'local_file_edit' }],
         deny: ['local_git'],
       });
 
       const service = new PermissionService();
-      expect(service.getMode(workspace)).toBe('acceptEdits');
+      expect(service.getMode(workspace)).toBe('auto');
+      expect(service.getAutoPolicies(workspace)).toEqual({ acceptEdits: true });
       expect(service.evaluateTool('local_file_edit', workspace)).toBe('ask');
       expect(service.evaluateTool('local_bash', workspace, { command: 'pwd' })).toBe('ask');
       expect(service.evaluateTool('local_plan', workspace)).toBe('ask');

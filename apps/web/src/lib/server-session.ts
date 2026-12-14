@@ -53,8 +53,6 @@ export async function getOceanServerBootstrap(options: {
 } = {}): Promise<OceanServerBootstrap | null> {
   const cookieStore = await cookies();
   if (!cookieStore.has('ocean_session')) return null;
-  // Preserve older read-only sessions. A cookie cannot grant new access.
-  const permissionMode = cookieStore.get('ocean_permission_mode')?.value === 'plan' ? 'plan' : 'default';
   const request = oceanServerFetch;
 
   try {
@@ -102,7 +100,7 @@ export async function getOceanServerBootstrap(options: {
       knowledgeStats: knowledgeStatsPayload?.data && !Array.isArray(knowledgeStatsPayload.data)
         ? knowledgeStatsPayload.data
         : {},
-      permissionMode,
+      permissionMode: 'manual',
     };
   } catch (error) {
     throw new Error('Ocean Gateway is unavailable during server rendering.', { cause: error });

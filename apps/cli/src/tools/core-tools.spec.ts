@@ -74,18 +74,18 @@ describe('CLI file_read tool', () => {
     const workspace = await realpath(await createWorkspace());
     const policy = new PermissionPolicy(workspace);
     const context = (target: string) => ({
-      workspace, mode: 'default' as const, pathsToCheck: [target, target],
+      workspace, mode: 'manual' as const, pathsToCheck: [target, target],
       evaluate: (candidate: string) => policy.evaluateDecision('file_write', { path: candidate }),
     });
     expect(generateSuggestions(context(path.join(workspace, 'notes.txt')), 'write')).toEqual([
-      { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+      { type: 'setAutoPolicy', policy: 'acceptEdits', enabled: true, destination: 'session' },
     ]);
     expect(generateSuggestions(context(path.join(workspace, '.gitconfig')), 'write')).toEqual([]);
     expect(generateSuggestions(context(path.join(workspace, 'notes.txt')), 'read')).toEqual([
-      { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+      { type: 'setAutoPolicy', policy: 'acceptEdits', enabled: true, destination: 'session' },
     ]);
-    expect(generateSuggestions({ ...context(path.join(workspace, 'notes.txt')), mode: 'plan' }, 'write')).toEqual([
-      { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+    expect(generateSuggestions({ ...context(path.join(workspace, 'notes.txt')), planning: true }, 'write')).toEqual([
+      { type: 'setAutoPolicy', policy: 'acceptEdits', enabled: true, destination: 'session' },
     ]);
     const external = path.join(path.dirname(workspace), 'external');
     const target = path.join(external, 'notes.txt');
@@ -93,18 +93,20 @@ describe('CLI file_read tool', () => {
     expect(read).toEqual([createReadRuleSuggestion(external)]);
     expect(read[0]).toMatchObject({ type: 'addRules', destination: 'session', behavior: 'allow', rules: [{ toolName: 'Read' }] });
     expect(generateSuggestions(context(target), 'write')).toEqual([
-      { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+      { type: 'setAutoPolicy', policy: 'acceptEdits', enabled: true, destination: 'session' },
       { type: 'addDirectories', directories: [external], destination: 'session' },
     ]);
     expect(createReadRuleSuggestion(path.parse(workspace).root)).toBeUndefined();
     const initial = { settings: {}, additionalWorkingDirectories: new Map<string, { path: string; source: 'session' }>() };
     const updates = [...read, ...generateSuggestions(context(target), 'write')].map(parseSessionPermissionUpdate);
     const next = applyPermissionUpdates(initial, updates);
-    expect(next.settings.mode).toBe('acceptEdits');
+    expect(next.settings.mode).toBe('auto');
+    expect(next.settings.autoPolicies).toEqual({ acceptEdits: true });
     expect(next.settings.allow).toHaveLength(1);
     expect(next.additionalWorkingDirectories.get(external)).toEqual({ path: external, source: 'session' });
     expect(initial.additionalWorkingDirectories.size).toBe(0);
-    expect(policy.getMode()).toBe('default');
+    expect(policy.getSelectedMode()).toBe('manual');
+    expect(policy.isPlanning()).toBe(false);
     const cleared = applyPermissionUpdates(next, [
       parseSessionPermissionUpdate({ type: 'removeDirectories', directories: [external], destination: 'session' }),
       parseSessionPermissionUpdate({ type: 'replaceRules', rules: [], behavior: 'allow', destination: 'session' }),
@@ -140,7 +142,7 @@ describe('CLI file_read tool', () => {
       await expect(tools.file_write.execute(write, {})).resolves.toMatchObject({ error: expect.any(String) });
       const updates = await tools.file_write.permissionSuggestions?.(write);
       expect(updates).toEqual([
-        { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+        { type: 'setAutoPolicy', policy: 'acceptEdits', enabled: true, destination: 'session' },
         { type: 'addDirectories', directories: [external], destination: 'session' },
       ]);
       policy.applySessionUpdates(updates!);
@@ -210,14 +212,14 @@ describe('CLI file_read tool', () => {
       const before = policy.getPolicyVersion();
       policy.applySessionUpdates([{ type: 'addDirectories', destination: 'session', directories: [external] }], { sessionId, policyVersion: before });
       expect(policy.getPolicyVersion()).not.toBe(before);
-      expect(() => policy.applySessionUpdates([{ type: 'setMode', destination: 'session', mode: 'acceptEdits' }], { sessionId, policyVersion: before })).toThrow('changed');
+      expect(() => policy.applySessionUpdates([{ type: 'setAutoPolicy', destination: 'session', policy: 'acceptEdits', enabled: true }], { sessionId, policyVersion: before })).toThrow('changed');
       await expect(tools.file_read.execute({ path: file }, {})).resolves.toMatchObject({ data: { content: 'external fixture' } });
       await expect(tools.glob.execute({ pattern: '*.txt', path: external }, {})).resolves.toMatchObject({ data: { files: ['notes.txt'] } });
       await expect(tools.grep.execute({ pattern: 'external fixture', path: external }, {})).resolves.toMatchObject({ data: { count: 1 } });
       await expect(other.file_read.execute({ path: file }, {})).resolves.toMatchObject({ error: expect.any(String) });
       expect(new PermissionPolicy(external, undefined, { sessionId }).getAdditionalWorkingDirectories().size).toBe(0);
       expect(tools.file_write.requiresApproval({ path: file, content: 'changed' })).toBe(true);
-      policy.applySessionUpdates([{ type: 'setMode', destination: 'session', mode: 'acceptEdits' }]);
+      policy.applySessionUpdates([{ type: 'setAutoPolicy', destination: 'session', policy: 'acceptEdits', enabled: true }]);
       expect(tools.file_write.requiresApproval({ path: file, content: 'changed' })).toBe(false);
       expect(await tools.file_write.additionalPermission?.({ path: file, content: 'changed' })).toBeUndefined();
       const written = await tools.file_write.execute({ path: file, content: 'changed' }, {});
@@ -282,7 +284,7 @@ describe('CLI file_read tool', () => {
     await mkdir(path.join(workspace, '.ocean'));
     await mkdir(path.join(workspace, 'private'));
     await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
-      mode: 'acceptEdits',
+      mode: 'auto', autoPolicies: { acceptEdits: true },
       deny: ['Read(/private/**)', 'Edit(/private/**)'],
     }));
     await writeFile(path.join(workspace, 'private', 'hidden.txt'), 'private content');
@@ -421,7 +423,7 @@ describe('CLI file_read tool', () => {
       await expect(tools.file_write.execute(input, {})).resolves.toMatchObject({ error: expect.any(String) });
       await writeFile(settings, JSON.stringify({ deny: ['Read'] }));
       await expect(tools.file_read.execute({ path: target }, {})).resolves.toMatchObject({ error: expect.any(String) });
-      await writeFile(settings, JSON.stringify({ mode: 'dontAsk' }));
+      await writeFile(settings, JSON.stringify({ mode: 'auto', autoPolicies: { dontAsk: true } }));
       expect(await decision()).toBe('deny');
       await writeFile(settings, JSON.stringify({}));
       activeSession = 'scratchpad-other';

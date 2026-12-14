@@ -6,7 +6,7 @@ import { dirname, resolve } from 'node:path';
 import { CMDLET_PATH_CONFIG, COMMON_SWITCHES, COMMON_VALUE_PARAMS, matchesParam, type FileOperationType } from './pathConfig.js';
 import { adaptPowerShellSecurityEvidence, isCwdChangingCmdlet, resolveToCanonical, isPowerShellParameter, isNullRedirectionTarget, type ParsedCommandElement, type ParsedPowerShellCommand } from './readOnlyValidation.js';
 import { analyzePowerShellPaths, classifyPowerShellPath, hasComplexColonValue, isDangerousPowerShellRemovalPath as isDangerousRemovalPath, isDangerousPowerShellRemovalRawPath as isDangerousRemovalRawPath, type PowerShellAstEvidence, type PowerShellPathAccess } from './ast.js';
-import type { PermissionMode } from '../permission-policy.js';
+import type { AutoPolicies, PermissionMode } from '../permission-policy.js';
 import { allWorkingDirectories, checkPathSafetyForAutoEdit } from '../permissions/filesystem.js';
 
 const MAX_DIRS_TO_LIST = 5;
@@ -14,7 +14,7 @@ type PermissionRule = { path: string; operation: 'read' | 'write' };
 type DecisionReason = { type: 'rule'; rule: PermissionRule } | { type: 'other' | 'safetyCheck'; reason: string };
 type PermissionUpdate =
   | { type: 'addDirectories'; directories: string[]; destination: 'session' }
-  | { type: 'setMode'; mode: 'acceptEdits'; destination: 'session' }
+  | { type: 'setAutoPolicy'; policy: 'acceptEdits'; enabled: true; destination: 'session' }
   | { type: 'addRules'; rules: { toolName: string; ruleContent: string }[]; behavior: 'allow'; destination: 'session' };
 export type PowerShellPathDecision = { behavior: 'deny' | 'ask' | 'passthrough'; message: string; blockedPath?: string; decisionReason?: DecisionReason; suggestions?: PermissionUpdate[] };
 type PermissionResult = PowerShellPathDecision;
@@ -24,6 +24,8 @@ export interface PowerShellPathHost {
   workspace: string;
   additionalWorkingDirectories?: ReadonlyMap<string, unknown>;
   mode?: PermissionMode;
+  autoPolicies?: AutoPolicies;
+  planning?: boolean;
   evaluatePath?: (operation: 'read' | 'write', target: string) => { action: 'allow' | 'deny' | 'ask'; source: string };
   resolvePath: (operation: 'read' | 'write', target: string) => Promise<string>;
 }
@@ -252,7 +254,7 @@ export function extractPathsFromCommand(cmd: ParsedCommandElement): {
         // SECURITY: A Variable elementType (e.g., $env:ANTHROPIC_API_KEY) in any
         // argument position means the runtime value is not statically knowable.
         // Without this check, `-Value $env:SECRET` would be silently auto-allowed
-        // in acceptEdits mode because the Variable elementType was never examined.
+        // under the Auto accept-edits policy because the Variable elementType was never examined.
         if (colonIdx > 0) {
           // Colon syntax: -Value:$env:FOO — the value is embedded in the token.
           // The outer CommandParameterAst 'Parameter' type masks the inner
@@ -583,8 +585,9 @@ async function checkPathConstraintsForStatement(
 
         if (operationType === 'write' || operationType === 'create') {
           suggestions.push({
-            type: 'setMode',
-            mode: 'acceptEdits',
+            type: 'setAutoPolicy',
+            policy: 'acceptEdits',
+            enabled: true,
             destination: 'session',
           })
         }
@@ -696,8 +699,9 @@ async function checkPathConstraintsForStatement(
 
           if (operationType === 'write' || operationType === 'create') {
             suggestions.push({
-              type: 'setMode',
-              mode: 'acceptEdits',
+              type: 'setAutoPolicy',
+              policy: 'acceptEdits',
+              enabled: true,
               destination: 'session',
             })
           }

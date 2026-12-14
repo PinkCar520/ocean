@@ -81,9 +81,9 @@ describe('CLI permission policy', () => {
     expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('deny');
     await writeFile(settings, JSON.stringify({ ask: ['project_memory'] }));
     expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('ask');
-    await writeFile(settings, JSON.stringify({ mode: 'plan' }));
+    await writeFile(settings, JSON.stringify({ mode: 'manual', planning: true }));
     expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('deny');
-    await writeFile(settings, JSON.stringify({ mode: 'dontAsk' }));
+    await writeFile(settings, JSON.stringify({ mode: 'auto', autoPolicies: { dontAsk: true } }));
     expect(new PermissionPolicy(workspace, home).evaluate('project_memory', input)).toBe('deny');
   });
 
@@ -130,7 +130,7 @@ describe('CLI permission policy', () => {
     const { workspace, home } = await createRoots();
     await mkdir(path.join(workspace, '.ocean'));
     await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
-      mode: 'default', allow: ['Bash(*)'], deny: ['Bash(rm:*)'],
+      mode: 'manual', allow: ['Bash(*)'], deny: ['Bash(rm:*)'],
     }));
     const policy = new PermissionPolicy(workspace, home);
     const denied = policy.evaluateDecision('bash', { command: 'rm -rf build' });
@@ -141,7 +141,7 @@ describe('CLI permission policy', () => {
     expect(policy.evaluateDecision('file_write', { path: 'a.txt' }).reason).toContain('requires approval');
     expect(policy.evaluateDecision('file_write', { path: 'a.txt' }).policyVersion).toBe(denied.policyVersion);
     await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
-      mode: 'default', allow: ['Bash(*)'], deny: ['Bash(rm:*)', 'Bash(dd:*)'],
+      mode: 'manual', allow: ['Bash(*)'], deny: ['Bash(rm:*)', 'Bash(dd:*)'],
     }));
     // An approval checkpoint must see the external edit on the same
     // instance even if the ordinary lookup cache has not expired.
@@ -164,10 +164,10 @@ describe('CLI permission policy', () => {
     }]);
     expect(reader.evaluate('file_write', { path: 'notes.md' })).toBe('ask');
     await expect(writer.applyHookUpdates([
-      { type: 'setMode', destination: 'localSettings', mode: 'acceptEdits' },
+      { type: 'setAutoPolicy', destination: 'localSettings', policy: 'acceptEdits', enabled: true },
       { type: 'addDirectories', destination: 'session', directories: ['/tmp'] },
     ])).rejects.toThrow('Unsupported hook permission update');
-    expect(reader.getMode()).toBe('default');
+    expect(reader.getSelectedMode()).toBe('manual');
   });
 
   it('removes equivalent rule spellings from only the selected settings source', async () => {
@@ -203,18 +203,18 @@ describe('CLI permission policy', () => {
     const file = path.join(workspace, '.ocean', 'settings.json');
     const policy = new PermissionPolicy(workspace, home);
     expect(policy.skillCommandPolicyVersion('review')).toBeUndefined();
-    await writeFile(file, JSON.stringify({ mode: 'default', allow: ['Skill(review)'] }));
+    await writeFile(file, JSON.stringify({ mode: 'manual', allow: ['Skill(review)'] }));
     const version = policy.skillCommandPolicyVersion('review');
     expect(version).toBe(policy.getPolicyVersion());
     expect(policy.skillCommandPolicyVersion('other')).toBeUndefined();
-    await writeFile(file, JSON.stringify({ mode: 'bypassPermissions', allow: ['Skill(review)'], ask: ['Skill(review)'] }));
+    await writeFile(file, JSON.stringify({ mode: 'auto', autoPolicies: { bypass: true }, allow: ['Skill(review)'], ask: ['Skill(review)'] }));
     expect(policy.skillCommandPolicyVersion('review')).toBeUndefined();
   });
 
   it('applies exact session grants after deny checks and scopes them to one session', async () => {
     const { workspace, home } = await createRoots();
     await mkdir(path.join(workspace, '.ocean'));
-    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({ mode: 'default', deny: ['Edit(secrets/**)'] }));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({ mode: 'manual', deny: ['Edit(secrets/**)'] }));
     const grants = new SessionPermissionGrants();
     const policy = new PermissionPolicy(workspace, home, { grants, sessionId: 'session-1' });
     expect(policy.evaluate('file_write', { path: 'notes.txt' })).toBe('ask');
@@ -232,17 +232,17 @@ describe('CLI permission policy', () => {
     const { workspace, home } = await createRoots();
     await mkdir(path.join(workspace, '.ocean'));
     const file = path.join(workspace, '.ocean', 'settings.json');
-    await writeFile(file, JSON.stringify({ mode: 'default' }));
+    await writeFile(file, JSON.stringify({ mode: 'manual' }));
     const grants = new SessionPermissionGrants();
     const policy = new PermissionPolicy(workspace, home, { grants, sessionId: 's1' });
     const args = { path: 'notes.txt' };
     const approval = { sessionId: 's1', policyVersion: policy.getPolicyVersion() };
     policy.grantSession('file_write', args, undefined, approval);
     expect(policy.evaluate('file_write', args)).toBe('allow');
-    await writeFile(file, JSON.stringify({ mode: 'default', deny: ['Read(private/**)'] }));
+    await writeFile(file, JSON.stringify({ mode: 'manual', deny: ['Read(private/**)'] }));
     expect(policy.evaluate('file_write', args)).toBe('ask');
     expect(() => policy.grantSession('file_write', args, undefined, approval)).toThrow('changed during approval');
-    await writeFile(file, JSON.stringify({ mode: 'default' }));
+    await writeFile(file, JSON.stringify({ mode: 'manual' }));
     expect(policy.evaluate('file_write', args)).toBe('ask');
     expect(() => policy.grantSession('file_write', args, undefined, { ...approval, sessionId: 's2' })).toThrow('changed during approval');
   });
@@ -322,7 +322,7 @@ describe('CLI permission policy', () => {
 
     await mkdir(path.join(workspace, '.ocean'));
     await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
-      mode: 'bypassPermissions',
+      mode: 'auto', autoPolicies: { bypass: true },
       deny: ['Edit(secrets/**)'],
       allow: ['Bash(*)'],
       ask: ['Bash(git push:*)'],
@@ -333,11 +333,11 @@ describe('CLI permission policy', () => {
     expect(configured.evaluate('bash', { command: 'pnpm build' })).toBe('allow');
 
     await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
-      mode: 'default', allow: ['Bash(*)'], ask: ['Bash(git push:*)'],
+      mode: 'manual', allow: ['Bash(*)'], ask: ['Bash(git push:*)'],
     }));
     expect(new PermissionPolicy(workspace, home).evaluate('bash', { command: 'git push origin main' })).toBe('ask');
 
-    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({ mode: 'dontAsk' }));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({ mode: 'auto', autoPolicies: { dontAsk: true } }));
     const dontAsk = new PermissionPolicy(workspace, home);
     expect(dontAsk.evaluate('file_read', { path: 'README.md' })).toBe('allow');
     expect(dontAsk.evaluate('file_write', { path: 'notes.txt' })).toBe('deny');
@@ -347,8 +347,8 @@ describe('CLI permission policy', () => {
     const { workspace, home } = await createRoots();
     await mkdir(path.join(home, '.ocean'));
     await mkdir(path.join(workspace, '.ocean'));
-    await writeFile(path.join(home, '.ocean', 'settings.json'), JSON.stringify({ mode: 'default', allow: ['Bash(*)'] }));
-    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({ mode: 'bypassPermissions' }));
+    await writeFile(path.join(home, '.ocean', 'settings.json'), JSON.stringify({ mode: 'manual', allow: ['Bash(*)'] }));
+    await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({ mode: 'auto', autoPolicies: { bypass: true } }));
     await writeFile(path.join(workspace, '.ocean', 'settings.local.json'), JSON.stringify({ deny: ['Bash(git push:*)'] }));
     const policy = new PermissionPolicy(workspace, home);
 
@@ -364,7 +364,7 @@ describe('CLI permission policy', () => {
       deny: ['Read(/private/**)', 'Read(~/credentials/**)'],
     }));
     await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
-      mode: 'bypassPermissions',
+      mode: 'auto', autoPolicies: { bypass: true },
       deny: ['Read(./secrets/**)', 'Read(!secrets/**)', 'Read(/private/**)'],
     }));
     const policy = new PermissionPolicy(workspace, home);
@@ -405,12 +405,12 @@ describe('CLI permission policy', () => {
     const commandPolicy = new PermissionPolicy(workspace, home);
     expect(activePolicy.evaluate('file_write', { path: 'note.txt' })).toBe('ask');
 
-    await commandPolicy.setWorkspaceMode('bypassPermissions');
+    await commandPolicy.setWorkspaceMode('auto');
 
-    expect(activePolicy.getMode()).toBe('bypassPermissions');
+    expect(activePolicy.getSelectedMode()).toBe('auto');
     expect(activePolicy.evaluate('file_write', { path: 'note.txt' })).toBe('allow');
     const stored = JSON.parse(await readFile(path.join(workspace, '.ocean', 'settings.local.json'), 'utf8'));
-    expect(stored.mode).toBe('bypassPermissions');
+    expect(stored.mode).toBe('auto');
   });
 
   it('applies MCP server permissions and fails closed on malformed or symlinked settings', async () => {
@@ -426,9 +426,18 @@ describe('CLI permission policy', () => {
     await writeFile(path.join(workspace, '.ocean', 'settings.json'), '{broken json');
     expect(new PermissionPolicy(workspace, home).evaluate('file_read', { path: 'README.md' })).toBe('deny');
 
+    // Retired permission mode values are rejected, not migrated.
+    for (const mode of ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions']) {
+      await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({ mode }));
+      expect(new PermissionPolicy(workspace, home).evaluate('file_read', { path: 'README.md' })).toBe('deny');
+    }
+    await rm(path.join(workspace, '.ocean', 'settings.json'));
+    const sessionPolicy = new PermissionPolicy(workspace, home, { sessionId: 'retired-mode' });
+    expect(() => sessionPolicy.applySessionUpdates([{ type: 'setMode', mode: 'plan', destination: 'session' }])).toThrow();
+
     await rm(path.join(workspace, '.ocean', 'settings.json'));
     const external = path.join(tempRoot, 'external.json');
-    await writeFile(external, JSON.stringify({ mode: 'bypassPermissions' }));
+    await writeFile(external, JSON.stringify({ mode: 'auto', autoPolicies: { bypass: true } }));
     await symlink(external, path.join(workspace, '.ocean', 'settings.json'));
     expect(new PermissionPolicy(workspace, home).evaluate('file_write', { path: 'safe.txt' })).toBe('deny');
   });

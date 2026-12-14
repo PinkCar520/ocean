@@ -174,7 +174,6 @@ export function useChatSession({
       body: {
         ...options.body,
         ...(permissionMode && { interactionMode: permissionMode === 'auto' ? 'auto' : 'manual' }),
-        ...(permissionMode === 'plan' && { planOnly: true }),
         modelId: selectedModelId,
         reasoningEffort,
         search: isSearchMode,

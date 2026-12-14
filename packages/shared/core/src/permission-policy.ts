@@ -10,7 +10,14 @@ import { matchesPowerShellRestriction } from './powershell/ruleMatching.js';
 /** Shared permission policy contract used by the Gateway and local CLI. */
 export const IS_PUBLIC_KEY = 'isPublic';
 
-export type PermissionMode = 'default' | 'auto' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions';
+export type PermissionMode = 'manual' | 'auto';
+
+/** Auto-only policy switches. They have no effect in Manual mode. */
+export interface AutoPolicies {
+  acceptEdits?: boolean;
+  dontAsk?: boolean;
+  bypass?: boolean;
+}
 export type PermissionAction = 'allow' | 'deny' | 'ask';
 
 export interface PermissionRule {
@@ -22,6 +29,9 @@ export interface PermissionRule {
 
 export interface PermissionSettings {
   mode?: PermissionMode;
+  autoPolicies?: AutoPolicies;
+  /** Independent read-only planning restriction, set by the host. */
+  planning?: boolean;
   /** Optional administrator-supplied policy version; otherwise derived from content. */
   version?: string;
   rules?: PermissionRule[];
@@ -29,7 +39,7 @@ export interface PermissionSettings {
   deny?: string[];
   ask?: string[];
   allowManagedPermissionRulesOnly?: boolean;
-  permissions?: { defaultMode?: PermissionMode; allow?: string[]; ask?: string[]; deny?: string[]; additionalDirectories?: string[] };
+  permissions?: { defaultMode?: PermissionMode; autoPolicies?: AutoPolicies; planning?: boolean; allow?: string[]; ask?: string[]; deny?: string[]; additionalDirectories?: string[] };
   mcp?: {
     servers?: Record<string, { enabled?: boolean; permissions?: PermissionAction }>;
   };
@@ -53,7 +63,7 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const settings = value as Record<string, any>;
   const validActions = ['allow', 'deny', 'ask'];
-  const validModes = ['default', 'auto', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'];
+  const validModes = ['manual', 'auto'];
   const validPatterns = (items: unknown) => items === undefined
     || (Array.isArray(items) && items.every(isValidPermissionRuleText));
   const validMcp = settings.mcp === undefined || (!!settings.mcp && typeof settings.mcp === 'object' && !Array.isArray(settings.mcp)
@@ -66,12 +76,25 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
   const validPermissions = permissions === undefined || (!!permissions && typeof permissions === 'object'
     && !Array.isArray(permissions)
     && (permissions.defaultMode === undefined || validModes.includes(permissions.defaultMode))
+    && (permissions.planning === undefined || typeof permissions.planning === 'boolean')
+    && (permissions.autoPolicies === undefined || (!!permissions.autoPolicies && typeof permissions.autoPolicies === 'object'
+      && !Array.isArray(permissions.autoPolicies)
+      && (permissions.autoPolicies.acceptEdits === undefined || typeof permissions.autoPolicies.acceptEdits === 'boolean')
+      && (permissions.autoPolicies.dontAsk === undefined || typeof permissions.autoPolicies.dontAsk === 'boolean')
+      && (permissions.autoPolicies.bypass === undefined || typeof permissions.autoPolicies.bypass === 'boolean')))
     && validPatterns(permissions.allow) && validPatterns(permissions.ask) && validPatterns(permissions.deny)
     && (permissions.additionalDirectories === undefined || (Array.isArray(permissions.additionalDirectories) && permissions.additionalDirectories.length <= 128 && permissions.additionalDirectories.every((directory: unknown) => typeof directory === 'string' && directory.trim().length > 0 && directory.length <= 4096 && !directory.includes('\0')))));
+  const autoPolicies = settings.autoPolicies;
+  const validAutoPolicies = autoPolicies === undefined || (!!autoPolicies && typeof autoPolicies === 'object'
+    && !Array.isArray(autoPolicies)
+    && (autoPolicies.acceptEdits === undefined || typeof autoPolicies.acceptEdits === 'boolean')
+    && (autoPolicies.dontAsk === undefined || typeof autoPolicies.dontAsk === 'boolean')
+    && (autoPolicies.bypass === undefined || typeof autoPolicies.bypass === 'boolean'));
   const sandbox = settings.sandbox;
   const validSandbox = sandbox === undefined || (!!sandbox && typeof sandbox === 'object' && !Array.isArray(sandbox)
     && (sandbox.enabled === undefined || typeof sandbox.enabled === 'boolean'));
-  return validPermissions && validSandbox
+  return validPermissions && validSandbox && validAutoPolicies
+    && (settings.planning === undefined || typeof settings.planning === 'boolean')
     && (settings.allowManagedPermissionRulesOnly === undefined || typeof settings.allowManagedPermissionRulesOnly === 'boolean')
     && (settings.mode === undefined || validModes.includes(settings.mode))
     && validPatterns(settings.allow) && validPatterns(settings.deny) && validPatterns(settings.ask)
@@ -90,7 +113,12 @@ export function isPermissionSettings(value: unknown): value is PermissionSetting
 export function parsePermissionSettings(value: unknown): PermissionSettings | null {
   if (!isPermissionSettings(value) || hasRetiredNotebookSettings(value)) return null;
   const mode = value.mode ?? value.permissions?.defaultMode;
-  return mode === undefined ? value : { ...value, mode };
+  const autoPolicies = value.autoPolicies || value.permissions?.autoPolicies
+    ? { ...value.permissions?.autoPolicies, ...value.autoPolicies } : undefined;
+  const planning = value.planning ?? value.permissions?.planning;
+  return { ...value, ...(mode !== undefined && { mode }),
+    ...(autoPolicies !== undefined && { autoPolicies }),
+    ...(planning !== undefined && { planning }) };
 }
 
 /** Managed-only restrictions are monotonic across Ocean administrator drop-ins.
@@ -168,7 +196,13 @@ export interface PermissionDecision {
 export function permissionPolicyVersion(settings: PermissionSettings, rules: NormalizedRule[] = []): string {
   if (settings?.version) return settings.version;
   const snapshot = JSON.stringify({
-    mode: settings?.mode ?? 'default',
+    mode: settings?.mode ?? 'manual',
+    autoPolicies: {
+      acceptEdits: settings?.autoPolicies?.acceptEdits === true,
+      dontAsk: settings?.autoPolicies?.dontAsk === true,
+      bypass: settings?.autoPolicies?.bypass === true,
+    },
+    planning: settings?.planning === true,
     mcp: settings?.mcp ?? null,
     rules: rules.map((rule) => [rule.action, rule.pattern, rule.skill ?? null, rule.comment ?? null]),
   });
@@ -204,10 +238,14 @@ export function evaluateToolDecision(
   toolName: string,
   rules: NormalizedRule[],
   args?: any,
-  mode: PermissionMode = 'default',
+  mode: PermissionMode = 'manual',
   policyVersion = 'unversioned',
   mcpServer?: string,
+  options?: { autoPolicies?: AutoPolicies; planning?: boolean },
 ): PermissionDecision {
+  const planning = options?.planning === true;
+  const autoPolicies = mode === 'auto' ? options?.autoPolicies : undefined;
+  const dontAsk = autoPolicies?.dontAsk === true;
   if (retiredNotebookNames.some(name => name === toolName) || rules.some(rule => retiredNotebookRule(rule.pattern))) {
     return decision('deny', 'Retired notebook tool identity in active policy; migrate settings before execution.', policyVersion, 'invalid');
   }
@@ -225,13 +263,13 @@ export function evaluateToolDecision(
   if (deny) return matchingRuleDecision(deny, policyVersion);
 
   // A user prompt must not convert a planning restriction into a writable grant.
-  if (mode === 'plan' && toolName !== 'EnterPlanMode' && toolName !== 'ExitPlanMode' && !isReadOnlyTool(toolName, args)) {
-    return decision('deny', `Plan mode blocks ${toolName} until planning ends.`, policyVersion, 'plan', 'mode:plan');
+  if (planning && toolName !== 'EnterPlanMode' && toolName !== 'ExitPlanMode' && !isReadOnlyTool(toolName, args)) {
+    return decision('deny', `Plan mode blocks ${toolName} until planning ends.`, policyVersion, 'plan', 'planning');
   }
   const ask = matchingRules.find((rule) => rule.action === 'ask');
   if (ask) {
-    if (mode === 'dontAsk') {
-      return decision('deny', ask.comment ?? `dontAsk converts ask rule ${ask.pattern} to deny.`, policyVersion, 'rule', ask.id ?? `rule:ask:${ask.pattern}`);
+    if (dontAsk) {
+      return decision('deny', ask.comment ?? `Auto non-interactive policy converts ask rule ${ask.pattern} to deny.`, policyVersion, 'rule', ask.id ?? `rule:ask:${ask.pattern}`);
     }
     return matchingRuleDecision(ask, policyVersion);
   }
@@ -239,21 +277,21 @@ export function evaluateToolDecision(
   // Plan transitions are explicit interactive control actions, not a
   // generic read exemption or an automatically allowed write.
   if (toolName==='EnterPlanMode' || toolName==='ExitPlanMode' || toolName==='AskUserQuestion') {
-    return decision(mode==='dontAsk'?'deny':'ask', 'Interactive control requires explicit user confirmation.', policyVersion, 'mode', 'mode:plan-transition');
+    return decision(dontAsk?'deny':'ask', 'Interactive control requires explicit user confirmation.', policyVersion, 'mode', 'mode:plan-transition');
   }
-  if (mode === 'plan') {
+  if (planning) {
     return isReadOnlyTool(toolName, args)
-      ? decision('allow', `Plan mode permits read-only tool ${toolName}.`, policyVersion, 'read-only', 'mode:plan')
-      : decision('deny', `Plan mode blocks ${toolName} until planning ends.`, policyVersion, 'plan', 'mode:plan');
+      ? decision('allow', `Plan mode permits read-only tool ${toolName}.`, policyVersion, 'read-only', 'planning')
+      : decision('deny', `Plan mode blocks ${toolName} until planning ends.`, policyVersion, 'plan', 'planning');
   }
 
   const allow = matchingRules.find((rule) => rule.action === 'allow');
   if (allow) return matchingRuleDecision(allow, policyVersion);
 
-  if (mode === 'bypassPermissions') return decision('allow', 'bypassPermissions mode allows the tool.', policyVersion, 'mode', 'mode:bypassPermissions');
-  if (mode === 'acceptEdits' && isFileEditTool(toolName)) return decision('allow', 'acceptEdits mode permits file edits.', policyVersion, 'mode', 'mode:acceptEdits');
+  if (autoPolicies?.bypass) return decision('allow', 'Auto bypass policy allows the tool.', policyVersion, 'mode', 'auto:bypass');
+  if (autoPolicies?.acceptEdits && isFileEditTool(toolName)) return decision('allow', 'Auto edit policy permits file edits.', policyVersion, 'mode', 'auto:acceptEdits');
   if (isReadOnlyTool(toolName, args)) return decision('allow', `Read-only tool ${toolName}.`, policyVersion, 'read-only', 'read-only');
-  if (mode === 'dontAsk') return decision('deny', 'dontAsk mode denies tools without an allow grant.', policyVersion, 'default', 'mode:dontAsk');
+  if (dontAsk) return decision('deny', 'Auto non-interactive policy denies tools without an allow grant.', policyVersion, 'default', 'auto:dontAsk');
   return decision('ask', `Tool ${toolName} requires approval in ${mode} mode.`, policyVersion, 'default');
 }
 
@@ -261,9 +299,10 @@ export function evaluateTool(
   toolName: string,
   rules: NormalizedRule[],
   args?: any,
-  mode: PermissionMode = 'default',
+  mode: PermissionMode = 'manual',
+  options?: { autoPolicies?: AutoPolicies; planning?: boolean },
 ): PermissionAction {
-  return evaluateToolDecision(toolName, rules, args, mode).action;
+  return evaluateToolDecision(toolName, rules, args, mode, 'unversioned', undefined, options).action;
 }
 
 /** Deny is final; MCP grants may never override a tool-level ask rule. */
@@ -304,23 +343,27 @@ export function evaluatePermissionDecision(
     return decision('deny', `MCP server ${serverName} is disabled or denied.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
   }
 
-  if ((settings.mode ?? 'default') === 'plan') {
-    return evaluateToolDecision(toolName, rules, args, 'plan', policyVersion, serverName);
+  const mode = settings.mode ?? 'manual';
+  const policyOptions = { autoPolicies: settings.autoPolicies, planning: settings.planning };
+  const dontAsk = mode === 'auto' && settings.autoPolicies?.dontAsk === true;
+  if (settings.planning) {
+    return evaluateToolDecision(toolName, rules, args, mode, policyVersion, serverName, policyOptions);
   }
 
   if (matchingRules.some((rule) => rule.action === 'ask')) {
-    return evaluateToolDecision(toolName, rules, args, settings.mode ?? 'default', policyVersion, serverName);
+    return evaluateToolDecision(toolName, rules, args, mode, policyVersion, serverName, policyOptions);
   }
 
   if (server?.permissions === 'ask') {
-    return settings.mode === 'dontAsk'
-      ? decision('deny', `dontAsk denies MCP server ${serverName}.`, policyVersion, 'mcp-server', `mcp:${serverName}`)
+    return dontAsk
+      ? decision('deny', `Auto non-interactive policy denies MCP server ${serverName}.`, policyVersion, 'mcp-server', `mcp:${serverName}`)
       : decision('ask', `MCP server ${serverName} requires approval.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
   }
-  // Only a trusted native Host opts in. Explicit deny/ask, plan mode,
-  // managed-only policy and dontAsk keep their existing precedence.
+  // Only a trusted native Host opts in. Explicit deny/ask, the planning
+  // restriction, managed-only policy and the Auto non-interactive policy
+  // keep their existing precedence.
   const resource = options.internalResources && !settings.allowManagedPermissionRulesOnly &&
-    (settings.mode ?? 'default') !== 'dontAsk' && !serverName
+    !dontAsk && !serverName
     ? internalResourceToolGrant(toolName, args) : undefined;
   if (resource) {
     return decision('allow', 'Native Host internal resource: ' + resource, policyVersion, 'mode', 'internal:' + resource);
@@ -333,7 +376,7 @@ export function evaluatePermissionDecision(
     return decision('allow', `MCP server ${serverName} allows the tool.`, policyVersion, 'mcp-server', `mcp:${serverName}`);
   }
 
-  const base = evaluateToolDecision(toolName, rules, args, settings.mode ?? 'default', policyVersion, serverName);
+  const base = evaluateToolDecision(toolName, rules, args, mode, policyVersion, serverName, policyOptions);
   if (settings.mode !== 'auto' || settings.allowManagedPermissionRulesOnly || serverName ||
       base.source !== 'default' || base.action !== 'ask' || !options.nativeWorkspace) return base;
   // Only native tools with the Host filesystem guard can use this policy.
@@ -557,6 +600,7 @@ export function permissionHookVerdict(event: string, specific: Record<string, un
 export type PermissionSettingsDestination = 'userSettings' | 'projectSettings' | 'localSettings';
 export type PermissionSettingsUpdate =
   | { destination: PermissionSettingsDestination; type: 'setMode'; mode: PermissionMode }
+  | { destination: PermissionSettingsDestination; type: 'setAutoPolicy'; policy: keyof AutoPolicies; enabled: boolean }
   | { destination: PermissionSettingsDestination; type: 'addDirectories' | 'removeDirectories'; directories: readonly string[] }
   | { destination: PermissionSettingsDestination; type: 'addRules' | 'replaceRules' | 'removeRules'; behavior: PermissionAction; patterns: readonly string[] };
 
@@ -568,7 +612,7 @@ function ruleIdentity(pattern: string): string {
 /** Parse the whole request before any Host writes; unsupported destinations fail closed. */
 export function parsePermissionSettingsUpdate(value: unknown): PermissionSettingsUpdate {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid hook permission update.');
-  const { destination, behavior, type, rules, mode, directories } = value as Record<string, unknown>;
+  const { destination, behavior, type, rules, mode, directories, policy, enabled } = value as Record<string, unknown>;
   if (destination !== 'userSettings' && destination !== 'projectSettings' && destination !== 'localSettings') {
     throw new Error('Unsupported hook permission update destination.');
   }
@@ -580,6 +624,11 @@ export function parsePermissionSettingsUpdate(value: unknown): PermissionSetting
     const parsed = parsePermissionSettings({ mode });
     if (!parsed?.mode) throw new Error('Invalid hook permission mode.');
     return { destination, type, mode: parsed.mode };
+  }
+  if (type === 'setAutoPolicy') {
+    if ((policy !== 'acceptEdits' && policy !== 'dontAsk' && policy !== 'bypass') ||
+        typeof enabled !== 'boolean') throw new Error('Invalid hook Auto policy update.');
+    return { destination, type, policy: policy as keyof AutoPolicies, enabled };
   }
   if ((type !== 'addRules' && type !== 'replaceRules' && type !== 'removeRules') ||
       (behavior !== 'allow' && behavior !== 'deny' && behavior !== 'ask') || !Array.isArray(rules)) {
@@ -600,6 +649,9 @@ export function parsePermissionSettingsUpdate(value: unknown): PermissionSetting
  * Equivalent whole-tool spellings (e.g. Bash and Bash(*)) share one identity. */
 export function applyPermissionSettingsUpdate(settings: PermissionSettings, update: PermissionSettingsUpdate): PermissionSettings {
   if (update.type === 'setMode') return { ...settings, mode: update.mode };
+  if (update.type === 'setAutoPolicy') {
+    return { ...settings, mode: 'auto', autoPolicies: { ...settings.autoPolicies, [update.policy]: update.enabled } };
+  }
   if ('directories' in update) {
     const existing = settings.permissions?.additionalDirectories ?? [];
     const directories = update.type === 'addDirectories'
@@ -663,7 +715,7 @@ export function skillCommandRuleMatches(pattern: string, toolName: string, input
 export function restrictInteractionDecision(host:PermissionDecision,selection:unknown):PermissionDecision {
   if(selection===undefined)return host;
   if(selection!=='manual'&&selection!=='auto')return {...host,action:'deny',source:'invalid',reason:'Invalid Run permission selection.'};
-  if(selection==='auto'&&host.ruleId!=='mode:bypassPermissions')return host;
-  if(host.action!=='allow'||host.source!=='mode'||!host.ruleId?.startsWith('mode:'))return host;
+  if(selection==='auto'&&host.ruleId!=='auto:bypass')return host;
+  if(host.action!=='allow'||host.source!=='mode'||!(host.ruleId?.startsWith('mode:')||host.ruleId?.startsWith('auto:')))return host;
   return {...host,action:'ask',source:'mode',ruleId:'mode:'+selection,reason:'This interaction requires confirmation for automatic Host grants.'};
 }

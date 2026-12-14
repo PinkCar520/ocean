@@ -6,7 +6,6 @@ import {
   CheckCircle2, XCircle, AlertCircle, Unlock,
   Settings2, Info, Ban, HelpCircle
 } from 'lucide-react';
-import { policyLabel } from '@ocean/contracts';
 import { cn } from '../lib/utils';
 import { api } from '../lib/api-client';
 import { Input } from './ui/input';
@@ -17,7 +16,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '.
 // ──────────────────────────────────────────────
 
 type PermissionAction = 'allow' | 'deny' | 'ask';
-type PermissionMode = 'default' | 'auto' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions';
+type PermissionMode = 'manual' | 'auto';
 
 interface PermissionRule {
   action: PermissionAction;
@@ -35,7 +34,7 @@ interface PermissionSettings {
 }
 
 const DEFAULT_SETTINGS: PermissionSettings = {
-  mode: 'default',
+  mode: 'manual',
   maxMcpOutputTokens: 25000,
   rules: [],
   allow: [],
@@ -87,7 +86,7 @@ export function PermissionManager({ token }: { token?: string | null }) {
     try {
       const data = await api.get<any>('/api/permissions/settings');
       setSettings({
-        mode: data.mode || 'default',
+        mode: data.mode === 'auto' ? 'auto' : 'manual',
         maxMcpOutputTokens: data.maxMcpOutputTokens || 25000,
         rules: data.rules || [],
         allow: data.allow || [],
@@ -155,8 +154,8 @@ export function PermissionManager({ token }: { token?: string | null }) {
   };
 
   // Mode config (localized)
-  const MODE_CONFIG: Record<'default' | 'auto', { label: string; icon: React.ReactNode; color: string; description: string }> = {
-    default: {
+  const MODE_CONFIG: Record<PermissionMode, { label: string; icon: React.ReactNode; color: string; description: string }> = {
+    manual: {
       label: t('approval_center.mode_ask_title'),
       icon: <HelpCircle className="w-4 h-4" />,
       color: 'text-status-info',
@@ -227,15 +226,13 @@ export function PermissionManager({ token }: { token?: string | null }) {
           <Settings2 className="w-4 h-4 text-primary" />
           <h4 className="font-medium text-foreground">{t('permissions.mode.title')}</h4>
         </div>
-        {!Object.hasOwn(MODE_CONFIG, settings.mode) && <p role="status">{policyLabel(settings.mode)}</p>}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {(['default', 'auto'] as const).map((mode) => {
+          {(['manual', 'auto'] as const).map((mode) => {
             const config = MODE_CONFIG[mode];
             const isActive = settings.mode === mode;
             return (
               <button
                 key={mode}
-                disabled={settings.mode === 'plan'}
                 aria-pressed={isActive}
                 onClick={() => setSettings({ ...settings, mode })}
                 className={cn(

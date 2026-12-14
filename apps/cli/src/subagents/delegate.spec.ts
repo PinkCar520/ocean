@@ -200,7 +200,7 @@ it('loads opt-in agent memory through the real CLI read policy without adding ch
     await writeFile(settings, JSON.stringify({ ask: ['Read'] }));
     await invoke('ask');
     expect(run.mock.calls[2][0]).toEqual([{ role: 'user', content: 'review a.ts' }]);
-    await writeFile(settings, JSON.stringify({ mode: 'dontAsk' }));
+    await writeFile(settings, JSON.stringify({ mode: 'auto', autoPolicies: { dontAsk: true } }));
     await invoke('restricted');
     expect(run.mock.calls[3][0]).toEqual([{ role: 'user', content: 'review a.ts' }]);
     await writeFile(settings, '{}');

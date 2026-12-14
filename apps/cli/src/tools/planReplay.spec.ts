@@ -9,7 +9,7 @@ import {
 } from '@ocean/core';
 import { PermissionPolicy } from '../utils/permission-policy.js';
 
-it.each(['default', 'auto'] as const)('replays the same review decisions through CLI and durable Core in %s', async mode => {
+it.each(['manual', 'auto'] as const)('replays the same review decisions through CLI and durable Core in %s', async mode => {
   const root = await mkdtemp(join(tmpdir(), 'ocean-review-replay-'));
   try {
     const home = join(root, 'home');
@@ -22,7 +22,7 @@ it.each(['default', 'auto'] as const)('replays the same review decisions through
     const cli = bind();
     const enter = { runId: 'r', invocationId: 'enter', toolName: 'EnterPlanMode', input: {} };
     expect(cli.recordApproval(enter, policy.getPolicyVersion())).toBe(true);
-    expect(await cli.tools.EnterPlanMode.execute({}, {toolCallId:'enter'})).toMatchObject({ data:{mode:'plan'} });
+    expect(await cli.tools.EnterPlanMode.execute({}, {toolCallId:'enter'})).toMatchObject({ data:{mode} });
     const decision = { action:'ask' as const, reason:'review', source:'mode' as const, policyVersion:'v1' };
     const context = { metadata:{sessionId:'s',chatUserMessageId:'m'}, unrestricted:true, isSubagent:false };
     const entry = resolveHostedPlanEntry({runId:'r', context, mode, decision, expectedVersion:'v1',
@@ -54,7 +54,8 @@ it.each(['default', 'auto'] as const)('replays the same review decisions through
       const result = await native.tools.ExitPlanMode.execute({}, {toolCallId:action});
       if (!recorded) expect(result).toHaveProperty('error');
       else expect(result).toHaveProperty('data');
-      expect(policy.getMode()).toBe(action === 'approve' ? mode : 'plan');
+      expect(policy.isPlanning()).toBe(action !== 'approve');
+      expect(policy.getSelectedMode()).toBe(mode);
       expect(await native.tools.ExitPlanMode.execute({}, {toolCallId:action})).toHaveProperty('error');
     }
   } finally { await rm(root,{recursive:true,force:true}); }

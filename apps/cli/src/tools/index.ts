@@ -60,7 +60,7 @@ import { loadAgentMemoryPrompt, type AgentMemoryBinding } from '../subagents/age
  */
 export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planStorage?: PlanStorage) {
   const readPolicy = new PermissionPolicy(context.cwd, undefined, {
-    mode: context.getPermissionMode ?? context.permissionMode,
+    mode: context.getPermissionMode ?? context.permissionMode, autoPolicies: context.getAutoPolicies ?? context.autoPolicies,
     verifyWorkspaceTrust: context.verifyWorkspaceTrust,
     settings: context.commandPermissionSettings,
     sources: context.permissionSources,
@@ -102,7 +102,7 @@ export function getTools(context: ToolContext, skills: LoadedSkill[] = [], planS
 export type AgentMcpHost = (servers: readonly McpServerEntry[], authorize: (server: McpServerEntry) => Promise<boolean>, signal: AbortSignal) => Promise<{ tools: Record<string, any>; close: () => Promise<void> }>;
 export function createAgentMcpHost(context: ToolContext, planStorage?: PlanStorage, allowedNames?: ReadonlySet<string>): AgentMcpHost {
   return async (servers, authorize, signal) => {
-    const policy = new PermissionPolicy(context.cwd, undefined, { mode: context.getPermissionMode ?? context.permissionMode,
+    const policy = new PermissionPolicy(context.cwd, undefined, { mode: context.getPermissionMode ?? context.permissionMode, autoPolicies: context.getAutoPolicies ?? context.autoPolicies,
       verifyWorkspaceTrust: context.verifyWorkspaceTrust, settings: context.commandPermissionSettings, sources: context.permissionSources,
       additionalDirectories: context.commandAdditionalDirectories, sessionId: context.getSessionId ?? (() => context.sessionId) });
     const taskPlan = getTools(context, [], planStorage).task_plan;
@@ -110,7 +110,7 @@ export function createAgentMcpHost(context: ToolContext, planStorage?: PlanStora
     const manager = new McpClientManager({ workspacePath: context.cwd }, context.verifyWorkspaceTrust);
     const check = async (server: McpServerEntry) => {
       context.verifyWorkspaceTrust?.(); signal.throwIfAborted();
-      return !['plan', 'dontAsk'].includes(policy.getMode()) && !await taskPlan.isPlanMode() &&
+      return !policy.isPlanning() && !(policy.getSelectedMode() === 'auto' && policy.getAutoPolicies().dontAsk) && !await taskPlan.isPlanMode() &&
         policy.getPolicyVersion() === version && policy.evaluate('mcp__' + server.id + '__connect', {}, server.id) !== 'deny' &&
         (!allowedNames || [...allowedNames].some(name => name.startsWith('mcp__' + server.id + '__')));
     };
@@ -150,7 +150,7 @@ export async function toAgentToolSet(
   const localToolSet = getTools(context, skills, planStorage);
   const permissionPolicy = new PermissionPolicy(context.cwd, undefined, {
     grants: defaultSessionPermissionGrants,
-    mode: context.getPermissionMode ?? context.permissionMode,
+    mode: context.getPermissionMode ?? context.permissionMode, autoPolicies: context.getAutoPolicies ?? context.autoPolicies,
     verifyWorkspaceTrust: context.verifyWorkspaceTrust,
     settings: context.commandPermissionSettings,
     sources: context.permissionSources,
@@ -245,7 +245,7 @@ export async function toAgentToolSet(
       ? internalResource(name, lexical, resolved) : undefined;
     const permissionContext = {
       internalResources: resource ? [resource] : undefined,
-      workspace, additionalWorkingDirectories, mode: permissionPolicy.getMode(), pathsToCheck: [lexical, resolved], outsideWorkingDirectory, explicitReadAllowed, explicitEditAllowed,
+      workspace, additionalWorkingDirectories, mode: permissionPolicy.getSelectedMode(), planning: permissionPolicy.isPlanning(), autoPolicies: permissionPolicy.getAutoPolicies(), pathsToCheck: [lexical, resolved], outsideWorkingDirectory, explicitReadAllowed, explicitEditAllowed,
       evaluate: (candidate: string) => {
         const decision = permissionPolicy.evaluateDecision(name, { ...input, path: candidate });
         // Preserve exact session grants only for the identical non-aliased
@@ -389,7 +389,7 @@ export async function toAgentToolSet(
       const searchCommand = ['find','grep','rg','fd','fdfind','tree'].includes(segment.words[0]);
       const read = literalBashReadOnly(segment) ?? (searchCommand ? literalBashReadOnly(segment,true) : undefined);
       if (!read) {
-        const createPaths = referenceBashCreatePaths(permissionPolicy.getMode(),segment.words);
+        const createPaths = referenceBashCreatePaths({mode:permissionPolicy.getSelectedMode(),autoPolicies:permissionPolicy.getAutoPolicies()},segment.words);
         if (createPaths) {
           for (const target of createPaths) {
             const {result} = await checkFilePermission('file_write',{path:target},workDir,false);
@@ -417,7 +417,7 @@ export async function toAgentToolSet(
     return ask ? 'ask' : undefined;
   };
   const taskPlan = localToolSet.task_plan;
-  const inPlan = async () => permissionPolicy.getMode() === 'plan' || await taskPlan.isPlanMode();
+  const inPlan = async () => permissionPolicy.isPlanning() || await taskPlan.isPlanMode();
   // Normalize only the active execution root, not arbitrary directories or
   // model-supplied claims. Keep original input for exact grants and rules.
   const verifiedDefaultBashCwd = async (input: any, cwd: string): Promise<boolean> => {
@@ -449,7 +449,7 @@ export async function toAgentToolSet(
         if (permissionPolicy.getPolicyVersion() !== version || controller.signal.aborted)
           throw new Error('Bash permission context changed during evaluation.');
         const toolPermissionContext: ReferenceBashPermissionContext = {
-          workspace:cwd, additionalWorkingDirectories, mode:permissionPolicy.getMode(),
+          workspace:cwd, additionalWorkingDirectories, mode:permissionPolicy.getSelectedMode(), autoPolicies:permissionPolicy.getAutoPolicies(), planning:permissionPolicy.isPlanning(),
           readOnlyHost:{cwd:workDir,originalCwd:cwd,bareGitRepository,sandboxEnabled},
           getRules: action => permissionPolicy.getReferenceBashRules(action),
           shouldUseSandbox: candidate => shouldUseSandbox(candidate,sandboxPolicy),
@@ -485,7 +485,7 @@ export async function toAgentToolSet(
    * Unknown flags, recursion, aliases, links and overwrite semantics stay
    * interactive rather than importing a reference Allow as a blanket grant. */
   const verifyReferenceModeMutation = async (input:Record<string,unknown>,cwd:string):Promise<boolean> => {
-    if(permissionPolicy.getMode()!=='acceptEdits'||!await verifiedDefaultBashCwd(input,cwd))return false;
+    if(permissionPolicy.getSelectedMode()!=='auto'||!permissionPolicy.getAutoPolicies().acceptEdits||permissionPolicy.isPlanning()||!await verifiedDefaultBashCwd(input,cwd))return false;
     const segments=inspectBashCommand(input).parsed;
     if(segments.length!==1||segments[0].redirects?.length||!agreesWithBashStructure(input.command,segments))return false;
     const reference=analyzeReferenceBash(input.command);
@@ -623,7 +623,7 @@ export async function toAgentToolSet(
               try { new SecurityEngine(context.cwd).assertReadablePath(file); }
               catch { return false; }
               const decision = checkReadPermissionForTool({
-                workspace: context.cwd, mode: permissionPolicy.getMode(),
+                workspace: context.cwd, mode: permissionPolicy.getSelectedMode(), planning: permissionPolicy.isPlanning(), autoPolicies: permissionPolicy.getAutoPolicies(),
                 pathsToCheck: [file, file], outsideWorkingDirectory: true,
                 internalResources: [resource],
                 explicitReadAllowed: permissionPolicy.allowsExternalRead(file, context.cwd),
@@ -796,8 +796,8 @@ export async function toAgentToolSet(
               if (await inPlan() && await planBashBlocked(input, execution.cwd)) return 'Plan mode permits only verified read-only Git commands through Bash.';
             } catch (error) { return (error as Error).message; }
           }
-          if (name === 'activate_skill' && skillHasRules(input) && permissionPolicy.getMode() === 'dontAsk' && !permissionPolicy.skillCommandPolicyVersion(input.skill_name))
-            return 'dontAsk mode blocks Skill activation without an explicit allow rule.';
+          if (name === 'activate_skill' && skillHasRules(input) && permissionPolicy.getSelectedMode() === 'auto' && permissionPolicy.getAutoPolicies().dontAsk && !permissionPolicy.skillCommandPolicyVersion(input.skill_name))
+            return 'The dontAsk auto policy blocks Skill activation without an explicit allow rule.';
           if (name !== 'task_plan' && name !== 'bash' && await taskPlan.isPlanMode() && !isAllowedDuringPlan(name, input)) {
             return `Plan mode is active. ${name} is blocked until task_plan(action="exit") ends planning.`;
           }

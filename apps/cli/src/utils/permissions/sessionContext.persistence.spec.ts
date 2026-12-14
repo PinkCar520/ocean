@@ -1,4 +1,4 @@
-import { mkdtempSync,mkdirSync,rmSync,readdirSync,writeFileSync } from 'node:fs';
+import { mkdtempSync,mkdirSync,rmSync,readdirSync,readFileSync,writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect,it,vi } from 'vitest';
@@ -19,12 +19,16 @@ it('restores a selected mode and planning restriction from private storage witho
     expect(recovered.planning).toBe(true);
     expect(recovered.additionalWorkingDirectories.size).toBe(0);
     expect(context.readDurablePlanning(store,workspace,'s')).toBe(true);
-    context.updateSessionPermissionContext(workspace,'s',[{type:'setMode',mode:'default',destination:'session'}]);
+    context.updateSessionPermissionContext(workspace,'s',[{type:'setMode',mode:'manual',destination:'session'}]);
     expect(context.readDurablePlanning(store,workspace,'s')).toBe(true);
     context.transitionSessionPlanMode(workspace,'s','exit');
     expect(context.readDurablePlanning(store,workspace,'s')).toBe(false);
     const stateDir=join(store,'permission-state');
     const file=readdirSync(stateDir).find(name=>name.endsWith('.json'))!;
+    const saved=JSON.parse(readFileSync(join(stateDir,file),'utf8'));
+    expect(saved.version).toBe(2);
+    writeFileSync(join(stateDir,file),JSON.stringify({...saved,version:1,mode:'manual'}),{mode:0o600});
+    expect(()=>context.readDurablePlanning(store,workspace,'s')).toThrow();
     writeFileSync(join(stateDir,file),'corrupt');
     expect(()=>context.readDurablePlanning(store,workspace,'s')).toThrow();
   } finally {rmSync(root,{recursive:true,force:true});}

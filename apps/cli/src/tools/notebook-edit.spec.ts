@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { applyApprovalGate } from '../llm/chat.js';
 import { toAgentToolSet } from './index.js';
+import { PermissionPolicy } from '../utils/permission-policy.js';
 
 describe('NotebookEdit', () => {
   let root = '';
@@ -67,7 +68,9 @@ describe('NotebookEdit', () => {
     expect((await tools.NotebookEdit.execute(input, { abortSignal: controller.signal })).error).toBe('cancelled');
     expect(await tools.task_plan.execute({ action: 'start', subjects: ['Review notebook'] }, {})).toMatchObject({mode:'auto'});
     expect((await tools.NotebookEdit.execute(input, {})).error).toContain('ambiguous');
-    const planTools=await toAgentToolSet({cwd:dir,userId:'tester',sessionId:'explicit-plan',permissionMode:'plan'});
+    const planPolicy=new PermissionPolicy(dir,undefined,{sessionId:'explicit-plan'});
+    planPolicy.applyPlanModeTransition('enter',{sessionId:'explicit-plan',policyVersion:planPolicy.getPolicyVersion()});
+    const planTools=await toAgentToolSet({cwd:dir,userId:'tester',sessionId:'explicit-plan',permissionMode:'manual'});
     expect((await planTools.NotebookEdit.execute(input,{})).error).toContain('Permission policy denied');
     await planTools.task_plan.execute({action:'exit'},{});
     expect((await planTools.NotebookEdit.execute(input,{})).error).toContain('Permission policy denied');

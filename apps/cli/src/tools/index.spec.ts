@@ -102,7 +102,7 @@ describe('CLI Agent tool adapter', () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'ocean-skill-permissions-'));
     await mkdir(path.join(tempRoot, '.ocean'));
     await writeFile(path.join(tempRoot, '.ocean', 'settings.json'), JSON.stringify({
-      mode: 'bypassPermissions',
+      mode: 'auto', autoPolicies: { bypass: true },
       allow: ['Skill'],
       deny: ['Skill(/blocked)', 'Skill(private-:*)'],
       ask: ['Skill(review)'],
@@ -131,7 +131,7 @@ describe('CLI Agent tool adapter', () => {
     const workspace = path.join(tempRoot, 'workspace');
     await mkdir(path.join(workspace, '.ocean'), { recursive: true });
     await writeFile(path.join(workspace, '.ocean', 'settings.json'), JSON.stringify({
-      mode: 'bypassPermissions',
+      mode: 'auto', autoPolicies: { bypass: true },
       deny: ['Edit(secrets/**)'],
     }));
     const tools = await toAgentToolSet({ cwd: workspace, userId: 'tester', sessionId: 'policy-test' });
@@ -217,8 +217,8 @@ it('native Bash authorization follows actual rules and resolved file boundaries'
     const authorization = createCliToolAuthorization(policy,undefined,tools);
     const evaluate = (command:string) => authorization.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}});
     expect(await evaluate('cat README.md')).toBe('allow');
-    const editsContext = {...ctx, permissionMode:'acceptEdits' as const};
-    const editsPolicy = new PermissionPolicy(root,undefined,{sessionId:'bash-test',sources:ctx.permissionSources,mode:'acceptEdits'});
+    const editsContext = {...ctx, permissionMode:'auto' as const, autoPolicies:{acceptEdits:true}};
+    const editsPolicy = new PermissionPolicy(root,undefined,{sessionId:'bash-test',sources:ctx.permissionSources,mode:'auto',autoPolicies:{acceptEdits:true}});
     const editsTools = await toAgentToolSet(editsContext);
     const edits = createCliToolAuthorization(editsPolicy,undefined,editsTools);
     expect(await edits.evaluate({runId:'edits',invocationId:'mkdir',toolName:'bash',input:{command:'mkdir -p generated'}})).toBe('allow');
@@ -334,9 +334,10 @@ it('uses verified Git discovery in native permission Plan mode while retaining e
       deny: ['Bash(git branch:*)'],
       ask: ['Git(diff)'],
     }));
-    const ctx = { cwd: workspace, userId: 'tester', sessionId: 'native-plan-git', permissionMode: 'plan' as const, permissionSources: new Set(['project'] as const) };
+    const ctx = { cwd: workspace, userId: 'tester', sessionId: 'native-plan-git', permissionMode: 'manual' as const, permissionSources: new Set(['project'] as const) };
+    const policy = new PermissionPolicy(workspace, undefined, { mode: 'manual', sessionId: ctx.sessionId, sources: ctx.permissionSources });
+    policy.applyPlanModeTransition('enter', { sessionId: ctx.sessionId, policyVersion: policy.getPolicyVersion() });
     const tools = await toAgentToolSet(ctx);
-    const policy = new PermissionPolicy(workspace, undefined, { mode: 'plan', sessionId: ctx.sessionId, sources: ctx.permissionSources });
     const auth = createCliToolAuthorization(policy, undefined, tools);
     const evaluate = (command: string) => auth.evaluate({ runId: 'run', invocationId: 'call', toolName: 'bash', input: { command } });
     for (const command of ['git status --short', 'git remote -v']) {
@@ -364,13 +365,14 @@ it('tracks normal engineering tasks without changing default permissions, includ
     await writeFile(path.join(workspace,'source.ts'),'original');
     const sessions=new SessionStore(path.join(root,'sessions'));
     const session=await sessions.create(workspace);
-    const ctx={cwd:workspace,userId:'tester',sessionId:session.id,permissionMode:'default' as const,permissionSources:new Set(['project'] as const)};
+    const ctx={cwd:workspace,userId:'tester',sessionId:session.id,permissionMode:'manual' as const,permissionSources:new Set(['project'] as const)};
     const tools=await toAgentToolSet(ctx,undefined,[],sessions);
-    const policy=new PermissionPolicy(workspace,undefined,{mode:'default',sessionId:session.id,sources:ctx.permissionSources});
+    const policy=new PermissionPolicy(workspace,undefined,{mode:'manual',sessionId:session.id,sources:ctx.permissionSources});
     const auth=createCliToolAuthorization(policy,undefined,tools);
     const evaluate=(toolName:string,input:Record<string,unknown>)=>auth.evaluate({runId:'run',invocationId:'call',toolName,input});
     expect(await tools.task_plan.execute({action:'start',subjects:['inspect','implement','verify']},{})).toMatchObject({mode:'auto'});
-    expect(policy.getMode()).toBe('default');
+    expect(policy.getSelectedMode()).toBe('manual');
+    expect(policy.isPlanning()).toBe(false);
     const read={command:'git status --short',cwd:workspace};
     expect(await evaluate('bash',read)).toBe('allow');
     expect(await tools.bash.execute(read,{})).toMatchObject({data:{stdout:expect.stringContaining('source.ts')}});
@@ -495,8 +497,8 @@ it('checks implicit native transfer destination paths against live policy before
     await writeFile(path.join(root,'.ocean','settings.json'),JSON.stringify({
       deny:['Edit(./dest/source.txt)'],
     }));
-    const ctx={cwd:root,userId:'tester',sessionId:'transfer-policy',permissionMode:'acceptEdits' as const,permissionSources:new Set(['project','local'] as const)};
-    const policy=new PermissionPolicy(root,undefined,{sessionId:ctx.sessionId,sources:ctx.permissionSources,mode:'acceptEdits'});
+    const ctx={cwd:root,userId:'tester',sessionId:'transfer-policy',permissionMode:'auto' as const,autoPolicies:{acceptEdits:true},permissionSources:new Set(['project','local'] as const)};
+    const policy=new PermissionPolicy(root,undefined,{sessionId:ctx.sessionId,sources:ctx.permissionSources,mode:'auto',autoPolicies:{acceptEdits:true}});
     const tools=await toAgentToolSet(ctx);
     const auth=createCliToolAuthorization(policy,undefined,tools);
     for(const command of ['cp source.txt dest','mv source.txt dest']){
@@ -519,9 +521,9 @@ it('authorizes bounded acceptEdits mutations through the complete reference engi
    await writeFile(path.join(root,'protected.txt'),'protected fixture');
    await symlink(path.join(root,'protected.txt'),path.join(root,'alias.txt'));
    await writeFile(path.join(root,'.ocean','settings.json'),JSON.stringify({deny:['Edit(./protected.txt)','Edit(./dest/source.txt)']}));
-   const ctx={cwd:root,userId:'tester',sessionId:'reference-mode',permissionMode:'acceptEdits' as const,permissionSources:new Set(['project','local'] as const)};
+   const ctx={cwd:root,userId:'tester',sessionId:'reference-mode',permissionMode:'auto' as const,autoPolicies:{acceptEdits:true},permissionSources:new Set(['project','local'] as const)};
    const tools=await toAgentToolSet(ctx);
-   const policy=new PermissionPolicy(root,undefined,{sessionId:ctx.sessionId,sources:ctx.permissionSources,mode:'acceptEdits'});
+   const policy=new PermissionPolicy(root,undefined,{sessionId:ctx.sessionId,sources:ctx.permissionSources,mode:'auto',autoPolicies:{acceptEdits:true}});
    const auth=createCliToolAuthorization(policy,undefined,tools);
    const evaluate=(command:string)=>auth.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}});
    for(const command of ['cp source.txt copy.txt','mv source.txt moved.txt','rm remove.txt','rmdir empty'])

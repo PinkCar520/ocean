@@ -74,7 +74,7 @@ function AppContent({
   initialActiveProject = null,
   initialKnowledgeDocuments,
   initialKnowledgeStats,
-  initialPermissionMode = 'default',
+  initialPermissionMode = 'manual',
   readOnlyConversation,
 }: AppProps) {
 

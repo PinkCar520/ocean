@@ -81,7 +81,7 @@ export function createInteractivePlanModeTools(options:{
           if(direction==='exit'&&(!reviewed||reviewed.digest!==receipt.planDigest))return {error:'Plan changed since approval; request a fresh review.'};
           // Revision is a trusted review receipt, not authorization to exit.
           if (direction === 'exit' && receipt.revisionFeedback !== undefined)
-            return {data:{mode:'plan',filePath:options.planFile.path,plan:reviewed!.content,
+            return {data:{planning:true,filePath:options.planFile.path,plan:reviewed!.content,
               message:'The user requested revisions to the plan. Remain in read-only planning. Update the private plan file and request a fresh review. User feedback: ' + receipt.revisionFeedback}};
           const mode=options.policy.applyPlanModeTransition(direction,{sessionId:options.sessionId,policyVersion:receipt.version});
           return {data:{mode,filePath:options.planFile.path,...(reviewed&&{plan:reviewed.content}),message:direction==='enter'

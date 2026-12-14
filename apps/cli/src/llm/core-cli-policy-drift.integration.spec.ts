@@ -72,7 +72,7 @@ it.each([
     async function awaitApproval() {
       const child = spawn(process.execPath, [
         ...cliTestArgs(), '-p', '--workspace', workspace, '--user', 'cli-crash-test',
-        '--permission-mode', 'default', '--setting-sources', 'user', '--model', 'policy-fixture',
+        '--permission-mode', 'manual', '--setting-sources', 'user', '--model', 'policy-fixture',
         '--tools', 'file_write', '--permission-prompt-tool', 'stdio',
         '--input-format', 'stream-json', '--output-format', 'stream-json',
       ], { cwd: workspace, env, stdio: ['pipe', 'pipe', 'pipe'] });

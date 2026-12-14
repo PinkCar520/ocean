@@ -775,11 +775,12 @@ export function createPathChecker(
         }
       }
 
-      // For write operations, also suggest enabling accept-edits mode
+      // For write operations, also suggest enabling the Auto accept-edits policy
       if (operationType === 'write' || operationType === 'create') {
         suggestions.push({
-          type: 'setMode',
-          mode: 'acceptEdits',
+          type: 'setAutoPolicy',
+          policy: 'acceptEdits',
+          enabled: true,
           destination: 'session',
         })
       }

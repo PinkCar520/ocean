@@ -23,6 +23,7 @@ export {
   wildcardToRegex,
 } from './permission-policy.js';
 export type {
+  AutoPolicies,
   NormalizedRule,
   PermissionAction,
   PermissionMode,

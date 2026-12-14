@@ -1,5 +1,5 @@
 import * as path from 'node:path';
-import { applyPermissionSettingsUpdate, parsePermissionSettingsUpdate, type PermissionSettings, type PermissionSettingsUpdate, type PermissionMode } from '../permission-policy.js';
+import { applyPermissionSettingsUpdate, parsePermissionSettingsUpdate, type PermissionSettings, type PermissionSettingsUpdate } from '../permission-policy.js';
 import { hasSuspiciousWindowsPathPattern } from './filesystem.js';
 
 /** Reference PermissionUpdate session destination. Persistent settings continue
@@ -7,6 +7,7 @@ import { hasSuspiciousWindowsPathPattern } from './filesystem.js';
  */
 export type SessionPermissionUpdate =
   | (Omit<Extract<PermissionSettingsUpdate, { type: 'setMode' }>, 'destination'> & { destination: 'session' })
+  | (Omit<Extract<PermissionSettingsUpdate, { type: 'setAutoPolicy' }>, 'destination'> & { destination: 'session' })
   | (Omit<Extract<PermissionSettingsUpdate, { behavior: unknown }>, 'destination'> & { destination: 'session' })
   | { type: 'addDirectories' | 'removeDirectories'; directories: readonly string[]; destination: 'session' };
 
@@ -57,7 +58,7 @@ export function applyPermissionUpdate(
       return { ...context, additionalWorkingDirectories: directories };
     }
     case 'setMode':
-      if (update.mode === 'plan') return { ...context, planning: true };
+    case 'setAutoPolicy':
       return { ...context, settings: applyPermissionSettingsUpdate(context.settings, { ...update, destination: 'localSettings' }) };
     case 'addRules':
     case 'replaceRules':
@@ -113,20 +114,18 @@ export function transitionPlanningRestriction(
 /** Host supplies authoritative policy evidence, Core owns transition rules. */
 export function planningTransitionBlock(input: {
   direction: 'enter' | 'exit';
-  mode: PermissionMode;
+  planning: boolean;
+  dontAsk: boolean;
   activeSession: boolean;
   invalidPolicy: boolean;
   managedRulesOnly: boolean;
   managedMode: boolean;
-  sessionPlanning: boolean;
 }): string | undefined {
-  const { direction, mode } = input;
+  const { direction } = input;
   if (!input.activeSession || input.invalidPolicy || input.managedRulesOnly || input.managedMode)
     return 'Plan mode transitions are unavailable under the active permission policy.';
-  if (direction === 'enter' && mode === 'plan') return 'Already in Plan mode.';
-  if (direction === 'enter' && mode === 'dontAsk') return 'Plan mode entry requires interactive approval.';
-  if (direction === 'exit' && !input.sessionPlanning && mode === 'plan')
-    return 'A configured read-only policy cannot be ended by plan approval.';
-  if (direction === 'exit' && mode !== 'plan') return 'You are not in Plan mode.';
+  if (direction === 'enter' && input.planning) return 'Already in Plan mode.';
+  if (direction === 'enter' && input.dontAsk) return 'Plan mode entry requires interactive approval.';
+  if (direction === 'exit' && !input.planning) return 'You are not in Plan mode.';
   return undefined;
 }

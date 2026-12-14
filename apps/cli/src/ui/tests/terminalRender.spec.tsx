@@ -109,12 +109,12 @@ describe('real Ink terminal design regressions', () => {
     });
   });
   it.each([40, 60, 80])('preserves the full model and status fields at %i columns', async columns => {
-    await withTerminal(<StatusBar userId="wine" workspace="/workspace" model="deepseek-flash" skills={Array.from({ length: 20 }, () => skill)} permissionMode="default" />, columns, async t => {
+    await withTerminal(<StatusBar userId="wine" workspace="/workspace" model="deepseek-flash" skills={Array.from({ length: 20 }, () => skill)} permissionMode="Manual" />, columns, async t => {
       await vi.waitFor(() => expect(t.read()).toContain('Model: deepseek-flash'));
       const output = t.read();
       expect(output).toContain('User: wine');
       expect(output).toContain('Skills: 20');
-      expect(output).toContain('Mode: default');
+      expect(output).toContain('Mode: Manual');
       for (const line of output.split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
     });
   });
@@ -366,7 +366,7 @@ describe('real Ink terminal design regressions', () => {
     const inputRouter = { current: null as OceanInputHandler | null };
     const report = buildStatusReport({
       login: 'logged-in', identity: 'Wine', userId: 'developer', credential: 'OCEAN_API_KEY',
-      workspace: '/Users/wine/workspace/ocean', model: 'deepseek-flash', effort: 'high', permissionMode: 'default',
+      workspace: '/Users/wine/workspace/ocean', model: 'deepseek-flash', effort: 'high', permissionMode: 'Manual',
       sessionId: '5c1d0d2e-9f3a-4c5b-8e7f-0a1b2c3d4e5f', sessionTitle: 'Fix the parser',
       messageCount: 3, queuedInputs: 0, skillsCount: 2, voiceEnabled: false, mcp: { connected: 1, total: 2 },
       version: '1.0.0', node: 'v22.0.0', platform: 'darwin arm64',
@@ -421,7 +421,7 @@ describe('real Ink terminal design regressions', () => {
   it('keeps the /status panel inside a narrow terminal', async () => {
     const inputRouter = { current: null as OceanInputHandler | null };
     const report: StatusReport = buildStatusReport({
-      login: 'checking', userId: 'developer', workspace: '/workspace', model: 'deepseek', permissionMode: 'plan',
+      login: 'checking', userId: 'developer', workspace: '/workspace', model: 'deepseek', permissionMode: 'Manual · Planning',
       sessionId: '5c1d0d2e-9f3a-4c5b-8e7f-0a1b2c3d4e5f', messageCount: 0, queuedInputs: 0, skillsCount: 0,
       voiceEnabled: false, version: '1.0.0', node: 'v22.0.0', platform: 'darwin arm64',
     });
@@ -987,7 +987,7 @@ it('matches reference slash column widths, padding, Unicode truncation and cente
 
 it('reviews real denied operation entries and requests retry only on explicit confirmation', async () => {
   const onRetry = vi.fn(), onClose = vi.fn();
-  const policy = { getPermissionPanelSnapshot: () => ({ mode: 'default', version: 'v1', editable: true, rules: [], directories: [] }) } as unknown as PermissionPolicy;
+  const policy = { getPermissionPanelSnapshot: () => ({ mode: 'manual', autoPolicies: {}, planning: false, version: 'v1', editable: true, rules: [], directories: [] }) } as unknown as PermissionPolicy;
   const denial = { id: 'denied-1', toolName: 'bash', display: 'echo denied-fixture', reason: 'Denied by active permission policy', timestamp: 1, retryCommand: 'echo denied-fixture' };
   await withTerminal(<PermissionRuleList policy={policy} workspace="/workspace" sessionId="s" denials={[denial]} onRetry={onRetry} onClose={onClose} />, 100, async t => {
     await vi.waitFor(() => expect(t.read()).toContain('Recently denied'));
@@ -1015,7 +1015,7 @@ it('explains shadowed permission rules without altering precedence', () => {
 
 it('selects multiple recent denials and confirms a batch without changing rules', async () => {
   const onRetry = vi.fn();
-  const policy = { getPermissionPanelSnapshot: () => ({ mode: 'default', version: 'v1', editable: true, rules: [], directories: [] }) } as unknown as PermissionPolicy;
+  const policy = { getPermissionPanelSnapshot: () => ({ mode: 'manual', autoPolicies: {}, planning: false, version: 'v1', editable: true, rules: [], directories: [] }) } as unknown as PermissionPolicy;
   const denials = [1, 2].map(i => ({ id: String(i), toolName: 'bash', display: 'echo item-' + i, reason: 'Denied', timestamp: 1, retryCommand: 'echo item-' + i }));
   await withTerminal(<PermissionRuleList policy={policy} workspace="/workspace" sessionId="s" denials={denials} onRetry={onRetry} onClose={() => {}} />, 100, async t => {
     await vi.waitFor(() => expect(t.read()).toContain('Recently denied'));
@@ -1040,7 +1040,7 @@ it('selects multiple recent denials and confirms a batch without changing rules'
 it('moves between tab header, editable search and a focused permission rule', async () => {
   const onClose = vi.fn();
   const policy = { getPermissionPanelSnapshot: () => ({
-    mode: 'default', version: 'v1', editable: true, directories: [],
+    mode: 'manual', autoPolicies: {}, planning: false, version: 'v1', editable: true, directories: [],
     rules: [{ action: 'allow', pattern: 'Bash(git status)', source: 'local' }, { action: 'allow', pattern: 'Read', source: 'managed' }],
   }) } as unknown as PermissionPolicy;
   await withTerminal(<PermissionRuleList policy={policy} workspace="/workspace" sessionId="s" onClose={onClose} />, 100, async t => {

@@ -15,6 +15,7 @@ export type {
   NormalizedRule,
   PermissionAction,
   PermissionMode,
+  AutoPolicies,
   PermissionRule,
   PermissionSettings,
   PermissionDecision,

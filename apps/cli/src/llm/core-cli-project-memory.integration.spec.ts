@@ -47,7 +47,7 @@ it('remembers and forgets an explicit project note without a permission grant, s
     const address = provider.address();
     if (!address || typeof address === 'string') throw new Error('Expected local HTTP fixture');
     await Promise.all([mkdir(project), mkdir(other), mkdir(join(home, '.ocean'), { recursive: true })]);
-    await writeFile(join(home, '.ocean', 'settings.json'), JSON.stringify({ mode: 'default' }), { mode: 0o600 });
+    await writeFile(join(home, '.ocean', 'settings.json'), JSON.stringify({ mode: 'manual' }), { mode: 0o600 });
     const env = { ...process.env, HOME: home, USERPROFILE: home, OCEAN_AGENT_CORE: '',
       OCEAN_API_KEY: 'fixture', OCEAN_GATEWAY_URL: 'http://127.0.0.1:1',
       DEFAULT_AI_PROVIDER: 'local', LOCAL_API_KEY: 'fixture',
@@ -92,7 +92,7 @@ it('remembers and forgets an explicit project note without a permission grant, s
     await writeFile(settings, JSON.stringify({ ask: ['project_memory'] }));
     const askRecall = await run(project, 'check project context requiring approval');
     expect(system(askRecall.requests[0])).not.toContain(note);
-    await writeFile(settings, JSON.stringify({ mode: 'default' }));
+    await writeFile(settings, JSON.stringify({ mode: 'manual' }));
 
     const removed = await run(project, 'forget the project note');
     expect(removed.requests).toHaveLength(2);

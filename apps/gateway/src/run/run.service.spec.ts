@@ -300,7 +300,7 @@ describe('RunService', () => {
       runStep:{findFirst:jest.fn().mockResolvedValue(step),update:jest.fn(async ({data})=>{step.status=data.status;step.output=data.output;})},
       runEvent:{findFirst:jest.fn().mockResolvedValue(null),create:jest.fn()}};
     const outbox = {enqueueRunRequested:jest.fn()};
-    const permissions = {getMode:jest.fn().mockReturnValue(interactionMode==='auto'?'auto':'default'),
+    const permissions = {getMode:jest.fn().mockReturnValue(interactionMode==='auto'?'auto':'manual'),
       evaluateToolDecision:jest.fn().mockReturnValue({action:'ask',policyVersion:'v2'})};
     const service = new RunService({$transaction:async (callback:any)=>callback(tx)} as never,outbox as never,
       {} as never,{} as never,{} as never,permissions as never);
@@ -308,7 +308,7 @@ describe('RunService', () => {
     permissions.evaluateToolDecision.mockReturnValue({action:'deny',policyVersion:'v1'});
     await expect(service.answerInquiry('r','owner','question',answer)).rejects.toThrow('permission changed');
     permissions.evaluateToolDecision.mockReturnValue({action:'ask',policyVersion:'v1'});
-    permissions.getMode.mockReturnValueOnce('dontAsk');
+    permissions.getMode.mockReturnValueOnce('unknown-value');
     await expect(service.answerInquiry('r','owner','question',answer)).rejects.toThrow('permission changed');
     expect(outbox.enqueueRunRequested).not.toHaveBeenCalled();
     await expect(service.answerInquiry('r','owner','question',answer)).resolves.toEqual({accepted:true});
@@ -327,13 +327,13 @@ describe('RunService', () => {
     const tx = {agentRun:{findFirst:jest.fn().mockResolvedValue(run),updateMany:jest.fn().mockResolvedValue({count:1})},
       runStep:{findFirst:jest.fn().mockResolvedValue(step),updateMany:jest.fn().mockResolvedValue({count:1})}};
     const outbox = {enqueueRunRequested:jest.fn()};
-    const permissions = {getMode:jest.fn().mockReturnValue('default'),evaluateToolDecision:jest.fn().mockReturnValue({action:'ask',source:'mode',policyVersion:'v1'})};
+    const permissions = {getMode:jest.fn().mockReturnValue('manual'),getAutoPolicies:jest.fn().mockReturnValue(undefined),evaluateToolDecision:jest.fn().mockReturnValue({action:'ask',source:'mode',policyVersion:'v1'})};
     const service = new RunService({$transaction:async (cb:any)=>cb(tx)} as never,outbox as never,{} as never,{} as never,{} as never,permissions as never);
     const body = {interactionMode:'auto',digest};
     tx.agentRun.findFirst.mockResolvedValueOnce(null);
     await expect(service.selectPlanReviewMode('r','other','review',body)).rejects.toThrow('Run not found');
     await expect(service.selectPlanReviewMode('r','owner','review',{...body,digest:'wrong'})).rejects.toThrow('Plan review has changed');
-    await expect(service.selectPlanReviewMode('r','owner','review',{...body,interactionMode:'bypassPermissions'})).rejects.toThrow('Invalid');
+    await expect(service.selectPlanReviewMode('r','owner','review',{...body,interactionMode:'forged-mode'})).rejects.toThrow('Invalid');
     await expect(service.selectPlanReviewMode('r','owner','review',body)).resolves.toEqual({interactionMode:'auto'});
     expect(tx.agentRun.updateMany).toHaveBeenCalledWith({where:{id:'r',userId:'owner',status:'waiting_for_input',metadata:{equals:metadata}},
       data:{metadata:{...metadata,interactionMode:'auto'}}});

@@ -1,5 +1,5 @@
 import { askUserQuestionInputSchema, askUserQuestionResponseSchema, type AskUserQuestionResponse } from '@ocean/contracts';
-import type { PermissionMode, PermissionAction } from '../../permission-policy.js';
+import type { AutoPolicies, PermissionMode, PermissionAction } from '../../permission-policy.js';
 import type { ToolPolicyContext } from '../../tool-runtime.js';
 import { ASK_USER_QUESTION_TOOL_NAME, ASK_USER_QUESTION_TOOL_PROMPT } from './prompt.js';
 
@@ -33,10 +33,11 @@ export function resolveUserQuestions(input: unknown, response: unknown): AskUser
 /** The same live interaction gate is used by both inline and durable hosts.
  * A read-only planning restriction does not itself grant permission to ask. */
 export function canAskUserQuestion(input: {
-  activeSession: boolean; mode: PermissionMode; action: PermissionAction;
+  activeSession: boolean; mode: PermissionMode; autoPolicies?: AutoPolicies; action: PermissionAction;
   policyVersion?: string; expectedVersion?: string;
 }): boolean {
-  return input.activeSession && input.mode !== 'dontAsk' && input.action !== 'deny' &&
+  const dontAsk = input.mode === 'auto' && input.autoPolicies?.dontAsk === true;
+  return input.activeSession && !dontAsk && input.action !== 'deny' &&
     (input.expectedVersion === undefined || input.policyVersion === input.expectedVersion);
 }
 
@@ -45,7 +46,8 @@ export function canAskUserQuestion(input: {
  * nor a model-supplied answer can synthesize that receipt. */
 export function createInteractiveAskUserQuestionTool(options: {
   policy: { evaluate(name: string, args?: Record<string, unknown>): PermissionAction;
-    getPolicyVersion(): string; getMode(): PermissionMode };
+    getPolicyVersion(): string; getMode(): PermissionMode;
+    getAutoPolicies?(): AutoPolicies | undefined };
   sessionId: string; currentSessionId: () => string; signal: AbortSignal;
   verifyTrust?: () => void;
 }) {
@@ -55,7 +57,8 @@ export function createInteractiveAskUserQuestionTool(options: {
       options.verifyTrust?.();
       return canAskUserQuestion({
         activeSession: !options.signal.aborted && options.currentSessionId() === options.sessionId,
-        mode: options.policy.getMode(), action: options.policy.evaluate(AskUserQuestionTool.name, input),
+        mode: options.policy.getMode(), autoPolicies: options.policy.getAutoPolicies?.(),
+        action: options.policy.evaluate(AskUserQuestionTool.name, input),
       });
     } catch { return false; }
   };

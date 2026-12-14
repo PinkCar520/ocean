@@ -82,7 +82,7 @@ it.skipIf(process.platform === 'win32')('CLI preserves unresolved tool effects a
     async function crashAfterWrite() {
       const child = spawn(process.execPath, [
         ...cliTestArgs(), '-p', '--workspace', workspace, '--user', 'cli-crash-test',
-        '--permission-mode', 'default', '--setting-sources', '', '--model', 'crash-fixture',
+        '--permission-mode', 'manual', '--setting-sources', '', '--model', 'crash-fixture',
         '--tools', 'file_write', '--permission-prompt-tool', 'stdio',
         '--input-format', 'stream-json', '--output-format', 'stream-json',
       ], { cwd: workspace, env, stdio: ['pipe', 'pipe', 'pipe'] });

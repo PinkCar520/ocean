@@ -4,7 +4,7 @@ import { prepareToolIdentitySettings } from './tool-identity-settings-migration.
 describe('offline tool identity settings migration', () => {
   it('converts exact shell and search identities without changing rule content or unrelated settings', () => {
     const input = {
-      mode: 'default' as const,
+      mode: 'manual' as const,
       rules: [{ action: 'deny' as const, pattern: 'local_bash(git push:*)', comment: 'retain restriction' }],
       deny: ['grep', 'local_powershell(Remove-Item:*)'],
       allow: ['bash(git status)', 'mcp__fixture__read'],

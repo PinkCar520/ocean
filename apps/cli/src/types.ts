@@ -39,6 +39,8 @@ export interface ToolContext {
   evaluateCheckpointPath?: (tool: 'file_read' | 'file_write', target: string) => import('@ocean/core/permission-policy').PermissionAction;
   permissionMode?: import('@ocean/core/permission-policy').PermissionMode;
   getPermissionMode?: () => import('@ocean/core/permission-policy').PermissionMode | undefined;
+  autoPolicies?: import('@ocean/core/permission-policy').AutoPolicies;
+  getAutoPolicies?: () => import('@ocean/core/permission-policy').AutoPolicies | undefined;
   commandPermissionSettings?: { value: import('@ocean/core/permission-policy').PermissionSettings; root: string };
   permissionSources?: ReadonlySet<'user' | 'project' | 'local'>;
   cwd: string;

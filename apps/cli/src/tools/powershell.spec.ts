@@ -190,12 +190,13 @@ describe('CLI PowerShell tool', () => {
       commands: [{ name, text: source, start: 0, end: source.length, invocationOperator: 'Unknown', redirections: [],
         elements: [literal(name), literal('notes.txt'), literal('hello')] }],
     };
-    expect(referencePowerShellMode(evidence, 'acceptEdits').behavior).toBe('allow');
-    for (const mode of ['default', 'plan', 'dontAsk', 'bypassPermissions'] as const) {
-      expect(referencePowerShellMode(evidence, mode).behavior).toBe('passthrough');
+    expect(referencePowerShellMode(evidence, {mode:'auto',autoPolicies:{acceptEdits:true}}).behavior).toBe('allow');
+    for (const policy of [{mode:'manual'}, {mode:'auto'}, {mode:'manual',autoPolicies:{acceptEdits:true}},
+      {mode:'auto',autoPolicies:{dontAsk:true}}, {mode:'auto',autoPolicies:{bypass:true}}] as const) {
+      expect(referencePowerShellMode(evidence, policy).behavior).toBe('passthrough');
     }
-    expect(referencePowerShellMode({ ...evidence, flat: false }, 'acceptEdits').behavior).toBe('passthrough');
-    expect(referencePowerShellMode({ ...evidence, nodes: [...evidence.nodes, 'ScriptBlockExpressionAst'] }, 'acceptEdits').behavior).toBe('passthrough');
+    expect(referencePowerShellMode({ ...evidence, flat: false }, {mode:'auto',autoPolicies:{acceptEdits:true}}).behavior).toBe('passthrough');
+    expect(referencePowerShellMode({ ...evidence, nodes: [...evidence.nodes, 'ScriptBlockExpressionAst'] }, {mode:'auto',autoPolicies:{acceptEdits:true}}).behavior).toBe('passthrough');
     expect(nativePowerShellReadOnlySegments(evidence)).toBeUndefined();
     expect(isSymlinkCreatingCommand({ name: 'ni', args: ['-it:Junction'] })).toBe(true);
     expect(isSymlinkCreatingCommand({ name: 'New-Item', args: ['-ItemType', 'File'] })).toBe(false);

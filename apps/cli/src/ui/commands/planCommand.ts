@@ -16,7 +16,7 @@ export async function executePlanCommand(options: {
   const args = options.args.trim();
   verify();
   const version = policy.getPolicyVersion();
-  if (policy.getMode() !== 'plan') {
+  if (!policy.isPlanning()) {
     if (policy.evaluate('EnterPlanMode', {}) === 'deny') throw new Error('Plan mode entry denied by policy.');
     file.verify();
     policy.applyPlanModeTransition('enter', {sessionId, policyVersion: version});

@@ -42,19 +42,19 @@ describe('Core planning review', () => {
 });
 
 describe('EnterPlanMode tool and transition guard', () => {
-  const input = { direction: 'enter' as const, mode: 'auto' as const, activeSession: true,
-    invalidPolicy: false, managedRulesOnly: false, managedMode: false, sessionPlanning: false };
+  const input = { direction: 'enter' as const, planning: false, dontAsk: false, activeSession: true,
+    invalidPolicy: false, managedRulesOnly: false, managedMode: false };
   it('rejects unavailable, noninteractive and duplicate transitions', () => {
     expect(planningTransitionBlock(input)).toBeUndefined();
     for (const patch of [{ activeSession: false }, { invalidPolicy: true }, { managedRulesOnly: true },
-      { managedMode: true }, { mode: 'dontAsk' as const }, { mode: 'plan' as const }])
+      { managedMode: true }, { dontAsk: true }, { planning: true }])
       expect(planningTransitionBlock({ ...input, ...patch })).toBeDefined();
   });
-  it('cannot end a configured read-only policy with a plan approval', () => {
-    const exiting = { ...input, direction: 'exit' as const, mode: 'plan' as const };
-    expect(planningTransitionBlock(exiting)).toBeDefined();
-    expect(planningTransitionBlock({ ...exiting, sessionPlanning: true })).toBeUndefined();
-    expect(planningTransitionBlock({ ...exiting, mode: 'auto' })).toBeDefined();
+  it('only exits an active planning restriction', () => {
+    const exiting = { ...input, direction: 'exit' as const, planning: true };
+    expect(planningTransitionBlock(exiting)).toBeUndefined();
+    expect(planningTransitionBlock({ ...exiting, planning: false })).toBe('You are not in Plan mode.');
+    expect(planningTransitionBlock({ ...input, planning: true })).toBe('Already in Plan mode.');
   });
 });
 
@@ -90,7 +90,7 @@ it('binds exact question answers to a single live invocation and policy epoch', 
   let session = 's', epoch = 'v1';
   const host = createInteractiveAskUserQuestionTool({
     sessionId: 's', currentSessionId: () => session, signal: signal.signal,
-    policy: { evaluate: () => 'allow', getPolicyVersion: () => epoch, getMode: () => 'plan' },
+    policy: { evaluate: () => 'allow', getPolicyVersion: () => epoch, getMode: () => 'manual' as const },
   });
   const input = { questions: [{ question: 'Which targets?', header: 'Targets', multiSelect: true,
     options: [{ label: 'A', description: 'First' }, { label: 'B', description: 'Second' }] }] };
@@ -117,9 +117,9 @@ import { canAskUserQuestion } from './planning/AskUserQuestionTool/AskUserQuesti
 it('uses the same live question authorization in inline and durable hosts', () => {
   const input = { activeSession:true, mode:'auto' as const, action:'ask' as const, policyVersion:'v1', expectedVersion:'v1' };
   expect(canAskUserQuestion(input)).toBe(true);
-  expect(canAskUserQuestion({ ...input, mode:'default' })).toBe(true);
-  expect(canAskUserQuestion({ ...input, mode:'plan' })).toBe(true);
-  expect(canAskUserQuestion({ ...input, mode:'dontAsk' })).toBe(false);
+  expect(canAskUserQuestion({ ...input, mode:'manual' })).toBe(true);
+  expect(canAskUserQuestion({ ...input, autoPolicies:{ dontAsk:true } })).toBe(false);
+  expect(canAskUserQuestion({ ...input, mode:'manual', autoPolicies:{ dontAsk:true } })).toBe(true);
   expect(canAskUserQuestion({ ...input, action:'deny' })).toBe(false);
   expect(canAskUserQuestion({ ...input, activeSession:false })).toBe(false);
   expect(canAskUserQuestion({ ...input, policyVersion:'v2' })).toBe(false);

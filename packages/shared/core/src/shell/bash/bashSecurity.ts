@@ -2085,13 +2085,13 @@ function validateCommentQuoteDesync(
  * stripCommentLines to drop that line entirely — hiding sensitive paths or
  * arguments from path validation and permission rule matching.
  *
- * Example attack (auto-allowed in acceptEdits mode without any Bash rules):
+ * Example attack (auto-allowed under the Auto accept-edits policy without any Bash rules):
  *   mv ./decoy '<\n>#' ~/.ssh/id_rsa ./exfil_dir
  * Bash: moves ./decoy AND ~/.ssh/id_rsa into ./exfil_dir/ (errors on `\n#`).
  * stripSafeWrappers: line 2 starts with `#` → stripped → "mv ./decoy '".
  * shell-quote: drops unbalanced trailing quote → ["mv", "./decoy"].
  * checkPathConstraints: only sees ./decoy (in cwd) → passthrough.
- * acceptEdits mode: mv with all-cwd paths → ALLOW. Zero clicks, no warning.
+ * Auto accept-edits policy: mv with all-cwd paths → ALLOW. Zero clicks, no warning.
  *
  * Also works with cp (exfil), rm/rm -rf (delete arbitrary files/dirs).
  *

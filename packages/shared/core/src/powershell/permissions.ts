@@ -9,7 +9,7 @@ import { referencePowerShellGitSafety } from './gitSafety.js';
 import { checkPermissionMode, isSymlinkCreatingCommand } from './modeValidation.js';
 import { suggestionForExactCommand } from './ruleMatching.js';
 import type { PermissionUpdate } from '../shell/ruleMatching.js';
-import type { PermissionMode } from '../permission-policy.js';
+import type { AutoPolicies, PermissionMode } from '../permission-policy.js';
 import { resolve } from 'node:path';
 const POWERSHELL_TOOL_NAME = 'PowerShell';
 import { containsVulnerableUncPath } from '../shell/readOnlyValidation.js';
@@ -288,12 +288,14 @@ function getSubCommandsForPermissionCheck(
  */
 export function referencePowerShellPermissionCandidate(
   input: { command: string }, evidence: PowerShellAstEvidence, cwd: string,
-  evaluate: EvaluateRule, mode: PermissionMode = 'default', exactMatchResult?: PowerShellPermissionDecision,
+  evaluate: EvaluateRule,
+  policy: { mode: PermissionMode; autoPolicies?: AutoPolicies } = { mode: 'manual' },
+  exactMatchResult?: PowerShellPermissionDecision,
 ): PermissionResult {
   const parsed = adaptFlatPowerShellEvidence(evidence);
   if (!parsed || parsed.evidence.source !== input.command) return { behavior: 'ask', message: 'Complete AST proof required' };
   const command = input.command;
-  const toolPermissionContext = { mode };
+  const toolPermissionContext = { mode: policy.mode, autoPolicies: policy.autoPolicies };
   const allSubCommands = getSubCommandsForPermissionCheck(parsed, command);
   const hasCdSubCommand = allSubCommands.length > 1 && allSubCommands.some(({element}) => isCwdChangingCmdlet(element.name));
   const hasSymlinkCreate = allSubCommands.length > 1 && allSubCommands.some(({element}) => isSymlinkCreatingCommand(element));
@@ -416,7 +418,7 @@ export function referencePowerShellPermissionCandidate(
       // SECURITY: Also skip when the compound contains a symlink-creating
       // command (finding — symlink+read gap). New-Item -ItemType SymbolicLink
       // can redirect subsequent reads to arbitrary paths. The built-in
-      // allowlist path (below) and acceptEdits path both gate on
+      // allowlist path (below) and the Auto accept-edits path both gate on
       // !hasSymlinkCreate; the user-rule path must too.
       if (argLeaksValue(subCmd, element)) {
         if (statement !== null) {
@@ -467,12 +469,12 @@ export function referencePowerShellPermissionCandidate(
       continue
     }
 
-    // Check per-sub-command acceptEdits mode (BashTool parity).
+    // Check per-sub-command Auto accept-edits policy (BashTool parity).
     // Delegate to checkPermissionMode on a single-statement AST so that ALL
     // of its guards apply: expression pipeline sources (non-CommandAst elements),
     // security flags (subexpressions, script blocks, assignments, splatting, etc.),
     // and the ACCEPT_EDITS_ALLOWED_CMDLETS allowlist. This keeps one source of
-    // truth for what makes a statement safe in acceptEdits mode — any future
+    // truth for what makes a statement safe under the Auto accept-edits policy — any future
     // hardening of checkPermissionMode automatically applies here.
     //
     // Pass parsed.variables (not []) so splatting from any statement in the

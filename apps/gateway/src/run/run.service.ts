@@ -388,7 +388,7 @@ export class RunService {
       const metadata = run.metadata as Prisma.JsonObject | null;
       const selection = selectHostedPlanReviewMode({runId,reviewId:toolCallId,review:inquiry.data.planReview,
         context:{metadata,isSubagent:false,unrestricted:intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames))===undefined},
-        selection:interactionMode,mode:this.permissions.getMode(),
+        selection:interactionMode,policy:{mode:this.permissions.getMode(),autoPolicies:this.permissions.getAutoPolicies()},
         decision:this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name,undefined,{})});
       if (!selection.ok || !metadata) throw new ConflictException('Plan review or policy has changed.');
       // Serialize against the same pending step used by answerInquiry; do not
@@ -434,7 +434,7 @@ export class RunService {
         const context = { metadata, isSubagent: Boolean(run.parentRunId),
           unrestricted: intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)) === undefined };
         const resolution = resolveHostedPlanEntry({
-          runId, context, mode: this.permissions.getMode(),
+          runId, context, policy: { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() },
           decision: this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {}),
           expectedVersion: inquiry.planEntry.policyVersion, response: response.data,
         });
@@ -464,7 +464,7 @@ export class RunService {
             runId, reviewId: call.data.id, review: inquiry.planReview, response: response.data,
             context: { metadata, isSubagent: Boolean(run.parentRunId),
               unrestricted: intersectGatewayToolNames(runToolNamesSchema.parse(metadata?.toolNames)) === undefined },
-            mode: this.permissions.getMode(),
+            policy: { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() },
             decision: this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {}),
           })
           : resolvePlanReview({
@@ -504,7 +504,7 @@ export class RunService {
         if (!canAskUserQuestion({
           activeSession: !!metadata && typeof metadata.sessionId === 'string' &&
             typeof metadata.chatUserMessageId === 'string' && !metadata.nonInteractive && !run.parentRunId,
-          mode: this.permissions.getMode(), action: decision.action, policyVersion: decision.policyVersion,
+          mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies(), action: decision.action, policyVersion: decision.policyVersion,
           expectedVersion: typeof expectedVersion === 'string' ? expectedVersion : undefined,
         })) throw new ConflictException('User question permission changed or interaction is unavailable.');
       } else if (response.data.status === 'answered') {

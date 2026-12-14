@@ -249,7 +249,7 @@ export function PermissionRuleList({ policy, workspace, sessionId, onClose, onCh
       <Text bold color={cliColors.permission}>Permissions:</Text>
       {state.stage === 'list' && <>
         <Text>{tabOrder.map((i, position) => <Text key={tabs[i]} color={i === state.tab ? cliColors.accent : undefined} bold={i === state.tab} dimColor={i !== state.tab}>{position ? '  ' : ''}{tabs[i]}</Text>)}</Text>
-        <Text dimColor>Permission mode: {policyLabel(snap.mode)}</Text>
+        <Text dimColor>Permission mode: {policyLabel(snap.mode)}{snap.planning ? ' · Planning' : ''}{snap.mode === 'auto' ? (['acceptEdits','dontAsk','bypass'] as const).filter(k => snap.autoPolicies?.[k]).map(k => ' · ' + k).join('') : ''}</Text>
         <Box marginTop={1} flexDirection="column">
           <Text>{state.tab === 4 ? 'Tools recently denied by Ocean permission checks or the user.' : state.tab === 3 ? 'Ocean can read files in the workspace and edit when permitted.' : descriptions[state.tab]}</Text>
           {!snap.editable && <Text color={cliColors.warning}>Settings are managed or invalid. Rules are read-only.</Text>}

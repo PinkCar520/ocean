@@ -158,7 +158,7 @@ export function InkApp(props: InkAppProps) {
     catch { return new Map<string,number>(); }
   },[promptHistory,isThinking]);
   const permissionMode = policyLabel(permissionPolicy.getSelectedMode()) +
-    (permissionPolicy.getMode() === 'plan' && permissionPolicy.getSelectedMode() !== 'plan' ? ' · Planning' : '');
+    (permissionPolicy.isPlanning() ? ' · Planning' : '');
   const [helpQuery, setHelpQuery] = useState<string | null>(null);
   const helpOpen = helpQuery !== null;
   const helpOpening = useRef(false);
@@ -359,7 +359,7 @@ export function InkApp(props: InkAppProps) {
     const intents = [trimmed, ...following].map(value => planningIntent(value));
     const only = intents.includes('only');
     const review = !only && intents.includes('review');
-    if (review && permissionPolicy.getMode() !== 'plan' && props.setSessionMode) {
+    if (review && !permissionPolicy.isPlanning() && props.setSessionMode) {
       try {
         const version = permissionPolicy.getPolicyVersion();
         if (permissionPolicy.evaluate('EnterPlanMode', {}) === 'deny') throw Error('Planning denied by policy.');
@@ -433,7 +433,13 @@ export function InkApp(props: InkAppProps) {
       const planFile=props.setSessionMode?await props.sessionStore.openPlanFile(sessionId,props.workspace):undefined;
       const planHost={policy:permissionPolicy,sessionId,currentSessionId:()=>props.activeSession.session.id,signal:abortController.signal,verifyTrust:props.toolContext.verifyWorkspaceTrust};
       const planMode=planFile?createInteractivePlanModeTools({...planHost,planFile}):undefined;
-      const questions=createInteractiveAskUserQuestionTool(planHost);
+      const questions=createInteractiveAskUserQuestionTool({...planHost,policy:{
+        evaluate:(name:string,args?:Record<string,unknown>)=>permissionPolicy.evaluate(name,args),
+        getPolicyVersion:()=>permissionPolicy.getPolicyVersion(),
+        // Core's AskUserQuestion port still names the selected-mode getter getMode.
+        getMode:()=>permissionPolicy.getSelectedMode(),
+        getAutoPolicies:()=>permissionPolicy.getAutoPolicies(),
+      }});
       const runTools={...(planFile?bindPlanFileTools(props.tools,{...planHost,file:planFile}):props.tools),...planMode?.tools,[AskUserQuestionTool.name]:questions.tool};
       const authorization = createCliToolAuthorization(
         permissionPolicy,
@@ -484,9 +490,9 @@ export function InkApp(props: InkAppProps) {
         maxSteps: INTERACTIVE_MODEL_TURN_LIMIT,
         sessionStore: props.sessionStore,
         sessionId, prompt, followingPrompts, workspace: props.workspace,
-        planning: only || (review && !props.setSessionMode) ? 'only' : permissionPolicy.getMode() === 'plan' ? 'review' : undefined,
+        planning: only || (review && !props.setSessionMode) ? 'only' : permissionPolicy.isPlanning() ? 'review' : undefined,
         model, tools: runTools, skills: props.skills,
-        systemPrompt: !only && permissionPolicy.getMode() === 'plan' && planFile
+        systemPrompt: !only && permissionPolicy.isPlanning() && planFile
           ? systemPrompt + '\nCurrent private plan file: ' + planFile.path : systemPrompt,
         authorization, reportPolicyDenials: true, streaming: true, signal: abortController.signal,
         recordedToolApproval: id => toolApprovals.get(id),
@@ -907,17 +913,15 @@ export function InkApp(props: InkAppProps) {
     if (key.shift && key.tab && approvals.length === 1 && props.setSessionMode &&
         approvals[0]?.request.toolName === 'ExitPlanMode' &&
         typeof approvals[0].request.args.planReviewDigest === 'string' &&
-        approvals[0].request.sessionId === props.activeSession.session.id && permissionPolicy.getMode() === 'plan') {
+        approvals[0].request.sessionId === props.activeSession.session.id && permissionPolicy.isPlanning()) {
       const selected = permissionPolicy.getSelectedMode();
-      if (selected === 'default' || selected === 'auto') {
-        try {
-          // This changes only the selected permission mode; the review remains pending.
-          props.setSessionMode(selected === 'default' ? 'auto' : 'default');
-          setCommandOutput(`Permission mode: ${policyLabel(permissionPolicy.getSelectedMode())}`);
-          setCommandType('help');
-        } catch (error) { setCommandOutput(String(error)); setCommandType('error'); }
-        return;
-      }
+      try {
+        // This changes only the selected permission mode; the review remains pending.
+        props.setSessionMode(selected === 'manual' ? 'auto' : 'manual');
+        setCommandOutput(`Permission mode: ${policyLabel(permissionPolicy.getSelectedMode())}`);
+        setCommandType('help');
+      } catch (error) { setCommandOutput(String(error)); setCommandType('error'); }
+      return;
     }
     if (approvalInput.current || approvals.length) {
       if (key.ctrl && input === 'c') {
@@ -946,7 +950,7 @@ export function InkApp(props: InkAppProps) {
     // Approval and modal routing above retain precedence.
     if (browsingHistory) setHistorySession(undefined);
     if (key.shift && key.tab && !isThinking && !submissionGuard.isActive && props.setSessionMode) {
-      const next = permissionPolicy.getSelectedMode() === 'default' ? 'auto' : 'default';
+      const next = permissionPolicy.getSelectedMode() === 'manual' ? 'auto' : 'manual';
       try {
         props.setSessionMode(next);
         setCommandOutput(`Permission mode: ${policyLabel(permissionPolicy.getSelectedMode())}`);

@@ -240,7 +240,7 @@ export class RunRunner {
           // planning. Persist its document before the first model call.
           hostedPlan = initializeExplicitHostedPlan({
             runId, context: { metadata: settings, isSubagent: Boolean(run.parentRunId), unrestricted: ceiling === undefined },
-            mode: this.permissions.getMode(),
+            policy: { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() },
             decision: this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {}),
           });
           if (hostedPlan) {
@@ -340,16 +340,16 @@ export class RunRunner {
       if (interactivePlanning) {
         if (plan) {
           const exitDecision = this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {});
-          const block = hostedPlanningTransitionBlock(planningContext, 'exit', this.permissions.getMode(), exitDecision, plan.policyVersion);
+          const block = hostedPlanningTransitionBlock(planningContext, 'exit', { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() }, exitDecision, plan.policyVersion);
           if (block) throw new Error(block);
           tools.push(ExitPlanModeV2Tool, ...hostedPlanFileTools);
           if (!tools.some(tool => tool.name === AskUserQuestionTool.name) &&
-              canAskUserQuestion({ activeSession: interactivePlanning, mode: this.permissions.getMode(),
+              canAskUserQuestion({ activeSession: interactivePlanning, mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies(),
                 action: this.permissions.evaluateToolDecision(AskUserQuestionTool.name, undefined, {}).action }))
             tools.push(AskUserQuestionTool);
         } else if (!takeover.settings?.reviewBeforeExecution) {
           const entryDecision = this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {});
-          if (!hostedPlanningTransitionBlock(planningContext, 'enter', this.permissions.getMode(), entryDecision))
+          if (!hostedPlanningTransitionBlock(planningContext, 'enter', { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() }, entryDecision))
             tools.push(EnterPlanModeTool);
         }
       }
@@ -469,14 +469,14 @@ export class RunRunner {
         if (planningCall.name === EnterPlanModeTool.name) {
           if (plan || !EnterPlanModeTool.inputSchema.safeParse(input).success) throw new Error('Invalid plan entry.');
           const decision = this.permissions.evaluateToolDecision(EnterPlanModeTool.name, undefined, {});
-          const block = hostedPlanningTransitionBlock(planningContext, 'enter', this.permissions.getMode(), decision);
+          const block = hostedPlanningTransitionBlock(planningContext, 'enter', { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() }, decision);
           if (block) throw new Error(block);
           input = createPlanEntry(decision.policyVersion);
         } else if (planningCall.name === ExitPlanModeV2Tool.name) {
           if (!plan?.content?.trim() || !ExitPlanModeV2Tool.inputSchema.safeParse(input).success)
             throw new Error('Write the complete private plan before requesting approval.');
           const decision = this.permissions.evaluateToolDecision(ExitPlanModeV2Tool.name, undefined, {});
-          const block = hostedPlanningTransitionBlock(planningContext, 'exit', this.permissions.getMode(), decision, plan.policyVersion);
+          const block = hostedPlanningTransitionBlock(planningContext, 'exit', { mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies() }, decision, plan.policyVersion);
           if (block) throw new Error(block);
           input = createPlanReview(runId, plan.content, planningCall.id).input;
         } else {
@@ -1096,7 +1096,7 @@ export class RunRunner {
       }));
 
     if (allowInquiry && !policy && (toolNames === undefined || toolNames.includes(RUN_INQUIRY_TOOL) || toolNames.includes(AskUserQuestionTool.name)) &&
-        canAskUserQuestion({ activeSession: allowInquiry, mode: this.permissions.getMode(),
+        canAskUserQuestion({ activeSession: allowInquiry, mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies(),
           action: this.permissions.evaluateToolDecision(AskUserQuestionTool.name, undefined, {}).action })) tools.push({
       name: AskUserQuestionTool.name,
       inputSchema: AskUserQuestionTool.inputSchema,
@@ -1295,7 +1295,7 @@ export class RunRunner {
         let questionPolicyVersion: string | undefined;
         if (toolCall.name === AskUserQuestionTool.name) {
           const decision = this.permissions.evaluateToolDecision(toolCall.name, undefined, toolCall.input);
-          if (!canAskUserQuestion({ activeSession: true, mode: this.permissions.getMode(), action: decision.action }))
+          if (!canAskUserQuestion({ activeSession: true, mode: this.permissions.getMode(), autoPolicies: this.permissions.getAutoPolicies(), action: decision.action }))
             throw new Error('User questions are unavailable in this session.');
           questionPolicyVersion = decision.policyVersion;
         }

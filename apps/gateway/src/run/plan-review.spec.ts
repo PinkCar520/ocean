@@ -84,7 +84,7 @@ describe('canonical hosted plan transitions', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       runEvent: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn() },
     };
-    const permissions = { evaluateToolDecision: jest.fn().mockReturnValue({ action: 'ask', policyVersion }), getMode: jest.fn().mockReturnValue('auto') };
+    const permissions = { evaluateToolDecision: jest.fn().mockReturnValue({ action: 'ask', policyVersion }), getMode: jest.fn().mockReturnValue('auto'), getAutoPolicies: jest.fn().mockReturnValue(undefined) };
     const outbox = { enqueueRunRequested: jest.fn() };
     const service = new RunService({ $transaction: async (cb: any) => cb(tx) } as never, outbox as never,
       {} as never, {} as never, {} as never, permissions as never);

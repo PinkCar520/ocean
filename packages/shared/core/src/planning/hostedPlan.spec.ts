@@ -27,12 +27,12 @@ import type { PermissionDecision } from '../permission-policy.js';
 describe('shared durable planning lifecycle', () => {
   const decision: PermissionDecision = { action: 'ask', reason: 'interactive consent', source: 'mode', policyVersion: 'v1' };
   const context = { metadata: { sessionId: 's', chatUserMessageId: 'm' }, isSubagent: false, unrestricted: true };
-  const entry = { runId: 'r', context, mode: 'auto' as const, decision, expectedVersion: 'v1',
+  const entry = { runId: 'r', context, policy: { mode: 'auto' as const }, decision, expectedVersion: 'v1',
     response: { status: 'answered' as const, answers: { [PLAN_ENTRY_QUESTION]: PLAN_ENTRY_APPROVE } } };
   it('requires a live interactive root and exact policy epoch', () => {
     expect(resolveHostedPlanEntry(entry)).toMatchObject({ ok: true, decision: 'enter', plan: { sessionId: 's', revision: 0 } });
-    expect(resolveHostedPlanEntry({ ...entry, mode: 'default' })).toMatchObject({ ok: true, decision: 'enter' });
-    expect(resolveHostedPlanEntry({ ...entry, mode: 'dontAsk' })).toMatchObject({ ok: false });
+    expect(resolveHostedPlanEntry({ ...entry, policy: { mode: 'manual' } })).toMatchObject({ ok: true, decision: 'enter' });
+    expect(resolveHostedPlanEntry({ ...entry, policy: { mode: 'auto', autoPolicies: { dontAsk: true } } })).toMatchObject({ ok: false });
     expect(resolveHostedPlanEntry({ ...entry, expectedVersion: 'old' })).toMatchObject({ ok: false });
     expect(resolveHostedPlanEntry({ ...entry, context: { ...context, isSubagent: true } })).toMatchObject({ ok: false });
     expect(resolveHostedPlanEntry({ ...entry, context: { ...context, unrestricted: false } })).toMatchObject({ ok: false });
@@ -45,14 +45,14 @@ describe('shared durable planning lifecycle', () => {
     const active = { ...context, metadata: { ...context.metadata, reviewBeforeExecution: true, hostedPlan: plan } };
     const digest = reviewDigest('r', 'review', 'Plan A');
     const input = { runId: 'r', reviewId: 'review', context: active, review: { text: 'Plan A', digest },
-      response: { status: 'answered' as const, answers: { decision: 'approve', digest } }, mode: 'auto' as const, decision };
+      response: { status: 'answered' as const, answers: { decision: 'approve', digest } }, policy: { mode: 'auto' as const }, decision };
     expect(resolveHostedPlanReview(input)).toEqual({ ok: true, decision: 'approve' });
     expect(resolveHostedPlanReview({ ...input, reviewId: 'old' })).toMatchObject({ ok: false });
-    expect(resolveHostedPlanReview({ ...input, mode: 'plan' })).toMatchObject({ ok: false });
+    expect(resolveHostedPlanReview({ ...input, policy: { mode: 'manual' } })).toMatchObject({ ok: true, decision: 'approve' });
     expect(resolveHostedPlanReview({ ...input, decision: { ...decision, policyVersion: 'v2' } })).toMatchObject({ ok: false });
     expect(resolveHostedPlanReview({ ...input, response: { status: 'answered', answers: { decision: 'revise', digest, feedback: 'Add tests' } } })).toEqual({ ok: true, decision: 'revise' });
     expect(hostedPlanAccessBlock(active, plan, { ...decision, source: 'rule' })).toBeDefined();
-    expect(hostedPlanningTransitionBlock(active, 'enter', 'auto', decision)).toBeDefined();
+    expect(hostedPlanningTransitionBlock(active, 'enter', { mode: 'auto' }, decision)).toBeDefined();
   });
 });
 
@@ -62,11 +62,11 @@ it('enters the canonical document lifecycle from explicit review without authori
   const metadata = { sessionId: 's', chatUserMessageId: 'm', reviewBeforeExecution: true };
   const context = { metadata, isSubagent: false, unrestricted: true };
   const decision: PermissionDecision = { action: 'ask', reason: 'review', source: 'mode', policyVersion: 'v1' };
-  const input = { runId: 'r', context, mode: 'auto' as const, decision };
+  const input = { runId: 'r', context, policy: { mode: 'auto' as const }, decision };
   const plan = initializeExplicitHostedPlan(input);
   expect(plan).toMatchObject({ runId: 'r', sessionId: 's', revision: 0, content: null, digest: null });
-  expect(initializeExplicitHostedPlan({ ...input, mode: 'default' })).toEqual(plan);
-  expect(initializeExplicitHostedPlan({ ...input, mode: 'dontAsk' })).toBeUndefined();
+  expect(initializeExplicitHostedPlan({ ...input, policy: { mode: 'manual' } })).toEqual(plan);
+  expect(initializeExplicitHostedPlan({ ...input, policy: { mode: 'auto', autoPolicies: { dontAsk: true } } })).toBeUndefined();
   expect(initializeExplicitHostedPlan({ ...input, context: { ...context, unrestricted: false } })).toBeUndefined();
   expect(initializeExplicitHostedPlan({ ...input, context: { ...context, metadata: { ...metadata, nonInteractive: true } } })).toBeUndefined();
   expect(initializeExplicitHostedPlan({ ...input, context: { ...context, metadata: { ...metadata, hostedPlan: plan } } })).toBeUndefined();
@@ -82,7 +82,7 @@ it('validates a durable mode switch without changing the exact plan',()=>{
   const context={metadata:{sessionId:'s',chatUserMessageId:'m',reviewBeforeExecution:true,hostedPlan:plan,interactionMode:'manual'},isSubagent:false,unrestricted:true};
   const review={text:'Plan A',digest:reviewDigest('r','review','Plan A')};
   const decision:PermissionDecision={action:'ask',source:'mode',reason:'review',policyVersion:'v1'};
-  const input={runId:'r',reviewId:'review',context,review,mode:'default' as const,decision,selection:'auto'};
+  const input={runId:'r',reviewId:'review',context,review,policy:{mode:'manual' as const},decision,selection:'auto'};
   expect(selectHostedPlanReviewMode(input)).toEqual({ok:true,interactionMode:'auto'});
   expect(context.metadata.interactionMode).toBe('manual');
   expect(context.metadata.hostedPlan).toEqual(plan);

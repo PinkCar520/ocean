@@ -22,7 +22,7 @@ it('resolves paginated command arguments and persists remote messages as user-le
 it('never makes a remote prompt call before live server-specific permission and hook checks',async()=>{
   const listPrompts=vi.fn(async()=>({prompts:[]}));
   const manager={listPrompts} as unknown as McpClientManager;
-  const policy={evaluate:vi.fn(()=> 'deny'),getPolicyVersion:()=> 'v1',getMode:()=> 'default'} as unknown as PermissionPolicy;
+  const policy={evaluate:vi.fn(()=> 'deny'),getPolicyVersion:()=> 'v1',isPlanning:()=> false} as unknown as PermissionPolicy;
   const hooks={run:vi.fn(async()=>({blocked:false}))} as unknown as LifecycleHooks;
   expect(await discoverMcpPromptCommands(['docs'],createMcpPromptReader(manager,policy,hooks))).toEqual([]);
   expect(listPrompts).not.toHaveBeenCalled();

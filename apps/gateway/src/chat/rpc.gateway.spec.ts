@@ -187,9 +187,9 @@ describe('RpcGateway authentication and response binding', () => {
     const cli = socket('cli-a', { userId: 'alice' }, 'ocean_sk_valid');
     await gateway.handleConnection(cli as never);
     prisma.session.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 's-a' });
-    await gateway.handlePlanSync(cli as never, { sessionId: 's-b', mode: 'plan', tasks: [] });
+    await gateway.handlePlanSync(cli as never, { sessionId: 's-b', mode: 'manual', tasks: [] });
     expect(orchestrator.syncPlan).not.toHaveBeenCalled();
-    await gateway.handlePlanSync(cli as never, { sessionId: 's-a', mode: 'plan', tasks: [] });
+    await gateway.handlePlanSync(cli as never, { sessionId: 's-a', mode: 'manual', tasks: [] });
     expect(orchestrator.syncPlan).toHaveBeenCalledWith('s-a', []);
     (gateway as any).server = { to: jest.fn().mockReturnValue({ emit: jest.fn() }) };
     const pending = gateway.sendToCli('alice', 'read_file', {});

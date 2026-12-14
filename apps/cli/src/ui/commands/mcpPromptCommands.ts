@@ -13,7 +13,7 @@ export type McpPromptCommand = CommandDescriptor & {server:string;promptName:str
  * interpret selecting a slash command as an implicit permission grant. */
 export function createMcpPromptReader(manager: McpClientManager, policy: PermissionPolicy, hooks: LifecycleHooks, signal?: AbortSignal): Reader {
   const version = policy.getPolicyVersion();
-  const blocked = () => policy.getMode()==='plan' ? 'MCP prompts require an authorized execution session.' : undefined;
+  const blocked = () => policy.isPlanning() ? 'MCP prompts require an authorized execution session.' : undefined;
   const tools = {
     mcp_list_prompts: {
       beforeApproval: blocked,

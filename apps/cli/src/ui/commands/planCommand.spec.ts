@@ -10,11 +10,14 @@ it('enters on explicit user command, previews the actual plan and commits only a
  const root = await mkdtemp(join(tmpdir(), 'ocean-plan-command-'));
  try {
   const home = join(root, 'home'); await mkdir(home);
-  const policy = new PermissionPolicy(root, home, {mode:'acceptEdits',sessionId:'s'});
+  const policy = new PermissionPolicy(root, home, {mode:'auto',sessionId:'s'});
+  policy.applySessionUpdates([{type:'setAutoPolicy',policy:'acceptEdits',enabled:true,destination:'session'}]);
   const file = new PlanFile(root, 's', root);
   const host = {file,policy,sessionId:'s',verify:()=>{}};
   expect(await executePlanCommand({...host,args:'fix tests'})).toEqual({message:'Enabled Plan mode.',prompt:'Plan the following task:\nfix tests'});
-  expect(policy.getMode()).toBe('plan');
+  expect(policy.isPlanning()).toBe(true);
+  expect(policy.getSelectedMode()).toBe('auto');
+  expect(policy.getAutoPolicies()).toEqual({acceptEdits:true});
   expect(policy.evaluate('file_write',{path:join(root,'source.ts')})).toBe('deny');
   expect((await executePlanCommand({...host,args:''})).message).toContain('No plan written');
   await file.write('Original plan',undefined,()=>{});
@@ -25,7 +28,7 @@ it('enters on explicit user command, previews the actual plan and commits only a
    await writeFile(staged,'Edited plan');
   }});
   expect(file.read()?.content).toBe('Edited plan');
-  expect(policy.getMode()).toBe('plan');
+  expect(policy.isPlanning()).toBe(true);
   await expect(executePlanCommand({...host,args:'open',editor:async staged=>{
    await writeFile(staged,'Stale edit');
    await file.write('Concurrent update',file.read()?.digest,()=>{});

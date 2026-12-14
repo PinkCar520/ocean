@@ -85,7 +85,7 @@ export interface ChatSessionProps {
   spaceTabs?: Array<{ id: string; label: string }>;
   onSpaceTabChange?: (id: string) => void;
   t: (key: string, options?: any) => string;
-  /** 权限模式初值（SSR 读 cookie） */
+  /** 权限模式初值（宿主传入） */
   initialPermissionMode?: string;
   navigation: {
     navigate: (path: string, options?: any) => void;
@@ -130,7 +130,7 @@ export function ChatSession({
   onSpaceTabChange,
   t,
   navigation,
-  initialPermissionMode = 'default',
+  initialPermissionMode = 'manual',
 }: ChatSessionProps) {
   const reducedMotion = useReducedMotion();
 
@@ -177,8 +177,8 @@ export function ChatSession({
   // A mode selection belongs to the active chat. Never write a server-wide setting.
   const [selection, selectMode] = useState<{ scope: string; mode: string }>();
   const modeScope = JSON.stringify([user?.id, spaceId, sessionId]);
-  const permissionMode = initialPermissionMode === 'plan' ? 'plan'
-    : selection?.scope === modeScope ? selection.mode : initialPermissionMode === 'auto' ? 'auto' : 'default';
+  const permissionMode = selection?.scope === modeScope ? selection.mode
+    : initialPermissionMode === 'auto' ? 'auto' : 'manual';
   const bindDraftMode = useCallback((id: string) => {
     if (!sessionId && selection?.scope === modeScope) {
       selectMode({ scope: JSON.stringify([user?.id, spaceId, id]), mode: selection.mode });
@@ -248,7 +248,7 @@ export function ChatSession({
   const runInteraction = useRunInteractions({ sessionId, leafId: currentLeafId, token, isLoading, data, client: host.transport.api, onStreamFinished });
   const { pendingApproval, pendingInquiry, reviewMode } = runInteraction;
   useEffect(() => {
-    if (reviewMode) selectMode({scope:modeScope,mode:reviewMode === 'auto' ? 'auto' : 'default'});
+    if (reviewMode) selectMode({scope:modeScope,mode:reviewMode === 'auto' ? 'auto' : 'manual'});
   },[reviewMode,modeScope]);
   const [activeCapsule, setActiveCapsule] = useState<{
     toolCallId?: string;
@@ -647,7 +647,7 @@ export function ChatSession({
           isPredicting={isPredicting}
           onMainTabChange={onMainTabChange}
           onOpenProject={onOpenProject}
-          initialPermissionMode={reviewMode && permissionMode !== 'plan' ? (reviewMode === 'auto' ? 'auto' : 'default') : permissionMode}
+          initialPermissionMode={reviewMode ? (reviewMode === 'auto' ? 'auto' : 'manual') : permissionMode}
           onPermissionModeChange={mode => {
             if (pendingInquiry?.planReview) {
               void runInteraction.changeReviewMode(mode === 'auto' ? 'auto' : 'manual').catch(error => globalToast(String(error)));

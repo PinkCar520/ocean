@@ -136,10 +136,10 @@ it('adapts the complete reference parser and its path/semantic analysis at the l
   expect(evidence.commands[0].paths).toContainEqual({path:'README.md',operation:'read'});
   expect(evidence.commands[1].paths).toContainEqual({path:'generated',operation:'create'});
   expect(analyzeReferenceBash('eval "echo ok"').kind).toBe('review');
-  expect(referenceBashCreatePaths('acceptEdits',['mkdir','-p','generated'])).toEqual(['generated']);
-  expect(referenceBashCreatePaths('default',['mkdir','generated'])).toBeUndefined();
-  expect(referenceBashCreatePaths('acceptEdits',['touch','../other'])).toBeUndefined();
-  expect(referenceBashCreatePaths('acceptEdits',['rm','README.md'])).toBeUndefined();
+  expect(referenceBashCreatePaths({mode:'auto',autoPolicies:{acceptEdits:true}},['mkdir','-p','generated'])).toEqual(['generated']);
+  expect(referenceBashCreatePaths({mode:'manual'},['mkdir','generated'])).toBeUndefined();
+  expect(referenceBashCreatePaths({mode:'auto',autoPolicies:{acceptEdits:true}},['touch','../other'])).toBeUndefined();
+  expect(referenceBashCreatePaths({mode:'auto',autoPolicies:{acceptEdits:true}},['rm','README.md'])).toBeUndefined();
 });
 
 
@@ -147,7 +147,7 @@ it('uses host cwd evidence without replacing the caller permission policy or exp
   const input={command:'git status --short',cwd:'/trusted/workspace'};
   const context={runId:'run',invocationId:'call',toolName:'bash',input};
   const makePolicy=(action:'allow'|'ask'|'deny',source:string)=>({
-    evaluate:()=>action,evaluateDecision:()=>({action,source}),getMode:()=> 'default',
+    evaluate:()=>action,evaluateDecision:()=>({action,source}),getSelectedMode:()=> 'manual',getAutoPolicies:()=>({}),isPlanning:()=>false,
   }) as unknown as PermissionPolicy;
   const tools={bash:{verifyBashDefaultCwd:async()=>true}};
   expect(await createCliToolAuthorization(makePolicy('ask','default'),undefined,tools).evaluate(context)).toBe('allow');
@@ -160,7 +160,7 @@ it('requires Host proof for cwd-changing reads and preserves explicit restrictio
   const command = 'cd src && ls | head -60 && wc -l index.ts';
   expect(scopedBashRead({command})?.cd).toBe(true);
   const context={runId:'r',invocationId:'c',toolName:'bash',input:{command}};
-  const policy=(source:string,action:string)=>({evaluate:()=>action,evaluateDecision:()=>({source,action}),getMode:()=> 'default'}) as unknown as PermissionPolicy;
+  const policy=(source:string,action:string)=>({evaluate:()=>action,evaluateDecision:()=>({source,action}),getSelectedMode:()=> 'manual',getAutoPolicies:()=>({}),isPlanning:()=>false}) as unknown as PermissionPolicy;
   expect(await createCliToolAuthorization(policy('default','ask'),undefined,{bash:{}}).evaluate(context)).toBe('ask');
   const tools={bash:{verifyBashScopedRead:async()=>true}};
   expect(await createCliToolAuthorization(policy('default','ask'),undefined,tools).evaluate(context)).toBe('allow');
@@ -173,7 +173,7 @@ it('requires Host proof for cwd-changing reads and preserves explicit restrictio
 it('requires independent AST agreement and Host evidence for literal safe redirections', async () => {
   const policy = {evaluate:()=> 'ask', evaluateDecision:(_:string,input:{command:string}) =>
     input.command === 'cat protected.txt' ? {action:'deny',source:'rule'} : {action:'ask',source:'default'},
-    getMode:()=> 'default'} as unknown as PermissionPolicy;
+    getSelectedMode:()=> 'manual',getAutoPolicies:()=>({}),isPlanning:()=>false} as unknown as PermissionPolicy;
   const auth = createCliToolAuthorization(policy,undefined,{bash:{verifyBashScopedRead:async()=>true}});
   const evaluate=(command:string)=>auth.evaluate({runId:'r',invocationId:'c',toolName:'bash',input:{command}});
   for (const command of ['cat AGENTS.md 2>/dev/null | head -100','cat AGENTS.md 2>&1','ls >/dev/null','cat < /dev/null']) {
@@ -316,7 +316,7 @@ it('distinguishes copy source reads from move and destination writes',()=>{
   expect(cp.kind==='simple'&&cp.commands[0].paths).toEqual([{path:'source.txt',operation:'read'},{path:'dest',operation:'write'}]);
   const mv=analyzeReferenceBash('mv source.txt dest');
   expect(mv.kind==='simple'&&mv.commands[0].paths).toEqual([{path:'source.txt',operation:'write'},{path:'dest',operation:'write'}]);
-  expect(referenceBashCreatePaths('acceptEdits',['cp','source.txt','dest'])).toBeUndefined();
+  expect(referenceBashCreatePaths({mode:'auto',autoPolicies:{acceptEdits:true}},['cp','source.txt','dest'])).toBeUndefined();
 });
 
 it('exercises migrated reference ParsedCommand, shell quoting and command splitting',async()=>{
@@ -343,22 +343,22 @@ it('exercises migrated synchronous and asynchronous Bash security validators',as
 });
 it('exercises migrated sed mode constraints and non-authoritative edit preview',()=>{
   expect(sedCommandIsAllowedByAllowlist("sed -n '1,5p' README.md")).toBe(true);
-  expect(checkSedConstraints({command:"sed -n '1,5p' README.md"},{mode:'default'}).behavior).toBe('passthrough');
-  expect(checkSedConstraints({command:"sed -i 's/a/b/g' README.md"},{mode:'default'}).behavior).toBe('ask');
-  expect(checkSedConstraints({command:"sed -i 's/a/b/g' README.md"},{mode:'acceptEdits'}).behavior).toBe('passthrough');
-  expect(checkSedConstraints({command:"sed 's/a/b/e' README.md"},{mode:'acceptEdits'}).behavior).toBe('ask');
+  expect(checkSedConstraints({command:"sed -n '1,5p' README.md"},{mode:'manual'}).behavior).toBe('passthrough');
+  expect(checkSedConstraints({command:"sed -i 's/a/b/g' README.md"},{mode:'manual'}).behavior).toBe('ask');
+  expect(checkSedConstraints({command:"sed -i 's/a/b/g' README.md"},{mode:'auto',autoPolicies:{acceptEdits:true}}).behavior).toBe('passthrough');
+  expect(checkSedConstraints({command:"sed 's/a/b/e' README.md"},{mode:'auto',autoPolicies:{acceptEdits:true}}).behavior).toBe('ask');
   const info=parseSedEditCommand("sed -i 's/a/b/g' README.md");
   expect(info).toMatchObject({filePath:'README.md',pattern:'a',replacement:'b',flags:'g'});
   expect(applySedSubstitution('a a',info!)).toBe('b b');
 });
 
 it('exercises migrated BP03 validators with explicit host evidence',async()=>{
-  expect(getBashAutoAllowedCommands('acceptEdits')).toEqual(['mkdir','touch','rm','rmdir','mv','cp','sed']);
-  expect(checkBashPermissionMode({command:'mkdir output'},{mode:'acceptEdits'}).behavior).toBe('allow');
-  expect(checkBashPermissionMode({command:'mkdir output'},{mode:'default'}).behavior).toBe('passthrough');
+  expect(getBashAutoAllowedCommands({mode:'auto',autoPolicies:{acceptEdits:true}})).toEqual(['mkdir','touch','rm','rmdir','mv','cp','sed']);
+  expect(checkBashPermissionMode({command:'mkdir output'},{mode:'auto',autoPolicies:{acceptEdits:true}}).behavior).toBe('allow');
+  expect(checkBashPermissionMode({command:'mkdir output'},{mode:'manual'}).behavior).toBe('passthrough');
   expect(checkBashReadOnlyConstraints({command:'pwd'},false,{cwd:'/workspace',originalCwd:'/workspace',bareGitRepository:false,sandboxEnabled:false}).behavior).toBe('allow');
   const result=await checkBashPathConstraints({command:'cat protected.txt'},'/workspace',{
-    workspace:'/workspace',mode:'default',
+    workspace:'/workspace',mode:'manual',
     validatePath:async()=>({allowed:false,resolvedPath:'/workspace/protected.txt',decisionReason:{type:'rule'}}),
   });
   expect(result.behavior).toBe('deny');
@@ -367,7 +367,7 @@ it('exercises migrated BP03 validators with explicit host evidence',async()=>{
 it('exercises full reference permission engine with explicit host-owned rule and path evidence',async()=>{
   const rules=new Map([['git push:*',{source:'projectSettings',ruleBehavior:'deny' as const,ruleValue:{toolName:'Bash',ruleContent:'git push:*'}}]]);
   const context={
-    workspace:'/workspace',mode:'default',
+    workspace:'/workspace',mode:'manual',
     readOnlyHost:{cwd:'/workspace',originalCwd:'/workspace',bareGitRepository:false,sandboxEnabled:false},
     validatePath:async(value:string)=>({allowed:true,resolvedPath:value}),
     getRules:(behavior:'allow'|'ask'|'deny')=>behavior==='deny'?rules:new Map(),
@@ -393,7 +393,7 @@ it('uses complete engine suggestions without widening native permission scope or
 
 it('distinguishes proven find predicates from actual file access operands in the migrated path checker',async()=>{
  const visited:string[]=[];
- const context={workspace:'/workspace',mode:'default',validatePath:async(value:string)=>{
+ const context={workspace:'/workspace',mode:'manual',validatePath:async(value:string)=>{
    visited.push(value);
    return {allowed:!value.includes('protected'),resolvedPath:value,decisionReason:value.includes('protected')?{type:'rule' as const}:undefined};
  }};
@@ -406,7 +406,7 @@ it('distinguishes proven find predicates from actual file access operands in the
 });
 
 it('resolves reference decisions against host restrictions and execution certification without a parallel policy verdict',()=>{
- const evidence={mode:'default',executionCertified:true};
+ const evidence={mode:'manual' as const,executionCertified:true};
  expect(resolveHostedBashPermission({behavior:'allow'},evidence)).toBe('allow');
  expect(resolveHostedBashPermission({behavior:'deny'},evidence)).toBe('deny');
  expect(resolveHostedBashPermission({behavior:'ask'},evidence)).toBe('ask');
@@ -415,11 +415,11 @@ it('resolves reference decisions against host restrictions and execution certifi
  expect(resolveHostedBashPermission({behavior:'allow'},{...evidence,executionCertified:false})).toBe('ask');
  expect(resolveHostedBashPermission({behavior:'passthrough'},{...evidence,executionCertified:false})).toBe('ask');
  expect(resolveHostedBashPermission({behavior:'passthrough'},evidence)).toBe('allow');
- expect(resolveHostedBashPermission({behavior:'ask'},{...evidence,mode:'dontAsk'})).toBe('deny');
+ expect(resolveHostedBashPermission({behavior:'ask'},{...evidence,mode:'auto' as const,autoPolicies:{dontAsk:true}})).toBe('deny');
 });
 
 it('requires an explicit reference Allow for new Host-certified edit-mode operations',()=>{
- const evidence={mode:'acceptEdits',executionCertified:true,referenceAllowRequired:true};
+ const evidence={mode:'auto' as const,autoPolicies:{acceptEdits:true},executionCertified:true,referenceAllowRequired:true};
  expect(resolveHostedBashPermission({behavior:'allow'},evidence)).toBe('allow');
  expect(resolveHostedBashPermission({behavior:'passthrough'},evidence)).toBe('ask');
  expect(resolveHostedBashPermission({behavior:'ask'},evidence)).toBe('ask');

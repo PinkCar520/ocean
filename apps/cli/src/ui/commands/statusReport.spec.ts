@@ -8,7 +8,7 @@ const base: StatusReportInput = {
   userId: 'developer',
   workspace: '/workspace',
   model: 'deepseek',
-  permissionMode: 'default',
+  permissionMode: 'Manual',
   sessionId: 'session-1',
   sessionTitle: 'Fix the parser',
   messageCount: 3,

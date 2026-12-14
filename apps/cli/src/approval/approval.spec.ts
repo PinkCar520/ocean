@@ -48,9 +48,9 @@ describe('InkApprovalCoordinator', () => {
   it('applies only the Host-suggested session updates after explicit consent and only once', async () => {
     const apply = vi.fn();
     const coord = new InkApprovalCoordinator({ applyPermissionSuggestions: apply, validateRequest: () => true });
-    const suggestions = [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] as const;
+    const suggestions = [{ type: 'setAutoPolicy', policy: 'acceptEdits', enabled: true, destination: 'session' }] as const;
     const pending = coord.request(makeRequest({ permissionSuggestions: suggestions }));
-    coord.decide('call-1', { kind: 'approved', scope: 'permissionUpdates', updatedPermissions: [{ type: 'setMode', mode: 'bypassPermissions', destination: 'session' }] });
+    coord.decide('call-1', { kind: 'approved', scope: 'permissionUpdates', updatedPermissions: [{ type: 'setAutoPolicy', policy: 'bypass', enabled: true, destination: 'session' }] });
     const decision = await pending;
     expect(decision).toMatchObject({ kind: 'approved', scope: 'permissionUpdates', updatedPermissions: suggestions });
     expect(apply).not.toHaveBeenCalled();
@@ -64,7 +64,7 @@ describe('InkApprovalCoordinator', () => {
     const apply = vi.fn();
     let valid = true;
     const coord = new InkApprovalCoordinator({ applyPermissionSuggestions: apply, validateRequest: () => valid });
-    const permissionSuggestions = [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] as const;
+    const permissionSuggestions = [{ type: 'setAutoPolicy', policy: 'acceptEdits', enabled: true, destination: 'session' }] as const;
     const pending = coord.request(makeRequest({ permissionSuggestions }));
     coord.decide('call-1', { kind: 'approved', scope: 'permissionUpdates' });
     const decision = await pending;
@@ -317,10 +317,10 @@ describe('session grant isolation', () => {
     grants.clearSession('session-a');
     grants.clearSession('session-b');
     const policyA = new PermissionPolicy(process.cwd(), undefined, {
-      grants, sessionId: () => 'session-a', mode: 'default',
+      grants, sessionId: () => 'session-a', mode: 'manual',
     });
     const policyB = new PermissionPolicy(process.cwd(), undefined, {
-      grants, sessionId: () => 'session-b', mode: 'default',
+      grants, sessionId: () => 'session-b', mode: 'manual',
     });
     policyA.grantSession('file_write', { path: 'a.txt' });
     // Session A is allowed; session B is still asked (not allowed).
@@ -334,7 +334,7 @@ describe('session grant isolation', () => {
 describe('daemon fail-closed', () => {
   it('denies tool calls when no approval channel exists', () => {
     // Daemon RPC evaluates the policy directly; anything not 'allow' throws.
-    const policy = new PermissionPolicy(process.cwd(), undefined, { mode: 'default' });
+    const policy = new PermissionPolicy(process.cwd(), undefined, { mode: 'manual' });
     const action = policy.evaluate('file_write', { path: 'a.txt' });
     expect(action).toBe('ask');
     // A 'deny' decision must never be auto-approved even with an approval

@@ -1,8 +1,9 @@
 import type { ToolPermissionContext } from './migrationPermissionTypes.js'
+import type { AutoPolicies, PermissionMode } from '../../permission-policy.js'
 import { splitCommand_DEPRECATED } from './commands.js'
 import type { PermissionResult } from './migrationPermissionTypes.js'
 
-const ACCEPT_EDITS_ALLOWED_COMMANDS = [
+const AUTO_EDIT_ALLOWED_COMMANDS = [
   'mkdir',
   'touch',
   'rm',
@@ -12,10 +13,10 @@ const ACCEPT_EDITS_ALLOWED_COMMANDS = [
   'sed',
 ] as const
 
-type FilesystemCommand = (typeof ACCEPT_EDITS_ALLOWED_COMMANDS)[number]
+type FilesystemCommand = (typeof AUTO_EDIT_ALLOWED_COMMANDS)[number]
 
 function isFilesystemCommand(command: string): command is FilesystemCommand {
-  return ACCEPT_EDITS_ALLOWED_COMMANDS.includes(command as FilesystemCommand)
+  return AUTO_EDIT_ALLOWED_COMMANDS.includes(command as FilesystemCommand)
 }
 
 function validateCommandForMode(
@@ -32,33 +33,34 @@ function validateCommandForMode(
     }
   }
 
-  // In Accept Edits mode, auto-allow filesystem operations
+  // Under the Auto accept-edits policy, auto-allow filesystem operations
   if (
-    toolPermissionContext.mode === 'acceptEdits' &&
+    toolPermissionContext.mode === 'auto' &&
+    toolPermissionContext.autoPolicies?.acceptEdits &&
     isFilesystemCommand(baseCmd)
   ) {
     return {
       behavior: 'allow',
       updatedInput: { command: cmd },
       decisionReason: {
-        type: 'mode',
-        mode: 'acceptEdits',
+        type: 'autoPolicy',
+        policy: 'acceptEdits',
       },
     }
   }
 
   return {
     behavior: 'passthrough',
-    message: `No mode-specific handling for '${baseCmd}' in ${toolPermissionContext.mode} mode`,
+    message: `No auto-policy handling for '${baseCmd}' in ${toolPermissionContext.mode} mode`,
   }
 }
 
 /**
- * Checks if commands should be handled differently based on the current permission mode
+ * Checks if commands should be handled differently based on the current
+ * permission mode and Auto policies.
  *
- * This is the main entry point for mode-based permission logic.
- * Currently handles Accept Edits mode for filesystem commands,
- * but designed to be extended for other modes.
+ * This is the main entry point for auto-policy permission logic.
+ * Currently handles the Auto accept-edits policy for filesystem commands.
  *
  * @param input - The bash command input
  * @param toolPermissionContext - Context containing mode and permissions
@@ -71,19 +73,19 @@ export function checkPermissionMode(
   input: { command: string },
   toolPermissionContext: ToolPermissionContext,
 ): PermissionResult {
-  // Skip if in bypass mode (handled elsewhere)
-  if (toolPermissionContext.mode === 'bypassPermissions') {
+  // Skip under the Auto bypass policy (handled elsewhere)
+  if (toolPermissionContext.mode === 'auto' && toolPermissionContext.autoPolicies?.bypass) {
     return {
       behavior: 'passthrough',
-      message: 'Bypass mode is handled in main permission flow',
+      message: 'Auto bypass policy is handled in main permission flow',
     }
   }
 
-  // Skip if in dontAsk mode (handled in main permission flow)
-  if (toolPermissionContext.mode === 'dontAsk') {
+  // Skip under the Auto non-interactive policy (handled in main permission flow)
+  if (toolPermissionContext.mode === 'auto' && toolPermissionContext.autoPolicies?.dontAsk) {
     return {
       behavior: 'passthrough',
-      message: 'DontAsk mode is handled in main permission flow',
+      message: 'Auto non-interactive policy is handled in main permission flow',
     }
   }
 
@@ -93,35 +95,41 @@ export function checkPermissionMode(
   for (const cmd of commands) {
     const result = validateCommandForMode(cmd, toolPermissionContext)
 
-    // If any command triggers mode-specific behavior, return that result
+    // If any command triggers auto-policy behavior, return that result
     if (result.behavior !== 'passthrough') {
       return result
     }
   }
 
-  // No mode-specific handling needed
+  // No auto-policy handling needed
   return {
     behavior: 'passthrough',
-    message: 'No mode-specific validation required',
+    message: 'No auto-policy validation required',
   }
 }
 
 export function getAutoAllowedCommands(
-  mode: ToolPermissionContext['mode'],
+  policy: { mode: PermissionMode; autoPolicies?: AutoPolicies },
 ): readonly string[] {
-  return mode === 'acceptEdits' ? ACCEPT_EDITS_ALLOWED_COMMANDS : []
+  return policy.mode === 'auto' && policy.autoPolicies?.acceptEdits
+    ? AUTO_EDIT_ALLOWED_COMMANDS : []
 }
 
-// Ocean compatibility: retain existing proven mode and transfer evidence.
-export function referenceBashModeCandidate(mode: string, argv: readonly string[]): boolean {
-  return getAutoAllowedCommands(mode).includes(argv[0] ?? '');
+// Ocean compatibility: retain existing proven auto-policy and transfer evidence.
+export function referenceBashModeCandidate(
+  policy: { mode: PermissionMode; autoPolicies?: AutoPolicies }, argv: readonly string[],
+): boolean {
+  return getAutoAllowedCommands(policy).includes(argv[0] ?? '');
 }
 
-/** Adapt acceptEdits to a proven literal nonrecursive create subset.
- * Other reference mode candidates still require full mutation-path
- * validation; the mode must never bypass an explicit Ask or Deny. */
-export function referenceBashCreatePaths(mode: string, argv: readonly string[]): string[] | undefined {
-  if (!referenceBashModeCandidate(mode,argv)) return;
+/** Adapt the Auto accept-edits policy to a proven literal nonrecursive
+ * create subset. Other reference candidates still require full
+ * mutation-path validation; the policy must never bypass an explicit
+ * Ask or Deny. */
+export function referenceBashCreatePaths(
+  policy: { mode: PermissionMode; autoPolicies?: AutoPolicies }, argv: readonly string[],
+): string[] | undefined {
+  if (!referenceBashModeCandidate(policy,argv)) return;
   const [exe,...args] = argv;
   if (exe !== 'mkdir' && exe !== 'touch') return;
   const paths: string[] = [];

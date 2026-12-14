@@ -1462,7 +1462,7 @@ function buildPendingClassifierCheck(
   // Skip in auto mode - auto mode classifier handles all permission decisions
   if (feature('TRANSCRIPT_CLASSIFIER') && toolPermissionContext.mode === 'auto')
     return undefined
-  if (toolPermissionContext.mode === 'bypassPermissions') return undefined
+  if (toolPermissionContext.mode === 'auto' && toolPermissionContext.autoPolicies?.bypass) return undefined
 
   const allowDescriptions = getBashPromptAllowDescriptions(
     toolPermissionContext,
@@ -1500,7 +1500,7 @@ export function startSpeculativeClassifierCheck(
   if (!isClassifierPermissionsEnabled()) return false
   if (feature('TRANSCRIPT_CLASSIFIER') && toolPermissionContext.mode === 'auto')
     return false
-  if (toolPermissionContext.mode === 'bypassPermissions') return false
+  if (toolPermissionContext.mode === 'auto' && toolPermissionContext.autoPolicies?.bypass) return false
   const allowDescriptions = getBashPromptAllowDescriptions(
     toolPermissionContext,
   )
@@ -2618,7 +2618,7 @@ export function commandHasAnyCd(command: string): boolean {
 }
 
 // Ocean compatibility: retain existing native evaluation until BP05 integration.
-import type { PermissionDecision, PermissionAction } from '../../permission-policy.js';
+import type { AutoPolicies, PermissionDecision, PermissionAction, PermissionMode } from '../../permission-policy.js';
 import { literalBashReadOnly } from '../bashReadOnly.js';
 import type { LiteralBashSegment } from './commands.js';
 import { analyzeReferenceBash, referenceBashCreatePaths } from './evidence.js';
@@ -2644,17 +2644,21 @@ export interface BashHostAuthorizationEvidence {
   restriction?: 'deny'|'ask';
   executionCertified: boolean;
   referenceAllowRequired?: boolean;
-  mode: string;
+  mode: PermissionMode;
+  autoPolicies?: AutoPolicies;
+  planning?: boolean;
 }
 export function collectBashHostAuthorizationEvidence(
   input:Record<string,unknown>,segments:readonly LiteralBashSegment[],
   policy:BashPermissionPolicyPort,host:BashPermissionHostEvidence,
 ):BashHostAuthorizationEvidence {
-  const mode=policy.getMode?.()??'default';
+  const mode=policy.getMode?.()??'manual';
+  const autoPolicies=policy.getAutoPolicies?.();
+  const planning=policy.isPlanning?.()===true;
   const {current,parts,normalizedRestrictions}=collectBashCommandDecisions(input,segments,policy,host.restrictionCandidates);
-  const planRead=mode==='plan'&&host.isPlanRead();
-  const result=(executionCertified:boolean,restriction?:'deny'|'ask'):BashHostAuthorizationEvidence=>({executionCertified,restriction,mode});
-  if(mode==='plan'&&!planRead)return result(false,'deny');
+  const planRead=planning&&host.isPlanRead();
+  const result=(executionCertified:boolean,restriction?:'deny'|'ask'):BashHostAuthorizationEvidence=>({executionCertified,restriction,mode,autoPolicies,planning});
+  if(planning&&!planRead)return result(false,'deny');
   const decisions=[current,...parts,...normalizedRestrictions];
   const restriction=reduceBashCommandRestrictions([...decisions,...host.additionalRestrictions()],planRead);
   if(restriction)return result(false,restriction);
@@ -2664,7 +2668,7 @@ export function collectBashHostAuthorizationEvidence(
   // complete reference grammar. In particular, an explicit Bash rule must
   // not bypass Sed constraints or parser disagreement.
   if(typeof input.command==='string'&&segments.some(segment=>segment.words[0]==='sed')&&
-      checkSedConstraints({command:input.command},{mode}).behavior==='ask')return uncertified();
+      checkSedConstraints({command:input.command},{mode,autoPolicies,planning}).behavior==='ask')return uncertified();
   if(!segments.length||analyzeReferenceBash(input.command).kind!=='simple'||
       !agreesWithBashStructure(input.command,segments))return uncertified();
   const cwdAllowed=!input.cwd||input.cwd==='.'||host.verifiedDefaultCwd;
@@ -2674,7 +2678,7 @@ export function collectBashHostAuthorizationEvidence(
     segments.length>1&&segments.some(segment=>changesBashShellState(segment.words[0])))return uncertified();
   if(host.verifiedFiniteRead&&cwdAllowed&&decisions.every(d=>!d.managedRulesOnly&&d.action!=='deny'))
     return {...result(true),referenceAllowRequired:true};
-  if(mode==='acceptEdits'&&host.verifiedModeMutation&&cwdAllowed&&segments.length===1&&
+  if(mode==='auto'&&autoPolicies?.acceptEdits&&host.verifiedModeMutation&&cwdAllowed&&segments.length===1&&
       decisions.every(d=>!d.managedRulesOnly&&d.action!=='deny'))
     return {...result(true),referenceAllowRequired:true};
   if(current.action==='allow'&&current.source==='session')return result(true);
@@ -2682,7 +2686,7 @@ export function collectBashHostAuthorizationEvidence(
     const part=parts[i];
     if(part.action==='allow'&&['rule','session','mode'].includes(part.source))return true;
     return !current.managedRulesOnly&&cwdAllowed&&part.action!=='deny'&&
-      (!!literalBashReadOnly(segment)||!!referenceBashCreatePaths(mode,segment.words));
+      (!!literalBashReadOnly(segment)||!!referenceBashCreatePaths({mode,autoPolicies},segment.words));
   });
   return certified?result(true):uncertified();
 }
@@ -2699,7 +2703,7 @@ export function resolveHostedBashPermission(
   if(evidence.restriction==='deny'||reference.behavior==='deny')return 'deny';
   if(evidence.restriction==='ask'||reference.behavior==='ask'||!evidence.executionCertified||
       evidence.referenceAllowRequired&&reference.behavior!=='allow')
-    return evidence.mode==='dontAsk'?'deny':'ask';
+    return evidence.mode==='auto'&&evidence.autoPolicies?.dontAsk?'deny':'ask';
   return 'allow';
 }
 

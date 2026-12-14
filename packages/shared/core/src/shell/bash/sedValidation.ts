@@ -655,8 +655,10 @@ export function checkSedConstraints(
       continue
     }
 
-    // In acceptEdits mode, allow file writes (-i flag) but still block dangerous operations
-    const allowFileWrites = toolPermissionContext.mode === 'acceptEdits'
+    // Under the Auto accept-edits policy, allow file writes (-i flag) but
+    // still block dangerous operations
+    const allowFileWrites = toolPermissionContext.mode === 'auto' &&
+      toolPermissionContext.autoPolicies?.acceptEdits === true
 
     const isAllowed = sedCommandIsAllowedByAllowlist(trimmed, {
       allowFileWrites,

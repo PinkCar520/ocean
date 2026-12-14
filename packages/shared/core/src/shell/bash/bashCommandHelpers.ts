@@ -264,12 +264,14 @@ async function bashToolCheckCommandOperatorPermissions(
 }
 
 // Ocean compatibility: retain current native authorization boundary until BP05.
-import type { PermissionDecision } from '../../permission-policy.js';
+import type { AutoPolicies, PermissionDecision, PermissionMode } from '../../permission-policy.js';
 import type { LiteralBashSegment } from './commands.js';
 
 export interface BashPermissionPolicyPort {
   evaluateDecision(toolName:string,args?:Record<string,unknown>):PermissionDecision;
-  getMode?():string;
+  getMode?():PermissionMode;
+  getAutoPolicies?():AutoPolicies|undefined;
+  isPlanning?():boolean;
 }
 
 export function changesBashShellState(exe:string):boolean {

@@ -144,7 +144,7 @@ export function createPowerShellTool(options: { executable?: string } = {}) {
         const getSandbox = () => context.getSandboxPolicy?.(cwd) ?? new PermissionPolicy(context.cwd, undefined, {
           settings: context.commandPermissionSettings, sources: context.permissionSources, additionalDirectories: context.commandAdditionalDirectories,
           verifyWorkspaceTrust: context.verifyWorkspaceTrust,
-          sessionId: context.getSessionId ?? context.sessionId, mode: context.getPermissionMode ?? context.permissionMode,
+          sessionId: context.getSessionId ?? context.sessionId, mode: context.getPermissionMode ?? context.permissionMode, autoPolicies: context.getAutoPolicies ?? context.autoPolicies,
         }).getSandboxPolicy(cwd);
         const sandbox = getSandbox();
         const verifySandbox = () => {

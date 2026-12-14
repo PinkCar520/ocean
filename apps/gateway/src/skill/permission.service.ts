@@ -7,6 +7,7 @@ import {
   PermissionSettings,
   PermissionAction,
   PermissionMode,
+  AutoPolicies,
   NormalizedRule,
   normalizeRules,
   evaluateTool,
@@ -14,10 +15,10 @@ import {
 
 /**
  * Default settings when no settings.json is found.
- * 与 CLI 一致使用 default：只读操作自动批准，写入和未知工具需要确认。
+ * 与 CLI 一致使用 manual：只读操作自动批准，写入和未知工具需要确认。
  */
 const DEFAULT_SETTINGS: PermissionSettings = {
-  mode: 'default',
+  mode: 'manual',
   maxMcpOutputTokens: 25_000,
 };
 
@@ -235,7 +236,13 @@ export class PermissionService {
    * Get current permission mode.
    */
   getMode(workspacePath?: string): PermissionMode {
-    return this.loadSettings(workspacePath).mode ?? 'default';
+    return this.loadSettings(workspacePath).mode ?? 'manual';
+  }
+
+  /** Auto sub-policies configured alongside mode: 'auto', if any. */
+  getAutoPolicies(workspacePath?: string): AutoPolicies | undefined {
+    const autoPolicies = this.loadSettings(workspacePath).autoPolicies;
+    return autoPolicies ? { ...autoPolicies } : undefined;
   }
 
   /**
@@ -288,7 +295,7 @@ export class PermissionService {
       this.logger.error(`Failed to load permission settings from ${filePath}: ${(error as Error).message}`);
       // A broken policy file must not silently fall back to a more permissive layer.
       return {
-        mode: 'default',
+        mode: 'manual',
         rules: [{ action: 'deny', pattern: '*', comment: 'Invalid settings file; repair it before running tools.' }],
       };
     }
@@ -309,6 +316,7 @@ export class PermissionService {
       allow: [...(source.allow || []), ...(target.allow || [])],
       deny: [...(source.deny || []), ...(target.deny || [])],
       ask: [...(source.ask || []), ...(target.ask || [])],
+      autoPolicies: { ...(target.autoPolicies || {}), ...(source.autoPolicies || {}) },
       // Deep merge MCP server settings
       mcp: {
         servers: {

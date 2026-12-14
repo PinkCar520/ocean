@@ -817,15 +817,7 @@
     "loading": "Loading permissions...",
     "error_fetch": "Failed to fetch settings",
     "mode": {
-      "title": "Permission Mode",
-      "default": "Default",
-      "default_desc": "Prompt on first use",
-      "acceptEdits": "Accept Edits",
-      "acceptEdits_desc": "Auto-approve file edits, prompt for Bash commands",
-      "plan": "Plan Only",
-      "plan_desc": "Read-only mode, no write operations",
-      "bypass": "Bypass (CI/CD)",
-      "bypass_desc": "Skip all approvals, for CI/CD environments"
+      "title": "Permission Mode"
     },
     "token_limit": {
       "title": "MCP Output Token Limit",

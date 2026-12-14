@@ -70,8 +70,16 @@ export function inspectBashCommand(input: Record<string, unknown>) {
 }
 
 /** Host policy and execution evidence for the complete migrated engine. */
-export function bashHostAuthorizationEvidence(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getMode'>>, verifiedDefaultCwd = false, verifiedScopedRead = false, verifiedModeMutation = false, verifiedFiniteRead = false) {
-  return collectBashHostAuthorizationEvidence(input,inspectBashCommand(input).parsed,policy,{
+export function bashHostAuthorizationEvidence(input: Record<string, unknown>, policy: Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getSelectedMode'|'getAutoPolicies'|'isPlanning'>>, verifiedDefaultCwd = false, verifiedScopedRead = false, verifiedModeMutation = false, verifiedFiniteRead = false) {
+  // Core's BashPermissionPolicyPort still names the selected-mode getter getMode.
+  const port = {
+    evaluateDecision: (toolName: string, args?: Record<string, unknown>) => policy.evaluateDecision(toolName, args),
+    getMode: () => policy.getSelectedMode?.() ?? 'manual' as const,
+    getSelectedMode: () => policy.getSelectedMode?.() ?? 'manual' as const,
+    getAutoPolicies: () => policy.getAutoPolicies?.(),
+    isPlanning: () => policy.isPlanning?.() === true,
+  };
+  return collectBashHostAuthorizationEvidence(input,inspectBashCommand(input).parsed,port,{
     verifiedDefaultCwd,verifiedScopedRead,verifiedModeMutation,verifiedFiniteRead,
     isScopedRead:()=>!!scopedBashRead(input),
     isPlanRead:()=>isPlanReadOnlyGit(input,verifiedDefaultCwd),
@@ -82,7 +90,7 @@ export function bashHostAuthorizationEvidence(input: Record<string, unknown>, po
 
 /** Unbound compatibility adapter. Production uses the asynchronous Host
  * adapter in toAgentToolSet and the complete reference engine. */
-export function bashPermissionDecision(input: Record<string,unknown>,policy:Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getMode'>>,verifiedDefaultCwd=false,verifiedScopedRead=false):'allow'|'ask'|'deny'{
+export function bashPermissionDecision(input: Record<string,unknown>,policy:Pick<PermissionPolicy,'evaluateDecision'> & Partial<Pick<PermissionPolicy,'getSelectedMode'|'getAutoPolicies'|'isPlanning'>>,verifiedDefaultCwd=false,verifiedScopedRead=false):'allow'|'ask'|'deny'{
   return resolveHostedBashPermission({behavior:'passthrough'},bashHostAuthorizationEvidence(input,policy,verifiedDefaultCwd,verifiedScopedRead));
 }
 

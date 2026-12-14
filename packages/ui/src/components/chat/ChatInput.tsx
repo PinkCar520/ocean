@@ -84,7 +84,7 @@ interface ChatInputProps {
   isEmpty?: boolean;
   onMainTabChange?: (id: string) => void;
   onOpenProject?: (id: string) => void;
-  /** 权限模式初值（SSR 读 cookie，避免刷新丢状态/闪烁） */
+  /** 权限模式初值（父组件传入） */
   initialPermissionMode?: string;
   onPermissionModeChange?: (mode: string) => void;
   tokenUsage?: SessionTokenUsage | null;
@@ -130,7 +130,7 @@ export const ChatInput = React.memo(({
   isEmpty = false,
   onMainTabChange,
   onOpenProject,
-  initialPermissionMode = 'default',
+  initialPermissionMode = 'manual',
   onPermissionModeChange,
   tokenUsage,
   workspacePath,
@@ -176,7 +176,7 @@ export const ChatInput = React.memo(({
   const permissionTier = PERMISSION_TIERS.find(tier => tier.mode === permissionMode);
   const PermissionIcon = permissionTier?.icon ?? PERMISSION_TIERS[0].icon;
   const handlePermissionModeChange = (mode: string) => {
-    if (permissionMode === 'plan' || !PERMISSION_TIERS.some(tier => tier.mode === mode)) return;
+    if (!PERMISSION_TIERS.some(tier => tier.mode === mode)) return;
     onPermissionModeChange?.(mode);
   };
   const voiceEditorRef = useRef<Editor | null>(null);

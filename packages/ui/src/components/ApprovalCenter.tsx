@@ -19,7 +19,7 @@ export interface PermissionTier {
 }
 
 export const PERMISSION_TIERS: PermissionTier[] = [
-  { mode: 'default', key: 'ask', icon: Hand },
+  { mode: 'manual', key: 'ask', icon: Hand },
   { mode: 'auto', key: 'ondemand', icon: Radar },
 ];
 
@@ -50,7 +50,6 @@ export function ApprovalCenter({
             <button
               key={m.mode}
               type="button"
-              disabled={mode === 'plan'}
               aria-pressed={active}
               onClick={() => {
                 onSelectMode(m.mode);

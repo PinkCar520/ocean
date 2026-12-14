@@ -230,8 +230,8 @@ export function validateSkillActivationPolicy(metadata: unknown, authorizeActiva
   const decisions = bindings.map(binding => authorizeActivation(binding.slug));
   if (decisions.some(decision => decision.action === 'deny' || decision.policyVersion !== record.selectedSkillActivationPolicyVersion))
     throw new Error('Skill activation policy changed; start a new Run.');
-  // Managed policy and plan mode cannot be expanded even after approval.
-  if (decisions.some(decision => decision.managedRulesOnly || decision.ruleId === 'mode:plan')) return [];
+  // Managed policy and the planning restriction cannot be expanded even after approval.
+  if (decisions.some(decision => decision.managedRulesOnly || decision.ruleId === 'planning')) return [];
   return bindings.map(binding => binding.allowedTools);
 }
 export async function assertSelectedSkillActivationApproved(

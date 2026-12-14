@@ -2810,13 +2810,13 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
   const directory = resolve(policyHome, '.ocean'); mkdirSync(directory, { recursive: true });
   const file = resolve(directory, 'settings.json');
   try {
-   writeFileSync(file, JSON.stringify({ version: 'unchanged-label', mode: 'default' }));
+   writeFileSync(file, JSON.stringify({ version: 'unchanged-label', mode: 'manual' }));
    const response = await request(app.getHttpServer()).post('/api/runs').auth(auth(), { type: 'bearer' })
     .send({ space: { id: spaceId, type: 'work' }, input: '调用工具 policy file change' }).expect(201);
    const runId = response.body.run?.id ?? response.body.id;
    worker.start(); await waitFor(runId, 'waiting_for_approval'); worker.stop();
    const old = await db.runApproval.findFirstOrThrow({ where: { runId, status: 'pending' } });
-   writeFileSync(file, JSON.stringify({ version: 'unchanged-label', mode: 'default', ask: ['echo'] }));
+   writeFileSync(file, JSON.stringify({ version: 'unchanged-label', mode: 'manual', ask: ['echo'] }));
    await request(app.getHttpServer()).post(`/api/runs/${runId}/approvals/${old.id}/decide`)
     .auth(auth(), { type: 'bearer' }).send({ decision: 'approved' }).expect(201);
    worker.start(); await waitFor(runId, 'waiting_for_approval');
@@ -4487,7 +4487,7 @@ integration('HTTP -> PostgreSQL Outbox -> production Worker', () => {
     const invoke = async (prompt: string, resume: string | undefined, requestApproval: boolean) => {
      const child = spawn(process.execPath, [
       cli!, '-p', '--workspace', workspace, '--user', userId, '--model', providerModel,
-      ...(host === 'gateway' ? ['--gateway'] : ['--permission-mode', 'default', '--setting-sources', '']),
+      ...(host === 'gateway' ? ['--gateway'] : ['--permission-mode', 'manual', '--setting-sources', '']),
       '--tools', toolName, ...(resume ? ['--resume', resume] : []),
       '--input-format', 'stream-json', '--output-format', 'stream-json', '--permission-prompt-tool', 'stdio',
      ], { cwd: workspace, env, stdio: ['pipe', 'pipe', 'pipe'] });
